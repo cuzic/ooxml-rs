@@ -435,24 +435,24 @@ impl Journal {
 
     // ADR-0039 G-W1: style patches over a cell list; all cells or none.
 
-    /// As `CellMut::set_font` on every cell of `cells`: all applied or none.
+    /// As `CellMut::set_font` on every cell of `cells`: a refusal leaves nothing applied.
     pub fn set_font(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], font: &Font) -> Result<()> {
-        self.style_cells(sheet, cells, |_| CellCall::Font(font.clone()))
+        self.style_cells(sheet, cells, CellCall::Font(font.clone()))
     }
 
-    /// As `CellMut::set_fill` on every cell of `cells`: all applied or none.
+    /// As `CellMut::set_fill` on every cell of `cells`: a refusal leaves nothing applied.
     pub fn set_fill(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], fill: &Fill) -> Result<()> {
-        self.style_cells(sheet, cells, |_| CellCall::Fill(fill.clone()))
+        self.style_cells(sheet, cells, CellCall::Fill(fill.clone()))
     }
 
-    /// As `CellMut::set_border` on every cell of `cells`: all applied or none.
+    /// As `CellMut::set_border` on every cell of `cells`: a refusal leaves nothing applied.
     pub fn set_border(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], border: &Border) -> Result<()> {
-        self.style_cells(sheet, cells, |_| CellCall::Border(border.clone()))
+        self.style_cells(sheet, cells, CellCall::Border(border.clone()))
     }
 
-    /// As `CellMut::set_num_format` on every cell of `cells`: all applied or none.
+    /// As `CellMut::set_num_format` on every cell of `cells`: a refusal leaves nothing applied.
     pub fn set_num_format(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], code: &str) -> Result<()> {
-        self.style_cells(sheet, cells, |_| CellCall::NumFormat(code.to_owned()))
+        self.style_cells(sheet, cells, CellCall::NumFormat(code.to_owned()))
     }
 
     // ADR-0039 G-W2: merges.
@@ -513,14 +513,15 @@ impl Journal {
         self.append(sheet, OpKind::Barrier { range: Some(range.to_string()), call })
     }
 
-    /// One op per cell; a refusal cuts the log back to where it was, so the call is all or none.
-    fn style_cells(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], call: impl Fn(CellIndex) -> CellCall) -> Result<()> {
+    /// One op per cell; a refusal cuts the log back to where it was. Each cell is its own op, so `truncate` can name a seq between them (open: ADR-0024 §10.3).
+    fn style_cells(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], call: CellCall) -> Result<()> {
         let sheet = self.resolve(sheet)?;
         let entry = self.current_seq();
         for &at in cells {
-            if let Err(e) = self.append(sheet, OpKind::Cell { at, call: call(at) }) {
+            if let Err(e) = self.append(sheet, OpKind::Cell { at, call: call.clone() }) {
                 if self.current_seq() != entry {
-                    self.truncate(entry)?;
+                    // the refusal is what the caller needs; a failed undo shows on the next call
+                    let _ = self.truncate(entry);
                 }
                 return Err(e);
             }

@@ -126,3 +126,20 @@ fn refusals_change_nothing() {
         assert_eq!(j.to_bytes().unwrap(), before, "{what}: Err => byte-identical");
     }
 }
+
+/// The refused batch is undone with uncommitted ops in the log (truncate's replay path).
+#[test]
+fn a_refused_batch_after_uncommitted_ops_matches_a_journal_that_never_saw_it() {
+    let prep = |j: &mut Journal| {
+        j.write_cells(s1(), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
+        j.insert_rows(s1(), 5, 1).unwrap();
+        j.merge(s1(), rng("C1:D1"), true).unwrap();
+    };
+    let (mut j, mut clean) = (Journal::new().unwrap(), Journal::new().unwrap());
+    prep(&mut j);
+    prep(&mut clean);
+    let seq = j.current_seq();
+    assert!(j.set_num_format(s1(), &[at(0, 0), at(1, 1), at(2_000_000, 0)], "0.0").is_err());
+    assert_eq!(j.current_seq(), seq);
+    assert_eq!(j.to_bytes().unwrap(), clean.to_bytes().unwrap());
+}

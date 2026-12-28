@@ -89,3 +89,25 @@ def test_argument_errors():
         wb.set_fill("Sheet1", "A1", bogus=1)
     with pytest.raises(ValueError):
         wb.set_fill("Sheet1", "A1", fg="red")
+
+
+def test_refusal_inside_rust_after_uncommitted_ops():
+    def prep(wb):
+        wb.write_cells("Sheet1", [("A1", 1)])
+        wb.insert_rows("Sheet1", 6)
+        wb.merge_cells("Sheet1", "C1:D1")
+
+    wb, clean = R.Workbook.new(), R.Workbook.new()
+    prep(wb)
+    prep(clean)
+    with pytest.raises(Exception):
+        wb.set_border("Sheet1", "A1:B2", left="bogus")  # the style is refused by the Journal
+    assert wb.to_bytes() == clean.to_bytes()
+
+
+def test_a_huge_range_is_refused_before_allocation():
+    wb = R.Workbook.new()
+    before = wb.to_bytes()
+    with pytest.raises(Exception, match="exceeding the limit"):
+        wb.set_number_format("Sheet1", "A1:XFD1048576", "0.0")
+    assert wb.to_bytes() == before

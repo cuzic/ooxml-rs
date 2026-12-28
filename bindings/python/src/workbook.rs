@@ -708,6 +708,12 @@ fn cells_arg(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Vec<CellIndex>>
         return list.iter().map(|c| cell_arg(py, &c)).collect();
     }
     let r = range_arg(py, obj)?;
+    // the limit of a dense read, checked before anything is allocated
+    let limit = ReadOptions::default().max_cells;
+    let cells = u64::from(r.last.row - r.first.row + 1) * u64::from(r.last.col - r.first.col + 1);
+    if cells > limit {
+        return Err(convert(py, Error::RangeTooLarge { cells, limit }, None, None));
+    }
     Ok((r.first.row..=r.last.row).flat_map(|row| (r.first.col..=r.last.col).map(move |col| CellIndex { row, col })).collect())
 }
 
