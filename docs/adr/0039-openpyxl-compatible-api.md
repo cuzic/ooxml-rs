@@ -11,7 +11,7 @@
   `main`, `journal/mod.rs` L555–586, commit `805fa448`),
   [ADR-0037](0037-pptxgenjs-compatible-api.md) (the compatibility-API precedent whose structure this
   ADR follows)
-- Spike: `spikes/0039-openpyxl/` (S1, not yet run; every number this ADR leaves open is measured there)
+- Spike: `spikes/0039-openpyxl/` (S1, run in #744; results in § "Post-acceptance notes")
 
 ## Revision history
 
@@ -53,6 +53,43 @@
     coordinates; criterion 2's G-R1 check is a before/after-save equality.
 - Accepted (2026-12-27): owner answered Q1–Q4 with the recommended options (§ "Owner decisions",
   9–12); no section changed.
+
+## Post-acceptance notes
+
+### S1 results applied (2026-12-28)
+
+Spike S1 (`spikes/0039-openpyxl/README.md`, PR #744) measured the thresholds § 8 set. What this
+changes, by section:
+
+- **§ 2, read invalidation — per written cell.** Read-modify-write over 10,000 rows took 32.2 s
+  with the per-workbook value generation, 34.0 s per sheet and 0.21 s when a write invalidates only
+  the prefetched values of the cells it wrote (openpyxl: 0.019 s). That is far past § 8's 3×
+  threshold, so the layer drops a prefetched value only for the cells a cell write touched;
+  structural edits, renames, sheet operations, merges and any call the layer cannot map to a cell
+  set still clear every prefetch (the per-workbook rule). This is safe because native writes do not
+  recalculate cached values of other cells. The § 2.1 generation-order rule applies per cell.
+- **§ 2.1, lock kind — `threading.RLock`.** Compound calls re-enter the lock (`move_sheet`
+  resolving a name, `ws.cell(r, c, value=)`), so `_state_lock` is an `RLock`. The rules of § 2.1 are
+  unchanged: the lock is still held from the state check to the native return.
+- **§ 8, cell-write batching — not in M1.** Per-cell writes were ~15× openpyxl (0.208 s vs 0.014 s
+  for 10,000 cells), past the 10× line; § 8 leaves batching to a later revision, and S1 shows the
+  cost is the Python lock and binding call, not Rust. M1 keeps one native call per write; batching
+  consecutive writes into one `write_cells` flushed before any other call is a follow-up after the
+  M1 corpus passes. The read-after-write cost that grows with the session (#745) is a Rust issue,
+  tracked there.
+- **§ 3, empty cached `<v>`.** openpyxl writes every formula cell with `<v></v>`. Native reads
+  return no value for it since #749 (the gap S1 found as its c13 failure); the JS stream reader is
+  #750.
+- **§ 4, `Font` without `name`/`size` (Q3 (A)).** G-W5 is the Rust path; the layer refuses such a
+  font with `UnsupportedFeatureError` until it is on `main`.
+- **§ 5, active sheet.** There is no native API for `workbookView/@activeTab`; `wb.active` and
+  `wb.active = …` are kept in the `Workbook` proxy and are not saved (§ 10). Upstream saves it.
+- **§ 5, `freeze_panes`.** The native setter writes the `sheetView` with `workbookViewId="0"`; the
+  read (G-R4) and upstream use the first `sheetView`. They differ only in a file whose first
+  `sheetView` is not view 0 and that also has a view 0; the layer uses the native calls as they are,
+  and the harness corpus does not contain such a file. Recorded here, not changed.
+- **§ 10, new known differences** (added to the table): the empty string, `"==x"` formulas, row
+  heights after structural edits, sub-millisecond time, dates before serial 0, the active sheet.
 
 ## Context
 
@@ -452,6 +489,12 @@ fields; a difference without an entry is a harness `fail`.
 | Read-only access creating cells | persists in memory, counted by `max_row` | counted by the touched coordinates, same `max_row` | equal within a run; § 5 |
 | `int` beyond ±2^53 | written as given | stored as `f64` | the binding's number type |
 | Negative `timedelta` | written | refused (`RefusedError`) | the Rust date type |
+| `cell.value = ""` | not written; reads back as `None` | an empty shared string; reads back as `""` | ooxml-rs writes what the script set (S1 c01) |
+| `cell.value = "==x"` | formula text `=x` | formula text `x` (the native `Formula` strips one leading `=`) | binding rule; rare (S1 c02) |
+| Row heights after `insert_rows`/`delete_rows` | `row_dimensions` stay at their row numbers | move with their rows | ooxml-rs moves the whole row, as Excel does (S1 c23) |
+| `datetime`/`time`/`timedelta` with microseconds | written to full precision | rounded to milliseconds | the Rust date type (#752) |
+| Dates before 1899-12-31 (before 1904-01-01 in a 1904 workbook), e.g. `1899-12-30` | written | refused (`DateOutOfRange`) | the Rust date type (#752) |
+| `wb.active = ws` | saved (`activeTab`) | kept in the proxy, not saved | no native API (S1) |
 | `column_dimensions["D"]` inside a stored `C:E` range, then set | writes an overlapping `<col>` | splits the range | the file stays valid |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
 
