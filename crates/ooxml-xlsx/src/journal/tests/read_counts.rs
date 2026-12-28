@@ -164,7 +164,11 @@ const PINNED: &[(&str, Counts)] = &[
     // walks the sheet it parsed (before: sheet_scan 3)
     ("copy: open", [1, 3, 1, 1, 9, 2, 0, 0]),
     ("copy: copy_sheet", [0, 2, 0, 1, 0, 2, 0, 0]),
-    ("copy: save after copy_sheet", [0, 1, 0, 1, 12, 0, 0, 0]),
+    // #656 U3: the copy keeps the style registry, so the save's R4 does not activate it again
+    // (before: style_part 12). The 6 left are the deferred style refresh after the rebase reading
+    // the parts the save changed, which have no text memo entry: `[Content_Types].xml`,
+    // `workbook.xml`, its rels, `styles.xml`, `sharedStrings.xml` (`@count`) and the copy (review n1)
+    ("copy: save after copy_sheet", [0, 1, 0, 1, 6, 0, 0, 0]),
     ("copy: style", [0, 0, 0, 0, 0, 0, 0, 0]),
     ("copy: save after style", [0, 0, 0, 0, 2, 0, 0, 0]),
 ];
@@ -274,4 +278,31 @@ fn the_save_after_a_recover_takes_the_text_memo() {
     let _g = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::ReplayUnderFreshArchiveId);
     let got = save_after_a_failed_save();
     assert!(got[4] > 8, "ReplayUnderFreshArchiveId: {got:?}");
+}
+
+/// #656 U3, sequential: the reads of the string and style writes right after a `copy_sheet` of a
+/// workbook whose registries a write activated. `drop` (the mutant `STRUCTURAL_DROPS_REGISTRIES`):
+/// the copy drops them, as before U3.
+fn write_after_copy(drop: bool) -> Counts {
+    let mut wb = Workbook::from_bytes(base()).unwrap();
+    let write = |wb: &mut Workbook, a1: &str, call: CellCall| {
+        crate::journal::op::apply_seq(wb, &OpInput { sheet: 0, kind: OpKind::Cell { at: at(a1), call } }).unwrap();
+    };
+    write(&mut wb, "E1", CellCall::String("first".into()));
+    write(&mut wb, "E2", CellCall::Fill(red()));
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(drop));
+    wb.copy_sheet(crate::SheetRef::Index(0), "Copy", 1).unwrap();
+    crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(|c| c.set(false));
+    let before = get();
+    write(&mut wb, "E3", CellCall::String("next".into()));
+    write(&mut wb, "E4", CellCall::Fill(blue()));
+    sub(get(), before)
+}
+
+#[test]
+fn the_writes_after_a_copy_read_no_sheet() {
+    measuring();
+    assert_eq!(write_after_copy(false), [0; 8], "the copy keeps both registries");
+    let dropped = write_after_copy(true);
+    assert!(dropped[4] > 0 && dropped[5] + dropped[6] > 0, "the mutant activates both again: {dropped:?}");
 }
