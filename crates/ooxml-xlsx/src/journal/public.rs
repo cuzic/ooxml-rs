@@ -9,12 +9,15 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::ids::{Axis, StepKind};
-use super::op::{Api, BarrierCall, CellCall, DeleteMode, NameCall, NameEdit, OpInput, OpKind, SheetCall, TableCall};
+use super::op::{
+    Api, BarrierCall, CellCall, ColCall, DeleteMode, NameCall, NameEdit, OpInput, OpKind, RowCall, SheetCall, TableCall,
+};
 use super::range_writes::write_value;
 use super::{Journal as Inner, JournalError};
 use crate::error::{Error, Result, TruncateRefusal};
 use crate::{
-    Alignment, CellIndex, CellRange, CellWrite, DefinedName, ExcelDateTime, RangeRead, ReadOptions, ResolvedName, SheetRef, UsedRange,
+    Alignment, Border, CellIndex, CellRange, CellWrite, DefinedName, ExcelDateTime, Fill, Font, RangeRead, ReadOptions,
+    ResolvedName, SheetRef, UsedRange,
     Workbook,
 };
 
@@ -247,6 +250,34 @@ impl Journal {
         self.inner.shadow().edit_refusal()
     }
 
+    // ADR-0039 G-R2
+    /// The sheet's merged ranges, as of the logged ops.
+    pub fn merged_ranges(&mut self, sheet: SheetRef<'_>) -> Result<Vec<CellRange>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| Ok(w.merged_ranges())))
+    }
+
+    // ADR-0039 G-R3
+    /// One entry per stored `<col>` element, as written (not expanded); 0-based.
+    pub fn column_ranges(&mut self, sheet: SheetRef<'_>) -> Result<Vec<crate::ColumnRange>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.column_ranges()))
+    }
+
+    // ADR-0039 G-R3
+    /// The rows that carry a height or `hidden` (0-based).
+    pub fn row_dimensions(&mut self, sheet: SheetRef<'_>) -> Result<Vec<crate::RowDimension>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.row_dimensions()))
+    }
+
+    // ADR-0039 G-R4
+    /// The pane of the first `sheetView`, if any.
+    pub fn pane(&mut self, sheet: SheetRef<'_>) -> Result<Option<crate::Pane>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.pane()))
+    }
+
     // ---- writes ----
 
     /// As [`Workbook::write_cells`]: one atomic batch, one op. A
@@ -440,40 +471,134 @@ impl Journal {
         self.append(0, OpKind::Table(TableCall::RenameColumn { table: table.into(), old: old.into(), new: new.into() }))
     }
 
+    // ADR-0039 G-W1: style patches over a cell list; all cells or none.
+
+    /// As `CellMut::set_font` on every cell of `cells`: a refusal leaves nothing applied.
+    pub fn set_font(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], font: &Font) -> Result<()> {
+        self.style_cells(sheet, cells, CellCall::Font(font.clone()))
+    }
+
+    /// As `CellMut::set_fill` on every cell of `cells`: a refusal leaves nothing applied.
+    pub fn set_fill(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], fill: &Fill) -> Result<()> {
+        self.style_cells(sheet, cells, CellCall::Fill(fill.clone()))
+    }
+
+    /// As `CellMut::set_border` on every cell of `cells`: a refusal leaves nothing applied.
+    pub fn set_border(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], border: &Border) -> Result<()> {
+        self.style_cells(sheet, cells, CellCall::Border(border.clone()))
+    }
+
+    /// As `CellMut::set_num_format` on every cell of `cells`: a refusal leaves nothing applied.
+    pub fn set_num_format(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], code: &str) -> Result<()> {
+        self.style_cells(sheet, cells, CellCall::NumFormat(code.to_owned()))
+    }
+
+    // ADR-0039 G-W2: merges.
+
+    /// As `Worksheet::merge_clearing` (`clearing`) or `Worksheet::merge`.
+    pub fn merge(&mut self, sheet: SheetRef<'_>, range: CellRange, clearing: bool) -> Result<()> {
+        let call = if clearing { BarrierCall::MergeClearing } else { BarrierCall::Merge };
+        self.barrier_range(sheet, range, call)
+    }
+
+    /// As `Worksheet::unmerge`.
+    pub fn unmerge(&mut self, sheet: SheetRef<'_>, range: CellRange) -> Result<()> {
+        self.barrier_range(sheet, range, BarrierCall::Unmerge)
+    }
+
+    // ADR-0039 G-W3: dimensions (0-based; columns `first..=last`).
+
+    /// As `Worksheet::set_column_width` (0-255 characters). The Journal has no clearing call, so no `None`.
+    pub fn set_column_width(&mut self, sheet: SheetRef<'_>, first: u32, last: u32, width: f64) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Cols { first, last, call: ColCall::Width(width) })
+    }
+
+    /// As `Worksheet::set_column_hidden`.
+    pub fn set_column_hidden(&mut self, sheet: SheetRef<'_>, first: u32, last: u32, hidden: bool) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Cols { first, last, call: ColCall::Hidden(hidden) })
+    }
+
+    /// As `Worksheet::set_row_height` (points, 0-409).
+    pub fn set_row_height(&mut self, sheet: SheetRef<'_>, row: u32, height: f64) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Row { row, call: RowCall::Height(height) })
+    }
+
+    /// As `Worksheet::set_row_hidden`.
+    pub fn set_row_hidden(&mut self, sheet: SheetRef<'_>, row: u32, hidden: bool) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Row { row, call: RowCall::Hidden(hidden) })
+    }
+
+    // ADR-0039 G-W4: panes.
+
+    /// As `Worksheet::freeze_panes`.
+    pub fn freeze_panes(&mut self, sheet: SheetRef<'_>, rows: u32, cols: u32) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::FreezePanes(rows, cols) })
+    }
+
+    /// As `Worksheet::unfreeze` (no pane is a no-op).
+    pub fn unfreeze(&mut self, sheet: SheetRef<'_>) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::Unfreeze })
+    }
+
+    fn barrier_range(&mut self, sheet: SheetRef<'_>, range: CellRange, call: BarrierCall) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Barrier { range: Some(range.to_string()), call })
+    }
+
+    /// One op per cell, as one call: a refusal cuts the log back to where it was, and `truncate`
+    /// inside the batch is refused (ADR-0024 §10.3).
+    fn style_cells(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], call: CellCall) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.multi_op_call(|j| {
+            for &at in cells {
+                j.append(sheet, OpKind::Cell { at, call: call.clone() })?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Runs `f` (several `append`s) as one call: all of its ops or none stay, and the call's
+    /// extent is recorded so that `truncate` cannot cut inside it. For batch helpers.
+    pub(crate) fn multi_op_call(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        let entry = self.inner.begin_call();
+        if let Err(e) = f(self) {
+            if self.current_seq() != entry {
+                // the refusal is what the caller needs; a failed undo shows on the next call
+                let _ = self.truncate(entry);
+            }
+            self.inner.cancel_call();
+            return Err(e);
+        }
+        self.inner.end_call(entry);
+        Ok(())
+    }
+
     // ADR-0039 G-W1b, G-W6
     /// Sets only the alignment of each cell, keeping its value and every
-    /// other style group (as `CellMut::set_alignment`). All or nothing: on
-    /// `Err` no cell changed.
+    /// other style group (as `CellMut::set_alignment`). All or nothing, as one call (`truncate`
+    /// inside it is refused).
     pub fn set_alignment(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], alignment: &Alignment) -> Result<()> {
-        self.each_cell(sheet, cells, |_| CellCall::Alignment(alignment.clone()))
+        self.style_cells(sheet, cells, CellCall::Alignment(alignment.clone()))
     }
 
     /// Writes a date, time or elapsed time with `format_code` as its number
     /// format and no other style change (`StyleRequest::NumFormatOnly`; unlike
     /// `CellWrite::DateTime` it does not pick a default format).
     pub fn write_date(&mut self, sheet: SheetRef<'_>, cell: CellIndex, value: DateWrite, format_code: &str) -> Result<()> {
-        self.each_cell(sheet, &[cell], |_| match value {
+        let call = match value {
             DateWrite::DateTime(d) => CellCall::DateTimeNumFormat(d, format_code.to_owned()),
             DateWrite::Elapsed(days) => CellCall::DurationNumFormat(days, format_code.to_owned()),
-        })
+        };
+        self.style_cells(sheet, &[cell], call)
     }
 
     // ---- private ----
-
-    /// One `Cell` op per cell; undone as a whole on the first refusal.
-    fn each_cell(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], call: impl Fn(CellIndex) -> CellCall) -> Result<()> {
-        let sheet = self.resolve(sheet)?;
-        let entry = self.current_seq();
-        for at in cells {
-            if let Err(e) = self.append(sheet, OpKind::Cell { at: *at, call: call(*at) }) {
-                if self.current_seq() != entry {
-                    self.truncate(entry)?;
-                }
-                return Err(e);
-            }
-        }
-        Ok(())
-    }
 
     fn structural(&mut self, sheet: SheetRef<'_>, axis: Axis, kind: StepKind, at: u32, count: u32) -> Result<()> {
         let sheet = self.resolve(sheet)?;
@@ -511,6 +636,18 @@ impl Journal {
             SheetRef::Index(i) if i < self.inner.shadow().sheet_names().count() => Ok(i),
             SheetRef::Index(i) => Err(Error::NoSuchSheet(format!("#{i}"))),
         }
+    }
+}
+
+// ADR-0039 G-R1
+impl Journal {
+    /// Each cell's style per group, row-major over `range` (normalized): the
+    /// number format code, the font as written, and fill, border and alignment
+    /// each as a value or not expressible. `None` for a missing cell. `xfId`
+    /// is ignored (groups as written in `cellXfs`); no `xf` index is exposed.
+    pub fn cell_styles(&mut self, sheet: SheetRef<'_>, range: CellRange) -> Result<Vec<Option<crate::CellStyleRead>>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.cell_styles(sheet, range))
     }
 }
 
@@ -599,6 +736,38 @@ mod tests {
         assert!(r.is_err(), "the injected panic got out");
         assert!(j.inner.stale.is_some(), "the panicked call left its mark");
         j
+    }
+
+    /// PR #746 m1: a panic in the middle of a multi-op call undoes the whole call, not only
+    /// the op that panicked.
+    #[test]
+    #[cfg(feature = "fault-injection")]
+    fn a_panic_in_a_multi_op_call_undoes_the_whole_call() {
+        use crate::workbook::ApplyStep;
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let at = |row, col| CellIndex { row, col };
+        let mut j = Journal::new().unwrap();
+        j.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
+        let seq = j.current_seq();
+        let mut twin = Journal::new().unwrap();
+        twin.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
+        let before = twin.to_bytes().unwrap();
+        let r = catch_unwind(AssertUnwindSafe(|| {
+            j.multi_op_call(|j| {
+                for k in 0..3 {
+                    if k == 2 {
+                        j.inner.shadow_mut().inject_apply_panic(ApplyStep::Target);
+                    }
+                    j.append(0, OpKind::Cell { at: at(k, 1), call: CellCall::NumFormat("0.0".into()) })?;
+                }
+                Ok(())
+            })
+        }));
+        assert!(r.is_err(), "the injected panic got out");
+        // `to_bytes` settles the interrupted call first
+        assert_eq!(j.to_bytes().unwrap(), before, "the saved output is the one before the batch");
+        assert_eq!(j.current_seq(), seq, "none of the batch remains");
+        assert!(j.inner.calls.is_empty() && j.inner.open_call.is_none());
     }
 
     /// Round 1 M4: `sheet_names` settles first and reports the state after
@@ -705,5 +874,72 @@ mod tests {
         j.truncate(0).unwrap();
         assert_eq!(j.sheet_names().unwrap(), ["Sheet1"]);
         assert_eq!(j.current_seq(), 0);
+    }
+
+    // ADR-0039 G-R2..G-R4
+    fn sheet_read_journal() -> Journal {
+        use crate::journal::op::{BarrierCall, ColCall, OpInput, OpKind, RowCall};
+        let mut j = Journal::from_bytes(crate::journal::tests::fixtures::oracle_workbook("A1:C5")).unwrap();
+        let ops = [
+            OpKind::Row { row: 1, call: RowCall::Height(30.0) },
+            OpKind::Cols { first: 3, last: 3, call: ColCall::Width(20.0) },
+            OpKind::Barrier { range: Some("F1:G2".into()), call: BarrierCall::Merge },
+            OpKind::Barrier { range: None, call: BarrierCall::FreezePanes(1, 2) },
+        ];
+        for kind in ops {
+            j.inner.append(Api::Native, OpInput { sheet: 0, kind }).unwrap();
+        }
+        j
+    }
+
+    #[test]
+    fn sheet_reads_see_the_session_and_change_nothing() {
+        let mut j = sheet_read_journal();
+        let before = j.to_bytes().unwrap();
+        let s = SheetRef::Index(0);
+        let r = |a| CellRange::parse(a).unwrap();
+        assert_eq!(j.merged_ranges(s).unwrap(), [r("B4:C4"), r("F1:G2")]);
+        let cols = j.column_ranges(s).unwrap();
+        assert_eq!(cols.len(), 2);
+        assert_eq!((cols[0].first, cols[0].last, cols[0].width, cols[0].custom_width), (1, 1, Some(10.0), true));
+        assert_eq!((cols[1].first, cols[1].width, cols[1].hidden), (3, Some(20.0), false));
+        let rows = j.row_dimensions(s).unwrap();
+        assert_eq!(rows, [crate::RowDimension { row: 1, height: Some(30.0), hidden: false }]);
+        let pane = j.pane(s).unwrap().unwrap();
+        assert_eq!((pane.frozen_rows, pane.frozen_cols, pane.state), (1, 2, crate::PaneState::Frozen));
+        assert_eq!(pane.top_left_cell, Some(CellIndex { row: 1, col: 2 }));
+        assert_eq!(j.pane(SheetRef::Index(1)).unwrap(), None);
+        assert_eq!(j.to_bytes().unwrap(), before, "reads change nothing");
+    }
+
+    #[test]
+    fn sheet_reads_refuse_an_unknown_sheet_unchanged() {
+        let mut j = sheet_read_journal();
+        let before = j.to_bytes().unwrap();
+        let bad = SheetRef::Name("Nope");
+        assert!(j.merged_ranges(bad).is_err());
+        assert!(j.column_ranges(bad).is_err());
+        assert!(j.row_dimensions(SheetRef::Index(9)).is_err());
+        assert!(j.pane(bad).is_err());
+        assert_eq!(j.to_bytes().unwrap(), before);
+    }
+
+    /// Round 1 m1, n1: a pane without `state` is `Split`, `frozenSplit` is read, and the
+    /// first `sheetView` is the one read whatever its `workbookViewId`.
+    #[test]
+    fn pane_states_are_read_from_the_first_view() {
+        use crate::journal::tests::fixtures::{custom_styles, package};
+        let read = |view: &str| {
+            let sheet = format!(r#"<sheetViews><sheetView workbookViewId="3">{view}</sheetView></sheetViews><sheetData/>"#);
+            let bytes = package(&[("Sheet1", sheet)], &[], None, &custom_styles(false));
+            Journal::from_bytes(bytes).unwrap().pane(SheetRef::Index(0)).unwrap().unwrap()
+        };
+        let c5 = Some(CellIndex { row: 4, col: 2 });
+        let split = read(r#"<pane xSplit="2400" ySplit="1200" topLeftCell="C5"/>"#);
+        assert_eq!((split.state, split.frozen_rows, split.frozen_cols, split.top_left_cell), (crate::PaneState::Split, 0, 0, c5));
+        let explicit = read(r#"<pane xSplit="2400" topLeftCell="C5" state="split"/>"#);
+        assert_eq!(explicit.state, crate::PaneState::Split);
+        let fs = read(r#"<pane xSplit="2" ySplit="4" topLeftCell="C5" state="frozenSplit"/>"#);
+        assert_eq!((fs.state, fs.frozen_rows, fs.frozen_cols, fs.top_left_cell), (crate::PaneState::FrozenSplit, 4, 2, c5));
     }
 }

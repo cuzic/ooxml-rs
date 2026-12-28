@@ -129,3 +129,22 @@ fn batch_refusal_after_uncommitted_ops_undoes_only_the_batch() {
     assert_eq!(j.current_seq(), seq);
     assert_eq!(j.to_bytes().unwrap(), expected);
 }
+
+#[test]
+fn truncate_inside_an_alignment_batch_is_refused_and_changes_nothing() {
+    let mut j = Journal::from_bytes(base()).unwrap();
+    let entry = j.current_seq();
+    j.set_alignment(sheet1(), &[at(0, 0), at(0, 1), at(2, 2)], &center()).unwrap();
+    assert_eq!(j.current_seq(), entry + 3);
+    let whole = j.to_bytes().unwrap();
+    let mut k = Journal::from_bytes(base()).unwrap();
+    k.set_alignment(sheet1(), &[at(0, 0), at(0, 1), at(2, 2)], &center()).unwrap();
+    assert!(matches!(k.truncate(entry + 1), Err(Error::TruncateRefused { .. })));
+    assert!(matches!(k.truncate(entry + 2), Err(Error::TruncateRefused { .. })));
+    assert_eq!(k.current_seq(), entry + 3);
+    assert_eq!(k.to_bytes().unwrap(), whole);
+    // the edges of the call are fine
+    let mut l = Journal::from_bytes(base()).unwrap();
+    l.set_alignment(sheet1(), &[at(0, 0), at(0, 1)], &center()).unwrap();
+    l.truncate(entry).unwrap();
+}

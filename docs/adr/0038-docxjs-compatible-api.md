@@ -591,3 +591,35 @@ Left to S1: § "Spike S1" items 1–6.
 The owner chose the recommended option for every question on 2026-12-27 (§ "Owner decisions"),
 and the review converged in round 4 with no Blocker or Major. Next: spike S1, then the G1–G12
 specs (#726), then the M1 JS units.
+
+### Spike S1 (2026-12-27, PR #736)
+
+Measured in `spikes/0038-docxjs/` (upstream code ran only in a `--network none` container, with
+owner approval). Numbers and method are in its `NOTES.md`; this note fixes what § "Spike S1" left open.
+
+1. **Blank base**: 17 parts, 9,326 bytes after normalization; two runs normalize to identical
+   bytes. Committed as `spikes/0038-docxjs/blank-base/blank.docx` with the MIT notice (sha256
+   `f3a2813a…`); the first JS unit moves it to `crates/ooxml-docx-wasm/blank/`. Besides the parts
+   § "Output quirks" lists, it has empty relationship parts for footnotes, endnotes and fontTable.
+   Of 163 generated documents, 86 differ from the base only in document, header, footer and note
+   parts; the rest differ in `styles.xml` (44), `numbering.xml` (17), `settings.xml` (14),
+   `core.xml` (8), `fontTable.xml` (4), `theme1.xml` (3) and `custom.xml` (1), with the causing
+   options listed in `NOTES.md`. 26 demos replace `TOC2`–`TOC9` (§ 3 rule (a)).
+2. **Determinism**: zip mtimes differ on every run; after normalization 177 of 182 demo pairs are
+   byte-identical (the rest: obfuscated fonts, one embedded docx). The dump normalization is the
+   one in `normalize.py`.
+3. **Rendering threshold (fixed)**: per page, mean absolute RGB difference ≤ 0.05 and
+   changed-pixel fraction ≤ 0.08, with equal page counts. Same-file re-renders differ by exactly 0
+   (386 pages); LibreOffice re-save noise on M1 demos peaks at 0.029 / 0.051. Changed only by a
+   note. LibreOffice 25.2.7.2 crashes on six documents with endnotes, upstream's own output
+   included (three M1 demos); the rendering job skips them by a listed skip set until the cause is
+   known, and the semantic comparison still covers them.
+4. **Universal measures**: python-docx reads `w:ind`, `pgSz`, `pgMar` and `sz` strings as the
+   same twips as integers, so no tolerance is needed; it raises on `w:tcW="1in"`, so the dump reads
+   `tcW` from the XML. LibreOffice renders the string and integer probes identically. § 2's
+   conversion stands.
+5. **Wasm size and timings**: not measured (no crate yet); measured with the first JS unit.
+6. **Demos**: 182 demo files (the earlier 183 counted the runner `demo/index.ts`); the python-docx
+   dump succeeds on all. Draft classification against the M1 contract as written here: M1 70,
+   M2 9, later 69, not planned 34. The generated compatibility table replaces this draft
+   (§ "Conformance").

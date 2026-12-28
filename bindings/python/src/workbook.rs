@@ -8,11 +8,11 @@
 use std::path::PathBuf;
 
 use ooxml_xlsx::{
-    Alignment, CellIndex, CellRange, DateRead, DateWrite, Error, FormulaRead, Journal, ReadOptions, ResolvedName, UsedRange,
+    Alignment, Border, CellIndex, CellRange, Color, DateWrite, Fill, Font, FontSize, Side, Underline, DateRead, Error, FormulaRead, Journal, ReadOptions, ResolvedName, UsedRange,
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBytes, PyList, PyTuple};
+use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyString, PyTuple};
 
 use crate::errors::{CrateError, convert, convert_binding_at};
 use crate::handles::{self, Handle, TxnOps, run, run_commit, run_labeled};
@@ -493,6 +493,162 @@ impl Workbook {
         })
     }
 
+    // ADR-0039 G-W1..G-W4. Rows, columns and cells are 1-based; `cells` is an A1 string or range
+    // ("A1:B3"), a `(row, col)` pair, or a list of cells.
+
+    /// Sets the font of `cells`; `name` and `size` are required. Other fields: `bold`, `italic`,
+    /// `strike`, `underline` (`"single"`, `"double"`, ...), `color` (`"RRGGBB"` or `"AARRGGBB"`).
+    #[pyo3(signature = (sheet, cells, **fields))]
+    fn set_font(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cells: &Bound<'_, PyAny>, fields: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+        let (sheet, cells, font) = (SheetArg::parse(sheet)?, cells_arg(py, cells)?, font_arg(fields)?);
+        self.on_sheet(py, &sheet, |j| j.set_font(sheet.as_ref(), &cells, &font))
+    }
+
+    /// Sets the fill of `cells`: `pattern` (default `"solid"`, `"none"` clears), `fg`, `bg` colours.
+    #[pyo3(signature = (sheet, cells, **fields))]
+    fn set_fill(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cells: &Bound<'_, PyAny>, fields: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+        let (sheet, cells, fill) = (SheetArg::parse(sheet)?, cells_arg(py, cells)?, fill_arg(fields)?);
+        self.on_sheet(py, &sheet, |j| j.set_fill(sheet.as_ref(), &cells, &fill))
+    }
+
+    /// Sets the border of `cells`: `left`, `right`, `top`, `bottom`, `diagonal` each a style
+    /// string or a `(style, colour)` pair, and `diagonal_up`, `diagonal_down` flags.
+    #[pyo3(signature = (sheet, cells, **fields))]
+    fn set_border(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cells: &Bound<'_, PyAny>, fields: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+        let (sheet, cells, border) = (SheetArg::parse(sheet)?, cells_arg(py, cells)?, border_arg(fields)?);
+        self.on_sheet(py, &sheet, |j| j.set_border(sheet.as_ref(), &cells, &border))
+    }
+
+    /// Sets the number format code of `cells`.
+    fn set_number_format(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cells: &Bound<'_, PyAny>, code: String) -> PyResult<()> {
+        let (sheet, cells) = (SheetArg::parse(sheet)?, cells_arg(py, cells)?);
+        self.on_sheet(py, &sheet, |j| j.set_num_format(sheet.as_ref(), &cells, &code))
+    }
+
+    /// Merges `range` ("A1:C1"); `clearing` clears the covered values, else a value there is refused.
+    #[pyo3(signature = (sheet, range, clearing=true))]
+    fn merge_cells(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, range: &Bound<'_, PyAny>, clearing: bool) -> PyResult<()> {
+        let (sheet, range) = (SheetArg::parse(sheet)?, range_arg(py, range)?);
+        self.on_sheet(py, &sheet, |j| j.merge(sheet.as_ref(), range, clearing))
+    }
+
+    /// Removes the merge equal to `range`.
+    fn unmerge_cells(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, range: &Bound<'_, PyAny>) -> PyResult<()> {
+        let (sheet, range) = (SheetArg::parse(sheet)?, range_arg(py, range)?);
+        self.on_sheet(py, &sheet, |j| j.unmerge(sheet.as_ref(), range))
+    }
+
+    /// Sets the width (0-255) of columns `first..=last` (letters or 1-based ints).
+    fn set_column_width(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, first: &Bound<'_, PyAny>, last: &Bound<'_, PyAny>, width: f64) -> PyResult<()> {
+        let (sheet, first, last) = (SheetArg::parse(sheet)?, column_arg(py, first)?, column_arg(py, last)?);
+        self.on_sheet(py, &sheet, |j| j.set_column_width(sheet.as_ref(), first, last, width))
+    }
+
+    /// Hides or shows columns `first..=last`.
+    fn set_column_hidden(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, first: &Bound<'_, PyAny>, last: &Bound<'_, PyAny>, hidden: bool) -> PyResult<()> {
+        let (sheet, first, last) = (SheetArg::parse(sheet)?, column_arg(py, first)?, column_arg(py, last)?);
+        self.on_sheet(py, &sheet, |j| j.set_column_hidden(sheet.as_ref(), first, last, hidden))
+    }
+
+    /// Sets the height in points (0-409) of the 1-based `row`.
+    fn set_row_height(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, height: f64) -> PyResult<()> {
+        let (sheet, row) = (SheetArg::parse(sheet)?, row_arg(py, row)?);
+        self.on_sheet(py, &sheet, |j| j.set_row_height(sheet.as_ref(), row, height))
+    }
+
+    /// Hides or shows the 1-based `row`.
+    fn set_row_hidden(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, hidden: bool) -> PyResult<()> {
+        let (sheet, row) = (SheetArg::parse(sheet)?, row_arg(py, row)?);
+        self.on_sheet(py, &sheet, |j| j.set_row_hidden(sheet.as_ref(), row, hidden))
+    }
+
+    /// Freezes the first `rows` rows and `cols` columns.
+    fn freeze_panes(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, rows: u32, cols: u32) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        self.on_sheet(py, &sheet, |j| j.freeze_panes(sheet.as_ref(), rows, cols))
+    }
+
+    /// Removes the frozen pane (nothing happens when there is none).
+    fn unfreeze_panes(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        self.on_sheet(py, &sheet, |j| j.unfreeze(sheet.as_ref()))
+    }
+
+    // ADR-0039 G-R1
+    /// Each cell's style as a list of rows of dicts (`None` for a missing cell);
+    /// a group the Rust types cannot represent is the string `"not_expressible"`.
+    fn cell_styles<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>, r#ref: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let (sheet, rng) = (SheetArg::parse(sheet)?, RefArg::parse(py, r#ref)?);
+        let read = self.on_sheet(py, &sheet, |j| {
+            let Some(range) = rng.clip(|| j.used_range(sheet.as_ref(), UsedRange::Stored))? else { return Ok(None) };
+            j.cell_styles(sheet.as_ref(), range).map(|cells| Some((range, cells)))
+        })?;
+        let rows = PyList::empty(py);
+        if let Some((range, cells)) = read {
+            let width = (range.last.col - range.first.col + 1) as usize;
+            for row in cells.chunks(width) {
+                rows.append(PyList::new(py, row.iter().map(|c| crate::cell_styles::to_py(py, c)).collect::<PyResult<Vec<_>>>()?)?)?;
+            }
+        }
+        Ok(rows.into_any())
+    }
+
+    // ADR-0039 G-R2: merged ranges as A1 refs.
+    fn merged_ranges(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let ranges = self.on_sheet(py, &sheet, |j| j.merged_ranges(sheet.as_ref()))?;
+        Ok(ranges.iter().map(ToString::to_string).collect())
+    }
+
+    // ADR-0039 G-R3: one dict per stored `<col>` (1-based min/max).
+    fn column_dimensions<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let cols = self.on_sheet(py, &sheet, |j| j.column_ranges(sheet.as_ref()))?;
+        cols.into_iter()
+            .map(|c| {
+                let d = PyDict::new(py);
+                d.set_item("min", c.first + 1)?;
+                d.set_item("max", c.last + 1)?;
+                d.set_item("width", c.width)?;
+                d.set_item("hidden", c.hidden)?;
+                d.set_item("custom_width", c.custom_width)?;
+                Ok(d)
+            })
+            .collect()
+    }
+
+    // ADR-0039 G-R3: rows with a height or hidden (1-based `row`).
+    fn row_dimensions<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let rows = self.on_sheet(py, &sheet, |j| j.row_dimensions(sheet.as_ref()))?;
+        rows.into_iter()
+            .map(|r| {
+                let d = PyDict::new(py);
+                d.set_item("row", r.row + 1)?;
+                d.set_item("height", r.height)?;
+                d.set_item("hidden", r.hidden)?;
+                Ok(d)
+            })
+            .collect()
+    }
+
+    // ADR-0039 G-R4: the pane, or `None`; the getter behind openpyxl's `freeze_panes`.
+    fn pane<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let Some(p) = self.on_sheet(py, &sheet, |j| j.pane(sheet.as_ref()))? else { return Ok(None) };
+        let d = PyDict::new(py);
+        d.set_item("frozen_rows", p.frozen_rows)?;
+        d.set_item("frozen_cols", p.frozen_cols)?;
+        d.set_item("top_left_cell", p.top_left_cell.map(|c| c.to_string()))?;
+        let state = match p.state {
+            ooxml_xlsx::PaneState::Frozen => "frozen",
+            ooxml_xlsx::PaneState::FrozenSplit => "frozenSplit",
+            ooxml_xlsx::PaneState::Split => "split",
+        };
+        d.set_item("state", state)?;
+        Ok(Some(d))
+    }
+
     // ADR-0039 G-W1b
     /// Sets only the alignment of each cell (all or nothing); the other style
     /// groups and the value are kept. An omitted option is the default.
@@ -503,7 +659,7 @@ impl Workbook {
         wrap_text: Option<bool>, shrink_to_fit: Option<bool>, indent: Option<u8>, text_rotation: Option<u16>,
     ) -> PyResult<()> {
         let sheet = SheetArg::parse(sheet)?;
-        let cells = cells.try_iter()?.map(|c| cell_arg(py, &c?)).collect::<PyResult<Vec<_>>>()?;
+        let cells = cells_arg(py, cells)?;
         let alignment = Alignment {
             horizontal,
             vertical,
@@ -650,4 +806,130 @@ impl Transaction {
             }
         }
     }
+}
+
+// ---- ADR-0039 G-W1..G-W4 argument mapping ----
+
+/// A range: an A1 string ("A1:C1", "B2") or a pair of cells; whole rows/columns are not ranges here.
+fn range_arg(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<CellRange> {
+    match RefArg::parse(py, obj)? {
+        RefArg::Range(r) => Ok(r),
+        _ => Err(PyValueError::new_err("a cell range is required (\"A1:C3\")")),
+    }
+}
+
+/// A range or pair of cells expanded, or a list of cells.
+fn cells_arg(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Vec<CellIndex>> {
+    if let Ok(list) = obj.cast::<PyList>() {
+        return list.iter().map(|c| cell_arg(py, &c)).collect();
+    }
+    let r = range_arg(py, obj)?;
+    // the limit of a dense read, checked before anything is allocated
+    let limit = ReadOptions::default().max_cells;
+    let cells = u64::from(r.last.row - r.first.row + 1) * u64::from(r.last.col - r.first.col + 1);
+    if cells > limit {
+        return Err(convert(py, Error::RangeTooLarge { cells, limit }, None, None));
+    }
+    Ok((r.first.row..=r.last.row).flat_map(|row| (r.first.col..=r.last.col).map(move |col| CellIndex { row, col })).collect())
+}
+
+/// `"RRGGBB"` (opaque) or `"AARRGGBB"`.
+fn color_arg(obj: &Bound<'_, PyAny>) -> PyResult<Color> {
+    let text = obj.cast::<PyString>().map_err(|_| PyTypeError::new_err("a colour is a \"RRGGBB\" or \"AARRGGBB\" string"))?.to_str()?;
+    let hex = |t: &str| u32::from_str_radix(t, 16).ok().filter(|_| t.bytes().all(|b| b.is_ascii_hexdigit()));
+    match (text.len(), hex(text)) {
+        (6, Some(v)) => Ok(Color::Rgb(0xFF00_0000 | v)),
+        (8, Some(v)) => Ok(Color::Rgb(v)),
+        _ => Err(PyValueError::new_err(format!("colour must be RRGGBB or AARRGGBB hex, got {text:?}"))),
+    }
+}
+
+/// The keyword fields with unknown names refused.
+fn fields_of<'py>(fields: Option<&Bound<'py, PyDict>>, allowed: &[&str]) -> PyResult<Vec<(String, Bound<'py, PyAny>)>> {
+    let mut out = Vec::new();
+    for (k, v) in fields.into_iter().flat_map(|d| d.iter()) {
+        let k: String = k.extract()?;
+        if !allowed.contains(&k.as_str()) {
+            return Err(PyTypeError::new_err(format!("unexpected field {k:?}; expected one of {allowed:?}")));
+        }
+        out.push((k, v));
+    }
+    Ok(out)
+}
+
+fn opt_color(v: &Bound<'_, PyAny>) -> PyResult<Option<Color>> {
+    if v.is_none() { Ok(None) } else { color_arg(v).map(Some) }
+}
+
+fn font_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Font> {
+    let mut f = Font { color: None, family: None, scheme: None, ..Font::default() };
+    let (mut name, mut size) = (None, None);
+    for (k, v) in fields_of(fields, &["name", "size", "bold", "italic", "strike", "underline", "color"])? {
+        match k.as_str() {
+            "name" => name = Some(v.extract::<String>()?),
+            "size" => size = Some(v.extract::<f64>()?),
+            "bold" => f.bold = v.extract()?,
+            "italic" => f.italic = v.extract()?,
+            "strike" => f.strike = v.extract()?,
+            "color" => f.color = opt_color(&v)?,
+            _ => {
+                f.underline = if v.is_none() || v.is_exact_instance_of::<PyBool>() && !v.extract::<bool>()? {
+                    None
+                } else if v.is_exact_instance_of::<PyBool>() {
+                    Some(Underline::Single)
+                } else {
+                    Some(match v.extract::<String>()?.as_str() {
+                        "single" => Underline::Single,
+                        "double" => Underline::Double,
+                        "singleAccounting" => Underline::SingleAccounting,
+                        "doubleAccounting" => Underline::DoubleAccounting,
+                        other => return Err(PyValueError::new_err(format!("unknown underline {other:?}"))),
+                    })
+                }
+            }
+        }
+    }
+    f.name = name.ok_or_else(|| PyTypeError::new_err("set_font requires name"))?;
+    let size = size.ok_or_else(|| PyTypeError::new_err("set_font requires size"))?;
+    f.size = FontSize::new(size).ok_or_else(|| PyValueError::new_err(format!("size must be between 1 and 409, got {size}")))?;
+    Ok(f)
+}
+
+fn fill_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Fill> {
+    let (mut pattern, mut fg, mut bg) = ("solid".to_owned(), None, None);
+    for (k, v) in fields_of(fields, &["pattern", "fg", "bg"])? {
+        match k.as_str() {
+            "pattern" => pattern = v.extract()?,
+            "fg" => fg = opt_color(&v)?,
+            _ => bg = opt_color(&v)?,
+        }
+    }
+    Ok(if pattern == "none" { Fill::NoFill } else { Fill::Pattern { pattern, fg, bg } })
+}
+
+fn border_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Border> {
+    let side = |v: &Bound<'_, PyAny>| -> PyResult<Option<Side>> {
+        if v.is_none() {
+            return Ok(None);
+        }
+        if let Ok(style) = v.extract::<String>() {
+            return Ok(Some(Side { style, color: None }));
+        }
+        let (style, color): (String, Option<String>) = v.extract().map_err(|_| PyTypeError::new_err("a side is a style string or a (style, colour) pair"))?;
+        let color = color.map(|c| color_arg(PyString::new(v.py(), &c).as_any())).transpose()?;
+        Ok(Some(Side { style, color }))
+    };
+    let mut b = Border::default();
+    for (k, v) in fields_of(fields, &["left", "right", "top", "bottom", "diagonal", "diagonal_up", "diagonal_down"])? {
+        match k.as_str() {
+            "left" => b.left = side(&v)?,
+            "right" => b.right = side(&v)?,
+            "top" => b.top = side(&v)?,
+            "bottom" => b.bottom = side(&v)?,
+            "diagonal" => b.diagonal = side(&v)?,
+            "diagonal_up" => b.diagonal_up = v.extract()?,
+            _ => b.diagonal_down = v.extract()?,
+        }
+    }
+    Ok(b)
 }

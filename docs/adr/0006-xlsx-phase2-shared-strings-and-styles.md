@@ -1051,3 +1051,13 @@ An edited cell may get a different or newly appended XF that references the
 smaller ID. Existing number-format entries and styles of untouched cells
 are preserved. Differential formats retain their own reuse priority and
 use the smallest qualifying cell number-format ID when falling back to it.
+
+### Post-acceptance note — the cells `count` counts (#721)
+
+§4 item 5's `count` counts the `t="s"` cells at `sheetData/row/c` only, the only cells Excel
+reads. A `c` element anywhere else does not count, for example in an `extLst`, inside a
+`dataValidation`, or in an `mc:AlternateContent` branch. The running count (`scan_sheet`, the
+tree walk, and the count from the edits, `edited_shared`) and the save's recount use this one
+definition. On a sheet with such stray cells, a sequential save, `copy_sheet` and the export to
+shared strings now write a `count` without them. The export to inline strings still refuses
+the sheet.
