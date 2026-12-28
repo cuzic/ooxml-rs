@@ -524,6 +524,25 @@ test('plan schema rejects malformed plans', async () => {
   }
 });
 
+// Serde decodes an explicit null as None for every Option field, so the
+// schema accepts it on enums too: wrap is a hand-written string enum (Wrap)
+// and anchor/u are generated token enums (Token).
+test('plan schema accepts explicit null on optional enums', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addText('Hello', { x: 1, y: 1, w: 4, h: 1 });
+  const withNulls = structuredClone(await plan());
+  const obj = withNulls.slides[0].objects[0];
+  obj.body.wrap = null;
+  obj.body.anchor = null;
+  obj.paragraphs[0].runs[0].u = null;
+  checkSchema(planSchema, withNulls);
+  // Mutation: without null in the enum the same plan is rejected.
+  const narrowed = structuredClone(planSchema);
+  const body = narrowed.properties.slides.items.properties.objects.items.properties.body.properties;
+  body.wrap.enum = body.wrap.enum.filter(v => v !== null);
+  assert.throws(() => checkSchema(narrowed, withNulls), 'wrap without null');
+});
+
 // A schema that drifts from the Rust types must fail this suite: each
 // mutation flips the verdict on a plan whose validity is known.
 test('plan schema mutations flip validation verdicts', async () => {

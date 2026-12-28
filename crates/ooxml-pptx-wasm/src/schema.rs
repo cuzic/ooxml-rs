@@ -47,7 +47,8 @@ pub(crate) fn object(properties: Vec<(&str, Value)>, required: &[&str]) -> Value
 }
 
 /// The schema of an `Option<T>` field: `T` or null. Serde accepts an explicit
-/// null for every `Option` field and treats a missing one as `None`.
+/// null for every `Option` field and treats a missing one as `None`. A sibling
+/// `enum` still constrains null in JSON Schema, so null joins it too.
 pub(crate) fn opt(inner: Value) -> Value {
     let Value::Object(mut map) = inner else { unreachable!("plan schemas are objects") };
     match map.get_mut("anyOf") {
@@ -61,6 +62,9 @@ pub(crate) fn opt(inner: Value) -> Value {
             };
             types.push(json!("null"));
             map.insert("type".to_owned(), Value::Array(types));
+            if let Some(Value::Array(values)) = map.get_mut("enum") {
+                values.push(Value::Null);
+            }
         }
     }
     Value::Object(map)
@@ -197,8 +201,14 @@ mod tests {
         assert!(at(&format!("{objects}/paragraphs/items/properties/align/enum")).contains(&json!("l")));
         assert!(at(&format!("{runs}/u/enum")).contains(&json!("sng")));
         assert!(at(&format!("{runs}/color/properties/scheme/enum")).contains(&json!("accent1")));
-        assert_eq!(at(&format!("{objects}/body/properties/wrap/enum")), ["square", "none"]);
-        assert_eq!(at(&format!("{objects}/body/properties/autofit/enum")), ["none", "normal", "shape"]);
+        assert_eq!(
+            at(&format!("{objects}/body/properties/wrap/enum")),
+            [json!("square"), json!("none"), Value::Null]
+        );
+        assert_eq!(
+            at(&format!("{objects}/body/properties/autofit/enum")),
+            [json!("none"), json!("normal"), json!("shape"), Value::Null]
+        );
     }
 
     #[test]
@@ -206,10 +216,29 @@ mod tests {
         let schema = plan_schema();
         let body = "/properties/slides/items/properties/objects/items/properties/body/properties";
         for value in schema.pointer(&format!("{body}/wrap/enum")).unwrap().as_array().unwrap() {
-            serde_json::from_value::<Wrap>(value.clone()).unwrap();
+            serde_json::from_value::<Option<Wrap>>(value.clone()).unwrap();
         }
         for value in schema.pointer(&format!("{body}/autofit/enum")).unwrap().as_array().unwrap() {
-            serde_json::from_value::<Fit>(value.clone()).unwrap();
+            serde_json::from_value::<Option<Fit>>(value.clone()).unwrap();
+        }
+    }
+
+    #[test]
+    fn optional_enums_accept_explicit_null() {
+        use ooxml_schema::dml;
+        // Serde decodes an explicit null as `None` for every `Option` field,
+        // whether the inner type is a hand-written string enum or a token enum.
+        assert!(serde_json::from_value::<Option<Wrap>>(Value::Null).unwrap().is_none());
+        assert!(
+            serde_json::from_value::<Option<Token<dml::TextAnchoringTypeValues>>>(Value::Null)
+                .unwrap()
+                .is_none()
+        );
+        // `enum` still constrains null in JSON Schema, so `opt` adds it there.
+        for schema in [Wrap::schema(), Token::<dml::TextAnchoringTypeValues>::schema()] {
+            let field = opt(schema);
+            assert!(field["type"].as_array().unwrap().contains(&json!("null")));
+            assert!(field["enum"].as_array().unwrap().contains(&Value::Null));
         }
     }
 

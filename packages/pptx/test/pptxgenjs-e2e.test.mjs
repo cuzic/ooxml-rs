@@ -10,10 +10,10 @@ import PptxGenJS, { PptxGenJSCompatError } from '@ooxml-rs/pptx/pptxgenjs';
 const reader = fileURLToPath(new URL('./pptxgenjs-readback.py', import.meta.url));
 
 // The read-back test needs python-pptx (pinned in CI's venv by ci-node.sh).
-// Where it is not importable the asserts cannot run, so that test skips loudly
-// instead of failing on ModuleNotFoundError; the asserts themselves are
-// unchanged and still run wherever the prerequisite exists. The import above
-// stays unconditional, so broken packaging or Wasm initialization fails here.
+// Where it is not importable the read-back asserts cannot run, so only that
+// test skips loudly instead of failing on ModuleNotFoundError; the Node write
+// asserts run unconditionally. The import above stays unconditional, so broken
+// packaging or Wasm initialization fails here.
 const havePptx = (() => {
   try {
     execFileSync('python3', ['-I', '-c', 'import pptx'], { stdio: 'ignore' });
@@ -25,9 +25,7 @@ const havePptx = (() => {
 const needsPptx = { skip: !havePptx && 'python-pptx is not importable by python3' };
 if (!havePptx) console.warn('pptxgenjs-e2e: skipping read-back tests (no python-pptx)');
 
-test('Wasm writes readable decks through all Node paths', needsPptx, async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+function buildExampleDeck() {
   const deck = new PptxGenJS();
   deck.layout = 'LAYOUT_WIDE';
   deck.title = 'Research & design';
@@ -45,6 +43,27 @@ test('Wasm writes readable decks through all Node paths', needsPptx, async t => 
     { text: 'First', options: { breakLine: true } },
     { text: 'Second', options: { fontSize: 18, color: '654321' } },
   ], { x: 0, y: 1, w: '50%', h: 3, ...style });
+  return deck;
+}
+
+test('Wasm writes decks through all Node paths', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const deck = buildExampleDeck();
+  const bytes = await deck.write({ outputType: 'uint8array' });
+  assert.equal(bytes.constructor, Uint8Array);
+  const buffer = await deck.write({ outputType: 'nodebuffer' });
+  assert.ok(Buffer.isBuffer(buffer));
+  const stream = await deck.stream();
+  assert.ok(Buffer.isBuffer(stream));
+  const fileName = join(dir, 'example');
+  assert.equal(await deck.writeFile({ fileName }), fileName + '.pptx');
+});
+
+test('Wasm writes readable decks through all Node paths', needsPptx, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const deck = buildExampleDeck();
 
   const start = Date.now();
   const bytes = await deck.write({ outputType: 'uint8array' });

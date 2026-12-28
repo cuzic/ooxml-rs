@@ -1038,3 +1038,6 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   XML-legal characters) stay in Rust validation only.
 - JS: every `pptxgenjs-model` plan is validated against the schema, plus negative
   cases per rejection class and schema-mutation tests that flip verdicts both ways.
+- Optional enum fields accept an explicit null: `opt` adds null to the `enum`
+  list as well as the `type` list, matching serde's `Option` decoding. Rust and
+  JS tests cover a hand-written enum (`Wrap`) and a token enum.

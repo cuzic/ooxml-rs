@@ -418,7 +418,8 @@
                         "dgm",
                         "media",
                         "sldImg",
-                        "pic"
+                        "pic",
+                        null
                       ],
                       "type": [
                         "string",
@@ -484,7 +485,8 @@
                                 "dk1",
                                 "lt1",
                                 "dk2",
-                                "lt2"
+                                "lt2",
+                                null
                               ],
                               "type": [
                                 "string",
@@ -549,7 +551,8 @@
                             "dk1",
                             "lt1",
                             "dk2",
-                            "lt2"
+                            "lt2",
+                            null
                           ],
                           "type": [
                             "string",
@@ -584,7 +587,8 @@
                       "enum": [
                         "t",
                         "ctr",
-                        "b"
+                        "b",
+                        null
                       ],
                       "type": [
                         "string",
@@ -607,7 +611,8 @@
                     "wrap": {
                       "enum": [
                         "square",
-                        "none"
+                        "none",
+                        null
                       ],
                       "type": [
                         "string",
@@ -618,7 +623,8 @@
                       "enum": [
                         "none",
                         "normal",
-                        "shape"
+                        "shape",
+                        null
                       ],
                       "type": [
                         "string",
@@ -641,7 +647,8 @@
                           "just",
                           "justLow",
                           "dist",
-                          "thaiDist"
+                          "thaiDist",
+                          null
                         ],
                         "type": [
                           "string",
@@ -703,7 +710,8 @@
                                 "dotDotDashHeavy",
                                 "wavy",
                                 "wavyHeavy",
-                                "wavyDbl"
+                                "wavyDbl",
+                                null
                               ],
                               "type": [
                                 "string",
@@ -738,7 +746,8 @@
                                     "dk1",
                                     "lt1",
                                     "dk2",
-                                    "lt2"
+                                    "lt2",
+                                    null
                                   ],
                                   "type": [
                                     "string",
