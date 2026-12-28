@@ -75,7 +75,7 @@ enum Content {
     TypedBreak(&'static str),
 }
 
-struct PlannedRun<'a> {
+pub(crate) struct PlannedRun<'a> {
     style: Option<&'a str>,
     format: ContainerPlan,
     content: Vec<Content>,
@@ -103,12 +103,12 @@ impl PlannedRun<'_> {
 }
 
 pub(crate) struct ParagraphPlan<'a> {
-    format: ContainerPlan,
-    runs: Vec<PlannedRun<'a>>,
+    pub(crate) format: ContainerPlan,
+    pub(crate) runs: Vec<PlannedRun<'a>>,
 }
 
 impl ParagraphPlan<'_> {
-    fn write(&self, p: &mut LensMut<'_, P>) -> Result<()> {
+    pub(crate) fn write(&self, p: &mut LensMut<'_, P>) -> Result<()> {
         if !self.format.props.is_empty() {
             let mut props = p.get_or_insert::<ParagraphProperties>()?;
             for op in &self.format.props {
@@ -123,7 +123,7 @@ impl ParagraphPlan<'_> {
 }
 
 impl Document {
-    fn plan_new_runs<'a>(&self, runs: &'a [NewRun]) -> Result<Vec<PlannedRun<'a>>> {
+    pub(crate) fn plan_new_runs<'a>(&self, runs: &'a [NewRun]) -> Result<Vec<PlannedRun<'a>>> {
         let mut plans = Vec::with_capacity(runs.len());
         for run in runs {
             if run.pieces.is_empty() {
