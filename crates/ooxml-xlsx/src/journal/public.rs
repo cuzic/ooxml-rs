@@ -238,6 +238,34 @@ impl Journal {
         self.inner.shadow().edit_refusal()
     }
 
+    // ADR-0039 G-R2
+    /// The sheet's merged ranges, as of the logged ops.
+    pub fn merged_ranges(&mut self, sheet: SheetRef<'_>) -> Result<Vec<CellRange>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| Ok(w.merged_ranges())))
+    }
+
+    // ADR-0039 G-R3
+    /// One entry per stored `<col>` element, as written (not expanded); 0-based.
+    pub fn column_ranges(&mut self, sheet: SheetRef<'_>) -> Result<Vec<crate::ColumnRange>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.column_ranges()))
+    }
+
+    // ADR-0039 G-R3
+    /// The rows that carry a height or `hidden` (0-based).
+    pub fn row_dimensions(&mut self, sheet: SheetRef<'_>) -> Result<Vec<crate::RowDimension>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.row_dimensions()))
+    }
+
+    // ADR-0039 G-R4
+    /// The pane of the first `sheetView`, if any.
+    pub fn pane(&mut self, sheet: SheetRef<'_>) -> Result<Option<crate::Pane>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.pane()))
+    }
+
     // ---- writes ----
 
     /// As [`Workbook::write_cells`]: one atomic batch, one op. A
@@ -675,5 +703,72 @@ mod tests {
         j.truncate(0).unwrap();
         assert_eq!(j.sheet_names().unwrap(), ["Sheet1"]);
         assert_eq!(j.current_seq(), 0);
+    }
+
+    // ADR-0039 G-R2..G-R4
+    fn sheet_read_journal() -> Journal {
+        use crate::journal::op::{BarrierCall, ColCall, OpInput, OpKind, RowCall};
+        let mut j = Journal::from_bytes(crate::journal::tests::fixtures::oracle_workbook("A1:C5")).unwrap();
+        let ops = [
+            OpKind::Row { row: 1, call: RowCall::Height(30.0) },
+            OpKind::Cols { first: 3, last: 3, call: ColCall::Width(20.0) },
+            OpKind::Barrier { range: Some("F1:G2".into()), call: BarrierCall::Merge },
+            OpKind::Barrier { range: None, call: BarrierCall::FreezePanes(1, 2) },
+        ];
+        for kind in ops {
+            j.inner.append(Api::Native, OpInput { sheet: 0, kind }).unwrap();
+        }
+        j
+    }
+
+    #[test]
+    fn sheet_reads_see_the_session_and_change_nothing() {
+        let mut j = sheet_read_journal();
+        let before = j.to_bytes().unwrap();
+        let s = SheetRef::Index(0);
+        let r = |a| CellRange::parse(a).unwrap();
+        assert_eq!(j.merged_ranges(s).unwrap(), [r("B4:C4"), r("F1:G2")]);
+        let cols = j.column_ranges(s).unwrap();
+        assert_eq!(cols.len(), 2);
+        assert_eq!((cols[0].first, cols[0].last, cols[0].width, cols[0].custom_width), (1, 1, Some(10.0), true));
+        assert_eq!((cols[1].first, cols[1].width, cols[1].hidden), (3, Some(20.0), false));
+        let rows = j.row_dimensions(s).unwrap();
+        assert_eq!(rows, [crate::RowDimension { row: 1, height: Some(30.0), hidden: false }]);
+        let pane = j.pane(s).unwrap().unwrap();
+        assert_eq!((pane.frozen_rows, pane.frozen_cols, pane.state), (1, 2, crate::PaneState::Frozen));
+        assert_eq!(pane.top_left_cell, Some(CellIndex { row: 1, col: 2 }));
+        assert_eq!(j.pane(SheetRef::Index(1)).unwrap(), None);
+        assert_eq!(j.to_bytes().unwrap(), before, "reads change nothing");
+    }
+
+    #[test]
+    fn sheet_reads_refuse_an_unknown_sheet_unchanged() {
+        let mut j = sheet_read_journal();
+        let before = j.to_bytes().unwrap();
+        let bad = SheetRef::Name("Nope");
+        assert!(j.merged_ranges(bad).is_err());
+        assert!(j.column_ranges(bad).is_err());
+        assert!(j.row_dimensions(SheetRef::Index(9)).is_err());
+        assert!(j.pane(bad).is_err());
+        assert_eq!(j.to_bytes().unwrap(), before);
+    }
+
+    /// Round 1 m1, n1: a pane without `state` is `Split`, `frozenSplit` is read, and the
+    /// first `sheetView` is the one read whatever its `workbookViewId`.
+    #[test]
+    fn pane_states_are_read_from_the_first_view() {
+        use crate::journal::tests::fixtures::{custom_styles, package};
+        let read = |view: &str| {
+            let sheet = format!(r#"<sheetViews><sheetView workbookViewId="3">{view}</sheetView></sheetViews><sheetData/>"#);
+            let bytes = package(&[("Sheet1", sheet)], &[], None, &custom_styles(false));
+            Journal::from_bytes(bytes).unwrap().pane(SheetRef::Index(0)).unwrap().unwrap()
+        };
+        let c5 = Some(CellIndex { row: 4, col: 2 });
+        let split = read(r#"<pane xSplit="2400" ySplit="1200" topLeftCell="C5"/>"#);
+        assert_eq!((split.state, split.frozen_rows, split.frozen_cols, split.top_left_cell), (crate::PaneState::Split, 0, 0, c5));
+        let explicit = read(r#"<pane xSplit="2400" topLeftCell="C5" state="split"/>"#);
+        assert_eq!(explicit.state, crate::PaneState::Split);
+        let fs = read(r#"<pane xSplit="2" ySplit="4" topLeftCell="C5" state="frozenSplit"/>"#);
+        assert_eq!((fs.state, fs.frozen_rows, fs.frozen_cols, fs.top_left_cell), (crate::PaneState::FrozenSplit, 4, 2, c5));
     }
 }
