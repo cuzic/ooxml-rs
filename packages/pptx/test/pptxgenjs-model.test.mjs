@@ -466,6 +466,22 @@ test('rectRadius uses the adj guide on round1Rect for shapes and text', async ()
   assert.deepEqual((await text({ ...options, shape: 'round1Rect' })).geometry, expected);
 });
 
+for (const method of ['addShape', 'addText']) {
+  test(method + ' rejects rectRadius adjustments outside i64 before recording', async () => {
+    const { pres, plan } = fixture();
+    const slide = pres.addSlide().addText('kept');
+    const before = await plan();
+    for (const rectRadius of [1e14, 2 ** 63 / 100000]) {
+      const options = { w: 1, h: 1, rectRadius };
+      assert.throws(() => method === 'addShape'
+        ? slide.addShape('roundRect', options)
+        : slide.addText('x', { ...options, shape: 'roundRect' }),
+        refusal('INVALID_VALUE', 'slide.' + method, 'rectRadius'));
+      assert.deepEqual(await plan(), before);
+    }
+  });
+}
+
 test('rectRadius is refused without an adj guide and for unusable values', async () => {
   const { pres, plan } = fixture();
   const slide = pres.addSlide().addText('kept');

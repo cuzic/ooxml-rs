@@ -1035,7 +1035,7 @@ stripped; missing/invalid `type` refused).
 
 New JS refusals: `INVALID_VALUE` for a truthy `rectRadius` on a preset lacking
 the exact `adj` guide (`roundRect` and `round1Rect` both support it),
-non-finite/negative/unrepresentable `rectRadius`/`rotate`, non-boolean flips,
+non-finite/negative/unrepresentable (including an adj outside i64 for rectRadius) `rectRadius`/`rotate`, non-boolean flips,
 `dashType` outside the upstream eight, arrowheads outside the six, shadow
 `angle`/`opacity` outside 0–359/0–1, non-numeric shadow values including `NaN`,
 and invalid shadow colours including scheme names and falsy non-hex values

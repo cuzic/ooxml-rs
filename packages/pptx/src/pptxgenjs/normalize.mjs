@@ -185,7 +185,8 @@ function frame(api, preset, o, size, index) {
       api, 'rectRadius', o.rectRadius);
     check(adjPresets.has(preset), api, 'rectRadius', o.rectRadius);
     const adj = Math.round((o.rectRadius * 914400 * 100000) / Math.min(rect.cx, rect.cy));
-    check(Number.isFinite(adj), api, 'rectRadius', o.rectRadius);
+    // The plan uses i64. Its inclusive maximum rounds to 2 ** 63 in JS.
+    check(adj >= -(2 ** 63) && adj < 2 ** 63, api, 'rectRadius', o.rectRadius);
     geometry = { preset, adj: [['adj', adj]] };
   }
   // Shapes have null text (src/gen-objects.ts:676), so src/gen-xml.ts:1160
