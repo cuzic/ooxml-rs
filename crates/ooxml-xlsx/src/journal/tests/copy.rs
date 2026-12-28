@@ -61,11 +61,12 @@ fn check(base: &[u8], ops: &[OpInput]) -> Vec<u8> {
 
 /// Oracle 1 with a mutant on: `true` when it holds.
 fn holds_with(base: &[u8], ops: &[OpInput], m: SheetMutant) -> bool {
+    // outside catch_unwind: a skip must not be swallowed (it would leave the test logged as a skip while a later real failure counts as one)
+    crate::mutant_env::own();
     let (base, ops) = (base.to_vec(), ops.to_vec());
     std::panic::catch_unwind(move || {
         let mut p = Pair::new(&base);
         p.j.sheet_mutant = Some(m);
-        crate::mutant_env::own();
         for op in ops {
             let _ = p.step(op);
         }

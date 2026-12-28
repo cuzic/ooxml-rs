@@ -45,9 +45,9 @@ pub(crate) fn own() {
 }
 
 /// `named_mutant!(Enum, "file.rs", [A, B])` after the enum's definition (`"file.rs"` is the file
-/// holding it; `None` variants are not mutants and stay out of the list).
+/// holding it; `None` and the `except [..]` variants are not mutants and stay out of the list).
 macro_rules! named_mutant {
-    ($e:ident, $src:literal, [$($v:ident),* $(,)?]) => {
+    ($e:ident, $src:literal, [$($v:ident),* $(,)?] $(, except [$($x:ident),*])?) => {
         impl $crate::mutant_env::Named for $e {
             const NAME: &'static str = stringify!($e);
             const ALL: &'static [Self] = &[$(Self::$v),*];
@@ -58,14 +58,16 @@ macro_rules! named_mutant {
                 let src = include_str!($src);
                 let start = src.find(concat!("enum ", stringify!($e), " {")).expect("enum in its file");
                 let body = &src[start..];
-                let body = &body[..body.find("\n}").or_else(|| body.find("\n    }")).unwrap()];
+                // the enum's closing brace: top level (`\n}`) or inside a `mod` (`\n    }`), whichever comes first
+                let end = [body.find("\n}"), body.find("\n    }")].into_iter().flatten().min().unwrap();
+                let body = &body[..end];
                 let mut found: Vec<&str> = body
                     .lines()
                     .skip(1)
                     .map(str::trim)
                     .filter(|l| !l.is_empty() && !l.starts_with("//") && !l.starts_with("#["))
                     .map(|l| l.trim_end_matches(','))
-                    .filter(|v| *v != "None")
+                    .filter(|v| *v != "None" $($(&& *v != stringify!($x))*)?)
                     .collect();
                 let mut listed: Vec<String> = <super::$e as $crate::mutant_env::Named>::ALL.iter().map(|v| format!("{v:?}")).collect();
                 found.sort_unstable();
@@ -85,3 +87,36 @@ macro_rules! named_mutant {
     };
 }
 pub(crate) use named_mutant;
+
+#[cfg(test)]
+mod registered_tests {
+    /// Every `*Mutant` enum in `src/` is registered with `named_mutant!` (a new one would
+    /// otherwise be invisible to `tools/mutation-parity.sh`). `prefilter_mode::Mode` is
+    /// registered by hand: its name does not end in `Mutant`.
+    #[test]
+    fn every_mutant_enum_is_registered() {
+        fn walk(dir: &std::path::Path, out: &mut String) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push_str(&std::fs::read_to_string(&p).unwrap());
+                }
+            }
+        }
+        let mut all = String::new();
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
+        let mut names = Vec::new();
+        for (i, _) in all.match_indices("enum ") {
+            let name: String = all[i + 5..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            if name.ends_with("Mutant") {
+                names.push(name);
+            }
+        }
+        assert!(names.len() >= 8, "found only {names:?}");
+        for n in names {
+            assert!(all.contains(&format!("named_mutant!({n},")), "enum {n} is not registered with named_mutant!");
+        }
+    }
+}

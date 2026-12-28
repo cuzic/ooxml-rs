@@ -14,8 +14,9 @@
 # is NOT done here. It needs a rebuild per mutant and `cargo install --locked cargo-mutants`;
 # add it as a second loop that writes into the same report.
 #
-# PR mode = OOXML_PR_MODE=1. Today nothing reads it (#739 step 7 will define it), so PR and
-# FULL results are identical and the FULL column is the baseline kill set to keep.
+# PR mode = OOXML_PR_MODE=1 plus the OOXML_J*_CASES limits at 1/4 (see mutation-parity-run.py).
+# Nothing reads OOXML_PR_MODE yet: the skipping of coverage/generator tests (#739 step 7) is not
+# modelled, so this tool must be updated when step 7 lands. FULL = the default case counts.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" CARGO_PROFILE_DEV_OPT_LEVEL=1
@@ -33,7 +34,12 @@ while [ $# -gt 0 ]; do
 done
 mkdir -p "$work"
 tsv="$work/results.tsv"
-touch "$tsv"
+# m5: results are only valid for one commit (plus its uncommitted state); MP_FORCE=1 reuses a file anyway.
+stamp="# $(git rev-parse HEAD)$(git diff --quiet HEAD -- crates tools || echo -dirty)"
+if [ -s "$tsv" ] && [ "$(head -1 "$tsv")" != "$stamp" ] && [ -z "${MP_FORCE:-}" ]; then
+  echo "$tsv is from another commit ($(head -1 "$tsv")); delete it or set MP_FORCE=1" >&2; exit 1
+fi
+[ -s "$tsv" ] || echo "$stamp" >"$tsv"
 limit="${MP_TIMEOUT:-1200}"   # seconds per run; a run that hangs counts as killed
 
 if [ -z "$one" ]; then
@@ -52,6 +58,8 @@ one_mutant() {
   local m="$1"
   read -r pk ps pl < <(run "$m" 1)
   if [ "$pk" = 1 ]; then fk="-"; fs="-"; fl="-"; else read -r fk fs fl < <(run "$m" 0); fi
+  # 2 = abnormal exit that is no test failure (m1): an error, not a survivor
+  if [ "$pk" = 2 ] || [ "$fk" = 2 ]; then echo "$m: the test binary exited abnormally (pr=$pk full=$fk)" >&2; exit 1; fi
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$m" "$pk" "$ps" "$pl" "$fk" "$fs" "$fl" >>"$tsv"
   echo "$m pr=$pk(${ps}s) full=$fk(${fs}s) load=$pl"
 }
@@ -79,15 +87,17 @@ for m in "${all[@]}"; do
   pending+=("$m")
 done
 for ((i = 0; i < ${#pending[@]}; i += batch)); do
-  tools/heavy.sh bash -c 'for m; do "$0" --one "$m"; done' "$0" "${pending[@]:i:batch}"
+  tools/heavy.sh bash -c 'set -e; for m; do "$0" --one "$m"; done' "$0" "${pending[@]:i:batch}"
 done
 
 python3 -I - "$tsv" "$out" "$(uptime)" <<'PY'
 import sys
-rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1]) if l.strip()]
+rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1]) if l.strip() and not l.startswith("#")]
 def yn(k): return {"1": "killed", "0": "survives", "-": "(PR kill implies FULL)"}[k]
 o = ["# 名前付き変異のパリティ (#753 part 1)", "",
-     "`tools/mutation-parity.sh` の出力。PR モード (`OOXML_PR_MODE=1`) はまだ何も変えないので、PR 列と FULL 列は同じ集合になる。FULL 列が、手順 7 で守る基準線。", "",
+     "`tools/mutation-parity.sh` の出力。PR = `OOXML_PR_MODE=1` と `OOXML_J0/J1/J2/J2B/J3/J3C_CASES` を既定値の 1/4、FULL = 既定の件数。"
+     "`OOXML_PR_MODE` を読むテストはまだ無く、手順 7 の「網羅・生成テストの skip」は模していない (手順 7 が入ったら道具を更新する)。"
+     "PR で殺した変異は FULL でも殺すとみなし、FULL は PR の生き残りにだけ回す。", "",
      "実行終了時の負荷: `%s`" % sys.argv[3], "",
      "| 変異 | PR で殺す | FULL で殺す | PR 秒 | FULL 秒 | 負荷 (1 分) |", "| --- | --- | --- | --- | --- | --- |"]
 fk = 0
@@ -95,11 +105,15 @@ for m, pk, ps, pl, k, s, l in rows:
     full = pk if k == "-" else k
     fk += full == "1"
     o.append(f"| `{m}` | {yn(pk)} | {yn(k) if k != '-' else yn('1')} | {ps} | {s} | {pl} |")
-o += ["", f"FULL が殺す: {fk} / {len(rows)}", "", "## FULL でも生き残る変異 (死んだ hook か等価変異)", ""]
+pk_n = sum(r[1] == "1" for r in rows)
+miss = [r[0] for r in rows if r[1] == "0" and r[4] == "1"]
+o += ["", f"FULL が殺す: {fk} / {len(rows)}。PR が殺す: {pk_n} / {len(rows)}。", "",
+      "## FULL は殺すが PR は取りこぼす変異", ""] + ([f"- `{m}`" for m in miss] or ["なし"]) + [
+      "", "## FULL でも生き残る変異 (死んだ変異、等価変異、この道具では測れないもの)", ""]
 dead = [m for m, pk, ps, pl, k, s, l in rows if (pk if k == "-" else k) == "0"]
 why = {  # checked by hand, 2026-12-28; a survivor not listed here still needs a look
-    "Hook::RowVmCellsKept": "専用テスト (`row_move.rs` の `killed(...)`) が自分で hook を立てるので、`OOXML_MUTANT` 下では skip する。専用テストでだけ殺せる。",
-    "NarrowMutant::CensusKeepsSpill": "専用テスト (`narrow.rs` の `with_mutant`) が自分で立てるので skip する。専用テストでだけ殺せる。",
+    "Hook::RowVmCellsKept": "この道具では測れない (盲点): 専用テスト (`row_move.rs` の `killed(...)`) が自分で hook を立てるので、`OOXML_MUTANT` 下では skip する。PR でも専用テストを残す。",
+    "NarrowMutant::CensusKeepsSpill": "この道具では測れない (盲点): 専用テスト (`narrow.rs` の `with_mutant`) が自分で立てるので skip する。PR でも専用テストを残す。",
     "SaveMutant::R1SkipGroup": "`ledger.rs` が「観測できない (kills == 0)」ことを検査している等価変異。",
     "SaveMutant::RestoreKeepsDirty": "どこからも読まれない死んだ変異 (`Hook::KeepDirty` に置き換わった)。",
 }
