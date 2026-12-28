@@ -402,6 +402,28 @@ fn phase2_part1(out: &Path, push: &mut dyn FnMut(&'static str, &'static str, Str
     let p = |i| ParaRef::new(StoryIndex::MAIN, i);
     let para = |t: &str| format!("<w:p><w:r><w:t>{t}</w:t></w:r></w:p>");
     let body = |n: usize| (1..=n).map(|i| para(&format!("Paragraph {i}. The quick brown fox jumps over the lazy dog."))).collect::<String>();
+    use ooxml_docx::{Orientation, PageMargins, PageSize, Prop, SectionFormat};
+    let mut doc = synthetic_with_sect(&body(4), "<w:sectPr/>")?;
+    doc.insert_section_break(p(1), SectionBreak::Continuous)?;
+    for (i, width, height, orientation, kind) in [
+        (0, 12240, 15840, Orientation::Portrait, SectionBreak::NextPage),
+        (1, 16838, 11906, Orientation::Landscape, SectionBreak::OddPage),
+    ] {
+        doc.format_section(i, &SectionFormat {
+            page_size: Prop::Set(PageSize { width, height, orientation: Some(orientation) }),
+            margins: Prop::Set(PageMargins {
+                top: 1440, right: 900, bottom: 1080, left: width / 10, header: 720, footer: 600, gutter: 120,
+            }),
+            kind: Prop::Set(kind),
+            title_page: Prop::Set(i == 1),
+        })?;
+    }
+    save(&doc, out, "section-format.docx")?;
+    push(
+        "section-format.docx", "",
+        "Formatted two sections with different paper sizes and margins.".into(),
+        "Paragraphs 1–2 are portrait Letter. Paragraphs 3–4 start on an odd landscape A4 page with a wider left margin and Different First Page enabled.",
+    );
     // 21/22: nextPage and continuous breaks in a landscape section with page numbering starting at 5
     for (file, kind, label) in [
         ("21-section-break-next-page.docx", SectionBreak::NextPage, "nextPage"),

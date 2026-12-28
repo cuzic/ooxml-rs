@@ -9,6 +9,7 @@
 use ooxml_core::name::MC_ALTERNATE_CONTENT;
 use ooxml_core::{ChildOf, Content, ElementSpec, LensMut, QName, RawItem, RawNode};
 use ooxml_schema::wml::{
+    self, SectionProperties,
     Bold, BoldComplexScript, Color as ColorEl, FontSize, FontSizeComplexScript, Highlight as HighlightEl,
     Indentation, Italic, ItalicComplexScript, Justification, KeepLines, KeepNext, NS_W, Paragraph as P,
     ParagraphProperties, ParagraphStyleId, Run as R, RunFonts, RunProperties, RunStyle, SpacingBetweenLines, Strike,
@@ -269,6 +270,10 @@ pub(crate) enum Kind {
     Spacing,
     Ind,
     Jc,
+    SectType,
+    PgSz,
+    PgMar,
+    TitlePg,
 }
 
 impl Kind {
@@ -293,6 +298,10 @@ impl Kind {
             Kind::Spacing => SpacingBetweenLines::QNAME,
             Kind::Ind => Indentation::QNAME,
             Kind::Jc => Justification::QNAME,
+            Kind::SectType => wml::SectionType::QNAME,
+            Kind::PgSz => wml::PageSize::QNAME,
+            Kind::PgMar => wml::PageMargin::QNAME,
+            Kind::TitlePg => wml::TitlePage::QNAME,
         }
     }
 }
@@ -377,7 +386,13 @@ impl<'a> Planner<'a> {
         // U3 permits a new sibling, while retaining the existing direct
         // property edit guard and refusing properties supplied by a branch.
         if branch_supplies(c, q) || (first.is_some() && c.elements().any(|e| e.is(MC_ALTERNATE_CONTENT))) {
-            let parent = if c.is(RunProperties::QNAME) { RunProperties::QNAME } else { ParagraphProperties::QNAME };
+            let parent = if c.is(RunProperties::QNAME) {
+                RunProperties::QNAME
+            } else if c.is(SectionProperties::QNAME) {
+                SectionProperties::QNAME
+            } else {
+                ParagraphProperties::QNAME
+            };
             return Err(Error::Core(ooxml_core::Error::UnresolvedSibling(parent)));
         }
         if found.next().is_some() {
@@ -400,7 +415,7 @@ impl<'a> Planner<'a> {
         self.plan.props.push(PropPlan { kind, existing: existing.map(|(i, _)| i), remove_element: false, set, remove });
     }
 
-    fn clear(&mut self, kind: Kind) -> Result<()> {
+    pub(crate) fn clear(&mut self, kind: Kind) -> Result<()> {
         if let Some((i, _)) = self.existing(kind)? {
             self.plan.props.push(PropPlan { kind, existing: Some(i), remove_element: true, set: vec![], remove: vec![] });
         }
@@ -746,6 +761,19 @@ pub(crate) fn apply_rpr(rpr: &mut LensMut<'_, RunProperties>, op: &PropPlan) -> 
         RStyle => RunStyle, RFonts => RunFonts, B => Bold, BCs => BoldComplexScript, I => Italic,
         ICs => ItalicComplexScript, Strike => Strike, Color => ColorEl, Sz => FontSize,
         SzCs => FontSizeComplexScript, Highlight => HighlightEl, U => UnderlineEl, VertAlign => VerticalTextAlignment)
+}
+
+pub(crate) fn apply_section(sect: &mut LensMut<'_, SectionProperties>, plan: &ContainerPlan) -> Result<()> {
+    for op in plan.props.iter().filter(|op| op.existing.is_none()) {
+        let idx = slot_index::<SectionProperties>(sect.node(), op.kind.qname());
+        dispatch!(op.kind, check_one (sect, idx);
+            SectType => wml::SectionType, PgSz => wml::PageSize, PgMar => wml::PageMargin, TitlePg => wml::TitlePage)?;
+    }
+    for op in &plan.props {
+        dispatch!(op.kind, apply_one (sect, op);
+            SectType => wml::SectionType, PgSz => wml::PageSize, PgMar => wml::PageMargin, TitlePg => wml::TitlePage)?;
+    }
+    Ok(())
 }
 
 fn check_ppr(ppr: &LensMut<'_, ParagraphProperties>, op: &PropPlan) -> ooxml_core::Result<()> {

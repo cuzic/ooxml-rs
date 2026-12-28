@@ -9,6 +9,7 @@ from sys import argv
 from zipfile import ZipFile
 
 from docx import Document
+from docx.enum.section import WD_ORIENT, WD_SECTION
 from docx.oxml.ns import qn
 from lxml import etree
 
@@ -25,8 +26,26 @@ def check(directory):
     ]
     print("python-docx paragraph-local mc:Ignorable read-back passed")
 
+    check_sections(read(Path(directory) / "section-format.docx"))
     check_controls(Path(directory))
     check_fields(Path(directory))
+
+
+def check_sections(doc):
+    first, second = doc.sections
+    for section, width, height, orientation, kind, title in [
+        (first, 12240, 15840, WD_ORIENT.PORTRAIT, WD_SECTION.NEW_PAGE, False),
+        (second, 16838, 11906, WD_ORIENT.LANDSCAPE, WD_SECTION.ODD_PAGE, True),
+    ]:
+        assert (section.page_width.twips, section.page_height.twips) == (width, height)
+        assert section.orientation == orientation
+        assert section.start_type == kind
+        assert section.different_first_page_header_footer is title
+        assert (
+            section.top_margin.twips, section.right_margin.twips, section.bottom_margin.twips,
+            section.left_margin.twips, section.header_distance.twips, section.footer_distance.twips,
+            section.gutter.twips,
+        ) == (1440, 900, 1080, width // 10, 720, 600, 120)
 
 
 def check_controls(directory):

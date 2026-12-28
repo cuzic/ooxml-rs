@@ -758,3 +758,132 @@ fn copying_a_hidden_mark_refuses_only_when_creating_its_text_run() {
         assert_eq!(body_of(&doc), format!("{body}{new}"));
     }
 }
+
+use ooxml_docx::{Orientation, PageMargins, PageSize, Prop, SectionFormat};
+
+fn section_format() -> SectionFormat {
+    SectionFormat {
+        page_size: Prop::Set(PageSize { width: 9000, height: 12000, orientation: Some(Orientation::Landscape) }),
+        margins: Prop::Set(PageMargins {
+            top: i32::MIN, right: 2, bottom: -3, left: 4, header: 5, footer: 6, gutter: u32::MAX,
+        }),
+        kind: Prop::Set(SectionBreak::EvenPage),
+        title_page: Prop::Set(true),
+    }
+}
+
+#[test]
+fn section_format_locality() {
+    for count in [1, 3] {
+        let mut doc = open("<w:p/><w:p/><w:p/><w:sectPr><w:docGrid/></w:sectPr>");
+        for i in 0..count - 1 {
+            doc.insert_section_break(p(i), SectionBreak::Continuous).unwrap();
+        }
+        assert_eq!(doc.section_count(), count);
+        assert!(doc.section(count).is_none());
+        for i in 0..count {
+            let section = doc.section(i).unwrap();
+            assert_eq!(section.index(), i);
+            assert!(section.raw().is(ooxml_core::QName::new(W_NS, "sectPr")));
+            for f in [section_format(), SectionFormat {
+                kind: Prop::Clear, title_page: Prop::Clear, margins: Prop::Clear, page_size: Prop::Clear,
+            }] {
+                let old = body_of(&doc);
+                let start = old.match_indices("<w:sectPr").nth(i).unwrap().0;
+                let end = start + old[start..].find("</w:sectPr>").unwrap();
+                doc.format_section(i, &f).unwrap();
+                let new = body_of(&doc);
+                let (a, b, _) = diff_range(old.as_bytes(), new.as_bytes()).unwrap();
+                assert!(start <= a && b <= end);
+                let span = new[start..].split("</w:sectPr>").next().unwrap();
+                if f.kind == Prop::Clear {
+                    assert_eq!(span, "<w:sectPr><w:docGrid/>");
+                } else {
+                    for attr in ["evenPage", "landscape", "w:w=\"9000\"", "w:h=\"12000\"", "w:titlePg",
+                        "w:top=\"-2147483648\"", "w:bottom=\"-3\"", "w:gutter=\"4294967295\""] {
+                        assert!(span.contains(attr), "{span}");
+                    }
+                }
+                let bytes = doc.to_bytes().unwrap();
+                doc = Document::from_bytes(bytes.clone()).unwrap();
+                doc.format_section(i, &f).unwrap();
+                assert_eq!(doc.to_bytes().unwrap(), bytes);
+            }
+        }
+    }
+}
+
+#[test]
+fn section_format_preserves_extensions() {
+    let refs = r#"<w:headerReference w:type="default" r:id="rId1"/><w:headerReference w:type="first" r:id="rId2"/>"#;
+    let ext = r#"<w:docGrid/><x:a xmlns:x="urn:test" attr='a'/>"#;
+    let mut doc = open(&format!(r#"<w:p/><w:sectPr>{refs}<w:pgSz w:code='42' w:orient="portrait"/>{ext}</w:sectPr>"#));
+    doc.format_section(0, &section_format()).unwrap();
+    doc.format_section(0, &SectionFormat {
+        page_size: Prop::Set(PageSize { width: 1, height: 2, orientation: None }),
+        title_page: Prop::Set(false),
+        ..Default::default()
+    }).unwrap();
+    let body = body_of(&doc);
+    assert!(!body.contains("orient"));
+    for kept in [refs, ext, "w:code=\"42\"", "evenPage", "w:pgMar", "w:titlePg w:val=\"0\""] {
+        assert!(body.contains(kept), "{body}");
+    }
+}
+
+fn edit_section(d: &mut Document) -> Result<(), Error> {
+    d.format_section(0, &section_format())
+}
+
+#[test]
+fn section_format_bad_index() {
+    let mut doc = open("<w:p/><w:sectPr/>");
+    assert_matches!(refused(&mut doc, |d| d.format_section(1, &section_format())), Error::NoSuchSection(1));
+}
+
+#[test]
+fn section_format_missing() {
+    let mut doc = open("<w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:p/>");
+    assert_eq!(doc.section_count(), 1);
+    assert_matches!(refused(&mut doc, |d| d.format_section(1, &section_format())), Error::NoSectionProperties);
+}
+
+#[test]
+fn section_format_nested() {
+    for (a, b) in [
+        ("<w:tbl><w:tr><w:tc>", "</w:tc></w:tr></w:tbl>"),
+        ("<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>"),
+    ] {
+        let mut doc = open(&format!("{a}<w:p><w:pPr><w:sectPr/></w:pPr></w:p>{b}<w:sectPr/>"));
+        assert_eq!(doc.section_count(), 0);
+        assert!(doc.section(0).is_none());
+        assert_matches!(refused(&mut doc, edit_section), Error::UnsupportedContext { .. });
+    }
+}
+
+#[test]
+fn section_format_tracked() {
+    let mut doc = open("<w:p/><w:sectPr><w:sectPrChange/></w:sectPr>");
+    assert_matches!(refused(&mut doc, edit_section), Error::TrackedPropertyChange { .. });
+}
+
+#[test]
+fn section_format_duplicate() {
+    for name in ["type", "pgMar", "pgSz", "titlePg", "docGrid"] {
+        let mut doc = open(&format!("<w:p/><w:sectPr><w:{name}/><w:{name}/></w:sectPr>"));
+        assert_matches!(refused(&mut doc, edit_section), Error::DuplicateProperty { .. });
+    }
+}
+
+#[test]
+fn section_format_namespace() {
+    let xml = format!(r#"<document xmlns="{W_NS}"><body><p/><sectPr/></body></document>"#);
+    let mut doc = Document::from_bytes(package(&xml, &[])).unwrap();
+    assert_matches!(refused(&mut doc, edit_section), Error::Core(CoreError::NamespaceNotInScope(_)));
+}
+
+#[test]
+fn section_format_gate() {
+    let mut doc = open(r#"<w:p><w:fldSimple w:instr="SEQ x"/></w:p><w:sectPr/>"#);
+    assert_matches!(refused(&mut doc, edit_section), Error::StaleFieldRisk { .. });
+}

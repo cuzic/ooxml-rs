@@ -477,6 +477,27 @@ impl ooxml_core::EnumType for SectionMarkValues {
         self as usize
     }
 }
+/// `w:ST_PageOrientation` — PageOrientationValues.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PageOrientationValues {
+    /// `portrait`
+    Portrait,
+    /// `landscape`
+    Landscape,
+}
+impl ooxml_core::EnumType for PageOrientationValues {
+    const VALUES: &'static [&'static str] = &["portrait", "landscape"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::Portrait),
+            1 => Some(Self::Landscape),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
 /// `w:ST_ChapterSep` — ChapterSeparatorValues.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChapterSeparatorValues {
@@ -10845,6 +10866,60 @@ impl<'a> StrikeViewMut<'a> {
         self.0.remove_attr(Strike::ATTR_W_VAL)
     }
 }
+/// `w:CT_OnOff/w:titlePg` — Defines the TitlePage Class.
+#[derive(Debug)]
+pub enum TitlePage {}
+impl TitlePage {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for TitlePage {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "titlePg");
+    const SDK_NAME: &'static str = "w:CT_OnOff/w:titlePg";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: TitlePage::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`TitlePage`].
+#[derive(Clone, Debug)]
+pub struct TitlePageView<'a>(pub ooxml_core::Lens<'a, TitlePage>);
+impl<'a> TitlePageView<'a> {
+    /// `w:val` — On/Off Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                TitlePage::ATTR_W_VAL,
+                "true",
+                ooxml_core::value::parse_on_off,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TitlePage`]. Reads go through [`TitlePageViewMut::as_view`].
+#[derive(Debug)]
+pub struct TitlePageViewMut<'a>(pub ooxml_core::LensMut<'a, TitlePage>);
+impl<'a> TitlePageViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TitlePageView<'_> {
+        TitlePageView(self.0.as_lens())
+    }
+    /// Sets `w:val` — On/Off Value (default `true`)
+    pub fn set_val(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TitlePage::ATTR_W_VAL, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TitlePage::ATTR_W_VAL)
+    }
+}
 /// `w:CT_OnOff/w:trackRevisions` — Track Revisions to Document.
 #[derive(Debug)]
 pub enum TrackRevisions {}
@@ -13159,6 +13234,169 @@ impl<'a> StyleParagraphPropertiesViewMut<'a> {
         self.0.remove::<SpacingBetweenLines>()
     }
 }
+/// `w:CT_PageMar/w:pgMar` — Defines the PageMargin Class.
+#[derive(Debug)]
+pub enum PageMargin {}
+impl PageMargin {
+    /// `w:top`
+    pub const ATTR_W_TOP: ooxml_core::QName = ooxml_core::QName::new(NS_W, "top");
+    /// `w:right`
+    pub const ATTR_W_RIGHT: ooxml_core::QName = ooxml_core::QName::new(NS_W, "right");
+    /// `w:bottom`
+    pub const ATTR_W_BOTTOM: ooxml_core::QName = ooxml_core::QName::new(NS_W, "bottom");
+    /// `w:left`
+    pub const ATTR_W_LEFT: ooxml_core::QName = ooxml_core::QName::new(NS_W, "left");
+    /// `w:header`
+    pub const ATTR_W_HEADER: ooxml_core::QName = ooxml_core::QName::new(NS_W, "header");
+    /// `w:footer`
+    pub const ATTR_W_FOOTER: ooxml_core::QName = ooxml_core::QName::new(NS_W, "footer");
+    /// `w:gutter`
+    pub const ATTR_W_GUTTER: ooxml_core::QName = ooxml_core::QName::new(NS_W, "gutter");
+}
+impl ooxml_core::ElementSpec for PageMargin {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "pgMar");
+    const SDK_NAME: &'static str = "w:CT_PageMar/w:pgMar";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: PageMargin::ATTR_W_TOP,
+            ty: ooxml_core::SimpleType::Int32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargin::ATTR_W_RIGHT,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargin::ATTR_W_BOTTOM,
+            ty: ooxml_core::SimpleType::Int32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargin::ATTR_W_LEFT,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargin::ATTR_W_HEADER,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargin::ATTR_W_FOOTER,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargin::ATTR_W_GUTTER,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`PageMargin`].
+#[derive(Clone, Debug)]
+pub struct PageMarginView<'a>(pub ooxml_core::Lens<'a, PageMargin>);
+impl<'a> PageMarginView<'a> {
+    /// `w:top` — Top Margin Spacing
+    pub fn top(&self) -> Result<Option<i32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargin::ATTR_W_TOP, ooxml_core::value::parse_i32)
+    }
+    /// `w:right` — Right Margin Spacing
+    pub fn right(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargin::ATTR_W_RIGHT, ooxml_core::value::parse_u32)
+    }
+    /// `w:bottom` — Page Bottom Spacing
+    pub fn bottom(&self) -> Result<Option<i32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargin::ATTR_W_BOTTOM, ooxml_core::value::parse_i32)
+    }
+    /// `w:left` — Left Margin Spacing
+    pub fn left(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargin::ATTR_W_LEFT, ooxml_core::value::parse_u32)
+    }
+    /// `w:header` — Spacing to Top of Header
+    pub fn header(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargin::ATTR_W_HEADER, ooxml_core::value::parse_u32)
+    }
+    /// `w:footer` — Spacing to Bottom of Footer
+    pub fn footer(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargin::ATTR_W_FOOTER, ooxml_core::value::parse_u32)
+    }
+    /// `w:gutter` — Page Gutter Spacing
+    pub fn gutter(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargin::ATTR_W_GUTTER, ooxml_core::value::parse_u32)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`PageMargin`]. Reads go through [`PageMarginViewMut::as_view`].
+#[derive(Debug)]
+pub struct PageMarginViewMut<'a>(pub ooxml_core::LensMut<'a, PageMargin>);
+impl<'a> PageMarginViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> PageMarginView<'_> {
+        PageMarginView(self.0.as_lens())
+    }
+    /// Sets `w:top` — Top Margin Spacing
+    pub fn set_top(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(PageMargin::ATTR_W_TOP, s))
+    }
+    /// Removes `w:top`.
+    pub fn remove_top(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageMargin::ATTR_W_TOP)
+    }
+    /// Sets `w:right` — Right Margin Spacing
+    pub fn set_right(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(PageMargin::ATTR_W_RIGHT, s))
+    }
+    /// Removes `w:right`.
+    pub fn remove_right(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageMargin::ATTR_W_RIGHT)
+    }
+    /// Sets `w:bottom` — Page Bottom Spacing
+    pub fn set_bottom(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(PageMargin::ATTR_W_BOTTOM, s))
+    }
+    /// Removes `w:bottom`.
+    pub fn remove_bottom(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageMargin::ATTR_W_BOTTOM)
+    }
+    /// Sets `w:left` — Left Margin Spacing
+    pub fn set_left(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(PageMargin::ATTR_W_LEFT, s))
+    }
+    /// Removes `w:left`.
+    pub fn remove_left(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageMargin::ATTR_W_LEFT)
+    }
+    /// Sets `w:header` — Spacing to Top of Header
+    pub fn set_header(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(PageMargin::ATTR_W_HEADER, s))
+    }
+    /// Removes `w:header`.
+    pub fn remove_header(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageMargin::ATTR_W_HEADER)
+    }
+    /// Sets `w:footer` — Spacing to Bottom of Footer
+    pub fn set_footer(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(PageMargin::ATTR_W_FOOTER, s))
+    }
+    /// Removes `w:footer`.
+    pub fn remove_footer(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageMargin::ATTR_W_FOOTER)
+    }
+    /// Sets `w:gutter` — Page Gutter Spacing
+    pub fn set_gutter(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(PageMargin::ATTR_W_GUTTER, s))
+    }
+    /// Removes `w:gutter`.
+    pub fn remove_gutter(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageMargin::ATTR_W_GUTTER)
+    }
+}
 /// `w:CT_PageNumber/w:pgNumType` — Defines the PageNumberType Class.
 #[derive(Debug)]
 pub enum PageNumberType {}
@@ -13288,6 +13526,117 @@ impl<'a> PageNumberTypeViewMut<'a> {
     /// Removes `w:chapSep`.
     pub fn remove_chapter_separator(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(PageNumberType::ATTR_W_CHAP_SEP)
+    }
+}
+/// `w:CT_PageSz/w:pgSz` — Defines the PageSize Class.
+#[derive(Debug)]
+pub enum PageSize {}
+impl PageSize {
+    /// `w:w`
+    pub const ATTR_W_W: ooxml_core::QName = ooxml_core::QName::new(NS_W, "w");
+    /// `w:h`
+    pub const ATTR_W_H: ooxml_core::QName = ooxml_core::QName::new(NS_W, "h");
+    /// `w:orient`
+    pub const ATTR_W_ORIENT: ooxml_core::QName = ooxml_core::QName::new(NS_W, "orient");
+    /// `w:code`
+    pub const ATTR_W_CODE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "code");
+}
+impl ooxml_core::ElementSpec for PageSize {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "pgSz");
+    const SDK_NAME: &'static str = "w:CT_PageSz/w:pgSz";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: PageSize::ATTR_W_W,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageSize::ATTR_W_H,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageSize::ATTR_W_ORIENT,
+            ty: ooxml_core::SimpleType::Enum(
+                <PageOrientationValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageSize::ATTR_W_CODE,
+            ty: ooxml_core::SimpleType::UInt16,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`PageSize`].
+#[derive(Clone, Debug)]
+pub struct PageSizeView<'a>(pub ooxml_core::Lens<'a, PageSize>);
+impl<'a> PageSizeView<'a> {
+    /// `w:w` — Page Width
+    pub fn width(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageSize::ATTR_W_W, ooxml_core::value::parse_u32)
+    }
+    /// `w:h` — Page Height
+    pub fn height(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageSize::ATTR_W_H, ooxml_core::value::parse_u32)
+    }
+    /// `w:orient` — Page Orientation
+    pub fn orient(&self) -> Option<ooxml_core::EnumValue<'a, PageOrientationValues>> {
+        self.0.attr_enum(PageSize::ATTR_W_ORIENT)
+    }
+    /// `w:code` — Printer Paper Code
+    pub fn code(&self) -> Result<Option<u16>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageSize::ATTR_W_CODE, ooxml_core::value::parse_u16)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`PageSize`]. Reads go through [`PageSizeViewMut::as_view`].
+#[derive(Debug)]
+pub struct PageSizeViewMut<'a>(pub ooxml_core::LensMut<'a, PageSize>);
+impl<'a> PageSizeViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> PageSizeView<'_> {
+        PageSizeView(self.0.as_lens())
+    }
+    /// Sets `w:w` — Page Width
+    pub fn set_width(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(PageSize::ATTR_W_W, s))
+    }
+    /// Removes `w:w`.
+    pub fn remove_width(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageSize::ATTR_W_W)
+    }
+    /// Sets `w:h` — Page Height
+    pub fn set_height(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(PageSize::ATTR_W_H, s))
+    }
+    /// Removes `w:h`.
+    pub fn remove_height(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageSize::ATTR_W_H)
+    }
+    /// Sets `w:orient` — Page Orientation
+    pub fn set_orient(
+        &mut self,
+        v: PageOrientationValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(PageSize::ATTR_W_ORIENT, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:orient`.
+    pub fn remove_orient(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageSize::ATTR_W_ORIENT)
+    }
+    /// Sets `w:code` — Printer Paper Code
+    pub fn set_code(&mut self, v: u16) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u16(v, |s| self.0.set_attr(PageSize::ATTR_W_CODE, s))
+    }
+    /// Removes `w:code`.
+    pub fn remove_code(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageSize::ATTR_W_CODE)
     }
 }
 /// `w:CT_ParaRPr/w:rPr` — Run Properties for the Paragraph Mark.
@@ -19901,7 +20250,10 @@ impl ooxml_core::ElementSpec for SectionProperties {
 impl ooxml_core::ChildOf<SectionProperties> for FooterReference {}
 impl ooxml_core::ChildOf<SectionProperties> for HeaderReference {}
 impl ooxml_core::ChildOf<SectionProperties> for LineNumberType {}
+impl ooxml_core::ChildOf<SectionProperties> for TitlePage {}
+impl ooxml_core::ChildOf<SectionProperties> for PageMargin {}
 impl ooxml_core::ChildOf<SectionProperties> for PageNumberType {}
+impl ooxml_core::ChildOf<SectionProperties> for PageSize {}
 impl ooxml_core::ChildOf<SectionProperties> for SectionType {}
 impl ooxml_core::schema::__private::Sealed for SectionProperties {}
 impl ooxml_core::Detachable for SectionProperties {
@@ -19974,9 +20326,21 @@ impl<'a> SectionPropertiesView<'a> {
     pub fn line_number_type(&self) -> Option<LineNumberTypeView<'a>> {
         self.0.child::<LineNumberType>().map(LineNumberTypeView)
     }
+    /// First `w:titlePg` child.
+    pub fn title_page(&self) -> Option<TitlePageView<'a>> {
+        self.0.child::<TitlePage>().map(TitlePageView)
+    }
+    /// First `w:pgMar` child.
+    pub fn page_margin(&self) -> Option<PageMarginView<'a>> {
+        self.0.child::<PageMargin>().map(PageMarginView)
+    }
     /// First `w:pgNumType` child.
     pub fn page_number_type(&self) -> Option<PageNumberTypeView<'a>> {
         self.0.child::<PageNumberType>().map(PageNumberTypeView)
+    }
+    /// First `w:pgSz` child.
+    pub fn page_size(&self) -> Option<PageSizeView<'a>> {
+        self.0.child::<PageSize>().map(PageSizeView)
     }
     /// First `w:type` child.
     pub fn section_type(&self) -> Option<SectionTypeView<'a>> {
@@ -20089,6 +20453,34 @@ impl<'a> SectionPropertiesViewMut<'a> {
     pub fn remove_line_number_type(&mut self) -> bool {
         self.0.remove::<LineNumberType>()
     }
+    /// First `w:titlePg` child, mutably.
+    pub fn title_page_mut(&mut self) -> Option<TitlePageViewMut<'_>> {
+        self.0.child_mut::<TitlePage>().map(TitlePageViewMut)
+    }
+    /// Existing `w:titlePg` child, or a new one in schema position.
+    pub fn get_or_insert_title_page(
+        &mut self,
+    ) -> Result<TitlePageViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TitlePage>().map(TitlePageViewMut)
+    }
+    /// Removes the first `w:titlePg` child.
+    pub fn remove_title_page(&mut self) -> bool {
+        self.0.remove::<TitlePage>()
+    }
+    /// First `w:pgMar` child, mutably.
+    pub fn page_margin_mut(&mut self) -> Option<PageMarginViewMut<'_>> {
+        self.0.child_mut::<PageMargin>().map(PageMarginViewMut)
+    }
+    /// Existing `w:pgMar` child, or a new one in schema position.
+    pub fn get_or_insert_page_margin(
+        &mut self,
+    ) -> Result<PageMarginViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<PageMargin>().map(PageMarginViewMut)
+    }
+    /// Removes the first `w:pgMar` child.
+    pub fn remove_page_margin(&mut self) -> bool {
+        self.0.remove::<PageMargin>()
+    }
     /// First `w:pgNumType` child, mutably.
     pub fn page_number_type_mut(&mut self) -> Option<PageNumberTypeViewMut<'_>> {
         self.0.child_mut::<PageNumberType>().map(PageNumberTypeViewMut)
@@ -20102,6 +20494,20 @@ impl<'a> SectionPropertiesViewMut<'a> {
     /// Removes the first `w:pgNumType` child.
     pub fn remove_page_number_type(&mut self) -> bool {
         self.0.remove::<PageNumberType>()
+    }
+    /// First `w:pgSz` child, mutably.
+    pub fn page_size_mut(&mut self) -> Option<PageSizeViewMut<'_>> {
+        self.0.child_mut::<PageSize>().map(PageSizeViewMut)
+    }
+    /// Existing `w:pgSz` child, or a new one in schema position.
+    pub fn get_or_insert_page_size(
+        &mut self,
+    ) -> Result<PageSizeViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<PageSize>().map(PageSizeViewMut)
+    }
+    /// Removes the first `w:pgSz` child.
+    pub fn remove_page_size(&mut self) -> bool {
+        self.0.remove::<PageSize>()
     }
     /// First `w:type` child, mutably.
     pub fn section_type_mut(&mut self) -> Option<SectionTypeViewMut<'_>> {
@@ -25154,6 +25560,7 @@ const _: () = ooxml_core::schema::assert_spec::<KeepLines>();
 const _: () = ooxml_core::schema::assert_spec::<KeepNext>();
 const _: () = ooxml_core::schema::assert_spec::<ShowingPlaceholder>();
 const _: () = ooxml_core::schema::assert_spec::<Strike>();
+const _: () = ooxml_core::schema::assert_spec::<TitlePage>();
 const _: () = ooxml_core::schema::assert_spec::<TrackRevisions>();
 const _: () = ooxml_core::schema::assert_spec::<UpdateFieldsOnOpen>();
 const _: () = ooxml_core::schema::assert_spec::<PrimaryStyle>();
@@ -25286,7 +25693,9 @@ const _: () = ooxml_core::schema::assert_child::<
     StyleParagraphProperties,
     SpacingBetweenLines,
 >();
+const _: () = ooxml_core::schema::assert_spec::<PageMargin>();
 const _: () = ooxml_core::schema::assert_spec::<PageNumberType>();
+const _: () = ooxml_core::schema::assert_spec::<PageSize>();
 const _: () = ooxml_core::schema::assert_spec::<ParagraphMarkRunProperties>();
 const _: () = ooxml_core::schema::assert_child::<ParagraphMarkRunProperties, Color>();
 const _: () = ooxml_core::schema::assert_child::<ParagraphMarkRunProperties, RunFonts>();
@@ -25543,7 +25952,10 @@ const _: () = ooxml_core::schema::assert_spec::<SectionProperties>();
 const _: () = ooxml_core::schema::assert_child::<SectionProperties, FooterReference>();
 const _: () = ooxml_core::schema::assert_child::<SectionProperties, HeaderReference>();
 const _: () = ooxml_core::schema::assert_child::<SectionProperties, LineNumberType>();
+const _: () = ooxml_core::schema::assert_child::<SectionProperties, TitlePage>();
+const _: () = ooxml_core::schema::assert_child::<SectionProperties, PageMargin>();
 const _: () = ooxml_core::schema::assert_child::<SectionProperties, PageNumberType>();
+const _: () = ooxml_core::schema::assert_child::<SectionProperties, PageSize>();
 const _: () = ooxml_core::schema::assert_child::<SectionProperties, SectionType>();
 const _: () = ooxml_core::schema::assert_spec::<SectionType>();
 const _: () = ooxml_core::schema::assert_spec::<Settings>();

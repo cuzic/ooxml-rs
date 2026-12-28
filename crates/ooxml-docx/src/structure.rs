@@ -17,6 +17,7 @@ use crate::body::Wrapper;
 use crate::document::{Document, ends_with_section_break, node_at, write_pieces};
 use crate::error::{Error, Result};
 use crate::fields::Operation;
+use crate::format::{Kind, Planner, Prop, apply_section};
 use crate::names::is;
 use crate::replace::mark_run_properties;
 use crate::story::{ParaRef, RunRef, StoryIndex, StoryKind};
@@ -920,3 +921,195 @@ pub(crate) fn para_lens<'a>(xml: &'a mut XmlDocument, kind: StoryKind, path: &[u
     on_container!(c, l => l.into_child_at::<P>(item[0]).ok_or(Error::NoSuchParagraph(0)))
 }
 
+
+/// Page orientation, independent of the supplied width and height.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Orientation {
+    Portrait,
+    Landscape,
+}
+
+/// Page dimensions in twips. No automatic swapping for landscape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageSize {
+    pub width: u32,
+    pub height: u32,
+    /// None removes the explicit orientation.
+    pub orientation: Option<Orientation>,
+}
+
+/// All seven required page margins in twips.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageMargins {
+    pub top: i32,
+    pub right: u32,
+    pub bottom: i32,
+    pub left: u32,
+    pub header: u32,
+    pub footer: u32,
+    pub gutter: u32,
+}
+
+/// Direct section properties. Unspecified fields retain their values.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SectionFormat {
+    pub page_size: Prop<PageSize>,
+    pub margins: Prop<PageMargins>,
+    /// Clearing the type restores the next-page default.
+    pub kind: Prop<SectionBreak>,
+    /// Use a different header and footer on the first page.
+    pub title_page: Prop<bool>,
+}
+
+/// A numbered section in the main body.
+#[derive(Clone, Copy, Debug)]
+pub struct Section<'a> {
+    index: usize,
+    raw: &'a RawNode,
+}
+
+impl<'a> Section<'a> {
+    /// Zero-based position in document order.
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    /// The section's terminating w:sectPr.
+    pub fn raw(&self) -> &'a RawNode {
+        self.raw
+    }
+}
+
+impl SectionFormat {
+    fn plan(&self, node: &RawNode) -> Result<crate::format::ContainerPlan> {
+        use core::fmt::NumBuffer;
+        if node.elements().any(|e| e.is(w("sectPrChange"))) {
+            return Err(Error::TrackedPropertyChange { element: "w:sectPrChange" });
+        }
+        // Header and footer references may repeat. Check even kept singletons.
+        if let ooxml_core::Content::Slots(slots) = SectionProperties::CONTENT {
+            for slot in slots.iter().filter(|s| s.max_each == Some(1)) {
+                for &q in slot.names {
+                    if node.elements().filter(|e| e.is(q)).nth(1).is_some() {
+                        return Err(Error::DuplicateProperty { name: format!("w:{}", q.local) });
+                    }
+                }
+            }
+        }
+        let mut planner = Planner::new(Some(node));
+        planner.val(Kind::SectType, match self.kind {
+            Prop::Keep => Prop::Keep,
+            Prop::Clear => Prop::Clear,
+            Prop::Set(k) => Prop::Set(k.as_str().into()),
+        }, &[])?;
+        let mut buf = NumBuffer::new();
+        let mut signed = NumBuffer::new();
+        match self.page_size {
+            Prop::Keep => {}
+            Prop::Clear => planner.clear(Kind::PgSz)?,
+            Prop::Set(size) => {
+                let mut set = vec![
+                    (w("w"), size.width.format_into(&mut buf).into()),
+                    (w("h"), size.height.format_into(&mut buf).into()),
+                ];
+                let mut remove = vec![];
+                match size.orientation {
+                    Some(Orientation::Portrait) => set.push((w("orient"), "portrait".into())),
+                    Some(Orientation::Landscape) => set.push((w("orient"), "landscape".into())),
+                    None => remove.push(w("orient")),
+                }
+                planner.attrs(Kind::PgSz, set, remove)?;
+            }
+        }
+        match self.margins {
+            Prop::Keep => {}
+            Prop::Clear => planner.clear(Kind::PgMar)?,
+            Prop::Set(m) => planner.attrs(Kind::PgMar, vec![
+                (w("top"), m.top.format_into(&mut signed).into()),
+                (w("right"), m.right.format_into(&mut buf).into()),
+                (w("bottom"), m.bottom.format_into(&mut signed).into()),
+                (w("left"), m.left.format_into(&mut buf).into()),
+                (w("header"), m.header.format_into(&mut buf).into()),
+                (w("footer"), m.footer.format_into(&mut buf).into()),
+                (w("gutter"), m.gutter.format_into(&mut buf).into()),
+            ], vec![])?,
+        }
+        planner.on_off(Kind::TitlePg, &self.title_page)?;
+        Ok(planner.plan)
+    }
+}
+
+impl Document {
+    fn section_paths(&self) -> Result<Vec<Vec<usize>>> {
+        let root = self.story_root_node(StoryIndex::MAIN);
+        let (bi, body) = root.indexed_elements().find(|(_, e)| is::<Body>(e)).ok_or(Error::NoBody)?;
+        let mut paths = Vec::new();
+        let mut last = None;
+        for (i, child) in body.indexed_elements() {
+            if is::<SectionProperties>(child) {
+                last = Some(vec![bi, i]);
+            } else if is::<P>(child) {
+                for (j, e) in child.indexed_elements() {
+                    if is::<ParagraphProperties>(e) {
+                        for (k, s) in e.indexed_elements() {
+                            if is::<SectionProperties>(s) {
+                                paths.push(vec![bi, i, j, k]);
+                            }
+                        }
+                    } else if descendant_sectpr(e) {
+                        return Err(Error::UnsupportedContext { ancestor: "a nested section break" });
+                    }
+                }
+            } else if descendant_sectpr(child) {
+                return Err(Error::UnsupportedContext { ancestor: "a section break inside a table or content control" });
+            }
+        }
+        paths.extend(last);
+        Ok(paths)
+    }
+
+    /// Number of explicit body sections, zero for unsupported nested breaks.
+    pub fn section_count(&self) -> usize {
+        self.section_paths().map_or(0, |paths| paths.len())
+    }
+
+    /// A paragraph section in body order or the final body section.
+    /// Returns None for missing sections or unsupported nested breaks.
+    pub fn section(&self, i: usize) -> Option<Section<'_>> {
+        let paths = self.section_paths().ok()?;
+        Some(Section { index: i, raw: node_at(self.story_root_node(StoryIndex::MAIN), paths.get(i)?) })
+    }
+
+    /// Formats one explicit section under the structure gate (ADR-0011 §6).
+    pub fn format_section(&mut self, i: usize, f: &SectionFormat) -> Result<()> {
+        self.write_gate_for(Operation::Structure)?;
+        let paths = self.section_paths()?;
+        let Some(path) = paths.get(i) else {
+            if i == paths.len() && paths.last().is_none_or(|p| p.len() != 2) {
+                return Err(Error::NoSectionProperties);
+            }
+            return Err(Error::NoSuchSection(i));
+        };
+        let part = self.main_part_name().to_owned();
+        let doc = self.pkg.parsed_part(&part).expect("main part parsed");
+        let section = node_at(doc.root(), path);
+        let plan = f.plan(section)?;
+        if plan.props.is_empty() {
+            return Ok(());
+        }
+        self.check_prefixes(StoryIndex::MAIN, &path[..path.len() - 1], Some(section), &plan)?;
+        let mut xml = doc.clone();
+        apply_section(&mut sect_lens(&mut xml, path)?, &plan)?;
+        let mut changes = RegistryPlan::new(&self.pkg);
+        changes.stage_part(&self.pkg, &part, xml)?;
+        self.pkg.apply(changes)?;
+        self.reindex(StoryIndex::MAIN);
+        let index = &self.stories[StoryIndex::MAIN.0].index;
+        if path.len() == 4
+            && let Some(p) = index.paragraphs.iter().position(|p| index.path(p.frame) == path[..2])
+        {
+            self.bump(ParaRef::new(StoryIndex::MAIN, p));
+        }
+        Ok(())
+    }
+}

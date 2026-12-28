@@ -110,7 +110,7 @@ pub use format::{
     Alignment, Color, FirstLine, FontSlots, HalfPoints, Highlight, LineSpacing, ParagraphFormat, Prop, RunFormat,
     Underline, VertAlign,
 };
-pub use structure::{HyperlinkTarget, ParagraphSpec, Place, RunPosition, SectionBreak};
+pub use structure::{HyperlinkTarget, ParagraphSpec, Place, RunPosition, Orientation, PageMargins, PageSize, Section, SectionBreak, SectionFormat};
 pub use images::{DrawingId, ImageSize};
 pub use styles::{StyleInfo, StyleKind, StyleSpec};
 pub use tables::{Cell, CellMerge, CellRef, Row, RowTemplate, Table, TableRef};
