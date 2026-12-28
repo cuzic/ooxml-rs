@@ -1031,11 +1031,13 @@ rules (falsy numerics become the defaults 8/4/270/0.75; `angle` range-checked
 before rounding; `opacity` 0–1; colour 6-digit hex with one leading `#`
 stripped; missing/invalid `type` refused).
 
-New JS refusals: `INVALID_VALUE` for a truthy `rectRadius` off `roundRect`,
+New JS refusals: `INVALID_VALUE` for a truthy `rectRadius` on a preset lacking
+the exact `adj` guide (`roundRect` and `round1Rect` both support it),
 non-finite/negative/unrepresentable `rectRadius`/`rotate`, non-boolean flips,
 `dashType` outside the upstream eight, arrowheads outside the six, shadow
 `angle`/`opacity` outside 0–359/0–1, non-numeric shadow values including `NaN`,
-and scheme-name shadow colours; `UNSUPPORTED_OPTION` for `line.type`,
+and invalid shadow colours including scheme names and falsy non-hex values
+(only an omitted or undefined colour defaults to black); `UNSUPPORTED_OPTION` for `line.type`,
 `line.transparency`, text lines with dash/arrowheads but without both width and
 colour, and `shadow.rotateWithShape`. Empty and partial shape lines keep the
 unit 2 defaults (1 pt / `333333`); `folderCorner` stays refused.

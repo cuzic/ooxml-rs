@@ -124,7 +124,7 @@ function shadow(api, input) {
   check(opacity >= 0 && opacity <= 1, api, 'shadow.opacity', o.opacity);
   // src/gen-utils.ts:266-272 strips one leading '#' but keeps scheme names;
   // those would be invalid srgbClr values, so they are refused instead.
-  const raw = !o.color ? '000000'
+  const raw = o.color === undefined ? '000000'
     : check(typeof o.color === 'string', api, 'shadow.color', o.color).replace(/^#/, '');
   check(/^[0-9a-fA-F]{6}$/.test(raw), api, 'shadow.color', o.color);
   const rgb = raw.toUpperCase();
@@ -132,6 +132,14 @@ function shadow(api, input) {
   const alpha = Math.round(opacity * 100000);
   return { [type]: { blur, distance, direction, color: { rgb }, alpha } };
 }
+
+// ShapeType entries with an "adj" guide in ooxml-pptx/src/write/preset_geometry.rs.
+const adjPresets = new Set(`
+bevel bracePair bracketPair can chevron cube diagStripe donut hexagon homePlate horizontalScroll
+leftBracket moon noSmoking octagon parallelogram plaque plus rightBracket round1Rect roundRect
+smileyFace snip1Rect star10 star12 star16 star24 star32 star4 star5 star6 star7 star8 sun
+teardrop trapezoid triangle verticalScroll
+`.trim().split(/\s+/));
 
 // src/gen-objects.ts:671-701,1003,1030-1046,1062; src/gen-xml.ts:107-110,422,488,505-511
 function frame(api, preset, o, size, index) {
@@ -170,13 +178,12 @@ function frame(api, preset, o, size, index) {
     if (o[key] !== undefined) check(typeof o[key] === 'boolean', api, key, o[key]);
   }
   // src/gen-xml.ts:489-490. Inches times EMU, scaled by the smaller side.
-  // Upstream writes the guide for any preset; other presets have no `adj`
-  // guide, so a truthy radius is refused there instead of writing debris.
+  // Upstream always names the guide `adj`. Reject presets lacking that exact guide.
   let geometry = { preset };
   if (o.rectRadius !== undefined && o.rectRadius !== 0) {
     check(typeof o.rectRadius === 'number' && Number.isFinite(o.rectRadius) && o.rectRadius > 0,
       api, 'rectRadius', o.rectRadius);
-    check(preset === 'roundRect', api, 'rectRadius', o.rectRadius);
+    check(adjPresets.has(preset), api, 'rectRadius', o.rectRadius);
     const adj = Math.round((o.rectRadius * 914400 * 100000) / Math.min(rect.cx, rect.cy));
     check(Number.isFinite(adj), api, 'rectRadius', o.rectRadius);
     geometry = { preset, adj: [['adj', adj]] };

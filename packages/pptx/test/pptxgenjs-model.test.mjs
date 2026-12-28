@@ -458,13 +458,22 @@ test('rectRadius scales by the smaller side', async () => {
     { preset: 'roundRect', adj: [['adj', 25000]] });
 });
 
-// src/gen-xml.ts:489-490 writes the guide for any preset; only roundRect has `adj`.
-test('rectRadius is refused off roundRect and for unusable values', async () => {
+// src/gen-xml.ts:489-490 writes the same guide for shapes and text.
+test('rectRadius uses the adj guide on round1Rect for shapes and text', async () => {
+  const options = { w: 2, h: 1, rectRadius: 0.1 };
+  const expected = { preset: 'round1Rect', adj: [['adj', 10000]] };
+  assert.deepEqual((await shp('round1Rect', options)).geometry, expected);
+  assert.deepEqual((await text({ ...options, shape: 'round1Rect' })).geometry, expected);
+});
+
+test('rectRadius is refused without an adj guide and for unusable values', async () => {
   const { pres, plan } = fixture();
   const slide = pres.addSlide().addText('kept');
   const before = await plan();
   assert.throws(() => slide.addShape('rect', { rectRadius: 1 }),
     refusal('INVALID_VALUE', 'slide.addShape', 'rectRadius'));
+  assert.throws(() => slide.addText('x', { shape: 'round2DiagRect', rectRadius: 0.1 }),
+    refusal('INVALID_VALUE', 'slide.addText', 'rectRadius'));
   for (const rectRadius of [-1, '1', NaN, true]) {
     assert.throws(() => slide.addShape('roundRect', { rectRadius }),
       refusal('INVALID_VALUE', 'slide.addShape', 'rectRadius'));
@@ -536,7 +545,7 @@ test('shadow defaults, explicit values and falsy substitution', async () => {
     blur: 254000, distance: 254000, direction: 19200000, color: { rgb: 'FF0000' }, alpha: 50000,
   } });
   assert.deepEqual((await shp('rect', {
-    shadow: { type: 'outer', blur: 0, offset: 0, angle: 0, opacity: 0, color: '' },
+    shadow: { type: 'outer', blur: 0, offset: 0, angle: 0, opacity: 0 },
   })).shadow, { outer: body });
   assert.equal((await shp('rect', { shadow: { type: 'outer', angle: 90.4 } })).shadow.outer.direction, 5400000);
   assert.equal((await shp('rect', { shadow: { type: 'outer', angle: 90.5 } })).shadow.outer.direction, 5460000);
@@ -557,7 +566,7 @@ test('shadow refusals are atomic', async () => {
     refusal('UNSUPPORTED_OPTION', 'slide.addShape', 'shadow.rotateWithShape'));
   for (const [key, values] of [
     ['shadow.blur', [-1, 'x', NaN, 3e9]], ['shadow.offset', [-2, true]], ['shadow.opacity', [-0.1, 1.5, '0.5']],
-    ['shadow.angle', [-1, 360, 359.6, '90', NaN]], ['shadow.color', ['accent1', 'red', '#12345', 0xFF0000]],
+    ['shadow.angle', [-1, 360, 359.6, '90', NaN]], ['shadow.color', ['accent1', 'red', '#12345', 0xFF0000, false, null, 0, '', NaN]],
   ]) {
     for (const value of values) {
       assert.throws(() => slide.addShape('rect', { shadow: { type: 'outer', [key.slice(7)]: value } }),
