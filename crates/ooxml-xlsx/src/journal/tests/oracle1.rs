@@ -2702,3 +2702,21 @@ fn a_sheet_added_where_a_copy_was_deleted_takes_a_fresh_id() {
         drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
     }
 }
+
+/// Issue #778 (PR #774's CI, `sequential_equals_shadow`): a font on Sheet2!A1, Sheet2 copied
+/// to "Cp" at position 1, column A deleted on sheet 1 (the copy). The copy's style-only mark on
+/// `Cp!A1` (`base_formula = false`) over its copied formula counted as a formula-set change when
+/// the cell died, so the Journal set `fullCalcOnLoad`; the sequential delete strips nothing.
+#[test]
+fn full_calc_after_a_style_a_copy_and_a_column_delete_778() {
+    let case = Case {
+        fx: Fx::Oracle("A1:C5"),
+        ops: vec![
+            GenOp::Style(Where::Sheet2(0, 0), StyleK::Font(false)),
+            GenOp::SheetOp(SheetG { kind: 8, which: 127, name: 202 }),
+            GenOp::Structural(SGen { sheet2: true, row: false, insert: false, at: 0, count: 1 }),
+        ],
+        fault: None,
+    };
+    drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+}

@@ -1357,6 +1357,15 @@ task specs, review and merge as for every PR.
     copy's tree and panics on a difference; `copy_sheet_tests` pins the path (no index build in the
     copy of an edited source, one after `prune_empty_cells` left adjacent text items), and the read
     pin of the Journal `copy` sequence's `copy_sheet` drops the copy's index build (`index` 1 → 0).
+- **#778 — a copy's style-only mark is no formula-set change when its cell dies
+  (`fix/xlsx-778-fullcalc`).** §6.2 gives every inherited mark `base_formula = false`. Commit reads
+  `base_formula` only for a cell with a content mark, but the dying-cell test of a row or column
+  delete and of `delete_sheet` (`formula_changed_among`) read it for every mark: a copied formula
+  cell with only a style mark that a later op deleted counted as a formula-set change, so the
+  Journal set `fullCalcOnLoad` where the sequential delete, with no
+  dependents, does not. `formula_changed_among` now skips a cell with no content mark (tracked or
+  carried `content_seq`), as Commit does; a Base cell without one has its Base formula-ness anyway.
+  Pin: `oracle1::full_calc_after_a_style_a_copy_and_a_column_delete_778`.
 
 ## Open questions for the owner (decided 2026-12-17)
 

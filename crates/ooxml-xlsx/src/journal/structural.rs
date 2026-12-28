@@ -289,7 +289,13 @@ impl Journal {
                 continue;
             };
             let k = *k;
-            let base_formula = match (self.carried.get(&k), self.tracked.get(&k)) {
+            // as Commit reads a live cell: only a content mark can change formula-ness. A copy's
+            // style-only mark has `base_formula = false` over a copied formula (#778)
+            let (c, t) = (self.carried.get(&k), self.tracked.get(&k));
+            if t.and_then(|t| t.content_seq).or(c.and_then(|c| c.content_seq)).is_none() {
+                continue;
+            }
+            let base_formula = match (c, t) {
                 (Some(c), _) => c.base_formula,
                 (None, Some(t)) => t.base_p.is_formula(),
                 (None, None) => continue,
