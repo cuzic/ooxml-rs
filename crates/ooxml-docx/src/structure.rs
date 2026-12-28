@@ -1196,6 +1196,31 @@ pub struct PageMargins {
     pub gutter: u32,
 }
 
+/// Width and optional following gap in twips for one explicit column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Column {
+    pub width: u32,
+    pub space: Option<u32>,
+}
+
+/// Section columns. Supply one width per column only for unequal widths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Columns {
+    pub count: u16,
+    /// Default gap in twips.
+    pub space: Option<u32>,
+    pub separator: bool,
+    pub equal_width: bool,
+    pub widths: Vec<Column>,
+}
+
+/// Independent page number restart and display format.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageNumbering {
+    pub start: Prop<u32>,
+    pub format: Prop<crate::NumberFormat>,
+}
+
 /// Direct section properties. Unspecified fields retain their values.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SectionFormat {
@@ -1205,6 +1230,9 @@ pub struct SectionFormat {
     pub kind: Prop<SectionBreak>,
     /// Use a different header and footer on the first page.
     pub title_page: Prop<bool>,
+    /// Set replaces the entire w:cols element.
+    pub columns: Prop<Columns>,
+    pub page_numbering: PageNumbering,
 }
 
 /// A numbered section in the main body.
@@ -1295,6 +1323,56 @@ impl SectionFormat {
                     (w("gutter"), m.gutter.into()),
                 ]);
                 planner.attrs(Kind::PgMar, set, vec![])?;
+            }
+        }
+        let mut buf = core::fmt::NumBuffer::new();
+        let mut set = vec![];
+        let mut remove = vec![];
+        match self.page_numbering.start {
+            Prop::Keep => {}
+            Prop::Clear => remove.push(w("start")),
+            Prop::Set(n) => {
+                let value = n.format_into(&mut buf);
+                if n > i32::MAX as u32 {
+                    return Err(Error::InvalidValue { what: "page number start", value: value.into() });
+                }
+                set.push((w("start"), value.into()));
+            }
+        }
+        match self.page_numbering.format {
+            Prop::Keep => {}
+            Prop::Clear => remove.push(w("fmt")),
+            Prop::Set(fmt) => set.push((w("fmt"), fmt.as_str().into())),
+        }
+        planner.attrs(Kind::PgNumType, set, remove)?;
+        match &self.columns {
+            Prop::Keep => {}
+            Prop::Clear => planner.clear(Kind::Cols)?,
+            Prop::Set(c) => {
+                let len = c.widths.len();
+                if c.count == 0 {
+                    return Err(Error::InvalidValue { what: "column count", value: "0".into() });
+                }
+                // CT_Columns limits explicit w:col children, not w:num.
+                if len > 45 || (c.equal_width && len != 0) || (!c.equal_width && len != usize::from(c.count)) {
+                    return Err(Error::InvalidValue { what: "column widths", value: len.format_into(&mut core::fmt::NumBuffer::new()).into() });
+                }
+                let mut attrs = vec![(w("num"), c.count.format_into(&mut core::fmt::NumBuffer::new()).into())];
+                if let Some(space) = c.space {
+                    attrs.push((w("space"), space.format_into(&mut buf).into()));
+                }
+                if c.separator {
+                    attrs.push((w("sep"), "1".into()));
+                }
+                attrs.push((w("equalWidth"), if c.equal_width { "1" } else { "0" }.into()));
+                let widths = c.widths.iter().map(|col| {
+                    let mut attrs = vec![(w("w"), col.width.format_into(&mut buf).into())];
+                    if let Some(space) = col.space {
+                        attrs.push((w("space"), space.format_into(&mut buf).into()));
+                    }
+                    attrs
+                }).collect();
+                planner.columns(attrs, widths)?;
             }
         }
         planner.on_off(Kind::TitlePg, &self.title_page)?;
