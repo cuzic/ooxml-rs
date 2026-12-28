@@ -43,6 +43,17 @@ fn ph(i: usize, selector: Value) -> Value {
     p
 }
 
+fn shadow_body() -> Value {
+    json!({"blur":101600,"distance":50800,"direction":16200000,
+        "color":{"rgb":"000000"},"alpha":75000})
+}
+
+fn with_shadow(shadow: Value) -> Value {
+    let mut p = plan();
+    p.pointer_mut(OBJ).unwrap()["shadow"] = shadow;
+    p
+}
+
 #[test]
 fn blank() {
     let mut p = empty();
@@ -161,6 +172,7 @@ fn invalid_plan() {
         ("body/anchor", json!("left")), ("body/autofit", json!("bad")), ("body/wrap", json!("bad")),
         ("body/wrap", json!({"square":null})), ("body/autofit", json!({"normal":null})),
         ("fill/none", json!(false)), ("line/solid/scheme", json!("bad")),
+        ("line/dash", json!("dotted")), ("line/head", json!("square")), ("line/tail", json!("round")),
         ("paragraphs/0/align", json!("bad")), ("paragraphs/0/runs/0/u", json!("bad")),
         ("paragraphs/0/runs/0/color/rgb", json!("12345G")),
         ("paragraphs/0/runs/0/color/rgb", json!("abc")),
@@ -248,6 +260,12 @@ fn unsupported_in_unit() {
     for key in ["rect","fill","line","geometry","textBox"] {
         let mut p = ph(1, json!({"type":"title"}));
         p.pointer_mut(OBJ).unwrap()[key] = shape()[key].take();
+        reject(p, "UnsupportedInUnit", &format!("{OBJ}/{key}"));
+    }
+    for (key, value) in [("rot", json!(1)), ("flipH", json!(true)), ("flipV", json!(false)),
+        ("shadow", json!({"outer":shadow_body()}))] {
+        let mut p = ph(1, json!({"type":"title"}));
+        p.pointer_mut(OBJ).unwrap()[key] = value;
         reject(p, "UnsupportedInUnit", &format!("{OBJ}/{key}"));
     }
     reject(ph(1, json!({"type":"dt"})), "UnsupportedInUnit", &format!("{OBJ}/placeholder"));
@@ -347,6 +365,62 @@ fn no_clock() {
         }
     }
     scan(Path::new("src"));
+}
+
+#[test]
+fn shape_formatting() {
+    let mut p = plan();
+    p["base"] = Value::Null;
+    let obj = p.pointer_mut(OBJ).unwrap();
+    obj["rot"] = json!(2700000);
+    obj["flipH"] = json!(true);
+    obj["flipV"] = json!(false);
+    obj["geometry"] = json!({"preset":"roundRect","adj":[["adj",16667]]});
+    obj["line"] = json!({"w":12700,"solid":{"rgb":"112233"},"dash":"dash",
+        "head":"triangle","tail":"oval"});
+    obj["shadow"] = json!({"outer":shadow_body()});
+    let mut inner = obj.clone();
+    inner["rot"] = json!(-5400000);
+    inner["shadow"] = json!({"inner":{"blur":0,"distance":0,"direction":0,
+        "color":{"rgb":"FF0000"},"alpha":100000}});
+    p["slides"][0]["objects"].as_array_mut().unwrap().push(inner);
+    let bytes = build(None, &p.to_string()).unwrap();
+    let pres = Presentation::from_bytes(bytes).unwrap();
+    let xml = String::from_utf8(pres.package().read_part("ppt/slides/slide1.xml").unwrap()).unwrap();
+    for token in ["rot=\"2700000\"", "flipH=\"1\"", "name=\"adj\" fmla=\"val 16667\"",
+        "prstDash val=\"dash\"", "headEnd type=\"triangle\"", "tailEnd type=\"oval\"",
+        "outerShdw", "algn=\"bl\" rotWithShape=\"0\"", "blurRad=\"101600\"", "dist=\"50800\"",
+        "dir=\"16200000\"", "srgbClr val=\"000000\"", "alpha val=\"75000\"",
+        "innerShdw", "rot=\"-5400000\""] {
+        assert!(xml.contains(token), "{token}: {xml}");
+    }
+    assert!(!xml.contains("flipV="), "{xml}");
+}
+
+#[test]
+fn shadow_refusals() {
+    reject(with_shadow(json!({"none":true})), "InvalidPlan", &format!("{OBJ}/shadow"));
+    let mut scheme = shadow_body();
+    scheme["color"] = json!({"scheme":"accent1"});
+    reject(with_shadow(json!({"outer":scheme})), "InvalidPlan", &format!("{OBJ}/shadow/outer/color/scheme"));
+    let mut hex = shadow_body();
+    hex["color"] = json!({"rgb":"xyz"});
+    reject(with_shadow(json!({"inner":hex})), "InvalidPlan", &format!("{OBJ}/shadow/inner/color/rgb"));
+    for (field, min, max) in [("blur", 0i64, 27_273_042_316_900i64),
+        ("distance", 0, 27_273_042_316_900), ("direction", 0, 21_599_999), ("alpha", 0, 100_000)] {
+        for n in [min - 1, max + 1] {
+            let mut body = shadow_body();
+            body[field] = json!(n);
+            reject(with_shadow(json!({"outer":body})), "ValueOutOfRange",
+                &format!("{OBJ}/shadow/outer/{field}"));
+        }
+    }
+    for n in [-2_147_483_649i64, 2_147_483_648] {
+        change(&format!("{OBJ}/rot"), json!(n), "ValueOutOfRange");
+    }
+    let mut p = plan();
+    p.pointer_mut(OBJ).unwrap()["geometry"]["adj"] = json!([["nope", 1]]);
+    reject(p, "UnknownAdjustment", &format!("{OBJ}/geometry/adj/0"));
 }
 
 #[test]

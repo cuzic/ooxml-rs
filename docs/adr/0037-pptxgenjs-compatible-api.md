@@ -1008,3 +1008,46 @@ build with `--no-default-features`, which retains only the template API.
 Measured release sizes after wasm-bindgen (bytes, raw / `gzip -nc`) were 3,543,020 / 741,666
 for the shared module and 1,969,350 / 520,529 for the template module. The standalone JS bundle
 was 2,633,466 bytes within the existing 3,000,000-byte budget.
+
+### M1 unit 8 (shape formatting: rectRadius, line, shadow, rotate, flip)
+
+Plan v1 gains shape `rot` (`ST_Angle`, i32 range), `flipH`/`flipV`,
+`geometry.adj` as `[[name, value]]` pairs applied with `set_adjustment`,
+`line.dash`/`head`/`tail` (preset dash, head/tail arrowhead types only), and
+`shadow` as `{ "outer" | "inner": { blur, distance, direction, color: { rgb },
+alpha } }` (EMU, EMU, 60000ths of a degree, 6-digit hex, 1000ths of a percent)
+applied with `set_shadow`. `shadow: { "type": "none" }` and an absent shadow
+both record nothing. Placeholder overrides of the new fields are refused with
+`UnsupportedInUnit`; an unknown adjustment name fails at apply time with
+`UnknownAdjustment` at `geometry/adj/N`. Ranges reuse `InvalidPlan` (bad enum,
+bad hex, `{"none": true}`) and `ValueOutOfRange` (both bounds of `rot`, `blur`,
+`distance`, `direction`, `alpha`).
+
+JS follows the upstream rules with `src/<file>:<line>` comments: `rectRadius`
+(`gen-xml.ts:489-490`, inches × EMU × 100000 / smaller side, rounded), rotation
+(`gen-utils.ts:97-99`, one −360 correction), flips (`gen-xml.ts:153-154`), line
+dash/arrowheads (`gen-xml.ts:511-513`), and the § Milestones "Shadow values"
+rules (falsy numerics become the defaults 8/4/270/0.75; `angle` range-checked
+before rounding; `opacity` 0–1; colour 6-digit hex with one leading `#`
+stripped; missing/invalid `type` refused).
+
+New JS refusals: `INVALID_VALUE` for a truthy `rectRadius` off `roundRect`,
+non-finite/negative/unrepresentable `rectRadius`/`rotate`, non-boolean flips,
+`dashType` outside the upstream eight, arrowheads outside the six, shadow
+`angle`/`opacity` outside 0–359/0–1, non-numeric shadow values including `NaN`,
+and scheme-name shadow colours; `UNSUPPORTED_OPTION` for `line.type`,
+`line.transparency`, text lines with dash/arrowheads but without both width and
+colour, and `shadow.rotateWithShape`. Empty and partial shape lines keep the
+unit 2 defaults (1 pt / `333333`); `folderCorner` stays refused.
+
+Known differences from upstream: a truthy `rectRadius` on presets without an
+`adj` guide is refused (upstream writes a bogus guide); `rectRadius` accepts
+any finite non-negative number (upstream documents 0.0–1.0 but applies the
+formula to any value); falsy-but-invalid `rotate`/`rectRadius` (`false`, `''`,
+`null`, `NaN`) and numeric strings for shadow numerics are refused (upstream
+ignores or coerces them); `dashType` values outside the upstream eight are
+refused in JS although valid OOXML (`dot`, `sysDashDot`, `sysDashDotDot`);
+an omitted `dashType` on a shape writes no `prstDash` (upstream writes `solid`,
+same rendering); shadow colours are upper-cased (upstream writes them as
+given); `rot="0"` is never written (upstream writes it when rounding reaches
+0, same rendering).

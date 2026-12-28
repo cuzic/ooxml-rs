@@ -1,8 +1,8 @@
 use crate::plan::*;
 use ooxml_core::EnumType;
 use ooxml_pptx::{
-    AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineSpec, NewOptions,
-    Presentation, Rect, RunFill, RunFormat, ShapeFill, ShapeRef, SlideMut,
+    AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineEnd, LineSpec, NewOptions,
+    Presentation, Rect, RunFill, RunFormat, ShadowKind, ShadowSpec, ShapeFill, ShapeRef, SlideMut,
 };
 use ooxml_schema::pml::PlaceholderShape;
 use serde::Serialize;
@@ -132,6 +132,8 @@ impl Shape {
         let fields = [
             ("rect", self.rect.is_some()), ("geometry", self.geometry.is_some()),
             ("textBox", self.text_box.is_some()), ("fill", self.fill.is_some()), ("line", self.line.is_some()),
+            ("rot", self.rot.is_some()), ("flipH", self.flip_h.is_some()), ("flipV", self.flip_v.is_some()),
+            ("shadow", self.shadow.is_some()),
         ];
         if let Some(ph) = &self.placeholder {
             for (field, present) in fields {
@@ -171,6 +173,13 @@ impl Shape {
         }
         if let Some(line) = &self.line {
             line.solid.spec(&format!("{path}/line/solid"))?;
+        }
+        if let Some(shadow) = &self.shadow {
+            let (kind, body) = match shadow {
+                Shadow::Outer(body) => ("outer", body),
+                Shadow::Inner(body) => ("inner", body),
+            };
+            body.color.spec(&format!("{path}/shadow/{kind}/color"))?;
         }
         for (i, para) in self.paragraphs.iter().enumerate() {
             for (j, run) in para.runs.iter().enumerate() {
@@ -212,6 +221,20 @@ impl Shape {
         if let Some(name) = &self.name {
             shape.set_name(name).at(&format!("{path}/name"))?;
         }
+        if let Some(rot) = self.rot {
+            shape.set_rotation(rot.0 as i32).at(&format!("{path}/rot"))?;
+        }
+        if let Some(flip) = self.flip_h {
+            shape.set_flip_h(flip).at(&format!("{path}/flipH"))?;
+        }
+        if let Some(flip) = self.flip_v {
+            shape.set_flip_v(flip).at(&format!("{path}/flipV"))?;
+        }
+        if let Some(adj) = self.geometry.as_ref().and_then(|g| g.adj.as_ref()) {
+            for (i, (name, value)) in adj.iter().enumerate() {
+                shape.set_adjustment(name, *value).at(&format!("{path}/geometry/adj/{i}"))?;
+            }
+        }
         if let Some(fill) = &self.fill {
             shape.set_fill(match fill {
                 Fill::None(_) => ShapeFill::NoFill,
@@ -219,10 +242,30 @@ impl Shape {
             }).at(&format!("{path}/fill"))?;
         }
         if let Some(line) = &self.line {
+            let end = |end: Option<Token<ooxml_schema::dml::LineEndValues>>| {
+                end.map(|v| LineEnd { kind: Some(v.0), ..LineEnd::default() })
+            };
             shape.set_line(Some(&LineSpec {
                 width: Some(line.w.0 as i32), fill: Some(RunFill::Solid(line.solid.spec(path)?)),
+                dash: line.dash.map(|v| v.0), head: end(line.head), tail: end(line.tail),
                 ..LineSpec::default()
             })).at(&format!("{path}/line"))?;
+        }
+        if let Some(shadow) = &self.shadow {
+            let (kind, body) = match shadow {
+                Shadow::Outer(body) => (ShadowKind::Outer, body),
+                Shadow::Inner(body) => (ShadowKind::Inner, body),
+            };
+            let name = match kind {
+                ShadowKind::Outer => "outer",
+                ShadowKind::Inner => "inner",
+            };
+            shape.set_shadow(Some(&ShadowSpec {
+                kind, blur: body.blur.0, distance: body.distance.0,
+                direction: body.direction.0 as i32,
+                color: body.color.spec(&format!("{path}/shadow/{name}/color"))?,
+                alpha: Some(body.alpha.0 as i32),
+            })).at(&format!("{path}/shadow/{name}"))?;
         }
         let mut body = shape.text_body_mut().at(path)?;
         if let Some(anchor) = self.body.anchor {

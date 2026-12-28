@@ -1,4 +1,4 @@
-const frame = ['x', 'y', 'w', 'h', 'objectName', 'fill', 'line'];
+const frame = ['x', 'y', 'w', 'h', 'objectName', 'fill', 'line', 'rectRadius', 'rotate', 'flipH', 'flipV', 'shadow'];
 const style = ['fontSize', 'fontFace', 'bold', 'italic', 'underline', 'color', 'transparency', 'align'];
 
 export const contracts = {
@@ -11,5 +11,6 @@ export const contracts = {
   runOptions: [...style, 'breakLine'],
   underline: ['style'],
   fill: ['color', 'transparency'],
-  line: ['color', 'width'],
+  line: ['color', 'width', 'dashType', 'beginArrowType', 'endArrowType'],
+  shadow: ['type', 'blur', 'offset', 'angle', 'opacity', 'color'],
 };

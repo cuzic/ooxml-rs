@@ -9,6 +9,16 @@ export class PptxGenJSCompatError extends Error {
 }
 
 type Coordinate = number | `${number}` | `${number}%`;
+export type LineDashType = 'solid' | 'dash' | 'dashDot' | 'lgDash' | 'lgDashDot' | 'lgDashDotDot' | 'sysDash' | 'sysDot';
+export type LineArrowType = 'none' | 'arrow' | 'diamond' | 'oval' | 'stealth' | 'triangle';
+export interface ShadowOptions {
+  type: 'outer' | 'inner' | 'none';
+  blur?: number;
+  offset?: number;
+  angle?: number;
+  opacity?: number;
+  color?: string;
+}
 export interface ShapeOptions {
   x?: Coordinate;
   y?: Coordinate;
@@ -16,7 +26,12 @@ export interface ShapeOptions {
   h?: Coordinate;
   objectName?: string;
   fill?: { color: string; transparency?: number };
-  line?: { color?: string; width?: number };
+  line?: { color?: string; width?: number; dashType?: LineDashType; beginArrowType?: LineArrowType; endArrowType?: LineArrowType };
+  rectRadius?: number;
+  rotate?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+  shadow?: ShadowOptions;
 }
 interface Style {
   fontSize?: number | `${number}`;
