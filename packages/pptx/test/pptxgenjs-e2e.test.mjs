@@ -89,6 +89,7 @@ test('slide background and slide number read back position and formatting', asyn
   assert.deepEqual(result.slides[1].slideNumber, {
     rect: [914400, 1828800, 2743200, 457200], text: '2',
     sz: 14, bold: true, b: '1', color: '445566', font: 'Arial',
+    eastAsian: 'Arial', complexScript: 'Arial',
     align: 'r', anchor: 'b', insets: [50800, 12700, 25400, 38100],
   });
   for (const i of [2, 3]) {

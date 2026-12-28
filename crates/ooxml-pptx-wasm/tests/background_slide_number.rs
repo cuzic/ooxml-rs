@@ -92,7 +92,7 @@ fn background_and_slide_number() {
                   "a:off x=\"914400\" y=\"1828800\"", "a:ext cx=\"800000\" cy=\"300000\"",
                   "algn=\"ctr\"", "anchor=\"b\"", "lIns=\"12700\"", "tIns=\"25400\"",
                   "rIns=\"38100\"", "bIns=\"50800\"", "sz=\"1400\"", "b=\"1\"",
-                  "accent1", "typeface=\"Arial\""] {
+                  "accent1", "<a:latin typeface=\"Arial\"", "<a:ea typeface=\"Arial\"", "<a:cs typeface=\"Arial\""] {
         assert!(first.contains(token), "{token}: {first}");
     }
     let second = xml("ppt/slides/slide2.xml");

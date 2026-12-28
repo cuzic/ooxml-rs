@@ -1009,6 +1009,7 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   EMU (a numeric 0 too, `:710-711`), the margin array is top/right/bottom/left
   (unlike text margins at `:397-400`), `fontSize: 0` behaves as missing, and
   the size block defaults to 12 pt when a colour or face is set (`:734-739`).
+  `fontFace` sets the Latin, East Asian and complex-script typefaces (`:737`).
   Anything else is `UNSUPPORTED_OPTION`; `align: 'justify'` (silently `l`
   upstream, `:742-745`), a non-boolean `bold`, and a missing background
   `color` (warn-and-black upstream) are `INVALID_VALUE`.

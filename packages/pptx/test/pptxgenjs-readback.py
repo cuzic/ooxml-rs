@@ -46,8 +46,9 @@ def slidenumber_of(slide):
             info["b"] = rpr.get("b")
             clr = rpr.find("a:solidFill/a:srgbClr", NS)
             info["color"] = clr.get("val") if clr is not None else None
-            latin = rpr.find("a:latin", NS)
-            info["font"] = latin.get("typeface") if latin is not None else None
+            for tag, key in (("latin", "font"), ("ea", "eastAsian"), ("cs", "complexScript")):
+                face = rpr.find(f"a:{tag}", NS)
+                info[key] = face.get("typeface") if face is not None else None
         ppr = el.find("p:txBody/a:p/a:pPr", NS)
         info["align"] = ppr.get("algn") if ppr is not None else None
         bodypr = el.find("p:txBody/a:bodyPr", NS)

@@ -315,7 +315,10 @@ fn apply_slide_number(slide: &mut SlideMut<'_>, sn: &SlideNumber, path: &str) ->
         para.format_range(0, len, &RunFormat {
             size: run.sz.map(|v| Set(v.0 as i32)),
             bold: run.b.map(Set),
+            // PptxGenJS v4.0.1 src/gen-xml.ts:737 applies fontFace to all three scripts.
             latin: run.font.clone().map(|s| Set(FontRef::Typeface(s))),
+            east_asian: run.font.clone().map(|s| Set(FontRef::Typeface(s))),
+            complex_script: run.font.clone().map(|s| Set(FontRef::Typeface(s))),
             fill: color.map(|c| Set(RunFill::Solid(c))),
             ..RunFormat::default()
         }).at(&format!("{path}/run"))?;
