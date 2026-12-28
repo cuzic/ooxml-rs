@@ -1037,8 +1037,9 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   the bundle runs a round trip in Node. Browsers (`test/ci-browser.sh`,
   Chromium 161.0.8219.4 and Firefox 162.0.1, Playwright 1.58.2 client):
   native ESM, the esbuild bundle and the single-file bundle each write the
-  same ~22 KB deck (22,095 bytes in the final run; the exact size varies by a
-  byte with the wall-clock `created`); a 404'd Wasm asset rejects the entry
+  same ~22 KB deck (22,093 bytes in the final run, 22,095 in an earlier run;
+  the exact size varies slightly with the wall-clock `created`); a 404'd Wasm
+  asset rejects the entry
   import; the single-file page
   makes zero `.wasm` requests; the browser bundling step re-checks the
   metafile exclusion. On hosts where Playwright cannot install browsers
