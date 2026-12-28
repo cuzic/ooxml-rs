@@ -420,28 +420,40 @@ fn a_copy_of_two_tables_numbers_them_in_staging_order() {
     assert_eq!(got, want.map(|(a, b, c)| (a.to_owned(), b.to_owned(), c.to_owned())));
 }
 
-/// `Sheet1` styles only its row (`row/@s="3"`, past `cellXfs`, a dangling reference).
-fn row_styled_book() -> Vec<u8> {
-    let mut pkg = ooxml_core::Package::from_bytes(Workbook::new().unwrap().to_bytes().unwrap()).unwrap();
-    let sheet = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1" s="3" customFormat="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#;
-    pkg.set_part("xl/worksheets/sheet1.xml", sheet.as_bytes().to_vec()).unwrap();
+/// `Sheet1` whose only style is `s="3"` (past `cellXfs`, a dangling reference) on its row.
+const ROW_S: &str = r#"<sheetData><row r="1" s="3" customFormat="1"><c r="A1"><v>1</v></c></row></sheetData>"#;
+
+/// `Sheet1` with `body` as its `worksheet` content, and an empty `Other`.
+fn row_styled_book(body: &str) -> Vec<u8> {
+    let mut wb = Workbook::new().unwrap();
+    wb.add_sheet("Other", 1).unwrap();
+    let mut pkg = ooxml_core::Package::from_bytes(wb.to_bytes().unwrap()).unwrap();
+    let sheet = format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{body}</worksheet>"#);
+    pkg.set_part("xl/worksheets/sheet1.xml", sheet.into_bytes()).unwrap();
     pkg.to_bytes().unwrap()
 }
 
-/// A new cell format on the copy of [`row_styled_book`]'s `Sheet1`: the style registry's
-/// activation walks the copy's tree (#656 U2).
-fn style_the_copy() -> crate::Result<()> {
-    let mut wb = Workbook::from_bytes(row_styled_book()).unwrap();
+/// A new cell format in `Other` after a copy of [`row_styled_book`]'s `Sheet1`: the style
+/// registry's activation walks the copy's tree (#656 U2). (A write to a sheet with an unknown
+/// `extLst` content is refused for its own reason, `UnresolvedSibling`.)
+fn style_the_copy(body: &str) -> crate::Result<()> {
+    let mut wb = Workbook::from_bytes(row_styled_book(body)).unwrap();
     wb.copy_sheet(SheetRef::Name("Sheet1"), "Copy", 1).unwrap();
-    let mut ws = wb.worksheet_by_name("Copy").unwrap();
+    let mut ws = wb.worksheet_by_name("Other").unwrap();
     ws.cell_mut(1, 0).unwrap().set_number_with_format(1.0, &crate::Format::new().set_bold())
 }
 
-/// #729 (PR #720 m2): the walk's `row/@s` reaches the registry: the append is refused.
+/// #729 (PR #720 m2, PR #756 m1): the walk's `s="3"` reaches the registry: the append is refused,
+/// for a row's `s`, a padded `c/@s` and a `c/@s` off the `sheetData/row` path (an `extLst`;
+/// the copy refuses `mc:AlternateContent`).
 #[test]
 fn a_copied_row_style_refuses_appends() {
-    let r = style_the_copy();
-    assert!(matches!(r, Err(crate::Error::DanglingReference { ref table, index: 3 }) if table == "cellXfs"), "{r:?}");
+    let padded = r#"<sheetData><row r="1"><c r="A1" s=" 3 "><v>1</v></c></row></sheetData>"#;
+    let off_path = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><extLst><ext uri="{00000000-0000-0000-0000-000000000729}"><c s="3"/></ext></extLst>"#;
+    for body in [ROW_S, padded, off_path] {
+        let r = style_the_copy(body);
+        assert!(matches!(r, Err(crate::Error::DanglingReference { ref table, index: 3 }) if table == "cellXfs"), "{body}: {r:?}");
+    }
 }
 
 /// `TreeScanIgnoresRowS` (the walk misses `row/@s`) with the comparison with the text scan off:
@@ -450,7 +462,7 @@ fn a_copied_row_style_refuses_appends() {
 fn mutant_tree_scan_ignoring_row_s_is_killed() {
     let _m = Guard::set(Hook::TreeScanIgnoresRowS);
     crate::registry::VERIFY_TREE_COUNT.set(false);
-    let r = style_the_copy();
+    let r = style_the_copy(ROW_S);
     crate::registry::VERIFY_TREE_COUNT.set(true);
     assert!(r.is_ok(), "{r:?}");
 }
