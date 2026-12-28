@@ -672,6 +672,10 @@ impl Document {
             let data = &self.stories[story.0];
             data.index.paragraphs.iter().position(|p| data.index.path(p.frame).starts_with(table_path))
         };
+        self.reindex_table_edit(story, first);
+    }
+
+    fn reindex_table_edit(&mut self, story: StoryIndex, first: Option<usize>) {
         self.reindex_counted(story);
         let n = self.stories[story.0].index.paragraphs.len();
         self.generations[story.0].resize(n, 0);
@@ -1343,5 +1347,316 @@ impl Document {
         let node = node_at(self.story_root_node(table.story), path)
             .elements().filter(|n| is::<TableRow>(n)).nth(row)?;
         Some(Row { node })
+    }
+}
+
+use crate::story::ParaRef;
+use crate::structure::{Container, Place, container_at, next_slot_sibling, on_container};
+use ooxml_schema::wml;
+use std::fmt::NumBuffer;
+
+/// Preferred width or indentation. Dxa counts twips and Pct counts fiftieths
+/// of one percent (5000 is 100%).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TableWidth {
+    #[default]
+    Auto,
+    Nil,
+    Dxa(u32),
+    Pct(u32),
+}
+
+impl TableWidth {
+    fn write(self, mut node: LensMut<'_, impl ooxml_core::ElementSpec>) -> Result<()> {
+        let (kind, value) = match self {
+            Self::Auto => ("auto", 0),
+            Self::Nil => ("nil", 0),
+            Self::Dxa(n) => ("dxa", n),
+            Self::Pct(n) => ("pct", n),
+        };
+        node.set_attr(w("type"), kind)?;
+        node.set_attr(w("w"), value.format_into(&mut NumBuffer::new()))?;
+        Ok(())
+    }
+}
+
+/// Column layout algorithm.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TableLayout {
+    #[default]
+    Autofit,
+    Fixed,
+}
+
+impl TableLayout {
+    fn token(self) -> &'static str {
+        match self {
+            Self::Autofit => "autofit",
+            Self::Fixed => "fixed",
+        }
+    }
+}
+
+/// Horizontal alignment of the table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TableAlignment {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+impl TableAlignment {
+    fn token(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Center => "center",
+            Self::Right => "right",
+        }
+    }
+}
+
+/// How to interpret the row height.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RowHeightRule {
+    #[default]
+    Auto,
+    AtLeast,
+    Exact,
+}
+
+impl RowHeightRule {
+    fn token(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::AtLeast => "atLeast",
+            Self::Exact => "exact",
+        }
+    }
+}
+
+/// Vertical alignment within a cell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CellVAlign {
+    #[default]
+    Top,
+    Center,
+    Bottom,
+}
+
+impl CellVAlign {
+    fn token(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Center => "center",
+            Self::Bottom => "bottom",
+        }
+    }
+}
+
+/// A rectangular grid. Supply at least one column (in twips) and one row.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct TableSpec {
+    pub width: Option<TableWidth>,
+    pub column_widths: Vec<u32>,
+    pub layout: Option<TableLayout>,
+    pub alignment: Option<TableAlignment>,
+    pub indent: Option<TableWidth>,
+    pub rows: Vec<RowSpec>,
+}
+
+/// One row of physical cells, with optional height in twips.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct RowSpec {
+    pub height: Option<(u32, RowHeightRule)>,
+    pub header: bool,
+    pub cant_split: bool,
+    pub cells: Vec<CellSpec>,
+}
+
+/// A cell spans one grid column by default. Vertical continuations
+/// must cover the same columns as the merged cell immediately above.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct CellSpec {
+    pub width: Option<TableWidth>,
+    pub span: u32,
+    pub v_merge: Option<CellMerge>,
+    pub v_align: Option<CellVAlign>,
+}
+
+impl Default for CellSpec {
+    fn default() -> Self {
+        Self { width: None, span: 1, v_merge: None, v_align: None }
+    }
+}
+
+/// The table and each physical cell's empty paragraph at insertion time.
+/// Adding paragraphs in the same story shifts indices. Fill cells from
+/// last to first or look them up again with [`crate::Paragraph::cell_ref`].
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct InsertedTable {
+    pub table: TableRef,
+    pub cells: Vec<Vec<ParaRef>>,
+}
+
+impl Default for InsertedTable {
+    fn default() -> Self {
+        Self { table: TableRef::new(StoryIndex::MAIN, 0), cells: Vec::new() }
+    }
+}
+
+impl TableSpec {
+    fn validate(&self) -> Result<()> {
+        if self.rows.is_empty() || self.column_widths.is_empty() {
+            return Err(Error::InvalidValue { what: "table rows or columns", value: "0".into() });
+        }
+        let mut above = std::collections::BTreeMap::new();
+        for row in &self.rows {
+            if row.cells.is_empty() {
+                return Err(Error::InvalidValue { what: "row cells", value: "0".into() });
+            }
+            let mut current = std::collections::BTreeMap::new();
+            let mut col = 0usize;
+            for cell in &row.cells {
+                if cell.span == 0 {
+                    return Err(Error::InvalidValue { what: "gridSpan", value: "0".into() });
+                }
+                if cell.v_merge == Some(CellMerge::Continue) && above.get(&col) != Some(&cell.span) {
+                    return Err(Error::InconsistentGrid);
+                }
+                if cell.v_merge.is_some() {
+                    current.insert(col, cell.span);
+                }
+                col = col.checked_add(cell.span as usize).ok_or(Error::InconsistentGrid)?;
+            }
+            if col != self.column_widths.len() {
+                return Err(Error::InconsistentGrid);
+            }
+            above = current;
+        }
+        Ok(())
+    }
+
+    fn write(&self, mut tbl: LensMut<'_, wml::Table>) -> Result<()> {
+        let mut pr = tbl.insert::<wml::TableProperties>()?;
+        if let Some(width) = self.width {
+            width.write(pr.insert::<wml::TableWidth>()?)?;
+        }
+        if let Some(jc) = self.alignment {
+            pr.insert::<wml::TableJustification>()?.set_attr(VAL, jc.token())?;
+        }
+        if let Some(indent) = self.indent {
+            indent.write(pr.insert::<wml::TableIndentation>()?)?;
+        }
+        if let Some(layout) = self.layout {
+            pr.insert::<wml::TableLayout>()?.set_attr(w("type"), layout.token())?;
+        }
+        let mut buf = NumBuffer::new();
+        let mut grid = tbl.insert::<TableGrid>()?;
+        for width in &self.column_widths {
+            grid.insert::<GridColumn>()?.set_attr(w("w"), width.format_into(&mut buf))?;
+        }
+        for row in &self.rows {
+            let mut tr = tbl.insert::<TableRow>()?;
+            if row.cant_split || row.header || row.height.is_some() {
+                let mut pr = tr.insert::<TableRowProperties>()?;
+                if row.cant_split {
+                    pr.insert::<wml::CantSplit>()?;
+                }
+                if let Some((height, rule)) = row.height {
+                    let mut h = pr.insert::<wml::TableRowHeight>()?;
+                    h.set_attr(VAL, height.format_into(&mut buf))?;
+                    h.set_attr(w("hRule"), rule.token())?;
+                }
+                if row.header {
+                    pr.insert::<wml::TableHeader>()?;
+                }
+            }
+            for cell in &row.cells {
+                let mut tc = tr.insert::<TableCell>()?;
+                let mut pr = tc.insert::<TableCellProperties>()?;
+                if let Some(width) = cell.width {
+                    width.write(pr.insert::<TableCellWidth>()?)?;
+                }
+                if cell.span > 1 {
+                    pr.insert::<GridSpan>()?.set_attr(VAL, cell.span.format_into(&mut buf))?;
+                }
+                if let Some(merge) = cell.v_merge {
+                    let mut m = pr.insert::<VerticalMerge>()?;
+                    if merge == CellMerge::Restart {
+                        m.set_attr(VAL, "restart")?;
+                    }
+                }
+                if let Some(align) = cell.v_align {
+                    pr.insert::<wml::TableCellVerticalAlignment>()?.set_attr(VAL, align.token())?;
+                }
+                tc.insert::<P>()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Document {
+    /// Inserts a table beside a paragraph under the structure gate.
+    /// Refuses unsupported neighbours, placement after the final section
+    /// break, empty dimensions, zero spans and inconsistent grids or merges.
+    pub fn insert_table(&mut self, place: Place, spec: &TableSpec) -> Result<InsertedTable> {
+        self.table_gate()?;
+        let (anchor, after) = match place {
+            Place::Before(p) => (p, false),
+            Place::After(p) => (p, true),
+        };
+        let story = anchor.story;
+        let (mut path, item) = self.para_location(anchor)?;
+        self.check_structure_neighbour(anchor)?;
+        let data = &self.stories[story.0];
+        if after && story == StoryIndex::MAIN && anchor.index + 1 == data.index.paragraphs.len()
+            && crate::document::ends_with_section_break(self.story_root_node(story), &data.index)
+        {
+            return Err(Error::SectionBreakAtEnd);
+        }
+        spec.validate()?;
+        let root = self.story_root_node(story);
+        let pos = if after { next_slot_sibling(node_at(root, &path), item) } else { item };
+        // All descendants use the same namespace. The deepest possible
+        // element is tbl/tr/tc/tcPr/<property>, otherwise tbl/tr/tc/p.
+        if !crate::format::wml_prefix_in_scope(root, &path) {
+            return Err(Error::Core(ooxml_core::Error::NamespaceNotInScope(NS_W.into())));
+        }
+        let has_property = spec.rows.iter().flat_map(|r| &r.cells).any(|c| {
+            c.width.is_some() || c.span > 1 || c.v_merge.is_some() || c.v_align.is_some()
+        });
+        let limit = self.pkg.parse_options().max_depth;
+        if path.len() + 5 + usize::from(has_property) > limit {
+            return Err(Error::Core(ooxml_core::Error::TooDeep { limit, position: 0 }));
+        }
+        let xml = self.pkg.xml_part_mut(&data.id.part)?;
+        let c = container_at(xml, data.id.kind, &path)?.ok_or(Error::NoSuchParagraph(anchor.index))?;
+        on_container!(c, mut parent => {
+            parent.check_insert_at::<wml::Table>(pos)?;
+            spec.write(parent.insert_at::<wml::Table>(pos)?)?;
+        });
+        path.push(pos);
+        let index = self.table_paths(story).iter().position(|p| *p == path).expect("inserted table");
+        let mut next = anchor.index + usize::from(after);
+        self.reindex_table_edit(story, Some(next));
+        let cells = spec.rows.iter().map(|row| {
+            row.cells.iter().map(|_| {
+                let p = ParaRef::new(story, next);
+                next += 1;
+                p
+            }).collect()
+        }).collect();
+        Ok(InsertedTable { table: TableRef::new(story, index), cells })
     }
 }

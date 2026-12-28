@@ -27,6 +27,15 @@ def check(directory):
 
     check_controls(Path(directory))
     check_fields(Path(directory))
+    table, = read(Path(directory) / "55-created-table.docx").tables
+    assert (len(table.rows), len(table.columns)) == (2, 3)
+    joined = table.cell(0, 0)
+    assert joined.text == "Joined"
+    for r, label in enumerate(("Top", "Bottom")):
+        assert table.cell(r, 2).text == label
+        for c in range(2):
+            assert table.cell(r, c)._tc is joined._tc
+    print("python-docx table creation and merges passed")
 
 
 def check_controls(directory):
