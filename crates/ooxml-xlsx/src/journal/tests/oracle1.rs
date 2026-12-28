@@ -1827,8 +1827,8 @@ fn the_structural_generator_accepts_and_refuses_structural_ops() {
     let mut runner = TestRunner::deterministic();
     let (mut drawn, mut accepted) = (0usize, 0usize);
     let mut kinds = std::collections::HashSet::new();
-    // 180 cases (120 before ADR-0031 R's table ops, 150 before C1's copies took part of the structural slot)
-    for _ in 0..180 {
+    // 240 cases (120 before ADR-0031 R's table ops, 150 before C1's copies took part of the structural slot, 180 before #779/#781 moved the stream: 91 accepted)
+    for _ in 0..240 {
         let case = structural_case_s().new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|o| matches!(o, GenOp::Structural(_))).count();
         let p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
