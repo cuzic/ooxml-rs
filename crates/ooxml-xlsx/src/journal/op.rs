@@ -283,6 +283,8 @@ pub(crate) enum BarrierCall {
     RightToLeft(bool),
     /// `set_sheet_state` of the op's sheet.
     SetSheetState(SheetState),
+    /// ADR-0039 G-W7: `set_active_sheet` of the op's sheet.
+    SetActiveSheet,
     /// `set_tab_color_attributes` of the op's sheet: the `(key, value)` pairs it takes
     /// (`set_tab_color(sheet, rgb)` is its one-attribute form; the empty list removes the colour).
     /// A call that would set the attributes the tab colour holds is not logged (ADR-0031 §4).
@@ -996,6 +998,10 @@ fn apply_barrier(
         BarrierCall::SetSheetState(state) => {
             let name = wb.worksheet_by_index(sheet)?.name().to_owned();
             return wb.set_sheet_state(&name, *state);
+        }
+        BarrierCall::SetActiveSheet => {
+            let name = wb.worksheet_by_index(sheet)?.name().to_owned();
+            return wb.set_active_sheet(&name);
         }
         BarrierCall::SetTabColor(attributes) => {
             let name = wb.worksheet_by_index(sheet)?.name().to_owned();

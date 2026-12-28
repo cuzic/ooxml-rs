@@ -39,7 +39,7 @@ impl Journal {
         };
         let internal = |source| JournalError::Internal { seq, source };
         #[cfg(test)]
-        let m = self.sheet_mutant;
+        let m = self.sheet_mutant();
         #[cfg(test)]
         let on = |x: SheetMutant| m == Some(x);
         #[cfg(not(test))]

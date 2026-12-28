@@ -128,8 +128,66 @@ pub(crate) enum Hook {
     RowDisturbedOrderKept,
 }
 
+#[cfg(test)]
+crate::mutant_env::named_mutant!(Hook, "mutant_hooks.rs", [
+    KeepDirty,
+    NoDerived,
+    FormulaOnly,
+    C7KeepsS0,
+    NoSstReset,
+    ShiftedRowIsChanged,
+    DropSeenRow,
+    OnlyCellXfsMark,
+    StyleUsesIgnoreRowCol,
+    StyleUsesIgnoreText,
+    StyleScanReusesEdited,
+    TextMemoByName,
+    TextMemoDropsKept,
+    OutputTakesBaseEntry,
+    ReplayUnderFreshArchiveId,
+    StyleDeltaRemovedAtMax,
+    StyleDeltaAddedBelowMax,
+    StyleDeltaAddedAboveMax,
+    StyleDeltaIgnoresGaps,
+    StyleDeltaIgnoresOldTag,
+    OutputMemoKeepsIds,
+    ViewsOnlyByName,
+    SstIndexIgnoresSstRev,
+    ParkedIgnoresGeneration,
+    TableNamesIgnoreGeneration,
+    ViewsOnlyTakesDetached,
+    SstScanReusesEdited,
+    SstDeltaIgnoresRemoved,
+    ChunkModRows,
+    ChunkHeaderInFirstRows,
+    ChunkRegisterOnlyFromBytes,
+    CopyForkConsumesQueue,
+    CopyWalkSkipsTables,
+    TreeCountRowsOnly,
+    CopyNarrowUnshifted,
+    CopyReusesEditedTree,
+    CopyReusesCleanTree,
+    CensusTreeDropsText,
+    RowShiftSkipsOne,
+    RowIndexItemsKept,
+    RowWhitespaceNotCounted,
+    RowCensusTextKept,
+    RowKindNotDerived,
+    RowStripByFid,
+    RowVmCellsKept,
+    RowWrappedGridMoved,
+    RowDoubleFMoved,
+    RowColumnsKept,
+    RowStripCacheKept,
+    RowStripOnlySheetCarried,
+    RowStrippedFlagKept,
+    RowDisturbedOrderKept,
+    SstDeltaAnyDepth,
+    TreeScanIgnoresRowS,
+]);
+
 thread_local! {
-    static ON: Cell<Option<Hook>> = const { Cell::new(None) };
+    static ON: Cell<Option<Hook>> = Cell::new(crate::mutant_env::default());
 }
 
 /// Whether `h` is switched on in this thread.
@@ -142,6 +200,7 @@ pub(crate) struct Guard;
 
 impl Guard {
     pub(crate) fn set(h: Hook) -> Guard {
+        crate::mutant_env::own();
         ON.set(Some(h));
         Guard
     }
@@ -149,6 +208,6 @@ impl Guard {
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        ON.set(None);
+        ON.set(crate::mutant_env::default());
     }
 }

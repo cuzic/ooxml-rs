@@ -352,6 +352,7 @@ fn holds_with(base: &[u8], ops: &[OpInput], m: SheetMutant) -> bool {
     std::panic::catch_unwind(move || {
         let mut p = Pair::new(&base);
         p.j.sheet_mutant = Some(m);
+        crate::mutant_env::own();
         for op in ops {
             let _ = p.step(op);
         }
@@ -491,6 +492,7 @@ fn round_1_b2_the_header_echo_ends() {
 fn mutant_header_echo_kept_is_killed_by_the_b2_case() {
     let mut j = Journal::open(sales_base()).unwrap();
     j.sheet_mutant = Some(SheetMutant::HeaderEchoKept);
+    crate::mutant_env::own();
     run_ops(&mut j, &[c1("F1", CellCall::String("h9".into())), rename_col("Sales", "h9", "h10")]);
     let key = content_key(&j, 0, "F1");
     assert!(j.echo(&key).unwrap().is_some(), "the mutant keeps the stale `h9` echo");
@@ -582,6 +584,7 @@ fn a_rename_ends_the_echo_of_a_session_formula_it_rewrites() {
     // the mutant keeps the stale text's echo
     let mut j = Journal::open(base).unwrap();
     j.sheet_mutant = Some(SheetMutant::EchoKeptOnTableRename);
+    crate::mutant_env::own();
     run_ops(&mut j, &ops);
     assert!(j.echo(&h1).unwrap().is_some(), "EchoKeptOnTableRename");
 }
@@ -627,6 +630,7 @@ fn the_touched_check_runs_on_a_table_rename() {
     use crate::workbook::{NARROW_MUTANT, NarrowMutant};
     let mut wb = Workbook::from_bytes(sales_base()).unwrap();
     NARROW_MUTANT.set(NarrowMutant::RenameDocsUntouched);
+    crate::mutant_env::own();
     let e = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wb.rename_table("Sales", "Sales2"))).unwrap_err();
     NARROW_MUTANT.set(NarrowMutant::None);
     let msg = e.downcast_ref::<String>().cloned().unwrap_or_default();

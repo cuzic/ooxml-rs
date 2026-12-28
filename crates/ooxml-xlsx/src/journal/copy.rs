@@ -52,7 +52,7 @@ impl Journal {
     /// Whether a C1 mutant is on.
     #[cfg(test)]
     pub(super) fn copy_on(&self, m: SheetMutant) -> bool {
-        self.sheet_mutant == Some(m)
+        self.sheet_mutant() == Some(m)
     }
 
     #[cfg(not(test))]

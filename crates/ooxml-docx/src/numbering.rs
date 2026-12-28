@@ -7,12 +7,13 @@ use std::hash::BuildHasher;
 use ooxml_core::package::RegistryRefusal;
 use ooxml_core::{ElementSpec, LensMut, NsDecl, PartNameRequest, RawNode, RegistryPlan, Target, XmlDocument};
 use ooxml_schema::wml::{
-    AbstractNum, AbstractNumId, Indentation, Level, LevelJustification, LevelOverride, LevelText, MultiLevelType, NS_R, NS_W, Nsid,
+    self, AbstractNum, Indentation, Level, LevelJustification, LevelOverride, LevelText, MultiLevelType, NS_R, NS_W, Nsid,
     Numbering, NumberingFormat, NumberingId, NumberingInstance, NumberingLevelReference, NumberingProperties, Paragraph,
     ParagraphProperties, PreviousParagraphProperties, StartNumberingValue, StartOverrideNumberingValue,
 };
 
-use crate::format::wml_prefix_in_scope;
+use crate::format::{apply_ppr, apply_rpr, lexical_enum, plan_paragraph, plan_run, wml_prefix_in_scope};
+use crate::{Alignment, ParagraphFormat, RunFormat};
 use crate::names::{VAL, descendants, w};
 use crate::{Document, Error, Operation, ParaRef, Result};
 
@@ -22,6 +23,174 @@ const W: &[NsDecl<'_>] = &[NsDecl { prefix: "w", uri: NS_W }];
 
 /// A numbering instance id. Zero denotes suppressed numbering in Word.
 pub type NumId = u32;
+
+/// Identifier of a reusable list definition.
+pub type AbstractNumId = u32;
+
+lexical_enum!(
+    /// Built-in ST_NumberFormat values.
+    NumberFormat {
+        /// `decimal`
+        Decimal = "decimal",
+        /// `upperRoman`
+        UpperRoman = "upperRoman",
+        /// `lowerRoman`
+        LowerRoman = "lowerRoman",
+        /// `upperLetter`
+        UpperLetter = "upperLetter",
+        /// `lowerLetter`
+        LowerLetter = "lowerLetter",
+        /// `ordinal`
+        Ordinal = "ordinal",
+        /// `cardinalText`
+        CardinalText = "cardinalText",
+        /// `ordinalText`
+        OrdinalText = "ordinalText",
+        /// `hex`
+        Hex = "hex",
+        /// `chicago`
+        Chicago = "chicago",
+        /// `ideographDigital`
+        IdeographDigital = "ideographDigital",
+        /// `japaneseCounting`
+        JapaneseCounting = "japaneseCounting",
+        /// `aiueo`
+        Aiueo = "aiueo",
+        /// `iroha`
+        Iroha = "iroha",
+        /// `decimalFullWidth`
+        DecimalFullWidth = "decimalFullWidth",
+        /// `decimalHalfWidth`
+        DecimalHalfWidth = "decimalHalfWidth",
+        /// `japaneseLegal`
+        JapaneseLegal = "japaneseLegal",
+        /// `japaneseDigitalTenThousand`
+        JapaneseDigitalTenThousand = "japaneseDigitalTenThousand",
+        /// `decimalEnclosedCircle`
+        DecimalEnclosedCircle = "decimalEnclosedCircle",
+        /// `decimalFullWidth2`
+        DecimalFullWidth2 = "decimalFullWidth2",
+        /// `aiueoFullWidth`
+        AiueoFullWidth = "aiueoFullWidth",
+        /// `irohaFullWidth`
+        IrohaFullWidth = "irohaFullWidth",
+        /// `decimalZero`
+        DecimalZero = "decimalZero",
+        /// `bullet`
+        Bullet = "bullet",
+        /// `ganada`
+        Ganada = "ganada",
+        /// `chosung`
+        Chosung = "chosung",
+        /// `decimalEnclosedFullstop`
+        DecimalEnclosedFullstop = "decimalEnclosedFullstop",
+        /// `decimalEnclosedParen`
+        DecimalEnclosedParen = "decimalEnclosedParen",
+        /// `decimalEnclosedCircleChinese`
+        DecimalEnclosedCircleChinese = "decimalEnclosedCircleChinese",
+        /// `ideographEnclosedCircle`
+        IdeographEnclosedCircle = "ideographEnclosedCircle",
+        /// `ideographTraditional`
+        IdeographTraditional = "ideographTraditional",
+        /// `ideographZodiac`
+        IdeographZodiac = "ideographZodiac",
+        /// `ideographZodiacTraditional`
+        IdeographZodiacTraditional = "ideographZodiacTraditional",
+        /// `taiwaneseCounting`
+        TaiwaneseCounting = "taiwaneseCounting",
+        /// `ideographLegalTraditional`
+        IdeographLegalTraditional = "ideographLegalTraditional",
+        /// `taiwaneseCountingThousand`
+        TaiwaneseCountingThousand = "taiwaneseCountingThousand",
+        /// `taiwaneseDigital`
+        TaiwaneseDigital = "taiwaneseDigital",
+        /// `chineseCounting`
+        ChineseCounting = "chineseCounting",
+        /// `chineseLegalSimplified`
+        ChineseLegalSimplified = "chineseLegalSimplified",
+        /// `chineseCountingThousand`
+        ChineseCountingThousand = "chineseCountingThousand",
+        /// `koreanDigital`
+        KoreanDigital = "koreanDigital",
+        /// `koreanCounting`
+        KoreanCounting = "koreanCounting",
+        /// `koreanLegal`
+        KoreanLegal = "koreanLegal",
+        /// `koreanDigital2`
+        KoreanDigital2 = "koreanDigital2",
+        /// `vietnameseCounting`
+        VietnameseCounting = "vietnameseCounting",
+        /// `russianLower`
+        RussianLower = "russianLower",
+        /// `russianUpper`
+        RussianUpper = "russianUpper",
+        /// `none`
+        None = "none",
+        /// `numberInDash`
+        NumberInDash = "numberInDash",
+        /// `hebrew1`
+        Hebrew1 = "hebrew1",
+        /// `hebrew2`
+        Hebrew2 = "hebrew2",
+        /// `arabicAlpha`
+        ArabicAlpha = "arabicAlpha",
+        /// `arabicAbjad`
+        ArabicAbjad = "arabicAbjad",
+        /// `hindiVowels`
+        HindiVowels = "hindiVowels",
+        /// `hindiConsonants`
+        HindiConsonants = "hindiConsonants",
+        /// `hindiNumbers`
+        HindiNumbers = "hindiNumbers",
+        /// `hindiCounting`
+        HindiCounting = "hindiCounting",
+        /// `thaiLetters`
+        ThaiLetters = "thaiLetters",
+        /// `thaiNumbers`
+        ThaiNumbers = "thaiNumbers",
+        /// `thaiCounting`
+        ThaiCounting = "thaiCounting",
+        /// `bahtText`
+        BahtText = "bahtText",
+        /// `dollarText`
+        DollarText = "dollarText",
+    }
+);
+
+lexical_enum!(
+    /// Separator following the numbering symbol.
+    LevelSuffix {
+        /// Tab stop.
+        Tab = "tab",
+        /// Single space.
+        Space = "space",
+        /// No separator.
+        Nothing = "nothing",
+    }
+);
+
+/// One level in an abstract numbering definition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LevelSpec {
+    /// Zero-based level (0 through 8).
+    pub level: u8,
+    /// Numbering system for this level.
+    pub format: NumberFormat,
+    /// Marker text with optional %1 through %9 references.
+    pub text: String,
+    /// Initial counter value.
+    pub start: Option<u32>,
+    /// Marker alignment.
+    pub alignment: Option<Alignment>,
+    /// Separator after the marker.
+    pub suffix: Option<LevelSuffix>,
+    /// Display referenced numbers as decimal digits.
+    pub is_legal: bool,
+    /// Paragraph properties supplied by the level.
+    pub paragraph: ParagraphFormat,
+    /// Formatting of the marker.
+    pub run: RunFormat,
+}
 
 /// A nine-level list template.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +293,100 @@ impl Document {
         let used = self.used_numbering(part.as_deref())?;
         let num = new_id(used.num)?;
         let abstract_num = used.abstract_num.map_or(Ok(0), new_id)?;
+        self.add_definition(part, abstract_num, used.nsid(), |definition| {
+            for level in 0_usize..9 {
+                let mut lvl = definition.insert::<Level>()?;
+                lvl.set_attr(w("ilvl"), level.format_into(&mut NumBuffer::new()))?;
+                lvl.insert::<StartNumberingValue>()?.set_attr(VAL, "1")?;
+                let (format, text) = match template {
+                    ListTemplate::Bullet => ("bullet", ["•", "○", "▪"][level % 3].into()),
+                    ListTemplate::Decimal => ("decimal", format!("%{}.", level + 1)),
+                };
+                lvl.insert::<NumberingFormat>()?.set_attr(VAL, format)?;
+                lvl.insert::<LevelText>()?.set_attr(VAL, &text)?;
+                lvl.insert::<LevelJustification>()?.set_attr(VAL, "left")?;
+                let mut ppr = lvl.insert::<PreviousParagraphProperties>()?;
+                let mut indent = ppr.insert::<Indentation>()?;
+                indent.set_attr(w("left"), ((level + 1) * 720).format_into(&mut NumBuffer::new()))?;
+                indent.set_attr(w("hanging"), "360")?;
+            }
+            Ok(())
+        }, Some(num))?;
+        Ok(num)
+    }
+
+    /// Add a reusable definition with distinct levels, creating the numbering part if needed.
+    pub fn add_abstract_numbering(&mut self, levels: &[LevelSpec]) -> Result<AbstractNumId> {
+        self.write_gate_for(Operation::Structure)?;
+        if levels.is_empty() {
+            return Err(Error::InvalidValue { what: "list levels", value: "empty".into() });
+        }
+        let mut sorted = [None; 9];
+        for spec in levels {
+            register_level(&mut sorted, spec.level, spec)?;
+            if let Some(start) = spec.start {
+                check_start(start)?;
+            }
+            if let Some((_, ch)) = ooxml_core::value::first_invalid_xml_char(&spec.text) {
+                return Err(Error::InvalidXmlChar { ch });
+            }
+            for tail in spec.text.split('%').skip(1) {
+                let digits = tail.as_bytes().iter().take_while(|b| b.is_ascii_digit()).count();
+                if digits > 1 || tail.starts_with('0') {
+                    return Err(Error::InvalidValue { what: "list level reference", value: spec.text.clone() });
+                }
+            }
+        }
+        let part = self.numbering_part()?;
+        let used = self.used_numbering(part.as_deref())?;
+        let id = used.abstract_num.map_or(Ok(0), new_id)?;
+        let nsid = (1..=u32::MAX).chain([0]).find(|n| !used.nsids.contains(n)).ok_or(Error::NumberingIdsExhausted)?;
+        self.add_definition(part, id, nsid, |definition| {
+            for spec in sorted.into_iter().flatten() {
+                write_level(definition, spec)?;
+            }
+            Ok(())
+        }, None)?;
+        Ok(id)
+    }
+
+    /// Create a list instance with optional per-level starting values.
+    pub fn add_numbering_instance(&mut self, abstract_num: AbstractNumId, start_overrides: &[(u8, u32)]) -> Result<NumId> {
+        self.write_gate_for(Operation::Structure)?;
+        let mut sorted = [None; 9];
+        for &(level, start) in start_overrides {
+            register_level(&mut sorted, level, start)?;
+            check_start(start)?;
+        }
+        let part = self.numbering_part()?.ok_or(Error::InvalidNumbering)?;
+        let mut xml = self.pkg.xml_part(&part)?.clone();
+        let mut numbering = xml.lens_mut::<Numbering>()?;
+        if numbering.node().elements().filter(|n| {
+            n.is(w("abstractNum")) && numeric(n.attr(w("abstractNumId"))) == Some(abstract_num)
+        }).count() != 1 {
+            return Err(Error::InvalidNumbering);
+        }
+        let num = new_id(self.used_numbering(Some(&part))?.num)?;
+        let mut instance = append_num(&mut numbering, num, abstract_num)?;
+        for (level, start) in sorted.into_iter().enumerate() {
+            if let Some(start) = start {
+                let mut item = instance.insert::<LevelOverride>()?;
+                item.set_attr(w("ilvl"), level.format_into(&mut NumBuffer::new()))?;
+                item.insert::<StartOverrideNumberingValue>()?.set_attr(VAL, start.format_into(&mut NumBuffer::new()))?;
+            }
+        }
+        self.save_numbering(Some(part), xml)?;
+        Ok(num)
+    }
+
+    fn add_definition(
+        &mut self,
+        part: Option<String>,
+        abstract_num: AbstractNumId,
+        nsid: u32,
+        write_levels: impl FnOnce(&mut LensMut<'_, AbstractNum>) -> Result<()>,
+        instance: Option<NumId>,
+    ) -> Result<()> {
         let mut xml = match &part {
             Some(part) => self.pkg.xml_part(part)?.clone(),
             None => XmlDocument::parse_with(format!(r#"<w:numbering xmlns:w="{NS_W}"/>"#).as_bytes(), &self.pkg.parse_options())?,
@@ -131,26 +394,16 @@ impl Document {
         let mut numbering = xml.lens_mut::<Numbering>()?;
         let mut definition = numbering.insert_with_ns::<AbstractNum>(W)?;
         definition.set_attr(w("abstractNumId"), abstract_num.format_into(&mut NumBuffer::new()))?;
-        definition.insert::<Nsid>()?.set_attr(VAL, &format!("{:08X}", used.nsid()))?;
+        definition.insert::<Nsid>()?.set_attr(VAL, &format!("{:08X}", nsid))?;
         definition.insert::<MultiLevelType>()?.set_attr(VAL, "hybridMultilevel")?;
-        for level in 0_usize..9 {
-            let mut lvl = definition.insert::<Level>()?;
-            lvl.set_attr(w("ilvl"), level.format_into(&mut NumBuffer::new()))?;
-            lvl.insert::<StartNumberingValue>()?.set_attr(VAL, "1")?;
-            let (format, text) = match template {
-                ListTemplate::Bullet => ("bullet", ["•", "○", "▪"][level % 3].into()),
-                ListTemplate::Decimal => ("decimal", format!("%{}.", level + 1)),
-            };
-            lvl.insert::<NumberingFormat>()?.set_attr(VAL, format)?;
-            lvl.insert::<LevelText>()?.set_attr(VAL, &text)?;
-            lvl.insert::<LevelJustification>()?.set_attr(VAL, "left")?;
-            let mut ppr = lvl.insert::<PreviousParagraphProperties>()?;
-            let mut indent = ppr.insert::<Indentation>()?;
-            indent.set_attr(w("left"), ((level + 1) * 720).format_into(&mut NumBuffer::new()))?;
-            indent.set_attr(w("hanging"), "360")?;
+        write_levels(&mut definition)?;
+        if let Some(num) = instance {
+            append_num(&mut numbering, num, abstract_num)?;
         }
-        append_num(&mut numbering, num, abstract_num)?;
+        self.save_numbering(part, xml)
+    }
 
+    fn save_numbering(&mut self, part: Option<String>, xml: XmlDocument) -> Result<()> {
         let mut plan = RegistryPlan::new(&self.pkg);
         let part = if let Some(part) = part {
             plan.stage_part(&self.pkg, &part, xml)?;
@@ -186,7 +439,7 @@ impl Document {
         };
         self.pkg.apply(plan)?;
         self.numbering_part = Some(part);
-        Ok(num)
+        Ok(())
     }
 
     /// Apply an existing list at a zero-based level (0 through 8).
@@ -220,12 +473,7 @@ impl Document {
     pub fn restart_list(&mut self, para: ParaRef, start: u32) -> Result<NumId> {
         self.write_gate_for(Operation::Structure)?;
         self.check_list_target(para)?;
-        if start > i32::MAX as u32 {
-            return Err(Error::InvalidValue {
-                what: "list start",
-                value: start.to_string(),
-            });
-        }
+        check_start(start)?;
         let props = direct_num(self.paragraph_at(para).expect("checked paragraph").raw()).ok_or(Error::InvalidNumbering)?;
         let id = num_id(props).filter(|id| *id != 0).ok_or(Error::InvalidNumbering)?;
         let level = direct(props, "ilvl")
@@ -452,7 +700,59 @@ fn find_num(root: &RawNode, id: NumId) -> Result<&RawNode> {
 fn append_num<'a>(numbering: &'a mut LensMut<'_, Numbering>, id: NumId, abstract_id: u32) -> Result<LensMut<'a, NumberingInstance>> {
     let mut num = numbering.insert_with_ns::<NumberingInstance>(W)?;
     num.set_attr(w("numId"), id.format_into(&mut NumBuffer::new()))?;
-    num.insert::<AbstractNumId>()?
+    num.insert::<wml::AbstractNumId>()?
         .set_attr(VAL, abstract_id.format_into(&mut NumBuffer::new()))?;
     Ok(num)
+}
+
+fn check_start(start: u32) -> Result<()> {
+    if start > i32::MAX as u32 {
+        return Err(Error::InvalidValue {
+            what: "list start",
+            value: start.to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn register_level<T>(sorted: &mut [Option<T>; 9], level: u8, value: T) -> Result<()> {
+    check_level(level)?;
+    if sorted[usize::from(level)].replace(value).is_some() {
+        return Err(Error::InvalidValue { what: "duplicate list level", value: level.to_string() });
+    }
+    Ok(())
+}
+
+fn write_level(definition: &mut LensMut<'_, AbstractNum>, spec: &LevelSpec) -> Result<()> {
+    let paragraph = plan_paragraph(None, &spec.paragraph, &|_, _| Ok(None))?;
+    let run = plan_run(None, &spec.run)?;
+    let mut lvl = definition.insert::<Level>()?;
+    lvl.set_attr(w("ilvl"), spec.level.format_into(&mut NumBuffer::new()))?;
+    if let Some(start) = spec.start {
+        lvl.insert::<StartNumberingValue>()?.set_attr(VAL, start.format_into(&mut NumBuffer::new()))?;
+    }
+    lvl.insert::<NumberingFormat>()?.set_attr(VAL, spec.format.as_str())?;
+    if spec.is_legal {
+        lvl.insert::<wml::IsLegalNumberingStyle>()?;
+    }
+    if let Some(suffix) = spec.suffix {
+        lvl.insert::<wml::LevelSuffix>()?.set_attr(VAL, suffix.as_str())?;
+    }
+    lvl.insert::<LevelText>()?.set_attr(VAL, &spec.text)?;
+    if let Some(alignment) = spec.alignment {
+        lvl.insert::<LevelJustification>()?.set_attr(VAL, alignment.as_str())?;
+    }
+    if !paragraph.props.is_empty() {
+        let mut ppr = lvl.insert::<PreviousParagraphProperties>()?.cast()?;
+        for op in &paragraph.props {
+            apply_ppr(&mut ppr, op)?;
+        }
+    }
+    if !run.props.is_empty() {
+        let mut rpr = lvl.insert::<wml::NumberingSymbolRunProperties>()?.cast()?;
+        for op in &run.props {
+            apply_rpr(&mut rpr, op)?;
+        }
+    }
+    Ok(())
 }
