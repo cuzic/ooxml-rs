@@ -1368,8 +1368,14 @@ task specs, review and merge as for every PR.
   a copy cell is its source cell's base, not the source's state at the copy: `copy_inputs` takes
   the source mark's base formula-ness as `formula_changed_among` reads it (the carried mark's
   `base_formula`, else the tracked `base_p`), and `copy_marks` gives it to the copy's mark
-  (a copy of a copy passes it on); `base_s = None` stays. So the Journal flags only when a write
-  on the source or on the copy changed a cell's formula-ness, which the sequential side flags too:
+  (a copy of a copy passes it on); `base_s = None` stays. The copy's own record
+  (`removes_calc_chain`) is decided at the copy, though: a content-marked source cell whose
+  formula-ness at the copy differs from its base one is a sticky formula-set change
+  (`dead_fx_changed`, set once the copy succeeds; PR #783 round 3 M1), or a formula later written
+  on the copy's cell would be neither in the copy's record nor a change against its base (the
+  Journal kept calcChain without the cell and set no flag). So the Journal flags only when a write
+  on the source or on the copy changed a cell's formula-ness, against its base or as the copy saw
+  it, which the sequential side flags too (at that write):
   a formula written on an empty source cell, the copy, then the source cell written back to no
   formula leaves the copy's formula an added one, and both sides flag (PR #783 round 2 M1).
   `formula_changed_among` also skips a cell with no content mark (no tracked or carried
