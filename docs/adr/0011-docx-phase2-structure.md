@@ -1114,3 +1114,24 @@ The schema admits the full u32 input range for percentages, twips and heights.
 Empty dimensions and zero spans give `InvalidValue`. A row must cover exactly
 the grid and each continuation must match the start column and span of a restart
 or continuation immediately above it, otherwise insertion returns `InconsistentGrid`.
+
+### ADR-0038 G2b — formatted paragraph and run insertion (§9.1)
+
+`Document::insert_paragraph_with(Place, &NewParagraph)` uses the structure gate
+and the placement, container and final section transfer rules of §9.1. An empty
+run list creates an empty paragraph. Paragraph and character style ids resolve
+against the existing styles of the corresponding kind. Direct formatting uses
+the ADR-0007 planners on absent property containers, so Keep and Clear add
+nothing.
+
+`Document::insert_runs(RunPosition, &[NewRun])` inserts in order at paragraph
+end or after a direct run and returns the first new run. It shares image
+placement checks (including NestedHyperlink). The text gate applies unless
+any explicit break is Page or Column, which requires the structure gate.
+RunPiece supports text (including the usual tab and newline mapping), Tab
+and Break (Line, Page, Column).
+
+An empty insert_runs slice, a run without pieces or an empty Text is
+InvalidValue. Both operations preflight all runs before writing, including
+style resolution, formatting, XML characters, depth and namespace bindings.
+All existing placement and validation errors leave the input unchanged.

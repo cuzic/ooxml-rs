@@ -36,6 +36,12 @@ def check(directory):
         for c in range(2):
             assert table.cell(r, c)._tc is joined._tc
     print("python-docx table creation and merges passed")
+    paragraph = read(Path(directory) / "56-formatted-runs.docx").paragraphs[0]
+    assert paragraph.text == "Bold\tItalicNext"
+    first, second = paragraph.runs
+    assert first.bold and str(first.font.color.rgb) == "123456"
+    assert second.italic
+    assert second._r.xpath('./w:br/@w:type') == ["page"]
 
 
 def check_controls(directory):
