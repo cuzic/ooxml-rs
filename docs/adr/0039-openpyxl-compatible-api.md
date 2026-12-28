@@ -95,9 +95,12 @@ changes, by section:
   upstream's `_active_sheet_index`: read once from G-R6 at load, changed only by `wb.active = …`
   (upstream's `move_sheet`, `remove` and `create_sheet` never change it), and written back with
   G-W7 under `_state_lock` after every sheet operation, because the native sheet operations move
-  `activeTab` to follow the active sheet (and off hidden sheets). Out of range after `remove`, it
-  is refused as upstream's getter would fail. So `wb.active` matches upstream without a known
-  difference.
+  `activeTab` to follow the active sheet (and off hidden sheets). The getter follows upstream:
+  the sheet at the index, hidden or not, and `None` when the index is out of range after `remove`
+  (upstream catches the `IndexError`). What is saved differs in two edge cases, listed in § 10: an
+  out-of-range index (upstream writes no `activeTab`; the native value, clamped to the last sheet,
+  stays) and an index on a hidden sheet (upstream saves the index-th *visible* sheet; the layer
+  writes the index as is).
 - **§ 5, `freeze_panes`.** The native setter writes the `sheetView` with `workbookViewId="0"`,
   inserting one after the existing views when there is none; the read (G-R4) and upstream use the
   first `sheetView`. They differ whenever the first `sheetView` is not view 0 (with or without a
@@ -107,7 +110,8 @@ changes, by section:
   native strip of one `=` then gives upstream's formula text, so S1's c02 difference disappears. C1 pins this with a test of
   `"==x"` through the binding, and the `Formula` docstring states the one-`=` strip.
 - **§ 10, new known differences** (added to the table): the empty string, row heights after
-  structural edits, sub-millisecond time, dates before serial 0.
+  structural edits, sub-millisecond time, dates before serial 0, and two saved-active-sheet
+  edge cases.
 
 ## Context
 
@@ -519,6 +523,8 @@ fields; a difference without an entry is a harness `fail`.
 | Row heights after `insert_rows`/`delete_rows` | `row_dimensions` stay at their row numbers | move with their rows | ooxml-rs moves the whole row, as Excel does (S1 c23) |
 | `datetime`/`time`/`timedelta` with microseconds | written to full precision | rounded to milliseconds | the Rust date type (#752) |
 | Dates before 1899-12-31 (before 1904-01-01 in a 1904 workbook), e.g. `1899-12-30` | written | refused (`DateOutOfRange`) | the Rust date type (#752) |
+| Active sheet saved after `remove` leaves the index out of range | no `activeTab` (Excel opens the first sheet) | the native `activeTab`, clamped to the last sheet | G-W7 cannot write "none"; the getter still returns `None` as upstream |
+| Active sheet saved when the index is on a hidden sheet | `activeTab` = the index-th visible sheet | the index as is | upstream's writer rule (`visible_sheets[idx]`); the getter matches |
 | `column_dimensions["D"]` inside a stored `C:E` range, then set | writes an overlapping `<col>` | splits the range | the file stays valid |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
 
