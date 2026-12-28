@@ -8,7 +8,7 @@
 //! A row passes when (1) the unmutated case's last op is accepted ([`observe`], so the setup is
 //! real) and the unmutated run meets the generator's save-side check, (2) the mutated run fails in
 //! a test file or the shared judge (`caught`: an internal `assert!` of the code under test is no
-//! kill) exactly when the row's `kills` says so (`R1SkipGroup` is the "never killed" row). The
+//! kill) exactly when the row's `kills` says so (`R1SkipGroup` is the "unreached" row: it is not shown to be reached, so passing it is no kill and no evidence of equivalence). The
 //! table lists the fixed non-generator test that kills each mutant too; those are not skipped on PRs.
 //!
 //! | mutant | frozen from | fixed test that kills it (not skipped) |
@@ -19,7 +19,7 @@
 //! | `SaveMutant::ChainKept` | `the_generated_structural_cases_kill_the_common_mutants`, draw 2 | `structural_calc::mutant_calc_chain_kept_after_a_moved_formula_is_killed` |
 //! | `SaveMutant::StructuralStripsDropped` | same, draw 1 | `structural_calc::mutant_structural_strip_records_dropped_is_killed` |
 //! | `StructuralMutant::CalcDropped` | same, draw 1 | `structural_calc::mutant_unlogged_calc_is_killed` |
-//! | `SaveMutant::R1SkipGroup` | none: 150 draws never killed it | `ledger::mutant_r1_skip_group_is_equivalent_in_j1` (it must keep surviving) |
+//! | `SaveMutant::R1SkipGroup` | none: 150 draws never killed it; the row `dt11/r1_skip_group_unreached` only shows it survives, not that it is reached (equivalent or unreachable, unconfirmed) | `ledger::mutant_r1_skip_group_is_equivalent_in_j1` (it must keep surviving) |
 //!
 //! The across-epoch mutants of this table (`NoR2`, `CopyNoInheritance`) are in
 //! `history/across/table.rs`.
@@ -118,7 +118,7 @@ fn rows() -> Vec<MRow> {
             true,
             false,
         ),
-        // the "never killed" row (no draw of 150 killed it): a group member (`C3`, Group) rewritten
+        // the "unreached" row, not a kill (no draw of 150 killed it): a group member (`C3`, Group) rewritten
         // with its own formula is §7.1 R1 (b)'s case: a group cell is never skipped, so the op is
         // applied (DT-1 `own_formula/shared`). `R1SkipGroup` would skip it, which differs from
         // applying it in storage only (the group splits), invisible to P and the predicates (ADR
@@ -127,7 +127,7 @@ fn rows() -> Vec<MRow> {
         // `applied` flag changes: the node differs from a shared member's, so R1 (c) never holds);
         // the row asserts only that the mutant stays unkillable, as the generator test did.
         mrow(
-            "dt11/r1_skip_group",
+            "dt11/r1_skip_group_unreached",
             Mut::Save(M::R1SkipGroup),
             Fx::Group,
             vec![GenOp::Content(Where::Grid(2, 2), Value::Lit(Lit::OwnFormula))],
