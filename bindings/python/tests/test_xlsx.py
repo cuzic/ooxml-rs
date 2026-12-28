@@ -1148,3 +1148,23 @@ def test_p_deflate_level_changes_the_compression_not_the_content():
     a, b = fast.to_bytes(), small.to_bytes()
     assert len(a) > len(b)
     assert R.Workbook.from_bytes(a).read_range(0, "A1:T300") == R.Workbook.from_bytes(b).read_range(0, "A1:T300")
+
+
+# ---- an empty cached <v> is no value (openpyxl writes <f>..</f><v></v>) ----
+
+
+@pytest.mark.parametrize("empty_v", ["<v></v>", "<v/>"])
+def test_empty_cached_value_reads_as_none(empty_v: str):
+    cells = f'<row r="1">{num("A1", 2)}</row><row r="2"><c r="A2"><f>A1*2</f>{empty_v}</c><c r="B2">{empty_v}</c></row>'
+    wb = R.Workbook.from_bytes(book(cells))
+    assert wb.read_range(0, "A1:B2") == [[2.0, None], [None, None]]
+
+
+def test_openpyxl_written_formula_reads():
+    openpyxl = pytest.importorskip("openpyxl")
+    src = openpyxl.Workbook()
+    src.active["A1"] = 3
+    src.active["A2"] = "=A1*2"
+    buf = io.BytesIO()
+    src.save(buf)
+    assert R.Workbook.from_bytes(buf.getvalue()).read_range(0, "A1:A2") == [[3.0], [None]]
