@@ -627,6 +627,9 @@ fn dt3_spec() -> Vec<Spec> {
         ("rows/insert_then_delete_it", o, vec![rows(true, 0, 1), rows(false, 0, 1)], A),
         ("rows/position_dependent", p, vec![rows(true, 2, 1)], A),
         ("rows/sheet2", p, vec![st(true, true, false, 0, 1)], A),
+        ("rows/insert_sheet2", p, vec![st(true, true, true, 0, 1)], A),
+        ("cols/delete_sheet2", p, vec![st(true, false, false, 0, 1)], A),
+        ("cols/insert_sheet2", p, vec![st(true, false, true, 0, 1)], A),
         ("rows/out_of_order_dependent", Fx::OutOfOrder, vec![rows(true, 0, 1)], X("OutOfOrder")),
         ("cols/insert_start", o, vec![cols(true, 0, 1)], A),
         ("cols/delete_through_merge", o, vec![cols(false, 1, 1)], A),
@@ -639,6 +642,7 @@ fn dt3_spec() -> Vec<Spec> {
         ("sheet/add_chart", o, vec![sh(3, 0, 0)], A),
         ("sheet/add_chart_over_formulas", o, vec![sh(3, 1, 0)], A),
         ("sheet/add_chart_over_array", g, vec![sh(3, 2, 0)], A),
+        // pins the generator, not the Journal: `SheetG::input` draws nothing for a Base sheet (m: n1)
         ("sheet/delete_base_sheet", o, vec![sh(4, 0, 0)], N),
         ("sheet/delete_added_lenient", o, vec![add(), sh(4, 0, 0)], A),
         ("sheet/delete_added_strict", o, vec![add(), sh(4, 1, 0)], A),
@@ -917,7 +921,7 @@ fn dt2_rows_kill_every_barrier_mutant() {
 fn dt3_structural_and_sheet_ops() {
     use crate::journal::op::{Op, SheetLogged};
     let rows = dt3_rows();
-    assert_eq!(rows.len(), 86);
+    assert_eq!(rows.len(), 89);
     let copies = || crate::journal::copy::COPIES.with(std::cell::Cell::get);
     for row in &rows {
         let before = copies();
@@ -931,6 +935,13 @@ fn dt3_structural_and_sheet_ops() {
             _ => {}
         }
     }
+    // ADR-0031 §5: a column rename writes the header cell, which is a target and so carried (n2)
+    let row = rows.iter().find(|r| r.name == "dt3/table/column_rename").unwrap();
+    let (p, ..) = observe(row);
+    assert!(
+        p.j.carried.keys().any(|k| p.j.cell_index(k).is_some_and(|(s, at)| s == 0 && at.row == 0 && at.col == 9)),
+        "the renamed header J1 is not carried"
+    );
     // §6.3: a copy of a sheet with a threaded comment draws GUIDs, and the log keeps them
     let row = rows.iter().find(|r| r.name == "dt3/sheet/copy_draws_guids").unwrap();
     let (p, ..) = observe(row);
