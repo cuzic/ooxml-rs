@@ -121,6 +121,10 @@ class Workbook:
     def write_date(
         self, sheet: _Sheet, row: int, column: _Column, value: datetime | date | time | timedelta, number_format: str
     ) -> None: ...
+    # ADR-0039 G-R6/G-W7: 0-based index of the first workbook view's activeTab (0 when absent, as stored);
+    # the setter takes a visible sheet (a hidden one raises) and moves tabSelected with it.
+    def active_sheet(self) -> int: ...
+    def set_active_sheet(self, sheet: _Sheet) -> None: ...
 
 class Document:
     @staticmethod

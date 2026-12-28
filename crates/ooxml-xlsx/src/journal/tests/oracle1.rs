@@ -403,6 +403,8 @@ enum BGen {
     /// `set_tab_color_attributes` (ADR-0031 T): the sheet (2 is out of range on the two-sheet
     /// fixtures) and an index into [`TAB_COLORS`].
     TabColor { sheet: u8, k: u8 },
+    /// ADR-0039 G-W7: `set_active_sheet` of sheet 0 or 1 (refused when it is hidden).
+    Active(bool),
 }
 
 /// The attribute lists the tab colour op draws: a removal, two colours, a theme colour, a list
@@ -662,7 +664,10 @@ fn bgen2_s() -> impl Strategy<Value = BGen> {
         3 => (0u8..3, 0u8..8).prop_map(|(kind, n)| BGen::Break { kind, n }),
         5 => (0u8..9, 0u8..2).prop_map(|(a, b)| BGen::View(a, b)),
         2 => (any::<bool>(), 0u8..3).prop_map(|(sheet2, s)| BGen::State { sheet2, s }),
-        3 => (0u8..4).prop_map(BGen::Prot),
+        // the weight comes out of `Prot`'s 3, so the others' draws keep their place in the stream
+        1 => (0u8..4).prop_map(BGen::Prot),
+        // the same draw shape as `Prot`'s, so the rest of the stream is unchanged
+        2 => (0u8..4).prop_map(|k| BGen::Active(k % 2 == 1)),
     ]
 }
 
@@ -976,6 +981,7 @@ impl Resolver {
                 usize::from(*sheet2),
                 BarrierCall::SetSheetState([SheetState::Hidden, SheetState::VeryHidden, SheetState::Visible][usize::from(*s) % 3]),
             ),
+            BGen::Active(sheet2) => on(usize::from(*sheet2), BarrierCall::SetActiveSheet),
             BGen::Prot(k) => match k {
                 0 => on(0, BarrierCall::ProtectSheet(SheetProtection::new())),
                 1 => on(0, BarrierCall::UnprotectSheet),
@@ -1398,6 +1404,7 @@ fn barrier_name(c: &BarrierCall) -> &'static str {
         BarrierCall::RightToLeft(_) => "rtl",
         BarrierCall::SetSheetState(_) => "sheet_state",
         BarrierCall::SetTabColor(_) => "tab_color",
+        BarrierCall::SetActiveSheet => "active_sheet",
         BarrierCall::ProtectSheet(_) => "protect_sheet",
         BarrierCall::UnprotectSheet => "unprotect_sheet",
         BarrierCall::ProtectWorkbook(_) => "protect_workbook",
@@ -1844,7 +1851,8 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
     let mut full: HashMap<&'static str, u32> = HashMap::new();
     let mut content = 0;
     let mut carried = FaultQueue::new();
-    for _ in 0..256 {
+    // ADR-0039 G-W7 added a barrier arm: the deterministic stream moved, the floors need more cases
+    for _ in 0..640 {
         let case = keyed_case_s().new_tree(&mut runner).unwrap().current();
         for op in &case.ops {
             families.insert(std::mem::discriminant(op));
@@ -1993,7 +2001,7 @@ fn the_structural_generator_draws_copies() {
     let is_copy = |op: &GenOp| matches!(op, GenOp::SheetOp(g) if g.kind % 10 >= 8);
     let (mut drawn, mut logged, mut of_session, mut with_guids, mut pending, mut marks) = (0, 0, 0, 0, 0, 0);
     let copies = || crate::journal::copy::COPIES.with(std::cell::Cell::get);
-    for _ in 0..384 {
+    for _ in 0..640 {
         let case = structural_case_s().new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|op| is_copy(op)).count();
         // the live appends only: `finish` and the rebuild replay the same copies (m4)
@@ -2036,7 +2044,7 @@ fn the_structural_generator_draws_table_renames() {
     let is_rename = |op: &GenOp| matches!(op, GenOp::Table(g) if (1..=6).contains(&(g.kind % 8)));
     let (mut drawn, mut renames, mut columns, mut headers) = (0, 0, 0, 0);
     let full_before = super::rebase::full_outcomes();
-    for _ in 0..320 {
+    for _ in 0..480 {
         let case = structural_case_s().new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|op| is_rename(op)).count();
         let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
@@ -2070,7 +2078,7 @@ fn the_generator_accepts_every_part_two_barrier_kind() {
     let ops = prop::collection::vec(bgen2_s().prop_map(GenOp::Barrier), 12..=40);
     let mut tally = Tally::default();
     let mut carried = FaultQueue::new();
-    for _ in 0..32 {
+    for _ in 0..64 {
         let ops = ops.new_tree(&mut runner).unwrap().current();
         let case = Case { fx: Fx::Oracle("A1:C5"), ops, fault: None };
         let mut p = drive(&case, &mut tally, &mut carried);
@@ -2085,6 +2093,7 @@ fn the_generator_accepts_every_part_two_barrier_kind() {
         "add_table", "remove_table", "table_style", "table_filter_button", "break", "freeze",
         "split", "unfreeze", "view_selection", "zoom", "view_display", "gridlines", "rtl",
         "sheet_state", "protect_sheet", "unprotect_sheet", "protect_workbook", "unprotect_workbook",
+        "active_sheet",
     ] {
         assert!(tally.barrier_kinds.contains_key(kind), "no accepted {kind}: {:?}", tally.barrier_kinds);
     }
