@@ -799,3 +799,23 @@ fn removing_a_stray_shared_cell_keeps_the_count() {
     assert_eq!(sst_count(&out), 3);
     assert!(!part(&out, "xl/worksheets/sheet1.xml").contains("dataValidation"));
 }
+
+/// #734 m1: the string registry active before the copy (a string on `Sheet2`), then a copy of a
+/// source with `t="s"` cells off `sheetData/row`: the copy keeps the registry, its `refs` raised
+/// by the copy's row cells only, and `VERIFY_COPY_KEEP` compares it with a fresh activation. The
+/// next string write and the save follow: `sst/@count` 6 (the rows' 2, `B2`, the copy's 2, `B3`).
+#[test]
+fn a_copy_with_the_registry_active_keeps_the_row_refs() {
+    let base = stray_shared_base();
+    let string = |a1: &str| OpInput { sheet: 1, kind: OpKind::Cell { at: at(a1), call: CellCall::String(a1.into()) } };
+    let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+    wb.worksheet_by_name("Sheet2").unwrap().cell_mut(1, 1).unwrap().set_string("B2").unwrap();
+    assert!(wb.registries.strings.is_some(), "the write activated the string registry");
+    wb.copy_sheet(crate::SheetRef::Index(0), "Copy", 2).unwrap();
+    let refs = wb.registries.strings.as_ref().expect("the copy keeps the string registry").refs;
+    assert_eq!(refs, 5);
+    wb.worksheet_by_name("Sheet2").unwrap().cell_mut(2, 1).unwrap().set_string("B3").unwrap();
+    assert_eq!(sst_count(&wb.to_bytes().unwrap()), 6);
+    let out = check(&base, &[string("B2"), copy(0, "Copy", 2), string("B3")]);
+    assert_eq!(sst_count(&out), 6);
+}
