@@ -459,6 +459,7 @@ fn phase2_part1(out: &Path, push: &mut dyn FnMut(&'static str, &'static str, Str
             }),
             kind: Prop::Set(kind),
             title_page: Prop::Set(i == 1),
+            ..SectionFormat::default()
         })?;
     }
     // Exercise inheritance and a first-page override in the same two sections.

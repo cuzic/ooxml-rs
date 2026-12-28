@@ -1193,6 +1193,20 @@ starts exceeding i32::MAX and numeric references outside %1–%9 give
 `InvalidValue`. Invalid XML characters give `InvalidXmlChar`. Existing format,
 registry and write gate refusals apply before committing either operation.
 
+### ADR-0038 G4b — columns and page numbering (§6)
+
+`SectionFormat::columns` replaces or clears the entire `w:cols`. `Columns` writes
+the count and equal-width flag explicitly, an optional gap in twips and a
+separator when enabled. Unequal widths require one `Column` per column with
+its width and optional following gap in twips. Zero count, explicit widths
+for equal columns, a count mismatch or more than 45 explicit children
+(CT_Columns) give `InvalidValue`.
+
+`SectionFormat::page_numbering` uses `PageNumbering` to set or clear the
+start and `NumberFormat` independently, including after a section split.
+Starts above i32::MAX give `InvalidValue`. Clearing the last attribute removes
+`w:pgNumType` only when no other content except layout whitespace remains.
+
 ### ADR-0038 G5 — creating section headers and footers
 
 `Document::add_header(section, kind)` and `add_footer` use the §10 structure gate

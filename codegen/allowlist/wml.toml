@@ -128,6 +128,8 @@ names = [
     "w:CT_HdrFtrRef/w:headerReference",
     "w:CT_HdrFtrRef/w:footerReference",
     "w:CT_PageNumber/w:pgNumType",
+    "w:CT_Columns/w:cols",
+    "w:CT_Column/w:col",
     "w:CT_LineNumber/w:lnNumType",
     # Word Phase2 part 2 (ADR-0011 §7): tables.
     "w:CT_Tbl/w:tbl",
