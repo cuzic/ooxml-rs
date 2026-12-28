@@ -108,15 +108,20 @@ changes, by section:
   until then the harness corpus has no such file.
 - **§ 3, `"==x"` (corrected after C1, PR #766).** The layer passes `Formula(text)` with the
   leading `=`; the native strips one `=` and then refuses the remaining `=x` as an invalid formula
-  (`InvalidInputError`, nothing changed). Upstream writes `<f>=x</f>`, which Excel does not accept,
-  so the refusal is kept and listed in § 10. `"=x"` matches upstream.
+  (`InvalidInputError`, nothing changed). Upstream writes `<f>=x</f>`, which the native formula
+  check does not accept, so the refusal is kept and listed in § 10. `"=x"` matches upstream.
 - **C1 findings (PR #766), listed in § 10:** a date read back is typed by the cell's number format,
   not by the Python type written (a `time` under `dd/mm/yyyy` reads as `datetime`); an integral
   `float` reads back as `int` (the file keeps no type); the date refusals raise `InvalidInputError`
   (before serial 0) and `ValueError` (negative `timedelta`), not `RefusedError`; `wb.save` on a
   workbook loaded with `data_only=True` raises `UnsupportedFeatureError` in M1 (upstream saves the
-  cached values in place of the formulas; doing that is a later decision), and a formula written
-  in a `data_only` session reads back as the native read gives, not as `"=text"`.
+  cached values in place of the formulas; doing that is a later decision), and so does writing a
+  formula to a cell of such a workbook (upstream would read it back as `"=text"`, the native read
+  gives no value: a silent wrong read, § 6), with nothing changed.
+- **Who decided:** the line lead (Claude) classified the refusals above (`"==x"`, the date limits,
+  the `data_only` save and formula write) as known differences under § 6: each fails loudly and
+  changes nothing, which § 10's last row ("fail until decided") exists to ensure. The owner may
+  revisit any of them.
 - **§ 10, new known differences** (added to the table): the empty string, row heights after
   structural edits, sub-millisecond time, dates before serial 0, and two saved-active-sheet
   edge cases.
@@ -526,18 +531,20 @@ fields; a difference without an entry is a harness `fail`.
 | Cell proxy after a structural edit | moves with its content | `StaleCell` refusal | § 2; Q4 |
 | Read-only access creating cells | persists in memory, counted by `max_row` | counted by the touched coordinates, same `max_row` | equal within a run; § 5 |
 | `int` beyond ±2^53 | written as given | stored as `f64` | the binding's number type |
-| Negative `timedelta` | written | refused (`ValueError`) | the Rust date type |
+| Negative `timedelta` | written | refused (`ValueError`) | the binding's date conversion |
 | `cell.value = ""` | not written; reads back as `None` | an empty shared string; reads back as `""` | ooxml-rs writes what the script set (S1 c01) |
 | Row heights after `insert_rows`/`delete_rows` | `row_dimensions` stay at their row numbers | move with their rows | ooxml-rs moves the whole row, as Excel does (S1 c23) |
 | `datetime`/`time`/`timedelta` with microseconds | written to full precision | rounded to milliseconds | the Rust date type (#752) |
 | Dates before 1899-12-31 (before 1904-01-01 in a 1904 workbook), e.g. `1899-12-30` | written | refused (`InvalidInputError`, Rust `DateOutOfRange`) | the Rust date type (#752) |
 | Active sheet saved after `remove` leaves the index out of range | no `activeTab` (Excel opens the first sheet) | the native `activeTab`, clamped to the last sheet | G-W7 cannot write "none"; the getter still returns `None` as upstream |
 | Active sheet saved when the index is on a hidden sheet | `activeTab` = the index-th visible sheet (none when there are too few visible sheets), and `wb.active` becomes that sheet after the save | the index as is; `wb.active` unchanged by the save | upstream's writer rule (`visible_sheets[idx]`); the getter matches only before a save |
-| `cell.value = "==x"` | formula text `=x` (Excel rejects the file's formula) | refused (`InvalidInputError`) | the native formula check; nothing written |
-| Date read back after a write | the Python type written (`time`, `date`, …) | typed by the cell's number format | the file keeps only the serial and the format |
+| `cell.value = "==x"` | formula text `=x` | refused (`InvalidInputError`) | the native formula check; nothing written |
+| Date read back after a write | the Python type written (`time`, `date`, …) in the session | typed by the cell's number format | the file keeps only the serial and the format |
 | Integral `float` read back (`2.0`) | `2.0` in the session | `2` | the file keeps no number type |
 | `wb.save` after `load_workbook(data_only=True)` | formulas replaced by cached values | `UnsupportedFeatureError` | M1 does not turn formulas into values |
-| Formula written in a `data_only=True` session, read back | `"=text"` | the native read (cached value, none for a new formula) | the layer does not track session formulas |
+| Formula written after `load_workbook(data_only=True)` | written; reads back as `"=text"` | `UnsupportedFeatureError`, nothing changed | the native read would return no value (§ 6) |
+| Saved `activeTab` after `move_sheet`/`create_sheet` before G-W7 lands | the index unchanged | follows the moved sheet (native sheet operations) | goes away with G-W7 (S1 c16) |
+| `copy_worksheet` of a sheet from another workbook | leaves an empty `"<title> Copy"` sheet, then fails | `ValueError`, nothing changed | fail closed (C1 c38) |
 | `column_dimensions["D"]` inside a stored `C:E` range, then set | writes an overlapping `<col>` | splits the range | the file stays valid |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
 
