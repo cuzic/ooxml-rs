@@ -819,3 +819,20 @@ fn a_copy_with_the_registry_active_keeps_the_row_refs() {
     let out = check(&base, &[string("B2"), copy(0, "Copy", 2), string("B3")]);
     assert_eq!(sst_count(&out), 6);
 }
+
+/// #735: a copy of `Sheet1` with its thread on `B2`, the thread's removal from `Sheet1`, then
+/// a delete of column A on `Sheet1`. The Journal accepts the delete (the thread is gone); the
+/// probe replays no barrier, so it refuses it, and there is no Base for the copy's cells: the
+/// case is held to P (`Pair::finish` skips the cell-level predicates and counts it) instead of
+/// judging the copy's kept `A5` cache against a Base without the copy.
+#[test]
+fn a_copy_whose_probe_refuses_a_later_structural_op_is_held_to_p() {
+    let mut p = Pair::new(&super::barrier2::thread_base());
+    p.step(copy(0, "Cp", 2)).unwrap();
+    p.step(super::barrier2::cell_call("B2", crate::journal::op::BarrierCall::RemoveCommentThread)).unwrap();
+    p.step_structural(super::model::StructOp { sheet: 0, axis: super::model::Axis::Col, insert: false, at: 0, count: 1 }).unwrap();
+    assert!(p.probe().1, "the probe refuses the delete");
+    let held = super::held_to_p();
+    p.finish();
+    assert_eq!(super::held_to_p(), held + 1);
+}

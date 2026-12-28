@@ -1508,3 +1508,214 @@ fn a_fast_path_and_a_replay_that_both_fail_leave_the_journal_broken_and_recovera
 fn same_as(a: &mut Journal, b: &mut Journal) {
     crate::journal::replay::tests::same(a, b);
 }
+
+// ---- DT-6 fast_truncate_paths (issue #739; ADR-0024 §10.3, Test oracle 14) ----
+
+/// How a row's cut went: `(fast, replayed, refused)`, from `Counts` (one of them is 1).
+type Path = (u32, u32, u32);
+const FAST: Path = (1, 0, 0);
+const REPLAYED: Path = (0, 1, 0);
+const REFUSED: Path = (0, 0, 1);
+
+struct Dt6 {
+    name: &'static str,
+    base: Vec<u8>,
+    steps: Vec<Step>,
+    k: usize,
+    near_end: bool,
+    save_at: Option<usize>,
+    want: Path,
+}
+
+fn input(op: OpInput) -> Step {
+    Step::Input(Box::new(op))
+}
+
+fn path(c: Counts) -> Path {
+    (c.fast.min(1), c.replayed.min(1), c.refused)
+}
+
+/// A row that is not refused really cut, and compared saved bytes right after the cut (not two
+/// equal `Err`s); a fast row did so on a fast cut (the guarantee the skipped coverage test gave).
+fn assert_compared(name: &str, want: Path, c: Counts) {
+    if want != REFUSED {
+        assert!(c.cut == 1 && c.immediate_saves == 1, "row {name}: no cut or no byte comparison: {c:?}");
+    }
+    if want == FAST {
+        assert_eq!(c.immediate_fast_saves, 1, "row {name}: the byte comparison was not of a fast cut: {c:?}");
+    }
+}
+
+/// The rows. Axes: the cut op (§10.3 lists what the fast path takes: a keyed single-cell op on an
+/// ordinary cell; and what makes it replay: a cut structural, sheet, splice, barrier or row/col op,
+/// a `write_cells` of several cells, a shared or array cell, a kept op that would be re-applied
+/// and is not eligible) x `k` (what is kept) x `save_at` (a save before, at or after the cut
+/// point) x the Base (the oracle workbook, or the ragged one where a stale dirty flag shows).
+/// Not the full product: every cut-op row has one `k` and one `save_at`, chosen so that each of
+/// the three values of `k` (0, 1, near the end) and of `save_at` (none, at the mark, past the
+/// cut) meets at least two cut ops and both Bases, which is pairwise for these four axes.
+fn dt6_rows() -> Vec<Dt6> {
+    use super::barrier::merge;
+    use super::splice::{rows_values, splice};
+    let o = oracle;
+    let ins = || Step::Structural(super::truncate::insert_row());
+    let dyn_ = c1("A7", CellCall::DynamicFormula("3+3".into()));
+    let row = |name, base, steps, k, near_end, save_at, want| Dt6 { name, base, steps, k, near_end, save_at, want };
+    vec![
+        // eligible cut ops (fast): the cut cell is put back from its snapshot
+        row("keyed/number_over_kept", o(), vec![input(num("A2", 1.0)), input(num("A2", 5.0))], 1, false, None, FAST),
+        row("keyed/formula_new_cell", o(), vec![input(num("A2", 1.0)), input(formula("E1", "A1+1"))], 1, false, None, FAST),
+        row("keyed/clear_value", o(), vec![input(num("A2", 1.0)), input(c1("A2", CellCall::ClearValue))], 1, false, Some(0), FAST),
+        row("keyed/string_new_cell", o(), vec![input(num("A2", 1.0)), input(c1("J9", CellCall::String("s".into())))], 1, false, None, FAST),
+        row("keyed/r1_skipped_cut_op", o(), vec![input(num("A1", 1.0)), input(num("A1", 1.0))], 1, false, None, FAST),
+        row("keyed/two_cut_one_cell", o(), vec![input(num("A2", 1.0)), input(num("A3", 2.0)), input(num("A3", 3.0))], 1, false, None, FAST),
+        row("keyed/cut_to_everything", o(), vec![input(num("A2", 1.0)), input(num("A3", 2.0))], 0, false, None, FAST),
+        row("keyed/cut_to_the_mark", o(), vec![input(num("A2", 1.0)), input(num("A3", 2.0))], 1, false, Some(1), FAST),
+        row("keyed/near_end_one", o(), vec![input(num("A2", 1.0)), input(num("A3", 2.0)), input(num("A4", 3.0))], 0, true, None, FAST),
+        row("keyed/near_end_two", o(), vec![input(num("A2", 1.0)), input(num("A3", 2.0)), input(num("A4", 3.0))], 1, true, Some(0), FAST),
+        // a structural op that is kept: the cut write is restored, the kept ops re-applied (round 7 M4)
+        row("keyed/cut_after_kept_structural", o(), vec![input(formula("A1", "B5*2")), ins(), input(num("A1", 4.0))], 2, false, None, FAST),
+        // replayed: ineligible cut ops
+        row("replay/structural", o(), vec![input(num("A2", 1.0)), ins()], 1, false, None, REPLAYED),
+        row("replay/sheet_op", o(), vec![input(num("A2", 1.0)), input(super::sheets::add("Sx", 1))], 1, false, None, REPLAYED),
+        row("replay/splice", o(), vec![input(num("A2", 1.0)), input(splice(crate::journal::ids::Axis::Row, 1, 1, rows_values()))], 1, false, Some(1), REPLAYED),
+        row("replay/barrier", o(), vec![input(num("A2", 1.0)), input(merge("E1:F1"))], 1, false, None, REPLAYED),
+        row("replay/row_property", o(), vec![input(num("A2", 1.0)), input(super::super::replay::tests::row(7, crate::journal::op::RowCall::Height(20.0)))], 1, false, None, REPLAYED),
+        row("replay/write_cells_two", o(), vec![input(num("A2", 1.0)), input(write_cells(&[("E1", WriteValue::Number(1.0)), ("E2", WriteValue::Number(2.0))]))], 1, false, None, REPLAYED),
+        row("replay/kept_write_cells_reapplied", o(), vec![input(write_cells(&[("E1", WriteValue::Number(1.0)), ("E2", WriteValue::Number(2.0))])), input(num("E1", 5.0))], 1, false, None, REPLAYED),
+        row("replay/shared_master", group(), vec![input(num("A2", 1.0)), input(num("D2", 7.0))], 1, false, None, REPLAYED),
+        row("replay/shared_member", group(), vec![input(num("A2", 1.0)), input(num("C3", 7.0))], 1, false, None, REPLAYED),
+        row("replay/dynamic", o(), vec![input(num("A2", 1.0)), input(dyn_)], 1, false, None, REPLAYED),
+        // refused: a save after the cut point commits the cut ops (`TruncateBeforeCommit`; oracle 14 skips them)
+        row("refused/save_past_the_cut", o(), vec![input(num("A2", 1.0)), input(num("A3", 2.0))], 1, false, Some(2), REFUSED),
+        // the ragged Base: containers that a re-render would change
+        row("ragged/keyed_cut_in_empty_row", ragged_keyed_base(), vec![input(cell(0, "A2", CellCall::Number(1.0))), input(cell(0, "A3", CellCall::Number(2.0))), input(cell(0, "B3", CellCall::Number(3.0)))], 1, false, None, FAST),
+        row("ragged/cut_in_empty_sheetdata", ragged_keyed_base(), vec![input(cell(1, "A1", CellCall::Number(1.0))), input(cell(1, "A2", CellCall::Number(2.0)))], 0, false, Some(0), FAST),
+        row("ragged/structural_cut", ragged_keyed_base(), vec![input(cell(0, "A2", CellCall::Number(1.0))), Step::Structural(super::model::StructOp { sheet: 0, axis: super::model::Axis::Col, insert: true, at: 1, count: 1 })], 1, false, None, REPLAYED),
+        row("ragged/save_past_the_cut", ragged_keyed_base(), vec![input(cell(0, "A2", CellCall::Number(1.0))), input(cell(0, "A3", CellCall::Number(2.0)))], 1, false, Some(2), REFUSED),
+    ]
+}
+
+#[test]
+fn dt6_fast_truncate_paths() {
+    for r in dt6_rows() {
+        // the premise: every step is taken (`accepted_only` would drop a refused structural op)
+        let kept = accepted_only(&r.base, r.steps.clone());
+        assert_eq!(kept.len(), r.steps.len(), "{}: a step is refused", r.name);
+        let j = build(&r.base, &r.steps, r.steps.len(), None);
+        assert!(j.current_seq() > 0 && j.log().len() >= r.steps.len(), "{}: calls logged: {}", r.name, j.log().len());
+        let c = oracle14_on(&r.base, &r.steps, r.k, r.near_end, r.save_at).unwrap_or_else(|e| panic!("{}: {e}", r.name));
+        assert_eq!(path(c), r.want, "row {}: {c:?}", r.name);
+        assert_compared(r.name, r.want, c);
+    }
+}
+
+/// `f` under the oracle mutant, as `(unmutated passes, mutated is caught)`.
+fn caught_with(m: Option<TruncMutant>, hook: Option<crate::mutant_hooks::Hook>, f: impl Fn() -> Result<Counts, String>) -> bool {
+    ORACLE_MUTANT.set((m, hook));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&f));
+    ORACLE_MUTANT.set((None, None));
+    !matches!(r, Ok(Ok(_)))
+}
+
+/// The cases the deterministic oracle-14 loops (`oracle14_kills_the_m1_and_m2_mutants`, run with
+/// `--all-features`) drew first for M1 and M2, frozen: draw 0 and draw 201 of
+/// `ragged_steps_s` on `ragged_keyed_base`. Cells are 0-based in the debug dump: `(2, 1)` is B3.
+fn frozen_m1() -> (Vec<Step>, usize, bool, Option<usize>) {
+    (
+        vec![
+            input(cell(0, "B3", CellCall::Formula("A1+1".into()))),
+            input(cell(0, "A4", CellCall::Number(2.0))),
+            input(cell(0, "B4", CellCall::Font(bold()))),
+        ],
+        0,
+        false,
+        None,
+    )
+}
+
+fn frozen_m2() -> (Vec<Step>, usize, bool, Option<usize>) {
+    use super::model::{Axis, StructOp};
+    (
+        vec![
+            Step::Structural(StructOp { sheet: 0, axis: Axis::Col, insert: true, at: 1, count: 1 }),
+            input(cell(1, "B4", CellCall::ClearValue)),
+            input(cell(0, "B3", CellCall::ClearValue)),
+            input(cell(1, "A2", CellCall::Number(17.0))),
+            Step::Structural(StructOp { sheet: 1, axis: Axis::Col, insert: false, at: 0, count: 1 }),
+            input(cell(0, "A4", CellCall::Font(bold()))),
+            input(cell(0, "B4", CellCall::Font(bold()))),
+            input(cell(1, "A2", CellCall::Number(12.0))),
+            input(cell(1, "A1", CellCall::Font(bold()))),
+        ],
+        7,
+        true,
+        None,
+    )
+}
+
+/// The mutant rows: unmutated, the frozen draw passes; with the mutant on, oracle 14 fails.
+/// M1 (`FastRestoresOldestFirst`, PR #302): two cut cells in one empty container leave it dirty.
+/// M2 (`Hook::DropSeenRow`): a row a kept op's snapshot saw is dropped instead of left empty.
+#[test]
+fn dt6_frozen_draws_kill_the_m1_and_m2_mutants() {
+    for (name, (steps, k, near, save_at), m, hook) in [
+        ("M1", frozen_m1(), Some(TruncMutant::FastRestoresOldestFirst), None),
+        ("M2", frozen_m2(), None, Some(crate::mutant_hooks::Hook::DropSeenRow)),
+    ] {
+        let base = ragged_keyed_base();
+        assert_eq!(accepted_only(&base, steps.clone()).len(), steps.len(), "{name}: a step is refused");
+        let run = || oracle14_on(&base, &steps, k, near, save_at);
+        assert!(!caught_with(None, None, run), "{name}: the frozen draw fails unmutated");
+        assert!(caught_with(m, hook, run), "{name}: survives oracle 14 on its frozen draw");
+    }
+}
+
+/// Oracle 14 does not compare `generation`; §10.3's "rebuilds the shadow before it returns" is
+/// seen by a reader holding a handle as the generation bump, on the fast path and on replay alike.
+fn dt6_generation_bumps(m: Option<TruncMutant>) -> Result<Counts, String> {
+    for r in dt6_rows().into_iter().filter(|r| r.want != REFUSED) {
+        let n = r.steps.len();
+        let k = r.k % (n + 1);
+        let k = if r.near_end { n.saturating_sub(1 + r.k % 2) } else { k };
+        let save_at = r.save_at.map(|x| x % (n + 1));
+        let t = build(&r.base, &r.steps, k, save_at.filter(|&x| x <= k)).current_seq();
+        let mut j = build(&r.base, &r.steps, n, save_at);
+        j.trunc_mutant = m;
+        let before = j.generation;
+        j.truncate(t).map_err(|e| format!("{}: {e:?}", r.name))?;
+        // not in §10.3: inferred from the implementation note "`generation` needs no extra bump: every
+        // append and every replay already bumps it". The fast path bumps once; a replay at least once.
+        let ok = if r.want == FAST { j.generation == before + 1 } else { j.generation > before };
+        if !ok {
+            return Err(format!("{}: generation {before} -> {}", r.name, j.generation));
+        }
+    }
+    Ok(Counts::default())
+}
+
+#[test]
+fn dt6_a_cut_bumps_the_generation() {
+    dt6_generation_bumps(None).unwrap();
+}
+
+/// Which `TruncMutant`s the DT-6 rows and the frozen draws kill (printed with --nocapture).
+#[test]
+fn dt6_rows_kill_the_fast_path_mutants() {
+    use TruncMutant::*;
+    let rows = dt6_rows();
+    let mut survivors = Vec::new();
+    for m in [FastKeepsKeys, FastKeepsEnds, FastSkipsOneRestore, FastSkipsReapply, FastKeepsTracked, FastNoGenerationBump, FastTakesIneligible, FastRestoresOldestFirst] {
+        let killed = rows.iter().any(|r| caught_with(Some(m), None, || oracle14_on(&r.base, &r.steps, r.k, r.near_end, r.save_at)))
+            || dt6_generation_bumps(Some(m)).is_err()
+            || {
+                let (steps, k, near, save_at) = frozen_m1();
+                caught_with(Some(m), None, || oracle14_on(&ragged_keyed_base(), &steps, k, near, save_at))
+            };
+        eprintln!("DT-6 {m:?}: {}", if killed { "killed" } else { "SURVIVES" });
+        if !killed {
+            survivors.push(m);
+        }
+    }
+    assert!(survivors.is_empty(), "{survivors:?}");
+}

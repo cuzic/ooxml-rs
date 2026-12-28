@@ -112,8 +112,10 @@ pub(super) const LINES: &[Line] = &[
     },
 ];
 
-/// Not applicable until a flush exists (`call_end(seq) = seq`): no switch.
-pub(super) const NOT_APPLICABLE: &[&str] = &["truncate inside a call (TruncateInsideCall)"];
+/// Nothing is left not applicable: `TruncateInsideCall` arises since multi-op public calls
+/// record their extent (PR #746 M1); `truncate_inside_a_multi_op_call_is_refused` in
+/// `tests/truncate.rs` checks it, and a `call_end` that is `Some(seq)` again fails it.
+pub(super) const NOT_APPLICABLE: &[&str] = &[];
 
 /// The `TruncMutant` variants and the row that names each: an added variant
 /// does not compile until it has one.
@@ -195,7 +197,7 @@ fn every_j3_mutant_has_a_row_with_an_existing_killing_test() {
         ["KeepsEndsAboveT", "L2 op dropped on J2 (oracle 13 harness)", "ForceKeptStyleGrowth"],
         "the synthetic switches"
     );
-    assert!(!NOT_APPLICABLE.is_empty());
+    assert!(NOT_APPLICABLE.is_empty());
 }
 
 /// The source of `fn name` up to the closing brace at column 0 (or the end of the file).
