@@ -894,6 +894,7 @@ proptest! {
 }
 
 mod across;
+mod table;
 mod twenty_k;
 
 // ---- fixed cases and mutants ----

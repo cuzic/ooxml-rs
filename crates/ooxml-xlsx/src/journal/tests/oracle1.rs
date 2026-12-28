@@ -20,6 +20,7 @@ use crate::journal::project::{self, BaseCell, Val as PVal};
 
 mod moves;
 mod table;
+mod mutants;
 mod dt79;
 mod spill;
 
