@@ -1,5 +1,7 @@
 //! ADR-0039 G-W1..G-W4: the public style, merge, dimension and pane writes of the Journal.
 
+use std::assert_matches;
+
 use ooxml_xlsx::{
     Border, CellIndex, CellRange, CellWrite, Color, Error, Fill, Font, Journal, SheetRef, Side,
 };
@@ -161,10 +163,7 @@ fn truncate_inside_a_style_batch_is_refused() {
     assert_eq!(end, entry + 3);
     for inside in [entry + 1, entry + 2] {
         let e = j.truncate(inside).unwrap_err();
-        assert!(
-            matches!(e, Error::TruncateRefused { reason: ooxml_xlsx::TruncateRefusal::InsideCall { call_end }, .. } if call_end == end),
-            "{e:?}"
-        );
+        assert_matches!(e, Error::TruncateRefused { reason: ooxml_xlsx::TruncateRefusal::InsideCall { call_end }, .. } if call_end == end);
         assert_eq!(j.current_seq(), end);
     }
     // a refused batch leaves no record: a later one-op call is cut like any
@@ -174,7 +173,7 @@ fn truncate_inside_a_style_batch_is_refused() {
     j.truncate(end).unwrap(); // the batch's end
     assert_eq!(j.to_bytes().unwrap(), twin.to_bytes().unwrap(), "the refused cuts changed nothing");
     // after the commit the batch is below the mark
-    assert!(matches!(j.truncate(entry), Err(Error::TruncateRefused { .. })));
+    assert_matches!(j.truncate(entry), Err(Error::TruncateRefused { .. }));
     // and a fresh batch is cut back to the seq before it
     let (mut k, entry) = build();
     k.truncate(entry).unwrap();

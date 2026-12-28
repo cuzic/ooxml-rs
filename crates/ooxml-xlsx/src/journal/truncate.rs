@@ -122,13 +122,20 @@ impl Journal {
 
     /// The seq to hand to [`Self::end_call`] once a call that may log several
     /// ops is done.
-    pub(crate) fn begin_call(&self) -> u64 {
+    pub(crate) fn begin_call(&mut self) -> u64 {
+        self.open_call = Some(Mark { log_len: self.log.len(), next_seq: self.next_seq });
         self.current_seq()
+    }
+
+    /// Ends an open call that was rolled back (its record is never made).
+    pub(crate) fn cancel_call(&mut self) {
+        self.open_call = None;
     }
 
     /// Records the ops logged since `entry` (from [`Self::begin_call`]) as one
     /// call, if there are several. Not called for a call that was rolled back.
     pub(crate) fn end_call(&mut self, entry: u64) {
+        self.open_call = None;
         let last = self.current_seq();
         if last > entry + 1 {
             self.calls.insert(entry + 1, last);

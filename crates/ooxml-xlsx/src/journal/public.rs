@@ -562,6 +562,7 @@ impl Journal {
                 // the refusal is what the caller needs; a failed undo shows on the next call
                 let _ = self.truncate(entry);
             }
+            self.inner.cancel_call();
             return Err(e);
         }
         self.inner.end_call(entry);
@@ -706,6 +707,38 @@ mod tests {
         assert!(r.is_err(), "the injected panic got out");
         assert!(j.inner.stale.is_some(), "the panicked call left its mark");
         j
+    }
+
+    /// PR #746 m1: a panic in the middle of a multi-op call undoes the whole call, not only
+    /// the op that panicked.
+    #[test]
+    #[cfg(feature = "fault-injection")]
+    fn a_panic_in_a_multi_op_call_undoes_the_whole_call() {
+        use crate::workbook::ApplyStep;
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let at = |row, col| CellIndex { row, col };
+        let mut j = Journal::new().unwrap();
+        j.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
+        let seq = j.current_seq();
+        let mut twin = Journal::new().unwrap();
+        twin.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
+        let before = twin.to_bytes().unwrap();
+        let r = catch_unwind(AssertUnwindSafe(|| {
+            j.multi_op_call(|j| {
+                for k in 0..3 {
+                    if k == 2 {
+                        j.inner.shadow_mut().inject_apply_panic(ApplyStep::Target);
+                    }
+                    j.append(0, OpKind::Cell { at: at(k, 1), call: CellCall::NumFormat("0.0".into()) })?;
+                }
+                Ok(())
+            })
+        }));
+        assert!(r.is_err(), "the injected panic got out");
+        // `to_bytes` settles the interrupted call first
+        assert_eq!(j.to_bytes().unwrap(), before, "the saved output is the one before the batch");
+        assert_eq!(j.current_seq(), seq, "none of the batch remains");
+        assert!(j.inner.calls.is_empty() && j.inner.open_call.is_none());
     }
 
     /// Round 1 M4: `sheet_names` settles first and reports the state after

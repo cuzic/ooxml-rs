@@ -213,8 +213,11 @@ fn truncate_inside_a_multi_op_call_is_refused() {
     assert_eq!(j.current_seq(), 4);
     j.truncate(1).unwrap(); // the seq before the call
     assert_eq!(j.call_end(2), None, "the cut dropped the record");
-    put(&mut j, num("C1", 1.0)); // seq 2 again: not inside the old call
-    j.truncate(1).unwrap();
+    // seqs 2 and 3 again: the old record {2: 4} must be gone, or the cut at 2 is "inside" it (m2)
+    put(&mut j, num("C1", 1.0));
+    put(&mut j, num("C2", 1.0));
+    j.truncate(2).unwrap();
+    assert_eq!(j.current_seq(), 2);
 }
 
 /// After a commit the call below the mark no longer matters; a call above it still does.
