@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from collections.abc import Iterable
 from typing import Any, Literal, overload
@@ -104,6 +105,26 @@ class Workbook:
     # A group the Rust types cannot represent is the string "not_expressible". colors:
     # {"rgb": "AARRGGBB"} | {"theme": int, "tint": float} | {"indexed": int} | {"auto": True}.
     def cell_styles(self, sheet: _Sheet, ref: _Range) -> list[list[dict[str, Any] | None]]: ...
+    # ADR-0039 G-W1b, G-W6
+    def set_alignment(
+        self,
+        sheet: _Sheet,
+        cells: Any,
+        *,
+        horizontal: str | None = ...,
+        vertical: str | None = ...,
+        wrap_text: bool | None = ...,
+        shrink_to_fit: bool | None = ...,
+        indent: int | None = ...,
+        text_rotation: int | None = ...,
+    ) -> None: ...
+    def write_date(
+        self, sheet: _Sheet, row: int, column: _Column, value: datetime | date | time | timedelta, number_format: str
+    ) -> None: ...
+    # ADR-0039 G-R6/G-W7: 0-based index of the first workbook view's activeTab (0 when absent, as stored);
+    # the setter takes a visible sheet (a hidden one raises) and moves tabSelected with it.
+    def active_sheet(self) -> int: ...
+    def set_active_sheet(self, sheet: _Sheet) -> None: ...
 
 class Document:
     @staticmethod

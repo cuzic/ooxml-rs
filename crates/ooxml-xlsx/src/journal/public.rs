@@ -16,9 +16,19 @@ use super::range_writes::write_value;
 use super::{Journal as Inner, JournalError};
 use crate::error::{Error, Result, TruncateRefusal};
 use crate::{
-    Border, CellIndex, CellRange, CellWrite, DefinedName, Fill, Font, RangeRead, ReadOptions, ResolvedName, SheetRef, UsedRange,
+    Alignment, Border, CellIndex, CellRange, CellWrite, DefinedName, ExcelDateTime, Fill, Font, RangeRead, ReadOptions,
+    ResolvedName, SheetRef, UsedRange,
     Workbook,
 };
+
+/// The value of [`Journal::write_date`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DateWrite {
+    /// A date, time or date-time, as a serial in the workbook's date system.
+    DateTime(ExcelDateTime),
+    /// An elapsed time in days (finite, nonnegative).
+    Elapsed(f64),
+}
 
 /// An editing session over one workbook: ops are validated on a shadow
 /// workbook, logged, and applied to the original bytes only by
@@ -266,6 +276,13 @@ impl Journal {
     pub fn pane(&mut self, sheet: SheetRef<'_>) -> Result<Option<crate::Pane>> {
         let sheet = self.resolve(sheet)?;
         self.run(|j| j.with_sheet(sheet, |w| w.pane()))
+    }
+
+    // ADR-0039 G-R6
+    /// 0-based `activeTab` of the first `workbookView`, 0 when absent; as stored (not clamped).
+    pub fn active_sheet(&mut self) -> Result<usize> {
+        self.enter()?;
+        self.inner.shadow.active_sheet()
     }
 
     // ---- writes ----
@@ -536,6 +553,13 @@ impl Journal {
         self.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::Unfreeze })
     }
 
+    // ADR-0039 G-W7
+    /// As `Workbook::set_active_sheet`: a hidden sheet is refused.
+    pub fn set_active_sheet(&mut self, sheet: SheetRef<'_>) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::SetActiveSheet })
+    }
+
     fn barrier_range(&mut self, sheet: SheetRef<'_>, range: CellRange, call: BarrierCall) -> Result<()> {
         let sheet = self.resolve(sheet)?;
         self.append(sheet, OpKind::Barrier { range: Some(range.to_string()), call })
@@ -567,6 +591,25 @@ impl Journal {
         }
         self.inner.end_call(entry);
         Ok(())
+    }
+
+    // ADR-0039 G-W1b, G-W6
+    /// Sets only the alignment of each cell, keeping its value and every
+    /// other style group (as `CellMut::set_alignment`). All or nothing, as one call (`truncate`
+    /// inside it is refused).
+    pub fn set_alignment(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], alignment: &Alignment) -> Result<()> {
+        self.style_cells(sheet, cells, CellCall::Alignment(alignment.clone()))
+    }
+
+    /// Writes a date, time or elapsed time with `format_code` as its number
+    /// format and no other style change (`StyleRequest::NumFormatOnly`; unlike
+    /// `CellWrite::DateTime` it does not pick a default format).
+    pub fn write_date(&mut self, sheet: SheetRef<'_>, cell: CellIndex, value: DateWrite, format_code: &str) -> Result<()> {
+        let call = match value {
+            DateWrite::DateTime(d) => CellCall::DateTimeNumFormat(d, format_code.to_owned()),
+            DateWrite::Elapsed(days) => CellCall::DurationNumFormat(days, format_code.to_owned()),
+        };
+        self.style_cells(sheet, &[cell], call)
     }
 
     // ---- private ----
@@ -912,5 +955,110 @@ mod tests {
         assert_eq!(explicit.state, crate::PaneState::Split);
         let fs = read(r#"<pane xSplit="2" ySplit="4" topLeftCell="C5" state="frozenSplit"/>"#);
         assert_eq!((fs.state, fs.frozen_rows, fs.frozen_cols, fs.top_left_cell), (crate::PaneState::FrozenSplit, 4, 2, c5));
+    }
+
+    // ADR-0039 G-R6 / G-W7
+    fn three_sheets() -> Journal {
+        let mut j = Journal::new().unwrap();
+        j.add_sheet("B", 1).unwrap();
+        j.add_sheet("C", 2).unwrap();
+        j
+    }
+
+    #[test]
+    fn active_sheet_reads_and_writes_activetab_and_tabselected() {
+        let mut j = three_sheets();
+        assert_eq!(j.active_sheet().unwrap(), 0);
+        j.set_active_sheet(SheetRef::Name("C")).unwrap();
+        assert_eq!(j.active_sheet().unwrap(), 2);
+        j.set_active_sheet(SheetRef::Index(1)).unwrap();
+        assert_eq!(j.active_sheet().unwrap(), 1);
+        let bytes = j.to_bytes().unwrap();
+        let mut again = Journal::from_bytes(bytes.clone()).unwrap();
+        assert_eq!(again.active_sheet().unwrap(), 1, "a file whose activeTab is not the first sheet");
+        let selected: Vec<bool> = (1..=3)
+            .map(|i| String::from_utf8(crate::journal::tests::allowed::part(&bytes, &format!("xl/worksheets/sheet{i}.xml"))).unwrap().contains("tabSelected=\"1\""))
+            .collect();
+        assert_eq!(selected, [false, true, false], "only the active sheet is tabSelected");
+        // undo (before any save) returns to the first sheet
+        let mut u = three_sheets();
+        u.set_active_sheet(SheetRef::Name("C")).unwrap();
+        u.set_active_sheet(SheetRef::Index(1)).unwrap();
+        u.truncate(u.current_seq() - 1).unwrap();
+        assert_eq!(u.active_sheet().unwrap(), 2);
+    }
+
+    #[test]
+    fn active_sheet_follows_sheet_ops_of_the_session() {
+        let mut j = three_sheets();
+        j.set_active_sheet(SheetRef::Name("C")).unwrap();
+        j.delete_sheet("Sheet1").unwrap();
+        assert_eq!(j.active_sheet().unwrap(), 1, "C is now at 1");
+        j.move_sheet(1, 0).unwrap();
+        assert_eq!(j.active_sheet().unwrap(), 0, "C moved to 0");
+        j.add_sheet("D", 0).unwrap();
+        assert_eq!(j.active_sheet().unwrap(), 1, "C is still the active sheet");
+    }
+
+    #[test]
+    fn set_active_sheet_refusals_change_nothing() {
+        let mut j = three_sheets();
+        let before = j.to_bytes().unwrap();
+        assert!(j.set_active_sheet(SheetRef::Name("Nope")).is_err());
+        assert!(j.set_active_sheet(SheetRef::Index(9)).is_err());
+        assert_eq!(j.to_bytes().unwrap(), before);
+        let hide = OpInput { sheet: 1, kind: OpKind::Barrier { range: None, call: BarrierCall::SetSheetState(crate::SheetState::Hidden) } };
+        j.inner.append(Api::Native, hide).unwrap();
+        let before = j.to_bytes().unwrap();
+        assert!(matches!(j.set_active_sheet(SheetRef::Name("B")), Err(Error::InvalidSetting { .. })));
+        assert_eq!(j.to_bytes().unwrap(), before);
+    }
+
+    /// A workbook of `three_sheets` saved with `workbook.xml`'s `<bookViews>` replaced by `views`.
+    fn with_book_views(views: &str) -> Vec<u8> {
+        use std::io::Write;
+        use crate::journal::tests::allowed::entries;
+        let bytes = three_sheets().to_bytes().unwrap();
+        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (n, body) in entries(&bytes) {
+            let body = if n == "xl/workbook.xml" {
+                let t = String::from_utf8(body).unwrap();
+                let (a, b) = (t.find("<bookViews>").unwrap(), t.find("</bookViews>").unwrap() + "</bookViews>".len());
+                format!("{}{views}{}", &t[..a], &t[b..]).into_bytes()
+            } else {
+                body
+            };
+            out.start_file(n, zip::write::SimpleFileOptions::default()).unwrap();
+            out.write_all(&body).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    }
+
+    /// Round 1 M1: view 0 is the one read and written, whatever a later view says.
+    #[test]
+    fn active_sheet_reads_and_writes_the_first_view() {
+        let bytes = with_book_views(r#"<bookViews><workbookView/><workbookView activeTab="2"/></bookViews>"#);
+        let mut j = Journal::from_bytes(bytes).unwrap();
+        assert_eq!(j.active_sheet().unwrap(), 0, "view 0 has no activeTab");
+        j.set_active_sheet(SheetRef::Index(2)).unwrap();
+        assert_eq!(j.active_sheet().unwrap(), 2);
+        let out = j.to_bytes().unwrap();
+        let wb = String::from_utf8(crate::journal::tests::allowed::part(&out, "xl/workbook.xml")).unwrap();
+        assert!(wb.contains(r#"<workbookView activeTab="2"/><workbookView activeTab="2"/>"#), "{wb}");
+        // a first view with activeTab="1" wins over a later "2"
+        let bytes = with_book_views(r#"<bookViews><workbookView activeTab="1"/><workbookView activeTab="2"/></bookViews>"#);
+        assert_eq!(Journal::from_bytes(bytes).unwrap().active_sheet().unwrap(), 1);
+    }
+
+    /// Round 1 m2: `mc:AlternateContent` in `bookViews` is refused, nothing changes.
+    #[test]
+    fn set_active_sheet_refuses_alternate_content_in_book_views() {
+        let ac = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="x15"><workbookView/></mc:Choice></mc:AlternateContent>"#;
+        let bytes = with_book_views(&format!("<bookViews>{ac}</bookViews>"));
+        let mut j = Journal::from_bytes(bytes).unwrap();
+        let before = j.to_bytes().unwrap();
+        assert!(j.set_active_sheet(SheetRef::Index(2)).is_err());
+        assert_eq!(j.to_bytes().unwrap(), before);
+        assert_eq!(j.current_seq(), 0, "nothing logged");
     }
 }

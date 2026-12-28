@@ -758,3 +758,325 @@ fn copying_a_hidden_mark_refuses_only_when_creating_its_text_run() {
         assert_eq!(body_of(&doc), format!("{body}{new}"));
     }
 }
+
+use ooxml_docx::{BreakKind, Color, NewParagraph, NewRun, RunPiece};
+
+fn rich_paragraph() -> NewParagraph {
+    let mut first = NewRun::default();
+    first.format.bold = Prop::Set(true);
+    first.format.caps = Prop::Set(true);
+    first.format.color = Prop::Set(Color::Rgb(1, 2, 3));
+    first.pieces = vec![
+        RunPiece::Text(" A\tB\n".into()), RunPiece::Tab, RunPiece::Break(BreakKind::Line),
+        RunPiece::Break(BreakKind::Page), RunPiece::Break(BreakKind::Column),
+    ];
+    let second = NewRun { pieces: vec![RunPiece::Text("end".into())], ..Default::default() };
+    let mut paragraph = NewParagraph::default();
+    paragraph.format.widow_control = Prop::Set(true);
+    paragraph.runs = vec![first, second];
+    paragraph
+}
+
+#[test]
+fn rich_stories_and_section() {
+    let hdr = story_xml("hdr", "<w:p/>");
+    let notes = story_xml("footnotes", r#"<w:footnote w:id="1"><w:p/></w:footnote>"#);
+    let styles = story_xml("styles", r#"<w:style w:type="paragraph" w:styleId="P"/><w:style w:type="character" w:styleId="C"/>"#);
+    let body = "<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p><w:pPr><w:sectPr/></w:pPr></w:p>";
+    let input = package(&document_xml(body), &[
+        ("header", "header1.xml", &hdr), ("footnotes", "footnotes.xml", &notes), ("styles", "styles.xml", &styles),
+    ]);
+    let build = || {
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        let mut spec = rich_paragraph();
+        spec.style = Some("P".into());
+        spec.runs[0].style = Some("C".into());
+        let mut anchors = vec![p(1), p(0)];
+        anchors.extend(doc.stories().skip(1).map(|s| ParaRef::new(s.index(), 0)));
+        assert_eq!(anchors.len(), 4);
+        for anchor in anchors {
+            doc.insert_paragraph_with(Place::After(anchor), &spec).unwrap();
+        }
+        doc.to_bytes().unwrap()
+    };
+    let bytes = build();
+    assert_eq!(build(), bytes);
+    let doc = Document::from_bytes(bytes).unwrap();
+    assert!(body_of(&doc).contains("</w:tbl><w:p><w:pPr></w:pPr></w:p><w:p><w:pPr>"));
+    assert!(body_of(&doc).contains("<w:sectPr/></w:pPr><w:r>"));
+    for story in doc.stories() {
+        for para in story.paragraphs().skip(1).step_by(2) {
+            assert_eq!(para.run_count(), 2);
+            assert_eq!(para.text(), " A\tB\n\t\n\n\nend");
+            let w = |name| ooxml_core::QName::new(W_NS, name);
+            let props = para.raw().elements().next().unwrap();
+            for name in ["pStyle", "widowControl"] {
+                assert!(props.elements().any(|e| e.is(w(name))));
+            }
+            let run = para.run(0).unwrap().raw();
+            let rpr = run.elements().next().unwrap();
+            for name in ["rStyle", "b", "caps", "color"] {
+                assert!(rpr.elements().any(|e| e.is(w(name))));
+            }
+            assert_eq!(run.elements().filter(|e| e.is(w("br"))).map(|e| e.attr(w("type"))).collect::<Vec<_>>(),
+                [None, None, Some("page"), Some("column")]);
+        }
+    }
+}
+
+#[test]
+fn after_run_ignores_unlisted_children() {
+    let prefix = r#"<w:p xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:ext" mc:Ignorable="x"><x:meta id="1"/>"#;
+    let mut doc = open(&format!("{prefix}<w:r><w:t>A</w:t></w:r><w:r><w:t>B</w:t></w:r></w:p>"));
+    let run = NewRun { pieces: vec![RunPiece::Text("X".into())], ..Default::default() };
+    let inserted = doc.insert_runs(RunPosition::After(RunRef::new(p(0), 0)), &[run]).unwrap();
+    assert_eq!(doc.paragraph_at(inserted.para()).unwrap().run(inserted.index()).unwrap().text(), "X");
+    assert_eq!(texts(&doc), ["AXB"]);
+    assert!(body_of(&doc).starts_with(prefix));
+}
+
+#[test]
+fn rich_runs_order_and_locality() {
+    use ooxml_docx::ImageSize;
+    let mut doc = open("<w:p/><!--left--><w:p><w:r><w:t>A</w:t></w:r></w:p><!--right--><w:p/>");
+    let end = RunPosition::EndOf(p(1));
+    let link = doc.insert_hyperlink(end, "link", &HyperlinkTarget::External("https://example.org".into())).unwrap();
+    let runs = rich_paragraph().runs;
+    assert_matches!(refused(&mut doc, |d| d.insert_runs(RunPosition::After(link), &runs)), Error::NestedHyperlink);
+    assert_eq!(doc.insert_runs(end, &runs).unwrap(), RunRef::new(p(1), 2));
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x04\0\0\0\x02\x08\x06\0\0\0\0\0\0\0\0\0\0\0IEND\xaeB`\x82";
+    doc.insert_image(end, png, ImageSize::Auto, "").unwrap();
+    doc.insert_runs(end, &runs[1..]).unwrap();
+    assert_eq!(doc.insert_runs(RunPosition::After(RunRef::new(p(1), 0)), &runs).unwrap(), RunRef::new(p(1), 1));
+    let xml = body_of(&doc);
+    assert!(xml.starts_with("<w:p/><!--left--><w:p><w:r><w:t>A</w:t></w:r>"));
+    assert!(xml.contains("<w:t>end</w:t></w:r><w:hyperlink"));
+    assert!(xml.contains("</w:hyperlink><w:r><w:rPr>"));
+    assert!(xml.ends_with("</w:drawing></w:r><w:r><w:t>end</w:t></w:r></w:p><!--right--><w:p/>"));
+}
+
+#[test]
+fn rich_refusals() {
+    let mut doc = open("<w:p/>");
+    let at = RunPosition::EndOf(p(0));
+    assert_matches!(refused(&mut doc, |d| d.insert_runs(at, &[])), Error::InvalidValue { .. });
+    let mut spec = rich_paragraph();
+    for pieces in [vec![], vec![RunPiece::Text(String::new())]] {
+        spec.runs[1].pieces = pieces;
+        assert_matches!(refused(&mut doc, |d| d.insert_runs(at, &spec.runs)), Error::InvalidValue { .. });
+        assert_matches!(refused(&mut doc, |d| d.insert_paragraph_with(Place::Before(p(0)), &spec)), Error::InvalidValue { .. });
+    }
+    spec.runs[1].pieces = vec![RunPiece::Text("\0".into())];
+    assert_matches!(refused(&mut doc, |d| d.insert_runs(at, &spec.runs)), Error::InvalidXmlChar { .. });
+    let mut spec = rich_paragraph();
+    spec.runs[1].style = Some("Missing".into());
+    assert_matches!(refused(&mut doc, |d| d.insert_runs(at, &spec.runs)), Error::UnknownStyle { .. });
+    let styles = story_xml("styles", r#"<w:style w:type="paragraph" w:styleId="Missing"/>"#);
+    let mut doc = Document::from_bytes(package(&document_xml("<w:p/>"), &[("styles", "styles.xml", &styles)])).unwrap();
+    assert_matches!(refused(&mut doc, |d| d.insert_runs(at, &spec.runs)), Error::StyleTypeMismatch { .. });
+    let xml = format!(r#"<document xmlns="{W_NS}"><body><p/></body></document>"#);
+    let mut doc = Document::from_bytes(package(&xml, &[])).unwrap();
+    let br = NewRun { pieces: vec![RunPiece::Break(BreakKind::Page)], ..Default::default() };
+    assert_matches!(refused(&mut doc, |d| d.insert_runs(at, &[br])), Error::Core(CoreError::NamespaceNotInScope(_)));
+    let mut doc = open(&format!("{}<w:p/>{}", "<w:tbl><w:tr><w:tc>".repeat(84), "</w:tc></w:tr></w:tbl>".repeat(84)));
+    assert_matches!(refused(&mut doc, |d| d.insert_runs(at, &rich_paragraph().runs)), Error::Core(CoreError::TooDeep { .. }));
+    assert_matches!(refused(&mut doc, |d| d.insert_paragraph_with(Place::Before(p(0)), &rich_paragraph())), Error::Core(CoreError::TooDeep { .. }));
+}
+
+#[test]
+fn rich_gates() {
+    let mut doc = open(r#"<w:p/><w:p><w:fldSimple w:instr="SEQ Example"/></w:p>"#);
+    let at = RunPosition::EndOf(p(0));
+    for kind in [BreakKind::Page, BreakKind::Column] {
+        let run = NewRun { pieces: vec![RunPiece::Break(kind)], ..Default::default() };
+        assert_matches!(refused(&mut doc, |d| d.insert_runs(at, &[run])), Error::StaleFieldRisk { .. });
+    }
+    assert_matches!(refused(&mut doc, |d| d.insert_paragraph_with(Place::Before(p(0)), &NewParagraph::default())), Error::StaleFieldRisk { .. });
+    doc.insert_runs(at, &[NewRun { pieces: vec![RunPiece::Break(BreakKind::Line)], ..Default::default() }]).unwrap();
+}
+
+#[test]
+fn rich_empty_and_clear() {
+    let mut doc = open("<w:p/><!--after--><w:p/>");
+    let mut spec = NewParagraph::default();
+    spec.format.widow_control = Prop::Clear;
+    doc.insert_paragraph_with(Place::Before(p(1)), &spec).unwrap();
+    assert_eq!(body_of(&doc), "<w:p/><!--after--><w:p/><w:p/>");
+    let mut run = NewRun::default();
+    run.format.caps = Prop::Clear;
+    run.pieces.push(RunPiece::Text("a".into()));
+    doc.insert_runs(RunPosition::EndOf(p(1)), &[run]).unwrap();
+    assert_eq!(body_of(&doc), "<w:p/><!--after--><w:p><w:r><w:t>a</w:t></w:r></w:p><w:p/>");
+}
+
+#[test]
+fn rich_attribute_prefix_only_when_needed() {
+    let xml = format!(r#"<document xmlns="{W_NS}"><body><p/></body></document>"#);
+    let mut doc = Document::from_bytes(package(&xml, &[])).unwrap();
+    let mut spec = rich_paragraph();
+    spec.runs[0].pieces.truncate(1);
+    assert_matches!(refused(&mut doc, |d| d.insert_paragraph_with(Place::Before(p(0)), &spec)),
+        Error::Core(CoreError::NamespaceNotInScope(_)));
+    spec.runs[0].format.color = Prop::Keep;
+    doc.insert_paragraph_with(Place::Before(p(0)), &spec).unwrap();
+    assert_eq!(doc.paragraph(0).unwrap().text(), " A\tB\nend");
+}
+
+use ooxml_docx::{Orientation, PageMargins, PageSize, Prop, SectionFormat};
+
+fn section_format() -> SectionFormat {
+    SectionFormat {
+        page_size: Prop::Set(PageSize { width: 9000, height: 12000, orientation: Some(Orientation::Landscape) }),
+        margins: Prop::Set(PageMargins {
+            top: i32::MIN, right: 2, bottom: -3, left: 4, header: 5, footer: 6, gutter: u32::MAX,
+        }),
+        kind: Prop::Set(SectionBreak::EvenPage),
+        title_page: Prop::Set(true),
+    }
+}
+
+#[test]
+fn section_format_twips_preserve_integer_spelling() {
+    let mut doc = open(concat!(
+        r#"<w:p/><w:sectPr><w:pgSz w:w=" 09000 " w:h="012000"/>"#,
+        r#"<w:pgMar w:top=" -0 " w:right="02" w:bottom="-03" w:left="04" "#,
+        r#"w:header="05" w:footer="06" w:gutter="04294967295"/></w:sectPr>"#,
+    ));
+    let bytes = doc.to_bytes().unwrap();
+    let mut format = SectionFormat {
+        page_size: Prop::Set(PageSize { width: 9000, height: 12000, orientation: None }),
+        margins: Prop::Set(PageMargins {
+            top: 0, right: 2, bottom: -3, left: 4, header: 5, footer: 6, gutter: u32::MAX,
+        }),
+        ..Default::default()
+    };
+    doc.format_section(0, &format).unwrap();
+    assert_eq!(doc.to_bytes().unwrap(), bytes);
+
+    let mut escaped = open(&body_of(&doc).replace(" 09000 ", "&#x9;09000&#xD;&#xA;"));
+    let original = escaped.to_bytes().unwrap();
+    escaped.format_section(0, &format).unwrap();
+    assert_eq!(escaped.to_bytes().unwrap(), original);
+
+    format.page_size = Prop::Set(PageSize { width: 9000, height: 12001, orientation: None });
+    format.margins = section_format().margins;
+    let expected = body_of(&doc).replace("012000", "12001").replace(" -0 \"", "-2147483648\"");
+    doc.format_section(0, &format).unwrap();
+    assert_eq!(body_of(&doc), expected);
+}
+
+#[test]
+fn section_format_locality() {
+    for count in [1, 3] {
+        let mut doc = open("<w:p/><w:p/><w:p/><w:sectPr><w:docGrid/></w:sectPr>");
+        for i in 0..count - 1 {
+            doc.insert_section_break(p(i), SectionBreak::Continuous).unwrap();
+        }
+        assert_eq!(doc.section_count(), count);
+        assert!(doc.section(count).is_none());
+        for i in 0..count {
+            let section = doc.section(i).unwrap();
+            assert_eq!(section.index(), i);
+            assert!(section.raw().is(ooxml_core::QName::new(W_NS, "sectPr")));
+            for f in [section_format(), SectionFormat {
+                kind: Prop::Clear, title_page: Prop::Clear, margins: Prop::Clear, page_size: Prop::Clear,
+            }] {
+                let old = body_of(&doc);
+                let start = old.match_indices("<w:sectPr").nth(i).unwrap().0;
+                let end = start + old[start..].find("</w:sectPr>").unwrap();
+                doc.format_section(i, &f).unwrap();
+                let new = body_of(&doc);
+                let (a, b, _) = diff_range(old.as_bytes(), new.as_bytes()).unwrap();
+                assert!(start <= a && b <= end);
+                let span = new[start..].split("</w:sectPr>").next().unwrap();
+                if f.kind == Prop::Clear {
+                    assert_eq!(span, "<w:sectPr><w:docGrid/>");
+                } else {
+                    for attr in ["evenPage", "landscape", "w:w=\"9000\"", "w:h=\"12000\"", "w:titlePg",
+                        "w:top=\"-2147483648\"", "w:bottom=\"-3\"", "w:gutter=\"4294967295\""] {
+                        assert!(span.contains(attr), "{span}");
+                    }
+                }
+                let bytes = doc.to_bytes().unwrap();
+                doc = Document::from_bytes(bytes.clone()).unwrap();
+                doc.format_section(i, &f).unwrap();
+                assert_eq!(doc.to_bytes().unwrap(), bytes);
+            }
+        }
+    }
+}
+
+#[test]
+fn section_format_preserves_extensions() {
+    let refs = r#"<w:headerReference w:type="default" r:id="rId1"/><w:headerReference w:type="first" r:id="rId2"/>"#;
+    let ext = r#"<w:docGrid/><x:a xmlns:x="urn:test" attr='a'/>"#;
+    let mut doc = open(&format!(r#"<w:p/><w:sectPr>{refs}<w:pgSz w:code='42' w:orient="portrait"/>{ext}</w:sectPr>"#));
+    doc.format_section(0, &section_format()).unwrap();
+    doc.format_section(0, &SectionFormat {
+        page_size: Prop::Set(PageSize { width: 1, height: 2, orientation: None }),
+        title_page: Prop::Set(false),
+        ..Default::default()
+    }).unwrap();
+    let body = body_of(&doc);
+    assert!(!body.contains("orient"));
+    for kept in [refs, ext, "w:code=\"42\"", "evenPage", "w:pgMar", "w:titlePg w:val=\"0\""] {
+        assert!(body.contains(kept), "{body}");
+    }
+}
+
+fn edit_section(d: &mut Document) -> Result<(), Error> {
+    d.format_section(0, &section_format())
+}
+
+#[test]
+fn section_format_bad_index() {
+    let mut doc = open("<w:p/><w:sectPr/>");
+    assert_matches!(refused(&mut doc, |d| d.format_section(1, &section_format())), Error::NoSuchSection(1));
+}
+
+#[test]
+fn section_format_missing() {
+    let mut doc = open("<w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:p/>");
+    assert_eq!(doc.section_count(), 1);
+    assert_matches!(refused(&mut doc, |d| d.format_section(1, &section_format())), Error::NoSectionProperties);
+}
+
+#[test]
+fn section_format_nested() {
+    for (a, b) in [
+        ("<w:tbl><w:tr><w:tc>", "</w:tc></w:tr></w:tbl>"),
+        ("<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>"),
+    ] {
+        let mut doc = open(&format!("{a}<w:p><w:pPr><w:sectPr/></w:pPr></w:p>{b}<w:sectPr/>"));
+        assert_eq!(doc.section_count(), 0);
+        assert!(doc.section(0).is_none());
+        assert_matches!(refused(&mut doc, edit_section), Error::UnsupportedContext { .. });
+    }
+}
+
+#[test]
+fn section_format_tracked() {
+    let mut doc = open("<w:p/><w:sectPr><w:sectPrChange/></w:sectPr>");
+    assert_matches!(refused(&mut doc, edit_section), Error::TrackedPropertyChange { .. });
+}
+
+#[test]
+fn section_format_duplicate() {
+    for name in ["type", "pgMar", "pgSz", "titlePg", "docGrid"] {
+        let mut doc = open(&format!("<w:p/><w:sectPr><w:{name}/><w:{name}/></w:sectPr>"));
+        assert_matches!(refused(&mut doc, edit_section), Error::DuplicateProperty { .. });
+    }
+}
+
+#[test]
+fn section_format_namespace() {
+    let xml = format!(r#"<document xmlns="{W_NS}"><body><p/><sectPr/></body></document>"#);
+    let mut doc = Document::from_bytes(package(&xml, &[])).unwrap();
+    assert_matches!(refused(&mut doc, edit_section), Error::Core(CoreError::NamespaceNotInScope(_)));
+}
+
+#[test]
+fn section_format_gate() {
+    let mut doc = open(r#"<w:p><w:fldSimple w:instr="SEQ x"/></w:p><w:sectPr/>"#);
+    assert_matches!(refused(&mut doc, edit_section), Error::StaleFieldRisk { .. });
+}

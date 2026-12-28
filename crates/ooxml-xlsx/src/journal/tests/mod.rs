@@ -45,7 +45,7 @@ mod view;
 mod cell_styles;
 pub(super) mod truncate;
 mod fast;
-mod allowed;
+pub(crate) mod allowed;
 mod history;
 pub(crate) mod splice;
 mod structural_calc;
@@ -258,6 +258,8 @@ thread_local! {
     /// `(skipped, total)` of this thread's cases with a structural op: a
     /// proptest run is one thread, so a run's counts are not another test's.
     static PROBE_COUNTS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+    /// This thread's cases `Pair::finish` held to P: a copy, and a probe that refused (#735).
+    static HELD_TO_P: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// The Journal's append of a structural op (`OpKind::Structural`, §4.1).
@@ -733,7 +735,8 @@ impl Pair {
             self.seq_rec.note_structural(&doc, &doc, strips, calc.removes_calc_chain, calc.needs_full_calc);
             self.seq_rec.structural_ops = loosened;
         }
-        let charts_before = (is_add_chart(&input) && (self.j.sheet_mutant.is_none() || self.prefix_check_under_mutant)).then(|| sheets::chart_parts(&self.j.shadow().to_bytes().unwrap()));
+        // n1: under `OOXML_MUTANT=SheetMutant::*` (env default) this chart-prefix comparison is off for every `Pair` test; intended, the sheet mutants are all killed elsewhere
+        let charts_before = (is_add_chart(&input) && (self.j.sheet_mutant().is_none() || self.prefix_check_under_mutant)).then(|| sheets::chart_parts(&self.j.shadow().to_bytes().unwrap()));
         let rj = match rj_first {
             Some(r) => r,
             None => self.j.append(Api::Native, input.clone()),
@@ -1011,16 +1014,16 @@ impl Pair {
     }
 
     /// The Base for the cell-level predicates: with the case's copies taken from the probe's
-    /// output (ADR-0031 C1, `Doc::with_copies`).
-    fn base_doc(&self) -> Doc {
+    /// output (ADR-0031 C1, `Doc::with_copies`). `None` when the case has a copy and the probe
+    /// refuses: it replays no barrier, so a structural op a barrier made acceptable (a thread
+    /// removed before a column delete) is refused there, and a Base without the copy would call
+    /// the copy's kept cells foreign (#735, as #722 for `across`).
+    fn base_doc(&self) -> Option<Doc> {
         let base = Doc::of(&self.base);
         if !self.applied.iter().any(|i| matches!(i.kind, OpKind::Sheet(super::op::SheetCall::Copy { .. }))) {
-            return base;
+            return Some(base);
         }
-        match model::probe_doc(&self.base, &self.probe_ops()) {
-            Some((probe, model)) => base.with_copies(&probe, &model),
-            None => base,
-        }
+        model::probe_doc(&self.base, &self.probe_ops()).map(|(probe, model)| base.with_copies(&probe, &model))
     }
 
     fn probe_ops(&self) -> Vec<model::ProbeOp> {
@@ -1141,9 +1144,16 @@ impl Pair {
         if let Err(d) = compare(&seq_out, &self.j.shadow().to_bytes().unwrap()) {
             panic!("P differs at {d}\nops: {:#?}", self.applied);
         }
+        // with no Base for the copies the case is held to P (and the checks below that do not
+        // read it): its cell-level predicates are skipped and counted (#735)
         let base_doc = self.base_doc();
-        if let Err(e) =
-            predicates::check_side_with(&base_doc, &seq_out, &self.seq_rec, &self.model)
+        if base_doc.is_none() {
+            // only after a structural op, so a held case is one of `probe_report`'s skipped (PR #757 m2)
+            assert!(!self.struct_log.is_empty(), "the probe refused a case without a structural op\nops: {:#?}", self.applied);
+            HELD_TO_P.with(|c| c.set(c.get() + 1));
+        }
+        if let Some(base_doc) = &base_doc
+            && let Err(e) = predicates::check_side_with(base_doc, &seq_out, &self.seq_rec, &self.model)
         {
             panic!("sequential side: {e}\nops: {:#?}", self.applied);
         }
@@ -1176,7 +1186,9 @@ impl Pair {
             if let Err(d) = compare(&seq_out, &out) {
                 panic!("P(sequential) != P(Journal save) at {d}\nops: {:#?}", self.applied);
             }
-            if let Err(e) = predicates::check_side_with(&base_doc, &out, &rec, &self.model) {
+            if let Some(base_doc) = &base_doc
+                && let Err(e) = predicates::check_side_with(base_doc, &out, &rec, &self.model)
+            {
                 panic!("Journal side: {e}\nops: {:#?}", self.applied);
             }
             if let Err(e) =
@@ -1230,12 +1242,18 @@ pub(crate) fn run(base: &[u8], ops: impl IntoIterator<Item = OpInput>) -> Pair {
     p
 }
 
+/// This thread's cases held to P by `Pair::finish` (#735): a subset of `probe_report`'s skipped
+/// ones, since a probe that refuses also skips the probe clause.
+pub(crate) fn held_to_p() -> u32 {
+    HELD_TO_P.with(std::cell::Cell::get)
+}
+
 /// `(skipped, total)` probe counts of this thread's cases with a structural op
 /// (round 1 m1; round 2 m2). Panics when more than half of at least 20 cases
 /// skipped the clause: it would be mostly off. A generated run calls it after
 /// each case.
 pub(crate) fn probe_report() -> (u32, u32) {
     let (skipped, total) = PROBE_COUNTS.with(std::cell::Cell::get);
-    assert!(total < 20 || skipped * 2 <= total, "the probe clause is skipped in {skipped} of {total} cases");
+    assert!(total < 20 || skipped * 2 <= total, "the probe clause is skipped in {skipped} of {total} cases ({} held to P)", held_to_p());
     (skipped, total)
 }

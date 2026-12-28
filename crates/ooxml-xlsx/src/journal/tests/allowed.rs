@@ -350,6 +350,7 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
     let (mut cols, mut outline) = (false, false);
     let (mut panes, mut view, mut view_display, mut breaks) = (false, false, false, false);
     let mut tab_color = false;
+    let mut active = false;
     let mut state: Vec<usize> = Vec::new();
     let (mut spark, mut notes, mut threads, mut images, mut tables) = (false, false, false, false, false);
     let (mut prot, mut unprot, mut wprot, mut wunprot) = (false, false, false, false);
@@ -378,7 +379,7 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
             }
             OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) | OpKind::Table(_) => panic!("oracle 4's allowed set has no structural op or splice yet (J2e)"),
             OpKind::Barrier { range, call } => {
-                if !call.workbook_scoped() && !matches!(call, B::SetSheetState(_)) {
+                if !call.workbook_scoped() && !matches!(call, B::SetSheetState(_) | B::SetActiveSheet) {
                     assert_eq!(op.sheet, 0, "oracle 4 allows barrier ops on Sheet1 only");
                 }
                 let text = range.clone().unwrap_or_default();
@@ -425,6 +426,7 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
                     B::Zoom(_) | B::ShowGridlines(_) | B::RightToLeft(_) => view = true,
                     B::ViewDisplay(..) => view_display = true,
                     B::SetSheetState(_) => state.push(op.sheet),
+                    B::SetActiveSheet => active = true,
                     B::ProtectSheet(_) => prot = true,
                     B::UnprotectSheet => unprot = true,
                     B::ProtectWorkbook(_) => wprot = true,
@@ -551,6 +553,12 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
         // hiding the active sheet moves the active tab
         x.push(p4::workbook("bookViews/workbookView", Kind::EditAttrs(&["activeTab", "firstSheet"])));
         // and the selected tab of every sheet's view
+        x.push(any("sheetViews/sheetView", Kind::EditAttrs(&["tabSelected"])));
+    }
+    if active {
+        x.push(p4::workbook("bookViews", Kind::Create));
+        x.push(p4::workbook("bookViews/workbookView", Kind::Create));
+        x.push(p4::workbook("bookViews/workbookView", Kind::EditAttrs(&["activeTab"])));
         x.push(any("sheetViews/sheetView", Kind::EditAttrs(&["tabSelected"])));
     }
     if tab_color {

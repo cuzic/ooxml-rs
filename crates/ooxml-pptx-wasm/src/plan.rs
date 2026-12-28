@@ -70,8 +70,17 @@ pub struct Base {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Settings {
     pub slide_size: Option<Size>,
+    pub rtl: Option<bool>,
     #[serde(default)]
     pub props: Props,
+    pub theme_fonts: Option<ThemeFonts>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeFonts {
+    pub major: Option<String>,
+    pub minor: Option<String>,
 }
 
 #[derive(Deserialize)]

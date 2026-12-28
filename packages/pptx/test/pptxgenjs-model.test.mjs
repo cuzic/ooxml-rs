@@ -21,8 +21,9 @@ const shape = {
 const schema = {
   version: true, base: { sha256: true }, created: true,
   presentation: {
-    slideSize: { cx: true, cy: true },
+    slideSize: { cx: true, cy: true }, rtl: true,
     props: { author: true, company: true, subject: true, title: true, revision: true },
+    themeFonts: { major: true, minor: true },
   },
   slides: [{
     layout: { existing: { master: true, layout: true, name: true, part: true } },
@@ -55,19 +56,21 @@ const blankDeckInfo = {
 
 function fixture(build = () => Uint8Array.of(10, 0, 255, 42).subarray(1, 3)) {
   const plans = [];
+  const compressedFlags = [];
   const PptxGenJS = createPptxGenJS({
     blankDeckInfo,
-    build(base, json) {
+    build(base, json, compressed) {
       assert.equal(base, null);
       const plan = JSON.parse(json);
       verify(plan, schema);
       plans.push(plan);
+      compressedFlags.push(compressed);
       return build();
     },
   }, () => new Date('2026-12-26T10:30:00.999+01:00'));
   const pres = new PptxGenJS();
   return {
-    pres, plans,
+    pres, plans, compressedFlags,
     async plan() {
       await pres.write('uint8array');
       return plans.at(-1);
@@ -244,7 +247,7 @@ function refusal(code, api, option) {
 
 // src/pptxgen.ts:640,742; src/slide.ts:146-244
 for (const [scope, names] of [
-  ['pres', ['rtlMode', 'theme', 'addSection', 'defineSlideMaster']],
+  ['pres', ['addSection', 'defineSlideMaster']],
   ['slide', ['background', 'slideNumber', 'addImage', 'addTable', 'addChart', 'addMedia']],
 ]) {
   for (const name of names) test('refuse ' + scope + '.' + name, async () => {
@@ -284,7 +287,6 @@ test('reject unknown options and invalid values atomically', async () => {
   assert.throws(() => slide.addShape('rect', { fill: { color: 'bad' } }),
     refusal('INVALID_VALUE', 'slide.addShape', 'fill.color'));
   assert.throws(() => { pres.layout = 'bad'; }, refusal('INVALID_VALUE', 'pres.layout'));
-  await assert.rejects(pres.write({ compression: false }), refusal('UNSUPPORTED_OPTION', 'pres.write', 'compression'));
   assert.deepEqual(await plan(), before);
 });
 
@@ -667,5 +669,151 @@ test('unsupported bullet keys and contradictory combinations are refused', async
   ]) {
     assert.throws(() => slide.addText('bad', { bullet }), refusal('INVALID_VALUE', 'slide.addText', option));
   }
+  assert.deepEqual(await plan(), before);
+});
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:219-226,341; src/gen-xml.ts:1780-1784
+test('rtlMode true, false, and unassigned', async () => {
+  const unset = fixture();
+  assert.equal(unset.pres.rtlMode, false);
+  assert.ok(!Object.hasOwn((await unset.plan()).presentation, 'rtl'));
+  for (const value of [true, false]) {
+    const { pres, plan } = fixture();
+    pres.rtlMode = value;
+    assert.equal(pres.rtlMode, value);
+    assert.equal((await plan()).presentation.rtl, value);
+  }
+  const { pres, plan } = fixture();
+  const before = await plan();
+  for (const value of ['true', 1, null, {}]) {
+    assert.throws(() => { pres.rtlMode = value; }, refusal('INVALID_VALUE', 'pres.rtlMode'));
+  }
+  assert.deepEqual(await plan(), before);
+});
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:194-201; src/core-interfaces.ts:462-475; src/gen-xml.ts:1767-1769
+test('theme head and body faces enter the plan separately', async () => {
+  const unset = fixture();
+  assert.equal(unset.pres.theme, undefined);
+  assert.ok(!Object.hasOwn((await unset.plan()).presentation, 'themeFonts'));
+  const { pres, plan } = fixture();
+  pres.theme = { headFontFace: 'Arial Narrow' };
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial Narrow' });
+  pres.theme = { bodyFontFace: 'Arial' };
+  assert.deepEqual((await plan()).presentation.themeFonts, { minor: 'Arial' });
+  pres.theme = { headFontFace: 'Arial Narrow', bodyFontFace: 'Arial' };
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial Narrow', minor: 'Arial' });
+  // Falsy faces fall back to the defaults upstream, which the template carries.
+  pres.theme = {};
+  assert.ok(!Object.hasOwn((await plan()).presentation, 'themeFonts'));
+  pres.theme = { headFontFace: '', bodyFontFace: '' };
+  assert.ok(!Object.hasOwn((await plan()).presentation, 'themeFonts'));
+  pres.theme = { headFontFace: 'Arial', bodyFontFace: '' };
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial' });
+});
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:194-201; src/core-interfaces.ts:462-475
+test('theme rejects unknown faces and non-strings atomically', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addText('kept');
+  pres.theme = { headFontFace: 'Arial' };
+  const before = await plan();
+  assert.throws(() => { pres.theme = { headFont: 'Arial' }; },
+    refusal('UNSUPPORTED_OPTION', 'pres.theme', 'headFont'));
+  assert.throws(() => { pres.theme = { headFontFace: 42 }; },
+    refusal('INVALID_VALUE', 'pres.theme', 'headFontFace'));
+  assert.throws(() => { pres.theme = { bodyFontFace: null }; },
+    refusal('INVALID_VALUE', 'pres.theme', 'bodyFontFace'));
+  for (const value of [null, 'Arial', 42, []]) {
+    assert.throws(() => { pres.theme = value; }, { code: 'INVALID_VALUE', api: 'pres.theme' });
+  }
+  assert.deepEqual(await plan(), before);
+});
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:552-560,585-593; src/core-interfaces.ts:1686-1701
+test('compression applies only to default Blob and STREAM outputs', async () => {
+  const cases = [
+    // [write input, expected backend compressed flag]
+    [undefined, undefined], [null, undefined], [{}, undefined], ['', undefined],
+    [{ outputType: '' }, undefined], [{ outputType: undefined }, undefined],
+    ['blob', undefined], ['uint8array', undefined],
+    ['STREAM', undefined], [{ outputType: 'STREAM' }, undefined],
+    [{ compression: true }, true], [{ compression: false }, false],
+    [{ outputType: '', compression: true }, true],
+    [{ outputType: undefined, compression: true }, true],
+    [{ outputType: 'blob', compression: true }, false],
+    [{ outputType: 'blob', compression: false }, false],
+    [{ outputType: 'uint8array', compression: true }, false],
+    [{ outputType: 'STREAM', compression: true }, true],
+    [{ outputType: 'STREAM', compression: false }, false],
+    ['base64', undefined],
+  ];
+  for (const [input, want] of cases) {
+    const { pres, compressedFlags } = fixture();
+    await pres.write(input);
+    assert.equal(compressedFlags.at(-1), want, JSON.stringify(input));
+  }
+  // String form carries no compression flag.
+  const { pres, compressedFlags } = fixture();
+  await pres.write('STREAM');
+  assert.equal(compressedFlags.at(-1), undefined);
+  // stream() forwards compression to a STREAM write.
+  await pres.stream();
+  assert.equal(compressedFlags.at(-1), undefined);
+  await pres.stream({ compression: true });
+  assert.equal(compressedFlags.at(-1), true);
+  await pres.stream({ compression: false });
+  assert.equal(compressedFlags.at(-1), false);
+});
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:194-201; ADR-0037 §5 fails closed at the assignment.
+test('theme per-property changes validate synchronously and reject atomically', async () => {
+  const { pres, plan } = fixture();
+  const input = { headFontFace: 'Arial' };
+  pres.theme = input;
+  input.headFontFace = 'Mutated';
+  assert.equal(pres.theme.headFontFace, 'Arial');
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial' });
+  pres.theme.bodyFontFace = 'Calibri';
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial', minor: 'Calibri' });
+  assert.throws(() => { pres.theme.headFont = 'xxx'; },
+    refusal('UNSUPPORTED_OPTION', 'pres.theme', 'headFont'));
+  assert.throws(() => { pres.theme.headFontFace = 0; },
+    refusal('INVALID_VALUE', 'pres.theme', 'headFontFace'));
+  assert.throws(() => { pres.theme.bodyFontFace = null; },
+    refusal('INVALID_VALUE', 'pres.theme', 'bodyFontFace'));
+  assert.throws(() => { delete pres.theme.headFont; },
+    refusal('UNSUPPORTED_OPTION', 'pres.theme', 'headFont'));
+  assert.equal(pres.theme.headFontFace, 'Arial');
+  assert.equal(pres.theme.bodyFontFace, 'Calibri');
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial', minor: 'Calibri' });
+  delete pres.theme.bodyFontFace;
+  assert.ok(!('bodyFontFace' in pres.theme));
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial' });
+  const stale = pres.theme;
+  pres.theme = { bodyFontFace: 'Verdana' };
+  stale.headFontFace = 'Stale';
+  assert.deepEqual({ ...pres.theme }, { bodyFontFace: 'Verdana' });
+  assert.deepEqual((await plan()).presentation.themeFonts, { minor: 'Verdana' });
+});
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:585-593,596-631; src/core-interfaces.ts:1686-1708
+test('compression rejects non-booleans and unknown outputs atomically', async () => {
+  const { pres, plan, compressedFlags } = fixture();
+  pres.addSlide().addText('kept');
+  const before = await plan();
+  const flags = compressedFlags.length;
+  for (const compression of ['true', 1, 0, null, {}]) {
+    await assert.rejects(pres.write({ compression }), refusal('INVALID_VALUE', 'pres.write', 'compression'));
+    await assert.rejects(pres.stream({ compression }), refusal('INVALID_VALUE', 'pres.stream', 'compression'));
+    await assert.rejects(pres.writeFile({ compression }), refusal('INVALID_VALUE', 'pres.writeFile', 'compression'));
+  }
+  await assert.rejects(pres.write({ outputType: 'uint8array', bogus: 1 }),
+    refusal('UNSUPPORTED_OPTION', 'pres.write', 'bogus'));
+  await assert.rejects(pres.stream({ outputType: 'blob' }),
+    refusal('UNSUPPORTED_OPTION', 'pres.stream', 'outputType'));
+  await assert.rejects(pres.writeFile({ fileName: 'a', outputType: 'blob' }),
+    refusal('UNSUPPORTED_OPTION', 'pres.writeFile', 'outputType'));
+  assert.equal(compressedFlags.length, flags);
   assert.deepEqual(await plan(), before);
 });

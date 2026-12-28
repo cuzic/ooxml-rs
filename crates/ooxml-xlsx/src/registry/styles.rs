@@ -426,7 +426,10 @@ fn scan_tree(pkg: &ooxml_core::Package, part: &str, doc: &XmlDocument) -> super:
         if node.is(sml("c")) && node.attr(t).is_some_and(|v| v.trim() == "s") {
             *(if level == Some(3) { &mut out.shared } else { &mut out.shared_elsewhere }) += 1;
         }
-        out.max_s = out.max_s.max(style_value(node));
+        let s = style_value(node);
+        #[cfg(test)]
+        let s = s.filter(|_| !(node.is(sml("row")) && crate::mutant_hooks::on(crate::mutant_hooks::Hook::TreeScanIgnoresRowS)));
+        out.max_s = out.max_s.max(s);
         stack.extend(node.elements().map(|e| {
             let next = match level {
                 Some(0) => "sheetData",

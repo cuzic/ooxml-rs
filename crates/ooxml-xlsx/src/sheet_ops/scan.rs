@@ -405,8 +405,10 @@ pub(crate) mod prefilter_mode {
         IgnoresSplitText,
     }
 
+    crate::mutant_env::named_mutant!(Mode, "scan.rs", [MissesQuoted, MissesEndpoints, IgnoresHazards, IgnoresSplitText], except [On, Off]);
+
     thread_local! {
-        pub(crate) static MODE: Cell<Mode> = const { Cell::new(Mode::On) };
+        pub(crate) static MODE: Cell<Mode> = Cell::new(crate::mutant_env::default::<Mode>().unwrap_or(Mode::On));
         /// the delete's table/pivot prefilter off (`part_lacks_markers` never skips): main's path
         pub(crate) static MARKERS_OFF: Cell<bool> = const { Cell::new(false) };
     }

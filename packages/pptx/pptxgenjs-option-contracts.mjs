@@ -5,7 +5,7 @@ const paragraph = ['bullet', 'paraSpaceBefore', 'paraSpaceAfter', 'lineSpacing',
 export const contracts = {
   'pres.defineLayout': ['name', 'width', 'height'],
   'pres.addSlide': [],
-  'pres.write': ['outputType'],
+  'pres.write': ['outputType', 'compression'],
   'slide.addShape': frame,
   'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap', ...paragraph],
   run: ['text', 'options'],

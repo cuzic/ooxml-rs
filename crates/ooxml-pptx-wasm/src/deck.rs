@@ -328,7 +328,10 @@ fn resolve<'a>(info: &'a DeckInfo, slide: &Slide, path: &str) -> Result<&'a Layo
 }
 
 /// Validate a complete plan before applying it to a private presentation.
-pub fn build(base: Option<&[u8]>, text: &str) -> Result<Vec<u8>> {
+///
+/// `compressed` selects the ZIP method for parts the build writes (`None`
+/// keeps `to_bytes()`); see ADR-0037 M1 unit 4.
+pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Result<Vec<u8>> {
     let plan = parse(text)?;
     let created = timestamp(&plan.created).ok_or_else(|| invalid("/created", "expected UTC timestamp since 1970"))?;
     let slide_size = plan.presentation.slide_size.map(|s| (s.cx.0, s.cy.0));
@@ -344,6 +347,16 @@ pub fn build(base: Option<&[u8]>, text: &str) -> Result<Vec<u8>> {
     let info = facts(&mut pres, hash.unwrap_or_default())?;
     if base.is_some() && slide_size.is_some_and(|size| size != (info.slide_size.cx, info.slide_size.cy)) {
         return Err(error("PresentationSizeOnLoad", "/presentation/slideSize", "loaded deck size cannot change"));
+    }
+    if base.is_some() && plan.presentation.theme_fonts.is_some() {
+        return Err(error("ThemeOnLoad", "/presentation/themeFonts", "loaded deck theme cannot change"));
+    }
+    if let Some(fonts) = &plan.presentation.theme_fonts {
+        for (key, value) in [("major", &fonts.major), ("minor", &fonts.minor)] {
+            if value.as_deref() == Some("") {
+                return Err(invalid(&format!("/presentation/themeFonts/{key}"), "expected non-empty typeface"));
+            }
+        }
     }
     let layouts = plan.slides.iter().enumerate().map(|(i, s)| resolve(&info, s, &format!("/slides/{i}")))
         .collect::<Result<Vec<_>>>()?;
@@ -361,10 +374,24 @@ pub fn build(base: Option<&[u8]>, text: &str) -> Result<Vec<u8>> {
             }.at(&format!("/presentation/props/{key}"))?;
         }
     }
+    if let Some(rtl) = plan.presentation.rtl {
+        pres.set_rtl(rtl).at("/presentation/rtl")?;
+    }
+    if let Some(fonts) = &plan.presentation.theme_fonts {
+        let mut theme = pres.master_theme_mut(0).at("/presentation/themeFonts")?;
+        if let Some(major) = &fonts.major {
+            theme.set_major_font(ooxml_pptx::ThemeFonts { latin: Some(major), ..Default::default() })
+                .at("/presentation/themeFonts/major")?;
+        }
+        if let Some(minor) = &fonts.minor {
+            theme.set_minor_font(ooxml_pptx::ThemeFonts { latin: Some(minor), ..Default::default() })
+                .at("/presentation/themeFonts/minor")?;
+        }
+    }
     if let Some(bytes) = base {
         if assigned {
             pres.set_core_text_property("modified", &plan.created).at("/created")?;
-        } else if plan.slides.is_empty() {
+        } else if plan.slides.is_empty() && plan.presentation.rtl.is_none() {
             return Ok(bytes.to_vec());
         }
     }
@@ -381,5 +408,8 @@ pub fn build(base: Option<&[u8]>, text: &str) -> Result<Vec<u8>> {
             obj.apply(&mut out, &format!("{p}/objects/{j}"))?;
         }
     }
-    pres.to_bytes().at("")
+    match compressed {
+        None => pres.to_bytes().at(""),
+        Some(c) => pres.to_bytes_with_compression(c).at(""),
+    }
 }

@@ -599,6 +599,24 @@ details and reproduction steps are in `spikes/0037-pptxgenjs/NOTES.md`. Load ave
   demos and the semantic harness (owner-inbox 5). The 50-slide loaded deck needs `load`. Both
   are recorded when those units land.
 
+#### Vendored demos and owner decisions (note) (2026-12-28)
+
+- **Owner decisions (2026-12-28).** Differences from PptxGenJS output are matched only where they
+  change rendering: the blank deck's theme colours and master body sizes follow PptxGenJS (queue task
+  m1u17). XML-only quirks (owner-inbox 6: `lang`/`dirty`, object ids, `folderCorner`, `buNone`, notes
+  written for every slide, and the like) go into `known-differences.json`. The rendering comparison
+  (criterion 6) runs as a separate CI job on `workflow_dispatch` and nightly, not on every PR. The
+  owner's PowerPoint check (criterion 9) and the two-master fixture (criterion 7) come after M1 is
+  complete; m1u13 proceeds without the fixture.
+- **Vendoring.** `packages/pptx/test/pptxgenjs/upstream/` holds the demo modules of tag v4.0.1
+  (commit `3c9ec1b6`), produced by `packages/pptx/test/pptxgenjs/vendor-upstream.py`, which executes
+  nothing from the checkout. Besides `IMAGE_PATHS`, two edits were needed: the remote background in
+  `demo_master.mjs` and the 23 images embedded in `media.mjs`. No upstream image is redistributed:
+  every image, embedded or not, is a generated file of the same format and pixel size, and media
+  files are 1-second generated samples (`upstream/NOTICE`, `upstream/replacements.txt`).
+- **Non-determinism.** `demo_chart.mjs:2396` uses `Math.random()`. The harness must seed or stub it
+  identically for both libraries before chart modules (M3) are scored.
+
 ## Milestones
 
 | Milestone | Scope | Rust prerequisites (#676) |
@@ -1019,3 +1037,30 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   without a `bullet` option inherit instead of writing upstream's `buNone`
   with zero indents (explicit `false` writes it); `lineSpacing` silently wins
   over `lineSpacingMultiple` on the merged options, as upstream does.
+
+### M1 unit 4 (presentation rtl, theme fonts, compression)
+
+- Plan `presentation.rtl` (boolean, only when `pres.rtlMode` is assigned) maps to
+  `Presentation::set_rtl`. `presentation.themeFonts { major, minor }` (each optional;
+  from `pres.theme` `headFontFace`/`bodyFontFace`, truthy faces only) maps to
+  `master_theme_mut(0)` `set_major_font`/`set_minor_font` (latin only) on blank decks.
+- New refusal code `ThemeOnLoad` at `/presentation/themeFonts`: any `themeFonts` with a
+  `base` is refused. Empty typefaces are `InvalidPlan`; `+mj-`/`+mn-` prefixes surface
+  the public `ValueOutOfRange` at the face path.
+- `build(base, plan, compressed)` takes the ZIP method outside the plan: `None`
+  (compression unspecified) keeps `to_bytes()`; `Some(c)` uses
+  `to_bytes_with_compression(c)`. JS passes `undefined` when `compression` is absent;
+  when present, the default Blob output and `STREAM` pass it through while an explicit
+  `outputType` passes `false` (stored, `src/pptxgen.ts:553-557`). `stream()` and
+  `writeFile()` accept `compression` (`src/core-interfaces.ts:1686-1708`).
+- Known differences: an unspecified `compression` keeps `to_bytes()` (DEFLATE for fresh
+  parts) where upstream stores; `pres.theme = undefined` and non-object values are
+  `INVALID_VALUE` (upstream stores them and falls back to defaults); empty faces are
+  omitted from the plan (upstream falls back to the same defaults the template carries).
+- `pres.theme` returns a validating view of the stored faces: later per-property
+  assignments validate synchronously (`UNSUPPORTED_OPTION` for unknown faces,
+  `INVALID_VALUE` for non-strings) and a rejection leaves the stored faces unchanged;
+  a view taken before a whole-object reassignment stays detached from the new faces.
+  The compression × outputType matrix (every output type with `compression`
+  unspecified/`true`/`false`, plus `stream()`) is verified through real Wasm by
+  reading each ZIP entry's method.

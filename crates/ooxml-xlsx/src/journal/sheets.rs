@@ -95,6 +95,36 @@ pub(crate) enum SheetMutant {
     CopyMapsFutureStrips,
 }
 
+#[cfg(test)]
+crate::mutant_env::named_mutant!(SheetMutant, "sheets.rs", [
+    NoStrips,
+    ChartReadsStaleCache,
+    ChartReadsFutureStrips,
+    ChartProjectionFails,
+    DeleteKeepsChain,
+    ReuseDeadId,
+    EchoKeptOnDelete,
+    NameNoEpoch,
+    NameScopeByIndex,
+    NameCalcDropped,
+    AutofilterNoEpoch,
+    TabColorByIndex,
+    TabColorNoOpLogged,
+    TableRenameNoRecord,
+    HeaderNotTarget,
+    EchoKeptOnTableRename,
+    HeaderEchoKept,
+    TableNoEpoch,
+    CopyRedrawsGuids,
+    CopyStripsDropped,
+    CopyNoInheritance,
+    CopyFreshRedrawn,
+    CopyNoEpoch,
+    CopyDropsPendingRecords,
+    CopySkipsResultCells,
+    CopyMapsFutureStrips,
+]);
+
 impl Journal {
     /// The records the sheet ops logged, by `seq`.
     /// `save_inner` reads these through `structural_inputs` (J2b), with the
@@ -108,7 +138,7 @@ impl Journal {
     /// (before the op's own update).
     pub(super) fn calc_by_id(&self, calc: StructuralCalc) -> LoggedCalc {
         #[cfg(test)]
-        let no_strips = self.sheet_mutant == Some(SheetMutant::NoStrips);
+        let no_strips = self.sheet_mutant() == Some(SheetMutant::NoStrips);
         #[cfg(not(test))]
         let no_strips = false;
         LoggedCalc {
@@ -170,7 +200,7 @@ impl Journal {
         let copy_inputs = match call {
             SheetCall::Copy { source, .. } => {
                 #[cfg(test)]
-                let redraw = self.sheet_mutant == Some(SheetMutant::CopyRedrawsGuids);
+                let redraw = self.sheet_mutant() == Some(SheetMutant::CopyRedrawsGuids);
                 #[cfg(not(test))]
                 let redraw = false;
                 self.shadow.guid_source = match &replay_guids {
@@ -193,17 +223,17 @@ impl Journal {
         let applied = match call {
             SheetCall::AddChart { name, chart, position } => {
                 #[cfg(test)]
-                let unmasked = self.sheet_mutant == Some(SheetMutant::ChartReadsStaleCache);
+                let unmasked = self.sheet_mutant() == Some(SheetMutant::ChartReadsStaleCache);
                 #[cfg(not(test))]
                 let unmasked = false;
                 #[cfg(test)]
-                let includes_future = self.sheet_mutant == Some(SheetMutant::ChartReadsFutureStrips);
+                let includes_future = self.sheet_mutant() == Some(SheetMutant::ChartReadsFutureStrips);
                 #[cfg(not(test))]
                 let includes_future = false;
                 let before = (!includes_future).then_some(seq);
                 let inputs = (!unmasked).then(|| {
                     #[cfg(test)]
-                    let fail_projection = self.sheet_mutant == Some(SheetMutant::ChartProjectionFails);
+                    let fail_projection = self.sheet_mutant() == Some(SheetMutant::ChartProjectionFails);
                     #[cfg(not(test))]
                     let fail_projection = false;
                     let inputs = if fail_projection {
@@ -288,7 +318,7 @@ impl Journal {
             SheetCall::Copy { new_name, position, .. } => {
                 let source = source_id.ok_or_else(vec_err).map_err(internal)?;
                 #[cfg(test)]
-                let fresh = fresh.filter(|_| self.sheet_mutant != Some(SheetMutant::CopyFreshRedrawn));
+                let fresh = fresh.filter(|_| self.sheet_mutant() != Some(SheetMutant::CopyFreshRedrawn));
                 let (sid, ids) = self.new_sheet_ids(fresh);
                 self.add_sheet_vectors(*position, sid, ids);
                 (
@@ -312,7 +342,7 @@ impl Journal {
         self.end_rewritten_echoes(&formula_before, seq).map_err(internal)?;
         let mut calc = calc;
         #[cfg(test)]
-        if self.sheet_mutant == Some(SheetMutant::DeleteKeepsChain)
+        if self.sheet_mutant() == Some(SheetMutant::DeleteKeepsChain)
             && matches!(call, SheetCall::Delete { .. })
             && let Some(c) = &mut calc
         {
@@ -322,7 +352,7 @@ impl Journal {
         // copy's ids (§6.2, B1); its inherited marks are carried
         if let (SheetCall::Copy { position, .. }, Some(inputs)) = (call, &copy_inputs) {
             #[cfg(test)]
-            let own_strips = self.sheet_mutant != Some(SheetMutant::CopyStripsDropped);
+            let own_strips = self.sheet_mutant() != Some(SheetMutant::CopyStripsDropped);
             #[cfg(not(test))]
             let own_strips = true;
             let mapped: Vec<CellKey> = copy_strips
@@ -344,7 +374,7 @@ impl Journal {
         }
         self.dead_fx_changed |= dying_fx;
         #[cfg(test)]
-        let no_epoch = self.sheet_mutant == Some(SheetMutant::CopyNoEpoch) && matches!(call, SheetCall::Copy { .. });
+        let no_epoch = self.sheet_mutant() == Some(SheetMutant::CopyNoEpoch) && matches!(call, SheetCall::Copy { .. });
         #[cfg(not(test))]
         let no_epoch = false;
         if !no_epoch {
@@ -380,7 +410,7 @@ impl Journal {
         };
         #[cfg(test)]
         if fresh.is_none()
-            && self.sheet_mutant == Some(SheetMutant::ReuseDeadId)
+            && self.sheet_mutant() == Some(SheetMutant::ReuseDeadId)
             && let Some(dead) = self.dead_sheets.last().copied()
         {
             return (dead, ids);
@@ -397,7 +427,7 @@ impl Journal {
     /// The echoes of every key of a deleted sheet end with op `by` (§6.1).
     fn end_dead_sheet_echoes(&mut self, sheet: SheetId, by: u64) {
         #[cfg(test)]
-        if self.sheet_mutant == Some(SheetMutant::EchoKeptOnDelete) {
+        if self.sheet_mutant() == Some(SheetMutant::EchoKeptOnDelete) {
             return;
         }
         let killed: Vec<Key> = self
