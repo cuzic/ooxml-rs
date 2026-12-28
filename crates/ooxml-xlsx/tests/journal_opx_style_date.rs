@@ -79,3 +79,53 @@ fn refusals_leave_the_save_byte_identical() {
     assert!(matches!(j.write_date(sheet1(), at(0, 0), DateWrite::Elapsed(f64::NAN), "[h]"), Err(Error::InvalidArgument { .. })));
     assert_eq!(j.to_bytes().unwrap(), expected);
 }
+
+/// `base()` with `date1904="1"` on the workbook.
+fn base_1904() -> Vec<u8> {
+    use std::io::{Read, Write};
+    let bytes = base();
+    let mut zin = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+    let mut zout = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..zin.len() {
+        let mut f = zin.by_index(i).unwrap();
+        let name = f.name().unwrap().to_string();
+        let mut data = Vec::new();
+        f.read_to_end(&mut data).unwrap();
+        if name == "xl/workbook.xml" {
+            let text = String::from_utf8(data).unwrap();
+            assert!(text.contains("<workbookPr"), "{text}");
+            data = text.replacen("<workbookPr", "<workbookPr date1904=\"1\"", 1).into_bytes();
+        }
+        zout.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zout.write_all(&data).unwrap();
+    }
+    zout.finish().unwrap().into_inner()
+}
+
+#[test]
+fn write_date_uses_the_1904_serial() {
+    let mut j = Journal::from_bytes(base_1904()).unwrap();
+    assert!(j.date1904().unwrap());
+    j.write_date(sheet1(), at(0, 2), DateWrite::DateTime(date()), "yyyy-mm-dd").unwrap();
+    let out = j.to_bytes().unwrap();
+    let sheet = String::from_utf8(zip_part(&out, "xl/worksheets/sheet1.xml")).unwrap();
+    // 2024-01-02 is 45293 in the 1900 system and 43831 in the 1904 system
+    assert!(sheet.contains("<v>43831</v>") && !sheet.contains("<v>45293</v>"), "{sheet}");
+}
+
+#[test]
+fn batch_refusal_after_uncommitted_ops_undoes_only_the_batch() {
+    let pre = |j: &mut Journal| {
+        j.write_cells(sheet1(), &[(at(3, 0), CellWrite::Number(7.0))]).unwrap();
+        j.insert_rows(sheet1(), 1, 1).unwrap();
+    };
+    let mut reference = Journal::from_bytes(base()).unwrap();
+    pre(&mut reference);
+    let expected = reference.to_bytes().unwrap();
+    let mut j = Journal::from_bytes(base()).unwrap();
+    pre(&mut j);
+    let seq = j.current_seq();
+    assert!(j.set_alignment(sheet1(), &[at(0, 0), at(2, 2), at(u32::MAX, 0)], &center()).is_err());
+    assert_eq!(j.current_seq(), seq);
+    assert_eq!(j.to_bytes().unwrap(), expected);
+}
