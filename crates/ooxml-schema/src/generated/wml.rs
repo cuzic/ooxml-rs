@@ -6606,6 +6606,514 @@ impl<'a> BottomBorderViewMut<'a> {
         self.0.remove_attr(BottomBorder::ATTR_W_FRAME)
     }
 }
+/// `w:CT_Border/w:insideH` — Table Inside Horizontal Edges Border.
+#[derive(Debug)]
+pub enum InsideHorizontalBorder {}
+impl InsideHorizontalBorder {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+    /// `w:color`
+    pub const ATTR_W_COLOR: ooxml_core::QName = ooxml_core::QName::new(NS_W, "color");
+    /// `w:themeColor`
+    pub const ATTR_W_THEME_COLOR: ooxml_core::QName = ooxml_core::QName::new(
+        NS_W,
+        "themeColor",
+    );
+    /// `w:themeTint`
+    pub const ATTR_W_THEME_TINT: ooxml_core::QName = ooxml_core::QName::new(
+        NS_W,
+        "themeTint",
+    );
+    /// `w:themeShade`
+    pub const ATTR_W_THEME_SHADE: ooxml_core::QName = ooxml_core::QName::new(
+        NS_W,
+        "themeShade",
+    );
+    /// `w:sz`
+    pub const ATTR_W_SZ: ooxml_core::QName = ooxml_core::QName::new(NS_W, "sz");
+    /// `w:space`
+    pub const ATTR_W_SPACE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "space");
+    /// `w:shadow`
+    pub const ATTR_W_SHADOW: ooxml_core::QName = ooxml_core::QName::new(NS_W, "shadow");
+    /// `w:frame`
+    pub const ATTR_W_FRAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "frame");
+}
+impl ooxml_core::ElementSpec for InsideHorizontalBorder {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "insideH");
+    const SDK_NAME: &'static str = "w:CT_Border/w:insideH";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: InsideHorizontalBorder::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <BorderValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: InsideHorizontalBorder::ATTR_W_COLOR,
+            ty: ooxml_core::SimpleType::String,
+            default: Some("auto"),
+        },
+        ooxml_core::AttrSpec {
+            name: InsideHorizontalBorder::ATTR_W_THEME_COLOR,
+            ty: ooxml_core::SimpleType::Enum(
+                <ThemeColorValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: InsideHorizontalBorder::ATTR_W_THEME_TINT,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: InsideHorizontalBorder::ATTR_W_THEME_SHADE,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: InsideHorizontalBorder::ATTR_W_SZ,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: InsideHorizontalBorder::ATTR_W_SPACE,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: InsideHorizontalBorder::ATTR_W_SHADOW,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: InsideHorizontalBorder::ATTR_W_FRAME,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`InsideHorizontalBorder`].
+#[derive(Clone, Debug)]
+pub struct InsideHorizontalBorderView<'a>(
+    pub ooxml_core::Lens<'a, InsideHorizontalBorder>,
+);
+impl<'a> InsideHorizontalBorderView<'a> {
+    /// `w:val` — Border Style
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, BorderValues>> {
+        self.0.attr_enum(InsideHorizontalBorder::ATTR_W_VAL)
+    }
+    /// `w:color` — Border Color (default `auto`)
+    pub fn color(&self) -> &'a str {
+        self.0.attr(InsideHorizontalBorder::ATTR_W_COLOR).unwrap_or("auto")
+    }
+    /// `w:themeColor` — Border Theme Color
+    pub fn theme_color(&self) -> Option<ooxml_core::EnumValue<'a, ThemeColorValues>> {
+        self.0.attr_enum(InsideHorizontalBorder::ATTR_W_THEME_COLOR)
+    }
+    /// `w:themeTint` — Border Theme Color Tint
+    pub fn theme_tint(&self) -> Option<&'a str> {
+        self.0.attr(InsideHorizontalBorder::ATTR_W_THEME_TINT)
+    }
+    /// `w:themeShade` — Border Theme Color Shade
+    pub fn theme_shade(&self) -> Option<&'a str> {
+        self.0.attr(InsideHorizontalBorder::ATTR_W_THEME_SHADE)
+    }
+    /// `w:sz` — Border Width
+    pub fn size(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed(InsideHorizontalBorder::ATTR_W_SZ, ooxml_core::value::parse_u32)
+    }
+    /// `w:space` — Border Spacing Measurement (default `0`)
+    pub fn space(&self) -> Result<u32, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                InsideHorizontalBorder::ATTR_W_SPACE,
+                "0",
+                ooxml_core::value::parse_u32,
+            )
+    }
+    /// `w:shadow` — Border Shadow
+    pub fn shadow(&self) -> Result<Option<bool>, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed(
+                InsideHorizontalBorder::ATTR_W_SHADOW,
+                ooxml_core::value::parse_on_off,
+            )
+    }
+    /// `w:frame` — Create Frame Effect
+    pub fn frame(&self) -> Result<Option<bool>, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed(
+                InsideHorizontalBorder::ATTR_W_FRAME,
+                ooxml_core::value::parse_on_off,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`InsideHorizontalBorder`]. Reads go through [`InsideHorizontalBorderViewMut::as_view`].
+#[derive(Debug)]
+pub struct InsideHorizontalBorderViewMut<'a>(
+    pub ooxml_core::LensMut<'a, InsideHorizontalBorder>,
+);
+impl<'a> InsideHorizontalBorderViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> InsideHorizontalBorderView<'_> {
+        InsideHorizontalBorderView(self.0.as_lens())
+    }
+    /// Sets `w:val` — Border Style
+    pub fn set_val(&mut self, v: BorderValues) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                InsideHorizontalBorder::ATTR_W_VAL,
+                ooxml_core::EnumType::as_str(v),
+            )
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideHorizontalBorder::ATTR_W_VAL)
+    }
+    /// Sets `w:color` — Border Color (default `auto`)
+    pub fn set_color(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(InsideHorizontalBorder::ATTR_W_COLOR, v)
+    }
+    /// Removes `w:color`.
+    pub fn remove_color(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideHorizontalBorder::ATTR_W_COLOR)
+    }
+    /// Sets `w:themeColor` — Border Theme Color
+    pub fn set_theme_color(
+        &mut self,
+        v: ThemeColorValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                InsideHorizontalBorder::ATTR_W_THEME_COLOR,
+                ooxml_core::EnumType::as_str(v),
+            )
+    }
+    /// Removes `w:themeColor`.
+    pub fn remove_theme_color(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideHorizontalBorder::ATTR_W_THEME_COLOR)
+    }
+    /// Sets `w:themeTint` — Border Theme Color Tint
+    pub fn set_theme_tint(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(InsideHorizontalBorder::ATTR_W_THEME_TINT, v)
+    }
+    /// Removes `w:themeTint`.
+    pub fn remove_theme_tint(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideHorizontalBorder::ATTR_W_THEME_TINT)
+    }
+    /// Sets `w:themeShade` — Border Theme Color Shade
+    pub fn set_theme_shade(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(InsideHorizontalBorder::ATTR_W_THEME_SHADE, v)
+    }
+    /// Removes `w:themeShade`.
+    pub fn remove_theme_shade(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideHorizontalBorder::ATTR_W_THEME_SHADE)
+    }
+    /// Sets `w:sz` — Border Width
+    pub fn set_size(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(
+            v,
+            |s| self.0.set_attr(InsideHorizontalBorder::ATTR_W_SZ, s),
+        )
+    }
+    /// Removes `w:sz`.
+    pub fn remove_size(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideHorizontalBorder::ATTR_W_SZ)
+    }
+    /// Sets `w:space` — Border Spacing Measurement (default `0`)
+    pub fn set_space(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(
+            v,
+            |s| self.0.set_attr(InsideHorizontalBorder::ATTR_W_SPACE, s),
+        )
+    }
+    /// Removes `w:space`.
+    pub fn remove_space(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideHorizontalBorder::ATTR_W_SPACE)
+    }
+    /// Sets `w:shadow` — Border Shadow
+    pub fn set_shadow(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                InsideHorizontalBorder::ATTR_W_SHADOW,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `w:shadow`.
+    pub fn remove_shadow(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideHorizontalBorder::ATTR_W_SHADOW)
+    }
+    /// Sets `w:frame` — Create Frame Effect
+    pub fn set_frame(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                InsideHorizontalBorder::ATTR_W_FRAME,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `w:frame`.
+    pub fn remove_frame(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideHorizontalBorder::ATTR_W_FRAME)
+    }
+}
+/// `w:CT_Border/w:insideV` — Table Inside Vertical Edges Border.
+#[derive(Debug)]
+pub enum InsideVerticalBorder {}
+impl InsideVerticalBorder {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+    /// `w:color`
+    pub const ATTR_W_COLOR: ooxml_core::QName = ooxml_core::QName::new(NS_W, "color");
+    /// `w:themeColor`
+    pub const ATTR_W_THEME_COLOR: ooxml_core::QName = ooxml_core::QName::new(
+        NS_W,
+        "themeColor",
+    );
+    /// `w:themeTint`
+    pub const ATTR_W_THEME_TINT: ooxml_core::QName = ooxml_core::QName::new(
+        NS_W,
+        "themeTint",
+    );
+    /// `w:themeShade`
+    pub const ATTR_W_THEME_SHADE: ooxml_core::QName = ooxml_core::QName::new(
+        NS_W,
+        "themeShade",
+    );
+    /// `w:sz`
+    pub const ATTR_W_SZ: ooxml_core::QName = ooxml_core::QName::new(NS_W, "sz");
+    /// `w:space`
+    pub const ATTR_W_SPACE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "space");
+    /// `w:shadow`
+    pub const ATTR_W_SHADOW: ooxml_core::QName = ooxml_core::QName::new(NS_W, "shadow");
+    /// `w:frame`
+    pub const ATTR_W_FRAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "frame");
+}
+impl ooxml_core::ElementSpec for InsideVerticalBorder {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "insideV");
+    const SDK_NAME: &'static str = "w:CT_Border/w:insideV";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: InsideVerticalBorder::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <BorderValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: InsideVerticalBorder::ATTR_W_COLOR,
+            ty: ooxml_core::SimpleType::String,
+            default: Some("auto"),
+        },
+        ooxml_core::AttrSpec {
+            name: InsideVerticalBorder::ATTR_W_THEME_COLOR,
+            ty: ooxml_core::SimpleType::Enum(
+                <ThemeColorValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: InsideVerticalBorder::ATTR_W_THEME_TINT,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: InsideVerticalBorder::ATTR_W_THEME_SHADE,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: InsideVerticalBorder::ATTR_W_SZ,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: InsideVerticalBorder::ATTR_W_SPACE,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: InsideVerticalBorder::ATTR_W_SHADOW,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: InsideVerticalBorder::ATTR_W_FRAME,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`InsideVerticalBorder`].
+#[derive(Clone, Debug)]
+pub struct InsideVerticalBorderView<'a>(pub ooxml_core::Lens<'a, InsideVerticalBorder>);
+impl<'a> InsideVerticalBorderView<'a> {
+    /// `w:val` — Border Style
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, BorderValues>> {
+        self.0.attr_enum(InsideVerticalBorder::ATTR_W_VAL)
+    }
+    /// `w:color` — Border Color (default `auto`)
+    pub fn color(&self) -> &'a str {
+        self.0.attr(InsideVerticalBorder::ATTR_W_COLOR).unwrap_or("auto")
+    }
+    /// `w:themeColor` — Border Theme Color
+    pub fn theme_color(&self) -> Option<ooxml_core::EnumValue<'a, ThemeColorValues>> {
+        self.0.attr_enum(InsideVerticalBorder::ATTR_W_THEME_COLOR)
+    }
+    /// `w:themeTint` — Border Theme Color Tint
+    pub fn theme_tint(&self) -> Option<&'a str> {
+        self.0.attr(InsideVerticalBorder::ATTR_W_THEME_TINT)
+    }
+    /// `w:themeShade` — Border Theme Color Shade
+    pub fn theme_shade(&self) -> Option<&'a str> {
+        self.0.attr(InsideVerticalBorder::ATTR_W_THEME_SHADE)
+    }
+    /// `w:sz` — Border Width
+    pub fn size(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(InsideVerticalBorder::ATTR_W_SZ, ooxml_core::value::parse_u32)
+    }
+    /// `w:space` — Border Spacing Measurement (default `0`)
+    pub fn space(&self) -> Result<u32, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                InsideVerticalBorder::ATTR_W_SPACE,
+                "0",
+                ooxml_core::value::parse_u32,
+            )
+    }
+    /// `w:shadow` — Border Shadow
+    pub fn shadow(&self) -> Result<Option<bool>, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed(
+                InsideVerticalBorder::ATTR_W_SHADOW,
+                ooxml_core::value::parse_on_off,
+            )
+    }
+    /// `w:frame` — Create Frame Effect
+    pub fn frame(&self) -> Result<Option<bool>, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed(
+                InsideVerticalBorder::ATTR_W_FRAME,
+                ooxml_core::value::parse_on_off,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`InsideVerticalBorder`]. Reads go through [`InsideVerticalBorderViewMut::as_view`].
+#[derive(Debug)]
+pub struct InsideVerticalBorderViewMut<'a>(
+    pub ooxml_core::LensMut<'a, InsideVerticalBorder>,
+);
+impl<'a> InsideVerticalBorderViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> InsideVerticalBorderView<'_> {
+        InsideVerticalBorderView(self.0.as_lens())
+    }
+    /// Sets `w:val` — Border Style
+    pub fn set_val(&mut self, v: BorderValues) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(InsideVerticalBorder::ATTR_W_VAL, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideVerticalBorder::ATTR_W_VAL)
+    }
+    /// Sets `w:color` — Border Color (default `auto`)
+    pub fn set_color(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(InsideVerticalBorder::ATTR_W_COLOR, v)
+    }
+    /// Removes `w:color`.
+    pub fn remove_color(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideVerticalBorder::ATTR_W_COLOR)
+    }
+    /// Sets `w:themeColor` — Border Theme Color
+    pub fn set_theme_color(
+        &mut self,
+        v: ThemeColorValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                InsideVerticalBorder::ATTR_W_THEME_COLOR,
+                ooxml_core::EnumType::as_str(v),
+            )
+    }
+    /// Removes `w:themeColor`.
+    pub fn remove_theme_color(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideVerticalBorder::ATTR_W_THEME_COLOR)
+    }
+    /// Sets `w:themeTint` — Border Theme Color Tint
+    pub fn set_theme_tint(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(InsideVerticalBorder::ATTR_W_THEME_TINT, v)
+    }
+    /// Removes `w:themeTint`.
+    pub fn remove_theme_tint(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideVerticalBorder::ATTR_W_THEME_TINT)
+    }
+    /// Sets `w:themeShade` — Border Theme Color Shade
+    pub fn set_theme_shade(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(InsideVerticalBorder::ATTR_W_THEME_SHADE, v)
+    }
+    /// Removes `w:themeShade`.
+    pub fn remove_theme_shade(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideVerticalBorder::ATTR_W_THEME_SHADE)
+    }
+    /// Sets `w:sz` — Border Width
+    pub fn set_size(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(
+            v,
+            |s| self.0.set_attr(InsideVerticalBorder::ATTR_W_SZ, s),
+        )
+    }
+    /// Removes `w:sz`.
+    pub fn remove_size(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideVerticalBorder::ATTR_W_SZ)
+    }
+    /// Sets `w:space` — Border Spacing Measurement (default `0`)
+    pub fn set_space(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(
+            v,
+            |s| self.0.set_attr(InsideVerticalBorder::ATTR_W_SPACE, s),
+        )
+    }
+    /// Removes `w:space`.
+    pub fn remove_space(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideVerticalBorder::ATTR_W_SPACE)
+    }
+    /// Sets `w:shadow` — Border Shadow
+    pub fn set_shadow(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                InsideVerticalBorder::ATTR_W_SHADOW,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `w:shadow`.
+    pub fn remove_shadow(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideVerticalBorder::ATTR_W_SHADOW)
+    }
+    /// Sets `w:frame` — Create Frame Effect
+    pub fn set_frame(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                InsideVerticalBorder::ATTR_W_FRAME,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `w:frame`.
+    pub fn remove_frame(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(InsideVerticalBorder::ATTR_W_FRAME)
+    }
+}
 /// `w:CT_Border/w:left` — Left Paragraph Border.
 #[derive(Debug)]
 pub enum LeftBorder {}
@@ -7042,6 +7550,266 @@ impl<'a> RightBorderViewMut<'a> {
         self.0.remove_attr(RightBorder::ATTR_W_FRAME)
     }
 }
+/// `w:CT_Border/w:tl2br` — Table Cell Top Left to Bottom Right Diagonal Border.
+#[derive(Debug)]
+pub enum TopLeftToBottomRightCellBorder {}
+impl TopLeftToBottomRightCellBorder {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+    /// `w:color`
+    pub const ATTR_W_COLOR: ooxml_core::QName = ooxml_core::QName::new(NS_W, "color");
+    /// `w:themeColor`
+    pub const ATTR_W_THEME_COLOR: ooxml_core::QName = ooxml_core::QName::new(
+        NS_W,
+        "themeColor",
+    );
+    /// `w:themeTint`
+    pub const ATTR_W_THEME_TINT: ooxml_core::QName = ooxml_core::QName::new(
+        NS_W,
+        "themeTint",
+    );
+    /// `w:themeShade`
+    pub const ATTR_W_THEME_SHADE: ooxml_core::QName = ooxml_core::QName::new(
+        NS_W,
+        "themeShade",
+    );
+    /// `w:sz`
+    pub const ATTR_W_SZ: ooxml_core::QName = ooxml_core::QName::new(NS_W, "sz");
+    /// `w:space`
+    pub const ATTR_W_SPACE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "space");
+    /// `w:shadow`
+    pub const ATTR_W_SHADOW: ooxml_core::QName = ooxml_core::QName::new(NS_W, "shadow");
+    /// `w:frame`
+    pub const ATTR_W_FRAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "frame");
+}
+impl ooxml_core::ElementSpec for TopLeftToBottomRightCellBorder {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "tl2br");
+    const SDK_NAME: &'static str = "w:CT_Border/w:tl2br";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: TopLeftToBottomRightCellBorder::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <BorderValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: TopLeftToBottomRightCellBorder::ATTR_W_COLOR,
+            ty: ooxml_core::SimpleType::String,
+            default: Some("auto"),
+        },
+        ooxml_core::AttrSpec {
+            name: TopLeftToBottomRightCellBorder::ATTR_W_THEME_COLOR,
+            ty: ooxml_core::SimpleType::Enum(
+                <ThemeColorValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: TopLeftToBottomRightCellBorder::ATTR_W_THEME_TINT,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: TopLeftToBottomRightCellBorder::ATTR_W_THEME_SHADE,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: TopLeftToBottomRightCellBorder::ATTR_W_SZ,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: TopLeftToBottomRightCellBorder::ATTR_W_SPACE,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: TopLeftToBottomRightCellBorder::ATTR_W_SHADOW,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: TopLeftToBottomRightCellBorder::ATTR_W_FRAME,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`TopLeftToBottomRightCellBorder`].
+#[derive(Clone, Debug)]
+pub struct TopLeftToBottomRightCellBorderView<'a>(
+    pub ooxml_core::Lens<'a, TopLeftToBottomRightCellBorder>,
+);
+impl<'a> TopLeftToBottomRightCellBorderView<'a> {
+    /// `w:val` — Border Style
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, BorderValues>> {
+        self.0.attr_enum(TopLeftToBottomRightCellBorder::ATTR_W_VAL)
+    }
+    /// `w:color` — Border Color (default `auto`)
+    pub fn color(&self) -> &'a str {
+        self.0.attr(TopLeftToBottomRightCellBorder::ATTR_W_COLOR).unwrap_or("auto")
+    }
+    /// `w:themeColor` — Border Theme Color
+    pub fn theme_color(&self) -> Option<ooxml_core::EnumValue<'a, ThemeColorValues>> {
+        self.0.attr_enum(TopLeftToBottomRightCellBorder::ATTR_W_THEME_COLOR)
+    }
+    /// `w:themeTint` — Border Theme Color Tint
+    pub fn theme_tint(&self) -> Option<&'a str> {
+        self.0.attr(TopLeftToBottomRightCellBorder::ATTR_W_THEME_TINT)
+    }
+    /// `w:themeShade` — Border Theme Color Shade
+    pub fn theme_shade(&self) -> Option<&'a str> {
+        self.0.attr(TopLeftToBottomRightCellBorder::ATTR_W_THEME_SHADE)
+    }
+    /// `w:sz` — Border Width
+    pub fn size(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed(
+                TopLeftToBottomRightCellBorder::ATTR_W_SZ,
+                ooxml_core::value::parse_u32,
+            )
+    }
+    /// `w:space` — Border Spacing Measurement (default `0`)
+    pub fn space(&self) -> Result<u32, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                TopLeftToBottomRightCellBorder::ATTR_W_SPACE,
+                "0",
+                ooxml_core::value::parse_u32,
+            )
+    }
+    /// `w:shadow` — Border Shadow
+    pub fn shadow(&self) -> Result<Option<bool>, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed(
+                TopLeftToBottomRightCellBorder::ATTR_W_SHADOW,
+                ooxml_core::value::parse_on_off,
+            )
+    }
+    /// `w:frame` — Create Frame Effect
+    pub fn frame(&self) -> Result<Option<bool>, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed(
+                TopLeftToBottomRightCellBorder::ATTR_W_FRAME,
+                ooxml_core::value::parse_on_off,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TopLeftToBottomRightCellBorder`]. Reads go through [`TopLeftToBottomRightCellBorderViewMut::as_view`].
+#[derive(Debug)]
+pub struct TopLeftToBottomRightCellBorderViewMut<'a>(
+    pub ooxml_core::LensMut<'a, TopLeftToBottomRightCellBorder>,
+);
+impl<'a> TopLeftToBottomRightCellBorderViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TopLeftToBottomRightCellBorderView<'_> {
+        TopLeftToBottomRightCellBorderView(self.0.as_lens())
+    }
+    /// Sets `w:val` — Border Style
+    pub fn set_val(&mut self, v: BorderValues) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                TopLeftToBottomRightCellBorder::ATTR_W_VAL,
+                ooxml_core::EnumType::as_str(v),
+            )
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopLeftToBottomRightCellBorder::ATTR_W_VAL)
+    }
+    /// Sets `w:color` — Border Color (default `auto`)
+    pub fn set_color(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TopLeftToBottomRightCellBorder::ATTR_W_COLOR, v)
+    }
+    /// Removes `w:color`.
+    pub fn remove_color(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopLeftToBottomRightCellBorder::ATTR_W_COLOR)
+    }
+    /// Sets `w:themeColor` — Border Theme Color
+    pub fn set_theme_color(
+        &mut self,
+        v: ThemeColorValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                TopLeftToBottomRightCellBorder::ATTR_W_THEME_COLOR,
+                ooxml_core::EnumType::as_str(v),
+            )
+    }
+    /// Removes `w:themeColor`.
+    pub fn remove_theme_color(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopLeftToBottomRightCellBorder::ATTR_W_THEME_COLOR)
+    }
+    /// Sets `w:themeTint` — Border Theme Color Tint
+    pub fn set_theme_tint(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TopLeftToBottomRightCellBorder::ATTR_W_THEME_TINT, v)
+    }
+    /// Removes `w:themeTint`.
+    pub fn remove_theme_tint(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopLeftToBottomRightCellBorder::ATTR_W_THEME_TINT)
+    }
+    /// Sets `w:themeShade` — Border Theme Color Shade
+    pub fn set_theme_shade(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TopLeftToBottomRightCellBorder::ATTR_W_THEME_SHADE, v)
+    }
+    /// Removes `w:themeShade`.
+    pub fn remove_theme_shade(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopLeftToBottomRightCellBorder::ATTR_W_THEME_SHADE)
+    }
+    /// Sets `w:sz` — Border Width
+    pub fn set_size(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(
+            v,
+            |s| self.0.set_attr(TopLeftToBottomRightCellBorder::ATTR_W_SZ, s),
+        )
+    }
+    /// Removes `w:sz`.
+    pub fn remove_size(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopLeftToBottomRightCellBorder::ATTR_W_SZ)
+    }
+    /// Sets `w:space` — Border Spacing Measurement (default `0`)
+    pub fn set_space(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(
+            v,
+            |s| self.0.set_attr(TopLeftToBottomRightCellBorder::ATTR_W_SPACE, s),
+        )
+    }
+    /// Removes `w:space`.
+    pub fn remove_space(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopLeftToBottomRightCellBorder::ATTR_W_SPACE)
+    }
+    /// Sets `w:shadow` — Border Shadow
+    pub fn set_shadow(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                TopLeftToBottomRightCellBorder::ATTR_W_SHADOW,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `w:shadow`.
+    pub fn remove_shadow(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopLeftToBottomRightCellBorder::ATTR_W_SHADOW)
+    }
+    /// Sets `w:frame` — Create Frame Effect
+    pub fn set_frame(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                TopLeftToBottomRightCellBorder::ATTR_W_FRAME,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `w:frame`.
+    pub fn remove_frame(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopLeftToBottomRightCellBorder::ATTR_W_FRAME)
+    }
+}
 /// `w:CT_Border/w:top` — Paragraph Border Above Identical Paragraphs.
 #[derive(Debug)]
 pub enum TopBorder {}
@@ -7257,6 +8025,266 @@ impl<'a> TopBorderViewMut<'a> {
     /// Removes `w:frame`.
     pub fn remove_frame(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(TopBorder::ATTR_W_FRAME)
+    }
+}
+/// `w:CT_Border/w:tr2bl` — Table Cell Top Right to Bottom Left Diagonal Border.
+#[derive(Debug)]
+pub enum TopRightToBottomLeftCellBorder {}
+impl TopRightToBottomLeftCellBorder {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+    /// `w:color`
+    pub const ATTR_W_COLOR: ooxml_core::QName = ooxml_core::QName::new(NS_W, "color");
+    /// `w:themeColor`
+    pub const ATTR_W_THEME_COLOR: ooxml_core::QName = ooxml_core::QName::new(
+        NS_W,
+        "themeColor",
+    );
+    /// `w:themeTint`
+    pub const ATTR_W_THEME_TINT: ooxml_core::QName = ooxml_core::QName::new(
+        NS_W,
+        "themeTint",
+    );
+    /// `w:themeShade`
+    pub const ATTR_W_THEME_SHADE: ooxml_core::QName = ooxml_core::QName::new(
+        NS_W,
+        "themeShade",
+    );
+    /// `w:sz`
+    pub const ATTR_W_SZ: ooxml_core::QName = ooxml_core::QName::new(NS_W, "sz");
+    /// `w:space`
+    pub const ATTR_W_SPACE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "space");
+    /// `w:shadow`
+    pub const ATTR_W_SHADOW: ooxml_core::QName = ooxml_core::QName::new(NS_W, "shadow");
+    /// `w:frame`
+    pub const ATTR_W_FRAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "frame");
+}
+impl ooxml_core::ElementSpec for TopRightToBottomLeftCellBorder {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "tr2bl");
+    const SDK_NAME: &'static str = "w:CT_Border/w:tr2bl";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: TopRightToBottomLeftCellBorder::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <BorderValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: TopRightToBottomLeftCellBorder::ATTR_W_COLOR,
+            ty: ooxml_core::SimpleType::String,
+            default: Some("auto"),
+        },
+        ooxml_core::AttrSpec {
+            name: TopRightToBottomLeftCellBorder::ATTR_W_THEME_COLOR,
+            ty: ooxml_core::SimpleType::Enum(
+                <ThemeColorValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: TopRightToBottomLeftCellBorder::ATTR_W_THEME_TINT,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: TopRightToBottomLeftCellBorder::ATTR_W_THEME_SHADE,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: TopRightToBottomLeftCellBorder::ATTR_W_SZ,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: TopRightToBottomLeftCellBorder::ATTR_W_SPACE,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: Some("0"),
+        },
+        ooxml_core::AttrSpec {
+            name: TopRightToBottomLeftCellBorder::ATTR_W_SHADOW,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: TopRightToBottomLeftCellBorder::ATTR_W_FRAME,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`TopRightToBottomLeftCellBorder`].
+#[derive(Clone, Debug)]
+pub struct TopRightToBottomLeftCellBorderView<'a>(
+    pub ooxml_core::Lens<'a, TopRightToBottomLeftCellBorder>,
+);
+impl<'a> TopRightToBottomLeftCellBorderView<'a> {
+    /// `w:val` — Border Style
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, BorderValues>> {
+        self.0.attr_enum(TopRightToBottomLeftCellBorder::ATTR_W_VAL)
+    }
+    /// `w:color` — Border Color (default `auto`)
+    pub fn color(&self) -> &'a str {
+        self.0.attr(TopRightToBottomLeftCellBorder::ATTR_W_COLOR).unwrap_or("auto")
+    }
+    /// `w:themeColor` — Border Theme Color
+    pub fn theme_color(&self) -> Option<ooxml_core::EnumValue<'a, ThemeColorValues>> {
+        self.0.attr_enum(TopRightToBottomLeftCellBorder::ATTR_W_THEME_COLOR)
+    }
+    /// `w:themeTint` — Border Theme Color Tint
+    pub fn theme_tint(&self) -> Option<&'a str> {
+        self.0.attr(TopRightToBottomLeftCellBorder::ATTR_W_THEME_TINT)
+    }
+    /// `w:themeShade` — Border Theme Color Shade
+    pub fn theme_shade(&self) -> Option<&'a str> {
+        self.0.attr(TopRightToBottomLeftCellBorder::ATTR_W_THEME_SHADE)
+    }
+    /// `w:sz` — Border Width
+    pub fn size(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed(
+                TopRightToBottomLeftCellBorder::ATTR_W_SZ,
+                ooxml_core::value::parse_u32,
+            )
+    }
+    /// `w:space` — Border Spacing Measurement (default `0`)
+    pub fn space(&self) -> Result<u32, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                TopRightToBottomLeftCellBorder::ATTR_W_SPACE,
+                "0",
+                ooxml_core::value::parse_u32,
+            )
+    }
+    /// `w:shadow` — Border Shadow
+    pub fn shadow(&self) -> Result<Option<bool>, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed(
+                TopRightToBottomLeftCellBorder::ATTR_W_SHADOW,
+                ooxml_core::value::parse_on_off,
+            )
+    }
+    /// `w:frame` — Create Frame Effect
+    pub fn frame(&self) -> Result<Option<bool>, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed(
+                TopRightToBottomLeftCellBorder::ATTR_W_FRAME,
+                ooxml_core::value::parse_on_off,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TopRightToBottomLeftCellBorder`]. Reads go through [`TopRightToBottomLeftCellBorderViewMut::as_view`].
+#[derive(Debug)]
+pub struct TopRightToBottomLeftCellBorderViewMut<'a>(
+    pub ooxml_core::LensMut<'a, TopRightToBottomLeftCellBorder>,
+);
+impl<'a> TopRightToBottomLeftCellBorderViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TopRightToBottomLeftCellBorderView<'_> {
+        TopRightToBottomLeftCellBorderView(self.0.as_lens())
+    }
+    /// Sets `w:val` — Border Style
+    pub fn set_val(&mut self, v: BorderValues) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                TopRightToBottomLeftCellBorder::ATTR_W_VAL,
+                ooxml_core::EnumType::as_str(v),
+            )
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopRightToBottomLeftCellBorder::ATTR_W_VAL)
+    }
+    /// Sets `w:color` — Border Color (default `auto`)
+    pub fn set_color(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TopRightToBottomLeftCellBorder::ATTR_W_COLOR, v)
+    }
+    /// Removes `w:color`.
+    pub fn remove_color(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopRightToBottomLeftCellBorder::ATTR_W_COLOR)
+    }
+    /// Sets `w:themeColor` — Border Theme Color
+    pub fn set_theme_color(
+        &mut self,
+        v: ThemeColorValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                TopRightToBottomLeftCellBorder::ATTR_W_THEME_COLOR,
+                ooxml_core::EnumType::as_str(v),
+            )
+    }
+    /// Removes `w:themeColor`.
+    pub fn remove_theme_color(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopRightToBottomLeftCellBorder::ATTR_W_THEME_COLOR)
+    }
+    /// Sets `w:themeTint` — Border Theme Color Tint
+    pub fn set_theme_tint(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TopRightToBottomLeftCellBorder::ATTR_W_THEME_TINT, v)
+    }
+    /// Removes `w:themeTint`.
+    pub fn remove_theme_tint(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopRightToBottomLeftCellBorder::ATTR_W_THEME_TINT)
+    }
+    /// Sets `w:themeShade` — Border Theme Color Shade
+    pub fn set_theme_shade(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TopRightToBottomLeftCellBorder::ATTR_W_THEME_SHADE, v)
+    }
+    /// Removes `w:themeShade`.
+    pub fn remove_theme_shade(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopRightToBottomLeftCellBorder::ATTR_W_THEME_SHADE)
+    }
+    /// Sets `w:sz` — Border Width
+    pub fn set_size(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(
+            v,
+            |s| self.0.set_attr(TopRightToBottomLeftCellBorder::ATTR_W_SZ, s),
+        )
+    }
+    /// Removes `w:sz`.
+    pub fn remove_size(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopRightToBottomLeftCellBorder::ATTR_W_SZ)
+    }
+    /// Sets `w:space` — Border Spacing Measurement (default `0`)
+    pub fn set_space(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(
+            v,
+            |s| self.0.set_attr(TopRightToBottomLeftCellBorder::ATTR_W_SPACE, s),
+        )
+    }
+    /// Removes `w:space`.
+    pub fn remove_space(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopRightToBottomLeftCellBorder::ATTR_W_SPACE)
+    }
+    /// Sets `w:shadow` — Border Shadow
+    pub fn set_shadow(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                TopRightToBottomLeftCellBorder::ATTR_W_SHADOW,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `w:shadow`.
+    pub fn remove_shadow(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopRightToBottomLeftCellBorder::ATTR_W_SHADOW)
+    }
+    /// Sets `w:frame` — Create Frame Effect
+    pub fn set_frame(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                TopRightToBottomLeftCellBorder::ATTR_W_FRAME,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `w:frame`.
+    pub fn remove_frame(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopRightToBottomLeftCellBorder::ATTR_W_FRAME)
     }
 }
 /// `w:CT_Br/w:br` — Break.
@@ -27433,6 +28461,350 @@ impl<'a> TableViewMut<'a> {
         self.0.remove::<TableProperties>()
     }
 }
+/// `w:CT_TblBorders/w:tblBorders` — Defines the TableBorders Class.
+#[derive(Debug)]
+pub enum TableBorders {}
+impl ooxml_core::ElementSpec for TableBorders {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "tblBorders");
+    const SDK_NAME: &'static str = "w:CT_TblBorders/w:tblBorders";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "top")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "start")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "left")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "bottom")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "end")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "right")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "insideH")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "insideV")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<TableBorders> for BottomBorder {}
+impl ooxml_core::ChildOf<TableBorders> for InsideHorizontalBorder {}
+impl ooxml_core::ChildOf<TableBorders> for InsideVerticalBorder {}
+impl ooxml_core::ChildOf<TableBorders> for LeftBorder {}
+impl ooxml_core::ChildOf<TableBorders> for RightBorder {}
+impl ooxml_core::ChildOf<TableBorders> for TopBorder {}
+/// Read-only view of [`TableBorders`].
+#[derive(Clone, Debug)]
+pub struct TableBordersView<'a>(pub ooxml_core::Lens<'a, TableBorders>);
+impl<'a> TableBordersView<'a> {
+    /// First `w:bottom` child.
+    pub fn bottom_border(&self) -> Option<BottomBorderView<'a>> {
+        self.0.child::<BottomBorder>().map(BottomBorderView)
+    }
+    /// First `w:insideH` child.
+    pub fn inside_horizontal_border(&self) -> Option<InsideHorizontalBorderView<'a>> {
+        self.0.child::<InsideHorizontalBorder>().map(InsideHorizontalBorderView)
+    }
+    /// First `w:insideV` child.
+    pub fn inside_vertical_border(&self) -> Option<InsideVerticalBorderView<'a>> {
+        self.0.child::<InsideVerticalBorder>().map(InsideVerticalBorderView)
+    }
+    /// First `w:left` child.
+    pub fn left_border(&self) -> Option<LeftBorderView<'a>> {
+        self.0.child::<LeftBorder>().map(LeftBorderView)
+    }
+    /// First `w:right` child.
+    pub fn right_border(&self) -> Option<RightBorderView<'a>> {
+        self.0.child::<RightBorder>().map(RightBorderView)
+    }
+    /// First `w:top` child.
+    pub fn top_border(&self) -> Option<TopBorderView<'a>> {
+        self.0.child::<TopBorder>().map(TopBorderView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TableBorders`]. Reads go through [`TableBordersViewMut::as_view`].
+#[derive(Debug)]
+pub struct TableBordersViewMut<'a>(pub ooxml_core::LensMut<'a, TableBorders>);
+impl<'a> TableBordersViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TableBordersView<'_> {
+        TableBordersView(self.0.as_lens())
+    }
+    /// First `w:bottom` child, mutably.
+    pub fn bottom_border_mut(&mut self) -> Option<BottomBorderViewMut<'_>> {
+        self.0.child_mut::<BottomBorder>().map(BottomBorderViewMut)
+    }
+    /// Existing `w:bottom` child, or a new one in schema position.
+    pub fn get_or_insert_bottom_border(
+        &mut self,
+    ) -> Result<BottomBorderViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<BottomBorder>().map(BottomBorderViewMut)
+    }
+    /// Removes the first `w:bottom` child.
+    pub fn remove_bottom_border(&mut self) -> bool {
+        self.0.remove::<BottomBorder>()
+    }
+    /// First `w:insideH` child, mutably.
+    pub fn inside_horizontal_border_mut(
+        &mut self,
+    ) -> Option<InsideHorizontalBorderViewMut<'_>> {
+        self.0.child_mut::<InsideHorizontalBorder>().map(InsideHorizontalBorderViewMut)
+    }
+    /// Existing `w:insideH` child, or a new one in schema position.
+    pub fn get_or_insert_inside_horizontal_border(
+        &mut self,
+    ) -> Result<InsideHorizontalBorderViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<InsideHorizontalBorder>()
+            .map(InsideHorizontalBorderViewMut)
+    }
+    /// Removes the first `w:insideH` child.
+    pub fn remove_inside_horizontal_border(&mut self) -> bool {
+        self.0.remove::<InsideHorizontalBorder>()
+    }
+    /// First `w:insideV` child, mutably.
+    pub fn inside_vertical_border_mut(
+        &mut self,
+    ) -> Option<InsideVerticalBorderViewMut<'_>> {
+        self.0.child_mut::<InsideVerticalBorder>().map(InsideVerticalBorderViewMut)
+    }
+    /// Existing `w:insideV` child, or a new one in schema position.
+    pub fn get_or_insert_inside_vertical_border(
+        &mut self,
+    ) -> Result<InsideVerticalBorderViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<InsideVerticalBorder>().map(InsideVerticalBorderViewMut)
+    }
+    /// Removes the first `w:insideV` child.
+    pub fn remove_inside_vertical_border(&mut self) -> bool {
+        self.0.remove::<InsideVerticalBorder>()
+    }
+    /// First `w:left` child, mutably.
+    pub fn left_border_mut(&mut self) -> Option<LeftBorderViewMut<'_>> {
+        self.0.child_mut::<LeftBorder>().map(LeftBorderViewMut)
+    }
+    /// Existing `w:left` child, or a new one in schema position.
+    pub fn get_or_insert_left_border(
+        &mut self,
+    ) -> Result<LeftBorderViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<LeftBorder>().map(LeftBorderViewMut)
+    }
+    /// Removes the first `w:left` child.
+    pub fn remove_left_border(&mut self) -> bool {
+        self.0.remove::<LeftBorder>()
+    }
+    /// First `w:right` child, mutably.
+    pub fn right_border_mut(&mut self) -> Option<RightBorderViewMut<'_>> {
+        self.0.child_mut::<RightBorder>().map(RightBorderViewMut)
+    }
+    /// Existing `w:right` child, or a new one in schema position.
+    pub fn get_or_insert_right_border(
+        &mut self,
+    ) -> Result<RightBorderViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<RightBorder>().map(RightBorderViewMut)
+    }
+    /// Removes the first `w:right` child.
+    pub fn remove_right_border(&mut self) -> bool {
+        self.0.remove::<RightBorder>()
+    }
+    /// First `w:top` child, mutably.
+    pub fn top_border_mut(&mut self) -> Option<TopBorderViewMut<'_>> {
+        self.0.child_mut::<TopBorder>().map(TopBorderViewMut)
+    }
+    /// Existing `w:top` child, or a new one in schema position.
+    pub fn get_or_insert_top_border(
+        &mut self,
+    ) -> Result<TopBorderViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TopBorder>().map(TopBorderViewMut)
+    }
+    /// Removes the first `w:top` child.
+    pub fn remove_top_border(&mut self) -> bool {
+        self.0.remove::<TopBorder>()
+    }
+}
+/// `w:CT_TblCellMar/w:tblCellMar` — Defines the TableCellMarginDefault Class.
+#[derive(Debug)]
+pub enum TableCellMarginDefault {}
+impl ooxml_core::ElementSpec for TableCellMarginDefault {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "tblCellMar");
+    const SDK_NAME: &'static str = "w:CT_TblCellMar/w:tblCellMar";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "top")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "start")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "left")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "bottom")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "end")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "right")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<TableCellMarginDefault> for BottomMargin {}
+impl ooxml_core::ChildOf<TableCellMarginDefault> for LeftMargin {}
+impl ooxml_core::ChildOf<TableCellMarginDefault> for RightMargin {}
+impl ooxml_core::ChildOf<TableCellMarginDefault> for TopMargin {}
+/// Read-only view of [`TableCellMarginDefault`].
+#[derive(Clone, Debug)]
+pub struct TableCellMarginDefaultView<'a>(
+    pub ooxml_core::Lens<'a, TableCellMarginDefault>,
+);
+impl<'a> TableCellMarginDefaultView<'a> {
+    /// First `w:bottom` child.
+    pub fn bottom_margin(&self) -> Option<BottomMarginView<'a>> {
+        self.0.child::<BottomMargin>().map(BottomMarginView)
+    }
+    /// First `w:left` child.
+    pub fn left_margin(&self) -> Option<LeftMarginView<'a>> {
+        self.0.child::<LeftMargin>().map(LeftMarginView)
+    }
+    /// First `w:right` child.
+    pub fn right_margin(&self) -> Option<RightMarginView<'a>> {
+        self.0.child::<RightMargin>().map(RightMarginView)
+    }
+    /// First `w:top` child.
+    pub fn top_margin(&self) -> Option<TopMarginView<'a>> {
+        self.0.child::<TopMargin>().map(TopMarginView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TableCellMarginDefault`]. Reads go through [`TableCellMarginDefaultViewMut::as_view`].
+#[derive(Debug)]
+pub struct TableCellMarginDefaultViewMut<'a>(
+    pub ooxml_core::LensMut<'a, TableCellMarginDefault>,
+);
+impl<'a> TableCellMarginDefaultViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TableCellMarginDefaultView<'_> {
+        TableCellMarginDefaultView(self.0.as_lens())
+    }
+    /// First `w:bottom` child, mutably.
+    pub fn bottom_margin_mut(&mut self) -> Option<BottomMarginViewMut<'_>> {
+        self.0.child_mut::<BottomMargin>().map(BottomMarginViewMut)
+    }
+    /// Existing `w:bottom` child, or a new one in schema position.
+    pub fn get_or_insert_bottom_margin(
+        &mut self,
+    ) -> Result<BottomMarginViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<BottomMargin>().map(BottomMarginViewMut)
+    }
+    /// Removes the first `w:bottom` child.
+    pub fn remove_bottom_margin(&mut self) -> bool {
+        self.0.remove::<BottomMargin>()
+    }
+    /// First `w:left` child, mutably.
+    pub fn left_margin_mut(&mut self) -> Option<LeftMarginViewMut<'_>> {
+        self.0.child_mut::<LeftMargin>().map(LeftMarginViewMut)
+    }
+    /// Existing `w:left` child, or a new one in schema position.
+    pub fn get_or_insert_left_margin(
+        &mut self,
+    ) -> Result<LeftMarginViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<LeftMargin>().map(LeftMarginViewMut)
+    }
+    /// Removes the first `w:left` child.
+    pub fn remove_left_margin(&mut self) -> bool {
+        self.0.remove::<LeftMargin>()
+    }
+    /// First `w:right` child, mutably.
+    pub fn right_margin_mut(&mut self) -> Option<RightMarginViewMut<'_>> {
+        self.0.child_mut::<RightMargin>().map(RightMarginViewMut)
+    }
+    /// Existing `w:right` child, or a new one in schema position.
+    pub fn get_or_insert_right_margin(
+        &mut self,
+    ) -> Result<RightMarginViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<RightMargin>().map(RightMarginViewMut)
+    }
+    /// Removes the first `w:right` child.
+    pub fn remove_right_margin(&mut self) -> bool {
+        self.0.remove::<RightMargin>()
+    }
+    /// First `w:top` child, mutably.
+    pub fn top_margin_mut(&mut self) -> Option<TopMarginViewMut<'_>> {
+        self.0.child_mut::<TopMargin>().map(TopMarginViewMut)
+    }
+    /// Existing `w:top` child, or a new one in schema position.
+    pub fn get_or_insert_top_margin(
+        &mut self,
+    ) -> Result<TopMarginViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TopMargin>().map(TopMarginViewMut)
+    }
+    /// Removes the first `w:top` child.
+    pub fn remove_top_margin(&mut self) -> bool {
+        self.0.remove::<TopMargin>()
+    }
+}
 /// `w:CT_TblGrid/w:tblGrid` — Table Grid.
 #[derive(Debug)]
 pub enum TableGrid {}
@@ -27769,6 +29141,8 @@ impl ooxml_core::ElementSpec for TableProperties {
     );
 }
 impl ooxml_core::ChildOf<TableProperties> for Shading {}
+impl ooxml_core::ChildOf<TableProperties> for TableBorders {}
+impl ooxml_core::ChildOf<TableProperties> for TableCellMarginDefault {}
 impl ooxml_core::ChildOf<TableProperties> for TableJustification {}
 impl ooxml_core::ChildOf<TableProperties> for TableLayout {}
 impl ooxml_core::ChildOf<TableProperties> for TableWidth {}
@@ -27780,6 +29154,14 @@ impl<'a> TablePropertiesView<'a> {
     /// First `w:shd` child.
     pub fn shading(&self) -> Option<ShadingView<'a>> {
         self.0.child::<Shading>().map(ShadingView)
+    }
+    /// First `w:tblBorders` child.
+    pub fn table_borders(&self) -> Option<TableBordersView<'a>> {
+        self.0.child::<TableBorders>().map(TableBordersView)
+    }
+    /// First `w:tblCellMar` child.
+    pub fn table_cell_margin_default(&self) -> Option<TableCellMarginDefaultView<'a>> {
+        self.0.child::<TableCellMarginDefault>().map(TableCellMarginDefaultView)
     }
     /// First `w:jc` child.
     pub fn table_justification(&self) -> Option<TableJustificationView<'a>> {
@@ -27823,6 +29205,38 @@ impl<'a> TablePropertiesViewMut<'a> {
     /// Removes the first `w:shd` child.
     pub fn remove_shading(&mut self) -> bool {
         self.0.remove::<Shading>()
+    }
+    /// First `w:tblBorders` child, mutably.
+    pub fn table_borders_mut(&mut self) -> Option<TableBordersViewMut<'_>> {
+        self.0.child_mut::<TableBorders>().map(TableBordersViewMut)
+    }
+    /// Existing `w:tblBorders` child, or a new one in schema position.
+    pub fn get_or_insert_table_borders(
+        &mut self,
+    ) -> Result<TableBordersViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TableBorders>().map(TableBordersViewMut)
+    }
+    /// Removes the first `w:tblBorders` child.
+    pub fn remove_table_borders(&mut self) -> bool {
+        self.0.remove::<TableBorders>()
+    }
+    /// First `w:tblCellMar` child, mutably.
+    pub fn table_cell_margin_default_mut(
+        &mut self,
+    ) -> Option<TableCellMarginDefaultViewMut<'_>> {
+        self.0.child_mut::<TableCellMarginDefault>().map(TableCellMarginDefaultViewMut)
+    }
+    /// Existing `w:tblCellMar` child, or a new one in schema position.
+    pub fn get_or_insert_table_cell_margin_default(
+        &mut self,
+    ) -> Result<TableCellMarginDefaultViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<TableCellMarginDefault>()
+            .map(TableCellMarginDefaultViewMut)
+    }
+    /// Removes the first `w:tblCellMar` child.
+    pub fn remove_table_cell_margin_default(&mut self) -> bool {
+        self.0.remove::<TableCellMarginDefault>()
     }
     /// First `w:jc` child, mutably.
     pub fn table_justification_mut(&mut self) -> Option<TableJustificationViewMut<'_>> {
@@ -27954,6 +29368,8 @@ impl ooxml_core::ElementSpec for TablePropertyExceptions {
     );
 }
 impl ooxml_core::ChildOf<TablePropertyExceptions> for Shading {}
+impl ooxml_core::ChildOf<TablePropertyExceptions> for TableBorders {}
+impl ooxml_core::ChildOf<TablePropertyExceptions> for TableCellMarginDefault {}
 impl ooxml_core::ChildOf<TablePropertyExceptions> for TableJustification {}
 impl ooxml_core::ChildOf<TablePropertyExceptions> for TableLayout {}
 impl ooxml_core::ChildOf<TablePropertyExceptions> for TableWidth {}
@@ -28003,6 +29419,14 @@ impl<'a> TablePropertyExceptionsView<'a> {
     pub fn shading(&self) -> Option<ShadingView<'a>> {
         self.0.child::<Shading>().map(ShadingView)
     }
+    /// First `w:tblBorders` child.
+    pub fn table_borders(&self) -> Option<TableBordersView<'a>> {
+        self.0.child::<TableBorders>().map(TableBordersView)
+    }
+    /// First `w:tblCellMar` child.
+    pub fn table_cell_margin_default(&self) -> Option<TableCellMarginDefaultView<'a>> {
+        self.0.child::<TableCellMarginDefault>().map(TableCellMarginDefaultView)
+    }
     /// First `w:jc` child.
     pub fn table_justification(&self) -> Option<TableJustificationView<'a>> {
         self.0.child::<TableJustification>().map(TableJustificationView)
@@ -28047,6 +29471,38 @@ impl<'a> TablePropertyExceptionsViewMut<'a> {
     /// Removes the first `w:shd` child.
     pub fn remove_shading(&mut self) -> bool {
         self.0.remove::<Shading>()
+    }
+    /// First `w:tblBorders` child, mutably.
+    pub fn table_borders_mut(&mut self) -> Option<TableBordersViewMut<'_>> {
+        self.0.child_mut::<TableBorders>().map(TableBordersViewMut)
+    }
+    /// Existing `w:tblBorders` child, or a new one in schema position.
+    pub fn get_or_insert_table_borders(
+        &mut self,
+    ) -> Result<TableBordersViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TableBorders>().map(TableBordersViewMut)
+    }
+    /// Removes the first `w:tblBorders` child.
+    pub fn remove_table_borders(&mut self) -> bool {
+        self.0.remove::<TableBorders>()
+    }
+    /// First `w:tblCellMar` child, mutably.
+    pub fn table_cell_margin_default_mut(
+        &mut self,
+    ) -> Option<TableCellMarginDefaultViewMut<'_>> {
+        self.0.child_mut::<TableCellMarginDefault>().map(TableCellMarginDefaultViewMut)
+    }
+    /// Existing `w:tblCellMar` child, or a new one in schema position.
+    pub fn get_or_insert_table_cell_margin_default(
+        &mut self,
+    ) -> Result<TableCellMarginDefaultViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<TableCellMarginDefault>()
+            .map(TableCellMarginDefaultViewMut)
+    }
+    /// Removes the first `w:tblCellMar` child.
+    pub fn remove_table_cell_margin_default(&mut self) -> bool {
+        self.0.remove::<TableCellMarginDefault>()
     }
     /// First `w:jc` child, mutably.
     pub fn table_justification_mut(&mut self) -> Option<TableJustificationViewMut<'_>> {
@@ -28103,6 +29559,225 @@ impl<'a> TablePropertyExceptionsViewMut<'a> {
     /// Removes the first `w:tblInd` child.
     pub fn remove_table_indentation(&mut self) -> bool {
         self.0.remove::<TableIndentation>()
+    }
+}
+/// `w:CT_TblWidth/w:bottom` — Table Cell Bottom Margin Default.
+#[derive(Debug)]
+pub enum BottomMargin {}
+impl BottomMargin {
+    /// `w:w`
+    pub const ATTR_W_W: ooxml_core::QName = ooxml_core::QName::new(NS_W, "w");
+    /// `w:type`
+    pub const ATTR_W_TYPE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "type");
+}
+impl ooxml_core::ElementSpec for BottomMargin {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "bottom");
+    const SDK_NAME: &'static str = "w:CT_TblWidth/w:bottom";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: BottomMargin::ATTR_W_W,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: BottomMargin::ATTR_W_TYPE,
+            ty: ooxml_core::SimpleType::Enum(
+                <TableWidthUnitValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`BottomMargin`].
+#[derive(Clone, Debug)]
+pub struct BottomMarginView<'a>(pub ooxml_core::Lens<'a, BottomMargin>);
+impl<'a> BottomMarginView<'a> {
+    /// `w:w` — Table Width Value
+    pub fn width(&self) -> Option<&'a str> {
+        self.0.attr(BottomMargin::ATTR_W_W)
+    }
+    /// `w:type` — Table Width Type
+    pub fn type_(&self) -> Option<ooxml_core::EnumValue<'a, TableWidthUnitValues>> {
+        self.0.attr_enum(BottomMargin::ATTR_W_TYPE)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`BottomMargin`]. Reads go through [`BottomMarginViewMut::as_view`].
+#[derive(Debug)]
+pub struct BottomMarginViewMut<'a>(pub ooxml_core::LensMut<'a, BottomMargin>);
+impl<'a> BottomMarginViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> BottomMarginView<'_> {
+        BottomMarginView(self.0.as_lens())
+    }
+    /// Sets `w:w` — Table Width Value
+    pub fn set_width(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(BottomMargin::ATTR_W_W, v)
+    }
+    /// Removes `w:w`.
+    pub fn remove_width(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(BottomMargin::ATTR_W_W)
+    }
+    /// Sets `w:type` — Table Width Type
+    pub fn set_type(
+        &mut self,
+        v: TableWidthUnitValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(BottomMargin::ATTR_W_TYPE, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:type`.
+    pub fn remove_type(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(BottomMargin::ATTR_W_TYPE)
+    }
+}
+/// `w:CT_TblWidth/w:left` — Table Cell Left Margin Exception.
+#[derive(Debug)]
+pub enum LeftMargin {}
+impl LeftMargin {
+    /// `w:w`
+    pub const ATTR_W_W: ooxml_core::QName = ooxml_core::QName::new(NS_W, "w");
+    /// `w:type`
+    pub const ATTR_W_TYPE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "type");
+}
+impl ooxml_core::ElementSpec for LeftMargin {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "left");
+    const SDK_NAME: &'static str = "w:CT_TblWidth/w:left";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: LeftMargin::ATTR_W_W,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: LeftMargin::ATTR_W_TYPE,
+            ty: ooxml_core::SimpleType::Enum(
+                <TableWidthUnitValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`LeftMargin`].
+#[derive(Clone, Debug)]
+pub struct LeftMarginView<'a>(pub ooxml_core::Lens<'a, LeftMargin>);
+impl<'a> LeftMarginView<'a> {
+    /// `w:w` — Table Width Value
+    pub fn width(&self) -> Option<&'a str> {
+        self.0.attr(LeftMargin::ATTR_W_W)
+    }
+    /// `w:type` — Table Width Type
+    pub fn type_(&self) -> Option<ooxml_core::EnumValue<'a, TableWidthUnitValues>> {
+        self.0.attr_enum(LeftMargin::ATTR_W_TYPE)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`LeftMargin`]. Reads go through [`LeftMarginViewMut::as_view`].
+#[derive(Debug)]
+pub struct LeftMarginViewMut<'a>(pub ooxml_core::LensMut<'a, LeftMargin>);
+impl<'a> LeftMarginViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> LeftMarginView<'_> {
+        LeftMarginView(self.0.as_lens())
+    }
+    /// Sets `w:w` — Table Width Value
+    pub fn set_width(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(LeftMargin::ATTR_W_W, v)
+    }
+    /// Removes `w:w`.
+    pub fn remove_width(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(LeftMargin::ATTR_W_W)
+    }
+    /// Sets `w:type` — Table Width Type
+    pub fn set_type(
+        &mut self,
+        v: TableWidthUnitValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(LeftMargin::ATTR_W_TYPE, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:type`.
+    pub fn remove_type(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(LeftMargin::ATTR_W_TYPE)
+    }
+}
+/// `w:CT_TblWidth/w:right` — Table Cell Right Margin Exception.
+#[derive(Debug)]
+pub enum RightMargin {}
+impl RightMargin {
+    /// `w:w`
+    pub const ATTR_W_W: ooxml_core::QName = ooxml_core::QName::new(NS_W, "w");
+    /// `w:type`
+    pub const ATTR_W_TYPE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "type");
+}
+impl ooxml_core::ElementSpec for RightMargin {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "right");
+    const SDK_NAME: &'static str = "w:CT_TblWidth/w:right";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: RightMargin::ATTR_W_W,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: RightMargin::ATTR_W_TYPE,
+            ty: ooxml_core::SimpleType::Enum(
+                <TableWidthUnitValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`RightMargin`].
+#[derive(Clone, Debug)]
+pub struct RightMarginView<'a>(pub ooxml_core::Lens<'a, RightMargin>);
+impl<'a> RightMarginView<'a> {
+    /// `w:w` — Table Width Value
+    pub fn width(&self) -> Option<&'a str> {
+        self.0.attr(RightMargin::ATTR_W_W)
+    }
+    /// `w:type` — Table Width Type
+    pub fn type_(&self) -> Option<ooxml_core::EnumValue<'a, TableWidthUnitValues>> {
+        self.0.attr_enum(RightMargin::ATTR_W_TYPE)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`RightMargin`]. Reads go through [`RightMarginViewMut::as_view`].
+#[derive(Debug)]
+pub struct RightMarginViewMut<'a>(pub ooxml_core::LensMut<'a, RightMargin>);
+impl<'a> RightMarginViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> RightMarginView<'_> {
+        RightMarginView(self.0.as_lens())
+    }
+    /// Sets `w:w` — Table Width Value
+    pub fn set_width(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(RightMargin::ATTR_W_W, v)
+    }
+    /// Removes `w:w`.
+    pub fn remove_width(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(RightMargin::ATTR_W_W)
+    }
+    /// Sets `w:type` — Table Width Type
+    pub fn set_type(
+        &mut self,
+        v: TableWidthUnitValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(RightMargin::ATTR_W_TYPE, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:type`.
+    pub fn remove_type(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(RightMargin::ATTR_W_TYPE)
     }
 }
 /// `w:CT_TblWidth/w:tblW` — Defines the TableWidth Class.
@@ -28249,6 +29924,79 @@ impl<'a> TableCellWidthViewMut<'a> {
     /// Removes `w:type`.
     pub fn remove_type(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(TableCellWidth::ATTR_W_TYPE)
+    }
+}
+/// `w:CT_TblWidth/w:top` — Table Cell Top Margin Default.
+#[derive(Debug)]
+pub enum TopMargin {}
+impl TopMargin {
+    /// `w:w`
+    pub const ATTR_W_W: ooxml_core::QName = ooxml_core::QName::new(NS_W, "w");
+    /// `w:type`
+    pub const ATTR_W_TYPE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "type");
+}
+impl ooxml_core::ElementSpec for TopMargin {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "top");
+    const SDK_NAME: &'static str = "w:CT_TblWidth/w:top";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: TopMargin::ATTR_W_W,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: TopMargin::ATTR_W_TYPE,
+            ty: ooxml_core::SimpleType::Enum(
+                <TableWidthUnitValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`TopMargin`].
+#[derive(Clone, Debug)]
+pub struct TopMarginView<'a>(pub ooxml_core::Lens<'a, TopMargin>);
+impl<'a> TopMarginView<'a> {
+    /// `w:w` — Table Width Value
+    pub fn width(&self) -> Option<&'a str> {
+        self.0.attr(TopMargin::ATTR_W_W)
+    }
+    /// `w:type` — Table Width Type
+    pub fn type_(&self) -> Option<ooxml_core::EnumValue<'a, TableWidthUnitValues>> {
+        self.0.attr_enum(TopMargin::ATTR_W_TYPE)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TopMargin`]. Reads go through [`TopMarginViewMut::as_view`].
+#[derive(Debug)]
+pub struct TopMarginViewMut<'a>(pub ooxml_core::LensMut<'a, TopMargin>);
+impl<'a> TopMarginViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TopMarginView<'_> {
+        TopMarginView(self.0.as_lens())
+    }
+    /// Sets `w:w` — Table Width Value
+    pub fn set_width(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TopMargin::ATTR_W_W, v)
+    }
+    /// Removes `w:w`.
+    pub fn remove_width(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopMargin::ATTR_W_W)
+    }
+    /// Sets `w:type` — Table Width Type
+    pub fn set_type(
+        &mut self,
+        v: TableWidthUnitValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TopMargin::ATTR_W_TYPE, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:type`.
+    pub fn remove_type(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TopMargin::ATTR_W_TYPE)
     }
 }
 /// `w:CT_TblWidthShort/w:tblInd` — Defines the TableIndentation Class.
@@ -28699,6 +30447,416 @@ impl<'a> TableCellViewMut<'a> {
         self.0.remove::<TableCellProperties>()
     }
 }
+/// `w:CT_TcBorders/w:tcBorders` — Defines the TableCellBorders Class.
+#[derive(Debug)]
+pub enum TableCellBorders {}
+impl ooxml_core::ElementSpec for TableCellBorders {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "tcBorders");
+    const SDK_NAME: &'static str = "w:CT_TcBorders/w:tcBorders";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "top")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "start")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "left")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "bottom")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "end")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "right")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "insideH")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "insideV")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "tl2br")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "tr2bl")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<TableCellBorders> for BottomBorder {}
+impl ooxml_core::ChildOf<TableCellBorders> for InsideHorizontalBorder {}
+impl ooxml_core::ChildOf<TableCellBorders> for InsideVerticalBorder {}
+impl ooxml_core::ChildOf<TableCellBorders> for LeftBorder {}
+impl ooxml_core::ChildOf<TableCellBorders> for RightBorder {}
+impl ooxml_core::ChildOf<TableCellBorders> for TopLeftToBottomRightCellBorder {}
+impl ooxml_core::ChildOf<TableCellBorders> for TopBorder {}
+impl ooxml_core::ChildOf<TableCellBorders> for TopRightToBottomLeftCellBorder {}
+/// Read-only view of [`TableCellBorders`].
+#[derive(Clone, Debug)]
+pub struct TableCellBordersView<'a>(pub ooxml_core::Lens<'a, TableCellBorders>);
+impl<'a> TableCellBordersView<'a> {
+    /// First `w:bottom` child.
+    pub fn bottom_border(&self) -> Option<BottomBorderView<'a>> {
+        self.0.child::<BottomBorder>().map(BottomBorderView)
+    }
+    /// First `w:insideH` child.
+    pub fn inside_horizontal_border(&self) -> Option<InsideHorizontalBorderView<'a>> {
+        self.0.child::<InsideHorizontalBorder>().map(InsideHorizontalBorderView)
+    }
+    /// First `w:insideV` child.
+    pub fn inside_vertical_border(&self) -> Option<InsideVerticalBorderView<'a>> {
+        self.0.child::<InsideVerticalBorder>().map(InsideVerticalBorderView)
+    }
+    /// First `w:left` child.
+    pub fn left_border(&self) -> Option<LeftBorderView<'a>> {
+        self.0.child::<LeftBorder>().map(LeftBorderView)
+    }
+    /// First `w:right` child.
+    pub fn right_border(&self) -> Option<RightBorderView<'a>> {
+        self.0.child::<RightBorder>().map(RightBorderView)
+    }
+    /// First `w:tl2br` child.
+    pub fn top_left_to_bottom_right_cell_border(
+        &self,
+    ) -> Option<TopLeftToBottomRightCellBorderView<'a>> {
+        self.0
+            .child::<TopLeftToBottomRightCellBorder>()
+            .map(TopLeftToBottomRightCellBorderView)
+    }
+    /// First `w:top` child.
+    pub fn top_border(&self) -> Option<TopBorderView<'a>> {
+        self.0.child::<TopBorder>().map(TopBorderView)
+    }
+    /// First `w:tr2bl` child.
+    pub fn top_right_to_bottom_left_cell_border(
+        &self,
+    ) -> Option<TopRightToBottomLeftCellBorderView<'a>> {
+        self.0
+            .child::<TopRightToBottomLeftCellBorder>()
+            .map(TopRightToBottomLeftCellBorderView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TableCellBorders`]. Reads go through [`TableCellBordersViewMut::as_view`].
+#[derive(Debug)]
+pub struct TableCellBordersViewMut<'a>(pub ooxml_core::LensMut<'a, TableCellBorders>);
+impl<'a> TableCellBordersViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TableCellBordersView<'_> {
+        TableCellBordersView(self.0.as_lens())
+    }
+    /// First `w:bottom` child, mutably.
+    pub fn bottom_border_mut(&mut self) -> Option<BottomBorderViewMut<'_>> {
+        self.0.child_mut::<BottomBorder>().map(BottomBorderViewMut)
+    }
+    /// Existing `w:bottom` child, or a new one in schema position.
+    pub fn get_or_insert_bottom_border(
+        &mut self,
+    ) -> Result<BottomBorderViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<BottomBorder>().map(BottomBorderViewMut)
+    }
+    /// Removes the first `w:bottom` child.
+    pub fn remove_bottom_border(&mut self) -> bool {
+        self.0.remove::<BottomBorder>()
+    }
+    /// First `w:insideH` child, mutably.
+    pub fn inside_horizontal_border_mut(
+        &mut self,
+    ) -> Option<InsideHorizontalBorderViewMut<'_>> {
+        self.0.child_mut::<InsideHorizontalBorder>().map(InsideHorizontalBorderViewMut)
+    }
+    /// Existing `w:insideH` child, or a new one in schema position.
+    pub fn get_or_insert_inside_horizontal_border(
+        &mut self,
+    ) -> Result<InsideHorizontalBorderViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<InsideHorizontalBorder>()
+            .map(InsideHorizontalBorderViewMut)
+    }
+    /// Removes the first `w:insideH` child.
+    pub fn remove_inside_horizontal_border(&mut self) -> bool {
+        self.0.remove::<InsideHorizontalBorder>()
+    }
+    /// First `w:insideV` child, mutably.
+    pub fn inside_vertical_border_mut(
+        &mut self,
+    ) -> Option<InsideVerticalBorderViewMut<'_>> {
+        self.0.child_mut::<InsideVerticalBorder>().map(InsideVerticalBorderViewMut)
+    }
+    /// Existing `w:insideV` child, or a new one in schema position.
+    pub fn get_or_insert_inside_vertical_border(
+        &mut self,
+    ) -> Result<InsideVerticalBorderViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<InsideVerticalBorder>().map(InsideVerticalBorderViewMut)
+    }
+    /// Removes the first `w:insideV` child.
+    pub fn remove_inside_vertical_border(&mut self) -> bool {
+        self.0.remove::<InsideVerticalBorder>()
+    }
+    /// First `w:left` child, mutably.
+    pub fn left_border_mut(&mut self) -> Option<LeftBorderViewMut<'_>> {
+        self.0.child_mut::<LeftBorder>().map(LeftBorderViewMut)
+    }
+    /// Existing `w:left` child, or a new one in schema position.
+    pub fn get_or_insert_left_border(
+        &mut self,
+    ) -> Result<LeftBorderViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<LeftBorder>().map(LeftBorderViewMut)
+    }
+    /// Removes the first `w:left` child.
+    pub fn remove_left_border(&mut self) -> bool {
+        self.0.remove::<LeftBorder>()
+    }
+    /// First `w:right` child, mutably.
+    pub fn right_border_mut(&mut self) -> Option<RightBorderViewMut<'_>> {
+        self.0.child_mut::<RightBorder>().map(RightBorderViewMut)
+    }
+    /// Existing `w:right` child, or a new one in schema position.
+    pub fn get_or_insert_right_border(
+        &mut self,
+    ) -> Result<RightBorderViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<RightBorder>().map(RightBorderViewMut)
+    }
+    /// Removes the first `w:right` child.
+    pub fn remove_right_border(&mut self) -> bool {
+        self.0.remove::<RightBorder>()
+    }
+    /// First `w:tl2br` child, mutably.
+    pub fn top_left_to_bottom_right_cell_border_mut(
+        &mut self,
+    ) -> Option<TopLeftToBottomRightCellBorderViewMut<'_>> {
+        self.0
+            .child_mut::<TopLeftToBottomRightCellBorder>()
+            .map(TopLeftToBottomRightCellBorderViewMut)
+    }
+    /// Existing `w:tl2br` child, or a new one in schema position.
+    pub fn get_or_insert_top_left_to_bottom_right_cell_border(
+        &mut self,
+    ) -> Result<TopLeftToBottomRightCellBorderViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<TopLeftToBottomRightCellBorder>()
+            .map(TopLeftToBottomRightCellBorderViewMut)
+    }
+    /// Removes the first `w:tl2br` child.
+    pub fn remove_top_left_to_bottom_right_cell_border(&mut self) -> bool {
+        self.0.remove::<TopLeftToBottomRightCellBorder>()
+    }
+    /// First `w:top` child, mutably.
+    pub fn top_border_mut(&mut self) -> Option<TopBorderViewMut<'_>> {
+        self.0.child_mut::<TopBorder>().map(TopBorderViewMut)
+    }
+    /// Existing `w:top` child, or a new one in schema position.
+    pub fn get_or_insert_top_border(
+        &mut self,
+    ) -> Result<TopBorderViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TopBorder>().map(TopBorderViewMut)
+    }
+    /// Removes the first `w:top` child.
+    pub fn remove_top_border(&mut self) -> bool {
+        self.0.remove::<TopBorder>()
+    }
+    /// First `w:tr2bl` child, mutably.
+    pub fn top_right_to_bottom_left_cell_border_mut(
+        &mut self,
+    ) -> Option<TopRightToBottomLeftCellBorderViewMut<'_>> {
+        self.0
+            .child_mut::<TopRightToBottomLeftCellBorder>()
+            .map(TopRightToBottomLeftCellBorderViewMut)
+    }
+    /// Existing `w:tr2bl` child, or a new one in schema position.
+    pub fn get_or_insert_top_right_to_bottom_left_cell_border(
+        &mut self,
+    ) -> Result<TopRightToBottomLeftCellBorderViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<TopRightToBottomLeftCellBorder>()
+            .map(TopRightToBottomLeftCellBorderViewMut)
+    }
+    /// Removes the first `w:tr2bl` child.
+    pub fn remove_top_right_to_bottom_left_cell_border(&mut self) -> bool {
+        self.0.remove::<TopRightToBottomLeftCellBorder>()
+    }
+}
+/// `w:CT_TcMar/w:tcMar` — Defines the TableCellMargin Class.
+#[derive(Debug)]
+pub enum TableCellMargin {}
+impl ooxml_core::ElementSpec for TableCellMargin {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "tcMar");
+    const SDK_NAME: &'static str = "w:CT_TcMar/w:tcMar";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "top")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "start")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "left")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "bottom")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "end")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "right")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<TableCellMargin> for BottomMargin {}
+impl ooxml_core::ChildOf<TableCellMargin> for LeftMargin {}
+impl ooxml_core::ChildOf<TableCellMargin> for RightMargin {}
+impl ooxml_core::ChildOf<TableCellMargin> for TopMargin {}
+/// Read-only view of [`TableCellMargin`].
+#[derive(Clone, Debug)]
+pub struct TableCellMarginView<'a>(pub ooxml_core::Lens<'a, TableCellMargin>);
+impl<'a> TableCellMarginView<'a> {
+    /// First `w:bottom` child.
+    pub fn bottom_margin(&self) -> Option<BottomMarginView<'a>> {
+        self.0.child::<BottomMargin>().map(BottomMarginView)
+    }
+    /// First `w:left` child.
+    pub fn left_margin(&self) -> Option<LeftMarginView<'a>> {
+        self.0.child::<LeftMargin>().map(LeftMarginView)
+    }
+    /// First `w:right` child.
+    pub fn right_margin(&self) -> Option<RightMarginView<'a>> {
+        self.0.child::<RightMargin>().map(RightMarginView)
+    }
+    /// First `w:top` child.
+    pub fn top_margin(&self) -> Option<TopMarginView<'a>> {
+        self.0.child::<TopMargin>().map(TopMarginView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TableCellMargin`]. Reads go through [`TableCellMarginViewMut::as_view`].
+#[derive(Debug)]
+pub struct TableCellMarginViewMut<'a>(pub ooxml_core::LensMut<'a, TableCellMargin>);
+impl<'a> TableCellMarginViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TableCellMarginView<'_> {
+        TableCellMarginView(self.0.as_lens())
+    }
+    /// First `w:bottom` child, mutably.
+    pub fn bottom_margin_mut(&mut self) -> Option<BottomMarginViewMut<'_>> {
+        self.0.child_mut::<BottomMargin>().map(BottomMarginViewMut)
+    }
+    /// Existing `w:bottom` child, or a new one in schema position.
+    pub fn get_or_insert_bottom_margin(
+        &mut self,
+    ) -> Result<BottomMarginViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<BottomMargin>().map(BottomMarginViewMut)
+    }
+    /// Removes the first `w:bottom` child.
+    pub fn remove_bottom_margin(&mut self) -> bool {
+        self.0.remove::<BottomMargin>()
+    }
+    /// First `w:left` child, mutably.
+    pub fn left_margin_mut(&mut self) -> Option<LeftMarginViewMut<'_>> {
+        self.0.child_mut::<LeftMargin>().map(LeftMarginViewMut)
+    }
+    /// Existing `w:left` child, or a new one in schema position.
+    pub fn get_or_insert_left_margin(
+        &mut self,
+    ) -> Result<LeftMarginViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<LeftMargin>().map(LeftMarginViewMut)
+    }
+    /// Removes the first `w:left` child.
+    pub fn remove_left_margin(&mut self) -> bool {
+        self.0.remove::<LeftMargin>()
+    }
+    /// First `w:right` child, mutably.
+    pub fn right_margin_mut(&mut self) -> Option<RightMarginViewMut<'_>> {
+        self.0.child_mut::<RightMargin>().map(RightMarginViewMut)
+    }
+    /// Existing `w:right` child, or a new one in schema position.
+    pub fn get_or_insert_right_margin(
+        &mut self,
+    ) -> Result<RightMarginViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<RightMargin>().map(RightMarginViewMut)
+    }
+    /// Removes the first `w:right` child.
+    pub fn remove_right_margin(&mut self) -> bool {
+        self.0.remove::<RightMargin>()
+    }
+    /// First `w:top` child, mutably.
+    pub fn top_margin_mut(&mut self) -> Option<TopMarginViewMut<'_>> {
+        self.0.child_mut::<TopMargin>().map(TopMarginViewMut)
+    }
+    /// Existing `w:top` child, or a new one in schema position.
+    pub fn get_or_insert_top_margin(
+        &mut self,
+    ) -> Result<TopMarginViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TopMargin>().map(TopMarginViewMut)
+    }
+    /// Removes the first `w:top` child.
+    pub fn remove_top_margin(&mut self) -> bool {
+        self.0.remove::<TopMargin>()
+    }
+}
 /// `w:CT_TcPr/w:tcPr` — Table Cell Properties.
 #[derive(Debug)]
 pub enum TableCellProperties {}
@@ -28808,6 +30966,8 @@ impl ooxml_core::ElementSpec for TableCellProperties {
 impl ooxml_core::ChildOf<TableCellProperties> for GridSpan {}
 impl ooxml_core::ChildOf<TableCellProperties> for Shading {}
 impl ooxml_core::ChildOf<TableCellProperties> for TableCellWidth {}
+impl ooxml_core::ChildOf<TableCellProperties> for TableCellBorders {}
+impl ooxml_core::ChildOf<TableCellProperties> for TableCellMargin {}
 impl ooxml_core::ChildOf<TableCellProperties> for VerticalMerge {}
 impl ooxml_core::ChildOf<TableCellProperties> for TableCellVerticalAlignment {}
 impl ooxml_core::schema::__private::Sealed for TableCellProperties {}
@@ -28860,6 +31020,14 @@ impl<'a> TableCellPropertiesView<'a> {
     /// First `w:tcW` child.
     pub fn table_cell_width(&self) -> Option<TableCellWidthView<'a>> {
         self.0.child::<TableCellWidth>().map(TableCellWidthView)
+    }
+    /// First `w:tcBorders` child.
+    pub fn table_cell_borders(&self) -> Option<TableCellBordersView<'a>> {
+        self.0.child::<TableCellBorders>().map(TableCellBordersView)
+    }
+    /// First `w:tcMar` child.
+    pub fn table_cell_margin(&self) -> Option<TableCellMarginView<'a>> {
+        self.0.child::<TableCellMargin>().map(TableCellMarginView)
     }
     /// First `w:vMerge` child.
     pub fn vertical_merge(&self) -> Option<VerticalMergeView<'a>> {
@@ -28927,6 +31095,34 @@ impl<'a> TableCellPropertiesViewMut<'a> {
     /// Removes the first `w:tcW` child.
     pub fn remove_table_cell_width(&mut self) -> bool {
         self.0.remove::<TableCellWidth>()
+    }
+    /// First `w:tcBorders` child, mutably.
+    pub fn table_cell_borders_mut(&mut self) -> Option<TableCellBordersViewMut<'_>> {
+        self.0.child_mut::<TableCellBorders>().map(TableCellBordersViewMut)
+    }
+    /// Existing `w:tcBorders` child, or a new one in schema position.
+    pub fn get_or_insert_table_cell_borders(
+        &mut self,
+    ) -> Result<TableCellBordersViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TableCellBorders>().map(TableCellBordersViewMut)
+    }
+    /// Removes the first `w:tcBorders` child.
+    pub fn remove_table_cell_borders(&mut self) -> bool {
+        self.0.remove::<TableCellBorders>()
+    }
+    /// First `w:tcMar` child, mutably.
+    pub fn table_cell_margin_mut(&mut self) -> Option<TableCellMarginViewMut<'_>> {
+        self.0.child_mut::<TableCellMargin>().map(TableCellMarginViewMut)
+    }
+    /// Existing `w:tcMar` child, or a new one in schema position.
+    pub fn get_or_insert_table_cell_margin(
+        &mut self,
+    ) -> Result<TableCellMarginViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TableCellMargin>().map(TableCellMarginViewMut)
+    }
+    /// Removes the first `w:tcMar` child.
+    pub fn remove_table_cell_margin(&mut self) -> bool {
+        self.0.remove::<TableCellMargin>()
     }
     /// First `w:vMerge` child, mutably.
     pub fn vertical_merge_mut(&mut self) -> Option<VerticalMergeViewMut<'_>> {
@@ -30789,9 +32985,13 @@ const _: () = ooxml_core::schema::assert_spec::<BarBorder>();
 const _: () = ooxml_core::schema::assert_spec::<Border>();
 const _: () = ooxml_core::schema::assert_spec::<BetweenBorder>();
 const _: () = ooxml_core::schema::assert_spec::<BottomBorder>();
+const _: () = ooxml_core::schema::assert_spec::<InsideHorizontalBorder>();
+const _: () = ooxml_core::schema::assert_spec::<InsideVerticalBorder>();
 const _: () = ooxml_core::schema::assert_spec::<LeftBorder>();
 const _: () = ooxml_core::schema::assert_spec::<RightBorder>();
+const _: () = ooxml_core::schema::assert_spec::<TopLeftToBottomRightCellBorder>();
 const _: () = ooxml_core::schema::assert_spec::<TopBorder>();
+const _: () = ooxml_core::schema::assert_spec::<TopRightToBottomLeftCellBorder>();
 const _: () = ooxml_core::schema::assert_spec::<Break>();
 const _: () = ooxml_core::schema::assert_spec::<Color>();
 const _: () = ooxml_core::schema::assert_spec::<Comment>();
@@ -31550,6 +33750,18 @@ const _: () = ooxml_core::schema::assert_child::<Table, MoveFromRun>();
 const _: () = ooxml_core::schema::assert_child::<Table, MoveToRun>();
 const _: () = ooxml_core::schema::assert_child::<Table, TableGrid>();
 const _: () = ooxml_core::schema::assert_child::<Table, TableProperties>();
+const _: () = ooxml_core::schema::assert_spec::<TableBorders>();
+const _: () = ooxml_core::schema::assert_child::<TableBorders, BottomBorder>();
+const _: () = ooxml_core::schema::assert_child::<TableBorders, InsideHorizontalBorder>();
+const _: () = ooxml_core::schema::assert_child::<TableBorders, InsideVerticalBorder>();
+const _: () = ooxml_core::schema::assert_child::<TableBorders, LeftBorder>();
+const _: () = ooxml_core::schema::assert_child::<TableBorders, RightBorder>();
+const _: () = ooxml_core::schema::assert_child::<TableBorders, TopBorder>();
+const _: () = ooxml_core::schema::assert_spec::<TableCellMarginDefault>();
+const _: () = ooxml_core::schema::assert_child::<TableCellMarginDefault, BottomMargin>();
+const _: () = ooxml_core::schema::assert_child::<TableCellMarginDefault, LeftMargin>();
+const _: () = ooxml_core::schema::assert_child::<TableCellMarginDefault, RightMargin>();
+const _: () = ooxml_core::schema::assert_child::<TableCellMarginDefault, TopMargin>();
 const _: () = ooxml_core::schema::assert_spec::<TableGrid>();
 const _: () = ooxml_core::schema::assert_child::<TableGrid, GridColumn>();
 const _: () = ooxml_core::schema::assert_spec::<GridColumn>();
@@ -31557,12 +33769,25 @@ const _: () = ooxml_core::schema::assert_spec::<TableJustification>();
 const _: () = ooxml_core::schema::assert_spec::<TableLayout>();
 const _: () = ooxml_core::schema::assert_spec::<TableProperties>();
 const _: () = ooxml_core::schema::assert_child::<TableProperties, Shading>();
+const _: () = ooxml_core::schema::assert_child::<TableProperties, TableBorders>();
+const _: () = ooxml_core::schema::assert_child::<
+    TableProperties,
+    TableCellMarginDefault,
+>();
 const _: () = ooxml_core::schema::assert_child::<TableProperties, TableJustification>();
 const _: () = ooxml_core::schema::assert_child::<TableProperties, TableLayout>();
 const _: () = ooxml_core::schema::assert_child::<TableProperties, TableWidth>();
 const _: () = ooxml_core::schema::assert_child::<TableProperties, TableIndentation>();
 const _: () = ooxml_core::schema::assert_spec::<TablePropertyExceptions>();
 const _: () = ooxml_core::schema::assert_child::<TablePropertyExceptions, Shading>();
+const _: () = ooxml_core::schema::assert_child::<
+    TablePropertyExceptions,
+    TableBorders,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    TablePropertyExceptions,
+    TableCellMarginDefault,
+>();
 const _: () = ooxml_core::schema::assert_child::<
     TablePropertyExceptions,
     TableJustification,
@@ -31573,8 +33798,12 @@ const _: () = ooxml_core::schema::assert_child::<
     TablePropertyExceptions,
     TableIndentation,
 >();
+const _: () = ooxml_core::schema::assert_spec::<BottomMargin>();
+const _: () = ooxml_core::schema::assert_spec::<LeftMargin>();
+const _: () = ooxml_core::schema::assert_spec::<RightMargin>();
 const _: () = ooxml_core::schema::assert_spec::<TableWidth>();
 const _: () = ooxml_core::schema::assert_spec::<TableCellWidth>();
+const _: () = ooxml_core::schema::assert_spec::<TopMargin>();
 const _: () = ooxml_core::schema::assert_spec::<TableIndentation>();
 const _: () = ooxml_core::schema::assert_spec::<TableCell>();
 const _: () = ooxml_core::schema::assert_child::<TableCell, BookmarkStart>();
@@ -31589,10 +33818,41 @@ const _: () = ooxml_core::schema::assert_child::<TableCell, MoveToRun>();
 const _: () = ooxml_core::schema::assert_child::<TableCell, SdtBlock>();
 const _: () = ooxml_core::schema::assert_child::<TableCell, Table>();
 const _: () = ooxml_core::schema::assert_child::<TableCell, TableCellProperties>();
+const _: () = ooxml_core::schema::assert_spec::<TableCellBorders>();
+const _: () = ooxml_core::schema::assert_child::<TableCellBorders, BottomBorder>();
+const _: () = ooxml_core::schema::assert_child::<
+    TableCellBorders,
+    InsideHorizontalBorder,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    TableCellBorders,
+    InsideVerticalBorder,
+>();
+const _: () = ooxml_core::schema::assert_child::<TableCellBorders, LeftBorder>();
+const _: () = ooxml_core::schema::assert_child::<TableCellBorders, RightBorder>();
+const _: () = ooxml_core::schema::assert_child::<
+    TableCellBorders,
+    TopLeftToBottomRightCellBorder,
+>();
+const _: () = ooxml_core::schema::assert_child::<TableCellBorders, TopBorder>();
+const _: () = ooxml_core::schema::assert_child::<
+    TableCellBorders,
+    TopRightToBottomLeftCellBorder,
+>();
+const _: () = ooxml_core::schema::assert_spec::<TableCellMargin>();
+const _: () = ooxml_core::schema::assert_child::<TableCellMargin, BottomMargin>();
+const _: () = ooxml_core::schema::assert_child::<TableCellMargin, LeftMargin>();
+const _: () = ooxml_core::schema::assert_child::<TableCellMargin, RightMargin>();
+const _: () = ooxml_core::schema::assert_child::<TableCellMargin, TopMargin>();
 const _: () = ooxml_core::schema::assert_spec::<TableCellProperties>();
 const _: () = ooxml_core::schema::assert_child::<TableCellProperties, GridSpan>();
 const _: () = ooxml_core::schema::assert_child::<TableCellProperties, Shading>();
 const _: () = ooxml_core::schema::assert_child::<TableCellProperties, TableCellWidth>();
+const _: () = ooxml_core::schema::assert_child::<
+    TableCellProperties,
+    TableCellBorders,
+>();
+const _: () = ooxml_core::schema::assert_child::<TableCellProperties, TableCellMargin>();
 const _: () = ooxml_core::schema::assert_child::<TableCellProperties, VerticalMerge>();
 const _: () = ooxml_core::schema::assert_child::<
     TableCellProperties,

@@ -416,9 +416,13 @@ SDK attribute entries 8510, joined to an XSD default 1511, dropped as DefaultMis
   [wml] Write w:CT_Border/w:bdr -> Border (empty, 9 attrs)
   [wml] Write w:CT_Border/w:between -> BetweenBorder (empty, 9 attrs)
   [wml] Write w:CT_Border/w:bottom -> BottomBorder (empty, 9 attrs)
+  [wml] Write w:CT_Border/w:insideH -> InsideHorizontalBorder (empty, 9 attrs)
+  [wml] Write w:CT_Border/w:insideV -> InsideVerticalBorder (empty, 9 attrs)
   [wml] Write w:CT_Border/w:left -> LeftBorder (empty, 9 attrs)
   [wml] Write w:CT_Border/w:right -> RightBorder (empty, 9 attrs)
+  [wml] Write w:CT_Border/w:tl2br -> TopLeftToBottomRightCellBorder (empty, 9 attrs)
   [wml] Write w:CT_Border/w:top -> TopBorder (empty, 9 attrs)
+  [wml] Write w:CT_Border/w:tr2bl -> TopRightToBottomLeftCellBorder (empty, 9 attrs)
   [wml] Write w:CT_Br/w:br -> Break (empty, 2 attrs)
   [wml] Write w:CT_Color/w:color -> Color (empty, 4 attrs)
   [wml] Write w:CT_Comment/w:comment -> Comment (1 slots, 5 attrs)
@@ -558,16 +562,24 @@ SDK attribute entries 8510, joined to an XSD default 1511, dropped as DefaultMis
   [wml] Write w:CT_TabStop/w:tab -> TabStop (empty, 3 attrs)
   [wml] Write w:CT_Tabs/w:tabs -> Tabs (1 slots, 0 attrs)
   [wml] Write w:CT_Tbl/w:tbl -> Table (4 slots, 0 attrs)
+  [wml] Write w:CT_TblBorders/w:tblBorders -> TableBorders (8 slots, 0 attrs)
+  [wml] Write w:CT_TblCellMar/w:tblCellMar -> TableCellMarginDefault (6 slots, 0 attrs)
   [wml] Write w:CT_TblGrid/w:tblGrid -> TableGrid (2 slots, 0 attrs)
   [wml] Write w:CT_TblGridCol/w:gridCol -> GridColumn (empty, 1 attrs)
   [wml] Write w:CT_TblJc/w:jc -> TableJustification (empty, 1 attrs)
   [wml] Write w:CT_TblLayoutType/w:tblLayout -> TableLayout (empty, 1 attrs)
   [wml] Write w:CT_TblPr/w:tblPr -> TableProperties (16 slots, 0 attrs)
   [wml] Write w:CT_TblPrEx/w:tblPrEx -> TablePropertyExceptions (10 slots, 0 attrs)
+  [wml] Write w:CT_TblWidth/w:bottom -> BottomMargin (empty, 2 attrs)
+  [wml] Write w:CT_TblWidth/w:left -> LeftMargin (empty, 2 attrs)
+  [wml] Write w:CT_TblWidth/w:right -> RightMargin (empty, 2 attrs)
   [wml] Write w:CT_TblWidth/w:tblW -> TableWidth (empty, 2 attrs)
   [wml] Write w:CT_TblWidth/w:tcW -> TableCellWidth (empty, 2 attrs)
+  [wml] Write w:CT_TblWidth/w:top -> TopMargin (empty, 2 attrs)
   [wml] Write w:CT_TblWidthShort/w:tblInd -> TableIndentation (empty, 2 attrs)
   [wml] Write w:CT_Tc/w:tc -> TableCell (2 slots, 0 attrs)
+  [wml] Write w:CT_TcBorders/w:tcBorders -> TableCellBorders (10 slots, 0 attrs)
+  [wml] Write w:CT_TcMar/w:tcMar -> TableCellMargin (6 slots, 0 attrs)
   [wml] Write w:CT_TcPr/w:tcPr -> TableCellProperties (15 slots, 0 attrs)
   [wml] Write w:CT_Text/w:delInstrText -> DeletedFieldCode (text, 1 attrs)
   [wml] Write w:CT_Text/w:delText -> DeletedText (text, 1 attrs)
@@ -759,7 +771,7 @@ SDK attribute entries 8510, joined to an XSD default 1511, dropped as DefaultMis
   [pml] Read xsd:string/p:text -> Text (text, 0 attrs)
   [props] Write xsd:string/vt:lpstr -> VTLPSTR (text, 0 attrs)
 
-## Diagnostics (54 total: {"DefaultMismatch": 36, "EcmaOrder": 8, "UnresolvedBase": 10})
+## Diagnostics (50 total: {"DefaultMismatch": 36, "EcmaOrder": 4, "UnresolvedBase": 10})
 DefaultMismatch a:CT_AlphaModulateFixedEffect/a:alphaModFix@:amt: XSD default "100%" does not fit SDK type Int32Value; dropped
 DefaultMismatch a:CT_Camera/a:camera@:zoom: XSD default "100%" does not fit SDK type Int32Value; dropped
 DefaultMismatch a:CT_HSLEffect/a:hsl@:lum: XSD default "0%" does not fit SDK type Int32Value; dropped
@@ -798,10 +810,6 @@ DefaultMismatch p:CT_TLCommonTimeNodeData/p:cTn@:decel: XSD default "0%" does no
 DefaultMismatch p:CT_TLCommonTimeNodeData/p:cTn@:spd: XSD default "100%" does not fit SDK type Int32Value; dropped
 EcmaOrder w:CT_OdsoFieldMapData/w:fieldMapData: SDK slots allow an order of type/name that the ECMA XSD forbids; unsupported
 EcmaOrder w:CT_SdtPr/w:sdtPr: SDK slots allow an order of rPr/alias that the ECMA XSD forbids; unsupported
-EcmaOrder w:CT_TblBorders/w:tblBorders: SDK slots allow an order of left/start that the ECMA XSD forbids; unsupported
-EcmaOrder w:CT_TblCellMar/w:tblCellMar: SDK slots allow an order of left/start that the ECMA XSD forbids; unsupported
-EcmaOrder w:CT_TcBorders/w:tcBorders: SDK slots allow an order of left/start that the ECMA XSD forbids; unsupported
-EcmaOrder w:CT_TcMar/w:tcMar: SDK slots allow an order of left/start that the ECMA XSD forbids; unsupported
 EcmaOrder x:CT_FieldGroup/x:fieldGroup: SDK slots allow an order of rangePr/discretePr that the ECMA XSD forbids; unsupported
 EcmaOrder x:CT_Macrosheet/xne:macrosheet: SDK slots allow an order of picture/drawingHF that the ECMA XSD forbids; unsupported
 UnresolvedBase w:CT_CustomXmlBlock/w:customXml: base class CustomXmlElement is not in its schema file; attrs_incomplete
