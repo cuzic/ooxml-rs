@@ -441,6 +441,14 @@ impl Document {
             .collect()
     }
 
+    pub(crate) fn refresh_section_uses(&mut self, rels: &ooxml_core::opc::Relationships, even_and_odd: bool) {
+        let root = self.pkg.parsed_part(&self.main).expect("parsed on open").root();
+        let mut uses = section_uses(root, &self.stories[0].index, &self.pkg, rels, even_and_odd);
+        for story in &mut self.stories {
+            story.sections = uses.remove(&story.id.part).unwrap_or_default();
+        }
+    }
+
     /// `settings/w:updateFields` as read (`None` if absent).
     pub fn update_fields_on_open(&self) -> Option<bool> {
         self.update_fields

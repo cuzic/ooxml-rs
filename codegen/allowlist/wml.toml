@@ -228,6 +228,8 @@ names = [
     "w:CT_RunTrackChange/w:moveTo",
     "w:CT_Settings/w:settings",
     "w:CT_OnOff/w:trackRevisions",
+    "w:CT_NonNegativeShort/w:defaultTabStop",
+    "w:CT_OnOff/w:evenAndOddHeaders",
     "w:CT_OnOff/w:updateFields",
     "w:CT_DocProtect/w:documentProtection",
     # Word Phase1 (ADR-0007 §2): story roots and note/comment containers.
