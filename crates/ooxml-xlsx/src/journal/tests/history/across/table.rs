@@ -96,7 +96,10 @@ fn dt10_history_noise_across_epochs() {
 
 // ---- DT-11: the frozen kills of NoR2 and CopyNoInheritance ----
 
-fn mutant_rows() -> Vec<(&'static str, ACase, Option<SaveMutant>, Option<SheetMutant>, Counts)> {
+/// A mutant row: its name, case, the mutant, and the counts the unmutated run must report.
+type MutantRow = (&'static str, ACase, Option<SaveMutant>, Option<SheetMutant>, Counts);
+
+fn mutant_rows() -> Vec<MutantRow> {
     vec![
         // draw 0 of the NoR2 loop (the Thread fixture, variant 2), reduced while the kill held: a
         // formula removed, a closed block on a cell F does not touch whose write-back R2 must
