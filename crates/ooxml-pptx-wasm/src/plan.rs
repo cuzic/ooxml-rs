@@ -63,139 +63,420 @@ pub type OutlineLevel = Number<0, 8>;
 /// Font size in hundredths of a point.
 pub type FontSize = Number<100, 400_000>;
 
+/// Plan version: a plain integer on the wire; the schema pins `PLAN_VERSION`.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Plan {
-    pub version: i64,
-    pub base: Option<Base>,
-    pub created: String,
-    pub presentation: Settings,
-    pub slides: Vec<Slide>,
+pub struct Version(pub i64);
+
+/// Creation timestamp: a plain string on the wire; `parse` checks the shape.
+#[derive(Deserialize)]
+pub struct Created(pub String);
+
+/// Base fingerprint: a plain string on the wire; `parse` checks the hex shape.
+#[derive(Deserialize)]
+pub struct Sha256(pub String);
+
+/// Six hex digits: a plain string on the wire; `Color::spec` checks the shape.
+#[derive(Deserialize)]
+pub struct Rgb(pub String);
+
+/// One plan object: the serde struct and its JSON Schema from one field list.
+///
+/// Each field is `req` (required), `opt` (may be missing or null), `def`
+/// (`#[serde(default)]`, may be missing but not null) or `reqnull` (must be
+/// present but may be null). An optional `=> "wire"` overrides the wire name;
+/// otherwise the Rust field name is used. Every struct denies unknown fields,
+/// so the schema sets `additionalProperties: false`.
+///
+/// A macro call cannot expand to struct fields, so the fields are munched one
+/// at a time into token lists and emitted literally at the end.
+macro_rules! plan_struct {
+    (
+        $(#[$meta:meta])*
+        $vis:vis struct $name:ident { $($body:tt)* }
+    ) => {
+        plan_struct! {
+            @parse
+            [$name]
+            [$(#[$meta])* $vis struct $name]
+            [] [] []
+            [$($body)*]
+        }
+    };
+    (
+        @parse
+        [$name:ident]
+        [$($head:tt)*]
+        [$($fields:tt)*]
+        [$($schema:tt)*]
+        [$($required:tt)*]
+        [req $field:ident : $fty:ty => $wire:literal, $($rest:tt)*]
+    ) => {
+        plan_struct! {
+            @parse
+            [$name]
+            [$($head)*]
+            [$($fields)* #[serde(rename = $wire)] pub $field: $fty,]
+            [$($schema)* ($wire, <$fty as $crate::schema::Schema>::schema()),]
+            [$($required)* Some($wire),]
+            [$($rest)*]
+        }
+    };
+    (
+        @parse
+        [$name:ident]
+        [$($head:tt)*]
+        [$($fields:tt)*]
+        [$($schema:tt)*]
+        [$($required:tt)*]
+        [req $field:ident : $fty:ty, $($rest:tt)*]
+    ) => {
+        plan_struct! {
+            @parse
+            [$name]
+            [$($head)*]
+            [$($fields)* pub $field: $fty,]
+            [$($schema)* (stringify!($field), <$fty as $crate::schema::Schema>::schema()),]
+            [$($required)* Some(stringify!($field)),]
+            [$($rest)*]
+        }
+    };
+    (
+        @parse
+        [$name:ident]
+        [$($head:tt)*]
+        [$($fields:tt)*]
+        [$($schema:tt)*]
+        [$($required:tt)*]
+        [def $field:ident : $fty:ty => $wire:literal, $($rest:tt)*]
+    ) => {
+        plan_struct! {
+            @parse
+            [$name]
+            [$($head)*]
+            [$($fields)* #[serde(default, rename = $wire)] pub $field: $fty,]
+            [$($schema)* ($wire, <$fty as $crate::schema::Schema>::schema()),]
+            [$($required)* None::<&str>,]
+            [$($rest)*]
+        }
+    };
+    (
+        @parse
+        [$name:ident]
+        [$($head:tt)*]
+        [$($fields:tt)*]
+        [$($schema:tt)*]
+        [$($required:tt)*]
+        [def $field:ident : $fty:ty, $($rest:tt)*]
+    ) => {
+        plan_struct! {
+            @parse
+            [$name]
+            [$($head)*]
+            [$($fields)* #[serde(default)] pub $field: $fty,]
+            [$($schema)* (stringify!($field), <$fty as $crate::schema::Schema>::schema()),]
+            [$($required)* None::<&str>,]
+            [$($rest)*]
+        }
+    };
+    (
+        @parse
+        [$name:ident]
+        [$($head:tt)*]
+        [$($fields:tt)*]
+        [$($schema:tt)*]
+        [$($required:tt)*]
+        [opt $field:ident : $fty:ty => $wire:literal, $($rest:tt)*]
+    ) => {
+        plan_struct! {
+            @parse
+            [$name]
+            [$($head)*]
+            [$($fields)* #[serde(rename = $wire)] pub $field: Option<$fty>,]
+            [$($schema)* (
+                $wire,
+                $crate::schema::opt(<$fty as $crate::schema::Schema>::schema())
+            ),]
+            [$($required)* None::<&str>,]
+            [$($rest)*]
+        }
+    };
+    (
+        @parse
+        [$name:ident]
+        [$($head:tt)*]
+        [$($fields:tt)*]
+        [$($schema:tt)*]
+        [$($required:tt)*]
+        [opt $field:ident : $fty:ty, $($rest:tt)*]
+    ) => {
+        plan_struct! {
+            @parse
+            [$name]
+            [$($head)*]
+            [$($fields)* pub $field: Option<$fty>,]
+            [$($schema)* (
+                stringify!($field),
+                $crate::schema::opt(<$fty as $crate::schema::Schema>::schema())
+            ),]
+            [$($required)* None::<&str>,]
+            [$($rest)*]
+        }
+    };
+    (
+        @parse
+        [$name:ident]
+        [$($head:tt)*]
+        [$($fields:tt)*]
+        [$($schema:tt)*]
+        [$($required:tt)*]
+        [reqnull $field:ident : $fty:ty => $wire:literal, $($rest:tt)*]
+    ) => {
+        plan_struct! {
+            @parse
+            [$name]
+            [$($head)*]
+            [$($fields)* #[serde(rename = $wire)] pub $field: Option<$fty>,]
+            [$($schema)* (
+                $wire,
+                $crate::schema::opt(<$fty as $crate::schema::Schema>::schema())
+            ),]
+            [$($required)* Some($wire),]
+            [$($rest)*]
+        }
+    };
+    (
+        @parse
+        [$name:ident]
+        [$($head:tt)*]
+        [$($fields:tt)*]
+        [$($schema:tt)*]
+        [$($required:tt)*]
+        [reqnull $field:ident : $fty:ty, $($rest:tt)*]
+    ) => {
+        plan_struct! {
+            @parse
+            [$name]
+            [$($head)*]
+            [$($fields)* pub $field: Option<$fty>,]
+            [$($schema)* (
+                stringify!($field),
+                $crate::schema::opt(<$fty as $crate::schema::Schema>::schema())
+            ),]
+            [$($required)* Some(stringify!($field)),]
+            [$($rest)*]
+        }
+    };
+    (
+        @parse
+        [$name:ident]
+        [$($head:tt)*]
+        [$($fields:tt)*]
+        [$($schema:tt)*]
+        [$($required:tt)*]
+        []
+    ) => {
+        #[derive(::serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        $($head)* {
+            $($fields)*
+        }
+
+        impl $crate::schema::Schema for $name {
+            fn schema() -> ::serde_json::Value {
+                let required: Vec<&str> = [$($required)*].into_iter().flatten().collect();
+                $crate::schema::object(vec![$($schema)*], &required)
+            }
+        }
+    };
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Base {
-    pub sha256: String,
+/// One plan string enum: the serde enum and its JSON Schema from one list.
+macro_rules! plan_string_enum {
+    (
+        $(#[$meta:meta])*
+        $vis:vis enum $name:ident {
+            $($variant:ident => $wire:literal),* $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(::serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        $vis enum $name {
+            $(#[serde(rename = $wire)] $variant),*
+        }
+
+        impl $crate::schema::Schema for $name {
+            fn schema() -> ::serde_json::Value {
+                ::serde_json::json!({"type": "string", "enum": [$($wire),*]})
+            }
+        }
+    };
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct Settings {
-    pub slide_size: Option<Size>,
-    #[serde(default)]
-    pub props: Props,
+/// One plan tagged enum: the serde enum and its JSON Schema from one list.
+/// Each variant is an object with exactly one key on the wire.
+macro_rules! plan_tagged_enum {
+    (
+        $(#[$meta:meta])*
+        $vis:vis enum $name:ident {
+            $($variant:ident($fty:ty) => $wire:literal),* $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(::serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        $vis enum $name {
+            $(#[serde(rename = $wire)] $variant($fty)),*
+        }
+
+        impl $crate::schema::Schema for $name {
+            fn schema() -> ::serde_json::Value {
+                ::serde_json::json!({
+                    "anyOf": [
+                        $($crate::schema::variant(
+                            $wire,
+                            <$fty as $crate::schema::Schema>::schema()
+                        )),*
+                    ]
+                })
+            }
+        }
+    };
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Size {
-    pub cx: SlideSize,
-    pub cy: SlideSize,
+plan_struct! {
+    pub struct Plan {
+        req version: Version,
+        // `parse` rejects a missing key; serde alone would accept it.
+        reqnull base: Base,
+        req created: Created,
+        req presentation: Settings,
+        req slides: Vec<Slide>,
+    }
 }
 
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Props {
-    pub title: Option<String>,
-    pub subject: Option<String>,
-    pub author: Option<String>,
-    pub company: Option<String>,
-    pub revision: Option<String>,
+plan_struct! {
+    pub struct Base {
+        req sha256: Sha256,
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Slide {
-    pub layout: Layout,
-    pub hidden: bool,
-    pub notes: Option<String>,
-    pub objects: Vec<Shape>,
+plan_struct! {
+    pub struct Settings {
+        opt slide_size: Size => "slideSize",
+        def props: Props,
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Layout {
-    pub existing: Existing,
+plan_struct! {
+    pub struct Size {
+        req cx: SlideSize,
+        req cy: SlideSize,
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Existing {
-    pub master: usize,
-    pub layout: usize,
-    pub name: String,
-    pub part: String,
+plan_struct! {
+    #[derive(Default)]
+    pub struct Props {
+        opt title: String,
+        opt subject: String,
+        opt author: String,
+        opt company: String,
+        opt revision: String,
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct Shape {
-    pub kind: String,
-    pub name: Option<String>,
-    pub rect: Option<BoxRect>,
-    pub geometry: Option<Geometry>,
-    pub text_box: Option<bool>,
-    pub placeholder: Option<Placeholder>,
-    pub fill: Option<Fill>,
-    pub line: Option<Line>,
-    #[serde(default)]
-    pub body: Body,
-    pub paragraphs: Vec<Paragraph>,
+plan_struct! {
+    pub struct Slide {
+        req layout: Layout,
+        req hidden: bool,
+        opt notes: String,
+        req objects: Vec<Shape>,
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BoxRect {
-    pub x: Coordinate,
-    pub y: Coordinate,
-    pub cx: Extent,
-    pub cy: Extent,
+plan_struct! {
+    pub struct Layout {
+        req existing: Existing,
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Geometry {
-    pub preset: Token<dml::ShapeTypeValues>,
+plan_struct! {
+    pub struct Existing {
+        req master: usize,
+        req layout: usize,
+        req name: String,
+        req part: String,
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Placeholder {
-    pub r#type: Option<Token<pml::PlaceholderValues>>,
-    pub idx: Option<u32>,
+plan_struct! {
+    pub struct Shape {
+        req kind: String,
+        opt name: String,
+        opt rect: BoxRect,
+        opt geometry: Geometry,
+        opt text_box: bool => "textBox",
+        opt placeholder: Placeholder,
+        opt fill: Fill,
+        opt line: Line,
+        def body: Body,
+        req paragraphs: Vec<Paragraph>,
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "lowercase")]
-pub enum Fill {
-    None(bool),
-    Solid(Color),
+plan_struct! {
+    pub struct BoxRect {
+        req x: Coordinate,
+        req y: Coordinate,
+        req cx: Extent,
+        req cy: Extent,
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Line {
-    pub w: LineWidth,
-    pub solid: Color,
+plan_struct! {
+    pub struct Geometry {
+        req preset: Token<dml::ShapeTypeValues>,
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Color {
-    pub rgb: Option<String>,
-    pub scheme: Option<Token<SchemeColor>>,
-    pub alpha: Option<Alpha>,
+plan_struct! {
+    pub struct Placeholder {
+        opt r#type: Token<pml::PlaceholderValues> => "type",
+        opt idx: u32,
+    }
+}
+
+plan_tagged_enum! {
+    pub enum Fill {
+        None(bool) => "none",
+        Solid(Color) => "solid",
+    }
+}
+
+plan_struct! {
+    pub struct Line {
+        req w: LineWidth,
+        req solid: Color,
+    }
+}
+
+plan_struct! {
+    pub struct Color {
+        opt rgb: Rgb,
+        opt scheme: Token<SchemeColor>,
+        opt alpha: Alpha,
+    }
 }
 
 impl Color {
     pub fn spec(&self, path: &str) -> Result<ColorSpec> {
         let color = match (&self.rgb, self.scheme) {
             (Some(s), None) => {
-                if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+                if s.0.len() != 6 || !s.0.bytes().all(|b| b.is_ascii_hexdigit()) {
                     return Err(invalid(&format!("{path}/rgb"), "expected six hex digits"));
                 }
-                let [_, r, g, b] = u32::from_str_radix(s, 16).unwrap().to_be_bytes();
+                let [_, r, g, b] = u32::from_str_radix(&s.0, 16).unwrap().to_be_bytes();
                 WriteColor::Rgb([r, g, b])
             }
             (None, Some(s)) => WriteColor::Scheme(s.0),
@@ -206,43 +487,49 @@ impl Color {
     }
 }
 
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Body {
-    pub anchor: Option<Token<dml::TextAnchoringTypeValues>>,
-    pub insets: Option<[Inset; 4]>,
-    pub wrap: Option<Wrap>,
-    pub autofit: Option<Fit>,
+plan_struct! {
+    #[derive(Default)]
+    pub struct Body {
+        opt anchor: Token<dml::TextAnchoringTypeValues>,
+        opt insets: [Inset; 4],
+        opt wrap: Wrap,
+        opt autofit: Fit,
+    }
 }
 
-// Variants are listed by hand in schema.rs; keep the two in sync.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "lowercase")]
-pub enum Wrap { Square, None }
-
-// Variants are listed by hand in schema.rs; keep the two in sync.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "lowercase")]
-pub enum Fit { None, Normal, Shape }
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Paragraph {
-    pub align: Option<Token<dml::TextAlignmentTypeValues>>,
-    pub level: Option<OutlineLevel>,
-    pub runs: Vec<Run>,
+plan_string_enum! {
+    pub enum Wrap {
+        Square => "square",
+        None => "none",
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Run {
-    pub text: String,
-    pub sz: Option<FontSize>,
-    pub b: Option<bool>,
-    pub i: Option<bool>,
-    pub u: Option<Token<dml::TextUnderlineValues>>,
-    pub color: Option<Color>,
-    pub font: Option<String>,
+plan_string_enum! {
+    pub enum Fit {
+        None => "none",
+        Normal => "normal",
+        Shape => "shape",
+    }
+}
+
+plan_struct! {
+    pub struct Paragraph {
+        opt align: Token<dml::TextAlignmentTypeValues>,
+        opt level: OutlineLevel,
+        req runs: Vec<Run>,
+    }
+}
+
+plan_struct! {
+    pub struct Run {
+        req text: String,
+        opt sz: FontSize,
+        opt b: bool,
+        opt i: bool,
+        opt u: Token<dml::TextUnderlineValues>,
+        opt color: Color,
+        opt font: String,
+    }
 }
 
 fn pointer(path: &str, key: &str) -> String {
@@ -307,11 +594,11 @@ pub fn parse(text: &str) -> Result<Plan> {
     if json.get("base").is_none() {
         return Err(invalid("/base", "missing base"));
     }
-    if plan.version != PLAN_VERSION {
+    if plan.version.0 != PLAN_VERSION {
         return Err(error("UnsupportedVersion", "/version", format!("expected plan version {PLAN_VERSION}")));
     }
     if let Some(base) = &plan.base
-        && (base.sha256.len() != 64 || !base.sha256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))) {
+        && (base.sha256.0.len() != 64 || !base.sha256.0.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))) {
         return Err(invalid("/base/sha256", "expected 64 lowercase hex digits"));
     }
     Ok(plan)

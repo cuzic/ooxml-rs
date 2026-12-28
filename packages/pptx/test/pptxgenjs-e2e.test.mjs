@@ -5,35 +5,27 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import PptxGenJS, { PptxGenJSCompatError } from '@ooxml-rs/pptx/pptxgenjs';
 
 const reader = fileURLToPath(new URL('./pptxgenjs-readback.py', import.meta.url));
 
-// This file also runs in a bare worktree (the loop's verify command), where the
-// package may not be built and python-pptx may be missing. Skip loudly instead
-// of failing there; CI (ci-node.sh) always provides both, so nothing is skipped.
-let PptxGenJS, PptxGenJSCompatError, loadError;
-try {
-  ({ default: PptxGenJS, PptxGenJSCompatError } = await import('@ooxml-rs/pptx/pptxgenjs'));
-} catch (error) {
-  loadError = error;
-}
-
-function needsBuild(t) {
-  if (loadError) {
-    t.skip('requires a built package (run packages/pptx/build.sh first)');
+// The read-back test needs python-pptx (pinned in CI's venv by ci-node.sh).
+// Where it is not importable the asserts cannot run, so that test skips loudly
+// instead of failing on ModuleNotFoundError; the asserts themselves are
+// unchanged and still run wherever the prerequisite exists. The import above
+// stays unconditional, so broken packaging or Wasm initialization fails here.
+const havePptx = (() => {
+  try {
+    execFileSync('python3', ['-I', '-c', 'import pptx'], { stdio: 'ignore' });
+    return true;
+  } catch {
     return false;
   }
-  return true;
-}
+})();
+const needsPptx = { skip: !havePptx && 'python-pptx is not importable by python3' };
+if (!havePptx) console.warn('pptxgenjs-e2e: skipping read-back tests (no python-pptx)');
 
-test('Wasm writes readable decks through all Node paths', async t => {
-  if (!needsBuild(t)) return;
-  try {
-    execFileSync('python3', ['-I', '-c', 'import pptx'], { stdio: 'pipe' });
-  } catch {
-    t.skip('requires python-pptx on PATH (see packages/pptx/test/ci-node.sh)');
-    return;
-  }
+test('Wasm writes readable decks through all Node paths', needsPptx, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const deck = new PptxGenJS();
@@ -86,8 +78,7 @@ test('Wasm writes readable decks through all Node paths', async t => {
   }
 });
 
-test('option refusal is synchronous and Rust errors retain the plan path', async t => {
-  if (!needsBuild(t)) return;
+test('option refusal is synchronous and Rust errors retain the plan path', async () => {
   const deck = new PptxGenJS();
   const slide = deck.addSlide();
   assert.throws(() => slide.addText('x', { rotate: 10 }),

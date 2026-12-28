@@ -289,10 +289,10 @@ fn resolve<'a>(info: &'a DeckInfo, slide: &Slide, path: &str) -> Result<&'a Layo
 /// Validate a complete plan before applying it to a private presentation.
 pub fn build(base: Option<&[u8]>, text: &str) -> Result<Vec<u8>> {
     let plan = parse(text)?;
-    let created = timestamp(&plan.created).ok_or_else(|| invalid("/created", "expected UTC timestamp since 1970"))?;
+    let created = timestamp(&plan.created.0).ok_or_else(|| invalid("/created", "expected UTC timestamp since 1970"))?;
     let slide_size = plan.presentation.slide_size.map(|s| (s.cx.0, s.cy.0));
     let hash = base.map(digest);
-    if hash.as_ref() != plan.base.as_ref().map(|b| &b.sha256) {
+    if hash.as_ref() != plan.base.as_ref().map(|b| &b.sha256.0) {
         let path = if plan.base.is_some() { "/base/sha256" } else { "/base" };
         return Err(error("BaseMismatch", path, "base fingerprint mismatch"));
     }
@@ -322,7 +322,7 @@ pub fn build(base: Option<&[u8]>, text: &str) -> Result<Vec<u8>> {
     }
     if let Some(bytes) = base {
         if assigned {
-            pres.set_core_text_property("modified", &plan.created).at("/created")?;
+            pres.set_core_text_property("modified", &plan.created.0).at("/created")?;
         } else if plan.slides.is_empty() {
             return Ok(bytes.to_vec());
         }

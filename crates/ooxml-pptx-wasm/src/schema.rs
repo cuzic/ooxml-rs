@@ -1,12 +1,14 @@
 //! JSON Schema of the deck plan, generated from the plan types (ADR-0037 §1).
 //!
-//! Scalar ranges flow from the `Number` const generics and token enums from
-//! `EnumType::VALUES`, so a changed bound or vocabulary updates the schema
-//! without further edits. Struct field lists and the `Wrap`/`Fit` string
-//! enums are written out; the tests pin them against serde. Scalar format
-//! patterns mirror the same-file validation cited on each constant. Checks
-//! that need the deck or relate several fields (placeholder resolution, the
-//! color exactly-one rule) stay in validation and are not encoded here.
+//! Each plan object is defined once, in `plan.rs`, by `plan_struct`,
+//! `plan_string_enum` or `plan_tagged_enum`: the macro emits both the serde
+//! type and its `Schema` impl, so field names, types, wire names and required
+//! lists cannot drift from the declarations. Scalar ranges flow from the
+//! `Number` const generics and token enums from `EnumType::VALUES`. Scalar
+//! format patterns mirror the same-file validation cited on each constant.
+//! Checks that need the deck or relate several fields (placeholder
+//! resolution, the color exactly-one rule) stay in validation and are not
+//! encoded here.
 //!
 //! The committed `packages/pptx/test/plan.schema.json` is this schema; `cargo
 //! xtask pptxgenjs-schema --check` fails when it drifts.
@@ -14,13 +16,7 @@
 use ooxml_core::EnumType;
 use serde_json::{Map, Value, json};
 
-use crate::plan::{
-    Alpha, Base, Body, BoxRect, Color, Coordinate, Existing, Extent, Fill, Fit, FontSize,
-    Geometry, Inset, Layout, Line, LineWidth, Number, OutlineLevel, Paragraph, Placeholder, Plan,
-    Props, Run, Settings, Shape, Size, Slide, SlideSize, Token, Wrap, PLAN_VERSION,
-};
-use ooxml_pptx::SchemeColor;
-use ooxml_schema::{dml, pml};
+use crate::plan::{Created, Number, Plan, Rgb, Sha256, Token, Version, PLAN_VERSION};
 
 /// JSON Schema fragment of one plan type.
 pub trait Schema {
@@ -35,7 +31,7 @@ const SHA256_PATTERN: &str = "^[0-9a-f]{64}$";
 const RGB_PATTERN: &str = "^[0-9A-Fa-f]{6}$";
 
 /// A `deny_unknown_fields` struct: fixed properties, no extras.
-fn object(properties: Vec<(&str, Value)>, required: &[&str]) -> Value {
+pub(crate) fn object(properties: Vec<(&str, Value)>, required: &[&str]) -> Value {
     let mut props = Map::new();
     for (key, value) in properties {
         props.insert(key.to_owned(), value);
@@ -52,7 +48,7 @@ fn object(properties: Vec<(&str, Value)>, required: &[&str]) -> Value {
 
 /// The schema of an `Option<T>` field: `T` or null. Serde accepts an explicit
 /// null for every `Option` field and treats a missing one as `None`.
-fn opt(inner: Value) -> Value {
+pub(crate) fn opt(inner: Value) -> Value {
     let Value::Object(mut map) = inner else { unreachable!("plan schemas are objects") };
     match map.get_mut("anyOf") {
         Some(Value::Array(options)) => options.push(json!({"type": "null"})),
@@ -68,6 +64,11 @@ fn opt(inner: Value) -> Value {
         }
     }
     Value::Object(map)
+}
+
+/// One branch of an externally tagged enum: an object with exactly one key.
+pub(crate) fn variant(wire: &str, inner: Value) -> Value {
+    object(vec![(wire, inner)], &[wire])
 }
 
 impl<const MIN: i64, const MAX: i64> Schema for Number<MIN, MAX> {
@@ -118,230 +119,27 @@ impl<T: Schema, const N: usize> Schema for [T; N] {
     }
 }
 
-impl Schema for Plan {
+impl Schema for Version {
     fn schema() -> Value {
-        object(
-            vec![
-                ("version", json!({"type": "integer", "const": PLAN_VERSION})),
-                ("base", opt(Base::schema())),
-                ("created", json!({"type": "string", "pattern": CREATED_PATTERN})),
-                ("presentation", Settings::schema()),
-                ("slides", Vec::<Slide>::schema()),
-            ],
-            &["version", "base", "created", "presentation", "slides"],
-        )
+        json!({"type": "integer", "const": PLAN_VERSION})
     }
 }
 
-impl Schema for Base {
+impl Schema for Created {
     fn schema() -> Value {
-        object(
-            vec![("sha256", json!({"type": "string", "pattern": SHA256_PATTERN}))],
-            &["sha256"],
-        )
+        json!({"type": "string", "pattern": CREATED_PATTERN})
     }
 }
 
-impl Schema for Settings {
+impl Schema for Sha256 {
     fn schema() -> Value {
-        object(vec![("slideSize", opt(Size::schema())), ("props", Props::schema())], &[])
+        json!({"type": "string", "pattern": SHA256_PATTERN})
     }
 }
 
-impl Schema for Size {
+impl Schema for Rgb {
     fn schema() -> Value {
-        object(vec![("cx", SlideSize::schema()), ("cy", SlideSize::schema())], &["cx", "cy"])
-    }
-}
-
-impl Schema for Props {
-    fn schema() -> Value {
-        object(
-            vec![
-                ("title", opt(String::schema())),
-                ("subject", opt(String::schema())),
-                ("author", opt(String::schema())),
-                ("company", opt(String::schema())),
-                ("revision", opt(String::schema())),
-            ],
-            &[],
-        )
-    }
-}
-
-impl Schema for Slide {
-    fn schema() -> Value {
-        object(
-            vec![
-                ("layout", Layout::schema()),
-                ("hidden", bool::schema()),
-                ("notes", opt(String::schema())),
-                ("objects", Vec::<Shape>::schema()),
-            ],
-            &["layout", "hidden", "objects"],
-        )
-    }
-}
-
-impl Schema for Layout {
-    fn schema() -> Value {
-        object(vec![("existing", Existing::schema())], &["existing"])
-    }
-}
-
-impl Schema for Existing {
-    fn schema() -> Value {
-        object(
-            vec![
-                ("master", usize::schema()),
-                ("layout", usize::schema()),
-                ("name", String::schema()),
-                ("part", String::schema()),
-            ],
-            &["master", "layout", "name", "part"],
-        )
-    }
-}
-
-impl Schema for Shape {
-    fn schema() -> Value {
-        object(
-            vec![
-                ("kind", String::schema()),
-                ("name", opt(String::schema())),
-                ("rect", opt(BoxRect::schema())),
-                ("geometry", opt(Geometry::schema())),
-                ("textBox", opt(bool::schema())),
-                ("placeholder", opt(Placeholder::schema())),
-                ("fill", opt(Fill::schema())),
-                ("line", opt(Line::schema())),
-                ("body", Body::schema()),
-                ("paragraphs", Vec::<Paragraph>::schema()),
-            ],
-            &["kind", "paragraphs"],
-        )
-    }
-}
-
-impl Schema for BoxRect {
-    fn schema() -> Value {
-        object(
-            vec![
-                ("x", Coordinate::schema()),
-                ("y", Coordinate::schema()),
-                ("cx", Extent::schema()),
-                ("cy", Extent::schema()),
-            ],
-            &["x", "y", "cx", "cy"],
-        )
-    }
-}
-
-impl Schema for Geometry {
-    fn schema() -> Value {
-        object(vec![("preset", Token::<dml::ShapeTypeValues>::schema())], &["preset"])
-    }
-}
-
-impl Schema for Placeholder {
-    fn schema() -> Value {
-        object(
-            vec![
-                ("type", opt(Token::<pml::PlaceholderValues>::schema())),
-                ("idx", opt(u32::schema())),
-            ],
-            &[],
-        )
-    }
-}
-
-impl Schema for Fill {
-    fn schema() -> Value {
-        // Externally tagged, lowercase: exactly one key.
-        json!({
-            "anyOf": [
-                {"type": "object", "properties": {"none": {"type": "boolean"}},
-                 "required": ["none"], "additionalProperties": false},
-                {"type": "object", "properties": {"solid": Color::schema()},
-                 "required": ["solid"], "additionalProperties": false},
-            ]
-        })
-    }
-}
-
-impl Schema for Line {
-    fn schema() -> Value {
-        object(vec![("w", LineWidth::schema()), ("solid", Color::schema())], &["w", "solid"])
-    }
-}
-
-impl Schema for Color {
-    fn schema() -> Value {
-        object(
-            vec![
-                ("rgb", opt(json!({"type": "string", "pattern": RGB_PATTERN}))),
-                ("scheme", opt(Token::<SchemeColor>::schema())),
-                ("alpha", opt(Alpha::schema())),
-            ],
-            &[],
-        )
-    }
-}
-
-impl Schema for Body {
-    fn schema() -> Value {
-        object(
-            vec![
-                ("anchor", opt(Token::<dml::TextAnchoringTypeValues>::schema())),
-                ("insets", opt(<[Inset; 4]>::schema())),
-                ("wrap", opt(Wrap::schema())),
-                ("autofit", opt(Fit::schema())),
-            ],
-            &[],
-        )
-    }
-}
-
-impl Schema for Wrap {
-    fn schema() -> Value {
-        // Fieldless enums serialize as strings; variants are rename_all lowercase.
-        json!({"type": "string", "enum": ["square", "none"]})
-    }
-}
-
-impl Schema for Fit {
-    fn schema() -> Value {
-        json!({"type": "string", "enum": ["none", "normal", "shape"]})
-    }
-}
-
-impl Schema for Paragraph {
-    fn schema() -> Value {
-        object(
-            vec![
-                ("align", opt(Token::<dml::TextAlignmentTypeValues>::schema())),
-                ("level", opt(OutlineLevel::schema())),
-                ("runs", Vec::<Run>::schema()),
-            ],
-            &["runs"],
-        )
-    }
-}
-
-impl Schema for Run {
-    fn schema() -> Value {
-        object(
-            vec![
-                ("text", String::schema()),
-                ("sz", opt(FontSize::schema())),
-                ("b", opt(bool::schema())),
-                ("i", opt(bool::schema())),
-                ("u", opt(Token::<dml::TextUnderlineValues>::schema())),
-                ("color", opt(Color::schema())),
-                ("font", opt(String::schema())),
-            ],
-            &["text"],
-        )
+        json!({"type": "string", "pattern": RGB_PATTERN})
     }
 }
 
@@ -361,6 +159,7 @@ pub fn plan_schema_json() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plan::{Fill, Fit, Wrap};
 
     #[test]
     fn top_level_shape() {
@@ -448,5 +247,31 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(field["anyOf"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn serde_wire_names_match_the_schema() {
+        // Every required key must be rejected when missing, and every optional
+        // or defaulted key must be accepted when missing; both verdicts come
+        // from the generated schema and from serde independently.
+        let schema = plan_schema();
+        let objects = "/properties/slides/items/properties/objects/items";
+        let shape: serde_json::Value = serde_json::from_str(
+            r#"{"kind":"shape","name":"S","rect":{"x":0,"y":0,"cx":1,"cy":1},
+            "geometry":{"preset":"rect"},"textBox":false,"fill":{"none":true},
+            "line":{"w":12700,"solid":{"rgb":"000000"}},
+            "body":{"anchor":"ctr","insets":[1,2,3,4],"wrap":"square","autofit":"none"},
+            "paragraphs":[{"align":"l","level":1,"runs":[{"text":"t"}]}]}"#,
+        )
+        .unwrap();
+        let properties = schema.pointer(&format!("{objects}/properties")).unwrap().as_object().unwrap();
+        let required = schema.pointer(&format!("{objects}/required")).unwrap().as_array().unwrap();
+        for key in properties.keys() {
+            let mut missing = shape.as_object().unwrap().clone();
+            missing.remove(key);
+            let value = serde_json::Value::Object(missing);
+            let accepted = serde_json::from_value::<crate::plan::Shape>(value).is_ok();
+            assert_eq!(accepted, !required.contains(&serde_json::Value::String(key.clone())), "{key}");
+        }
     }
 }

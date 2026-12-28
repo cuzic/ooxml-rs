@@ -1012,12 +1012,16 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
 ### M1 unit 14 (plan JSON Schema and compat table)
 
 - `crates/ooxml-pptx-wasm/src/schema.rs` generates the plan JSON Schema from the plan
-  types: `Number` ranges flow from the const generics (via new public aliases `Alpha`,
-  `LineWidth`, `Inset`, `OutlineLevel`, `FontSize` alongside the existing three), token
-  enums from `EnumType::VALUES`, required-ness from the serde attributes, and
-  `additionalProperties: false` from `deny_unknown_fields`. Scalar format patterns
-  (`created`, `sha256`, `rgb`) mirror same-file validation. No new dependency: the
-  existing `serde_json` suffices, so `schemars` was not added.
+  types, each defined once by `plan_struct`, `plan_string_enum` or `plan_tagged_enum`
+  in `plan.rs`: the macro emits both the serde type and its `Schema` impl, so field
+  names, wire names, types and required lists cannot drift from the declarations (a
+  test checks the `Shape` required list against serde verdicts key by key). `Number`
+  ranges flow from the const generics (via new aliases `Alpha`, `LineWidth`, `Inset`,
+  `OutlineLevel`, `FontSize` alongside the existing three), token enums from
+  `EnumType::VALUES`, and `additionalProperties: false` from `deny_unknown_fields`.
+  Newtypes `Version`, `Created`, `Sha256`, `Rgb` carry the version pin and the scalar
+  format patterns, which mirror same-file validation. No new dependency: the existing
+  `serde_json` suffices, so `schemars` was not added.
 - `cargo xtask pptxgenjs-schema [--check]` writes `packages/pptx/test/plan.schema.json`.
   `PLAN_VERSION` (1) is shared by `parse` and the schema.
 - `packages/pptx/test/generate-compat-table.mjs [--check]` renders the option-contract
@@ -1031,7 +1035,6 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
 - No new plan fields and no new rejection codes.
 - Known limits: the schema is structural. Deck-dependent and cross-field rules
   (placeholder resolution, the color exactly-one rule, `kind`, run line breaks,
-  XML-legal characters) stay in Rust validation only. The `Wrap`/`Fit` string
-  enums are listed by hand, pinned by round-trip tests.
+  XML-legal characters) stay in Rust validation only.
 - JS: every `pptxgenjs-model` plan is validated against the schema, plus negative
   cases per rejection class and schema-mutation tests that flip verdicts both ways.
