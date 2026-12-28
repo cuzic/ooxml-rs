@@ -178,11 +178,10 @@ fn below_the_commit_mark_is_refused_and_changes_nothing() {
     }
 }
 
-/// `TruncateInsideCall` cannot arise until a call logs several ops (a flush,
-/// §11): every call is one op, so every `seq` is a boundary. Ledgered N/A;
-/// what is checked is that `call_end` names a live boundary and nothing else.
+/// A call of one op ends where it is, so every `seq` is a boundary; `call_end` names a live
+/// boundary and nothing else. Multi-op calls: `truncate_inside_a_multi_op_call_is_refused`.
 #[test]
-fn every_seq_is_a_call_boundary_until_a_flush_exists() {
+fn every_seq_of_single_op_calls_is_a_call_boundary() {
     let mut j = open(&oracle());
     put(&mut j, num("A1", 1.0));
     put(&mut j, num("A2", 1.0));
@@ -192,7 +191,55 @@ fn every_seq_is_a_call_boundary_until_a_flush_exists() {
     assert_eq!((0..=4).map(|s| j.call_end(s)).collect::<Vec<_>>(), [None, None, Some(2), Some(3), None]);
 }
 
-fn insert_row() -> StructOp {
+/// ADR-0024 §10.3: a call that logged several ops (`begin_call`/`end_call`) is cut whole or not at all.
+#[test]
+fn truncate_inside_a_multi_op_call_is_refused() {
+    let mut j = open(&oracle());
+    put(&mut j, num("A1", 1.0)); // seq 1
+    let entry = j.begin_call();
+    for (i, a1) in ["B1", "B2", "B3"].into_iter().enumerate() {
+        put(&mut j, num(a1, i as f64)); // seqs 2..=4
+    }
+    j.end_call(entry);
+    put(&mut j, num("A9", 1.0)); // seq 5
+    assert_eq!((1..=5).map(|s| j.call_end(s)).collect::<Vec<_>>(), [Some(1), Some(4), Some(4), Some(4), Some(5)]);
+    let before = frozen(&mut j);
+    for inside in [2, 3] {
+        assert_matches!(j.truncate(inside), Err(JournalError::TruncateInsideCall { seq, call_end: 4 }) if seq == inside);
+        assert_eq!(frozen(&mut j), before, "a refused cut changes nothing");
+        assert_eq!(j.current_seq(), 5);
+    }
+    j.truncate(4).unwrap(); // the call's end
+    assert_eq!(j.current_seq(), 4);
+    j.truncate(1).unwrap(); // the seq before the call
+    assert_eq!(j.call_end(2), None, "the cut dropped the record");
+    // seqs 2 and 3 again: the old record {2: 4} must be gone, or the cut at 2 is "inside" it (m2)
+    put(&mut j, num("C1", 1.0));
+    put(&mut j, num("C2", 1.0));
+    j.truncate(2).unwrap();
+    assert_eq!(j.current_seq(), 2);
+}
+
+/// After a commit the call below the mark no longer matters; a call above it still does.
+#[test]
+fn a_multi_op_call_below_the_commit_mark_is_settled() {
+    let mut j = open(&oracle());
+    let entry = j.begin_call();
+    put(&mut j, num("B1", 1.0));
+    put(&mut j, num("B2", 1.0));
+    j.end_call(entry);
+    j.save().unwrap();
+    let mark = j.commit_mark();
+    assert_eq!(j.call_end(mark), Some(mark));
+    let entry = j.begin_call();
+    put(&mut j, num("C1", 1.0));
+    put(&mut j, num("C2", 1.0));
+    j.end_call(entry);
+    assert_matches!(j.truncate(mark + 1), Err(JournalError::TruncateInsideCall { .. }));
+    j.truncate(mark).unwrap();
+}
+
+pub(super) fn insert_row() -> StructOp {
     StructOp { sheet: 0, axis: Axis::Row, insert: true, at: 2, count: 1 }
 }
 
@@ -397,14 +444,27 @@ impl std::ops::AddAssign for Counts {
 /// with a Journal that ran only those. `save_at`: an earlier save after that
 /// many ops, on both.
 fn oracle8(case: &Case, k: usize, save_at: Option<usize>) -> Counts {
-    let _twins = crate::comments::threads::StateGuids::on();
+    // n1: `steps_of` (`drive`) now runs before `oracle8_on` takes `StateGuids`; `drive` does not
+    // depend on how GUIDs are drawn (oracle 1 runs without it), so the order does not matter.
     let (base, steps) = steps_of(case);
+    oracle8_on(&base, &steps, k, save_at)
+}
+
+thread_local! {
+    /// A mutant the truncated Journal of `oracle8_on` runs under (DT-5's mutant matrix).
+    static ORACLE8_MUTANT: std::cell::Cell<Option<TruncMutant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Oracle 8 over a Base and the steps taken on it (DT-5 passes fixed steps).
+fn oracle8_on(base: &[u8], steps: &[Step], k: usize, save_at: Option<usize>) -> Counts {
+    let _twins = crate::comments::threads::StateGuids::on();
     let k = k % (steps.len() + 1);
     let save_at = save_at.map(|m| m % (steps.len() + 1));
     let mut c = Counts::default();
-    let mut a = build(&base, &steps, steps.len(), save_at);
+    let mut a = build(base, steps, steps.len(), save_at);
+    a.trunc_mutant = ORACLE8_MUTANT.get();
     // the Journal that never had the ops saves only if its save came in time
-    let mut b = build(&base, &steps, k, save_at.filter(|&m| m <= k));
+    let mut b = build(base, steps, k, save_at.filter(|&m| m <= k));
     let t = b.current_seq();
     c.structural = u32::from(steps.iter().any(|s| matches!(s, Step::Structural(_))));
     if a.commit_mark > t {
@@ -629,4 +689,86 @@ fn the_calc_records_of_cut_sheet_ops_are_dropped() {
     assert!(!j.calcs.is_empty());
     j.truncate(0).unwrap();
     assert!(j.calcs.is_empty());
+}
+
+// ---- DT-5 truncate_cuts (issue #739; ADR-0024 §10.3, Test oracle 8) ----
+
+/// The step lists of DT-5, each three steps long (so `k` and `save_at` mean the same in every
+/// column) over the oracle workbook; the last field is how many of them the Journal logs.
+///   writes     : repeated writes to one key, then another cell (§10.3's rollback by key index)
+///   structural : a write, a kept-or-cut row insert (ids, epoch, §5.1), a write after it
+///   formula    : a write, a formula, a string (the formula's calc record and census go with the cut)
+///   refused    : a write, an op a Journal refuses (sheet 7 does not exist), a write: the refused
+///                call has no seq, so it is the one step that is not a call boundary of the log
+fn dt5_contents() -> [(&'static str, Vec<Step>, usize, u32); 4] {
+    let input = |op: OpInput| Step::Input(Box::new(op));
+    [
+        ("writes", vec![input(num("A2", 1.0)), input(num("A2", 2.0)), input(num("A3", 3.0))], 3, 0),
+        ("structural", vec![input(num("A3", 7.0)), Step::Structural(insert_row()), input(num("A3", 9.0))], 3, 1),
+        ("formula", vec![input(num("A1", 1.0)), input(formula("A9", "A1+1")), input(cell(0, "A2", CellCall::String("s".into())))], 3, 0),
+        ("refused", vec![input(num("A2", 1.0)), input(cell(7, "A1", CellCall::Number(1.0))), input(num("A3", 3.0))], 2, 0),
+    ]
+}
+
+/// Counts as `[cut, kept_all, saved_before, structural, below_mark, skipped]` (structural is
+/// added from the content). The cut kinds, each one of oracle 8's outcomes (§10.3):
+///   to_zero    k=0                : everything is cut, nothing was saved
+///   middle     k=1                : the first call stays
+///   at_end     k=3                : `truncate(last)` cuts nothing (`kept_all`)
+///   after_save k=2, save at 1     : the mark is 1; the cut is above it and goes through
+///   below_mark k=1, save at 3     : the mark is above the cut: `TruncateBeforeCommit`, unchanged
+/// Every content meets every cut kind (5 x 4 = 20 rows, a full product: both axes are small).
+/// The `refused` content has seq 2 for its last call, so its `below_mark` mark is 2, not 3.
+const DT5_CUTS: [(&str, usize, Option<usize>, [u32; 6]); 5] = [
+    ("to_zero", 0, None, [1, 0, 0, 0, 0, 0]),
+    ("middle", 1, None, [1, 0, 0, 0, 0, 0]),
+    ("at_end", 3, None, [0, 1, 0, 0, 0, 0]),
+    ("after_save", 2, Some(1), [1, 0, 1, 0, 0, 0]),
+    ("below_mark", 1, Some(3), [0, 0, 0, 0, 1, 0]),
+];
+
+fn counts_of(c: Counts) -> [u32; 6] {
+    [c.cut, c.kept_all, c.saved_before, c.structural, c.below_mark, c.skipped]
+}
+
+#[test]
+fn dt5_truncate_cuts() {
+    for (content, steps, logged, structural) in dt5_contents() {
+        // the premise of every row of this column: the steps are taken, and refused where meant
+        let j = build(&oracle(), &steps, steps.len(), None);
+        assert_eq!(j.log().len(), logged, "{content}: calls logged");
+        assert_eq!(j.current_seq(), logged as u64, "{content}: seq");
+        for (cut, k, save_at, want) in DT5_CUTS {
+            let mut want = want;
+            want[3] = structural;
+            let got = counts_of(oracle8_on(&oracle(), &steps, k, save_at));
+            assert_eq!(got, want, "row {content}/{cut}");
+        }
+    }
+}
+
+/// The one row where a save lands after a refused call that is itself past the cut: the
+/// Journals' marks differ (1 vs 0), the cut is not comparable and oracle 8 skips it.
+#[test]
+fn dt5_a_save_after_a_refused_call_past_the_cut_is_skipped() {
+    let (_, steps, _, _) = dt5_contents().into_iter().find(|c| c.0 == "refused").unwrap();
+    assert_eq!(counts_of(oracle8_on(&oracle(), &steps, 1, Some(2))), [0, 0, 0, 0, 0, 1]);
+}
+
+/// The DT-5 table makes the mutants of oracle 8's area fail: `BelowMark` (the `below_mark` rows
+/// expect the refusal), `KeepsEndsAboveT` (the `observe` echo ends of the cut rows) and
+/// `RollsBackIdCounter` (the `structural` rows: the counter must not move). The fast-path mutants
+/// are printed, not asserted: `fast.rs`' DT-6 owns them.
+#[test]
+fn dt5_rows_kill_the_truncate_mutants() {
+    use TruncMutant::*;
+    for m in [BelowMark, KeepsEndsAboveT, RollsBackIdCounter, FastKeepsKeys, FastKeepsEnds, FastSkipsOneRestore, FastSkipsReapply, FastKeepsTracked, FastNoGenerationBump, FastTakesIneligible, FastRestoresOldestFirst] {
+        ORACLE8_MUTANT.set(Some(m));
+        let killed = std::panic::catch_unwind(dt5_truncate_cuts).is_err();
+        ORACLE8_MUTANT.set(None);
+        eprintln!("DT-5 {m:?}: {}", if killed { "killed" } else { "survives" });
+        if matches!(m, BelowMark | KeepsEndsAboveT | RollsBackIdCounter) {
+            assert!(killed, "{m:?} survives DT-5");
+        }
+    }
 }

@@ -609,6 +609,27 @@ impl CellMut<'_, '_> {
         self.edit(CellOp::Number(crate::worksheet::format_number(serial)), Some(StyleRequest::EnsureDate(None)))
     }
 
+    /// Writes a date/time serial and sets only the number format (the other
+    /// style groups are kept; ADR-0039 G-W6).
+    pub(crate) fn set_datetime_num_format(self, value: ExcelDateTime, code: &str) -> Result<()> {
+        let serial = value.serial(self.ws.wb.date1904()?).ok_or(Error::DateOutOfRange)?;
+        self.edit(
+            CellOp::Number(crate::worksheet::format_number(serial)),
+            Some(StyleRequest::NumFormatOnly(NumFormat::Code(code.to_owned()))),
+        )
+    }
+
+    /// As [`Self::set_datetime_num_format`] for an elapsed time in days.
+    pub(crate) fn set_duration_num_format(self, days: f64, code: &str) -> Result<()> {
+        if !days.is_finite() || days < 0.0 {
+            return Err(Error::invalid_argument(Some(self.at.to_string()), "duration must be finite and nonnegative".into()));
+        }
+        self.edit(
+            CellOp::Number(crate::worksheet::format_number(days)),
+            Some(StyleRequest::NumFormatOnly(NumFormat::Code(code.to_owned()))),
+        )
+    }
+
     /// Writes a date/time with a format (whose number format should be a
     /// date or time format).
     pub fn set_datetime_with_format(self, value: ExcelDateTime, format: &Format) -> Result<()> {
