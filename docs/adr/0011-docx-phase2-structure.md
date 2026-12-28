@@ -1114,3 +1114,15 @@ The schema admits the full u32 input range for percentages, twips and heights.
 Empty dimensions and zero spans give `InvalidValue`. A row must cover exactly
 the grid and each continuation must match the start column and span of a restart
 or continuation immediately above it, otherwise insertion returns `InconsistentGrid`.
+
+### ADR-0038 G3b — Table and cell formatting (post-acceptance)
+
+`insert_table` accepts optional `TableSpec.borders` (`TableBorders`), `shading`
+(`Shading`) and `cell_margins` (`CellMargins`). Each `CellSpec` can override these
+with `borders` (`CellBorders`), `shading` and `margins`. Both border sets use
+`Border` for top, left, bottom, right, inside_h and inside_v. Cells also support
+tl2br and tr2bl. Margins use `TableWidth` on the four physical sides.
+Absent sides and empty groups are omitted. The writer uses paragraph border
+and shading attributes and ECMA sequence order, without start/end or theme
+attributes. The existing depth check includes the extra level for cell sides
+and refuses with `Core(TooDeep)` before insertion. Grid checks are unchanged.
