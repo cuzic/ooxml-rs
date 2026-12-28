@@ -6,11 +6,12 @@
     "s1b は owner の作業の目印（blocked_owner）。owner が終えたら state を merged にする。",
     "dg* は ADR-0038（docx 互換 API）の Rust 側の不足 G1–G12（#726）。仕様は docs/tasks/dg*.md。",
     "max_parallel 6（2026-12-28）: docx（dg*）と PptxGenJS（m1u*）は触るクレートが別なので、交互に並べて両方を同時に進める。",
-    "dg* の verify は heavy.sh を通さない（2026-12-28 owner）: 1 クレートの test/clippy は AGENTS.md の heavy の対象外。3 回の順番待ちで 1 時間止まっていた。"
+    "dg* の verify は heavy.sh を通さない（2026-12-28 owner）: 1 クレートの test/clippy は AGENTS.md の heavy の対象外。3 回の順番待ちで 1 時間止まっていた。",
+    "PATH の先頭はループ専用の venv（python-pptx==1.0.2。e2e の read-back が python3 -I で使う。2026-12-28）。無いときは uv venv で作る。"
   ],
   "max_parallel": 6,
   "env": {
-    "PATH": "$HOME/.cargo/bin:$PATH",
+    "PATH": "$HOME/.local/share/ooxml-rs-loop/venv/bin:$HOME/.cargo/bin:$PATH",
     "CARGO_BUILD_JOBS": "8"
   },
   "tasks": [
