@@ -45,7 +45,7 @@ mod view;
 mod cell_styles;
 pub(super) mod truncate;
 mod fast;
-mod allowed;
+pub(crate) mod allowed;
 mod history;
 pub(crate) mod splice;
 mod structural_calc;

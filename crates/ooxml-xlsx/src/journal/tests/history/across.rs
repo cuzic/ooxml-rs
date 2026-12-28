@@ -24,6 +24,7 @@ use crate::journal::sheets::SheetMutant;
 use super::super::model::ProbeOp;
 use super::super::barrier::barrier;
 use super::super::oracle1::{NameG, TableG, name_g_s, table_g_s};
+mod table;
 
 #[derive(Clone, Debug)]
 enum AOp {

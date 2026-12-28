@@ -6,6 +6,7 @@
 //! writes. For parents with alternate content, the dry run uses the same
 //! rank-based placement as the write (ADR-0020 U3).
 
+use core::fmt::NumBuffer;
 use ooxml_core::name::MC_ALTERNATE_CONTENT;
 use ooxml_core::{ChildOf, Content, ElementSpec, LensMut, QName, RawItem, RawNode};
 use ooxml_schema::wml::{
@@ -84,6 +85,255 @@ macro_rules! lexical_enum {
             }
         }
     };
+}
+
+pub(crate) use lexical_enum;
+
+lexical_enum!(
+    /// `ST_Border` line styles (excluding art borders).
+    BorderStyle {
+        /// `nil`
+        Nil = "nil",
+        /// `none`
+        None = "none",
+        /// `single`
+        Single = "single",
+        /// `thick`
+        Thick = "thick",
+        /// `double`
+        Double = "double",
+        /// `dotted`
+        Dotted = "dotted",
+        /// `dashed`
+        Dashed = "dashed",
+        /// `dotDash`
+        DotDash = "dotDash",
+        /// `dotDotDash`
+        DotDotDash = "dotDotDash",
+        /// `triple`
+        Triple = "triple",
+        /// `thinThickSmallGap`
+        ThinThickSmallGap = "thinThickSmallGap",
+        /// `thickThinSmallGap`
+        ThickThinSmallGap = "thickThinSmallGap",
+        /// `thinThickThinSmallGap`
+        ThinThickThinSmallGap = "thinThickThinSmallGap",
+        /// `thinThickMediumGap`
+        ThinThickMediumGap = "thinThickMediumGap",
+        /// `thickThinMediumGap`
+        ThickThinMediumGap = "thickThinMediumGap",
+        /// `thinThickThinMediumGap`
+        ThinThickThinMediumGap = "thinThickThinMediumGap",
+        /// `thinThickLargeGap`
+        ThinThickLargeGap = "thinThickLargeGap",
+        /// `thickThinLargeGap`
+        ThickThinLargeGap = "thickThinLargeGap",
+        /// `thinThickThinLargeGap`
+        ThinThickThinLargeGap = "thinThickThinLargeGap",
+        /// `wave`
+        Wave = "wave",
+        /// `doubleWave`
+        DoubleWave = "doubleWave",
+        /// `dashSmallGap`
+        DashSmallGap = "dashSmallGap",
+        /// `dashDotStroked`
+        DashDotStroked = "dashDotStroked",
+        /// `threeDEmboss`
+        ThreeDEmboss = "threeDEmboss",
+        /// `threeDEngrave`
+        ThreeDEngrave = "threeDEngrave",
+        /// `outset`
+        Outset = "outset",
+        /// `inset`
+        Inset = "inset",
+    }
+);
+
+lexical_enum!(
+    /// `ST_Shd`.
+    ShadingPattern {
+        /// `nil`
+        Nil = "nil",
+        /// `clear`
+        Clear = "clear",
+        /// `solid`
+        Solid = "solid",
+        /// `horzStripe`
+        HorzStripe = "horzStripe",
+        /// `vertStripe`
+        VertStripe = "vertStripe",
+        /// `reverseDiagStripe`
+        ReverseDiagStripe = "reverseDiagStripe",
+        /// `diagStripe`
+        DiagStripe = "diagStripe",
+        /// `horzCross`
+        HorzCross = "horzCross",
+        /// `diagCross`
+        DiagCross = "diagCross",
+        /// `thinHorzStripe`
+        ThinHorzStripe = "thinHorzStripe",
+        /// `thinVertStripe`
+        ThinVertStripe = "thinVertStripe",
+        /// `thinReverseDiagStripe`
+        ThinReverseDiagStripe = "thinReverseDiagStripe",
+        /// `thinDiagStripe`
+        ThinDiagStripe = "thinDiagStripe",
+        /// `thinHorzCross`
+        ThinHorzCross = "thinHorzCross",
+        /// `thinDiagCross`
+        ThinDiagCross = "thinDiagCross",
+        /// `pct5`
+        Pct5 = "pct5",
+        /// `pct10`
+        Pct10 = "pct10",
+        /// `pct12`
+        Pct12 = "pct12",
+        /// `pct15`
+        Pct15 = "pct15",
+        /// `pct20`
+        Pct20 = "pct20",
+        /// `pct25`
+        Pct25 = "pct25",
+        /// `pct30`
+        Pct30 = "pct30",
+        /// `pct35`
+        Pct35 = "pct35",
+        /// `pct37`
+        Pct37 = "pct37",
+        /// `pct40`
+        Pct40 = "pct40",
+        /// `pct45`
+        Pct45 = "pct45",
+        /// `pct50`
+        Pct50 = "pct50",
+        /// `pct55`
+        Pct55 = "pct55",
+        /// `pct60`
+        Pct60 = "pct60",
+        /// `pct62`
+        Pct62 = "pct62",
+        /// `pct65`
+        Pct65 = "pct65",
+        /// `pct70`
+        Pct70 = "pct70",
+        /// `pct75`
+        Pct75 = "pct75",
+        /// `pct80`
+        Pct80 = "pct80",
+        /// `pct85`
+        Pct85 = "pct85",
+        /// `pct87`
+        Pct87 = "pct87",
+        /// `pct90`
+        Pct90 = "pct90",
+        /// `pct95`
+        Pct95 = "pct95",
+    }
+);
+
+lexical_enum!(
+    /// `ST_TabJc`.
+    TabKind {
+        /// `clear`
+        Clear = "clear",
+        /// `start`
+        Start = "start",
+        /// `center`
+        Center = "center",
+        /// `end`
+        End = "end",
+        /// `decimal`
+        Decimal = "decimal",
+        /// `bar`
+        Bar = "bar",
+        /// `num`
+        Num = "num",
+        /// `left`
+        Left = "left",
+        /// `right`
+        Right = "right",
+    }
+);
+
+lexical_enum!(
+    /// `ST_TabTlc`.
+    TabLeader {
+        /// `none`
+        None = "none",
+        /// `dot`
+        Dot = "dot",
+        /// `hyphen`
+        Hyphen = "hyphen",
+        /// `underscore`
+        Underscore = "underscore",
+        /// `heavy`
+        Heavy = "heavy",
+        /// `middleDot`
+        MiddleDot = "middleDot",
+    }
+);
+
+/// A line border (CT_Border).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Border {
+    /// `w:val`
+    pub style: BorderStyle,
+    /// eighth-points
+    pub size: u8,
+    /// points
+    pub space: u32,
+    /// `w:color`
+    pub color: Color,
+}
+
+/// Foreground pattern and background fill (CT_Shd).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shading {
+    /// `w:val`
+    pub pattern: ShadingPattern,
+    /// `w:color`
+    pub color: Color,
+    /// `w:fill`
+    pub fill: Color,
+}
+
+/// One paragraph tab stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TabStop {
+    /// `w:val`
+    pub kind: TabKind,
+    /// twips
+    pub position: i32,
+    /// `w:leader`
+    pub leader: Option<TabLeader>,
+}
+
+/// Paragraph borders in schema order.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct ParagraphBorders {
+    /// `w:top`
+    pub top: Option<Border>,
+    /// `w:left`
+    pub left: Option<Border>,
+    /// `w:bottom`
+    pub bottom: Option<Border>,
+    /// `w:right`
+    pub right: Option<Border>,
+    /// `w:between`
+    pub between: Option<Border>,
+    /// `w:bar`
+    pub bar: Option<Border>,
+}
+
+/// Language tags for the three script groups.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct Lang {
+    /// `w:val`
+    pub val: Option<String>,
+    /// `w:eastAsia`
+    pub east_asia: Option<String>,
+    /// `w:bidi`
+    pub bidi: Option<String>,
 }
 
 lexical_enum!(
@@ -195,6 +445,22 @@ pub enum FirstLine {
 /// ..RunFormat::default() }`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunFormat {
+    /// `w:caps`
+    pub caps: Prop<bool>,
+    /// `w:smallCaps`
+    pub small_caps: Prop<bool>,
+    /// `w:dstrike`
+    pub double_strike: Prop<bool>,
+    /// `w:spacing` in twips
+    pub char_spacing: Prop<i32>,
+    /// `w:kern`
+    pub kern: Prop<HalfPoints>,
+    /// `w:lang`
+    pub lang: Prop<Lang>,
+    /// `w:bdr`
+    pub border: Prop<Border>,
+    /// `w:shd`
+    pub shading: Prop<Shading>,
     /// `w:b`
     pub bold: Prop<bool>,
     /// `w:bCs`
@@ -224,6 +490,20 @@ pub struct RunFormat {
 /// Paragraph properties to write (ADR-0007 §4). `Default` keeps everything.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ParagraphFormat {
+    /// `w:pageBreakBefore`
+    pub page_break_before: Prop<bool>,
+    /// `w:widowControl`
+    pub widow_control: Prop<bool>,
+    /// `w:bidi`
+    pub bidi: Prop<bool>,
+    /// `w:outlineLvl`
+    pub outline_level: Prop<u8>,
+    /// `w:pBdr` (replace all sides)
+    pub borders: Prop<ParagraphBorders>,
+    /// `w:shd`
+    pub shading: Prop<Shading>,
+    /// `w:tabs` (replace all stops, at least one)
+    pub tabs: Prop<Vec<TabStop>>,
     /// `w:jc`
     pub alignment: Prop<Alignment>,
     /// `w:spacing/@w:before`, twips
@@ -251,6 +531,20 @@ pub struct ParagraphFormat {
 /// Which property element (dispatches to its generated type).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
+    Caps,
+    SmallCaps,
+    DoubleStrike,
+    CharSpacing,
+    Kern,
+    Languages,
+    Border,
+    Shading,
+    PageBreakBefore,
+    WidowControl,
+    BiDi,
+    OutlineLevel,
+    ParagraphBorders,
+    Tabs,
     RStyle,
     RFonts,
     B,
@@ -279,6 +573,20 @@ pub(crate) enum Kind {
 impl Kind {
     fn qname(self) -> QName {
         match self {
+            Kind::Caps => wml::Caps::QNAME,
+            Kind::SmallCaps => wml::SmallCaps::QNAME,
+            Kind::DoubleStrike => wml::DoubleStrike::QNAME,
+            Kind::CharSpacing => wml::Spacing::QNAME,
+            Kind::Kern => wml::Kern::QNAME,
+            Kind::Languages => wml::Languages::QNAME,
+            Kind::Border => wml::Border::QNAME,
+            Kind::Shading => wml::Shading::QNAME,
+            Kind::PageBreakBefore => wml::PageBreakBefore::QNAME,
+            Kind::WidowControl => wml::WidowControl::QNAME,
+            Kind::BiDi => wml::BiDi::QNAME,
+            Kind::OutlineLevel => wml::OutlineLevel::QNAME,
+            Kind::ParagraphBorders => wml::ParagraphBorders::QNAME,
+            Kind::Tabs => wml::Tabs::QNAME,
             Kind::RStyle => RunStyle::QNAME,
             Kind::RFonts => RunFonts::QNAME,
             Kind::B => Bold::QNAME,
@@ -311,9 +619,79 @@ const fn w(local: &'static str) -> QName {
 }
 const VAL: QName = w("val");
 
+type Attributes = Vec<(QName, String)>;
+
+pub(crate) fn shading_attrs(shd: Shading) -> Attributes {
+    vec![
+        (VAL, shd.pattern.as_str().into()),
+        (w("color"), shd.color.lexical()),
+        (w("fill"), shd.fill.lexical()),
+    ]
+}
+
+pub(crate) fn border_attrs(b: Border) -> Attributes {
+    vec![
+        (VAL, b.style.as_str().into()),
+        (w("sz"), b.size.format_into(&mut NumBuffer::new()).into()),
+        (w("space"), b.space.format_into(&mut NumBuffer::new()).into()),
+        (w("color"), b.color.lexical()),
+    ]
+}
+
+#[derive(Clone, Debug)]
+struct PropertyChild {
+    name: QName,
+    attrs: Attributes,
+}
+
+// Compare according to the property type. In particular, w:val can also
+// be an opaque string (e.g. a style id or a language tag).
+fn matches_attr(kind: Kind, node: &RawNode, q: QName, want: &str) -> bool {
+    let Some(actual) = node.attr(q) else { return false };
+    if actual == want {
+        return true;
+    }
+    match (kind, q.local) {
+        (Kind::CharSpacing | Kind::Kern | Kind::OutlineLevel, "val")
+        | (Kind::Border | Kind::ParagraphBorders, "sz" | "space")
+        | (Kind::Tabs, "pos") => actual.trim().parse::<i64>().is_ok_and(|n| Ok(n) == want.parse()),
+        (Kind::Border | Kind::ParagraphBorders | Kind::Shading, "color")
+        | (Kind::Shading, "fill") => {
+            // ST_HexColorRGB is hexBinary. Only XML whitespace may surround the digits.
+            want.len() == 6 && ooxml_core::value::trim_xml_ws(actual).eq_ignore_ascii_case(want)
+        }
+        _ => false,
+    }
+}
+
+fn is_format_trivia(item: &RawItem) -> bool {
+    match item {
+        RawItem::Markup(_) => true,
+        RawItem::Text(t) => t.is_whitespace() && !t.is_cdata(),
+        RawItem::Element(_) => false,
+    }
+}
+
+impl PropertyChild {
+    fn matches(&self, kind: Kind, e: &RawNode) -> bool {
+        e.is(self.name) && e.children().iter().all(is_format_trivia)
+            && e.attrs().iter().filter(|a| !a.name().is_namespace_declaration()).count() == self.attrs.len()
+            && self.attrs.iter().all(|(q, v)| matches_attr(kind, e, *q, v))
+    }
+
+    fn insert<E: ElementSpec, C: ChildOf<E>>(&self, parent: &mut LensMut<'_, E>) -> Result<()> {
+        let mut child = parent.insert::<C>()?;
+        for (q, value) in &self.attrs {
+            child.set_attr(*q, value)?;
+        }
+        Ok(())
+    }
+}
+
 /// The planned change of one property element.
 #[derive(Clone, Debug)]
 pub(crate) struct PropPlan {
+    children: Option<Vec<PropertyChild>>,
     pub kind: Kind,
     /// Item index of the existing element in its container.
     pub existing: Option<usize>,
@@ -329,6 +707,10 @@ pub(crate) struct ContainerPlan {
 }
 
 impl ContainerPlan {
+    pub(crate) fn has_nested_children(&self) -> bool {
+        self.props.iter().any(|op| op.children.as_ref().is_some_and(|c| !c.is_empty()))
+    }
+
     /// Does the plan only remove (elements or attributes)? Only then can it
     /// leave its container empty, and the empty container be removed.
     pub(crate) fn removes_only(&self) -> bool {
@@ -405,19 +787,53 @@ impl<'a> Planner<'a> {
         // drop no-op sets and removals of absent attributes
         let set: Vec<(QName, String)> = set
             .into_iter()
-            .filter(|(q, v)| existing.is_none_or(|(_, e)| e.attr(*q) != Some(v.as_str())))
+            .filter(|(q, v)| existing.is_none_or(|(_, e)| !matches_attr(kind, e, *q, v)))
             .collect();
         let remove: Vec<QName> =
             remove.into_iter().filter(|q| existing.is_some_and(|(_, e)| e.attr(*q).is_some())).collect();
-        if set.is_empty() && remove.is_empty() {
+        if set.is_empty() && remove.is_empty() && !(kind == Kind::Languages && existing.is_none()) {
             return;
         }
-        self.plan.props.push(PropPlan { kind, existing: existing.map(|(i, _)| i), remove_element: false, set, remove });
+        self.plan.props.push(PropPlan { children: None, kind, existing: existing.map(|(i, _)| i), remove_element: false, set, remove });
+    }
+
+    fn replace_children(&mut self, kind: Kind, children: Vec<PropertyChild>) -> Result<()> {
+        let existing = self.existing(kind)?;
+        if let Some((_, node)) = existing {
+            let mut desired = children.iter();
+            let same = node.children().iter().all(|item| match item {
+                RawItem::Element(e) => desired.next().is_some_and(|child| child.matches(kind, e)),
+                other => is_format_trivia(other),
+            });
+            if same && desired.next().is_none() {
+                return Ok(());
+            }
+        }
+        self.plan.props.push(PropPlan {
+            kind, existing: existing.map(|(i, _)| i), children: Some(children),
+            remove_element: false, set: vec![], remove: vec![],
+        });
+        Ok(())
+    }
+
+    fn shading(&mut self, prop: &Prop<Shading>) -> Result<()> {
+        match prop {
+            Prop::Keep => {}
+            Prop::Clear => self.clear(Kind::Shading)?,
+            Prop::Set(shd) => {
+                let attrs = shading_attrs(*shd);
+                self.push(Kind::Shading, self.existing(Kind::Shading)?, attrs, vec![
+                    w("themeColor"), w("themeTint"), w("themeShade"),
+                    w("themeFill"), w("themeFillTint"), w("themeFillShade"),
+                ]);
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn clear(&mut self, kind: Kind) -> Result<()> {
         if let Some((i, _)) = self.existing(kind)? {
-            self.plan.props.push(PropPlan { kind, existing: Some(i), remove_element: true, set: vec![], remove: vec![] });
+            self.plan.props.push(PropPlan { children: None, kind, existing: Some(i), remove_element: true, set: vec![], remove: vec![] });
         }
         Ok(())
     }
@@ -435,7 +851,7 @@ impl<'a> Planner<'a> {
                 match ex {
                     // `<w:b/>` for true: a new element needs no attribute
                     None if *v => {
-                        self.plan.props.push(PropPlan { kind, existing: None, remove_element: false, set, remove: vec![] });
+                        self.plan.props.push(PropPlan { children: None, kind, existing: None, remove_element: false, set, remove: vec![] });
                     }
                     _ => self.push(kind, ex, set, remove),
                 }
@@ -470,7 +886,7 @@ impl<'a> Planner<'a> {
         {
             let left = e.attrs().iter().filter(|a| !a.name().is_namespace_declaration()).filter(|a| !remove.iter().any(|q| a.name().is(*q))).count();
             if left == 0 && has_only_layout_whitespace(e) && remove.iter().any(|q| e.attr(*q).is_some()) {
-                self.plan.props.push(PropPlan { kind, existing: Some(i), remove_element: true, set: vec![], remove: vec![] });
+                self.plan.props.push(PropPlan { children: None, kind, existing: Some(i), remove_element: true, set: vec![], remove: vec![] });
                 return Ok(());
             }
         }
@@ -487,9 +903,47 @@ fn lexical<T: Copy>(p: &Prop<T>, s: impl Fn(T) -> &'static str) -> Prop<String> 
     }
 }
 
+fn numeric<T: Copy + Into<i64>>(prop: &Prop<T>) -> Prop<String> {
+    match *prop {
+        Prop::Keep => Prop::Keep,
+        Prop::Clear => Prop::Clear,
+        Prop::Set(v) => Prop::Set(v.into().format_into(&mut NumBuffer::new()).into()),
+    }
+}
+
 /// Plans a [`RunFormat`] against a run's `w:rPr` (or none).
 pub(crate) fn plan_run(rpr: Option<&RawNode>, f: &RunFormat) -> Result<ContainerPlan> {
     let mut pl = Planner::new(rpr);
+    pl.on_off(Kind::Caps, &f.caps)?;
+    pl.on_off(Kind::SmallCaps, &f.small_caps)?;
+    pl.on_off(Kind::DoubleStrike, &f.double_strike)?;
+    pl.val(Kind::CharSpacing, numeric(&f.char_spacing), &[])?;
+    pl.shading(&f.shading)?;
+    match &f.lang {
+        Prop::Keep => {}
+        Prop::Clear => pl.clear(Kind::Languages)?,
+        Prop::Set(lang) => {
+            let mut set = Vec::new();
+            let mut remove = Vec::new();
+            for (q, tag) in [(VAL, &lang.val), (w("eastAsia"), &lang.east_asia), (w("bidi"), &lang.bidi)] {
+                if let Some(tag) = tag {
+                    if let Some((_, ch)) = ooxml_core::value::first_invalid_xml_char(tag) {
+                        return Err(Error::InvalidXmlChar { ch });
+                    }
+                    set.push((q, tag.clone()));
+                } else {
+                    remove.push(q);
+                }
+            }
+            pl.push(Kind::Languages, pl.existing(Kind::Languages)?, set, remove);
+        }
+    }
+    match f.border {
+        Prop::Keep => {}
+        Prop::Clear => pl.clear(Kind::Border)?,
+        Prop::Set(b) => pl.push(Kind::Border, pl.existing(Kind::Border)?, border_attrs(b),
+            vec![w("themeColor"), w("themeTint"), w("themeShade"), w("shadow"), w("frame")]),
+    }
     pl.on_off(Kind::B, &f.bold)?;
     pl.on_off(Kind::BCs, &f.bold_cs)?;
     pl.on_off(Kind::I, &f.italic)?;
@@ -509,15 +963,17 @@ pub(crate) fn plan_run(rpr: Option<&RawNode>, f: &RunFormat) -> Result<Container
     } else if f.color == Prop::Clear {
         pl.clear(Kind::Color)?;
     }
-    for (kind, p) in [(Kind::Sz, &f.size), (Kind::SzCs, &f.size_cs)] {
+    for (kind, p) in [(Kind::Kern, &f.kern), (Kind::Sz, &f.size), (Kind::SzCs, &f.size_cs)] {
         let v = match p {
             Prop::Set(h) => {
                 let ex = pl.existing(kind)?;
                 // numeric comparison: `24` and `24.0` are not both integers, so raw equality is used after trimming
-                if ex.is_some_and(|(_, e)| e.attr(VAL).map(str::trim) == Some(h.get().to_string().as_str())) {
+                let mut buf = NumBuffer::new();
+                let value = h.get().format_into(&mut buf);
+                if ex.is_some_and(|(_, e)| e.attr(VAL).map(str::trim) == Some(value)) {
                     continue;
                 }
-                Prop::Set(h.get().to_string())
+                Prop::Set(value.into())
             }
             Prop::Clear => Prop::Clear,
             Prop::Keep => Prop::Keep,
@@ -574,6 +1030,46 @@ fn active(v: &Option<String>, autospacing: bool) -> bool {
 /// Plans a [`ParagraphFormat`] against a paragraph's `w:pPr` (or none).
 pub(crate) fn plan_paragraph(ppr: Option<&RawNode>, f: &ParagraphFormat, inherited: Inherited<'_>) -> Result<ContainerPlan> {
     let mut pl = Planner::new(ppr);
+    pl.on_off(Kind::PageBreakBefore, &f.page_break_before)?;
+    pl.on_off(Kind::WidowControl, &f.widow_control)?;
+    pl.on_off(Kind::BiDi, &f.bidi)?;
+    pl.val(Kind::OutlineLevel, numeric(&f.outline_level), &[])?;
+    pl.shading(&f.shading)?;
+    match &f.borders {
+        Prop::Keep => {}
+        Prop::Clear => pl.clear(Kind::ParagraphBorders)?,
+        Prop::Set(b) => {
+            let mut sides = Vec::new();
+            for (name, side) in [
+                (wml::TopBorder::QNAME, b.top), (wml::LeftBorder::QNAME, b.left),
+                (wml::BottomBorder::QNAME, b.bottom), (wml::RightBorder::QNAME, b.right),
+                (wml::BetweenBorder::QNAME, b.between), (wml::BarBorder::QNAME, b.bar),
+            ] {
+                if let Some(border) = side {
+                    sides.push(PropertyChild { name, attrs: border_attrs(border) });
+                }
+            }
+            pl.replace_children(Kind::ParagraphBorders, sides)?;
+        }
+    }
+    match &f.tabs {
+        Prop::Keep => {}
+        Prop::Clear => pl.clear(Kind::Tabs)?,
+        Prop::Set(stops) => {
+            if stops.is_empty() {
+                return Err(Error::InvalidValue { what: "tabs", value: "[]".into() });
+            }
+            let children = stops.iter().map(|stop| {
+                let mut attrs = vec![(VAL, stop.kind.as_str().into()),
+                    (w("pos"), stop.position.format_into(&mut NumBuffer::new()).into())];
+                if let Some(leader) = stop.leader {
+                    attrs.push((w("leader"), leader.as_str().into()));
+                }
+                PropertyChild { name: wml::TabStop::QNAME, attrs }
+            }).collect();
+            pl.replace_children(Kind::Tabs, children)?;
+        }
+    }
     pl.on_off(Kind::KeepNext, &f.keep_next)?;
     pl.on_off(Kind::KeepLines, &f.keep_lines)?;
     // spacing
@@ -751,6 +1247,14 @@ fn apply_one<E: ElementSpec, C: ChildOf<E>>(parent: &mut LensMut<'_, E>, op: &Pr
 fn check_rpr(rpr: &LensMut<'_, RunProperties>, op: &PropPlan) -> ooxml_core::Result<()> {
     let idx = slot_index::<RunProperties>(rpr.node(), op.kind.qname());
     dispatch!(op.kind, check_one (rpr, idx);
+        Caps => wml::Caps,
+        SmallCaps => wml::SmallCaps,
+        DoubleStrike => wml::DoubleStrike,
+        CharSpacing => wml::Spacing,
+        Kern => wml::Kern,
+        Languages => wml::Languages,
+        Border => wml::Border,
+        Shading => wml::Shading,
         RStyle => RunStyle, RFonts => RunFonts, B => Bold, BCs => BoldComplexScript, I => Italic,
         ICs => ItalicComplexScript, Strike => Strike, Color => ColorEl, Sz => FontSize,
         SzCs => FontSizeComplexScript, Highlight => HighlightEl, U => UnderlineEl, VertAlign => VerticalTextAlignment)
@@ -758,6 +1262,14 @@ fn check_rpr(rpr: &LensMut<'_, RunProperties>, op: &PropPlan) -> ooxml_core::Res
 
 pub(crate) fn apply_rpr(rpr: &mut LensMut<'_, RunProperties>, op: &PropPlan) -> Result<()> {
     dispatch!(op.kind, apply_one (rpr, op);
+        Caps => wml::Caps,
+        SmallCaps => wml::SmallCaps,
+        DoubleStrike => wml::DoubleStrike,
+        CharSpacing => wml::Spacing,
+        Kern => wml::Kern,
+        Languages => wml::Languages,
+        Border => wml::Border,
+        Shading => wml::Shading,
         RStyle => RunStyle, RFonts => RunFonts, B => Bold, BCs => BoldComplexScript, I => Italic,
         ICs => ItalicComplexScript, Strike => Strike, Color => ColorEl, Sz => FontSize,
         SzCs => FontSizeComplexScript, Highlight => HighlightEl, U => UnderlineEl, VertAlign => VerticalTextAlignment)
@@ -779,12 +1291,54 @@ pub(crate) fn apply_section(sect: &mut LensMut<'_, SectionProperties>, plan: &Co
 fn check_ppr(ppr: &LensMut<'_, ParagraphProperties>, op: &PropPlan) -> ooxml_core::Result<()> {
     let idx = slot_index::<ParagraphProperties>(ppr.node(), op.kind.qname());
     dispatch!(op.kind, check_one (ppr, idx);
+        PageBreakBefore => wml::PageBreakBefore,
+        WidowControl => wml::WidowControl,
+        BiDi => wml::BiDi,
+        OutlineLevel => wml::OutlineLevel,
+        ParagraphBorders => wml::ParagraphBorders,
+        Shading => wml::Shading,
+        Tabs => wml::Tabs,
         PStyle => ParagraphStyleId, KeepNext => KeepNext, KeepLines => KeepLines, Spacing => SpacingBetweenLines,
         Ind => Indentation, Jc => Justification)
 }
 
 pub(crate) fn apply_ppr(ppr: &mut LensMut<'_, ParagraphProperties>, op: &PropPlan) -> Result<()> {
+    if let Some(children) = &op.children {
+        match op.kind {
+            Kind::Tabs => {
+                let mut tabs = ppr.get_or_insert::<wml::Tabs>()?;
+                tabs.remove_range(0..tabs.node().children().len());
+                for child in children {
+                    child.insert::<_, wml::TabStop>(&mut tabs)?;
+                }
+            }
+            Kind::ParagraphBorders => {
+                let mut borders = ppr.get_or_insert::<wml::ParagraphBorders>()?;
+                borders.remove_range(0..borders.node().children().len());
+                for child in children {
+                    match child.name {
+                        wml::TopBorder::QNAME => child.insert::<_, wml::TopBorder>(&mut borders)?,
+                        wml::LeftBorder::QNAME => child.insert::<_, wml::LeftBorder>(&mut borders)?,
+                        wml::BottomBorder::QNAME => child.insert::<_, wml::BottomBorder>(&mut borders)?,
+                        wml::RightBorder::QNAME => child.insert::<_, wml::RightBorder>(&mut borders)?,
+                        wml::BetweenBorder::QNAME => child.insert::<_, wml::BetweenBorder>(&mut borders)?,
+                        wml::BarBorder::QNAME => child.insert::<_, wml::BarBorder>(&mut borders)?,
+                        _ => unreachable!("unknown border side"),
+                    }
+                }
+            }
+            _ => unreachable!("only tabs and borders have children"),
+        }
+        return Ok(());
+    }
     dispatch!(op.kind, apply_one (ppr, op);
+        PageBreakBefore => wml::PageBreakBefore,
+        WidowControl => wml::WidowControl,
+        BiDi => wml::BiDi,
+        OutlineLevel => wml::OutlineLevel,
+        ParagraphBorders => wml::ParagraphBorders,
+        Shading => wml::Shading,
+        Tabs => wml::Tabs,
         PStyle => ParagraphStyleId, KeepNext => KeepNext, KeepLines => KeepLines, Spacing => SpacingBetweenLines,
         Ind => Indentation, Jc => Justification)
 }
@@ -793,7 +1347,7 @@ pub(crate) fn apply_ppr(ppr: &mut LensMut<'_, ParagraphProperties>, op: &PropPla
 /// `set_attr` will need a prefixed WML binding)?
 fn adds_attribute(container: Option<&RawNode>, op: &PropPlan) -> bool {
     let el = op.existing.and_then(|i| container?.children().get(i)?.as_element());
-    op.set.iter().any(|(q, _)| el.is_none_or(|e| e.attr(*q).is_none()))
+    op.children.as_ref().is_some_and(|c| !c.is_empty()) || op.set.iter().any(|(q, _)| el.is_none_or(|e| e.attr(*q).is_none()))
 }
 
 impl Document {
@@ -1012,6 +1566,13 @@ impl Document {
     pub(crate) fn write_para_plan(&mut self, p: ParaRef, plan: &ContainerPlan) -> Result<()> {
         let max_depth = self.pkg.parse_options().max_depth;
         self.with_para(p, |para| {
+            // Replacements start from an empty property, so only depth and
+            // prefix binding can prevent inserting the planned children.
+            if plan.has_nested_children()
+                && para.path().len() + 4 > max_depth
+            {
+                return Err(Error::Core(ooxml_core::Error::TooDeep { limit: max_depth, position: 0 }));
+            }
             if para.node().elements().any(is::<ParagraphProperties>) {
                 let ppr = para.child_mut::<ParagraphProperties>().expect("exists");
                 for op in &plan.props {

@@ -750,7 +750,7 @@ fn a_refused_sheet_state_changes_nothing() {
 fn journal_state_sessions(base: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     use super::barrier2::on;
     use crate::SheetState::{Hidden, VeryHidden, Visible};
-    use crate::journal::op::BarrierCall::SetSheetState;
+    use crate::journal::op::BarrierCall::{SetActiveSheet, SetSheetState};
     let mut j = open(base, None);
     let mut outs = Vec::new();
     let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
@@ -769,6 +769,8 @@ fn journal_state_sessions(base: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     step(&mut j, &[on(1, SetSheetState(Visible)), on(0, SetSheetState(Hidden)), num("A1", 4.0)], "the first visible sheet hidden")?;
     step(&mut j, &[on(0, SetSheetState(Visible)), ws("A9", "x"), on(1, SetSheetState(VeryHidden))], "shown again, another very hidden")?;
     step(&mut j, &[on(1, SetSheetState(Visible)), on(0, SetSheetState(VeryHidden)), on(0, SetSheetState(Visible)), ws("A10", "y")], "very hidden and shown")?;
+    step(&mut j, &[on(1, SetActiveSheet), ws("A11", "z"), on(1, SetSheetState(Hidden))], "active sheet, then hidden")?;
+    step(&mut j, &[on(1, SetSheetState(Visible)), on(1, SetActiveSheet), on(0, SetActiveSheet), num("A2", 5.0)], "active sheet moved back")?;
     Ok(outs)
 }
 
