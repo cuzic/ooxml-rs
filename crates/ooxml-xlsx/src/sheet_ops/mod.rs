@@ -1503,12 +1503,11 @@ impl Workbook {
 
     // ADR-0039 G-R6 / G-W7
 
-    /// The 0-based index in `activeTab` of the first `workbookView` that has one; 0 when there is
-    /// none (openpyxl `WorkbookPackage.active`). Not clamped: an index past the last sheet is
-    /// returned as stored (openpyxl's `wb.active` is then `None`).
+    /// The 0-based `activeTab` of the first `workbookView` (0 when it has none or there is no
+    /// view: openpyxl, Excel and `remap_views` read view 0 only). Not clamped: an index past the
+    /// last sheet is returned as stored (openpyxl's `wb.active` is then `None`).
     pub fn active_sheet(&mut self) -> Result<usize> {
-        let views = self.workbook_views()?;
-        match views.iter().map(|v| v[5].trim()).find(|v| !v.is_empty()) {
+        match self.workbook_views()?.first().map(|v| v[5].trim().to_owned()).filter(|v| !v.is_empty()) {
             None => Ok(0),
             Some(v) => v.parse().map_err(|_| malformed("invalid activeTab")),
         }
@@ -1516,12 +1515,21 @@ impl Workbook {
 
     /// Makes a visible sheet the active one: `activeTab` of the first `workbookView` (created with
     /// `bookViews` when absent) and `tabSelected` on that sheet only, as a hide does. A hidden
-    /// sheet is [`Error::InvalidSetting`] (openpyxl: "Only visible sheets can be made active").
+    /// sheet is [`Error::InvalidSetting`] (openpyxl: "Only visible sheets can be made active"); an
+    /// `mc:AlternateContent` in `bookViews` is refused as `set_workbook_views` does.
     pub fn set_active_sheet(&mut self, sheet: &str) -> Result<()> {
         self.structural_guard()?;
         let i = self.sheet_pos(sheet)?;
         if !self.sheets[i].visible {
             return Err(Error::InvalidSetting { what: "active sheet".into(), reason: format!("{} is not visible", self.sheets[i].name) });
+        }
+        {
+            let doc = self.pkg.xml_part(&self.workbook_part)?;
+            let workbook = doc.lens::<sml::Workbook>()?;
+            crate::worksheet::refuse_alternate_content(workbook.raw(), sml::BookViews::QNAME)?;
+            if let Some(views) = workbook.child::<sml::BookViews>() {
+                crate::worksheet::refuse_alternate_content(views.raw(), sml::WorkbookViewElement::QNAME)?;
+            }
         }
         if self.active_sheet()? == i {
             return Ok(());

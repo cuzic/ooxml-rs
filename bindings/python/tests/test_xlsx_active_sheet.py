@@ -57,3 +57,23 @@ def test_openpyxl_reads_the_same_active_sheet() -> None:
     wb.set_active_sheet("C")
     loaded = openpyxl.load_workbook(io.BytesIO(wb.to_bytes()))
     assert loaded.active.title == "C"
+
+
+def test_hidden_sheet_is_refused_unchanged() -> None:
+    src = io.BytesIO(_three().to_bytes())
+    out = io.BytesIO()
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(out, "w") as zout:
+        for item in zin.infolist():
+            body = zin.read(item.filename)
+            if item.filename == "xl/workbook.xml":
+                assert b'<sheet name="B"' in body
+                body = body.replace(b'<sheet name="B"', b'<sheet name="B" state="hidden"', 1)
+            zout.writestr(item, body)
+    wb = R.Workbook.from_bytes(out.getvalue())
+    before = wb.to_bytes()
+    with pytest.raises(R.OoxmlError):
+        wb.set_active_sheet("B")
+    with pytest.raises(R.OoxmlError):
+        wb.set_active_sheet(1)
+    assert wb.to_bytes() == before
+    assert wb.active_sheet() == 0

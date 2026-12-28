@@ -279,7 +279,7 @@ impl Journal {
     }
 
     // ADR-0039 G-R6
-    /// 0-based `activeTab` of the first `workbookView` that has one, 0 when none; as stored (not clamped).
+    /// 0-based `activeTab` of the first `workbookView`, 0 when absent; as stored (not clamped).
     pub fn active_sheet(&mut self) -> Result<usize> {
         self.enter()?;
         self.inner.shadow.active_sheet()
@@ -1012,5 +1012,53 @@ mod tests {
         let before = j.to_bytes().unwrap();
         assert!(matches!(j.set_active_sheet(SheetRef::Name("B")), Err(Error::InvalidSetting { .. })));
         assert_eq!(j.to_bytes().unwrap(), before);
+    }
+
+    /// A workbook of `three_sheets` saved with `workbook.xml`'s `<bookViews>` replaced by `views`.
+    fn with_book_views(views: &str) -> Vec<u8> {
+        use std::io::Write;
+        use crate::journal::tests::allowed::entries;
+        let bytes = three_sheets().to_bytes().unwrap();
+        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (n, body) in entries(&bytes) {
+            let body = if n == "xl/workbook.xml" {
+                let t = String::from_utf8(body).unwrap();
+                let (a, b) = (t.find("<bookViews>").unwrap(), t.find("</bookViews>").unwrap() + "</bookViews>".len());
+                format!("{}{views}{}", &t[..a], &t[b..]).into_bytes()
+            } else {
+                body
+            };
+            out.start_file(n, zip::write::SimpleFileOptions::default()).unwrap();
+            out.write_all(&body).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    }
+
+    /// Round 1 M1: view 0 is the one read and written, whatever a later view says.
+    #[test]
+    fn active_sheet_reads_and_writes_the_first_view() {
+        let bytes = with_book_views(r#"<bookViews><workbookView/><workbookView activeTab="2"/></bookViews>"#);
+        let mut j = Journal::from_bytes(bytes).unwrap();
+        assert_eq!(j.active_sheet().unwrap(), 0, "view 0 has no activeTab");
+        j.set_active_sheet(SheetRef::Index(2)).unwrap();
+        assert_eq!(j.active_sheet().unwrap(), 2);
+        let out = j.to_bytes().unwrap();
+        let wb = String::from_utf8(crate::journal::tests::allowed::part(&out, "xl/workbook.xml")).unwrap();
+        assert!(wb.contains(r#"<workbookView activeTab="2"/><workbookView activeTab="2"/>"#), "{wb}");
+        // a first view with activeTab="1" wins over a later "2"
+        let bytes = with_book_views(r#"<bookViews><workbookView activeTab="1"/><workbookView activeTab="2"/></bookViews>"#);
+        assert_eq!(Journal::from_bytes(bytes).unwrap().active_sheet().unwrap(), 1);
+    }
+
+    /// Round 1 m2: `mc:AlternateContent` in `bookViews` is refused, nothing changes.
+    #[test]
+    fn set_active_sheet_refuses_alternate_content_in_book_views() {
+        let ac = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="x15"><workbookView/></mc:Choice></mc:AlternateContent>"#;
+        let bytes = with_book_views(&format!("<bookViews>{ac}</bookViews>"));
+        let mut j = Journal::from_bytes(bytes).unwrap();
+        let before = j.to_bytes().unwrap();
+        assert!(j.set_active_sheet(SheetRef::Index(2)).is_err());
+        assert_eq!(j.to_bytes().unwrap(), before);
+        assert_eq!(j.current_seq(), 0, "nothing logged");
     }
 }
