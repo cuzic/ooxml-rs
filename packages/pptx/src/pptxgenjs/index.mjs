@@ -29,13 +29,28 @@ function facade(target, scope) {
   });
 }
 
+// Upstream serializes the getter object itself at export, so mutating a
+// returned object changes the output there (src/slide.ts:80-154). Here the
+// plan is normalized at assignment, so a mutable getter would split state:
+// reads would change while the recorded plan (and the written deck) would
+// not. Freeze the input-shaped copy deeply instead; mutations throw a
+// TypeError in modules (strict mode) and the plan stays untouched.
+function deepFreeze(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 // src/slide.ts:80-154; src/gen-xml.ts:1579-1582
 function slideModel(record, size) {
   const objects = record.objects;
-  // Getters return the assigned options in input shape, as upstream does;
-  // the normalized plan lives on the record. `bkgd` stays refused: its
-  // string form is a deprecated alias of `background` (src/slide.ts:86-92)
-  // and its object form is silently ignored upstream, which §5 forbids.
+  // Getters return the assigned options in input shape, as upstream does,
+  // but deeply frozen (see deepFreeze); the normalized plan lives on the
+  // record. `bkgd` stays refused: its string form is a deprecated alias of
+  // `background` (src/slide.ts:86-92) and its object form is silently
+  // ignored upstream, which §5 forbids.
   let backgroundSrc = null, slideNumberSrc = null;
   return facade({
     get hidden() { return record.hidden; },
@@ -44,13 +59,13 @@ function slideModel(record, size) {
     set background(value) {
       const { plan, src } = backgroundProp(value);
       record.background = plan;
-      backgroundSrc = src;
+      backgroundSrc = deepFreeze(src);
     },
     get slideNumber() { return slideNumberSrc; },
     set slideNumber(value) {
       const { plan, src } = slideNumberProp(value, size);
       record.slideNumber = plan;
-      slideNumberSrc = src;
+      slideNumberSrc = deepFreeze(src);
     },
     addNotes(text) {
       check(typeof text === 'string', 'slide.addNotes', 'text', text);

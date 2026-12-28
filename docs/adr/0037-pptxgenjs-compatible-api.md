@@ -1022,3 +1022,9 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   and default layout (already listed under output quirks). `slide.color`
   (the default text colour fallback, `src/gen-objects.ts:1013`) is out of
   scope and stays refused.
+- The `slide.background` and `slide.slideNumber` getters return the assigned
+  options deeply frozen (mutation throws `TypeError`): upstream serializes
+  the getter object itself at export (`src/slide.ts:80-154`), while this API
+  normalizes at assignment, so a mutable getter would let reads diverge from
+  the written deck. The `.d.ts` marks the option fields `readonly` (a known
+  difference from upstream's mutable types).

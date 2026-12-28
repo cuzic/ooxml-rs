@@ -582,3 +582,24 @@ test('slide number captures options and layout at assignment', async () => {
   assert.deepEqual(sn.body.insets, [50800, 12700, 25400, 38100]);
   assert.deepEqual(slide.slideNumber, { x: '50%', margin: [1, 2, 3, 4] });
 });
+
+// Upstream serializes the getter object itself at export (src/slide.ts:80-154),
+// while this API normalizes at assignment; the getters return the assigned
+// options deeply frozen so reads cannot diverge from the written deck.
+test('slide background and slide number getters are deeply immutable', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.background = { color: 'FF0000' };
+  slide.slideNumber = { x: 1, margin: [1, 2, 3, 4] };
+  const before = await plan();
+  assert.ok(Object.isFrozen(slide.background));
+  assert.ok(Object.isFrozen(slide.slideNumber));
+  assert.ok(Object.isFrozen(slide.slideNumber.margin));
+  assert.throws(() => { slide.background.color = '000000'; }, TypeError);
+  assert.throws(() => { slide.slideNumber.color = '000000'; }, TypeError);
+  assert.throws(() => { slide.slideNumber.margin[0] = 9; }, TypeError);
+  assert.throws(() => { slide.slideNumber.margin.push(5); }, TypeError);
+  assert.deepEqual(slide.background, { color: 'FF0000' });
+  assert.deepEqual(slide.slideNumber, { x: 1, margin: [1, 2, 3, 4] });
+  assert.deepEqual(await plan(), before);
+});

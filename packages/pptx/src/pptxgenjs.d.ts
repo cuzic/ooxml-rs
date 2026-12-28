@@ -39,22 +39,26 @@ export interface TextRun {
   text: string | number;
   options?: Style & { breakLine?: boolean };
 }
+// Readonly: the slide getters return these deeply frozen, unlike upstream's
+// mutable objects (upstream serializes the getter object itself; this API
+// normalizes at assignment, so a mutable getter would split read state from
+// the written deck). Object literals still assign to readonly members.
 export interface SlideBackground {
-  color: string;
-  transparency?: number;
+  readonly color: string;
+  readonly transparency?: number;
 }
 export interface SlideNumberOptions {
-  x?: Coordinate;
-  y?: Coordinate;
-  w?: Coordinate;
-  h?: Coordinate;
-  align?: 'left' | 'center' | 'right';
-  bold?: boolean;
-  color?: string;
-  fontFace?: string;
-  fontSize?: number | `${number}`;
-  margin?: number | number[];
-  valign?: 'top' | 'middle' | 'bottom';
+  readonly x?: Coordinate;
+  readonly y?: Coordinate;
+  readonly w?: Coordinate;
+  readonly h?: Coordinate;
+  readonly align?: 'left' | 'center' | 'right';
+  readonly bold?: boolean;
+  readonly color?: string;
+  readonly fontFace?: string;
+  readonly fontSize?: number | `${number}`;
+  readonly margin?: number | readonly number[];
+  readonly valign?: 'top' | 'middle' | 'bottom';
 }
 export interface Slide {
   hidden: boolean;
