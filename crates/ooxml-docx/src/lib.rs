@@ -69,6 +69,7 @@ mod body;
 mod bookmarks;
 mod comments;
 mod controls;
+mod doc_props;
 mod document;
 mod effective;
 mod error;
