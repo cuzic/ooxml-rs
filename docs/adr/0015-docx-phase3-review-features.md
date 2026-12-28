@@ -1330,3 +1330,21 @@ with `UnsupportedBinding` before any edit. A peer binding with an invalid
 NCName does not participate in propagation. The documented Core helper
 `ooxml_core::name::is_ncname` supplies the same lexical check to the existing
 lens namespace-declaration validation and to Word data bindings.
+
+## Post-acceptance note — dirty-only field insertion (ADR-0038 G12)
+
+`Document::insert_dirty_field` makes one exception to §7 Freshness. REF, PAGEREF,
+SEQ and TOC can be inserted without opting into `updateFields`. Other specs
+return `InvalidValue`. The settings part is unchanged.
+
+- The begin marker carries `w:dirty="true"`. Separate and end are adjacent,
+  so readers that skip recalculation see an empty result and no stale cache.
+- The text write gate runs first. W1, W3 and W2 for existing fields still
+  apply, including refusal of a base TOC without opt-in.
+- The session keeps its opening gates. Subsequent edits cannot invalidate a
+  cached value in the inserted field because it has none.
+- On reopen the unchanged W2 scanner treats these like other dependent fields.
+
+Word may prompt before recalculating. Owner verification of dirty-only TOC
+and PAGEREF in Word is pending under ADR-0038 criterion 9. If Word fails to
+update them, `load` will not use this mode.
