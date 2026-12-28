@@ -58,6 +58,12 @@ def make(output):
             '<row r="1"><c r="A1" s="1" t="d"><f>DATE(2024,2,3)</f>'
             '<v>2024-02-03T04:05:06.789Z</v></c></row>'), worksheet("A1:C3", other)),
         "sparse": (worksheet("A1:AL40001", sparse_rows), worksheet("A1:AL40001", sparse_rows)),
+        "openpyxl-empty-v": (worksheet("A1:A5",
+            '<row r="1"><c r="A1"><v>1</v></c></row>'
+            '<row r="2"><c r="A2"><f>A1*2</f><v></v></c></row>'
+            '<row r="3"><c r="A3" t="b"><f>A1&gt;0</f><v/></c></row>'
+            '<row r="4"><c r="A4" t="str"><f>"x"</f><v></v></c></row>'
+            '<row r="5"><c r="A5"><v></v></c></row>'), worksheet("A1:C3", other)),
         "sheet-ids": (worksheet("A1:J8", rows, merges), worksheet("A1:C3", other)),
         "scalar": (worksheet("A1:J8", rows, merges), worksheet("A1:C3", other, extension)),
         "undersized": (worksheet("A1:J8", rows, merges), worksheet("A1:A1", other)),
