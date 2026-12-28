@@ -1,0 +1,67 @@
+# case, glob over the diff path (formulas|<sheet>|cells|<cell>|<field>, formulas|active, record|<i>|<label>),
+# reason, upstream file:line (ADR-0039 section 10). A difference without an entry is a `fail`.
+[[difference]]
+case = "c01_value_types"
+path = "*|A6|*"
+reason = "cell.value = '' is an empty shared string in ooxml-rs; upstream does not write it and reads back None (S1 c01)"
+upstream = "cell/_writer.py (an empty string cell is not written)"
+
+[[difference]]
+case = "c12_structure_formulas"
+path = "*"
+reason = "references are rewritten on insert/delete (owner decision 4); upstream leaves them stale"
+upstream = "worksheet/worksheet.py L689-760"
+
+[[difference]]
+case = "c23_structure_fixture"
+path = "*"
+reason = "references are rewritten and row heights move with their rows (owner decision 4; S1 c23)"
+upstream = "worksheet/worksheet.py L689-760"
+
+[[difference]]
+case = "c30_time_precision"
+path = "*|A?|v"
+reason = "datetime/time with microseconds are rounded to milliseconds by the Rust date type"
+upstream = "utils/datetime.py to_excel"
+
+[[difference]]
+case = "c32_big_int"
+path = "*|A1|*"
+reason = "int beyond 2**53 is stored as f64 by the binding's number type"
+upstream = "cell/cell.py L176-203"
+
+[[difference]]
+case = "c02_equals_strings"
+path = "*A4*"
+reason = "'==x' is refused (InvalidInputError): the native formula parser rejects the text '=x'; upstream stores it"
+upstream = "cell/cell.py L197-199"
+
+[[difference]]
+case = "c13_sheet_rename_refs"
+path = "*"
+reason = "ws.title = new rewrites other sheets' formulas (owner decision 4); upstream keeps the old name"
+upstream = "workbook/child.py title setter"
+
+[[difference]]
+case = "c16_create_sheet_naming"
+path = "*|active"
+reason = "until G-W7 is in the layer's native build the saved activeTab follows the moved sheet; upstream keeps the index"
+upstream = "workbook/workbook.py _active_sheet_index"
+
+[[difference]]
+case = "c25_dates_matrix"
+path = "record|*|v??"
+reason = "a date read back is typed by the cell's number format (ADR-0023 section 11.4), not by the Python type that was written"
+upstream = "cell/cell.py L176-203"
+
+[[difference]]
+case = "c31_date_before_1899"
+path = "*"
+reason = "dates before 1899-12-31 are refused (InvalidInputError, date out of range); upstream writes them"
+upstream = "utils/datetime.py to_excel"
+
+[[difference]]
+case = "c33_negative_timedelta"
+path = "*"
+reason = "a negative timedelta is refused (ValueError); upstream writes it"
+upstream = "utils/datetime.py to_excel"
