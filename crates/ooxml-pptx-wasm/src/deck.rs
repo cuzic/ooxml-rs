@@ -2,7 +2,7 @@ use crate::plan::*;
 use ooxml_core::EnumType;
 use ooxml_pptx::{
     AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineSpec, NewOptions,
-    Presentation, Rect, RunFill, RunFormat, ShapeFill, ShapeRef, SlideMut,
+    Presentation, Rect, RunFill, RunFormat, ShapeFill, ShapeRef, SlideBackground, SlideMut,
 };
 use ooxml_schema::pml::PlaceholderShape;
 use serde::Serialize;
@@ -278,12 +278,49 @@ fn resolve<'a>(info: &'a DeckInfo, slide: &Slide, path: &str) -> Result<&'a Layo
     let layout = master.layouts.get(e.layout).ok_or_else(|| mismatch("layout"))?;
     if layout.name != e.name { return Err(mismatch("name")); }
     if layout.part != e.part { return Err(mismatch("part")); }
+    if let Some(Background::Solid(c)) = &slide.background {
+        c.spec(&format!("{path}/background/solid"))?;
+    }
+    if let Some(sn) = &slide.slide_number
+        && let Some(c) = &sn.run.color {
+        c.spec(&format!("{path}/slideNumber/run/color"))?;
+    }
     // Different selectors can identify the same layout placeholder.
     let mut used = vec![false; layout.placeholders.len()];
     for (i, obj) in slide.objects.iter().enumerate() {
         obj.validate(layout, &mut used, &format!("{path}/objects/{i}"))?;
     }
     Ok(&layout.layout)
+}
+
+fn apply_slide_number(slide: &mut SlideMut<'_>, sn: &SlideNumber, path: &str) -> Result<()> {
+    let r = &sn.rect;
+    let rect = Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 };
+    let mut shape = slide.add_slide_number(Some(rect)).at(path)?;
+    let mut body = shape.text_body_mut().at(path)?;
+    if let Some(anchor) = sn.body.anchor {
+        body.set_anchor(Some(anchor.0)).at(&format!("{path}/body/anchor"))?;
+    }
+    if let Some(insets) = sn.body.insets {
+        let [left, top, right, bottom] = insets.map(|v| Some(v.0 as i32));
+        body.set_insets(Some(Insets { left, top, right, bottom })).at(&format!("{path}/body/insets"))?;
+    }
+    let mut para = body.paragraph_mut(0).at(path)?;
+    para.align(sn.align.0).at(&format!("{path}/align"))?;
+    let run = &sn.run;
+    if run.sz.is_some() || run.b.is_some() || run.color.is_some() || run.font.is_some() {
+        let color = run.color.as_ref().map(|c| c.spec(&format!("{path}/run/color"))).transpose()?;
+        // The new paragraph holds one field; its cached text sets the range.
+        let len = para.as_ref().at(path)?.text().chars().count();
+        para.format_range(0, len, &RunFormat {
+            size: run.sz.map(|v| Set(v.0 as i32)),
+            bold: run.b.map(Set),
+            latin: run.font.clone().map(|s| Set(FontRef::Typeface(s))),
+            fill: color.map(|c| Set(RunFill::Solid(c))),
+            ..RunFormat::default()
+        }).at(&format!("{path}/run"))?;
+    }
+    Ok(())
 }
 
 /// Validate a complete plan before applying it to a private presentation.
@@ -336,8 +373,16 @@ pub fn build(base: Option<&[u8]>, text: &str) -> Result<Vec<u8>> {
             pres.notes_mut_or_create(index).at(&n)?.body_mut().at(&n)?.set_text(notes).at(&n)?;
         }
         let mut out = pres.slide_mut(index).at(&p)?;
+        if let Some(Background::Solid(c)) = &slide.background {
+            let b = format!("{p}/background");
+            out.set_background(Some(SlideBackground::Solid(c.spec(&b)?))).at(&b)?;
+        }
         for (j, obj) in slide.objects.iter().enumerate() {
             obj.apply(&mut out, &format!("{p}/objects/{j}"))?;
+        }
+        // Upstream writes the slide number after every object (gen-xml.ts:698).
+        if let Some(sn) = &slide.slide_number {
+            apply_slide_number(&mut out, sn, &format!("{p}/slideNumber"))?;
         }
     }
     pres.to_bytes().at("")

@@ -1,4 +1,4 @@
-import { check, options, PptxGenJSCompatError, shapeObject, textObject } from './normalize.mjs';
+import { backgroundProp, check, options, PptxGenJSCompatError, shapeObject, slideNumberProp, textObject } from './normalize.mjs';
 import { ShapeType } from './presets.mjs';
 
 export { PptxGenJSCompatError };
@@ -29,12 +29,29 @@ function facade(target, scope) {
   });
 }
 
-// src/slide.ts:135-140,202-204,241-244; src/gen-xml.ts:1579-1582
+// src/slide.ts:80-154; src/gen-xml.ts:1579-1582
 function slideModel(record, size) {
   const objects = record.objects;
+  // Getters return the assigned options in input shape, as upstream does;
+  // the normalized plan lives on the record. `bkgd` stays refused: its
+  // string form is a deprecated alias of `background` (src/slide.ts:86-92)
+  // and its object form is silently ignored upstream, which §5 forbids.
+  let backgroundSrc = null, slideNumberSrc = null;
   return facade({
     get hidden() { return record.hidden; },
     set hidden(value) { record.hidden = check(typeof value === 'boolean', 'slide.hidden', undefined, value); },
+    get background() { return backgroundSrc; },
+    set background(value) {
+      const { plan, src } = backgroundProp(value);
+      record.background = plan;
+      backgroundSrc = src;
+    },
+    get slideNumber() { return slideNumberSrc; },
+    set slideNumber(value) {
+      const { plan, src } = slideNumberProp(value, size);
+      record.slideNumber = plan;
+      slideNumberSrc = src;
+    },
     addNotes(text) {
       check(typeof text === 'string', 'slide.addNotes', 'text', text);
       record.notes = ((record.notes ?? '') + text).replace(/\r*\n/g, '\r\n');
@@ -139,7 +156,7 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           options('pres.addSlide', input);
           const { name, part } = backend.blankDeckInfo.masters[0].layouts[6];
           const existing = { master: 0, layout: 6, name, part };
-          const record = { layout: { existing }, hidden: false, notes: null, objects: [] };
+          const record = { layout: { existing }, hidden: false, background: null, slideNumber: null, notes: null, objects: [] };
           slides.push(record);
           return slideModel(record, slideSize);
         },

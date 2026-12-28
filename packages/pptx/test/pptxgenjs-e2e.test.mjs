@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,6 +9,9 @@ import { fileURLToPath } from 'node:url';
 import PptxGenJS, { PptxGenJSCompatError } from '@ooxml-rs/pptx/pptxgenjs';
 
 const reader = fileURLToPath(new URL('./pptxgenjs-readback.py', import.meta.url));
+// Source-tree runs can use the package venv. Packed CI runs put python3 on PATH.
+const localPython = fileURLToPath(new URL('../.venv/bin/python3', import.meta.url));
+const python = existsSync(localPython) ? localPython : 'python3';
 
 test('Wasm writes readable decks through all Node paths', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
@@ -43,23 +47,47 @@ test('Wasm writes readable decks through all Node paths', async t => {
   for (const data of [null, bytes, buffer, stream]) {
     const path = join(dir, data ? 'bytes.pptx' : 'example.pptx');
     if (data) await writeFile(path, data);
-    const { created, ...result } = JSON.parse(execFileSync('python3', ['-I', reader, path]));
+    const { created, ...result } = JSON.parse(execFileSync(python, ['-I', reader, path]));
     assert.ok(Date.parse(created) >= start - 1000 && Date.parse(created) <= end, created);
     assert.deepEqual(result, {
       size: [12192000, 6858000], title: 'Research & design', author: 'Alex',
       slides: [
-        { hidden: false, notes: 'Speaker notes', shapes: [
+        { hidden: false, background: null, slideNumber: null, notes: 'Speaker notes', shapes: [
           { rect: [914400, 1828800, 2743200, 914400], text: 'Heading', fill: 'ABCDEF',
             paragraphs: [[['Heading', 24, '123456', true]]] },
           { rect: [1828800, 3657600, 4572000, 1828800], text: '', fill: 'AABBCC', line: ['112233', 2] },
         ] },
-        { hidden: true, notes: null, shapes: [
+        { hidden: true, background: null, slideNumber: null, notes: null, shapes: [
           { rect: [0, 914400, 6096000, 2743200], text: 'First\nSecond', fill: 'ABCDEF',
             paragraphs: [[['First', 24, '123456', true]], [['Second', 18, '654321', true]]] },
         ] },
       ],
     });
   }
+});
+
+test('slide background and slide number read back position and formatting', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const deck = new PptxGenJS();
+  deck.addSlide().addText('Plain', { x: 1, y: 1, w: 2, h: 1, fontSize: 24, color: '123456', bold: true });
+  const slide = deck.addSlide();
+  slide.background = { color: '112233' };
+  slide.slideNumber = {
+    x: 1, y: 2, w: 3, h: 0.5, align: 'right', bold: true, color: '445566',
+    fontFace: 'Arial', fontSize: 14, margin: [1, 2, 3, 4], valign: 'bottom',
+  };
+  const path = join(dir, 'number.pptx');
+  await writeFile(path, await deck.write({ outputType: 'uint8array' }));
+  const result = JSON.parse(execFileSync(python, ['-I', reader, path]));
+  assert.equal(result.slides[0].background, null);
+  assert.equal(result.slides[0].slideNumber, null);
+  assert.equal(result.slides[1].background, '112233');
+  assert.deepEqual(result.slides[1].slideNumber, {
+    rect: [914400, 1828800, 2743200, 457200], text: '2',
+    sz: 14, bold: true, color: '445566', font: 'Arial',
+    align: 'r', anchor: 'b', insets: [50800, 12700, 25400, 38100],
+  });
 });
 
 test('option refusal is synchronous and Rust errors retain the plan path', async () => {

@@ -5,6 +5,8 @@ export const contracts = {
   'pres.defineLayout': ['name', 'width', 'height'],
   'pres.addSlide': [],
   'pres.write': ['outputType'],
+  'slide.background': ['color', 'transparency'],
+  'slide.slideNumber': ['x', 'y', 'w', 'h', 'align', 'bold', 'color', 'fontFace', 'fontSize', 'margin', 'valign'],
   'slide.addShape': frame,
   'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap'],
   run: ['text', 'options'],

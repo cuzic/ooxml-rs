@@ -39,8 +39,27 @@ export interface TextRun {
   text: string | number;
   options?: Style & { breakLine?: boolean };
 }
+export interface SlideBackground {
+  color: string;
+  transparency?: number;
+}
+export interface SlideNumberOptions {
+  x?: Coordinate;
+  y?: Coordinate;
+  w?: Coordinate;
+  h?: Coordinate;
+  align?: 'left' | 'center' | 'right';
+  bold?: boolean;
+  color?: string;
+  fontFace?: string;
+  fontSize?: number | `${number}`;
+  margin?: number | number[];
+  valign?: 'top' | 'middle' | 'bottom';
+}
 export interface Slide {
   hidden: boolean;
+  background: SlideBackground | null;
+  slideNumber: SlideNumberOptions | null;
   addText(text: string | number | TextRun[], options?: TextOptions): this;
   addShape(name: string, options?: ShapeOptions): this;
   addNotes(text: string): this;
