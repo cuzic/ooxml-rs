@@ -32,6 +32,10 @@ while [ $# -gt 0 ]; do
     *) echo "usage: $0 [--only Enum::Variant]... [--out file]" >&2; exit 2 ;;
   esac
 done
+# The runner resets proptest-regressions after each mutant; refuse rather than lose uncommitted seeds.
+if [ -n "$(git status --porcelain -- crates/ooxml-xlsx/proptest-regressions)" ]; then
+  echo "crates/ooxml-xlsx/proptest-regressions has uncommitted changes; commit or move them first" >&2; exit 1
+fi
 mkdir -p "$work"
 tsv="$work/results.tsv"
 # m5: results are only valid for one commit (plus its uncommitted state); MP_FORCE=1 reuses a file anyway.
