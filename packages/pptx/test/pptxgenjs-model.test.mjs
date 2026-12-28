@@ -10,7 +10,13 @@ const shape = {
   geometry: { preset: true }, textBox: true, placeholder: { type: true, idx: true },
   fill: { none: true, solid: color }, line: { w: true, solid: color },
   body: { anchor: true, insets: [true], wrap: true, autofit: true },
-  paragraphs: [{ align: true, level: true, runs: [run] }],
+  paragraphs: [{
+    align: true, level: true,
+    bullet: { none: true, char: { char: true, sizePct: true }, autoNum: { scheme: true, startAt: true } },
+    spaceBefore: { points: true, percent: true }, spaceAfter: { points: true, percent: true },
+    lineSpacing: { points: true, percent: true }, tabStops: [{ pos: true, algn: true }],
+    marL: true, indent: true, runs: [run],
+  }],
 };
 const schema = {
   version: true, base: { sha256: true }, created: true,
@@ -259,7 +265,7 @@ test('reject unknown options and invalid values atomically', async () => {
   for (const key of ['masterName', 'sectionTitle']) {
     assert.throws(() => pres.addSlide({ [key]: 'A' }), refusal('UNSUPPORTED_OPTION', 'pres.addSlide', key));
   }
-  for (const key of ['bullet', 'shadow', 'lang', 'strike', 'isTextBox', 'constructor']) {
+  for (const key of ['shadow', 'lang', 'strike', 'isTextBox', 'constructor']) {
     assert.throws(() => slide.addText('bad', { [key]: false }), refusal('UNSUPPORTED_OPTION', 'slide.addText', key));
   }
   for (const key of ['rectRadius', 'rotate', 'flipH', 'flipV', 'shadow', 'hyperlink']) {
@@ -436,4 +442,230 @@ test('strip leading hash before matching scheme colors', async () => {
   assert.deepEqual(obj.paragraphs[0].runs[0].color, { scheme: 'tx1' });
   assert.deepEqual(obj.fill.solid, { scheme: 'bg2' });
   assert.deepEqual(obj.line.solid, { scheme: 'accent6' });
+});
+
+// src/gen-xml.ts:887-935; src/core-enums.ts:16,760
+test('bullet true, false, and the default object form', async () => {
+  const on = await text({ bullet: true });
+  assert.deepEqual(on.paragraphs[0].bullet, { char: { char: '•', sizePct: 100000 } });
+  assert.deepEqual([on.paragraphs[0].marL, on.paragraphs[0].indent], [342900, -342900]);
+  const off = await text({ bullet: false });
+  assert.deepEqual(off.paragraphs[0].bullet, { none: true });
+  assert.deepEqual([off.paragraphs[0].marL, off.paragraphs[0].indent], [0, 0]);
+  const empty = await text({ bullet: {} });
+  assert.deepEqual(empty.paragraphs[0].bullet, on.paragraphs[0].bullet);
+  assert.deepEqual([empty.paragraphs[0].marL, empty.paragraphs[0].indent], [342900, -342900]);
+  const omitted = await text({});
+  assert.ok(!Object.hasOwn(omitted.paragraphs[0], 'bullet'));
+  assert.ok(!Object.hasOwn(omitted.paragraphs[0], 'marL'));
+  assert.ok(!Object.hasOwn(omitted.paragraphs[0], 'indent'));
+});
+
+// src/gen-xml.ts:890-896; types/index.d.ts:1127-1150
+test('numbered bullets default the scheme and start', async () => {
+  const numbered = await text({ bullet: { type: 'number' } });
+  assert.deepEqual(numbered.paragraphs[0].bullet, { autoNum: { scheme: 'arabicPeriod', startAt: 1 } });
+  const upper = await text({ bullet: { type: 'NUMBER', style: 'romanUcPeriod', startAt: 5 } });
+  assert.deepEqual(upper.paragraphs[0].bullet, { autoNum: { scheme: 'romanUcPeriod', startAt: 5 } });
+  const textStart = await text({ bullet: { type: 'number', startAt: '10' } });
+  assert.equal(textStart.paragraphs[0].bullet.autoNum.startAt, 10);
+  const maxed = await text({ bullet: { type: 'number', startAt: 32767 } });
+  assert.equal(maxed.paragraphs[0].bullet.autoNum.startAt, 32767);
+  for (const startAt of [0, 32768, 5.5, '', 'x']) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { type: 'number', startAt } }),
+      refusal('INVALID_VALUE', 'slide.addText', 'bullet.startAt'));
+  }
+  for (const style of ['bogus', '', 5]) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { type: 'number', style } }),
+      refusal('INVALID_VALUE', 'slide.addText', 'bullet.style'));
+  }
+  assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { type: 'bullet' } }),
+    refusal('INVALID_VALUE', 'slide.addText', 'bullet.type'));
+});
+
+// types/index.d.ts:1127-1143; ST_TextAutonumberScheme has 25 more names.
+test('every autonumber scheme reaches the plan', async () => {
+  const documented = 'alphaLcParenBoth alphaLcParenR alphaLcPeriod alphaUcParenBoth alphaUcParenR alphaUcPeriod arabicParenBoth arabicParenR arabicPeriod arabicPlain romanLcParenBoth romanLcParenR romanLcPeriod romanUcParenBoth romanUcParenR romanUcPeriod'.split(' ');
+  const extended = ['thaiNumPeriod', 'hindiNumPeriod', 'ea1ChsPeriod', 'arabic1Minus', 'hebrew2Minus', 'circleNumWdBlackPlain'];
+  for (const style of [...documented, ...extended]) {
+    const obj = await text({ bullet: { type: 'number', style } });
+    assert.equal(obj.paragraphs[0].bullet.autoNum.scheme, style);
+  }
+});
+
+// src/gen-xml.ts:897-921; types/index.d.ts:1114,1158
+test('character and deprecated code bullets', async () => {
+  const pointer = await text({ bullet: { characterCode: '25BA' } });
+  assert.deepEqual(pointer.paragraphs[0].bullet, { char: { char: '►', sizePct: 100000 } });
+  const check = await text({ bullet: { code: '2713' } });
+  assert.deepEqual(check.paragraphs[0].bullet, { char: { char: '✓', sizePct: 100000 } });
+  for (const characterCode of ['xyz', '202', '20222', 0x2022, 'D800', '0000', 'FFFE']) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { characterCode } }),
+      refusal('INVALID_VALUE', 'slide.addText', 'bullet.characterCode'));
+  }
+  assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { code: 'nope' } }),
+    refusal('INVALID_VALUE', 'slide.addText', 'bullet.code'));
+});
+
+// src/gen-xml.ts:888,892-893,906-907,919-920,923-924,928-929; src/gen-utils.ts:87-90
+test('bullet indent scales marL with the level', async () => {
+  const custom = await text({ bullet: { indent: 10 } });
+  assert.deepEqual(custom.paragraphs[0].bullet, { char: { char: '•', sizePct: 100000 } });
+  assert.deepEqual([custom.paragraphs[0].marL, custom.paragraphs[0].indent], [127000, -127000]);
+  const leveled = await text({ bullet: true, indentLevel: 2 });
+  assert.deepEqual([leveled.paragraphs[0].marL, leveled.paragraphs[0].indent], [1028700, -342900]);
+  const both = await text({ bullet: { indent: 10 }, indentLevel: 1 });
+  assert.deepEqual([both.paragraphs[0].marL, both.paragraphs[0].indent], [254000, -127000]);
+  const plain = await text({ indentLevel: 3 });
+  assert.equal(plain.paragraphs[0].level, 3);
+  assert.ok(!Object.hasOwn(plain.paragraphs[0], 'marL'));
+  for (const indent of [0, -1, 'abc', NaN]) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { indent } }),
+      refusal('INVALID_VALUE', 'slide.addText', 'bullet.indent'));
+  }
+  // 448 pt at level 8 and 4032 pt at level 0 are the marL bound exactly.
+  assert.equal((await text({ bullet: { indent: 448 }, indentLevel: 8 })).paragraphs[0].marL, 51206400);
+  assert.equal((await text({ bullet: { indent: 4032 } })).paragraphs[0].marL, 51206400);
+  assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { indent: 449 }, indentLevel: 8 }),
+    refusal('INVALID_VALUE', 'slide.addText', 'bullet.indent'));
+  assert.throws(() => fixture().pres.addSlide().addText([{ text: 'x', options: { bullet: { indent: 5000 } } }]),
+    refusal('INVALID_VALUE', 'slide.addText', 'text[0].options.bullet.indent'));
+});
+
+// src/gen-xml.ts:871-874
+test('indent levels round-trip and zero is omitted', async () => {
+  assert.equal((await text({ indentLevel: 8 })).paragraphs[0].level, 8);
+  assert.ok(!Object.hasOwn((await text({ indentLevel: 0 })).paragraphs[0], 'level'));
+  assert.equal((await text({ indentLevel: '4' })).paragraphs[0].level, 4);
+  for (const indentLevel of [-1, 9, 2.5, '', 'x', NaN]) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { indentLevel }),
+      refusal('INVALID_VALUE', 'slide.addText', 'indentLevel'));
+  }
+});
+
+// src/gen-xml.ts:877-882
+test('paragraph spacing converts points and refuses the rest', async () => {
+  const obj = await text({ paraSpaceBefore: 12, paraSpaceAfter: '6' });
+  assert.deepEqual(obj.paragraphs[0].spaceBefore, { points: 1200 });
+  assert.deepEqual(obj.paragraphs[0].spaceAfter, { points: 600 });
+  assert.deepEqual((await text({ paraSpaceBefore: 1584 })).paragraphs[0].spaceBefore, { points: 158400 });
+  for (const [key, value] of [
+    ['paraSpaceBefore', 0], ['paraSpaceBefore', -1], ['paraSpaceBefore', 1584.01],
+    ['paraSpaceBefore', 0.001], ['paraSpaceBefore', 'x'], ['paraSpaceBefore', true],
+    ['paraSpaceAfter', NaN],
+  ]) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { [key]: value }),
+      refusal('INVALID_VALUE', 'slide.addText', key));
+  }
+});
+
+// src/gen-xml.ts:865-869; src/gen-objects.ts:1063-1064
+test('line spacing prefers points over multiples', async () => {
+  assert.deepEqual((await text({ lineSpacing: 28 })).paragraphs[0].lineSpacing, { points: 2800 });
+  assert.deepEqual((await text({ lineSpacingMultiple: 1.5 })).paragraphs[0].lineSpacing, { percent: 150000 });
+  assert.deepEqual(
+    (await text({ lineSpacing: 28, lineSpacingMultiple: 1.5 })).paragraphs[0].lineSpacing, { points: 2800 });
+  assert.deepEqual((await text({ lineSpacingMultiple: 132 })).paragraphs[0].lineSpacing, { percent: 13200000 });
+  for (const [key, value] of [
+    ['lineSpacing', 0], ['lineSpacing', 1584.01], ['lineSpacingMultiple', 0],
+    ['lineSpacingMultiple', 132.01], ['lineSpacingMultiple', 132.00001], ['lineSpacingMultiple', 'x'],
+    ['lineSpacingMultiple', true],
+  ]) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { [key]: value }),
+      refusal('INVALID_VALUE', 'slide.addText', key));
+  }
+});
+
+// src/gen-xml.ts:937-941; src/gen-utils.ts:74-80; types/index.d.ts:1222
+test('tab stops default, convert, and bound their inputs', async () => {
+  const obj = await text({ tabStops: [{ position: 1 }, { position: 3 }] });
+  assert.deepEqual(obj.paragraphs[0].tabStops, [{ pos: 914400, algn: 'l' }, { pos: 2743200, algn: 'l' }]);
+  const defaults = await text({ tabStops: [{}] });
+  assert.deepEqual(defaults.paragraphs[0].tabStops, [{ pos: 914400, algn: 'l' }]);
+  assert.deepEqual((await text({ tabStops: [{ position: 100 }] })).paragraphs[0].tabStops, [{ pos: 91440000, algn: 'l' }]);
+  assert.deepEqual((await text({ tabStops: [{ position: 101 }] })).paragraphs[0].tabStops, [{ pos: 101, algn: 'l' }]);
+  assert.deepEqual((await text({ tabStops: [{ position: 2, alignment: 'dec' }] })).paragraphs[0].tabStops,
+    [{ pos: 1828800, algn: 'dec' }]);
+  assert.deepEqual((await text({ tabStops: [] })).paragraphs[0].tabStops, []);
+  assert.deepEqual((await text({ tabStops: [{ position: 2147483647 }] })).paragraphs[0].tabStops,
+    [{ pos: 2147483647, algn: 'l' }]);
+  const many = Array(32).fill({ position: 1 });
+  assert.equal((await text({ tabStops: many })).paragraphs[0].tabStops.length, 32);
+  assert.throws(() => fixture().pres.addSlide().addText('x', { tabStops: [{ position: 2147483648 }] }),
+    refusal('INVALID_VALUE', 'slide.addText', 'tabStops[0].position'));
+  for (const [stop, option] of [
+    [{ position: 0 }, 'tabStops[0].position'], [{ position: -1 }, 'tabStops[0].position'],
+    [{ position: '2' }, 'tabStops[0].position'], [{ position: 150.5 }, 'tabStops[0].position'],
+    [{ alignment: 'left' }, 'tabStops[0].alignment'], [{ alignment: '' }, 'tabStops[0].alignment'],
+    [null, 'tabStops[0]'], ['x', 'tabStops[0]'],
+  ]) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { tabStops: [stop] }),
+      refusal('INVALID_VALUE', 'slide.addText', option));
+  }
+  for (const tabStops of ['x', {}, Array(33).fill({ position: 1 })]) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { tabStops }),
+      refusal('INVALID_VALUE', 'slide.addText', 'tabStops'));
+  }
+  assert.throws(() => fixture().pres.addSlide().addText('x', { tabStops: [{ position: 1, foo: 1 }] }),
+    refusal('UNSUPPORTED_OPTION', 'slide.addText', 'tabStops[0].foo'));
+});
+
+// src/gen-xml.ts:1237,1269-1299,1280-1284
+test('paragraph options group, inherit, and conflict atomically', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  slide.addText([
+    { text: 'a', options: { bullet: true } },
+    { text: 'b', options: { bullet: { characterCode: '2713' } } },
+  ]);
+  slide.addText([{ text: 'c' }, { text: 'd' }], { bullet: true });
+  slide.addText([{ text: 'e', options: { paraSpaceBefore: 5 } }, { text: 'f' }]);
+  slide.addText('g\nh', { bullet: true, indentLevel: 1 });
+  const result = await plan();
+  const [, split, shared, inherited, lines] = result.slides[0].objects;
+  assert.deepEqual(split.paragraphs.map(p => p.bullet), [
+    { char: { char: '•', sizePct: 100000 } }, { char: { char: '✓', sizePct: 100000 } },
+  ]);
+  assert.equal(shared.paragraphs.length, 1);
+  assert.deepEqual(shared.paragraphs[0].bullet, { char: { char: '•', sizePct: 100000 } });
+  assert.deepEqual(inherited.paragraphs[0].spaceBefore, { points: 500 });
+  assert.deepEqual(lines.paragraphs.map(p => [p.runs[0].text, p.level, p.marL]),
+    [['g', 1, 685800], ['h', 1, 685800]]);
+  for (const [value, option] of [
+    [[{ text: 'a', options: { paraSpaceBefore: 5 } }, { text: 'b', options: { paraSpaceBefore: 6 } }],
+      'text[1].options.paraSpaceBefore'],
+    [[{ text: 'a', options: { bullet: true } }, { text: 'b', options: { bullet: false } }], 'text[1].options.bullet'],
+    [[{ text: 'a', options: { indentLevel: 1 } }, { text: 'b', options: { indentLevel: 2 } }],
+      'text[1].options.indentLevel'],
+  ]) {
+    assert.throws(() => slide.addText(value), refusal('INVALID_VALUE', 'slide.addText', option));
+  }
+  assert.throws(() => slide.addText([{ text: 'a' }, { text: 'b', options: { bullet: false } }], { bullet: true }),
+    refusal('INVALID_VALUE', 'slide.addText', 'text[1].options.bullet'));
+  assert.deepEqual(await plan(), result);
+});
+
+// types/index.d.ts:1101-1175; src/gen-xml.ts:894
+test('unsupported bullet keys and contradictory combinations are refused', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  const before = await plan();
+  for (const key of ['numberType', 'numberStartAt', 'marginPt']) {
+    assert.throws(() => slide.addText('bad', { bullet: { [key]: 1 } }),
+      refusal('UNSUPPORTED_OPTION', 'slide.addText', 'bullet.' + key));
+  }
+  for (const [bullet, option] of [
+    [{ type: 'number', characterCode: '2022' }, 'bullet.characterCode'],
+    [{ type: 'number', code: '2022' }, 'bullet.code'],
+    [{ characterCode: '2022', code: '2022' }, 'bullet.code'],
+    [{ style: 'arabicPeriod' }, 'bullet.style'],
+    [{ startAt: 2 }, 'bullet.startAt'],
+    ['yes', 'bullet'],
+    [0, 'bullet'],
+    [null, 'bullet'],
+    [[], 'bullet'],
+  ]) {
+    assert.throws(() => slide.addText('bad', { bullet }), refusal('INVALID_VALUE', 'slide.addText', option));
+  }
+  assert.deepEqual(await plan(), before);
 });

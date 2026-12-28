@@ -2,7 +2,7 @@ use crate::plan::*;
 use ooxml_core::EnumType;
 use ooxml_pptx::{
     AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineSpec, NewOptions,
-    Presentation, Rect, RunFill, RunFormat, ShapeFill, ShapeRef, SlideMut,
+    Presentation, Rect, RunFill, RunFormat, ShapeFill, ShapeRef, SlideMut, TabStop,
 };
 use ooxml_schema::pml::PlaceholderShape;
 use serde::Serialize;
@@ -173,12 +173,29 @@ impl Shape {
             line.solid.spec(&format!("{path}/line/solid"))?;
         }
         for (i, para) in self.paragraphs.iter().enumerate() {
+            let p = format!("{path}/paragraphs/{i}");
+            if let Some(b) = &para.bullet {
+                b.spec(&format!("{p}/bullet"))?;
+            }
+            if let Some(s) = &para.line_spacing {
+                s.spacing(&format!("{p}/lineSpacing"))?;
+            }
+            if let Some(s) = &para.space_before {
+                s.spacing(&format!("{p}/spaceBefore"))?;
+            }
+            if let Some(s) = &para.space_after {
+                s.spacing(&format!("{p}/spaceAfter"))?;
+            }
+            if let Some(stops) = &para.tab_stops
+                && stops.len() > 32 {
+                return Err(error("ValueOutOfRange", &format!("{p}/tabStops"), "at most 32 tab stops"));
+            }
             for (j, run) in para.runs.iter().enumerate() {
                 if run.text.contains(['\r', '\n']) {
-                    return Err(invalid(&format!("{path}/paragraphs/{i}/runs/{j}/text"), "line break in run"));
+                    return Err(invalid(&format!("{p}/runs/{j}/text"), "line break in run"));
                 }
                 if let Some(c) = &run.color {
-                    c.spec(&format!("{path}/paragraphs/{i}/runs/{j}/color"))?;
+                    c.spec(&format!("{p}/runs/{j}/color"))?;
                 }
             }
         }
@@ -253,6 +270,30 @@ impl Shape {
             }
             if let Some(l) = para.level {
                 out.level(l.0 as i32).at(&format!("{p}/level"))?;
+            }
+            if let Some(s) = &para.line_spacing {
+                out.line_spacing(s.spacing(&format!("{p}/lineSpacing"))?).at(&format!("{p}/lineSpacing"))?;
+            }
+            if let Some(s) = &para.space_before {
+                out.space_before(s.spacing(&format!("{p}/spaceBefore"))?).at(&format!("{p}/spaceBefore"))?;
+            }
+            if let Some(s) = &para.space_after {
+                out.space_after(s.spacing(&format!("{p}/spaceAfter"))?).at(&format!("{p}/spaceAfter"))?;
+            }
+            if let Some(stops) = &para.tab_stops {
+                let stops: Vec<TabStop> = stops.iter()
+                    .map(|s| TabStop { position: s.pos.0 as i32, alignment: s.algn.0 })
+                    .collect();
+                out.tab_stops(&stops).at(&format!("{p}/tabStops"))?;
+            }
+            if let Some(b) = &para.bullet {
+                out.bullet(b.spec(&format!("{p}/bullet"))?).at(&format!("{p}/bullet"))?;
+            }
+            if let Some(m) = para.mar_l {
+                out.margin_left(m.0 as i32).at(&format!("{p}/marL"))?;
+            }
+            if let Some(v) = para.indent {
+                out.indent(v.0 as i32).at(&format!("{p}/indent"))?;
             }
             for (j, run) in para.runs.iter().enumerate() {
                 let r = format!("{p}/runs/{j}");
