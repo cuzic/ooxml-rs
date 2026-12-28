@@ -75,6 +75,7 @@ crate::mutant_env::named_mutant!(NormMutant, "normalized.rs", [
     NoSettle,
     OldCacheKey,
     NoStructural,
+    KeepIndex,
 ]);
 
 /// `calc_inputs()` as of a log length and commit mark.
@@ -159,7 +160,7 @@ impl Journal {
         }
         let style = match self.shadow.format_of_style(state.s)? {
             #[cfg(test)]
-            FormatRead::NotExpressible { style_index, .. } if self.norm_mutant == Some(NormMutant::KeepIndex) => {
+            FormatRead::NotExpressible { style_index, .. } if self.norm_mutant() == Some(NormMutant::KeepIndex) => {
                 NormStyle::Read(FormatRead::NotExpressible { style_index, reasons: Vec::new() })
             }
             FormatRead::NotExpressible { style_index, reasons } => {
