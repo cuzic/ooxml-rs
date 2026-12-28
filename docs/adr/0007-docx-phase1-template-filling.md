@@ -1484,6 +1484,13 @@ overriding theme attributes. Empty tab lists return `InvalidValue`, invalid XML
 characters in language tags return `InvalidXmlChar`, and the existing
 `DuplicateProperty`, namespace and depth checks apply before writing.
 
+## Post-acceptance note — ADR-0038 G12
+
+The rule against using `fldChar/@w:dirty` in §6.3 and Alternative 7 has a
+narrow exception for `Document::insert_dirty_field`. It marks a newly inserted
+field with an empty result. Existing fields remain subject to W2 as described
+in the ADR-0015 dirty-only insertion note.
+
 ### Post-acceptance note — settings writes（ADR-0038 G11）
 
 `Document::set_even_and_odd_headers` and `set_default_tab_stop` share the §6.3
