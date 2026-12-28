@@ -1397,6 +1397,7 @@ fn barrier_name(c: &BarrierCall) -> &'static str {
         BarrierCall::RightToLeft(_) => "rtl",
         BarrierCall::SetSheetState(_) => "sheet_state",
         BarrierCall::SetTabColor(_) => "tab_color",
+        BarrierCall::SetActiveSheet => "active_sheet",
         BarrierCall::ProtectSheet(_) => "protect_sheet",
         BarrierCall::UnprotectSheet => "unprotect_sheet",
         BarrierCall::ProtectWorkbook(_) => "protect_workbook",

@@ -278,6 +278,13 @@ impl Journal {
         self.run(|j| j.with_sheet(sheet, |w| w.pane()))
     }
 
+    // ADR-0039 G-R6
+    /// 0-based `activeTab` of the first `workbookView` that has one, 0 when none; as stored (not clamped).
+    pub fn active_sheet(&mut self) -> Result<usize> {
+        self.enter()?;
+        self.inner.shadow.active_sheet()
+    }
+
     // ---- writes ----
 
     /// As [`Workbook::write_cells`]: one atomic batch, one op. A
@@ -544,6 +551,13 @@ impl Journal {
     pub fn unfreeze(&mut self, sheet: SheetRef<'_>) -> Result<()> {
         let sheet = self.resolve(sheet)?;
         self.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::Unfreeze })
+    }
+
+    // ADR-0039 G-W7
+    /// As `Workbook::set_active_sheet`: a hidden sheet is refused.
+    pub fn set_active_sheet(&mut self, sheet: SheetRef<'_>) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::SetActiveSheet })
     }
 
     fn barrier_range(&mut self, sheet: SheetRef<'_>, range: CellRange, call: BarrierCall) -> Result<()> {
@@ -941,5 +955,62 @@ mod tests {
         assert_eq!(explicit.state, crate::PaneState::Split);
         let fs = read(r#"<pane xSplit="2" ySplit="4" topLeftCell="C5" state="frozenSplit"/>"#);
         assert_eq!((fs.state, fs.frozen_rows, fs.frozen_cols, fs.top_left_cell), (crate::PaneState::FrozenSplit, 4, 2, c5));
+    }
+
+    // ADR-0039 G-R6 / G-W7
+    fn three_sheets() -> Journal {
+        let mut j = Journal::new().unwrap();
+        j.add_sheet("B", 1).unwrap();
+        j.add_sheet("C", 2).unwrap();
+        j
+    }
+
+    #[test]
+    fn active_sheet_reads_and_writes_activetab_and_tabselected() {
+        let mut j = three_sheets();
+        assert_eq!(j.active_sheet().unwrap(), 0);
+        j.set_active_sheet(SheetRef::Name("C")).unwrap();
+        assert_eq!(j.active_sheet().unwrap(), 2);
+        j.set_active_sheet(SheetRef::Index(1)).unwrap();
+        assert_eq!(j.active_sheet().unwrap(), 1);
+        let bytes = j.to_bytes().unwrap();
+        let mut again = Journal::from_bytes(bytes.clone()).unwrap();
+        assert_eq!(again.active_sheet().unwrap(), 1, "a file whose activeTab is not the first sheet");
+        let selected: Vec<bool> = (1..=3)
+            .map(|i| String::from_utf8(crate::journal::tests::allowed::part(&bytes, &format!("xl/worksheets/sheet{i}.xml"))).unwrap().contains("tabSelected=\"1\""))
+            .collect();
+        assert_eq!(selected, [false, true, false], "only the active sheet is tabSelected");
+        // undo (before any save) returns to the first sheet
+        let mut u = three_sheets();
+        u.set_active_sheet(SheetRef::Name("C")).unwrap();
+        u.set_active_sheet(SheetRef::Index(1)).unwrap();
+        u.truncate(u.current_seq() - 1).unwrap();
+        assert_eq!(u.active_sheet().unwrap(), 2);
+    }
+
+    #[test]
+    fn active_sheet_follows_sheet_ops_of_the_session() {
+        let mut j = three_sheets();
+        j.set_active_sheet(SheetRef::Name("C")).unwrap();
+        j.delete_sheet("Sheet1").unwrap();
+        assert_eq!(j.active_sheet().unwrap(), 1, "C is now at 1");
+        j.move_sheet(1, 0).unwrap();
+        assert_eq!(j.active_sheet().unwrap(), 0, "C moved to 0");
+        j.add_sheet("D", 0).unwrap();
+        assert_eq!(j.active_sheet().unwrap(), 1, "C is still the active sheet");
+    }
+
+    #[test]
+    fn set_active_sheet_refusals_change_nothing() {
+        let mut j = three_sheets();
+        let before = j.to_bytes().unwrap();
+        assert!(j.set_active_sheet(SheetRef::Name("Nope")).is_err());
+        assert!(j.set_active_sheet(SheetRef::Index(9)).is_err());
+        assert_eq!(j.to_bytes().unwrap(), before);
+        let hide = OpInput { sheet: 1, kind: OpKind::Barrier { range: None, call: BarrierCall::SetSheetState(crate::SheetState::Hidden) } };
+        j.inner.append(Api::Native, hide).unwrap();
+        let before = j.to_bytes().unwrap();
+        assert!(matches!(j.set_active_sheet(SheetRef::Name("B")), Err(Error::InvalidSetting { .. })));
+        assert_eq!(j.to_bytes().unwrap(), before);
     }
 }
