@@ -449,17 +449,25 @@ impl Document {
     }
 
     fn check_style_cycle(&self, id: &str, parent: Option<&str>) -> Result<()> {
-        let parents: std::collections::BTreeMap<_, _> = self.style_nodes()
-            .filter_map(|n| Some((fold(n.attr(w("styleId"))?), val(n, "basedOn")?)))
-            .collect();
-        let mut seen = BTreeSet::from([fold(id)]);
+        // Fold only for ambiguity detection. Inheritance follows exact ids.
+        let mut parents = std::collections::BTreeMap::new();
+        for node in self.style_nodes() {
+            if let Some(key) = node.attr(w("styleId")) {
+                parents.entry(fold(key)).and_modify(|entry| *entry = None)
+                    .or_insert(Some((key, val(node, "basedOn"))));
+            }
+        }
+        let mut seen = BTreeSet::from([id]);
         let mut current = parent;
         while let Some(next) = current {
-            let key = fold(next);
-            if !seen.insert(key.clone()) {
+            if !seen.insert(next) {
                 return Err(Error::StyleCycle);
             }
-            current = parents.get(&key).copied();
+            current = match parents.get(&fold(next)) {
+                Some(None) => return Err(Error::AmbiguousStyle { id: next.into() }),
+                Some(Some((key, base))) if *key == next => *base,
+                _ => None,
+            };
         }
         Ok(())
     }
@@ -536,11 +544,22 @@ impl Document {
         let mut style = if replace.is_some() {
             let mut style = styles.child_mut_by::<Style>(|n| n.attr(w("styleId")) == Some(&id))
                 .ok_or_else(|| Error::UnknownStyle { id: id.clone(), latent_only: false })?;
-            let old: Vec<_> = style.node().indexed_elements().filter_map(|(i, n)| {
-                (n.name().ns() == NS_W && matches!(n.name().local(),
+            let replaced = |n: &RawNode| {
+                n.name().ns() == NS_W && matches!(n.name().local(),
                     "name" | "basedOn" | "next" | "link" | "uiPriority" | "semiHidden" |
-                    "unhideWhenUsed" | "qFormat" | "pPr" | "rPr")).then_some(i)
-            }).collect();
+                    "unhideWhenUsed" | "qFormat" | "pPr" | "rPr")
+            };
+            // An omitted field has no insertion to trigger the lens slot check.
+            let mut old = Vec::new();
+            for (i, n) in style.node().indexed_elements() {
+                if replaced(n) {
+                    old.push(i);
+                } else if n.is(ooxml_core::QName::new(ooxml_core::name::MC_NS, "AlternateContent"))
+                    && crate::names::descendants(n).any(replaced)
+                {
+                    return Err(Error::InvalidValue { what: "style fields in AlternateContent", value: id });
+                }
+            }
             for i in old.into_iter().rev() {
                 style.remove_at(i);
             }

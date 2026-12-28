@@ -672,6 +672,9 @@ All three operations require a unique styles part and the full Style write gate 
 `replace_style` requires the same id and kind (paragraph or character), preserves attributes
 and children outside `StyleSpec`, and replaces all represented children in schema order.
 Name uniqueness excludes the target. Cyclic ancestry returns `StyleCycle`.
+Ancestry follows exact ids and rejects case-insensitive duplicates along the chain
+with `AmbiguousStyle`. Replacement refuses spec fields inside a style's
+`mc:AlternateContent` with `InvalidValue`, including fields omitted by the new spec.
 `remove_style` rejects default styles with `InvalidValue` and references in stories,
 styles, numbering or settings with `StyleInUse`. Neither operation rewrites references.
 `replace_doc_defaults` creates missing containers and writes both property sets from

@@ -1260,6 +1260,33 @@ fn remove_style_references() {
 }
 
 #[test]
+fn replace_style_ambiguous_ancestor() {
+    let styles = story_xml("styles", concat!(
+        "<w:style w:styleId='A'/>",
+        "<w:style w:styleId='B'><w:basedOn w:val='C'/></w:style>",
+        "<w:style w:styleId='C'><w:basedOn w:val='A'/></w:style>",
+        "<w:style w:styleId='c'><w:basedOn w:val='D'/></w:style>",
+        "<w:style w:styleId='D'/>",
+    ));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    let spec = StyleSpec { based_on: Some("B"), ..style("New") };
+    assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &spec)), Error::AmbiguousStyle { id } if id == "C");
+}
+
+#[test]
+fn replace_style_alternate_content() {
+    let styles = story_xml("styles", concat!(
+        "<w:style w:styleId='A'><w:name w:val='Old'/>",
+        "<mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'>",
+        "<mc:Choice Requires='w'><w:rPr><w:b/></w:rPr></mc:Choice>",
+        "<mc:Fallback><w:rPr><w:i/></w:rPr></mc:Fallback>",
+        "</mc:AlternateContent></w:style>",
+    ));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &style("New"))), Error::InvalidValue { .. });
+}
+
+#[test]
 fn replace_style_refusals() {
     let styles = story_xml("styles", concat!(
         "<w:style w:styleId='A' w:default='on'><w:name w:val='First'/></w:style>",
