@@ -52,6 +52,11 @@ fn style(name: &str) -> StyleSpec<'_> {
         id: None,
         based_on: None,
         next: None,
+        link: None,
+        ui_priority: None,
+        semi_hidden: None,
+        unhide_when_used: None,
+        quick_format: Some(true),
         run: RunFormat::default(),
         paragraph: ParagraphFormat::default(),
     }
@@ -1057,4 +1062,54 @@ fn external_or_dangling_numbering_targets_still_refuse() {
         assert_matches!(doc.create_list(ListTemplate::Decimal), Err(Error::InvalidNumbering));
         assert_eq!(doc.to_bytes().unwrap(), input);
     }
+}
+
+#[test]
+fn builtin_style_locality_and_options() {
+    let old = concat!(
+        "<w:latentStyles><w:lsdException w:name='List Paragraph'/><w:lsdException w:name='Subtitle'/></w:latentStyles>",
+        "<w:style w:styleId='a'><w:name w:val='Normal'/></w:style>",
+        "<w:style w:type='character' w:styleId='b'><w:name w:val='Emphasis'/></w:style>",
+    );
+    let styles = story_xml("styles", old);
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    let before = doc.to_bytes().unwrap();
+    let spec = StyleSpec {
+        based_on: Some("a"), next: Some("a"), link: Some("b"),
+        ui_priority: Some(0), semi_hidden: Some(false), unhide_when_used: Some(true),
+        quick_format: Some(false), ..style("List Paragraph")
+    };
+    assert_eq!(doc.add_builtin_style(&spec).unwrap(), "ListParagraph");
+    let added = concat!(
+        r#"<w:style w:styleId="ListParagraph" w:type="paragraph"><w:name w:val="List Paragraph"/>"#,
+        r#"<w:basedOn w:val="a"/><w:next w:val="a"/><w:link w:val="b"/><w:uiPriority w:val="0"/>"#,
+        r#"<w:semiHidden w:val="false"/><w:unhideWhenUsed/><w:qFormat w:val="false"/></w:style>"#,
+    );
+    assert_eq!(xml(&doc, "word/styles.xml"), story_xml("styles", &format!("{old}{added}")));
+    unchanged_parts(&doc, &before, &["word/styles.xml"]);
+    doc.add_builtin_style(&style("SUBTITLE")).unwrap();
+    doc.add_builtin_style(&StyleSpec {
+        kind: StyleKind::Character, link: Some("a"), quick_format: None, ..style("Footnote Reference")
+    }).unwrap();
+    assert!(xml(&doc, "word/styles.xml").contains(r#"<w:name w:val="Footnote Reference"/><w:link w:val="a"/></w:style>"#));
+}
+
+#[test]
+fn builtin_style_refusals() {
+    let styles = story_xml("styles", "<w:style w:styleId='a'><w:name w:val='Normal'/></w:style>");
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    let mut reject = |spec: StyleSpec<'_>| refusals(&mut doc, |d| d.add_builtin_style(&spec));
+    assert_matches!(reject(style("toc 10")), Error::InvalidValue { what: "built-in style name", .. });
+    assert_matches!(reject(style("NORMAL")), Error::DuplicateStyleName { .. });
+    assert_matches!(reject(StyleSpec { id: Some("a"), ..style("Title") }), Error::StyleIdInUse { .. });
+    assert_matches!(reject(StyleSpec { link: Some("a"), ..style("Title") }), Error::StyleTypeMismatch { .. });
+    assert_matches!(reject(StyleSpec { link: Some("missing"), ..style("Title") }), Error::UnknownStyle { .. });
+    let gated = |setting| {
+        let settings = story_xml("settings", setting);
+        let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles), ("settings", "settings.xml", &settings)]);
+        refusals(&mut doc, |d| d.add_builtin_style(&style("Title")))
+    };
+    assert_matches!(gated("<w:trackRevisions/>"), Error::TrackRevisionsOn);
+    assert_matches!(gated("<w:documentProtection w:edit='readOnly' w:enforcement='1'/>"), Error::DocumentProtected { .. });
+    assert_matches!(refusals(&mut open("<w:p/>", &[]), |d| d.add_builtin_style(&style("Title"))), Error::NoStylesPart);
 }

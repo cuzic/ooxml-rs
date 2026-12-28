@@ -190,6 +190,10 @@ names = [
     "w:CT_Styles/w:styles",
     "w:CT_Style/w:style",
     "w:CT_StyleName/w:name",
+    "w:CT_String253/w:link",
+    "w:CT_UiPriority/w:uiPriority",
+    "w:CT_OnOffOnly/w:semiHidden",
+    "w:CT_OnOffOnly/w:unhideWhenUsed",
 ]
 
 # (ADR-0011 §7 reads w:hMerge raw.)

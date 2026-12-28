@@ -1159,6 +1159,11 @@ fn extended_format_style_and_theme_cleanup() {
     doc.format_paragraph(p(0), &paragraph).unwrap();
     assert!(!body_of(&doc).contains("theme"));
     doc.add_style(&StyleSpec {
+        link: None,
+        ui_priority: None,
+        semi_hidden: None,
+        unhide_when_used: None,
+        quick_format: Some(true),
         kind: StyleKind::Paragraph, name: "Extended", id: None, based_on: None, next: None, run, paragraph,
     }).unwrap();
     let xml = String::from_utf8(doc.package().read_part("word/styles.xml").unwrap()).unwrap();
