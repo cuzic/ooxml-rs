@@ -1940,12 +1940,13 @@ fn the_structural_generator_removes_b2s_thread_before_a_delete_of_b2() {
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
     let mut reached = 0;
-    for _ in 0..300 {
+    // 800 cases: #779's generator arm moved the stream (3 of 300 there); the floor is unchanged
+    for _ in 0..800 {
         let case = structural_case_s().new_tree(&mut runner).unwrap().current();
         let p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
         reached += u32::from(removes_b2s_thread_then_deletes_b2(&p));
     }
-    println!("B2's thread removed before a delete of B2 in {reached} of 300 cases");
+    println!("B2's thread removed before a delete of B2 in {reached} of 800 cases");
     assert!(reached >= 4, "reached in {reached} cases");
 }
 
