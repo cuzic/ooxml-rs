@@ -1169,3 +1169,43 @@ fn extended_format_style_and_theme_cleanup() {
         assert!(xml.contains(&body[start..end]), "{xml}");
     }
 }
+
+#[test]
+fn extended_format_equivalent_values_preserve_bytes() {
+    let mut doc = open(concat!(
+        "<w:p><w:pPr><w:pBdr><w:top w:val='doubleWave' w:sz='08' w:space='03' w:color='010203'/></w:pBdr>",
+        "<w:shd w:val='pct37' w:color='auto' w:fill='ff0000'/>",
+        "<w:tabs><w:tab w:val='decimal' w:pos='-0720' w:leader='dot'/></w:tabs>",
+        "<w:outlineLvl w:val='0255'/></w:pPr><w:r><w:rPr>",
+        "<w:spacing w:val='-042'/><w:kern w:val='+021'/>",
+        "<w:bdr w:val='doubleWave' w:sz='08' w:space='03' w:color='010203'/>",
+        "<w:shd w:val='pct37' w:color='auto' w:fill='ff0000'/></w:rPr></w:r></w:p>"
+    ));
+    let bytes = doc.to_bytes().unwrap();
+    let (run, para) = extended_formats(true);
+    doc.format_run(r(0, 0), &RunFormat {
+        char_spacing: run.char_spacing, kern: run.kern, border: run.border, shading: run.shading,
+        ..Default::default()
+    }).unwrap();
+    doc.format_paragraph(p(0), &ParagraphFormat {
+        borders: para.borders, shading: para.shading, tabs: para.tabs, outline_level: para.outline_level,
+        ..Default::default()
+    }).unwrap();
+    assert_eq!(doc.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn extended_format_child_markup_preserves_bytes() {
+    let mut doc = open(concat!(
+        "<w:p><w:pPr><w:pBdr><w:top w:val='doubleWave' w:sz='8' w:space='3' w:color='010203'>",
+        "<?keep border?></w:top></w:pBdr>",
+        "<w:tabs><w:tab w:val='decimal' w:pos='-720' w:leader='dot'><!--keep--></w:tab></w:tabs>",
+        "</w:pPr></w:p>"
+    ));
+    let bytes = doc.to_bytes().unwrap();
+    let (_, para) = extended_formats(true);
+    doc.format_paragraph(p(0), &ParagraphFormat {
+        borders: para.borders, tabs: para.tabs, ..Default::default()
+    }).unwrap();
+    assert_eq!(doc.to_bytes().unwrap(), bytes);
+}

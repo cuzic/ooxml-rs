@@ -626,11 +626,36 @@ struct PropertyChild {
     attrs: Attributes,
 }
 
+// Compare according to the property type. In particular, w:val can also
+// be an opaque string (e.g. a style id or a language tag).
+fn matches_attr(kind: Kind, node: &RawNode, q: QName, want: &str) -> bool {
+    let Some(actual) = node.attr(q) else { return false };
+    if actual == want {
+        return true;
+    }
+    match (kind, q.local) {
+        (Kind::CharSpacing | Kind::Kern | Kind::OutlineLevel, "val")
+        | (Kind::Border | Kind::ParagraphBorders, "sz" | "space")
+        | (Kind::Tabs, "pos") => actual.trim().parse::<i64>().is_ok_and(|n| Ok(n) == want.parse()),
+        (Kind::Border | Kind::ParagraphBorders | Kind::Shading, "color")
+        | (Kind::Shading, "fill") => want.len() == 6 && actual.eq_ignore_ascii_case(want),
+        _ => false,
+    }
+}
+
+fn is_format_trivia(item: &RawItem) -> bool {
+    match item {
+        RawItem::Markup(_) => true,
+        RawItem::Text(t) => t.is_whitespace() && !t.is_cdata(),
+        RawItem::Element(_) => false,
+    }
+}
+
 impl PropertyChild {
-    fn matches(&self, e: &RawNode) -> bool {
-        e.is(self.name) && has_only_layout_whitespace(e)
+    fn matches(&self, kind: Kind, e: &RawNode) -> bool {
+        e.is(self.name) && e.children().iter().all(is_format_trivia)
             && e.attrs().iter().filter(|a| !a.name().is_namespace_declaration()).count() == self.attrs.len()
-            && self.attrs.iter().all(|(q, v)| e.attr(*q) == Some(v.as_str()))
+            && self.attrs.iter().all(|(q, v)| matches_attr(kind, e, *q, v))
     }
 
     fn insert<E: ElementSpec, C: ChildOf<E>>(&self, parent: &mut LensMut<'_, E>) -> Result<()> {
@@ -731,7 +756,7 @@ impl<'a> Planner<'a> {
         // drop no-op sets and removals of absent attributes
         let set: Vec<(QName, String)> = set
             .into_iter()
-            .filter(|(q, v)| existing.is_none_or(|(_, e)| e.attr(*q) != Some(v.as_str())))
+            .filter(|(q, v)| existing.is_none_or(|(_, e)| !matches_attr(kind, e, *q, v)))
             .collect();
         let remove: Vec<QName> =
             remove.into_iter().filter(|q| existing.is_some_and(|(_, e)| e.attr(*q).is_some())).collect();
@@ -746,9 +771,8 @@ impl<'a> Planner<'a> {
         if let Some((_, node)) = existing {
             let mut desired = children.iter();
             let same = node.children().iter().all(|item| match item {
-                RawItem::Element(e) => desired.next().is_some_and(|child| child.matches(e)),
-                RawItem::Text(t) => t.is_whitespace() && !t.is_cdata(),
-                RawItem::Markup(_) => true,
+                RawItem::Element(e) => desired.next().is_some_and(|child| child.matches(kind, e)),
+                other => is_format_trivia(other),
             });
             if same && desired.next().is_none() {
                 return Ok(());
