@@ -646,3 +646,313 @@ fn merge_cells_preserves_story_bytes_outside_the_merged_cells() {
     assert_eq!(reopened.cell_at(CellRef::new(StoryIndex::MAIN, 0, 0, 0)).unwrap().grid_span(), 2);
     assert_eq!(reopened.paragraphs().map(|para| para.text()).collect::<Vec<_>>(), ["Before", "Anchor", "After"]);
 }
+
+use ooxml_docx::{
+    CellMerge, CellSpec, CellVAlign, ParaRef, Place, RowHeightRule, RowSpec,
+    TableAlignment, TableLayout, TableSpec, TableWidth, TextOptions,
+};
+
+fn rectangle(rows: usize, cols: usize) -> TableSpec {
+    let mut spec = TableSpec::default();
+    spec.column_widths = vec![1200; cols];
+    let mut row = RowSpec::default();
+    row.cells = vec![CellSpec::default(); cols];
+    spec.rows = vec![row; rows];
+    spec
+}
+
+const MAIN: StoryIndex = StoryIndex::MAIN;
+
+#[test]
+fn create_table_local_and_editable() {
+    let before = document_xml("<w:p/><!--keep--><w:sectPr/>");
+    let pos = before.find("<w:sectPr/>").unwrap();
+    let mut d = Document::from_bytes(package(&before, &[])).unwrap();
+    let mut spec = rectangle(2, 3);
+    spec.layout = Some(TableLayout::Fixed);
+    spec.width = Some(TableWidth::Pct(5000));
+    spec.indent = Some(TableWidth::Dxa(100));
+    spec.alignment = Some(TableAlignment::Center);
+    spec.rows[0].header = true;
+    spec.rows[0].cant_split = true;
+    spec.rows[0].cells[0].width = Some(TableWidth::Dxa(1200));
+    spec.rows[0].cells[0].v_align = Some(CellVAlign::Bottom);
+    let inserted = d.insert_table(Place::After(ParaRef::new(MAIN, 0)), &spec).unwrap();
+    assert_eq!(inserted.table, t0());
+    assert_eq!(inserted.cells[1][2], ParaRef::new(MAIN, 6));
+    let saved = d.to_bytes().unwrap();
+    let after = String::from_utf8(part(&saved, "word/document.xml")).unwrap();
+    // diff_range would include the shared "<w:" prefix in the unchanged bytes.
+    let added = after.strip_prefix(&before[..pos]).unwrap().strip_suffix(&before[pos..]).unwrap();
+    assert!(added.starts_with("<w:tbl>") && added.ends_with("</w:tbl>"));
+    assert_eq!(added.matches("<w:tc><w:p/></w:tc>").count(), 5);
+    let xml = body_of(&d);
+    assert!(xml.starts_with("<w:p/><!--keep--><w:tbl>") && xml.ends_with("</w:tbl><w:sectPr/>"), "{xml}");
+    for expected in [r#"<w:tblW w:type="pct" w:w="5000"/>"#, r#"<w:jc w:val="center"/>"#,
+        r#"<w:tblInd w:type="dxa" w:w="100"/>"#, r#"<w:tblLayout w:type="fixed"/>"#,
+        "<w:cantSplit/>", "<w:tblHeader/>", r#"<w:vAlign w:val="bottom"/>"#, r#"<w:tcW w:type="dxa" w:w="1200"/>"#] {
+        assert!(xml.contains(expected), "{xml}");
+    }
+    assert_eq!(xml.matches("<w:trPr>").count(), 1);
+    let mut d = Document::from_bytes(saved).unwrap();
+    assert_eq!(d.table_row_count(t0()), Some(2));
+    assert_eq!(d.table_grid_columns(t0()), Some(3));
+    d.insert_rows(t0(), 2, 1, RowTemplate::Above).unwrap();
+    d.merge_cells(t0(), 1..3, 1..3).unwrap();
+    d.set_cell_text(CellRef::new(MAIN, 0, 1, 1), "joined", &TextOptions::default()).unwrap();
+    assert!(body_of(&d).contains("joined"));
+}
+
+#[test]
+fn create_table_spans_heights_and_nesting() {
+    let mut spec = rectangle(3, 3);
+    for (i, rule) in [RowHeightRule::Auto, RowHeightRule::AtLeast, RowHeightRule::Exact].into_iter().enumerate() {
+        let row = &mut spec.rows[i];
+        row.height = Some((400, rule));
+        row.cells.pop();
+        row.cells[0].span = 2;
+        row.cells[0].v_merge = Some(if i == 0 { CellMerge::Restart } else { CellMerge::Continue });
+    }
+    let mut d = open("<w:p/>");
+    let generation = d.generation(ParaRef::new(MAIN, 0));
+    let outer = d.insert_table(Place::Before(ParaRef::new(MAIN, 0)), &spec).unwrap();
+    assert!(d.generation(ParaRef::new(MAIN, 0)) > generation);
+    let inner = d.insert_table(Place::Before(outer.cells[2][1]), &rectangle(1, 1)).unwrap();
+    assert_eq!(inner.table, TableRef::new(MAIN, 1));
+    assert_eq!(inner.cells[0][0], outer.cells[2][1]);
+    let d = Document::from_bytes(d.to_bytes().unwrap()).unwrap();
+    let xml = body_of(&d);
+    for rule in ["auto", "atLeast", "exact"] {
+        assert!(xml.contains(&format!(r#"<w:trHeight w:val="400" w:hRule="{rule}"/>"#)));
+    }
+    assert!(xml.contains("</w:tbl><w:p/></w:tc>"));
+    for i in 0..3 {
+        let c = d.cell_at(CellRef::new(MAIN, 0, i, 0)).unwrap();
+        assert_eq!(c.grid_span(), 2);
+        assert_eq!(c.vertical_merge(), spec.rows[i].cells[0].v_merge);
+    }
+}
+
+#[test]
+fn create_table_trailing_paragraph() {
+    let place = Place::After(ParaRef::new(MAIN, 0));
+    let spec = rectangle(1, 1);
+    // The final paragraph is either newly inserted or the existing second one.
+    for content in ["<w:p/>", "<w:p/><w:p/>"] {
+        let mut d = open(&format!("<w:tbl><w:tr><w:tc>{content}</w:tc></w:tr></w:tbl>"));
+        d.insert_table(place, &spec).unwrap();
+        let xml = body_of(&d);
+        assert!(xml.contains("</w:tbl><w:p/></w:tc>"), "{xml}");
+    }
+    for marker in [r#"<w:bookmarkEnd w:id="0"/>"#, r#"<w:commentRangeEnd w:id="0"/>"#] {
+        for (tail, expected) in [
+            (marker.to_owned(), format!("<w:p/>{marker}")),
+            (format!("{marker}<w:p/>"), format!("{marker}<w:p/>")),
+        ] {
+            let mut d = open(&format!("<w:tbl><w:tr><w:tc><w:p/>{tail}</w:tc></w:tr></w:tbl>"));
+            d.insert_table(place, &spec).unwrap();
+            let xml = body_of(&d);
+            assert!(xml.contains(&format!("</w:tbl>{expected}</w:tc>")), "{xml}");
+        }
+    }
+    let mut d = open("<w:p/>");
+    d.insert_table(place, &spec).unwrap();
+    assert!(body_of(&d).ends_with("</w:tbl>"));
+
+    let header = story_xml("hdr", "<w:p/>");
+    let mut d = Document::from_bytes(package(&document_xml("<w:p/>"), &[
+        ("header", "header1.xml", &header),
+    ])).unwrap();
+    let story = d.stories().nth(1).unwrap().index();
+    d.insert_table(Place::After(ParaRef::new(story, 0)), &spec).unwrap();
+    let xml = String::from_utf8(part(&d.to_bytes().unwrap(), "word/header1.xml")).unwrap();
+    assert!(xml.contains("</w:tbl><w:p/></w:hdr>"), "{xml}");
+}
+
+#[test]
+fn create_table_other_stories() {
+    let header = story_xml("hdr", "<w:p/>");
+    let notes = story_xml("footnotes", "<w:footnote w:id='1'><w:p/></w:footnote>");
+    let mut d = Document::from_bytes(package(&document_xml("<w:p/>"), &[
+        ("header", "header1.xml", &header), ("footnotes", "footnotes.xml", &notes),
+    ])).unwrap();
+    let stories: Vec<_> = d.stories().skip(1).map(|s| s.index()).collect();
+    assert_eq!(stories.len(), 2);
+    for &story in &stories {
+        d.insert_table(Place::Before(ParaRef::new(story, 0)), &rectangle(1, 1)).unwrap();
+    }
+    let d = Document::from_bytes(d.to_bytes().unwrap()).unwrap();
+    for story in stories {
+        assert_eq!(d.table_count(story), 1);
+    }
+}
+
+#[test]
+fn create_table_refusals_are_atomic() {
+    let place = Place::After(ParaRef::new(MAIN, 0));
+    let mut d = open("<w:p/>");
+    let mut zero = rectangle(1, 1);
+    zero.rows[0].cells[0].span = 0;
+    let mut no_columns = rectangle(1, 1);
+    no_columns.column_widths.clear();
+    for spec in [rectangle(0, 1), no_columns, zero] {
+        assert_matches!(refused(&mut d, |d| d.insert_table(place, &spec)), Error::InvalidValue { .. });
+    }
+    let mut spec = rectangle(2, 2);
+    spec.rows[1].cells.clear();
+    assert_matches!(refused(&mut d, |d| d.insert_table(place, &spec)), Error::InvalidValue { .. });
+    let check = |s: &TableSpec| {
+        assert_matches!(refused(&mut open("<w:p/>"), |d| d.insert_table(place, s)), Error::InconsistentGrid);
+    };
+    spec.rows[1].cells.push(CellSpec::default());
+    check(&spec);
+    spec.rows[1].cells[0].span = 2;
+    spec.rows[1].cells[0].v_merge = Some(CellMerge::Continue);
+    check(&spec);
+    spec.rows[0].cells[0].v_merge = Some(CellMerge::Restart);
+    check(&spec);
+    spec.rows[0].cells[0].v_merge = Some(CellMerge::Continue);
+    check(&spec);
+    let mut shifted = rectangle(2, 2);
+    shifted.rows[0].cells[1].v_merge = Some(CellMerge::Restart);
+    shifted.rows[1].cells[0].v_merge = Some(CellMerge::Continue);
+    check(&shifted);
+    // Grid column 2 moves from the second physical cell to the third.
+    let mut split = rectangle(2, 3);
+    split.rows[0].cells.pop();
+    split.rows[0].cells[0].span = 2;
+    split.rows[0].cells[1].v_merge = Some(CellMerge::Restart);
+    split.rows[1].cells[2].v_merge = Some(CellMerge::Continue);
+    d.insert_table(place, &split).unwrap();
+    split.rows[1].cells[2].v_merge = None;
+    split.rows[1].cells[1].v_merge = Some(CellMerge::Continue);
+    check(&split);
+    let mut gap = rectangle(3, 1);
+    gap.rows[0].cells[0].v_merge = Some(CellMerge::Restart);
+    gap.rows[2].cells[0].v_merge = Some(CellMerge::Continue);
+    check(&gap);
+    let mut first = rectangle(1, 1);
+    first.rows[0].cells[0].v_merge = Some(CellMerge::Continue);
+    check(&first);
+    let valid = rectangle(1, 1);
+    let mut d = open("<w:p><w:pPr><w:sectPr/></w:pPr></w:p>");
+    assert_matches!(refused(&mut d, |d| d.insert_table(place, &valid)), Error::SectionBreakAtEnd);
+    let mut d = open("<w:sdt><w:sdtContent><w:p/></w:sdtContent></w:sdt>");
+    assert_matches!(refused(&mut d, |d| d.insert_table(place, &valid)), Error::UnsupportedContext { .. });
+}
+
+#[test]
+fn create_table_layer_two_refusals_are_atomic() {
+    let place = Place::Before(ParaRef::new(MAIN, 0));
+    let spec = rectangle(1, 1);
+    let xml = format!(r#"<document xmlns="{W_NS}"><body><p/></body></document>"#);
+    let mut d = Document::from_bytes(package(&xml, &[])).unwrap();
+    assert_matches!(refused(&mut d, |d| d.insert_table(place, &spec)),
+        Error::Core(ooxml_core::Error::NamespaceNotInScope(_)));
+    let body = (0..84).fold("<w:p/>".to_owned(), |inner, _| {
+        table(&[100], &[format!("<w:tr><w:tc>{inner}</w:tc></w:tr>")])
+    });
+    let mut d = open(&body);
+    assert_matches!(refused(&mut d, |d| d.insert_table(place, &spec)),
+        Error::Core(ooxml_core::Error::TooDeep { .. }));
+}
+
+use ooxml_docx::{Border, BorderStyle, CellBorders, CellMargins, Color, Shading, ShadingPattern, TableBorders};
+
+fn decorated_table() -> TableSpec {
+    let mut spec = rectangle(1, 1);
+    let line = |size| Some(Border {
+        style: BorderStyle::Single, size, space: 3, color: Color::Rgb(1, 2, 3),
+    });
+    spec.borders = Some(TableBorders {
+        top: line(1), left: line(2), bottom: line(3), right: line(4),
+        inside_h: line(5), inside_v: line(6),
+    });
+    spec.shading = Some(Shading {
+        pattern: ShadingPattern::Clear, color: Color::Auto, fill: Color::Rgb(255, 0, 0),
+    });
+    spec.cell_margins = Some(CellMargins {
+        top: Some(TableWidth::Dxa(10)), left: Some(TableWidth::Pct(20)),
+        bottom: Some(TableWidth::Nil), right: Some(TableWidth::Auto),
+    });
+    spec.layout = Some(TableLayout::Fixed);
+    let cell = &mut spec.rows[0].cells[0];
+    cell.borders = Some(CellBorders {
+        top: line(7), left: line(8), bottom: line(9), right: line(10),
+        inside_h: line(11), inside_v: line(12), tl2br: line(13), tr2bl: line(14),
+    });
+    cell.shading = Some(Shading {
+        pattern: ShadingPattern::Pct37, color: Color::Auto, fill: Color::Rgb(0, 255, 0),
+    });
+    cell.margins = Some(CellMargins { top: Some(TableWidth::Dxa(99)), ..spec.cell_margins.unwrap() });
+    cell.v_align = Some(CellVAlign::Bottom);
+    spec
+}
+
+#[test]
+fn decorated_table_round_trip_and_locality() {
+    let before = document_xml("<!--keep--><w:p/>");
+    let pos = before.find("<w:p/>").unwrap();
+    let input = package(&before, &[]);
+    let insert = || {
+        let mut d = Document::from_bytes(input.clone()).unwrap();
+        d.insert_table(Place::Before(ParaRef::new(MAIN, 0)), &decorated_table()).unwrap();
+        d.to_bytes().unwrap()
+    };
+    let saved = insert();
+    assert_eq!(saved, insert());
+    let d = Document::from_bytes(saved).unwrap();
+    let xml = String::from_utf8(d.package().read_part("word/document.xml").unwrap()).unwrap();
+    let added = xml.strip_prefix(&before[..pos]).unwrap().strip_suffix(&before[pos..]).unwrap();
+    let borders = |first, count| {
+        ["top", "left", "bottom", "right", "insideH", "insideV", "tl2br", "tr2bl"]
+            .into_iter().take(count).enumerate().map(|(i, side)| {
+                let size = first + i;
+                format!(r#"<w:{side} w:val="single" w:sz="{size}" w:space="3" w:color="010203"/>"#)
+            }).collect::<String>()
+    };
+    let margins = |top| format!(r#"<w:top w:type="dxa" w:w="{top}"/><w:left w:type="pct" w:w="20"/><w:bottom w:type="nil" w:w="0"/><w:right w:type="auto" w:w="0"/>"#);
+    assert_eq!(added, format!(concat!(
+        "<w:tbl><w:tblPr><w:tblBorders>{}</w:tblBorders>",
+        r#"<w:shd w:val="clear" w:color="auto" w:fill="FF0000"/><w:tblLayout w:type="fixed"/>"#,
+        "<w:tblCellMar>{}</w:tblCellMar></w:tblPr>",
+        r#"<w:tblGrid><w:gridCol w:w="1200"/></w:tblGrid><w:tr><w:tc><w:tcPr>"#,
+        "<w:tcBorders>{}</w:tcBorders>",
+        r#"<w:shd w:val="pct37" w:color="auto" w:fill="00FF00"/><w:tcMar>{}</w:tcMar>"#,
+        r#"<w:vAlign w:val="bottom"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>"#
+    ), borders(1, 6), margins(10), borders(7, 8), margins(99)));
+}
+
+#[test]
+fn decorated_table_empty_groups_are_omitted() {
+    let insert = |spec: &TableSpec| {
+        let mut d = open("<w:p/>");
+        d.insert_table(Place::Before(ParaRef::new(MAIN, 0)), spec).unwrap();
+        body_of(&d)
+    };
+    let mut spec = rectangle(1, 1);
+    let plain = insert(&spec);
+    spec.borders = Some(TableBorders::default());
+    spec.cell_margins = Some(CellMargins::default());
+    spec.rows[0].cells[0].borders = Some(CellBorders::default());
+    spec.rows[0].cells[0].margins = Some(CellMargins::default());
+    assert_eq!(insert(&spec), plain);
+}
+
+#[test]
+fn decorated_table_atomic_refusals() {
+    let place = Place::Before(ParaRef::new(MAIN, 0));
+    let mut spec = decorated_table();
+    spec.column_widths.push(100);
+    assert_matches!(refused(&mut open("<w:p/>"), |d| d.insert_table(place, &spec)), Error::InconsistentGrid);
+    let body = (0..83).fold("<w:p/>".to_owned(), |inner, _| {
+        table(&[100], &[format!("<w:tr><w:tc>{inner}</w:tc></w:tr>")])
+    });
+    let mut d = open(&body);
+    let mut spec = decorated_table();
+    assert_matches!(refused(&mut d, |d| d.insert_table(place, &spec)), Error::Core(ooxml_core::Error::TooDeep { .. }));
+    spec.rows[0].cells[0].borders = None;
+    assert_matches!(refused(&mut d, |d| d.insert_table(place, &spec)), Error::Core(ooxml_core::Error::TooDeep { .. }));
+    spec.rows[0].cells[0].margins = None;
+    d.insert_table(place, &spec).unwrap();
+}

@@ -215,6 +215,31 @@ fn run(out: &Path) -> Result<Vec<Case>, Box<dyn std::error::Error>> {
     tracked_cases(out, &mut cases)?;
     control_cases(out, &mut cases)?;
     field_cases(out, &mut cases)?;
+    use ooxml_docx::{CellMerge, CellRef, CellSpec, ParaRef, Place, RowSpec, StoryIndex, TableSpec, TextOptions};
+    let file = "55-created-table.docx";
+    let mut doc = synthetic("<w:p/><w:sectPr/>")?;
+    let mut spec = TableSpec::default();
+    spec.column_widths = vec![1800; 3];
+    for merge in [CellMerge::Restart, CellMerge::Continue] {
+        let mut row = RowSpec::default();
+        let mut joined = CellSpec::default();
+        joined.span = 2;
+        joined.v_merge = Some(merge);
+        row.cells = vec![joined, CellSpec::default()];
+        spec.rows.push(row);
+    }
+    let main = StoryIndex::MAIN;
+    doc.insert_table(Place::Before(ParaRef::new(main, 0)), &spec)?;
+    for (r, c, text) in [(0, 0, "Joined"), (0, 1, "Top"), (1, 1, "Bottom")] {
+        doc.set_cell_text(CellRef::new(main, 0, r, c), text, &TextOptions::default())?;
+    }
+    save(&doc, out, file)?;
+    cases.push(Case {
+        file,
+        fixture: "",
+        done: "Created a two-row table with a merged block in the first two columns.".into(),
+        check: "Joined spans both rows. Top and Bottom appear in separate cells on the right.",
+    });
     Ok(cases)
 }
 
@@ -402,6 +427,24 @@ fn phase2_part1(out: &Path, push: &mut dyn FnMut(&'static str, &'static str, Str
     let p = |i| ParaRef::new(StoryIndex::MAIN, i);
     let para = |t: &str| format!("<w:p><w:r><w:t>{t}</w:t></w:r></w:p>");
     let body = |n: usize| (1..=n).map(|i| para(&format!("Paragraph {i}. The quick brown fox jumps over the lazy dog."))).collect::<String>();
+    {
+        use ooxml_docx::{BreakKind, Color, NewParagraph, NewRun, Prop, RunPiece};
+        let mut doc = synthetic("<w:p/>")?;
+        let mut first = NewRun::default();
+        first.format.bold = Prop::Set(true);
+        first.format.color = Prop::Set(Color::Rgb(0x12, 0x34, 0x56));
+        first.pieces.push(RunPiece::Text("Bold".into()));
+        let mut second = NewRun::default();
+        second.format.italic = Prop::Set(true);
+        second.pieces = vec![RunPiece::Tab, RunPiece::Text("Italic".into()),
+            RunPiece::Break(BreakKind::Page), RunPiece::Text("Next".into())];
+        let paragraph = NewParagraph { runs: vec![first, second], ..Default::default() };
+        doc.insert_paragraph_with(Place::Before(p(0)), &paragraph)?;
+        let file = "56-formatted-runs.docx";
+        save(&doc, out, file)?;
+        push(file, "", "Synthetic formatted paragraph".into(),
+            "Dark blue bold Bold, a tab and italic Italic on page one. Italic Next starts page two.");
+    }
     // 21/22: nextPage and continuous breaks in a landscape section with page numbering starting at 5
     for (file, kind, label) in [
         ("21-section-break-next-page.docx", SectionBreak::NextPage, "nextPage"),

@@ -27,6 +27,21 @@ def check(directory):
 
     check_controls(Path(directory))
     check_fields(Path(directory))
+    table, = read(Path(directory) / "55-created-table.docx").tables
+    assert (len(table.rows), len(table.columns)) == (2, 3)
+    joined = table.cell(0, 0)
+    assert joined.text == "Joined"
+    for r, label in enumerate(("Top", "Bottom")):
+        assert table.cell(r, 2).text == label
+        for c in range(2):
+            assert table.cell(r, c)._tc is joined._tc
+    print("python-docx table creation and merges passed")
+    paragraph = read(Path(directory) / "56-formatted-runs.docx").paragraphs[0]
+    assert paragraph.text == "Bold\tItalicNext"
+    first, second = paragraph.runs
+    assert first.bold and str(first.font.color.rgb) == "123456"
+    assert second.italic
+    assert second._r.xpath('./w:br/@w:type') == ["page"]
 
 
 def check_controls(directory):

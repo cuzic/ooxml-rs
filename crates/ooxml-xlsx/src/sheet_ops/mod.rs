@@ -1501,6 +1501,57 @@ impl Workbook {
         self.commit_with_views(change, &views_only, |_, _| Ok(())).map(drop)
     }
 
+    // ADR-0039 G-R6 / G-W7
+
+    /// The 0-based `activeTab` of the first `workbookView` (0 when it has none or there is no
+    /// view: openpyxl, Excel and `remap_views` read view 0 only). Not clamped: an index past the
+    /// last sheet is returned as stored (openpyxl's `wb.active` is then `None`).
+    pub fn active_sheet(&mut self) -> Result<usize> {
+        match self.workbook_views()?.first().map(|v| v[5].trim().to_owned()).filter(|v| !v.is_empty()) {
+            None => Ok(0),
+            Some(v) => v.parse().map_err(|_| malformed("invalid activeTab")),
+        }
+    }
+
+    /// Makes a visible sheet the active one: `activeTab` of the first `workbookView` (created with
+    /// `bookViews` when absent) and `tabSelected` on that sheet only, as a hide does. A hidden
+    /// sheet is [`Error::InvalidSetting`] (openpyxl: "Only visible sheets can be made active"); an
+    /// `mc:AlternateContent` in `bookViews` is refused as `set_workbook_views` does.
+    pub fn set_active_sheet(&mut self, sheet: &str) -> Result<()> {
+        self.structural_guard()?;
+        let i = self.sheet_pos(sheet)?;
+        if !self.sheets[i].visible {
+            return Err(Error::InvalidSetting { what: "active sheet".into(), reason: format!("{} is not visible", self.sheets[i].name) });
+        }
+        {
+            let doc = self.pkg.xml_part(&self.workbook_part)?;
+            let workbook = doc.lens::<sml::Workbook>()?;
+            crate::worksheet::refuse_alternate_content(workbook.raw(), sml::BookViews::QNAME)?;
+            if let Some(views) = workbook.child::<sml::BookViews>() {
+                crate::worksheet::refuse_alternate_content(views.raw(), sml::WorkbookViewElement::QNAME)?;
+            }
+        }
+        if self.active_sheet()? == i {
+            return Ok(());
+        }
+        let wb_part = self.workbook_part.clone();
+        let mut change = Change::default();
+        {
+            let doc = change.doc(&mut self.pkg, &wb_part)?;
+            let mut wb = doc.lens_mut::<sml::Workbook>()?;
+            let mut bv = wb.get_or_insert::<sml::BookViews>()?;
+            if !bv.node().elements().any(|e| e.is(sml::WorkbookViewElement::QNAME)) {
+                bv.insert::<sml::WorkbookViewElement>()?;
+            }
+            let mut v = sml::WorkbookViewElementViewMut(bv.nth_child_mut::<sml::WorkbookViewElement>(0).expect("one view"));
+            v.set_active_tab(i as u32)?;
+        }
+        change.keep = Keep::ALL.unless_style_scan_text(&[String::from_utf8_lossy(&self.pkg.read_part(&wb_part)?).as_ref()]);
+        change.narrow = Some((0..self.sheets.len()).map(Some).collect());
+        let views_only = self.select_tab(&mut change, Some(i), &[])?;
+        self.commit_with_views(change, &views_only, |_, _| Ok(())).map(drop)
+    }
+
     /// Sets (`Some(0xRRGGBB)`) or removes (`None`) a worksheet's tab colour
     /// (`sheetPr/tabColor/@rgb`).
     pub fn set_tab_color(&mut self, sheet: &str, rgb: Option<u32>) -> Result<()> {

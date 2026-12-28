@@ -708,6 +708,17 @@ impl Workbook {
         };
         self.on_sheet(py, &sheet, |j| j.write_date(sheet.as_ref(), at, date, number_format))
     }
+
+    // ADR-0039 G-R6: 0-based `activeTab` of the first workbook view (0 when absent; not clamped).
+    fn active_sheet(&self, py: Python<'_>) -> PyResult<usize> {
+        run(py, &self.handle, None, None, |j| j.active_sheet())
+    }
+
+    // ADR-0039 G-W7: makes a visible sheet the active one (a hidden sheet is refused).
+    fn set_active_sheet(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        self.on_sheet(py, &sheet, |j| j.set_active_sheet(sheet.as_ref()))
+    }
 }
 
 impl Workbook {

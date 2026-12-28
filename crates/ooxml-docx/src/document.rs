@@ -672,7 +672,7 @@ impl Document {
         if ends_with_section_break(self.story_root_node(StoryIndex::MAIN), index) {
             // Phase2 lifts A2 (ADR-0011 §6): the last section's sectPr moves to
             // the new paragraph, when the last paragraph is a body child.
-            return self.append_moving_section(&pieces, &crate::ParagraphSpec::Plain, None);
+            return self.append_moving_section(&pieces, &crate::ParagraphSpec::Plain, None, None);
         }
         let xml = self.pkg.xml_part_mut(&self.main)?;
         let mut body = xml.lens_mut::<wml::Document>()?.into_child_at::<Body>(b).ok_or(Error::NoBody)?;
@@ -864,11 +864,16 @@ pub(crate) fn write_pieces(run: &mut LensMut<'_, R>, pieces: &[Piece]) -> Result
         run.remove_at(i);
     }
     for piece in pieces {
-        match piece {
-            Piece::Text(s) => set_t(&mut run.insert::<Text>()?, s)?,
-            Piece::Tab => drop(run.insert::<TabChar>()?),
-            Piece::Br => drop(run.insert::<Break>()?),
-        }
+        append_piece(run, piece)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn append_piece(run: &mut LensMut<'_, R>, piece: &Piece) -> Result<()> {
+    match piece {
+        Piece::Text(s) => set_t(&mut run.insert::<Text>()?, s)?,
+        Piece::Tab => drop(run.insert::<TabChar>()?),
+        Piece::Br => drop(run.insert::<Break>()?),
     }
     Ok(())
 }

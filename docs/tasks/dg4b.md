@@ -59,3 +59,10 @@ docx 9.21.0 の `sections[].properties.column`（`count` / `space` / `separate` 
 - 新しい公開 API・拒否は、下に書いた ADR の post-acceptance note に「ADR-0038 Gn」として記録する（ADR-0038 受け入れ基準 10）。
 - 仕様に無い判断が要るときは実装で決めず、PR 本文の Open questions に書いて止める。
 - cargo fmt は実行しない。git は使わない（ドライバが verify の後に commit する）。既存の `#[test]` を減らさず、既存の assert を弱めない。
+
+## manual_check のファイルを足すとき（2026-12-28 追記）
+
+`crates/ooxml-docx/examples/manual_check.rs` に新しいファイルを足すときは:
+- 名前は `NN-<内容>.docx`。NN は main と open な `loop-dg*` PR で使われていない次の番号にする（55 と 56 は使用済み）。
+- 同じ名前で `tools/lo-check/expected.json` に項目を足す（`text` と、必要なら `xml` の件数）。無いと CI の libreoffice ジョブが `manifest coverage: missing` で落ちる。
+- python-docx の読み戻しを足すなら `crates/ooxml-docx/tests/oracle/phase2_registries.py` も同じ名前にする。

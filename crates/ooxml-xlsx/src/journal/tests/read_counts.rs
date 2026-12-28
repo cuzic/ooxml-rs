@@ -163,7 +163,8 @@ const PINNED: &[(&str, Counts)] = &[
     // #656 U2: so do its style activation and deferred refresh (before: sheet_scan 2). Every open
     // walks the sheet it parsed (before: sheet_scan 3)
     ("copy: open", [1, 3, 1, 1, 9, 2, 0, 0]),
-    ("copy: copy_sheet", [0, 2, 0, 1, 0, 2, 0, 0]),
+    // #656 U6a: the copy's row index is the source's (before: index 1)
+    ("copy: copy_sheet", [0, 2, 0, 0, 0, 2, 0, 0]),
     // #656 U3: the copy keeps the style registry, so the save's R4 does not activate it again
     // (before: style_part 12). The 6 left are the deferred style refresh after the rebase reading
     // the parts the save changed, which have no text memo entry: `[Content_Types].xml`,
