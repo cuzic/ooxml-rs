@@ -11,7 +11,7 @@
   `main`, `journal/mod.rs` L555–586, commit `805fa448`),
   [ADR-0037](0037-pptxgenjs-compatible-api.md) (the compatibility-API precedent whose structure this
   ADR follows)
-- Spike: `spikes/0039-openpyxl/` (S1, not yet run; every number this ADR leaves open is measured there)
+- Spike: `spikes/0039-openpyxl/` (S1, run in #744; results in § "Post-acceptance notes")
 
 ## Revision history
 
@@ -53,6 +53,65 @@
     coordinates; criterion 2's G-R1 check is a before/after-save equality.
 - Accepted (2026-12-27): owner answered Q1–Q4 with the recommended options (§ "Owner decisions",
   9–12); no section changed.
+
+## Post-acceptance notes
+
+### S1 results applied (2026-12-28)
+
+Spike S1 (`spikes/0039-openpyxl/README.md`, PR #744) measured the thresholds § 8 set. What this
+changes, by section:
+
+- **§ 2, read invalidation — per written cell.** Read-modify-write over 10,000 rows took 32.2 s
+  with the per-workbook value generation, 34.0 s per sheet and 0.21 s when a write invalidates only
+  the prefetched values of the cells it wrote (openpyxl: 0.019 s). That is far past § 8's 3×
+  threshold, so the layer drops a prefetched value only for the cells a cell write touched;
+  structural edits, renames, sheet operations, merges and any call the layer cannot map to a cell
+  set still clear every prefetch (the per-workbook rule). A style write (`number_format` included)
+  is a write to its cells: it drops their prefetched values and formats too, since a date read
+  depends on the number format. This is safe because native writes do not
+  recalculate cached values of other cells. The § 2.1 generation-order rule applies per cell.
+- **§ 2.1, lock kind — `threading.RLock`.** Compound calls re-enter the lock (`move_sheet`
+  resolving a name, `ws.cell(r, c, value=)`), so `_state_lock` is an `RLock`. The rules of § 2.1 are
+  unchanged: the lock is still held from the state check to the native return.
+- **§ 8, cell-write batching — not in M1.** Per-cell writes were ~15× openpyxl (0.208 s vs 0.014 s
+  for 10,000 cells), past the 10× line; § 8 leaves batching to a later revision, and S1 shows the
+  cost is the Python lock and binding call, not Rust. M1 keeps one native call per write; batching
+  consecutive writes into one `write_cells` flushed before any other call is a follow-up after the
+  M1 corpus passes. The read-after-write cost that grows with the session (#745) is a Rust issue,
+  tracked there.
+- **§ 3, empty cached `<v>`.** openpyxl writes every formula cell with `<v></v>`. Native reads
+  return no value for it since #749 (the gap S1 found as its c13 failure); the JS stream reader is
+  #750.
+- **§ 4, `Font` without `name`/`size` (Q3 (A)).** G-W5 is the Rust path; the layer refuses such a
+  font with `UnsupportedFeatureError` until it is on `main`.
+- **§ 5, active sheet — gaps G-R6/G-W7.** Keeping `wb.active` only in the proxy would break
+  § 6: the setter would be accepted and never saved, and the getter on a loaded file whose
+  `activeTab` is not the first sheet would hand the script the wrong sheet without error. The Rust
+  `Workbook::workbook_views`/`set_workbook_views` (`layout.rs`) already read and write `activeTab`;
+  the Journal and the binding do not expose them. § 7 gets two rows: G-R6 `active_sheet()` (the
+  first `workbookView`'s `activeTab`, 0 when absent) and G-W7 `set_active_sheet(sheet)`. Until they
+  land the layer refuses with `UnsupportedFeatureError`: the setter always; the getter on a loaded
+  workbook (on `Workbook()` the first sheet is right). With them, the `Workbook` proxy keeps
+  upstream's `_active_sheet_index`: read once from G-R6 at load, changed only by `wb.active = …`
+  (upstream's `move_sheet`, `remove` and `create_sheet` never change it), and written back with
+  G-W7 under `_state_lock` after every sheet operation, because the native sheet operations move
+  `activeTab` to follow the active sheet (and off hidden sheets). The getter follows upstream:
+  the sheet at the index, hidden or not, and `None` when the index is out of range after `remove`
+  (upstream catches the `IndexError`). What is saved differs in two edge cases, listed in § 10: an
+  out-of-range index (upstream writes no `activeTab`; the native value, clamped to the last sheet,
+  stays) and an index on a hidden sheet (upstream saves the index-th *visible* sheet; the layer
+  writes the index as is).
+- **§ 5, `freeze_panes`.** The native setter writes the `sheetView` with `workbookViewId="0"`,
+  inserting one after the existing views when there is none; the read (G-R4) and upstream use the
+  first `sheetView`. They differ whenever the first `sheetView` is not view 0 (with or without a
+  view 0 elsewhere). The compat setter (C3) decides whether to write the first view as upstream;
+  until then the harness corpus has no such file.
+- **§ 3, `"==x"`.** The layer passes `Formula(text)` with the leading `=` (§ 3 updated): the
+  native strip of one `=` then gives upstream's formula text, so S1's c02 difference disappears. C1 pins this with a test of
+  `"==x"` through the binding, and the `Formula` docstring states the one-`=` strip.
+- **§ 10, new known differences** (added to the table): the empty string, row heights after
+  structural edits, sub-millisecond time, dates before serial 0, and two saved-active-sheet
+  edge cases.
 
 ## Context
 
@@ -193,6 +252,9 @@ classes; `isinstance(x, openpyxl.cell.Cell)` against the real package does not (
 
 ### 2. Proxies (amends ADR-0023 §11.1)
 
+> Post-acceptance note (2026-12-28): reads are invalidated per written cell, not per workbook;
+> see § "Post-acceptance notes".
+
 ADR-0023 §11.1 says "No Python object borrows into a handle: there is no `Worksheet`, `Cell` or
 docx `Match` object." Its reason is that a Python object must never hold a Rust borrow or an id a
 later edit can invalidate silently. That reason stays; the rule becomes:
@@ -228,6 +290,9 @@ range read without serving stale values. (S1 measures the read-modify-write loop
 invalidates the prefetch, against per-sheet invalidation; § 8.)
 
 #### 2.1 Threads (amends ADR-0023 §11.1 with rules for Python-side state)
+
+> Post-acceptance note (2026-12-28): `_state_lock` is a `threading.RLock`; the rules below are
+> unchanged.
 
 ADR-0023 §11.1's guarantee rests on the native handle's lock. The compat proxies add Python-side
 mutable state (sheet-proxy cache, current names, dead flags, the two generations, prefetched
@@ -266,7 +331,7 @@ values), so:
   `datetime`/`time`/`timedelta` per ADR-0023 §11.4; upstream's classification (`is_date_format`)
   is compared by the harness (§ 9) and differences are listed (§ 10).
 - **Write** follows upstream's `_bind_value` (not ADR-0023 Q8, which stays for the native API):
-  `str` of length > 1 starting with `=` → `ooxml_rs.Formula(text[1:])`; a `str` equal to an
+  `str` of length > 1 starting with `=` → `ooxml_rs.Formula(text)` (the native `Formula` strips exactly one leading `=`, so `"==x"` keeps formula text `=x` as upstream; post-acceptance note); a `str` equal to an
   upstream error code (`cell.py` L46 `ERROR_CODES`) → `ooxml_rs.CellError`; `None` →
   `ooxml_rs.CLEAR` (upstream `cell.value = None` empties the cell, keeping its style); `Decimal` →
   `float`; a `str` with characters matching upstream's `ILLEGAL_CHARACTERS_RE` (`cell.py` L45) →
@@ -374,6 +439,8 @@ calls only those native methods.
 | G-R2 | `merged_ranges(sheet)` | View |
 | G-R3 | `column_ranges(sheet) -> Vec<(first, last, width, hidden, custom_width)>`, `row_heights(sheet) -> Vec<(row, height, hidden)>` | View (new read) |
 | G-R4 | `pane(sheet)` | View (new read) |
+| G-R6 | `active_sheet()` | `Workbook::workbook_views` (first view's `activeTab`); post-acceptance note |
+| G-W7 | `set_active_sheet(sheet)` | `Workbook::set_workbook_views`; post-acceptance note |
 
 P2 is on `main` (`journal/mod.rs` L555–586) but M1 does not use it (§ 4).
 
@@ -452,6 +519,12 @@ fields; a difference without an entry is a harness `fail`.
 | Read-only access creating cells | persists in memory, counted by `max_row` | counted by the touched coordinates, same `max_row` | equal within a run; § 5 |
 | `int` beyond ±2^53 | written as given | stored as `f64` | the binding's number type |
 | Negative `timedelta` | written | refused (`RefusedError`) | the Rust date type |
+| `cell.value = ""` | not written; reads back as `None` | an empty shared string; reads back as `""` | ooxml-rs writes what the script set (S1 c01) |
+| Row heights after `insert_rows`/`delete_rows` | `row_dimensions` stay at their row numbers | move with their rows | ooxml-rs moves the whole row, as Excel does (S1 c23) |
+| `datetime`/`time`/`timedelta` with microseconds | written to full precision | rounded to milliseconds | the Rust date type (#752) |
+| Dates before 1899-12-31 (before 1904-01-01 in a 1904 workbook), e.g. `1899-12-30` | written | refused (`DateOutOfRange`) | the Rust date type (#752) |
+| Active sheet saved after `remove` leaves the index out of range | no `activeTab` (Excel opens the first sheet) | the native `activeTab`, clamped to the last sheet | G-W7 cannot write "none"; the getter still returns `None` as upstream |
+| Active sheet saved when the index is on a hidden sheet | `activeTab` = the index-th visible sheet (none when there are too few visible sheets), and `wb.active` becomes that sheet after the save | the index as is; `wb.active` unchanged by the save | upstream's writer rule (`visible_sheets[idx]`); the getter matches only before a save |
 | `column_dimensions["D"]` inside a stored `C:E` range, then set | writes an overlapping `<col>` | splits the range | the file stays valid |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
 
