@@ -14009,6 +14009,26 @@ impl<'a> DefaultTabStopView<'a> {
         self.0.raw()
     }
 }
+/// Mutable view of [`DefaultTabStop`]. Reads go through [`DefaultTabStopViewMut::as_view`].
+#[derive(Debug)]
+pub struct DefaultTabStopViewMut<'a>(pub ooxml_core::LensMut<'a, DefaultTabStop>);
+impl<'a> DefaultTabStopViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> DefaultTabStopView<'_> {
+        DefaultTabStopView(self.0.as_lens())
+    }
+    /// Sets `w:val` — val
+    pub fn set_val(&mut self, v: i16) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i16(
+            v,
+            |s| self.0.set_attr(DefaultTabStop::ATTR_W_VAL, s),
+        )
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(DefaultTabStop::ATTR_W_VAL)
+    }
+}
 /// `w:CT_Num/w:num` — Numbering Definition Instance.
 #[derive(Debug)]
 pub enum NumberingInstance {}
@@ -14895,6 +14915,23 @@ impl<'a> EvenAndOddHeadersView<'a> {
     /// The underlying raw node.
     pub fn raw(&self) -> &'a ooxml_core::RawNode {
         self.0.raw()
+    }
+}
+/// Mutable view of [`EvenAndOddHeaders`]. Reads go through [`EvenAndOddHeadersViewMut::as_view`].
+#[derive(Debug)]
+pub struct EvenAndOddHeadersViewMut<'a>(pub ooxml_core::LensMut<'a, EvenAndOddHeaders>);
+impl<'a> EvenAndOddHeadersViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> EvenAndOddHeadersView<'_> {
+        EvenAndOddHeadersView(self.0.as_lens())
+    }
+    /// Sets `w:val` — On/Off Value (default `true`)
+    pub fn set_val(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(EvenAndOddHeaders::ATTR_W_VAL, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(EvenAndOddHeaders::ATTR_W_VAL)
     }
 }
 /// `w:CT_OnOff/w:i` — Defines the Italic Class.

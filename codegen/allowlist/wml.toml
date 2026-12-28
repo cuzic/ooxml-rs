@@ -199,6 +199,8 @@ names = [
     "w:CT_OnOff/w:isLgl",
     "w:CT_LevelJustification/w:lvlJc",
     "w:CT_MultiLevelType/w:multiLevelType",
+    "w:CT_NonNegativeShort/w:defaultTabStop",
+    "w:CT_OnOff/w:evenAndOddHeaders",
     "w:CT_String253/w:basedOn",
     "w:CT_String253/w:next",
     "w:CT_OnOffOnly/w:qFormat",
@@ -228,8 +230,6 @@ names = [
     "w:CT_RunTrackChange/w:moveTo",
     "w:CT_Settings/w:settings",
     "w:CT_OnOff/w:trackRevisions",
-    "w:CT_NonNegativeShort/w:defaultTabStop",
-    "w:CT_OnOff/w:evenAndOddHeaders",
     "w:CT_OnOff/w:updateFields",
     "w:CT_DocProtect/w:documentProtection",
     # Word Phase1 (ADR-0007 §2): story roots and note/comment containers.
