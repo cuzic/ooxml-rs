@@ -825,6 +825,17 @@ fn rich_stories_and_section() {
 }
 
 #[test]
+fn after_run_ignores_unlisted_children() {
+    let prefix = r#"<w:p xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:ext" mc:Ignorable="x"><x:meta id="1"/>"#;
+    let mut doc = open(&format!("{prefix}<w:r><w:t>A</w:t></w:r><w:r><w:t>B</w:t></w:r></w:p>"));
+    let run = NewRun { pieces: vec![RunPiece::Text("X".into())], ..Default::default() };
+    let inserted = doc.insert_runs(RunPosition::After(RunRef::new(p(0), 0)), &[run]).unwrap();
+    assert_eq!(doc.paragraph_at(inserted.para()).unwrap().run(inserted.index()).unwrap().text(), "X");
+    assert_eq!(texts(&doc), ["AXB"]);
+    assert!(body_of(&doc).starts_with(prefix));
+}
+
+#[test]
 fn rich_runs_order_and_locality() {
     use ooxml_docx::ImageSize;
     let mut doc = open("<w:p/><!--left--><w:p><w:r><w:t>A</w:t></w:r></w:p><!--right--><w:p/>");
