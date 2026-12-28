@@ -147,7 +147,10 @@ pub(crate) fn render<T: ElementSpec>(prefix: Option<&str>, build: impl FnOnce(&m
 /// (column) value.
 #[derive(Debug, Default)]
 pub(crate) struct SheetScan {
+    /// `t="s"` cells at `sheetData/row/c`, the only cells Excel reads (#721).
     pub(crate) shared: u64,
+    /// `t="s"` cells anywhere else (an `extLst`, an `mc:AlternateContent` branch): not counted.
+    pub(crate) shared_elsewhere: u64,
     pub(crate) max_s: Option<u32>,
 }
 
@@ -170,21 +173,20 @@ pub(crate) fn shared_in_tree(doc: &XmlDocument) -> Result<u64> {
     if TREE_COUNT_OFF.get() {
         return Ok(scan_sheet(doc.serialize().as_bytes())?.shared);
     }
-    let (c, t) = (QName::new(crate::SML_NS, "c"), QName::new("", "t"));
+    use ooxml_schema::sml;
     let mut n = 0;
     #[cfg(test)]
     let mutant = crate::mutant_hooks::on(crate::mutant_hooks::Hook::TreeCountRowsOnly);
-    let mut stack = vec![doc.root()];
-    while let Some(node) = stack.pop() {
-        if node.is(c) && node.attr(t).is_some_and(|v| v.trim() == "s") {
-            n += 1;
+    for data in doc.root().elements().filter(|d| d.is(sml::SheetData::QNAME)) {
+        for row in data.elements().filter(|r| r.is(sml::Row::QNAME)) {
+            // the mutant counts no cell: it stops at the rows
+            #[cfg(test)]
+            if mutant {
+                continue;
+            }
+            let shared = |c: &&RawNode| c.is(sml::Cell::QNAME) && c.attr(sml::Cell::ATTR_T).is_some_and(|t| t.trim() == "s");
+            n += row.elements().filter(shared).count() as u64;
         }
-        // the mutant counts no cell: it stops at the rows
-        #[cfg(test)]
-        if mutant && node.is(QName::new(crate::SML_NS, "row")) {
-            continue;
-        }
-        stack.extend(node.elements());
     }
     #[cfg(test)]
     if VERIFY_TREE_COUNT.get() {
@@ -231,13 +233,33 @@ pub(crate) fn scan_sheet(xml: &[u8]) -> Result<SheetScan> {
     let fail = |e: String| Error::Malformed(format!("cannot scan a sheet part for shared strings and styles: {e}"));
     let mut reader = NsReader::from_reader(xml);
     let mut out = SheetScan::default();
+    // open elements, and how many of the outermost of them are on the root/sheetData/row path
+    let (mut depth, mut on_path) = (0usize, 0usize);
     loop {
         let (ns, ev) = reader.read_resolved_event().map_err(|e| fail(e.to_string()))?;
         match ev {
-            Event::Start(ref e) | Event::Empty(ref e) if matches!(ns, ResolveResult::Bound(b) if b.into_inner() == crate::SML_NS) => {
+            Event::Start(ref e) | Event::Empty(ref e) => {
+                let sml = matches!(ns, ResolveResult::Bound(b) if b.into_inner() == crate::SML_NS);
                 // compared as bytes: no allocation per element or attribute (a save's style refresh
                 // scans every cell of the big sheets)
                 let local = e.local_name().into_inner();
+                let in_row = on_path == 3 && depth == 3;
+                if matches!(ev, Event::Start(_)) {
+                    let on = on_path == depth
+                        && match depth {
+                            0 => true,
+                            1 => sml && local == "sheetData",
+                            2 => sml && local == "row",
+                            _ => false,
+                        };
+                    depth += 1;
+                    if on {
+                        on_path = depth;
+                    }
+                }
+                if !sml {
+                    continue;
+                }
                 let style_attr = match local {
                     "c" | "row" => "s",
                     "col" => "style",
@@ -252,12 +274,17 @@ pub(crate) fn scan_sheet(xml: &[u8]) -> Result<SheetScan> {
                     if local == "c" && k == "t" || k == style_attr {
                         let v = a.normalized_value(XmlVersion::Implicit1_0).map_err(|e| fail(e.to_string()))?;
                         if k == "t" {
-                            out.shared += u64::from(v.trim() == "s");
+                            let n = if in_row { &mut out.shared } else { &mut out.shared_elsewhere };
+                            *n += u64::from(v.trim() == "s");
                         } else if let Ok(n) = v.trim().parse::<u32>() {
                             out.max_s = out.max_s.max(Some(n));
                         }
                     }
                 }
+            }
+            Event::End(_) => {
+                on_path = on_path.min(depth - 1);
+                depth -= 1;
             }
             Event::Eof => return Ok(out),
             _ => {}
