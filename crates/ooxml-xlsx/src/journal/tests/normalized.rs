@@ -540,3 +540,14 @@ proptest! {
         }
     }
 }
+
+/// PR 779 M1: a declared-only font's `xf` reads by resolved content, so the
+/// Reload law holds when a save drops unused `xf`s and renumbers.
+#[test]
+fn an_xf_outside_format_reads_by_content() {
+    let case = super::oracle1::declared_font_reload_case();
+    law_case(&case, 0, false);
+    crate::mutant_env::own();
+    let caught = std::panic::catch_unwind(|| law_case_with(&case, 0, false, None, Some(NormMutant::KeepIndex)));
+    assert!(caught.is_err(), "reading the index must fail the Reload law");
+}

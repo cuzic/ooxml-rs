@@ -368,6 +368,10 @@ pub enum Error {
     #[error("no table {0}")]
     NoSuchTable(usize),
 
+    /// No section with that index in the main body.
+    #[error("no section {0}")]
+    NoSuchSection(usize),
+
     /// The table has no cell at the requested row and cell indices.
     #[error("no cell {cell} in row {row}")]
     NoSuchCell {
@@ -552,6 +556,7 @@ impl Error {
             Error::UnsupportedMarkProperties { .. } => "UnsupportedMarkProperties",
             Error::MergedContinuation => "MergedContinuation",
             Error::CellNotSimple { .. } => "CellNotSimple",
+            Error::NoSuchSection(..) => "NoSuchSection",
             Error::NoSuchTable(..) => "NoSuchTable",
             Error::WouldRemoveNote => "WouldRemoveNote",
             Error::RevisionInRange { .. } => "RevisionInRange",
@@ -644,6 +649,7 @@ impl Error {
             Error::UnsupportedMarkProperties { .. } => None,
             Error::MergedContinuation => None,
             Error::CellNotSimple { .. } => None,
+            Error::NoSuchSection(..) => None,
             Error::NoSuchTable(..) => None,
             Error::WouldRemoveNote => None,
             Error::RevisionInRange { .. } => None,
@@ -747,6 +753,7 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::UnsupportedMarkProperties { child: String::from("w:fitText") }, None),
         (Error::MergedContinuation, None),
         (Error::CellNotSimple { paragraphs: 0, tables: 0 }, None),
+        (Error::NoSuchSection(0), None),
         (Error::NoSuchTable(0), None),
         (Error::WouldRemoveNote, None),
         (Error::RevisionInRange { element: String::from("x") }, None),

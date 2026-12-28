@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=20, known=16, unsupported=3, fail=0 (total 39)
+pass=22, known=15, unsupported=2, fail=0 (total 39)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ pass=20, known=16, unsupported=3, fail=0 (total 39)
 | c13_sheet_rename_refs | known | ws.title = new rewrites other sheets' formulas (owner decision 4); upstream keeps the old name |
 | c14_stale_cell | known | compat refuses with StaleCell (ADR section 2, section 10) |
 | c15_default_sheet_name | pass |  |
-| c16_create_sheet_naming | known | until G-W7 is usable the saved activeTab follows the moved sheet; upstream keeps the index |
+| c16_create_sheet_naming | pass |  |
 | c17_copy_worksheet_naming | pass |  |
 | c18_bytesio_roundtrip | pass |  |
 | c19_data_only_fixture | pass |  |
@@ -37,7 +37,7 @@ pass=20, known=16, unsupported=3, fail=0 (total 39)
 | c26_append_loaded | pass |  |
 | c27_number_format | pass |  |
 | c28_read_only | pass |  |
-| c29_active_sheet | unsupported | Workbook.active (assignment) is not supported by ooxml_rs.openpyxl (M1) |
+| c29_active_sheet | pass |  |
 | c30_time_precision | known | datetime/time with microseconds are rounded to milliseconds by the Rust date type |
 | c31_date_before_1899 | known | dates before 1899-12-31 are refused (InvalidInputError, date out of range); upstream writes them |
 | c32_big_int | pass |  |

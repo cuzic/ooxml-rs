@@ -99,7 +99,8 @@ pub const DECLARED_FONT_EXTEND: u8 = 32;
 /// the two the element declared ([`DECLARED_FONT_NAME`], [`DECLARED_FONT_SIZE`]).
 /// The other bits mark elements whose mere presence a reader may report
 /// (`outline`, `shadow`, `condense`, `extend`), whatever their `val`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// When writing ([`crate::Journal::set_declared_font`]), the `name`/`size` of a clear bit are ignored.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DeclaredFont {
     pub font: Font,
     pub fields: u8,

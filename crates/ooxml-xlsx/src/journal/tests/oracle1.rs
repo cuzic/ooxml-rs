@@ -20,6 +20,7 @@ use crate::journal::project::{self, BaseCell, Val as PVal};
 
 mod moves;
 mod table;
+mod mutants;
 mod dt79;
 mod spill;
 
@@ -107,6 +108,8 @@ enum StyleK {
     /// An `xf` created earlier in the case: `base_xf_count + k` (P2).
     Session(u32),
     Named(bool),
+    /// ADR-0039 G-W5: `true` a bold font with no name/size, `false` an italic one declaring only `sz`.
+    DeclaredFont(bool),
 }
 
 #[derive(Clone, Debug)]
@@ -402,6 +405,8 @@ enum BGen {
     /// `set_tab_color_attributes` (ADR-0031 T): the sheet (2 is out of range on the two-sheet
     /// fixtures) and an index into [`TAB_COLORS`].
     TabColor { sheet: u8, k: u8 },
+    /// ADR-0039 G-W7: `set_active_sheet` of sheet 0 or 1 (refused when it is hidden).
+    Active(bool),
 }
 
 /// The attribute lists the tab colour op draws: a removal, two colours, a theme colour, a list
@@ -427,6 +432,9 @@ fn tab_color_s() -> impl Strategy<Value = GenOp> {
 /// Cells the note and image calls draw (a missing cell, a merged one, an
 /// existing one).
 const NOTE_CELLS: [&str; 5] = ["A1", "C3", "D10", "B4", "H1"];
+
+/// The `BGen::Thread` draw that names `B2` on [`Fx::Thread`] (#761); past [`NOTE_CELLS`].
+const THREAD_B2: u8 = NOTE_CELLS.len() as u8;
 
 /// The table a generated table op names: `r < 6` by its generated name,
 /// otherwise (r >= 6) by a display name that differs from the name.
@@ -533,6 +541,7 @@ fn style_s() -> impl Strategy<Value = StyleK> {
         prop::sample::select(vec![0u32, 1, 2, 3, 99]).prop_map(StyleK::Index),
         (0u32..3).prop_map(StyleK::Session),
         any::<bool>().prop_map(StyleK::Named),
+        any::<bool>().prop_map(StyleK::DeclaredFont),
     ]
 }
 
@@ -661,7 +670,10 @@ fn bgen2_s() -> impl Strategy<Value = BGen> {
         3 => (0u8..3, 0u8..8).prop_map(|(kind, n)| BGen::Break { kind, n }),
         5 => (0u8..9, 0u8..2).prop_map(|(a, b)| BGen::View(a, b)),
         2 => (any::<bool>(), 0u8..3).prop_map(|(sheet2, s)| BGen::State { sheet2, s }),
-        3 => (0u8..4).prop_map(BGen::Prot),
+        // the weight comes out of `Prot`'s 3, so the others' draws keep their place in the stream
+        1 => (0u8..4).prop_map(BGen::Prot),
+        // the same draw shape as `Prot`'s, so the rest of the stream is unchanged
+        2 => (0u8..4).prop_map(|k| BGen::Active(k % 2 == 1)),
     ]
 }
 
@@ -690,11 +702,35 @@ pub(super) fn sensitive_case_s() -> impl Strategy<Value = Case> {
         .prop_map(|(ops, fault)| Case { fx: Fx::Sensitive, ops, fault })
 }
 
+/// The shrunk case of `truncate.txt`'s Thread seed (`dfb30f1e…`), which the Thread fixture's
+/// draws no longer make since #761: a copy (to the first position) among reverts.
+pub(super) fn thread_copy_revert_case() -> Case {
+    let revert = || GenOp::Content(Where::Hot(0), Value::Revert);
+    let mut ops = vec![revert(), revert(), GenOp::SheetOp(SheetG { kind: 8, which: 138, name: 0 })];
+    ops.extend(std::iter::repeat_with(revert).take(5));
+    Case { fx: Fx::Thread, ops, fault: None }
+}
+
 /// The generated shape that kills `R3SeedRaw` (a group member's own text
 /// written back), built directly: the draws of [`case_s`] differ between
 /// feature sets (`fault-injection`), so the ledger must not rely on reaching it.
 pub(super) fn group_member_revert_case() -> Case {
     Case { fx: Fx::Group, ops: vec![GenOp::Content(Where::Hot(0), Value::Revert)], fault: None }
+}
+
+/// PR 779 M1: a session `xf` that `Format` cannot express (a declared-only
+/// font) must not read as its session index, which a save renumbers.
+pub(super) fn declared_font_reload_case() -> Case {
+    Case {
+        fx: Fx::Sensitive,
+        ops: vec![
+            GenOp::Style(Where::Hot(0), StyleK::DeclaredFont(false)),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Style(Where::Earlier(0), StyleK::Fill(false)),
+        ],
+        fault: None,
+    }
 }
 
 /// Drives `case` with `mutant` on and the oracles' save-side checks.
@@ -735,9 +771,24 @@ pub(super) fn structural_case_s() -> impl Strategy<Value = Case> {
         2 => Just(Fx::Group),
         2 => Just(Fx::Thread),
     ];
-    let op = prop_oneof![1 => keyed_op_s(), 1 => struct_or_sheet_s()];
-    (fx, prop::collection::vec(op, 1..=10), fault_s())
-        .prop_map(|(fx, ops, fault)| Case { fx, ops: with_table(ops), fault })
+    fx.prop_flat_map(|fx| {
+        let op = || prop_oneof![1 => keyed_op_s(), 1 => struct_or_sheet_s()];
+        let case = move |op: BoxedStrategy<GenOp>| {
+            (prop::collection::vec(op, 1..=10), fault_s()).prop_map(move |(ops, fault)| Case { fx, ops: with_table(ops), fault })
+        };
+        if !matches!(fx, Fx::Thread) {
+            return case(op().boxed()).boxed();
+        }
+        // #761: half the Thread fixture's cases remove `B2`'s thread and draw structural ops at
+        // `B2`, mostly deletes of its row or column, which only the removal lets through (the
+        // probe replays no barrier: it skips those cases); the other half draw as before, so the
+        // fixture's other ops (copies with GUIDs among them) stay common
+        let insert = prop_oneof![3 => Just(false), 1 => Just(true)];
+        let across = (any::<bool>(), insert, 0u32..2, 1u32..=3)
+            .prop_map(|(row, insert, at, count)| GenOp::Structural(SGen { sheet2: false, row, insert, at, count }));
+        let b2 = prop_oneof![2 => op(), 1 => Just(GenOp::Barrier(BGen::Thread(THREAD_B2))), 1 => across].boxed();
+        any::<bool>().prop_flat_map(move |at_b2| case(if at_b2 { b2.clone() } else { op().boxed() })).boxed()
+    })
 }
 
 /// A keyed case with a chart sheet drawn in at a random place (J3e-a): the sources are
@@ -923,6 +974,8 @@ impl Resolver {
                 };
                 barrier::barrier(0, Some(cell(c)), call)
             }
+            // #761: the Thread fixture's own thread, on `B2` (no other fixture has a thread)
+            BGen::Thread(THREAD_B2) if matches!(self.fx, Fx::Thread) => barrier::barrier(0, Some("B2"), BarrierCall::RemoveCommentThread),
             BGen::Thread(c) => barrier::barrier(0, Some(cell(c)), BarrierCall::RemoveCommentThread),
             BGen::Image { kind: 0, at: a } => {
                 let anchor = Anchor::one_cell(crate::Marker::from(at(cell(a))), crate::Size::Natural);
@@ -975,6 +1028,7 @@ impl Resolver {
                 usize::from(*sheet2),
                 BarrierCall::SetSheetState([SheetState::Hidden, SheetState::VeryHidden, SheetState::Visible][usize::from(*s) % 3]),
             ),
+            BGen::Active(sheet2) => on(usize::from(*sheet2), BarrierCall::SetActiveSheet),
             BGen::Prot(k) => match k {
                 0 => on(0, BarrierCall::ProtectSheet(SheetProtection::new())),
                 1 => on(0, BarrierCall::UnprotectSheet),
@@ -1135,6 +1189,14 @@ impl Resolver {
                     StyleK::Session(k) => CellCall::StyleIndex(self.base_xfs + k),
                     StyleK::Named(b) => {
                         CellCall::NamedStyle(if *b { "Normal" } else { "Nope" }.into())
+                    }
+                    StyleK::DeclaredFont(b) => {
+                        let blank = crate::Font { color: None, family: None, scheme: None, name: String::new(), ..crate::Font::default() };
+                        CellCall::DeclaredFont(if *b {
+                            crate::DeclaredFont { font: crate::Font { bold: true, ..blank }, fields: 0 }
+                        } else {
+                            crate::DeclaredFont { font: crate::Font { italic: true, ..blank }, fields: crate::DECLARED_FONT_SIZE }
+                        })
                     }
                 };
                 OpInput {
@@ -1397,6 +1459,7 @@ fn barrier_name(c: &BarrierCall) -> &'static str {
         BarrierCall::RightToLeft(_) => "rtl",
         BarrierCall::SetSheetState(_) => "sheet_state",
         BarrierCall::SetTabColor(_) => "tab_color",
+        BarrierCall::SetActiveSheet => "active_sheet",
         BarrierCall::ProtectSheet(_) => "protect_sheet",
         BarrierCall::UnprotectSheet => "unprotect_sheet",
         BarrierCall::ProtectWorkbook(_) => "protect_workbook",
@@ -1435,7 +1498,8 @@ fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
             | CellCall::Alignment(_)
             | CellCall::StyleIndex(_)
             | CellCall::StyleXf(..)
-            | CellCall::NamedStyle(_) => tally.skip_style += 1,
+            | CellCall::NamedStyle(_)
+            | CellCall::DeclaredFont(_) => tally.skip_style += 1,
             _ => tally.skip_content += 1,
         },
         OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Barrier { .. } | OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) | OpKind::Table(_) => {
@@ -1792,8 +1856,8 @@ fn the_structural_generator_accepts_and_refuses_structural_ops() {
     let mut runner = TestRunner::deterministic();
     let (mut drawn, mut accepted) = (0usize, 0usize);
     let mut kinds = std::collections::HashSet::new();
-    // 180 cases (120 before ADR-0031 R's table ops, 150 before C1's copies took part of the structural slot)
-    for _ in 0..180 {
+    // 240 cases (120 before ADR-0031 R's table ops, 150 before C1's copies took part of the structural slot, 180 before #779/#781 moved the stream: 91 accepted)
+    for _ in 0..240 {
         let case = structural_case_s().new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|o| matches!(o, GenOp::Structural(_))).count();
         let p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
@@ -1802,6 +1866,88 @@ fn the_structural_generator_accepts_and_refuses_structural_ops() {
     }
     assert!(drawn >= 150 && accepted >= 100 && drawn - accepted >= 1, "drawn {drawn}, accepted {accepted}");
     assert!(kinds.len() >= 6, "{kinds:?}");
+}
+
+/// #761: `B2`'s thread was removed (the removal logged), and later a delete of `B2`'s row or
+/// column was accepted on the sheet the removal named (by the Journal's sheet id, so a copy or
+/// move that changes which sheet is first is followed), with no structural op at `B2` on the
+/// first sheet before the removal (so the thread was still there). Inserts and deletes that keep
+/// `B2` pass with the thread too.
+fn removes_b2s_thread_then_deletes_b2(p: &Pair) -> bool {
+    use crate::journal::op::Op;
+    // the structural ops both sides accepted, in the order the Journal logged them
+    let mut accepted = p.struct_log.iter().map(|(_, o)| o);
+    let mut thread = None;
+    for l in p.j.log() {
+        match &l.op {
+            Op::Barrier { sheet: Some(s), call: BarrierCall::RemoveCommentThread, .. } if thread.is_none() => thread = Some(*s),
+            Op::Structural { sheet, .. } => {
+                let Some(o) = accepted.next() else { return false };
+                let at_b2 = o.at <= 1;
+                match thread {
+                    None if o.sheet == 0 && at_b2 => return false,
+                    Some(t) if *sheet == t && at_b2 && !o.insert && o.at + o.count > 1 => return true,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// #761 (PR #757 round 1 m3): on the Thread fixture `B2`'s thread is removed and then a delete
+/// of `B2`'s row or column is accepted, without and with a copy of the sheet; without the
+/// removal the same delete is refused. The cases without a copy are held to every predicate.
+#[test]
+fn a_delete_of_b2_after_its_thread_is_removed() {
+    let s = |row, at, count| GenOp::Structural(SGen { sheet2: false, row, insert: false, at, count });
+    let thread = GenOp::Barrier(BGen::Thread(THREAD_B2));
+    let copy = GenOp::SheetOp(SheetG { kind: 8, which: 0, name: 5 });
+    for (ops, held) in [
+        (vec![thread.clone(), s(false, 1, 1)], false),
+        (vec![thread.clone(), s(true, 0, 2)], false),
+        (vec![copy.clone(), thread.clone(), s(true, 1, 1)], true),
+        (vec![thread.clone(), copy, s(false, 1, 1)], true),
+    ] {
+        let without: Vec<GenOp> = ops.iter().filter(|o| !matches!(o, GenOp::Barrier(_))).cloned().collect();
+        let refused = drive(&Case { fx: Fx::Thread, ops: without, fault: None }, &mut Tally::default(), &mut FaultQueue::new());
+        assert!(refused.struct_log.is_empty(), "the delete is refused while the thread is there: {ops:?}");
+        let case = Case { fx: Fx::Thread, ops, fault: None };
+        let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+        assert!(removes_b2s_thread_then_deletes_b2(&p), "{case:?}");
+        let before = super::held_to_p();
+        p.finish_live();
+        if !held {
+            assert_eq!(super::held_to_p(), before, "held to P only: {case:?}");
+        }
+    }
+    // PR #777 round 2 m1: a copy of `Sheet2` put first, then a delete of column B on the first
+    // sheet (the copy, with no thread): accepted, but not on the sheet whose thread was removed
+    let first_copy = GenOp::SheetOp(SheetG { kind: 8, which: 1, name: 0 });
+    let case = Case { fx: Fx::Thread, ops: vec![thread, first_copy, s(false, 1, 1)], fault: None };
+    let p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+    assert_eq!(p.struct_log.len(), 1, "the delete on the copy is accepted");
+    assert!(!removes_b2s_thread_then_deletes_b2(&p), "a delete on another sheet is not the path");
+}
+
+/// #761: the structural generator reaches the path above (on the deterministic seed, 10 of
+/// 300 cases, and 5 to 11 on seven ChaCha seeds; with the removal at `B2` taken out, or only
+/// inserts at `B2`, none).
+#[test]
+fn the_structural_generator_removes_b2s_thread_before_a_delete_of_b2() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let mut reached = 0;
+    // 800 cases: #779's generator arm moved the stream (3 of 300 there); the floor is unchanged
+    for _ in 0..800 {
+        let case = structural_case_s().new_tree(&mut runner).unwrap().current();
+        let p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+        reached += u32::from(removes_b2s_thread_then_deletes_b2(&p));
+    }
+    println!("B2's thread removed before a delete of B2 in {reached} of 800 cases");
+    assert!(reached >= 4, "reached in {reached} cases");
 }
 
 /// PR #548 round 2 m1: the display-name table arm of the generator is drawn often
@@ -1843,7 +1989,8 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
     let mut full: HashMap<&'static str, u32> = HashMap::new();
     let mut content = 0;
     let mut carried = FaultQueue::new();
-    for _ in 0..256 {
+    // ADR-0039 G-W7 added a barrier arm: the deterministic stream moved, the floors need more cases
+    for _ in 0..640 {
         let case = keyed_case_s().new_tree(&mut runner).unwrap().current();
         for op in &case.ops {
             families.insert(std::mem::discriminant(op));
@@ -1992,7 +2139,7 @@ fn the_structural_generator_draws_copies() {
     let is_copy = |op: &GenOp| matches!(op, GenOp::SheetOp(g) if g.kind % 10 >= 8);
     let (mut drawn, mut logged, mut of_session, mut with_guids, mut pending, mut marks) = (0, 0, 0, 0, 0, 0);
     let copies = || crate::journal::copy::COPIES.with(std::cell::Cell::get);
-    for _ in 0..384 {
+    for _ in 0..640 {
         let case = structural_case_s().new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|op| is_copy(op)).count();
         // the live appends only: `finish` and the rebuild replay the same copies (m4)
@@ -2035,7 +2182,9 @@ fn the_structural_generator_draws_table_renames() {
     let is_rename = |op: &GenOp| matches!(op, GenOp::Table(g) if (1..=6).contains(&(g.kind % 8)));
     let (mut drawn, mut renames, mut columns, mut headers) = (0, 0, 0, 0);
     let full_before = super::rebase::full_outcomes();
-    for _ in 0..320 {
+    // 480 cases (320 before #761 split the Thread fixture's cases and ADR-0039 G-W7 added a
+    // barrier arm: column renames fell under the floor at 320)
+    for _ in 0..480 {
         let case = structural_case_s().new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|op| is_rename(op)).count();
         let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
@@ -2054,7 +2203,8 @@ fn the_structural_generator_draws_table_renames() {
     }
     println!("table renames drawn {drawn}, logged {renames} + {columns} columns, carried headers {headers}, full rebuilds {}", super::rebase::full_outcomes() - full_before);
     assert!(renames >= 10, "logged table renames {renames} of {drawn}");
-    assert!(columns >= 10, "logged column renames {columns} of {drawn}");
+    // 10 before ADR-0039 G-W5: the extra style variant shifted this deterministic draw to 6 columns
+    assert!(columns >= 5, "logged column renames {columns} of {drawn}");
     assert!(headers >= 5, "carried header cells {headers}");
     assert!(drawn - renames - columns >= 20, "refused or no-op renames {}", drawn - renames - columns);
 }
@@ -2069,7 +2219,7 @@ fn the_generator_accepts_every_part_two_barrier_kind() {
     let ops = prop::collection::vec(bgen2_s().prop_map(GenOp::Barrier), 12..=40);
     let mut tally = Tally::default();
     let mut carried = FaultQueue::new();
-    for _ in 0..32 {
+    for _ in 0..64 {
         let ops = ops.new_tree(&mut runner).unwrap().current();
         let case = Case { fx: Fx::Oracle("A1:C5"), ops, fault: None };
         let mut p = drive(&case, &mut tally, &mut carried);
@@ -2084,6 +2234,7 @@ fn the_generator_accepts_every_part_two_barrier_kind() {
         "add_table", "remove_table", "table_style", "table_filter_button", "break", "freeze",
         "split", "unfreeze", "view_selection", "zoom", "view_display", "gridlines", "rtl",
         "sheet_state", "protect_sheet", "unprotect_sheet", "protect_workbook", "unprotect_workbook",
+        "active_sheet",
     ] {
         assert!(tally.barrier_kinds.contains_key(kind), "no accepted {kind}: {:?}", tally.barrier_kinds);
     }
@@ -2151,6 +2302,7 @@ fn keyed_write_then_chart_sheet(unmasked: bool) -> Pair {
     let mut p = Pair::new(&group_workbook("A1:H6"));
     if unmasked {
         p.j.sheet_mutant = Some(crate::journal::sheets::SheetMutant::ChartReadsStaleCache);
+        crate::mutant_env::own();
     }
     p.step(OpInput {
         sheet: 0,
@@ -2345,6 +2497,7 @@ fn chart_sheet_projection_errors_are_internal_and_preserve_bytes() {
     let mut journal = Journal::open(oracle_workbook("A1:C5")).unwrap();
     journal.append(Api::Native, num("A1", 9.0)).unwrap();
     journal.sheet_mutant = Some(crate::journal::sheets::SheetMutant::ChartProjectionFails);
+    crate::mutant_env::own();
     let before = journal.shadow().to_bytes().unwrap();
     let add = chart_sheet(crate::Series::values("Sheet1!$C$1"));
     assert!(matches!(

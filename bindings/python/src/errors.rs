@@ -277,6 +277,7 @@ static TABLE: &[((&str, &str), Category)] = &[
     (("docx", "UnknownBookmark"), Category::NotFound),
     (("docx", "NestedHyperlink"), Category::InvalidInput),
     (("docx", "InconsistentGrid"), Category::MalformedFile),
+    (("docx", "NoSuchSection"), Category::NotFound),
     (("docx", "NoSuchTable"), Category::NotFound),
     (("docx", "NoSuchCell"), Category::NotFound),
     (("docx", "ParagraphNotSimple"), Category::Refused),

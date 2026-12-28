@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use ooxml_xlsx::{
-    Alignment, Border, CellIndex, CellRange, Color, DateWrite, Fill, Font, FontSize, Side, Underline, DateRead, Error, FormulaRead, Journal, ReadOptions, ResolvedName, UsedRange,
+    Alignment, Border, CellIndex, CellRange, Color, DateWrite, DECLARED_FONT_NAME, DECLARED_FONT_SIZE, DeclaredFont, Fill, Font, FontSize, Side, Underline, DateRead, Error, FormulaRead, Journal, ReadOptions, ResolvedName, UsedRange,
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -672,6 +672,25 @@ impl Workbook {
         self.on_sheet(py, &sheet, |j| j.set_alignment(sheet.as_ref(), &cells, &alignment))
     }
 
+    // ADR-0039 G-W5
+
+    /// As `set_font` for a font with declared fields only: `name` and `size` are optional and an
+    /// omitted (or `None`) one is not written, so `bold=True` alone writes `<font><b/></font>`.
+    #[pyo3(signature = (sheet, cells, **fields))]
+    fn set_declared_font(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cells: &Bound<'_, PyAny>, fields: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+        let (sheet, cells) = (SheetArg::parse(sheet)?, cells_arg(py, cells)?);
+        let (mut font, name, size) = font_parts(fields)?;
+        let mut declared = 0;
+        if let Some(name) = name {
+            (font.name, declared) = (name, declared | DECLARED_FONT_NAME);
+        }
+        if let Some(size) = size {
+            (font.size, declared) = (font_size(size)?, declared | DECLARED_FONT_SIZE);
+        }
+        let font = DeclaredFont { font, fields: declared };
+        self.on_sheet(py, &sheet, |j| j.set_declared_font(sheet.as_ref(), &cells, &font))
+    }
+
     // ADR-0039 G-W6
     /// Writes a `datetime`, `date`, `time` or `timedelta` with `number_format`
     /// as the cell's number format; no other style group changes.
@@ -688,6 +707,17 @@ impl Workbook {
             _ => return Err(PyTypeError::new_err("a date value is a datetime, date, time or timedelta")),
         };
         self.on_sheet(py, &sheet, |j| j.write_date(sheet.as_ref(), at, date, number_format))
+    }
+
+    // ADR-0039 G-R6: 0-based `activeTab` of the first workbook view (0 when absent; not clamped).
+    fn active_sheet(&self, py: Python<'_>) -> PyResult<usize> {
+        run(py, &self.handle, None, None, |j| j.active_sheet())
+    }
+
+    // ADR-0039 G-W7: makes a visible sheet the active one (a hidden sheet is refused).
+    fn set_active_sheet(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        self.on_sheet(py, &sheet, |j| j.set_active_sheet(sheet.as_ref()))
     }
 }
 
@@ -862,12 +892,23 @@ fn opt_color(v: &Bound<'_, PyAny>) -> PyResult<Option<Color>> {
 }
 
 fn font_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Font> {
+    let (mut f, name, size) = font_parts(fields)?;
+    f.name = name.ok_or_else(|| PyTypeError::new_err("set_font requires name"))?;
+    f.size = font_size(size.ok_or_else(|| PyTypeError::new_err("set_font requires size"))?)?;
+    Ok(f)
+}
+
+fn font_size(size: f64) -> PyResult<FontSize> {
+    FontSize::new(size).ok_or_else(|| PyValueError::new_err(format!("size must be between 1 and 409, got {size}")))
+}
+
+fn font_parts(fields: Option<&Bound<'_, PyDict>>) -> PyResult<(Font, Option<String>, Option<f64>)> {
     let mut f = Font { color: None, family: None, scheme: None, ..Font::default() };
     let (mut name, mut size) = (None, None);
     for (k, v) in fields_of(fields, &["name", "size", "bold", "italic", "strike", "underline", "color"])? {
         match k.as_str() {
-            "name" => name = Some(v.extract::<String>()?),
-            "size" => size = Some(v.extract::<f64>()?),
+            "name" => name = v.extract::<Option<String>>()?,
+            "size" => size = v.extract::<Option<f64>>()?,
             "bold" => f.bold = v.extract()?,
             "italic" => f.italic = v.extract()?,
             "strike" => f.strike = v.extract()?,
@@ -889,10 +930,7 @@ fn font_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Font> {
             }
         }
     }
-    f.name = name.ok_or_else(|| PyTypeError::new_err("set_font requires name"))?;
-    let size = size.ok_or_else(|| PyTypeError::new_err("set_font requires size"))?;
-    f.size = FontSize::new(size).ok_or_else(|| PyValueError::new_err(format!("size must be between 1 and 409, got {size}")))?;
-    Ok(f)
+    Ok((f, name, size))
 }
 
 fn fill_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Fill> {

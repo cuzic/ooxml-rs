@@ -108,6 +108,7 @@ pub struct Document {
     /// for every operation (ADR-0007 §6.3).
     pub(crate) fields_opt_in: bool,
     pub(crate) update_fields: Option<bool>,
+    even_and_odd: bool,
     write_protection: Option<WriteProtection>,
     comment_protection: Option<String>,
     tracked_protection: Option<String>,
@@ -313,6 +314,7 @@ impl Document {
             gen_counter: 0,
             gates,
             update_fields,
+            even_and_odd,
             write_protection,
             comment_protection,
             tracked_protection,
@@ -555,6 +557,25 @@ impl Document {
         }
     }
 
+    pub(crate) fn append_header_footer_story(&mut self, kind: StoryKind, part: String) -> StoryIndex {
+        let story = StoryIndex(self.stories.len());
+        let root = self.pkg.parsed_part(&part).expect("committed header or footer").root();
+        let index = body::index_root(root, Mode::Block);
+        self.generations.push(vec![0; index.paragraphs.len()]);
+        self.stories.push(StoryData { id: StoryId { kind, part }, index, sections: Vec::new() });
+
+        let rels = self.pkg.relationships(&self.main).expect("validated by registry");
+        let mut uses = section_uses(
+            self.story_root_node(StoryIndex::MAIN), &self.stories[0].index, &self.pkg, &rels, self.even_and_odd,
+        );
+        for data in &mut self.stories {
+            if matches!(data.id.kind, StoryKind::Header | StoryKind::Footer) {
+                data.sections = uses.remove(&data.id.part).unwrap_or_default();
+            }
+        }
+        story
+    }
+
     pub(crate) fn refresh_note_story(&mut self, kind: StoryKind, part: String) {
         let root = self.pkg.parsed_part(&part).expect("committed note part").root();
         let index = body::index_root(root, Mode::Notes);
@@ -672,7 +693,7 @@ impl Document {
         if ends_with_section_break(self.story_root_node(StoryIndex::MAIN), index) {
             // Phase2 lifts A2 (ADR-0011 §6): the last section's sectPr moves to
             // the new paragraph, when the last paragraph is a body child.
-            return self.append_moving_section(&pieces, &crate::ParagraphSpec::Plain, None);
+            return self.append_moving_section(&pieces, &crate::ParagraphSpec::Plain, None, None);
         }
         let xml = self.pkg.xml_part_mut(&self.main)?;
         let mut body = xml.lens_mut::<wml::Document>()?.into_child_at::<Body>(b).ok_or(Error::NoBody)?;
@@ -864,11 +885,16 @@ pub(crate) fn write_pieces(run: &mut LensMut<'_, R>, pieces: &[Piece]) -> Result
         run.remove_at(i);
     }
     for piece in pieces {
-        match piece {
-            Piece::Text(s) => set_t(&mut run.insert::<Text>()?, s)?,
-            Piece::Tab => drop(run.insert::<TabChar>()?),
-            Piece::Br => drop(run.insert::<Break>()?),
-        }
+        append_piece(run, piece)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn append_piece(run: &mut LensMut<'_, R>, piece: &Piece) -> Result<()> {
+    match piece {
+        Piece::Text(s) => set_t(&mut run.insert::<Text>()?, s)?,
+        Piece::Tab => drop(run.insert::<TabChar>()?),
+        Piece::Br => drop(run.insert::<Break>()?),
     }
     Ok(())
 }

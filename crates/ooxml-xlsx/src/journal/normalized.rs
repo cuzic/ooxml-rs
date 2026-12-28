@@ -13,13 +13,14 @@
 //!   `would_strip` says otherwise.
 //!
 //! Session style indices are not exposed (§6.1): the style is the resolved
-//! format.
+//! format, or, for an `xf` that `Format` cannot express, its resolved content.
 
 use super::state::{PContent, p_content, state_of};
 use super::{Journal, JournalError, commit::CalcInputs};
 use crate::error::Result;
 use crate::reference::CellIndex;
 use crate::registry::read::FormatRead;
+use crate::registry::styles::ResolvedXf;
 use crate::worksheet::CellValue;
 
 /// A cell as the next output would read after a reload.
@@ -31,8 +32,19 @@ pub(crate) struct NormalizedCell {
     pub(crate) value: CellValue,
     /// The content as P compares it (a shared member's text expanded).
     pub(crate) content: PContent,
-    /// The resolved format of the cell's style (never a session index).
-    pub(crate) style: FormatRead,
+    /// The cell's style, never an index of a `NotExpressible` `xf`.
+    pub(crate) style: NormStyle,
+}
+
+/// A cell's style as a reload gives it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum NormStyle {
+    /// An expressible format.
+    Read(FormatRead),
+    /// An `xf` outside the `Format` model (Base or session alike), compared
+    /// by its resolved content: a save renumbers it and reopening turns a
+    /// session entry into a Base one, so no index can be the key.
+    Resolved { reasons: Vec<String>, xf: Box<ResolvedXf> },
 }
 
 /// A deliberately wrong normalized read (oracle 9): one per rule.
@@ -51,7 +63,20 @@ pub(crate) enum NormMutant {
     OldCacheKey,
     /// `would_strip` runs on inputs without the structural records (J2b).
     NoStructural,
+    /// A `NotExpressible` `xf` reads by its index (PR 779 M1).
+    KeepIndex,
 }
+
+#[cfg(test)]
+crate::mutant_env::named_mutant!(NormMutant, "normalized.rs", [
+    IgnoreStrip,
+    DropRestoredCache,
+    NoStyleSeeds,
+    NoSettle,
+    OldCacheKey,
+    NoStructural,
+    KeepIndex,
+]);
 
 /// `calc_inputs()` as of a log length and commit mark.
 pub(super) struct CalcCache {
@@ -63,7 +88,7 @@ impl Journal {
     #[cfg(test)]
     fn cache_generation(&self) -> u64 {
         // the old key `(log length, mark)`: blind to truncation and replay
-        if self.norm_mutant == Some(NormMutant::OldCacheKey) {
+        if self.norm_mutant() == Some(NormMutant::OldCacheKey) {
             return self.log.len() as u64 * 1_000_003 + self.commit_mark;
         }
         self.generation
@@ -98,7 +123,7 @@ impl Journal {
         at: CellIndex,
     ) -> std::result::Result<NormalizedCell, JournalError> {
         #[cfg(test)]
-        let enter = self.norm_mutant != Some(NormMutant::NoSettle);
+        let enter = self.norm_mutant() != Some(NormMutant::NoSettle);
         #[cfg(not(test))]
         let enter = true;
         if enter {
@@ -133,7 +158,16 @@ impl Journal {
                 }
             }
         }
-        let style = self.shadow.format_of_style(state.s)?;
+        let style = match self.shadow.format_of_style(state.s)? {
+            #[cfg(test)]
+            FormatRead::NotExpressible { style_index, .. } if self.norm_mutant() == Some(NormMutant::KeepIndex) => {
+                NormStyle::Read(FormatRead::NotExpressible { style_index, reasons: Vec::new() })
+            }
+            FormatRead::NotExpressible { style_index, reasons } => {
+                NormStyle::Resolved { reasons, xf: Box::new(self.shadow.xf_resolved(style_index)?) }
+            }
+            f => NormStyle::Read(f),
+        };
         Ok(NormalizedCell {
             present: state.present,
             value,
@@ -145,7 +179,7 @@ impl Journal {
     /// Whether the save would strip this cell's cache.
     fn strips(&mut self, sheet: usize, at: CellIndex, content: &PContent) -> Result<bool> {
         #[cfg(test)]
-        match self.norm_mutant {
+        match self.norm_mutant() {
             Some(NormMutant::IgnoreStrip) => return Ok(false),
             Some(NormMutant::DropRestoredCache) if content.is_formula() => {
                 let restored = self
@@ -160,7 +194,7 @@ impl Journal {
         }
         let _ = content;
         #[cfg(test)]
-        let no_style = self.norm_mutant == Some(NormMutant::NoStyleSeeds);
+        let no_style = self.norm_mutant() == Some(NormMutant::NoStyleSeeds);
         #[cfg(not(test))]
         let no_style = false;
         self.refresh_inputs()?;
@@ -174,7 +208,7 @@ impl Journal {
             &inputs.cached,
         );
         #[cfg(test)]
-        let no_structural = self.norm_mutant == Some(NormMutant::NoStructural);
+        let no_structural = self.norm_mutant() == Some(NormMutant::NoStructural);
         #[cfg(not(test))]
         let no_structural = false;
         let inputs = if no_structural {

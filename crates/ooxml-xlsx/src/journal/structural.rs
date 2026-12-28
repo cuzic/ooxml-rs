@@ -83,7 +83,7 @@ impl Journal {
         };
         // mutant: the step map applied to the logged formula text (§5.3)
         #[cfg(test)]
-        if self.structural_mutant == Some(super::tests::structural::StructuralMutant::StepMapOnText) {
+        if self.structural_mutant() == Some(super::tests::structural::StructuralMutant::StepMapOnText) {
             for logged in &mut self.log {
                 if let Op::Cell { sheet: s, call: super::op::CellCall::Formula(t), .. } = &mut logged.op
                     && *s == sheet
@@ -128,7 +128,7 @@ impl Journal {
     fn id_calc(&self, rec: Option<crate::sheet_ops::StructuralCalc>) -> IdCalc {
         let Some(rec) = rec else { return IdCalc::default() };
         #[cfg(test)]
-        if self.structural_mutant == Some(super::tests::structural::StructuralMutant::CalcDropped) {
+        if self.structural_mutant() == Some(super::tests::structural::StructuralMutant::CalcDropped) {
             return IdCalc::default();
         }
         let strips = rec
@@ -156,7 +156,7 @@ impl Journal {
         #[cfg(test)]
         {
             use super::tests::structural::StructuralMutant as M;
-            match self.structural_mutant {
+            match self.structural_mutant() {
                 // a replay that draws again instead of reusing the logged ids
                 Some(M::ReplayDraws) => return Run::fresh(&mut self.ids, count),
                 // ids handed out without moving the counter
@@ -186,7 +186,7 @@ impl Journal {
         let tracked = std::mem::take(&mut self.tracked);
         for (k, t) in tracked {
             #[cfg(test)]
-            if self.structural_mutant == Some(super::tests::structural::StructuralMutant::OwnSheetOnly)
+            if self.structural_mutant() == Some(super::tests::structural::StructuralMutant::OwnSheetOnly)
                 && k.sheet != own
             {
                 // mutant: only the op's own sheet is closed
@@ -205,7 +205,7 @@ impl Journal {
                 let base_formula = prev.map_or_else(|| t.base_p.is_formula(), |c| c.base_formula);
                 let base_s = prev.map_or_else(|| t.state.present.then_some(t.state.s), |c| c.base_s);
                 #[cfg(test)]
-                let drop_style = self.structural_mutant
+                let drop_style = self.structural_mutant()
                     == Some(super::tests::structural::StructuralMutant::DropCarriedStyleSeeds);
                 #[cfg(not(test))]
                 let drop_style = false;

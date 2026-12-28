@@ -252,6 +252,7 @@ fn a_failed_or_declined_rebase_installs_no_table() {
     let second = reopened.save().unwrap();
     run_ops(&mut j, &b);
     j.mutant = Some(SaveMutant::RebaseFails);
+    crate::mutant_env::own();
     assert!(j.save().is_err());
     assert!(**j.base() == *first);
     assert_eq!(j.shadow_mut().pkg.chunk_table_len(SHEET), None, "the replay onto the old Base has no table");
@@ -384,6 +385,7 @@ fn a_level_change_writes_a_reopens_bytes() {
         run_ops(&mut j, std::slice::from_ref(&ops));
         if fail {
             j.mutant = Some(SaveMutant::RebaseFails);
+            crate::mutant_env::own();
             assert!(j.save().is_err());
             j.mutant = None;
         }

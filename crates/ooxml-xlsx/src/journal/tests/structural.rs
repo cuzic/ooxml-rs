@@ -38,6 +38,18 @@ pub(crate) enum StructuralMutant {
     CalcDropped,
 }
 
+#[cfg(test)]
+crate::mutant_env::named_mutant!(StructuralMutant, "structural.rs", [
+    ReplayDraws,
+    NoCounterAdvance,
+    OwnSheetOnly,
+    RestoreClearsCarried,
+    StepMapOnText,
+    NoRecover,
+    DropCarriedStyleSeeds,
+    CalcDropped,
+]);
+
 /// `text` with the rows of its A1 references past the step shifted, as a
 /// mutant that applies the step map to formula text would.
 pub(crate) fn shift_text(text: &str, at: u32, count: u32, kind: StepKind) -> String {
@@ -165,6 +177,7 @@ fn bytes(j: &Journal) -> Vec<u8> {
 
 fn mutant(j: &mut Journal, m: StructuralMutant) {
     j.structural_mutant = Some(m);
+    crate::mutant_env::own();
 }
 
 // ---------------------------------------------------------------------
