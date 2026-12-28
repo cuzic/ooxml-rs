@@ -1,4 +1,4 @@
-import { check, options, PptxGenJSCompatError, shapeObject, textObject } from './normalize.mjs';
+import { check, options, PptxGenJSCompatError, shapeObject, tableObject, textObject } from './normalize.mjs';
 import { ShapeType } from './presets.mjs';
 
 export { PptxGenJSCompatError };
@@ -42,6 +42,10 @@ function slideModel(record, size) {
     },
     addShape(name, opts = {}) {
       objects.push(shapeObject(name, opts, size, objects.length));
+      return this;
+    },
+    addTable(rows, opts = {}) {
+      objects.push(tableObject(rows, opts, size, objects.length));
       return this;
     },
     addText(text, opts = {}) {

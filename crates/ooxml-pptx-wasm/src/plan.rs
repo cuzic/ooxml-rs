@@ -1,9 +1,10 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ooxml_core::{EnumType, value::first_invalid_xml_char};
-use ooxml_pptx::{ColorSpec, ColorTransform, SchemeColor, WriteColor};
+use ooxml_pptx::{ColorSpec, ColorTransform, SchemeColor, TableColor, WriteColor};
 use ooxml_schema::{dml, pml};
-use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use serde::{Deserialize, Deserializer, Serialize, de::{Error, MapAccess, Visitor}};
+use serde_json::{Map, Value};
 use serde_path_to_error::Segment;
 
 #[derive(Debug, Serialize)]
@@ -97,7 +98,75 @@ pub struct Slide {
     pub layout: Layout,
     pub hidden: bool,
     pub notes: Option<String>,
-    pub objects: Vec<Shape>,
+    pub objects: Vec<Object>,
+}
+
+/// A slide object captured before its `kind` is known. Decoding stays in two
+/// steps so every object error keeps the absolute plan path: duplicate keys
+/// are refused while buffering (as derived decoding would), then [`Object::typed`]
+/// dispatches on `kind` with the object's own path.
+#[derive(Debug)]
+pub struct Object(Value);
+
+impl<'de> Deserialize<'de> for Object {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct ObjectVisitor;
+        impl<'de> Visitor<'de> for ObjectVisitor {
+            type Value = Object;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a slide object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Object, A::Error> {
+                let mut obj = Map::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if obj.contains_key(&key) {
+                        return Err(A::Error::custom(format!("duplicate field `{key}`")));
+                    }
+                    obj.insert(key, map.next_value()?);
+                }
+                Ok(Object(Value::Object(obj)))
+            }
+        }
+        d.deserialize_map(ObjectVisitor)
+    }
+}
+
+/// A slide object decoded against its own schema.
+pub enum TypedObject {
+    Shape(Shape),
+    Table(Table),
+}
+
+fn decode<T: serde::de::DeserializeOwned>(value: &Value, path: &str) -> Result<T> {
+    serde_path_to_error::deserialize(value.clone()).map_err(|e| decode_error(path, &e))
+}
+
+fn decode_error<E: std::fmt::Display>(path: &str, e: &serde_path_to_error::Error<E>) -> BuildError {
+    let mut rel = String::new();
+    for segment in e.path() {
+        match segment {
+            Segment::Seq { index } => rel.push_str(&format!("/{index}")),
+            Segment::Map { key } => rel = pointer(&rel, key),
+            Segment::Enum { variant } => rel = pointer(&rel, variant),
+            Segment::Unknown => {}
+        }
+    }
+    let msg = e.inner().to_string();
+    let code = if msg.starts_with("out of range:") { "ValueOutOfRange" } else { "InvalidPlan" };
+    error(code, &format!("{path}{rel}"), msg)
+}
+
+impl Object {
+    pub fn typed(&self, path: &str) -> Result<TypedObject> {
+        if !self.0.is_object() {
+            return Err(invalid(path, "expected an object"));
+        }
+        match self.0.get("kind").and_then(Value::as_str) {
+            Some("shape") => decode(&self.0, path).map(TypedObject::Shape),
+            Some("table") => decode(&self.0, path).map(TypedObject::Table),
+            _ => Err(invalid(&format!("{path}/kind"), "expected shape or table")),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -230,6 +299,87 @@ pub struct Run {
     pub font: Option<String>,
 }
 
+/// A table object. The shape is the M2 one restricted to one row: M2 widens
+/// validation (several rows, spans, fills) without changing this format.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Table {
+    pub kind: String,
+    pub rect: BoxRect,
+    pub grid: Vec<Number<0, 2_147_483_647>>,
+    pub row_heights: Vec<Number<0, 2_147_483_647>>,
+    pub rows: Vec<TableRow>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableRow {
+    pub cells: Vec<TableCell>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableCell {
+    pub paragraphs: Vec<Paragraph>,
+    /// Left, top, right, bottom, as `Body.insets`.
+    pub margins: [Number<0, 2_147_483_647>; 4],
+    pub borders: CellBorders,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CellBorders {
+    pub left: Option<BorderLine>,
+    pub top: Option<BorderLine>,
+    pub right: Option<BorderLine>,
+    pub bottom: Option<BorderLine>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BorderLine {
+    pub w: Number<0, 20_116_800>,
+    pub solid: Color,
+}
+
+impl BorderLine {
+    /// The `ooxml-pptx` border line. Table borders carry no alpha (upstream
+    /// writes none), so an alpha is refused rather than dropped.
+    pub fn line(&self, path: &str) -> Result<ooxml_pptx::Line> {
+        let solid = format!("{path}/solid");
+        if self.solid.alpha.is_some() {
+            return Err(invalid(&solid, "alpha is unsupported in table borders"));
+        }
+        let color = match (&self.solid.rgb, self.solid.scheme) {
+            (Some(s), None) => {
+                if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(invalid(&format!("{solid}/rgb"), "expected six hex digits"));
+                }
+                let [_, r, g, b] = u32::from_str_radix(s, 16).unwrap().to_be_bytes();
+                TableColor::Rgb([r, g, b])
+            }
+            (None, Some(s)) => TableColor::Scheme(s.0.as_str().into()),
+            _ => return Err(invalid(&solid, "expected exactly one of rgb and scheme")),
+        };
+        Ok(ooxml_pptx::Line::Solid { width: self.w.0, color })
+    }
+}
+
+/// Paragraph and run checks shared by shapes and table cells.
+pub fn validate_paragraphs(paragraphs: &[Paragraph], path: &str) -> Result<()> {
+    for (i, para) in paragraphs.iter().enumerate() {
+        for (j, run) in para.runs.iter().enumerate() {
+            if run.text.contains(['\r', '\n']) {
+                return Err(invalid(&format!("{path}/paragraphs/{i}/runs/{j}/text"), "line break in run"));
+            }
+            if let Some(c) = &run.color {
+                c.spec(&format!("{path}/paragraphs/{i}/runs/{j}/color"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn pointer(path: &str, key: &str) -> String {
     format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"))
 }
@@ -248,7 +398,8 @@ fn check_json(value: &serde_json::Value, path: &str) -> Result<()> {
             }
         }
         Value::Array(items) => {
-            if !matches!(path.rsplit('/').next(), Some("slides" | "objects" | "paragraphs" | "runs" | "insets")) {
+            if !matches!(path.rsplit('/').next(), Some("slides" | "objects" | "paragraphs" | "runs" | "insets"
+                | "rows" | "cells" | "grid" | "rowHeights" | "margins")) {
                 return Err(invalid(path, "unexpected array"));
             }
             for (i, child) in items.iter().enumerate() {
@@ -274,20 +425,7 @@ pub fn parse(text: &str) -> Result<Plan> {
         check_json(value, "")?;
     }
     let mut de = serde_json::Deserializer::from_str(text);
-    let plan: Plan = serde_path_to_error::deserialize(&mut de).map_err(|e| {
-        let mut path = String::new();
-        for segment in e.path() {
-            match segment {
-                Segment::Seq { index } => path.push_str(&format!("/{index}")),
-                Segment::Map { key } => path = pointer(&path, key),
-                Segment::Enum { variant } => path = pointer(&path, variant),
-                Segment::Unknown => {}
-            }
-        }
-        let msg = e.inner().to_string();
-        let code = if msg.starts_with("out of range:") { "ValueOutOfRange" } else { "InvalidPlan" };
-        error(code, &path, msg)
-    })?;
+    let plan: Plan = serde_path_to_error::deserialize(&mut de).map_err(|e| decode_error("", &e))?;
     let json = json.map_err(|e| invalid("", &e.to_string()))?;
     if json.get("base").is_none() {
         return Err(invalid("/base", "missing base"));

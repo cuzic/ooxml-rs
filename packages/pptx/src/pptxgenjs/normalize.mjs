@@ -173,6 +173,174 @@ function style(o, prefix, defaults = {}) {
   };
 }
 
+const tableApi = 'slide.addTable';
+
+// src/gen-utils.ts:74-80. The boundary differs from getSmartParseNumber's:
+// `> 100` is already EMU, so 100 is inches and 150 is EMU.
+function inch2Emu(n, key) {
+  check(typeof n === 'number' && Number.isFinite(n), tableApi, key, n);
+  const emu = Math.round(n > 100 ? n : n * 914400);
+  check(emu >= 0 && emu <= 2147483647, tableApi, key, n);
+  return emu;
+}
+
+// src/gen-objects.ts:826-828 (STEP 3: the ordinary 100 rule at add time
+// against the captured layout) and :906-909 (STEP 4: a truthy result below
+// 20 is inches again). Omitted coordinates default to EMU / 2.
+function tableCoordinate(value, axis, key) {
+  if (value === undefined) return 457200;
+  const emu = coordinate(value, axis, tableApi, key);
+  if (!emu || emu >= 20) return emu;
+  const inches = Math.round(emu * 914400);
+  check(inches >= -27273042329600 && inches <= 27273042316900, tableApi, key, value);
+  return inches;
+}
+
+// src/gen-objects.ts:877-904; each grid column is inch2Emu(colW[i])
+// (src/gen-xml.ts:195). A one-item array means that width for every column
+// (:891-894); any other length mismatch warns and drops colW upstream
+// (:895-898), which M1 refuses instead (known difference).
+function tableGrid(colW, ncols) {
+  if (colW === undefined || colW === null) {
+    throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, 'colW', colW);
+  }
+  if (typeof colW === 'string' || typeof colW === 'number') {
+    throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, 'colW', colW);
+  }
+  check(Array.isArray(colW), tableApi, 'colW', colW);
+  colW.forEach((v, i) => {
+    if (typeof v === 'string') throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, `colW[${i}]`, v);
+    check(typeof v === 'number', tableApi, `colW[${i}]`, v);
+  });
+  if (colW.length === ncols) return { frameCx: undefined, grid: colW.map((v, i) => inch2Emu(v, `colW[${i}]`)) };
+  if (colW.length === 1 && ncols > 1) {
+    // src/gen-objects.ts:891-894 then :906-909; src/gen-xml.ts:203-210: the
+    // width is divided evenly, the same rounded value in every column.
+    let w = Math.floor(colW[0] * ncols);
+    if (w && w < 20) w = Math.round(w * 914400);
+    check(Number.isInteger(w) && w >= 0 && w <= 27273042316900, tableApi, 'colW', colW);
+    const each = Math.round(w / ncols);
+    check(each <= 2147483647, tableApi, 'colW', colW);
+    return { frameCx: w, grid: Array(ncols).fill(each) };
+  }
+  throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, 'colW', colW);
+}
+
+// src/gen-xml.ts:320-329: a number means all four sides; 1 or more is
+// points, less is inches. Plan order is left, top, right, bottom.
+function cellMargins(margin, prefix) {
+  // src/core-enums.ts:19: [0.05, 0.1, 0.05, 0.1] inches, top first.
+  if (margin === undefined) return [91440, 45720, 91440, 45720];
+  if (Array.isArray(margin)) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, prefix + 'margin', margin);
+  check(typeof margin === 'number' && Number.isFinite(margin) && margin >= 0, tableApi, prefix + 'margin', margin);
+  const emu = Math.round(margin * (margin >= 1 ? 12700 : 914400));
+  check(emu <= 2147483647, tableApi, prefix + 'margin', margin);
+  return [emu, emu, emu, emu];
+}
+
+// src/gen-objects.ts:793-802: falsy items become { type: 'none' }; :806-813
+// complete each side from DEF_CELL_BORDER (src/core-enums.ts:17). Input
+// order is top, right, bottom, left (src/gen-xml.ts:344-362).
+function cellBorder(border, prefix) {
+  const key = prefix + 'border';
+  const none = () => ({ left: null, top: null, right: null, bottom: null });
+  if (border === undefined || border === null) return none();
+  if (!Array.isArray(border)) {
+    if ((typeof border === 'object' && border !== null) || !border) {
+      throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, key, border);
+    }
+    throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, key, border);
+  }
+  if (border.length !== 4) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, key, border);
+  const out = none();
+  for (const [i, side] of ['top', 'right', 'bottom', 'left'].entries()) {
+    const item = border[i];
+    if (item === null || item === 0) continue;
+    const path = `${key}[${i}]`;
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, path, item);
+    }
+    const { pt, color: ink } = options(tableApi, item, 'tableBorder', path + '.');
+    // src/gen-objects.ts:810. The §5 exception: a pt that is not a number
+    // (the demos pass "1") becomes the 1 pt default whatever its value.
+    let w = 12700;
+    if (typeof pt === 'number') {
+      check(Number.isFinite(pt) && pt >= 0, tableApi, path + '.pt', pt);
+      w = Math.round(pt * 12700);
+      check(w <= 20116800, tableApi, path + '.pt', pt);
+    }
+    out[side] = { w, solid: color(ink === undefined ? '666666' : ink, tableApi, path + '.') };
+  }
+  return out;
+}
+
+// src/gen-objects.ts:774-790 (STEP 2 A-B): M1 cells are { text, options }
+// objects with string text; plain strings and run arrays stay M2, as do
+// colspan/rowspan (read from cell options upstream).
+function tableCell(cell, i) {
+  const base = `rows[0][${i}]`;
+  if (typeof cell === 'string' || typeof cell === 'number') {
+    throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, base, cell);
+  }
+  check(cell !== null && typeof cell === 'object' && !Array.isArray(cell), tableApi, base, cell);
+  const { text, options: opts = {} } = options(tableApi, cell, 'tableCell', base + '.');
+  if (typeof text !== 'string') {
+    if (typeof text === 'number' || (text !== null && typeof text === 'object')) {
+      throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, base + '.text', text);
+    }
+    check(false, tableApi, base + '.text', text);
+  }
+  const prefix = base + '.options.';
+  const o = options(tableApi, opts, 'tableCellOptions', prefix);
+  // src/gen-objects.ts:830-834 with src/gen-xml.ts:300-303: with no
+  // hyperlinks (no links in M1) the table color defaults to black and the
+  // cell inherits it.
+  const ink = color(o.color === undefined ? '000000' : o.color, tableApi, prefix);
+  // src/gen-xml.ts:846-857. justify stays M2.
+  let align;
+  if (o.align !== undefined) {
+    if (o.align === 'justify') throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, prefix + 'align', o.align);
+    const aligns = { left: 'l', center: 'ctr', right: 'r' };
+    check(typeof o.align === 'string' && Object.hasOwn(aligns, o.align), tableApi, prefix + 'align', o.align);
+    align = aligns[o.align];
+  }
+  // Table font 12 pt: DEF_FONT_SIZE (src/core-enums.ts:23) through the table
+  // default (src/gen-objects.ts:829). Newlines split paragraphs, as for text.
+  const paragraphs = text.replace(/\r*\n/g, '\r\n').split('\r\n')
+    .map(line => ({ align, runs: line ? [{ text: line, sz: 1200, color: ink }] : [] }));
+  return { paragraphs, margins: cellMargins(o.margin, prefix), borders: cellBorder(o.border, prefix) };
+}
+
+// src/slide.ts:231-234; src/gen-objects.ts:731-770 (addTableDefinition).
+// M1 accepts only the one-row heading-table form; anything else is refused
+// without recording anything.
+export function tableObject(rows, input, size, index) {
+  // src/gen-objects.ts:748-762 (STEP 1): null, empty and non-array rows.
+  // Without an array there are no row paths to report, as for the facade.
+  if (!Array.isArray(rows)) throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, undefined, rows);
+  if (rows.length !== 1) {
+    if (rows.length === 0) check(false, tableApi, 'rows', rows);
+    throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, 'rows', rows);
+  }
+  const cells = rows[0];
+  if (!Array.isArray(cells)) throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, 'rows[0]', cells);
+  check(cells.length > 0, tableApi, 'rows[0]', cells);
+  const o = options(tableApi, input);
+  // Cells before coordinates and widths, as upstream runs STEP 2 first.
+  const normalized = cells.map((cell, i) => tableCell(cell, i));
+  const { frameCx, grid } = tableGrid(o.colW, cells.length);
+  return {
+    kind: 'table',
+    rect: {
+      x: tableCoordinate(o.x, size.cx, 'x'), y: tableCoordinate(o.y, size.cy, 'y'),
+      // src/gen-xml.ts:109: with a colW array and no w the frame starts at
+      // 75% of the captured width; src/gen-xml.ts:180: with no h cy is EMU.
+      cx: frameCx ?? Math.round(0.75 * size.cx), cy: 914400,
+    },
+    grid, rowHeights: [0], rows: [{ cells: normalized }],
+  };
+}
+
 // src/slide.ts:241-244; src/gen-xml.ts:1065,1211-1256,1279,1304
 export function textObject(text, input, size, index) {
   const o = options(api, input);

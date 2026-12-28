@@ -1008,3 +1008,39 @@ build with `--no-default-features`, which retains only the template API.
 Measured release sizes after wasm-bindgen (bytes, raw / `gzip -nc`) were 3,543,020 / 741,666
 for the shared module and 1,969,350 / 520,529 for the template module. The standalone JS bundle
 was 2,633,466 bytes within the existing 3,000,000-byte budget.
+
+### M1 unit 11 (heading table)
+
+- `slide.addTable` accepts the one-row heading-table form only: exactly one
+  row of `{ text: string, options }` cells with `color`/`margin`/`align`/
+  `border` cell options and `x`/`y`/`colW` table options. Anything else is
+  refused at the call with nothing recorded: unknown option keys with
+  `UNSUPPORTED_OPTION`; non-heading shapes (several rows, plain-string cells,
+  run-array or numeric text, scalar `colW`, `justify`, margin arrays,
+  non-4-item or object-form borders, border items with `type`) with
+  `UNSUPPORTED_OPTION` or `UNSUPPORTED_API`; malformed values (empty rows,
+  `colW` length mismatch, bad colors, negative `pt`, out-of-range numbers)
+  with `INVALID_VALUE`. `colW` is required in M1; `x`/`y` default to 457,200
+  EMU. The frame is 75 % of the captured width by 914,400 EMU (9,144,000 ×
+  914,400 on `LAYOUT_WIDE`); the grid is `inch2Emu(colW[i])` per column
+  (8,229,600 + 3,044,952 for the demos' `[9, 3.33]`), or an even split of the
+  `w` derived from a one-item `colW`.
+- Plan: slide objects are buffered as raw JSON (duplicate keys refused) and
+  dispatched on `kind` (`shape`, `table`) with the object's path, so table
+  errors keep absolute JSON Pointers. A `table` object carries `rect`, `grid`
+  (EMU per column), `rowHeights`, and `rows` of cells with `paragraphs` (the
+  shape run shape), `margins` (left, top, right, bottom) and `borders` (per
+  side, null or `{ w, solid }`). M2 widens validation (several rows, spans,
+  fills) without changing this format. Rust refuses `rows` of length ≠ 1
+  with `UnsupportedInUnit`, structural mismatches (grid/cell counts, empty
+  rows) with `InvalidPlan`, and out-of-range widths/heights with
+  `ValueOutOfRange`; table border colors take no alpha. Application goes
+  through `add_table`, `table_mut` (`set_column_width`, `set_row_height`,
+  `set_margin`, `set_border`), `table_cell_mut` and `set_rect` (the frame is
+  restored after the size edits move it to the grid total). New refusal
+  tests assert no bytes are produced and the loaded base is unchanged.
+- Known differences: the border `pt` substitution (a non-numeric `pt` becomes
+  1 pt, `src/gen-objects.ts:810`) is the §5 exception this ADR allows; a
+  `colW` length mismatch is refused while upstream warns and drops `colW`;
+  a shared edge between adjacent cells is coupled by `set_border` (the later
+  cell wins) while upstream keeps each cell's edges independent.

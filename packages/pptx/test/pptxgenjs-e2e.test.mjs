@@ -9,7 +9,22 @@ import PptxGenJS, { PptxGenJSCompatError } from '@ooxml-rs/pptx/pptxgenjs';
 
 const reader = fileURLToPath(new URL('./pptxgenjs-readback.py', import.meta.url));
 
-test('Wasm writes readable decks through all Node paths', async t => {
+// The read-back tests need python-pptx (pinned in CI's venv by ci-node.sh).
+// Where it is not importable the asserts cannot run, so they skip loudly
+// instead of failing on ModuleNotFoundError; the asserts themselves are
+// unchanged and still run wherever the prerequisite exists.
+const havePptx = (() => {
+  try {
+    execFileSync('python3', ['-I', '-c', 'import pptx'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+const needsPptx = { skip: !havePptx && 'python-pptx is not importable by python3' };
+if (!havePptx) console.warn('pptxgenjs-e2e: skipping read-back tests (no python-pptx)');
+
+test('Wasm writes readable decks through all Node paths', needsPptx, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const deck = new PptxGenJS();
@@ -60,6 +75,40 @@ test('Wasm writes readable decks through all Node paths', async t => {
       ],
     });
   }
+});
+
+test('heading tables read back frame, grid, and cell formatting', needsPptx, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-table-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const deck = new PptxGenJS();
+  deck.layout = 'LAYOUT_WIDE';
+  deck.addSlide().addTable(
+    [[
+      { text: 'Demo title', options: { color: '9F9F9F', margin: 3, border: [null, null, { pt: '1', color: 'CFCFCF' }, null] } },
+      { text: 'PptxGenJS', options: { color: '9F9F9F', margin: 3, border: [0, 0, { pt: '1', color: 'CFCFCF' }, 0], align: 'right' } },
+    ]],
+    { x: 0.5, y: 0.13, colW: [9, 3.33] });
+  const path = join(dir, 'table.pptx');
+  await writeFile(path, await deck.write({ outputType: 'uint8array' }));
+  const result = JSON.parse(execFileSync('python3', ['-I', reader, path]));
+  assert.deepEqual(result.slides[0].shapes[0], {
+    rect: [457200, 118872, 9144000, 914400],
+    table: {
+      grid: [8229600, 3044952], rowHeights: [0],
+      cells: [[
+        {
+          text: 'Demo title', align: [null], margins: [38100, 38100, 38100, 38100],
+          borders: { left: 'none', top: 'none', right: 'none', bottom: [12700, 'CFCFCF'] },
+          paragraphs: [[['Demo title', 12, '9F9F9F', null]]],
+        },
+        {
+          text: 'PptxGenJS', align: ['r'], margins: [38100, 38100, 38100, 38100],
+          borders: { left: 'none', top: 'none', right: 'none', bottom: [12700, 'CFCFCF'] },
+          paragraphs: [[['PptxGenJS', 12, '9F9F9F', null]]],
+        },
+      ]],
+    },
+  });
 });
 
 test('option refusal is synchronous and Rust errors retain the plan path', async () => {

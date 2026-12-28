@@ -374,6 +374,144 @@ fn validation_precedes_application() {
     reject(p, "LayoutMismatch", "/slides/1/layout/existing/layout");
 }
 
+const TABLE: &str = "/slides/0/objects/0";
+
+fn table_cell(text: &str, align: Value, bottom: Value) -> Value {
+    json!({"paragraphs":[{"align":align,"runs":[{"text":text,"sz":1200,"color":{"rgb":"9F9F9F"}}]}],
+        "margins":[38100,38100,38100,38100],
+        "borders":{"left":null,"top":null,"right":null,"bottom":bottom}})
+}
+
+fn table() -> Value {
+    let bottom = json!({"w":12700,"solid":{"rgb":"CFCFCF"}});
+    json!({"kind":"table","rect":{"x":457200,"y":118872,"cx":9144000,"cy":914400},
+        "grid":[8229600,3044952],"rowHeights":[0],
+        "rows":[{"cells":[table_cell("Demo text", Value::Null, bottom.clone()),
+            table_cell("PptxGenJS", json!("r"), bottom)]}]})
+}
+
+fn table_plan() -> Value {
+    let mut p = plan();
+    p["slides"][0] = slide(&INFO, 6, json!([table()]));
+    p
+}
+
+fn slide_xml(bytes: &[u8], name: &str) -> String {
+    let pres = Presentation::from_bytes(bytes.to_vec()).unwrap();
+    String::from_utf8(pres.package().read_part(name).unwrap()).unwrap()
+}
+
+fn near(xml: &str, at: usize, len: usize) -> String {
+    xml[at..].chars().take(len).collect()
+}
+
+#[test]
+fn heading_table() {
+    let xml = slide_xml(&build(Some(&BASE), &table_plan().to_string()).unwrap(), "ppt/slides/slide1.xml");
+    // The frame differs from the grid total, as upstream writes it.
+    for token in ["x=\"457200\"", "y=\"118872\"", "cx=\"9144000\"", "cy=\"914400\"",
+        "w=\"8229600\"", "w=\"3044952\"", "h=\"0\"", "Demo text", "PptxGenJS",
+        "sz=\"1200\"", "9F9F9F", "algn=\"r\"", "marL=\"38100\"", "marR=\"38100\"",
+        "marT=\"38100\"", "marB=\"38100\"", "CFCFCF", "noFill"] {
+        assert!(xml.contains(token), "{token}: {xml}");
+    }
+    assert_eq!(xml.matches("<a:gridCol").count(), 2);
+    assert!(!xml.contains("cx=\"11274552\""), "frame must not follow the grid: {xml}");
+    let lnb = xml.find("lnB").unwrap();
+    assert!(near(&xml, lnb, 120).contains("w=\"12700\""), "{}", near(&xml, lnb, 120));
+    // A null border writes an explicit noFill line, as upstream does.
+    let lnl = xml.find("lnL").unwrap();
+    assert!(near(&xml, lnl, 120).contains("noFill"), "{}", near(&xml, lnl, 120));
+}
+
+#[test]
+fn table_sides_map_to_edges() {
+    let mut t = table();
+    t["rows"][0]["cells"][0]["margins"] = json!([1, 2, 3, 4]);
+    for (side, w) in [("left", 111111), ("top", 222222), ("right", 777777), ("bottom", 333333)] {
+        t["rows"][0]["cells"][0]["borders"][side] = json!({"w":w,"solid":{"scheme":"accent1"}});
+    }
+    for (side, w) in [("left", 777777), ("top", 555555), ("right", 444444), ("bottom", 666666)] {
+        t["rows"][0]["cells"][1]["borders"][side] = json!({"w":w,"solid":{"scheme":"accent1"}});
+    }
+    let mut p = table_plan();
+    p["slides"][0]["objects"] = json!([t]);
+    let xml = slide_xml(&build(Some(&BASE), &p.to_string()).unwrap(), "ppt/slides/slide1.xml");
+    for token in ["marL=\"1\"", "marT=\"2\"", "marR=\"3\"", "marB=\"4\"", "accent1"] {
+        assert!(xml.contains(token), "{token}: {xml}");
+    }
+    for (edge, w) in [("lnL", 111111), ("lnT", 222222), ("lnB", 333333), ("lnR", 777777)] {
+        let at = xml.find(edge).unwrap();
+        assert!(near(&xml, at, 80).contains(&format!("w=\"{w}\"")), "{edge}: {}", near(&xml, at, 80));
+    }
+    let last = xml.rfind("lnR w=").unwrap();
+    assert!(near(&xml, last, 80).contains("w=\"444444\""), "{}", near(&xml, last, 80));
+}
+
+#[test]
+fn table_shared_edge_last_cell_wins() {
+    let mut t = table();
+    t["rows"][0]["cells"][0]["borders"]["right"] = json!({"w":12700,"solid":{"rgb":"FF0000"}});
+    let mut p = table_plan();
+    p["slides"][0]["objects"] = json!([t]);
+    let xml = slide_xml(&build(Some(&BASE), &p.to_string()).unwrap(), "ppt/slides/slide1.xml");
+    // Upstream keeps each cell's edges independent; TableMut couples a shared
+    // edge, so the later cell's none wins on both sides (known difference).
+    assert!(!xml.contains("FF0000"), "{xml}");
+    assert_eq!(xml.matches("noFill").count(), 6);
+}
+
+#[test]
+fn table_even_split() {
+    let mut t = table();
+    t["rect"]["cx"] = json!(16459200);
+    t["grid"] = json!([8229600, 8229600]);
+    let mut p = table_plan();
+    p["slides"][0]["objects"] = json!([t]);
+    let xml = slide_xml(&build(Some(&BASE), &p.to_string()).unwrap(), "ppt/slides/slide1.xml");
+    assert!(xml.contains("cx=\"16459200\""), "{xml}");
+    assert_eq!(xml.matches("w=\"8229600\"").count(), 2);
+}
+
+fn table_change(path: &str, value: Value, code: &str) {
+    let mut p = table_plan();
+    let (parent, key) = path.rsplit_once('/').unwrap();
+    let node = p.pointer_mut(parent).unwrap();
+    if node.is_array() { node[key.parse::<usize>().unwrap()] = value; } else { node[key] = value; }
+    reject(p, code, path);
+}
+
+#[test]
+fn table_refusals() {
+    table_change(&format!("{TABLE}/rows"), json!([]), "InvalidPlan");
+    let mut two = table_plan();
+    let row = two.pointer(&format!("{TABLE}/rows/0")).unwrap().clone();
+    two.pointer_mut(&format!("{TABLE}/rows")).unwrap().as_array_mut().unwrap().push(row);
+    reject(two, "UnsupportedInUnit", &format!("{TABLE}/rows"));
+    table_change(&format!("{TABLE}/rows/0/cells"), json!([]), "InvalidPlan");
+    table_change(&format!("{TABLE}/grid"), json!([1]), "InvalidPlan");
+    table_change(&format!("{TABLE}/rowHeights"), json!([]), "InvalidPlan");
+    let cell = format!("{TABLE}/rows/0/cells/1");
+    table_change(&format!("{cell}/borders/bottom/solid"), json!({"rgb":"FFFFFF","alpha":1}), "InvalidPlan");
+    table_change(&format!("{cell}/borders/bottom/solid/rgb"), json!("xyz"), "InvalidPlan");
+    table_change(&format!("{cell}/borders/bottom/solid"), json!({}), "InvalidPlan");
+    table_change(&format!("{cell}/paragraphs/0/runs/0/text"), json!("a\nb"), "InvalidPlan");
+    table_change(&format!("{TABLE}/grid/0"), json!(-1), "ValueOutOfRange");
+    table_change(&format!("{TABLE}/grid/0"), json!(2147483648i64), "ValueOutOfRange");
+    table_change(&format!("{TABLE}/rowHeights/0"), json!(-1), "ValueOutOfRange");
+    table_change(&format!("{TABLE}/margins"), json!(0), "InvalidPlan");
+    table_change(&format!("{cell}/margins/0"), json!(2147483648i64), "ValueOutOfRange");
+    table_change(&format!("{cell}/borders/bottom/w"), json!(20116801), "ValueOutOfRange");
+    table_change(&format!("{cell}/borders/bottom/w"), json!(-1), "ValueOutOfRange");
+    table_change(&format!("{TABLE}/rect"), json!([0, 0, 1, 1]), "InvalidPlan");
+    // Duplicate keys are refused while buffering the object.
+    let dup = table_plan().to_string().replacen("\"kind\":\"table\"", "\"kind\":\"table\",\"kind\":\"table\"", 1);
+    refuse(&dup, true, "InvalidPlan", TABLE);
+    let mut scalar = table_plan();
+    scalar["slides"][0]["objects"] = json!([42]);
+    reject(scalar, "InvalidPlan", TABLE);
+}
+
 #[test]
 fn placeholder_validation_precedes_application() {
     let mut p = application_failure();

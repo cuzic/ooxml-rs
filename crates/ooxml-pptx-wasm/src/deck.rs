@@ -1,8 +1,9 @@
 use crate::plan::*;
 use ooxml_core::EnumType;
 use ooxml_pptx::{
-    AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineSpec, NewOptions,
-    Presentation, Rect, RunFill, RunFormat, ShapeFill, ShapeRef, SlideMut,
+    AutofitSpec, Edge, FontRef, FormatChange::Set, Insets, LayoutRef, LineSpec, NewOptions,
+    Presentation, Rect, RunFill, RunFormat, ShapeFill, ShapeRef, Side, SlideMut, TextBodyMut,
+    Line as TableLine,
 };
 use ooxml_schema::pml::PlaceholderShape;
 use serde::Serialize;
@@ -172,17 +173,7 @@ impl Shape {
         if let Some(line) = &self.line {
             line.solid.spec(&format!("{path}/line/solid"))?;
         }
-        for (i, para) in self.paragraphs.iter().enumerate() {
-            for (j, run) in para.runs.iter().enumerate() {
-                if run.text.contains(['\r', '\n']) {
-                    return Err(invalid(&format!("{path}/paragraphs/{i}/runs/{j}/text"), "line break in run"));
-                }
-                if let Some(c) = &run.color {
-                    c.spec(&format!("{path}/paragraphs/{i}/runs/{j}/color"))?;
-                }
-            }
-        }
-        Ok(())
+        validate_paragraphs(&self.paragraphs, path)
     }
 
     fn apply(&self, slide: &mut SlideMut<'_>, path: &str) -> Result<()> {
@@ -242,29 +233,106 @@ impl Shape {
                 Fit::Shape => AutofitSpec::Shape,
             })).at(&format!("{path}/body/autofit"))?;
         }
-        for (i, para) in self.paragraphs.iter().enumerate() {
-            let p = format!("{path}/paragraphs/{i}");
-            let mut out = if i == 0 { body.paragraph_mut(0) } else { body.add_paragraph("") }.at(&p)?;
-            while out.run_count().at(&p)? > 0 {
-                out.remove_run(0).at(&p)?;
+        write_paragraphs(&mut body, &self.paragraphs, path)
+    }
+}
+
+/// Paragraph and run writes shared by shapes and table cells.
+fn write_paragraphs(body: &mut TextBodyMut<'_>, paragraphs: &[Paragraph], path: &str) -> Result<()> {
+    for (i, para) in paragraphs.iter().enumerate() {
+        let p = format!("{path}/paragraphs/{i}");
+        let mut out = if i == 0 { body.paragraph_mut(0) } else { body.add_paragraph("") }.at(&p)?;
+        while out.run_count().at(&p)? > 0 {
+            out.remove_run(0).at(&p)?;
+        }
+        if let Some(a) = para.align {
+            out.align(a.0).at(&format!("{p}/align"))?;
+        }
+        if let Some(l) = para.level {
+            out.level(l.0 as i32).at(&format!("{p}/level"))?;
+        }
+        for (j, run) in para.runs.iter().enumerate() {
+            let r = format!("{p}/runs/{j}");
+            out.add_run(&run.text).at(&format!("{r}/text"))?;
+            let color = run.color.as_ref().map(|c| c.spec(&r)).transpose()?;
+            out.run_mut(j).at(&r)?.format(&RunFormat {
+                size: run.sz.map(|v| Set(v.0 as i32)),
+                bold: run.b.map(Set), italic: run.i.map(Set), underline: run.u.map(|v| Set(v.0)),
+                latin: run.font.clone().map(|s| Set(FontRef::Typeface(s))),
+                fill: color.map(|c| Set(RunFill::Solid(c))),
+                ..RunFormat::default()
+            }).at(&r)?;
+        }
+    }
+    Ok(())
+}
+
+impl Table {
+    fn validate(&self, path: &str) -> Result<()> {
+        if self.kind != "table" {
+            return Err(invalid(&format!("{path}/kind"), "expected table"));
+        }
+        if self.rows.is_empty() {
+            return Err(invalid(&format!("{path}/rows"), "expected one row"));
+        }
+        if self.rows.len() != 1 {
+            return Err(error("UnsupportedInUnit", &format!("{path}/rows"), "multi-row tables arrive in M2"));
+        }
+        let cells = &self.rows[0].cells;
+        if cells.is_empty() {
+            return Err(invalid(&format!("{path}/rows/0/cells"), "expected at least one cell"));
+        }
+        if self.grid.len() != cells.len() {
+            return Err(invalid(&format!("{path}/grid"), "grid length differs from cell count"));
+        }
+        if self.row_heights.len() != self.rows.len() {
+            return Err(invalid(&format!("{path}/rowHeights"), "rowHeights length differs from row count"));
+        }
+        for (c, cell) in cells.iter().enumerate() {
+            let cp = format!("{path}/rows/0/cells/{c}");
+            validate_paragraphs(&cell.paragraphs, &cp)?;
+            for (side, line) in [("left", &cell.borders.left), ("top", &cell.borders.top),
+                ("right", &cell.borders.right), ("bottom", &cell.borders.bottom)] {
+                if let Some(l) = line {
+                    l.line(&format!("{cp}/borders/{side}"))?;
+                }
             }
-            if let Some(a) = para.align {
-                out.align(a.0).at(&format!("{p}/align"))?;
+        }
+        Ok(())
+    }
+
+    fn apply(&self, slide: &mut SlideMut<'_>, path: &str) -> Result<()> {
+        let r = &self.rect;
+        let rect = Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 };
+        let mut shape = slide.add_table(rect, 1, self.rows[0].cells.len()).at(path)?;
+        {
+            let mut table = shape.table_mut().at(path)?;
+            for (c, w) in self.grid.iter().enumerate() {
+                table.set_column_width(c, w.0).at(&format!("{path}/grid/{c}"))?;
             }
-            if let Some(l) = para.level {
-                out.level(l.0 as i32).at(&format!("{p}/level"))?;
+            table.set_row_height(0, self.row_heights[0].0).at(&format!("{path}/rowHeights/0"))?;
+        }
+        // The size edits move the frame to the grid total, but the heading
+        // table's frame differs from its grid, so restore the plan frame.
+        shape.set_rect(rect).at(&format!("{path}/rect"))?;
+        for (c, cell) in self.rows[0].cells.iter().enumerate() {
+            let cp = format!("{path}/rows/0/cells/{c}");
+            write_paragraphs(&mut shape.table_cell_mut(0, c).at(&cp)?, &cell.paragraphs, &cp)?;
+            let mut table = shape.table_mut().at(&cp)?;
+            for (side, value) in [(Side::Left, cell.margins[0].0), (Side::Top, cell.margins[1].0),
+                (Side::Right, cell.margins[2].0), (Side::Bottom, cell.margins[3].0)] {
+                table.set_margin(0, c, side, Some(value)).at(&format!("{cp}/margins"))?;
             }
-            for (j, run) in para.runs.iter().enumerate() {
-                let r = format!("{p}/runs/{j}");
-                out.add_run(&run.text).at(&format!("{r}/text"))?;
-                let color = run.color.as_ref().map(|c| c.spec(&r)).transpose()?;
-                out.run_mut(j).at(&r)?.format(&RunFormat {
-                    size: run.sz.map(|v| Set(v.0 as i32)),
-                    bold: run.b.map(Set), italic: run.i.map(Set), underline: run.u.map(|v| Set(v.0)),
-                    latin: run.font.clone().map(|s| Set(FontRef::Typeface(s))),
-                    fill: color.map(|c| Set(RunFill::Solid(c))),
-                    ..RunFormat::default()
-                }).at(&r)?;
+            // A shared edge is written from both cells; the later cell wins.
+            for (name, edge, line) in [("left", Edge::Left, &cell.borders.left),
+                ("right", Edge::Right, &cell.borders.right), ("top", Edge::Top, &cell.borders.top),
+                ("bottom", Edge::Bottom, &cell.borders.bottom)] {
+                let bp = format!("{cp}/borders/{name}");
+                let line = match line {
+                    None => TableLine::None,
+                    Some(l) => l.line(&bp)?,
+                };
+                table.set_border(0, c, edge, &line).at(&bp)?;
             }
         }
         Ok(())
@@ -281,7 +349,11 @@ fn resolve<'a>(info: &'a DeckInfo, slide: &Slide, path: &str) -> Result<&'a Layo
     // Different selectors can identify the same layout placeholder.
     let mut used = vec![false; layout.placeholders.len()];
     for (i, obj) in slide.objects.iter().enumerate() {
-        obj.validate(layout, &mut used, &format!("{path}/objects/{i}"))?;
+        let op = format!("{path}/objects/{i}");
+        match obj.typed(&op)? {
+            TypedObject::Shape(shape) => shape.validate(layout, &mut used, &op)?,
+            TypedObject::Table(table) => table.validate(&op)?,
+        }
     }
     Ok(&layout.layout)
 }
@@ -337,7 +409,11 @@ pub fn build(base: Option<&[u8]>, text: &str) -> Result<Vec<u8>> {
         }
         let mut out = pres.slide_mut(index).at(&p)?;
         for (j, obj) in slide.objects.iter().enumerate() {
-            obj.apply(&mut out, &format!("{p}/objects/{j}"))?;
+            let op = format!("{p}/objects/{j}");
+            match obj.typed(&op)? {
+                TypedObject::Shape(shape) => shape.apply(&mut out, &op)?,
+                TypedObject::Table(table) => table.apply(&mut out, &op)?,
+            }
         }
     }
     pres.to_bytes().at("")
