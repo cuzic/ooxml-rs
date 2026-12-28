@@ -196,7 +196,7 @@ impl Journal {
     ) {
         use super::ids::Axis;
         #[cfg(test)]
-        if self.splice_mutant == Some(super::tests::splice::SpliceMutant::EchoKeptOnDeath) {
+        if self.splice_mutant() == Some(super::tests::splice::SpliceMutant::EchoKeptOnDeath) {
             return;
         }
         let killed: Vec<Key> = self
@@ -266,7 +266,7 @@ impl Journal {
     /// in the shadow changed ends with op `by`.
     pub(super) fn end_rewritten_echoes(&mut self, before: &[(Key, Option<String>)], by: u64) -> Result<()> {
         #[cfg(test)]
-        if self.splice_mutant == Some(super::tests::splice::SpliceMutant::EchoKeptOnRewrite) {
+        if self.splice_mutant() == Some(super::tests::splice::SpliceMutant::EchoKeptOnRewrite) {
             return Ok(());
         }
         for (key, was) in before {

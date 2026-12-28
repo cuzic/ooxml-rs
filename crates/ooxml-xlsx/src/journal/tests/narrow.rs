@@ -316,11 +316,14 @@ fn with_mutant<T>(m: NarrowMutant, f: impl FnOnce() -> T) -> T {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
-            NARROW_MUTANT.with(|c| c.set(NarrowMutant::None));
+            NARROW_MUTANT.with(|c| c.set(crate::mutant_env::default().unwrap_or_default()));
             VERIFY_NARROW.with(|c| c.set(true));
         }
     }
     let _reset = Reset;
+    if m != NarrowMutant::None {
+        crate::mutant_env::own();
+    }
     NARROW_MUTANT.with(|c| c.set(m));
     VERIFY_NARROW.with(|c| c.set(false));
     f()
@@ -382,6 +385,7 @@ fn mutant_not_loading_the_first_visible_sheet_is_killed() {
 #[test]
 fn the_built_in_comparison_sees_a_mutant() {
     NARROW_MUTANT.with(|c| c.set(NarrowMutant::CensusKeepsOldIndex));
+    crate::mutant_env::own();
     let r = std::panic::catch_unwind(|| {
         let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
         let _ = wb.add_sheet("A0", 0);

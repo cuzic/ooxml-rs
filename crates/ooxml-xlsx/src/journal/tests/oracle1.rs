@@ -2134,6 +2134,7 @@ fn keyed_write_then_chart_sheet(unmasked: bool) -> Pair {
     let mut p = Pair::new(&group_workbook("A1:H6"));
     if unmasked {
         p.j.sheet_mutant = Some(crate::journal::sheets::SheetMutant::ChartReadsStaleCache);
+        crate::mutant_env::own();
     }
     p.step(OpInput {
         sheet: 0,
@@ -2328,6 +2329,7 @@ fn chart_sheet_projection_errors_are_internal_and_preserve_bytes() {
     let mut journal = Journal::open(oracle_workbook("A1:C5")).unwrap();
     journal.append(Api::Native, num("A1", 9.0)).unwrap();
     journal.sheet_mutant = Some(crate::journal::sheets::SheetMutant::ChartProjectionFails);
+    crate::mutant_env::own();
     let before = journal.shadow().to_bytes().unwrap();
     let add = chart_sheet(crate::Series::values("Sheet1!$C$1"));
     assert!(matches!(

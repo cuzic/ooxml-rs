@@ -1263,6 +1263,7 @@ fn fast_reapply_reports_growth_and_falls_back() {
         put(j, num("A2", 8.0));
     }
     fast.trunc_mutant = Some(TruncMutant::ForceKeptStyleGrowth);
+    crate::mutant_env::own();
     let cut = fast.current_seq() - 1;
     fast.truncate(cut).unwrap();
     replay.truncate(cut).unwrap();

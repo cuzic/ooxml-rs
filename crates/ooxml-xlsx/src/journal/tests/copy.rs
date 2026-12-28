@@ -65,6 +65,7 @@ fn holds_with(base: &[u8], ops: &[OpInput], m: SheetMutant) -> bool {
     std::panic::catch_unwind(move || {
         let mut p = Pair::new(&base);
         p.j.sheet_mutant = Some(m);
+        crate::mutant_env::own();
         for op in ops {
             let _ = p.step(op);
         }

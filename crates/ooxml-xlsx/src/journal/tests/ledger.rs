@@ -313,6 +313,7 @@ fn generated_kills(m: M, n: u32) -> u32 {
         killed += u32::from(caught(|| {
             let mut tally = super::oracle1::Tally::default();
             tally.mutant = Some(m);
+            crate::mutant_env::own();
             super::oracle1::drive(&case, &mut tally, &mut super::oracle1::FaultQueue::new()).finish();
         }));
     }

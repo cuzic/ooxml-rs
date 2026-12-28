@@ -285,6 +285,70 @@ pub(crate) enum SaveMutant {
     DropRecordsAtCompaction,
 }
 
+#[cfg(test)]
+crate::mutant_env::named_mutant!(SaveMutant, "commit.rs", [
+    NoR3,
+    NoR4,
+    NoC7,
+    DimensionByTracked,
+    StaleAfterStep2,
+    EmptyLogKeepsRestoredShadow,
+    DeclineKeepsShadow,
+    DeclineWithoutMetadataOpen,
+    FullRebuildFails,
+    SstCountsFail,
+    NoSstFullUpgrade,
+    OutputMemoBeforeC7,
+    StaleRemovedSheetIds,
+    DirtyNonSheetParts,
+    StaleCensusPosition,
+    StaleGraphEdge,
+    StaleSstLookup,
+    RebaseSkipsPart,
+    RebaseFails,
+    FullAsVouched,
+    RebaseStaleCensusEntry,
+    RebaseKeepsResultsStripped,
+    RebaseIgnoresDisturbed,
+    RebaseKeepsStaleGraph,
+    RebaseKeepsDirty,
+    RebaseKeepsOldPackage,
+    RebaseKeepsRegistries,
+    RebaseStaleSstCount,
+    RebaseKeepsStaleCmSet,
+    RebaseSkipsMetadataRebuild,
+    RebaseKeepsRemovedSheetIds,
+    RebaseKeepsCommentState,
+    RebaseKeepsTableRegistry,
+    RebaseKeepsObjectState,
+    ReversedSheetIds,
+    PublishEarly,
+    NoR2,
+    NoR1,
+    R1BeforeValidation,
+    R1SkipGroup,
+    R1AnyCell,
+    R1MissingAsNoop,
+    SkipGrowsDimension,
+    R3SubtractChanged,
+    R3HandoffSeeded,
+    R3SeedRaw,
+    R3MissingIsContent,
+    OwnCellSnapshots,
+    NoHandOffTargets,
+    RecoveryDropsLastOp,
+    RestoreKeepsDirty,
+    ChainKept,
+    StructuralStripsDropped,
+    DeadMarkDropsFx,
+    C7SkipsCarried,
+    NothingWrittenIgnoresStructural,
+    FoldOriginsAtCompaction,
+    SaveKeepsEndedRecord,
+    ReplayDropsRecords,
+    DropRecordsAtCompaction,
+]);
+
 impl Journal {
     /// The error of a save the core declined (ADR-0029 §4): the error a reopen of
     /// the output reports first. The output's package metadata is opened with the
@@ -730,7 +794,7 @@ impl Journal {
 
     #[cfg(test)]
     pub(super) fn is_mutant(&self, m: SaveMutant) -> bool {
-        self.mutant == Some(m)
+        self.mutant() == Some(m)
     }
 
     #[cfg(test)]

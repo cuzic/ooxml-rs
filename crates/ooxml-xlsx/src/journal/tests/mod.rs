@@ -732,7 +732,7 @@ impl Pair {
             self.seq_rec.note_structural(&doc, &doc, strips, calc.removes_calc_chain, calc.needs_full_calc);
             self.seq_rec.structural_ops = loosened;
         }
-        let charts_before = (is_add_chart(&input) && (self.j.sheet_mutant.is_none() || self.prefix_check_under_mutant)).then(|| sheets::chart_parts(&self.j.shadow().to_bytes().unwrap()));
+        let charts_before = (is_add_chart(&input) && (self.j.sheet_mutant().is_none() || self.prefix_check_under_mutant)).then(|| sheets::chart_parts(&self.j.shadow().to_bytes().unwrap()));
         let rj = match rj_first {
             Some(r) => r,
             None => self.j.append(Api::Native, input.clone()),
