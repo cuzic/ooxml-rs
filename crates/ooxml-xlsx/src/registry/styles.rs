@@ -311,6 +311,45 @@ pub(crate) struct XfContent {
     pub(crate) protection: Option<Vec<(String, String)>>,
 }
 
+/// A `cellXfs` entry resolved to element values, with no table index and no
+/// Base/Session distinction (see [`Workbook::xf_resolved`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ResolvedXf {
+    /// The `xf` element without its four id attributes.
+    pub(crate) xf: String,
+    /// The format code when the id has one, else the id.
+    pub(crate) num_fmt: String,
+    pub(crate) font: String,
+    pub(crate) fill: String,
+    pub(crate) border: String,
+}
+
+/// An element as a string that depends on its content only: the name,
+/// the attributes sorted, the child elements in order, and the trimmed text of
+/// a leaf. Spans, dirty flags and attribute spelling do not enter.
+fn render_content(n: &RawNode, skip_attrs: &[&str], out: &mut String) {
+    out.push_str(n.name().ns());
+    out.push('|');
+    out.push_str(n.name().local());
+    let mut attrs: Vec<_> = n
+        .attrs()
+        .iter()
+        .filter(|a| !(a.name().ns().is_empty() && skip_attrs.contains(&a.name().local())))
+        .map(|a| (a.name().ns().to_owned(), a.name().local().to_owned(), a.value().to_owned()))
+        .collect();
+    attrs.sort();
+    out.push_str(&format!("{attrs:?}["));
+    let mut leaf = true;
+    for e in n.elements() {
+        leaf = false;
+        render_content(e, &[], out);
+    }
+    if leaf {
+        out.push_str(n.text().trim());
+    }
+    out.push(']');
+}
+
 const XF_ID_ATTRS: [&str; 4] = ["numFmtId", "fontId", "fillId", "borderId"];
 
 /// The identity of an `xf` for reuse: its ids (an absent id is 0), the other
@@ -2226,6 +2265,46 @@ impl Workbook {
             Part::Session(super::read::border_from_node(node("borders", border)?).map_err(|_| unreadable("borders", border))?)
         };
         Ok(XfContent { attrs, num_fmt, font, fill, border, alignment, protection })
+    }
+}
+
+impl Workbook {
+    /// `cellXfs[index]` resolved to element values, for comparing the style of
+    /// a cell that [`Format`] cannot express across a save (normalized reads).
+    ///
+    /// Unlike [`Workbook::xf_content`] this never refuses: the `xf`, its font,
+    /// fill and border are rendered from the elements themselves (name,
+    /// sorted attributes, child elements, leaf text), so extension content,
+    /// `mc:AlternateContent` and unmodelled markup are part of the key. The
+    /// id attributes are replaced by what they point at, and a number format
+    /// by its code, so the key survives what a save changes: dropping unused
+    /// entries and renumbering the rest (R4), and reopening the output (a
+    /// session entry becomes a Base one). A reference past a table's end
+    /// renders as `dangling`. Changes nothing.
+    pub(crate) fn xf_resolved(&mut self, index: u32) -> Result<ResolvedXf> {
+        self.styles()?;
+        let st = self.registries.styles.as_ref().expect("active");
+        let part = st.part.clone();
+        let codes = st.codes.clone();
+        let doc = self.pkg.xml_part(&part)?;
+        let entry = |local: &str, i: u32| table_node(doc.root(), local).and_then(|t| t.elements().nth(i as usize));
+        let Some(xf) = entry("cellXfs", index) else {
+            return Ok(ResolvedXf { xf: format!("dangling cellXfs[{index}]"), num_fmt: String::new(), font: String::new(), fill: String::new(), border: String::new() });
+        };
+        let id = |k: &str| xf.attrs().iter().find(|a| a.name().ns().is_empty() && a.name().local() == k).and_then(|a| a.value().trim().parse::<u32>().ok()).unwrap_or(0);
+        let render = |local: &str, i: u32| {
+            let mut out = String::new();
+            match entry(local, i) {
+                Some(n) => render_content(n, &[], &mut out),
+                None => out.push_str("dangling"),
+            }
+            out
+        };
+        let num = id("numFmtId");
+        let num_fmt = codes.get(&num).map_or_else(|| format!("id {num}"), |c| format!("code {c}"));
+        let mut text = String::new();
+        render_content(xf, &XF_ID_ATTRS, &mut text);
+        Ok(ResolvedXf { xf: text, num_fmt, font: render("fonts", id("fontId")), fill: render("fills", id("fillId")), border: render("borders", id("borderId")) })
     }
 }
 

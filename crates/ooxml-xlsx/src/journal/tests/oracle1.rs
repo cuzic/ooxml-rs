@@ -700,6 +700,21 @@ pub(super) fn group_member_revert_case() -> Case {
     Case { fx: Fx::Group, ops: vec![GenOp::Content(Where::Hot(0), Value::Revert)], fault: None }
 }
 
+/// PR 779 M1: a session `xf` that `Format` cannot express (a declared-only
+/// font) must not read as its session index, which a save renumbers.
+pub(super) fn declared_font_reload_case() -> Case {
+    Case {
+        fx: Fx::Sensitive,
+        ops: vec![
+            GenOp::Style(Where::Hot(0), StyleK::DeclaredFont(false)),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Style(Where::Earlier(0), StyleK::Fill(false)),
+        ],
+        fault: None,
+    }
+}
+
 /// Drives `case` with `mutant` on and the oracles' save-side checks.
 pub(super) fn drive_with_mutant(case: &Case, mutant: Option<crate::journal::commit::SaveMutant>) {
     let mut tally = Tally { mutant, ..Tally::default() };
