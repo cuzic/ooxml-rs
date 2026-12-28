@@ -149,6 +149,12 @@ impl<'a> CellRef<'a> {
         self.view.raw()
     }
 
+    /// An empty `<v>` is a real value only for `t="str"` (empty string) and
+    /// `t="s"` (still an error: not an index).
+    fn empty_v_is_text(&self) -> bool {
+        matches!(self.data_type(), EnumValue::Known(CellValues::String | CellValues::SharedString))
+    }
+
     /// The decoded value. Shared strings are resolved; a formula cell
     /// returns its cached result.
     pub fn value(&self) -> Result<CellValue> {
@@ -161,7 +167,8 @@ impl<'a> CellRef<'a> {
                 None => CellValue::Empty,
             });
         }
-        let Some(v) = v else { return Ok(CellValue::Empty) };
+        // openpyxl writes `<v></v>` for a formula: an empty cached value is no value
+        let Some(v) = v.filter(|v| !v.is_empty() || self.empty_v_is_text()) else { return Ok(CellValue::Empty) };
         Ok(match t {
             EnumValue::Known(CellValues::Number) => CellValue::Number(
                 ooxml_core::value::parse_f64(&v).ok_or_else(|| bad(format!("{v:?} is not a number")))?,
@@ -189,7 +196,7 @@ impl<'a> CellRef<'a> {
         if t == EnumValue::Known(CellValues::InlineString) {
             return Ok(self.view.inline_string().is_some() || self.view.cell_formula().is_some());
         }
-        let Some(value) = self.view.cell_value() else {
+        let Some(value) = self.view.cell_value().filter(|v| !v.text().is_empty() || self.empty_v_is_text()) else {
             return Ok(self.view.cell_formula().is_some());
         };
         let bad = |message| Error::InvalidValue { cell: self.reference().to_owned(), message };

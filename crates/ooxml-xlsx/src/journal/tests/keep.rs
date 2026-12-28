@@ -94,6 +94,10 @@ const CASES: &[Case] = &[
     Case { name: "delete_cols of a precedent", run: |wb| sheet(wb, "Sheet1")?.delete_cols(0, 1).map(drop), strips: true, drops: false, deletes: true, drops_styles: false },
     Case { name: "rename_table", run: |wb| wb.rename_table("Tbl", "Orders").map(drop), strips: true, drops: false, deletes: false, drops_styles: false },
     Case { name: "rename_table_column", run: |wb| wb.rename_table_column("Tbl", "h1", "h9").map(drop), strips: true, drops: true, deletes: false, drops_styles: false },
+    // #656 U3: a copy adds `t="s"` cells, no `si`, no `xf` (the copies of `Sheet1` and `Sheet4` strip more than they add)
+    Case { name: "copy_sheet of the formulas", run: |wb| wb.copy_sheet(crate::SheetRef::Name("Sheet1"), "Copy", 1).map(drop), strips: true, drops: false, deletes: false, drops_styles: false },
+    Case { name: "copy_sheet of a style", run: |wb| wb.copy_sheet(crate::SheetRef::Name("Sheet4"), "Copy", 4).map(drop), strips: true, drops: false, deletes: false, drops_styles: false },
+    Case { name: "copy_sheet with the table", run: |wb| wb.copy_sheet(crate::SheetRef::Name("Sheet3"), "Copy", 2).map(drop), strips: false, drops: false, deletes: false, drops_styles: false },
 ];
 
 const POLICIES: [CalcPolicy; 3] = [CalcPolicy::StripDependentCaches, CalcPolicy::KeepStaleCaches, CalcPolicy::Deferred];
@@ -266,8 +270,9 @@ fn the_writes_after_a_structural_op_equal_a_reopens() {
 #[test]
 fn a_name_the_style_scan_reads_drops_the_style_registry() {
     let name = "a dxfId='9' b";
-    let ops: [(&str, Run); 5] = [
+    let ops: [(&str, Run); 6] = [
         ("add_sheet", |wb| wb.add_sheet("a dxfId='9' b", 1)),
+        ("copy_sheet", |wb| wb.copy_sheet(crate::SheetRef::Name("Sheet2"), "a dxfId='9' b", 1).map(drop)),
         ("rename_sheet", |wb| wb.rename_sheet("Sheet4", "a dxfId='9' b").map(drop)),
         ("set_defined_name", |wb| wb.set_defined_name("N", "\"a dxfId='9'\"", None, None)),
         ("set_print_references", |wb| sheet(wb, "Sheet2")?.set_print_references(false, &["\"a numFmtId='9'\"".to_owned()])),
@@ -332,6 +337,17 @@ fn rename_900() -> (Vec<u8>, Run) {
 fn a_rewritten_formula_with_a_scan_name_drops_the_style_registry() {
     let (bytes, run) = rename_900();
     assert!(!kept_equals_scan_and_reopen(&bytes, run), "the style registry is dropped");
+}
+
+/// #656 U3: a copy of the sheet `900` repoints its local name `numFmtId='900'!$A$1` at the copy
+/// `950`, which moves the scan's maximum.
+#[test]
+fn a_copy_rewriting_a_scan_name_drops_the_style_registry() {
+    let s = r#"<dimension ref="A1:A1"/><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData>"#;
+    let mut wb = Workbook::from_bytes(custom_book(&[("Sheet1", s.into()), ("900", s.into())])).unwrap();
+    wb.set_defined_name("N", "numFmtId='900'!$A$1", Some(1), None).unwrap();
+    let bytes = wb.to_bytes().unwrap();
+    assert!(!kept_equals_scan_and_reopen(&bytes, |wb| wb.copy_sheet(crate::SheetRef::Name("900"), "950", 2).map(drop)), "dropped");
 }
 
 /// Mutant: only the old and new names are checked (the PR's first version). Killed by the case above.

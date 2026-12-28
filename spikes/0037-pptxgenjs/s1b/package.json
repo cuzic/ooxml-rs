@@ -1,0 +1,17 @@
+{
+  "name": "s1b-pptxgenjs-ours",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Spike S1b for ADR-0037: measure our build's size, time, TLA matrix and renders (throwaway).",
+  "type": "module",
+  "dependencies": {
+    "pptxgenjs": "4.0.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1",
+    "playwright": "1.58.2",
+    "rollup": "4.24.0",
+    "vite": "5.4.8",
+    "webpack": "5.113.0"
+  }
+}

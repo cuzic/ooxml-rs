@@ -207,3 +207,100 @@ was not isolated per element.
   measured before the implementation exists.
 - `dump.py` comparison tolerance (±1 EMU) and `known-differences.json`
   are future work; the dump excludes nothing.
+
+# Spike S1b for ADR-0037 (2026-12-26)
+
+This run supersedes the S1a deferral above for the implemented subset.
+See [the reproduction steps](s1b/README.md). The original exact pins all
+installed successfully, including Vite 5.4.8 and Rollup 4.24.0.
+
+## Release sizes in bytes
+
+| Artifact | Raw | gzip -nc |
+|---|---:|---:|
+| Shared Wasm | 3,543,020 | 741,666 |
+| Template-only Wasm | 1,969,350 | 520,529 |
+| Browser entry src/pptxgenjs.js alone | 426 | 277 |
+| Browser JS including entry, glue, model, normalizer, presets and contract | 34,202 | 11,375 |
+
+The last row sums individually compressed files. Both Wasm sizes are
+after wasm-bindgen, from packages/pptx/build.sh.
+
+## Installed tarball in Node 25.9.0
+
+Load averages immediately before timing were 6.28 / 5.82 / 6.16
+(1 / 5 / 15 minutes, 32 available CPUs). Median import including Wasm
+initialization was **65.66 ms** across ten fresh processes.
+
+| Slides | Median write() ms | UTF-8 plan bytes |
+|---:|---:|---:|
+| 1 | 5.0 | 1,261 |
+| 10 | 15.7 | 10,243 |
+| 50 | 72.9 | 50,163 |
+| 200 | 510.2 | 199,863 |
+
+Five writes per size in one process per size, each on a fresh wide deck
+with three paragraphs, a rectangle and an ellipse per slide. Output was
+uint8array. Option normalization runs during add calls before the timer.
+In a separate five-run 200-slide probe, median JS preparation including
+JSON.stringify was 1.1 ms and median Wasm build was 484.2 ms (485.2 ms
+median total). The median paired JS share was **0.2%**, insignificant
+here. Build includes string transfer and Rust parsing. This experiment
+does not isolate those costs or benchmark serde-wasm-bindgen.
+
+## Top-level await
+
+Playwright 1.58.2 rejected browser installation with “Playwright does not
+support chromium on ubuntu26.04-x64”. The matrix used cached Playwright
+executables via executablePath. Each OK page imported the package
+specifier, added a slide with text and wrote 22,093 bytes in the final run.
+
+| Page | Browser | Result and Wasm handling |
+|---|---|---|
+| Native ESM | Chromium 161.0.8219.4 | OK, import map to the installed browser entry |
+| Native ESM | Firefox 162.0.1 | OK, same import map |
+| Native ESM | WebKit build 2413 | Launch FAIL, TLA unmeasured: MiniBrowser could not load libevent-2.1.so.7 |
+| Vite 5.4.8 | Chromium | OK, esnext, relative base, fixed bundle.mjs, automatic hashed URL asset |
+| webpack 5.113.0 | Chromium | OK, web/es2022, outputModule, module library, automatic URL asset |
+| esbuild 0.28.1 | Chromium | OK, ESM bundle targeting esnext, copy Wasm beside entry.js |
+| Rollup 4.24.0 | Chromium | OK, ES output, resolve package specifier to browser JS, copy Wasm beside bundle.mjs |
+
+## Initial LibreOffice comparisons
+
+All 13 S1a demo slides use heading tables (six text, two shape, five
+image). The subset lacks addTable, so the four cases below were written
+from scratch and run against both the tarball and PptxGenJS 4.0.1.
+No demo code ran. S1a render.sh produced 1281×720 images with LibreOffice
+25.2.7.2. All pass mean ≤ 0.01 and changed fraction ≤ 0.03.
+
+| Case | Mean | Fraction | dump.py observations |
+|---|---:|---:|---|
+| plain-text | 0 | 0 | Same run, upstream has unsized endPara |
+| text-runs | 0 | 0 | Both formatted runs match, upstream endPara is 24 pt |
+| roundrect | 0 | 0 | Same fill and line width, upstream specifies solid dash, ours omits dash and adds an empty text body with one paragraph |
+| two-paragraph | 0 | 0 | Both split left then right, upstream endPara is 18 pt |
+
+All three text cases omit upstream's default line, explicit zero left
+margin and indent, no-bullet marker and endPara in our output. Across all
+four decks ours uses Blank versus DEFAULT, absent versus empty notes
+(count 0 versus 1), empty lastModifiedBy versus PptxGenJS, ooxml-rs
+versus Microsoft Office PowerPoint, absent totalTime versus 0, and
+Widescreen versus On-screen Show (16:9).
+
+## Inherited styles from the plain-text outputs
+
+| XML property | Ours | PptxGenJS 4.0.1 |
+|---|---|---|
+| Master level 1 title / body / other (pt) | 44 / 28 / 18 | 44 / 32 / 18 |
+| Master level 1 colours | tx1 throughout | tx1 throughout |
+| Major / minor Latin | Calibri Light / Calibri | Calibri Light / Calibri |
+| dk1 / lt1 | windowText / window | windowText / window |
+| dk2 / lt2 | 1F2A44 / EDEFF2 | 44546A / E7E6E6 |
+| Accents 1–3 | 2F6DB5 E07B39 8C8C8C | 4472C4 ED7D31 A5A5A5 |
+| Accents 4–6 | E8B931 4A90C9 5BA35B | FFC000 5B9BD5 70AD47 |
+| Link / followed | 1F5FBF / 7A4FA0 | 0563C1 / 954F72 |
+
+Unformatted addText rendered identically. Neither run sets size or
+typeface, and both explicitly write black (000000) despite the omitted
+colour option. This case therefore cannot show the effect of inheriting
+a different theme colour or using a body placeholder.

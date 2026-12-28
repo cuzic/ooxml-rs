@@ -4,6 +4,7 @@
 //! wrappers around a `Mutex<Slot<T>>` and a `Condvar`. The mutex is only ever
 //! locked with the GIL released (§11.1).
 
+mod cell_styles;
 mod document;
 mod errors;
 mod handles;

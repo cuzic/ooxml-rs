@@ -36,6 +36,22 @@ impl Journal {
     }
 }
 
+// ADR-0039 G-R2..G-R4
+impl Journal {
+    /// Runs a read-only `f` on worksheet `sheet` of the settled shadow.
+    pub(crate) fn with_sheet<T>(
+        &mut self,
+        sheet: usize,
+        f: impl FnOnce(&mut crate::Worksheet<'_>) -> crate::Result<T>,
+    ) -> Result<T, JournalError> {
+        if self.broken {
+            return Err(JournalError::Broken { at: self.commit_mark });
+        }
+        self.settle()?;
+        self.shadow.worksheet_by_index(sheet).and_then(|mut w| f(&mut w)).map_err(JournalError::Op)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
