@@ -1,6 +1,8 @@
 //! Decision tables for oracle 1 (issue #739). One row is a fixed case (a fixture, a save mode,
 //! ops) and what the last op must do; `run_all` runs them. The shared part is [`Row`],
-//! [`observe`] and [`run`]: later tables (DT-2, DT-3, ...) build `Row`s and call `run`.
+//! [`observe`] and [`run`]: later tables (DT-2, DT-3, ...) build `Row`s and call `run`. DT-2
+//! (barrier ops) needs nothing more; DT-3 (structural and sheet ops) puts `GenOp::Structural` /
+//! `GenOp::SheetOp` in `ops`, which [`step_gen`] already runs.
 //!
 //! Rows are built by `fn`, not `const`, because `GenOp::Write` owns a `Vec`; the expectation
 //! matrices and the axes are `const`.
@@ -40,6 +42,19 @@ pub(super) struct Row {
     pub(super) r2: R2,
 }
 
+/// One generated op on the `Pair`, whatever its kind: a keyed or barrier op goes through
+/// `Resolver::resolve`, a structural op and a sheet op through the `Pair`'s own entry points
+/// (`drive` does the same). This is the extension point DT-3 uses: its rows may hold
+/// `GenOp::Structural` and `GenOp::SheetOp` as well. A sheet op with nothing to do (`input` is
+/// `None`) counts as accepted and logs nothing.
+pub(super) fn step_gen(p: &mut Pair, r: &mut Resolver, op: &GenOp) -> Result<(), Error> {
+    match op {
+        GenOp::Structural(s) => p.step_structural(s.op()),
+        GenOp::SheetOp(g) => g.input(&p.j).map_or(Ok(()), |input| p.step(input)),
+        _ => p.step(r.resolve(op)),
+    }
+}
+
 /// Runs the row's ops on a `Pair` (which asserts oracle 1's per-op checks, among them equal
 /// refusals and `Err => Journal untouched`) and reports what the last op did.
 pub(super) fn observe(row: &Row) -> (Pair, Want, R2) {
@@ -47,10 +62,11 @@ pub(super) fn observe(row: &Row) -> (Pair, Want, R2) {
     let mut p = Pair::new(&row.fx.bytes());
     let (last, head) = row.ops.split_last().expect("a row has ops");
     for op in head {
-        let _ = p.step(r.resolve(op));
+        // a setup op is part of the row's premise: it must be accepted
+        step_gen(&mut p, &mut r, op).unwrap_or_else(|e| panic!("row {}: setup op {op:?} refused: {e:?}", row.name));
     }
     let (log, full, content) = (p.j.log().len(), p.j.stats().full.clone(), p.j.stats().content);
-    let result = p.step(r.resolve(last));
+    let result = step_gen(&mut p, &mut r, last);
     let want = match result {
         Err(e) => {
             let d = format!("{e:?}");
@@ -107,13 +123,14 @@ const LITS: [(&str, Lit); 12] = [
 const FIXTURES: [Fx; 3] = [Fx::Oracle("A1:C5"), Fx::Group, Fx::Sensitive];
 
 
-/// The target cell of each state (`Grid(row, col)`): a Base number (`A2`), an empty cell (`J10`),
-/// a member of the shared group (Group `C3`), a member of the array (Group `G3`), and `A2`
-/// written twice with the same lit (the second hits R1's "same key, same value" skip).
-/// `EXPECT[lit][state]`: what the last write does, and the R2 restore it causes (frozen from a
-/// first run and read through: an array member refuses every write, a repeated write skips,
-/// a second spill onto the anchor refuses, everything else is applied; no row restores, since
-/// none writes a Base value back: the family rows below do).
+/// `EXPECT[lit][state]`: what the last write does, and the R2 restore it causes. Each cell is
+/// read against ADR-0024 §7.1, not just frozen from a run: an array member refuses every write
+/// (`ArrayResultCell`, ADR-0003); a second identical write to an existing, non-group cell is an R1
+/// skip (§7.1 R1 (a)-(c)); a second spill onto its own anchor is `ArrayAnchor`; a write to a
+/// shared member is applied (R1 (b): group cells are never skipped); a write to a missing cell is
+/// applied (R1 (a)). `remove_formula` on A2, which has no formula, is a conditional op left alone
+/// (§7.1 R1 last sentence, §7.2 step 4): applied, not skipped, in the base and again states. No
+/// row restores, since none writes a Base value back (the family rows below do).
 const EXPECT: [[(Want, R2); 5]; 12] = [
     // number
     [(Want::Accepted, R2::Nothing), (Want::Accepted, R2::Nothing), (Want::Accepted, R2::Nothing), (Want::Refused("ArrayResultCell"), R2::Nothing), (Want::Skipped, R2::Nothing)],
@@ -141,13 +158,17 @@ const EXPECT: [[(Want, R2); 5]; 12] = [
     [(Want::Accepted, R2::Nothing), (Want::Accepted, R2::Nothing), (Want::Accepted, R2::Nothing), (Want::Refused("ArrayResultCell"), R2::Nothing), (Want::Refused("ArrayAnchor"), R2::Nothing)],
 ];
 
+/// The target cell of each state (`Grid(row, col)`): a Base number (`A2`), an empty cell (`J10`),
+/// a member of the shared group (Group `C3`), a member of the array (Group `G3`), and `A2`
+/// written twice with the same lit (the second hits R1's "same key, same value" skip).
 const TARGETS: [Where; 5] = [Where::Grid(1, 0), Where::Grid(9, 9), Where::Grid(2, 2), Where::Grid(2, 6), Where::Grid(1, 0)];
 
 fn dt1_lit_rows() -> Vec<Row> {
     let mut rows = Vec::new();
     for (l, (lname, lit)) in LITS.iter().enumerate() {
         for (s, sname) in STATES.iter().enumerate() {
-            let fx = if s == 2 || s == 3 { Fx::Group } else { FIXTURES[(l + s) % 3] };
+            // states 0, 1 and 4 take offsets 0, 1 and 2, so every lit meets all three fixtures
+            let fx = if s == 2 || s == 3 { Fx::Group } else { FIXTURES[(l + [0, 1, 0, 0, 2][s]) % 3] };
             let write = || GenOp::Content(TARGETS[s].clone(), Value::Lit(lit.clone()));
             let ops = if s == 4 { vec![write(), write()] } else { vec![write()] };
             let (want, r2) = EXPECT[l][s];
@@ -189,6 +210,10 @@ fn dt1_family_rows() -> Vec<Row> {
         spec.push((format!("style/{n}/base"), o, vec![GenOp::Style(w(1, 0), k.clone())]));
         spec.push((format!("style/{n}/shared"), g, vec![GenOp::Style(w(2, 2), k.clone())]));
     }
+    // m3: the style-sensitive fixture (`E1 = CELL("format", A1)`) meets every style kind (R3 (c))
+    for (n, k) in &styles {
+        spec.push((format!("style/{n}/sensitive"), Fx::Sensitive, vec![GenOp::Style(w(0, 0), k.clone())]));
+    }
     spec.push(("write/plain".into(), o, vec![GenOp::Write(vec![(w(1, 0), WVal::Number(1.0)), (w(9, 9), WVal::Str("x"))], false)]));
     spec.push(("write/duplicate".into(), o, vec![GenOp::Write(vec![(w(1, 0), WVal::Number(1.0))], true)]));
     spec.push(("groups/member".into(), g, vec![GenOp::Groups(vec![(w(2, 2), WVal::Number(1.0))])]));
@@ -209,6 +234,24 @@ fn dt1_family_rows() -> Vec<Row> {
     spec.push(("shared_bait/out_of_order".into(), Fx::OutOfOrder, vec![GenOp::SharedBait]));
     spec.push(("content/out_of_order".into(), Fx::OutOfOrder, vec![num(w(0, 0), 5.0)]));
     spec.push(("revert/after_write".into(), o, vec![num(w(1, 0), 9.0), GenOp::Content(w(1, 0), Value::Revert)]));
+    // M1: R2 restores in the kind the snapshot had. ADR-0024 §7.1 R2: a target back in its
+    // snapshot state is restored; §4.4 compares content with its type and formula text.
+    // C1 holds `=A1*2` (kind formula), D2 an inline string `il`, Oracle fixture.
+    spec.push(("r2/formula".into(), o, vec![num(w(0, 2), 9.0), GenOp::Content(w(0, 2), Value::Revert)]));
+    spec.push(("r2/inline".into(), o, vec![num(w(1, 3), 9.0), GenOp::Content(w(1, 3), Value::Revert)]));
+    // §7.1 R2 "if only its content is back (`s` differs) ... a content restore": 9 over A2, a bold
+    // font (content stays 9, `s` differs), then 2 again: content back, `s` differs. (Without the 9,
+    // R1 skips the final write: content and `s` already equal, §7.1 R1 (c).)
+    spec.push(("r2/content_only".into(), o, vec![num(w(1, 0), 9.0), GenOp::Style(w(1, 0), StyleK::Font(true)), GenOp::Content(w(1, 0), Value::Revert)]));
+    // m1: §7.1 R1: a call with several ops is skipped only as a whole; a missing cell is never a
+    // no-op (round 5 M1), even for `set_style_index(0)` under a column style (Oracle col B, style 1).
+    spec.push(("r1/write_all_noop".into(), o, vec![GenOp::Write(vec![(w(1, 0), WVal::Number(2.0))], false)]));
+    spec.push(("r1/write_partly_noop".into(), o, vec![GenOp::Write(vec![(w(1, 0), WVal::Number(2.0)), (w(9, 9), WVal::Number(5.0))], false)]));
+    spec.push(("r1/missing_cell_style0".into(), o, vec![GenOp::Style(w(8, 1), StyleK::Index(0))]));
+    // m2: §7.1 R1 + §7.2 step 4: `remove_formula` on a formula cell (C1) applies; a second one
+    // finds no formula, a "conditional op left alone", which is applied and does nothing: not an R1 skip.
+    spec.push(("remove_formula/formula_cell".into(), o, vec![GenOp::Content(w(0, 2), Value::Lit(Lit::RemoveFormula))]));
+    spec.push(("remove_formula/formula_cell_again".into(), o, vec![GenOp::Content(w(0, 2), Value::Lit(Lit::RemoveFormula)), GenOp::Content(w(0, 2), Value::Lit(Lit::RemoveFormula))]));
     spec.push(("revert/untouched".into(), o, vec![GenOp::Content(w(1, 0), Value::Revert)]));
     spec.push(("repeat/after_write".into(), o, vec![num(w(1, 0), 9.0), GenOp::Content(w(1, 0), Value::Repeat)]));
     spec.push(("rowcol/row_height".into(), o, vec![rc(true, 50, 0, 0)]));
@@ -233,6 +276,15 @@ fn dt1_family_rows() -> Vec<Row> {
 
 /// Outcomes of part B that are not `Accepted` with no restore.
 const FAMILY_EXPECT: &[(&str, Want, R2)] = &[
+    ("r2/formula", Want::Accepted, R2::Full("formula")),
+    ("r2/inline", Want::Accepted, R2::Full("inline")),
+    ("r2/content_only", Want::Accepted, R2::Content),
+    ("r1/write_all_noop", Want::Skipped, R2::Nothing),
+    // applied whole, not skipped (§7.1 R1, round 9 m5), though A2's own write is a no-op; A2 then
+    // ends in its snapshot state, so R2 restores it (§7.1 R2: for each target of the call)
+    ("r1/write_partly_noop", Want::Accepted, R2::Full("value")),
+    ("style/index99/sensitive", Want::Refused("StyleIndexOutOfRange"), R2::Nothing),
+    ("style/named/sensitive", Want::Refused("NoSuchStyle"), R2::Nothing),
     ("style/index99/base", Want::Refused("StyleIndexOutOfRange"), R2::Nothing),
     ("style/index99/shared", Want::Refused("StyleIndexOutOfRange"), R2::Nothing),
     ("style/named/base", Want::Refused("NoSuchStyle"), R2::Nothing),
@@ -268,13 +320,13 @@ const FAMILY_EXPECT: &[(&str, Want, R2)] = &[
 /// a dynamic write is refused on a spill anchor it already wrote), so no pair may be dropped.
 /// Part B has one group per other family and only the states that can change its outcome (styles:
 /// Base cell and shared member; blocks: the four shapes; the rest: their own refusals). Fixture x
-/// save mode are only pairwise: part A takes `FIXTURES[(lit + state) % 3]` and
+/// save mode are only pairwise: part A takes `FIXTURES[(lit + offset(state)) % 3]` (offsets 0, 1, 2 for base, empty, again: every lit meets all three fixtures) and
 /// `forced = (lit / 3 + state) % 2 == 1` (the states that need the group fixture keep it), part B
 /// alternates `forced`; every fixture meets both modes. OutOfOrder only has the rows that refuse.
 #[test]
 fn dt1_keyed_op_outcomes() {
     let (a, b) = (dt1_lit_rows(), dt1_family_rows());
-    assert_eq!((a.len(), b.len()), (60, 53));
+    assert_eq!((a.len(), b.len()), (60, 53 + 8 + 8));
     run_all(&a);
     run_all(&b);
 }
@@ -330,11 +382,14 @@ fn run_fault(step: ApplyStep, panic: bool, fx: Fx, op: &GenOp) {
     assert_eq!(after.open, before.open, "{tag}: open");
     assert_eq!(after.tracked, before.tracked, "{tag}: tracked");
     let (pa, pb) = (ooxml_core::Package::from_bytes(after.bytes).unwrap(), ooxml_core::Package::from_bytes(before.bytes).unwrap());
+    // the same set of parts (a part the failed op removed, `calcChain.xml`, must be back)
+    let names = |p: &ooxml_core::Package| p.part_names().map(str::to_owned).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names(&pa), names(&pb), "{tag}: part names");
     for n in pa.part_names() {
         assert_eq!(pa.read_part(n).ok(), pb.read_part(n).ok(), "{tag}: {n} differs after recovery");
     }
-    // the recovered Journal takes the op, and both sides still agree
-    let _ = p.step(input);
+    // the recovered Journal takes the op (the op is accepted on a clean Pair), and both sides agree
+    p.step(input).unwrap_or_else(|e| panic!("{tag}: the recovered Journal refused the op: {e:?}"));
     p.finish_live();
 }
 
