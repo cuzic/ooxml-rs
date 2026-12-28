@@ -128,7 +128,8 @@ function shadow(api, input) {
   check(/^[0-9a-fA-F]{6}$/.test(raw), api, 'shadow.color', o.color);
   if (type === 'none') return undefined;
   const rgb = raw.toUpperCase();
-  const direction = Math.round(angle) * 60000;
+  // src/gen-xml.ts:523: the default 270 applies to the rounded angle, so 0.4 becomes 270.
+  const direction = (Math.round(angle) || 270) * 60000;
   const alpha = Math.round(opacity * 100000);
   return { [type]: { blur, distance, direction, color: { rgb }, alpha } };
 }

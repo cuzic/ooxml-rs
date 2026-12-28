@@ -568,6 +568,8 @@ test('shadow defaults, explicit values and falsy substitution', async () => {
   })).shadow, { outer: body });
   assert.equal((await shp('rect', { shadow: { type: 'outer', angle: 90.4 } })).shadow.outer.direction, 5400000);
   assert.equal((await shp('rect', { shadow: { type: 'outer', angle: 90.5 } })).shadow.outer.direction, 5460000);
+  assert.equal((await shp('rect', { shadow: { type: 'outer', angle: 0.4 } })).shadow.outer.direction, 16200000);
+  assert.equal((await shp('rect', { shadow: { type: 'outer', angle: 0.5 } })).shadow.outer.direction, 60000);
   assert.deepEqual((await text({ shadow: { type: 'inner', opacity: 1 } })).shadow,
     { inner: { ...body, alpha: 100000 } });
 });
