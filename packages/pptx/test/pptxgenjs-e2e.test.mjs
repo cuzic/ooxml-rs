@@ -130,6 +130,44 @@ test('Wasm writes readable decks through all Node paths', async t => {
   }
 });
 
+test('paragraph formatting reads back paragraph by paragraph', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-para-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const deck = new PptxGenJS();
+  const slide = deck.addSlide();
+  const cases = [
+    ['Bulleted', { bullet: true }],
+    ['Numbered', { bullet: { type: 'number', style: 'romanUcPeriod', startAt: 3 } }],
+    ['Pointer', { bullet: { characterCode: '25BA' } }],
+    ['NoBullet', { bullet: false }],
+    ['Spaced', { paraSpaceBefore: 12, paraSpaceAfter: 6 }],
+    ['Tall', { lineSpacing: 28 }],
+    ['Wide', { lineSpacingMultiple: 1.5 }],
+    ['Tabbed', { tabStops: [{ position: 1 }, { position: 2, alignment: 'r' }] }],
+    ['Leveled', { bullet: true, indentLevel: 2 }],
+    ['Indented', { indentLevel: 1 }],
+  ];
+  for (const [value, opts] of cases) {
+    slide.addText(value, { x: 1, y: 1, w: 4, h: 1, fontSize: 18, color: '123456', ...opts });
+  }
+  const path = join(dir, 'para.pptx');
+  await writeFile(path, await deck.write({ outputType: 'uint8array' }));
+  const shapes = JSON.parse(execFileSync('python3', ['-I', reader, path])).slides[0].shapes;
+  assert.deepEqual(shapes.map(shape => shape.text), cases.map(([value]) => value));
+  assert.deepEqual(shapes.map(shape => shape.paraProps), [
+    [{ bullet: { char: '•' }, marL: 342900, indent: -342900 }],
+    [{ bullet: { scheme: 'romanUcPeriod', startAt: 3 }, marL: 342900, indent: -342900 }],
+    [{ bullet: { char: '►' }, marL: 342900, indent: -342900 }],
+    [{ bullet: 'none', marL: 0, indent: 0 }],
+    [{ space_before: 152400, space_after: 76200 }],
+    [{ line_spacing: 355600 }],
+    [{ line_spacing: 1.5 }],
+    [{ tabStops: [{ pos: 914400, algn: 'l' }, { pos: 1828800, algn: 'r' }] }],
+    [{ level: 2, bullet: { char: '•' }, marL: 1028700, indent: -342900 }],
+    [{ level: 1 }],
+  ]);
+});
+
 test('option refusal is synchronous and Rust errors retain the plan path', async () => {
   const deck = new PptxGenJS();
   const slide = deck.addSlide();

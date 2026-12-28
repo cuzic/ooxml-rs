@@ -1009,6 +1009,42 @@ Measured release sizes after wasm-bindgen (bytes, raw / `gzip -nc`) were 3,543,0
 for the shared module and 1,969,350 / 520,529 for the template module. The standalone JS bundle
 was 2,633,466 bytes within the existing 3,000,000-byte budget.
 
+### M1 unit 7 (addText paragraphs: bullets, spacing, tab stops, indent level)
+
+- Plan `paragraph` gains `bullet` (`{"none": true}`, `{"char": {"char",
+  "sizePct"}}`, `{"autoNum": {"scheme", "startAt"}}`), `spaceBefore`,
+  `spaceAfter` and `lineSpacing` (`{"points"}` in 1/100 pt or `{"percent"}` in
+  1/1000 %), `tabStops` (`[{pos, algn}]` in EMU), and the bullet-derived
+  `marL`/`indent` (EMU); `level` (unit 1) now carries `indentLevel`. Rust
+  applies them through the ADR-0016 setters `bullet`, `line_spacing`,
+  `space_before`, `space_after`, `tab_stops`, `margin_left` and `indent`. No
+  new Rust codes: violations reuse `InvalidPlan`, `ValueOutOfRange` and
+  `InvalidXmlChar` with the paragraph path.
+- JS accepts `bullet` (`true`, `{ type: 'number', style, startAt }`, `{ code }`,
+  `{ characterCode }`, `{ indent }`, explicit `false` for `buNone`),
+  `paraSpaceBefore`/`paraSpaceAfter`, `lineSpacing`/`lineSpacingMultiple`,
+  `tabStops` and `indentLevel`, at shape and run level, with the
+  `src/gen-xml.ts` conversions (points × 100, multiples × 100000, `valToPts`,
+  `inch2Emu`) and defaults (•, 27 pt, 1 in, `l`, `arabicPeriod`, start 1).
+  `indentLevel: 0` is omitted like upstream. Out-of-contract keys
+  (`numberType`, `numberStartAt`, `marginPt`) are `UNSUPPORTED_OPTION`;
+  warned-about or corrupt values are `INVALID_VALUE`; runs that specify
+  different values for one paragraph are `INVALID_VALUE`, because upstream
+  would emit one `a:pPr` per run there. A run with a bullet starts a
+  paragraph, as upstream.
+- Known differences: numbered bullets omit upstream's `buSzPct 100000` and
+  `buFont +mj-lt` (ADR-0016 `AutoNumber` carries no appearance); paragraphs
+  without a `bullet` option inherit instead of writing upstream's `buNone`
+  with zero indents (explicit `false` writes it); `lineSpacing` silently wins
+  over `lineSpacingMultiple` on the merged options, as upstream does.
+- Review round 1 (M1, m1): with array text, the shape `bullet` reaches item 0 only
+  (replacing its falsy own `bullet`), later items under a shape bullet write `buNone`, and
+  shape `tabStops` never reach array items (strings take both on every line), as PptxGenJS
+  4.0.1 does. Two runs of one paragraph where upstream would write a second `a:pPr` stay
+  `INVALID_VALUE`. Zero `paraSpaceBefore`/`paraSpaceAfter`/`lineSpacing`/`lineSpacingMultiple`
+  is omitted, `bullet.indent: 0` is 27 pt, `tabStops[].position: 0` is 1 in and numeric
+  `startAt: 0` is 1, as upstream.
+
 ### M1 unit 4 (presentation rtl, theme fonts, compression)
 
 - Plan `presentation.rtl` (boolean, only when `pres.rtlMode` is assigned) maps to

@@ -565,6 +565,8 @@ pub(crate) enum Kind {
     Ind,
     Jc,
     SectType,
+    Cols,
+    PgNumType,
     PgSz,
     PgMar,
     TitlePg,
@@ -607,6 +609,8 @@ impl Kind {
             Kind::Ind => Indentation::QNAME,
             Kind::Jc => Justification::QNAME,
             Kind::SectType => wml::SectionType::QNAME,
+            Kind::Cols => wml::Columns::QNAME,
+            Kind::PgNumType => wml::PageNumberType::QNAME,
             Kind::PgSz => wml::PageSize::QNAME,
             Kind::PgMar => wml::PageMargin::QNAME,
             Kind::TitlePg => wml::TitlePage::QNAME,
@@ -652,7 +656,8 @@ fn matches_attr(kind: Kind, node: &RawNode, q: QName, want: &str) -> bool {
         return true;
     }
     match (kind, q.local) {
-        (Kind::CharSpacing | Kind::Kern | Kind::OutlineLevel, "val")
+        (Kind::PgNumType, "start") | (Kind::Cols, "num" | "space" | "w")
+        | (Kind::CharSpacing | Kind::Kern | Kind::OutlineLevel, "val")
         | (Kind::Border | Kind::ParagraphBorders, "sz" | "space")
         | (Kind::Tabs, "pos") => actual.trim().parse::<i64>().is_ok_and(|n| Ok(n) == want.parse()),
         (Kind::Border | Kind::ParagraphBorders | Kind::Shading, "color")
@@ -798,6 +803,15 @@ impl<'a> Planner<'a> {
     }
 
     fn replace_children(&mut self, kind: Kind, children: Vec<PropertyChild>) -> Result<()> {
+        self.replace_property(kind, vec![], children)
+    }
+
+    pub(crate) fn columns(&mut self, attrs: Attributes, widths: Vec<Attributes>) -> Result<()> {
+        let children = widths.into_iter().map(|attrs| PropertyChild { name: wml::Column::QNAME, attrs }).collect();
+        self.replace_property(Kind::Cols, attrs, children)
+    }
+
+    fn replace_property(&mut self, kind: Kind, set: Attributes, children: Vec<PropertyChild>) -> Result<()> {
         let existing = self.existing(kind)?;
         if let Some((_, node)) = existing {
             let mut desired = children.iter();
@@ -805,13 +819,18 @@ impl<'a> Planner<'a> {
                 RawItem::Element(e) => desired.next().is_some_and(|child| child.matches(kind, e)),
                 other => is_format_trivia(other),
             });
-            if same && desired.next().is_none() {
+            if same && desired.next().is_none()
+                && (kind != Kind::Cols || (
+                    node.attrs().iter().filter(|a| !a.name().is_namespace_declaration()).count() == set.len()
+                    && set.iter().all(|(q, v)| matches_attr(kind, node, *q, v))
+                ))
+            {
                 return Ok(());
             }
         }
         self.plan.props.push(PropPlan {
             kind, existing: existing.map(|(i, _)| i), children: Some(children),
-            remove_element: false, set: vec![], remove: vec![],
+            remove_element: false, set, remove: vec![],
         });
         Ok(())
     }
@@ -1279,10 +1298,23 @@ pub(crate) fn apply_section(sect: &mut LensMut<'_, SectionProperties>, plan: &Co
     for op in plan.props.iter().filter(|op| op.existing.is_none()) {
         let idx = slot_index::<SectionProperties>(sect.node(), op.kind.qname());
         dispatch!(op.kind, check_one (sect, idx);
+            Cols => wml::Columns, PgNumType => wml::PageNumberType,
             SectType => wml::SectionType, PgSz => wml::PageSize, PgMar => wml::PageMargin, TitlePg => wml::TitlePage)?;
     }
     for op in &plan.props {
+        if let Some(children) = &op.children {
+            sect.remove::<wml::Columns>();
+            let mut cols = sect.insert::<wml::Columns>()?;
+            for (q, v) in &op.set {
+                cols.set_attr(*q, v)?;
+            }
+            for child in children {
+                child.insert::<_, wml::Column>(&mut cols)?;
+            }
+            continue;
+        }
         dispatch!(op.kind, apply_one (sect, op);
+            Cols => wml::Columns, PgNumType => wml::PageNumberType,
             SectType => wml::SectionType, PgSz => wml::PageSize, PgMar => wml::PageMargin, TitlePg => wml::TitlePage)?;
     }
     Ok(())
