@@ -666,6 +666,17 @@ resolve to the opposite kind (paragraph ↔ character), or returns `UnknownStyle
 true writes an empty element and false writes `w:val="false"`. Use `quick_format: Some(true)`
 to preserve the former unconditional `qFormat`.
 
+#### Post-acceptance note — replace / remove styles, docDefaults（ADR-0038 G7, part 2）
+
+All three operations require a unique styles part and the full Style write gate (W1–W3).
+`replace_style` requires the same id and kind (paragraph or character), preserves attributes
+and children outside `StyleSpec`, and replaces all represented children in schema order.
+Name uniqueness excludes the target. Cyclic ancestry returns `StyleCycle`.
+`remove_style` rejects default styles with `InvalidValue` and references in stories,
+styles, numbering or settings with `StyleInUse`. Neither operation rewrites references.
+`replace_doc_defaults` creates missing containers and writes both property sets from
+explicit values only. Empty property elements remain. All refusals preserve the input bytes.
+
 ### 9. Run splitting and paragraph insertion (the primitives the features share)
 
 #### 9.1 New paragraphs

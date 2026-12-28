@@ -1211,3 +1211,90 @@ fn custom_numbering_refusals() {
     let mut doc = open("<w:p/>", &[("numbering", "n.xml", &duplicate)]);
     assert_matches!(refusals(&mut doc, |d| d.add_numbering_instance(0, &[])), Error::InvalidNumbering);
 }
+
+#[test]
+fn replace_style_locality() {
+    let normal = "<w:style w:styleId='Normal'><w:name w:val='Normal'/></w:style>";
+    let old = concat!(
+        "<w:style w:styleId='Heading1' w:type='paragraph' w:default='1' w:customStyle='0'>",
+        "<w:name w:val='Old'/><w:aliases w:val='Alias'/><w:basedOn w:val='OldParent'/><w:next w:val='Normal'/>",
+        "<w:semiHidden/><w:rsid w:val='12345678'/><w:pPr><w:bidi/></w:pPr><w:rPr><w:i/></w:rPr></w:style>",
+    );
+    let styles = story_xml("styles", &format!("{normal}{old}"));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    let before = doc.to_bytes().unwrap();
+    let mut spec = style("New");
+    spec.based_on = Some("Normal");
+    spec.run.caps = Prop::Set(true);
+    spec.paragraph.page_break_before = Prop::Set(true);
+    doc.replace_style("Heading1", &spec).unwrap();
+    let expected = concat!(
+        "<w:style w:styleId='Heading1' w:type='paragraph' w:default='1' w:customStyle='0'>",
+        r#"<w:name w:val="New"/><w:aliases w:val='Alias'/><w:basedOn w:val="Normal"/><w:qFormat/>"#,
+        "<w:rsid w:val='12345678'/><w:pPr><w:pageBreakBefore/></w:pPr><w:rPr><w:caps/></w:rPr></w:style>",
+    );
+    assert_eq!(xml(&doc, "word/styles.xml"), styles.replace(old, expected));
+    unchanged_parts(&doc, &before, &["word/styles.xml"]);
+    doc.replace_style("Heading1", &style("New")).unwrap();
+    assert!(!xml(&doc, "word/styles.xml").contains("w:rPr"));
+}
+
+#[test]
+fn remove_style_references() {
+    let toc = "<w:style w:styleId='TOC1'/>";
+    let styles = story_xml("styles", toc);
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    doc.remove_style("TOC1").unwrap();
+    assert_eq!(xml(&doc, "word/styles.xml"), story_xml("styles", ""));
+    let reference = "<w:p><w:pPr><w:pStyle w:val='TOC1'/></w:pPr></w:p>";
+    for (body, extra, header) in [
+        (reference, "", ""),
+        ("<w:p/>", "<w:style w:styleId='Other'><w:basedOn w:val='TOC1'/></w:style>", ""),
+        ("<w:p/>", "", reference),
+    ] {
+        let styles = story_xml("styles", &format!("{toc}{extra}"));
+        let header = story_xml("hdr", header);
+        let mut doc = open(body, &[("styles", "styles.xml", &styles), ("header", "header1.xml", &header)]);
+        assert_matches!(refusals(&mut doc, |d| d.remove_style("TOC1")), Error::StyleInUse { .. });
+    }
+}
+
+#[test]
+fn replace_style_refusals() {
+    let styles = story_xml("styles", concat!(
+        "<w:style w:styleId='A' w:default='on'><w:name w:val='First'/></w:style>",
+        "<w:style w:styleId='B'><w:name w:val='Second'/><w:basedOn w:val='A'/></w:style>",
+        "<w:style w:styleId='C'><w:basedOn w:val='B'/></w:style>",
+        "<w:style w:styleId='T' w:type='table'/>",
+    ));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    for (id, spec, kind) in [
+        ("missing", style("New"), "UnknownStyle"),
+        ("A", StyleSpec { kind: StyleKind::Character, ..style("New") }, "StyleTypeMismatch"),
+        ("T", StyleSpec { kind: StyleKind::Table, ..style("New") }, "InvalidValue"),
+        ("A", StyleSpec { id: Some("B"), ..style("New") }, "InvalidValue"),
+        ("A", style("SECOND"), "DuplicateStyleName"),
+        ("A", StyleSpec { based_on: Some("A"), ..style("New") }, "StyleCycle"),
+        ("A", StyleSpec { based_on: Some("C"), ..style("New") }, "StyleCycle"),
+    ] {
+        assert_eq!(refusals(&mut doc, |d| d.replace_style(id, &spec)).kind(), kind);
+    }
+    assert_matches!(refusals(&mut doc, |d| d.remove_style("A")), Error::InvalidValue { .. });
+    assert_matches!(refusals(&mut doc, |d| d.remove_style("missing")), Error::UnknownStyle { .. });
+}
+
+#[test]
+fn replace_style_gates() {
+    let styles = story_xml("styles", "<w:style w:styleId='A'/>");
+    for (body, settings, kind) in [
+        ("<w:p/>", "<w:trackRevisions/>", "TrackRevisionsOn"),
+        ("<w:p><w:fldSimple w:instr='TOC'/></w:p>", "", "StaleFieldRisk"),
+        ("<w:p/>", "<w:documentProtection w:edit='readOnly' w:enforcement='1'/>", "DocumentProtected"),
+    ] {
+        let settings = story_xml("settings", settings);
+        let mut doc = open(body, &[("styles", "styles.xml", &styles), ("settings", "settings.xml", &settings)]);
+        assert_eq!(refusals(&mut doc, |d| d.replace_style("A", &style("New"))).kind(), kind);
+        assert_eq!(refusals(&mut doc, |d| d.remove_style("A")).kind(), kind);
+        assert_eq!(refusals(&mut doc, |d| d.replace_doc_defaults(&Default::default(), &Default::default())).kind(), kind);
+    }
+}

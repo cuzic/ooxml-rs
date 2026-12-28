@@ -110,6 +110,9 @@ pub enum Error {
     /// A style id is already defined or referenced.
     #[error("style id {id:?} is already used")]
     StyleIdInUse { id: String },
+    /// A style is still referenced.
+    #[error("style {id:?} is still referenced")]
+    StyleInUse { id: String },
     /// An error from `ooxml-core`. Notable cases:
     ///
     /// - O1 [`ooxml_core::Error::EncryptedPackage`] (CFB/OLE file);
@@ -515,6 +518,7 @@ impl Error {
             Error::BuiltInStyleName { .. } => "BuiltInStyleName",
             Error::DuplicateStyleName { .. } => "DuplicateStyleName",
             Error::StyleIdInUse { .. } => "StyleIdInUse",
+            Error::StyleInUse { .. } => "StyleInUse",
             Error::Core(e) => e.kind(),
             Error::MainPartMissing => "MainPartMissing",
             Error::NoBody => "NoBody",
@@ -608,6 +612,7 @@ impl Error {
             Error::BuiltInStyleName { .. } => None,
             Error::DuplicateStyleName { .. } => None,
             Error::StyleIdInUse { .. } => None,
+            Error::StyleInUse { .. } => None,
             Error::Core(e) => e.cell(),
             Error::MainPartMissing => None,
             Error::NoBody => None,
@@ -712,6 +717,7 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::BuiltInStyleName { name: String::from("x") }, None),
         (Error::DuplicateStyleName { name: String::from("x") }, None),
         (Error::StyleIdInUse { id: String::from("x") }, None),
+        (Error::StyleInUse { id: String::from("x") }, None),
         (Error::Core(ooxml_core::Error::EncryptedPackage), None),
         (Error::MainPartMissing, None),
         (Error::NoBody, None),
