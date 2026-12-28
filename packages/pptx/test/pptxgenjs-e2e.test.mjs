@@ -62,6 +62,47 @@ test('Wasm writes readable decks through all Node paths', async t => {
   }
 });
 
+test('hyperlinks resolve to relationship targets with tooltips', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const deck = new PptxGenJS();
+  deck.addSlide()
+    .addText([{ text: 'Docs', options: { hyperlink: { url: 'https://example.com/docs', tooltip: 'Read the docs' } } }],
+      { x: 1, y: 1, w: 3, h: 1 })
+    .addText([{ text: 'Next', options: { hyperlink: { slide: 2 } } }], { x: 1, y: 2, w: 3, h: 1 })
+    .addShape('rect', { x: 1, y: 3, w: 2, h: 1, hyperlink: { url: 'https://example.com/shape' } })
+    .addShape('ellipse', { x: 4, y: 3, w: 2, h: 1, hyperlink: { slide: 2, tooltip: 'Go' } });
+  deck.addSlide().addText('Second', { x: 1, y: 1, w: 2, h: 1 });
+  const path = join(dir, 'links.pptx');
+  await writeFile(path, await deck.write({ outputType: 'uint8array' }));
+  const links = JSON.parse(execFileSync('python3', ['-I', reader, path, '--links']));
+  assert.deepEqual(links, {
+    slides: [
+      {
+        rels: [
+          { type: 'hyperlink', target: 'https://example.com/docs', mode: 'External' },
+          { type: 'slide', target: 'slide2.xml', mode: 'Internal' },
+          { type: 'hyperlink', target: 'https://example.com/shape', mode: 'External' },
+          { type: 'slide', target: 'slide2.xml', mode: 'Internal' },
+        ],
+        links: [
+          { on: 'run', target: 'https://example.com/docs', action: null, tooltip: 'Read the docs' },
+          { on: 'run', target: 'ppt/slides/slide2.xml', action: 'ppaction://hlinksldjump', tooltip: null },
+          { on: 'shape', target: 'https://example.com/shape', action: null, tooltip: null },
+          { on: 'shape', target: 'ppt/slides/slide2.xml', action: 'ppaction://hlinksldjump', tooltip: 'Go' },
+        ],
+      },
+      { rels: [], links: [] },
+    ],
+  });
+  const bad = new PptxGenJS();
+  bad.addSlide().addText([{ text: 'bad', options: { hyperlink: { slide: 9 } } }]);
+  await assert.rejects(bad.write(), {
+    constructor: PptxGenJSCompatError, code: 'BUILD',
+    path: '/slides/0/objects/0/paragraphs/0/runs/0/link/slide', rustCode: 'LinkSlideNotFound',
+  });
+});
+
 test('option refusal is synchronous and Rust errors retain the plan path', async () => {
   const deck = new PptxGenJS();
   const slide = deck.addSlide();

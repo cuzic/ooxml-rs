@@ -126,6 +126,7 @@ pub struct Shape {
     pub placeholder: Option<Placeholder>,
     pub fill: Option<Fill>,
     pub line: Option<Line>,
+    pub link: Option<Link>,
     #[serde(default)]
     pub body: Body,
     pub paragraphs: Vec<Paragraph>,
@@ -165,6 +166,14 @@ pub enum Fill {
 pub struct Line {
     pub w: Number<0, 20_116_800>,
     pub solid: Color,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Link {
+    pub url: Option<String>,
+    pub slide: Option<i64>,
+    pub tooltip: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -228,6 +237,7 @@ pub struct Run {
     pub u: Option<Token<dml::TextUnderlineValues>>,
     pub color: Option<Color>,
     pub font: Option<String>,
+    pub link: Option<Link>,
 }
 
 fn pointer(path: &str, key: &str) -> String {

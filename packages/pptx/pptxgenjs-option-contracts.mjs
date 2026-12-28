@@ -1,4 +1,4 @@
-const frame = ['x', 'y', 'w', 'h', 'objectName', 'fill', 'line'];
+const frame = ['x', 'y', 'w', 'h', 'objectName', 'fill', 'line', 'hyperlink'];
 const style = ['fontSize', 'fontFace', 'bold', 'italic', 'underline', 'color', 'transparency', 'align'];
 
 export const contracts = {
@@ -8,7 +8,8 @@ export const contracts = {
   'slide.addShape': frame,
   'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap'],
   run: ['text', 'options'],
-  runOptions: [...style, 'breakLine'],
+  runOptions: [...style, 'breakLine', 'hyperlink'],
+  hyperlink: ['url', 'slide', 'tooltip'],
   underline: ['style'],
   fill: ['color', 'transparency'],
   line: ['color', 'width'],

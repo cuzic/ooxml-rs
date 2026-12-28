@@ -93,6 +93,24 @@ function outline(api, input) {
   return { w: points(width, api, 'line.width', 20116800), solid: color(ink, api, 'line.') };
 }
 
+// types/index.d.ts:945-959; src/gen-objects.ts:1211-1228; src/gen-xml.ts:414-419,1003-1012.
+// Upstream takes url when both are present but then writes a slide-typed
+// relationship for it (src/gen-objects.ts:1221-1226), so both is refused.
+// An empty url and a non-positive slide are refused; the range against the
+// final deck is checked by Rust (LinkSlideNotFound).
+function link(value, api, base) {
+  const o = options(api, value, 'hyperlink', base + '.');
+  if (o.url !== undefined) check(typeof o.url === 'string' && o.url.length > 0, api, base + '.url', o.url);
+  if (o.slide !== undefined) check(Number.isInteger(o.slide) && o.slide >= 1, api, base + '.slide', o.slide);
+  check(o.url !== undefined || o.slide !== undefined, api, base, value);
+  check(o.url === undefined || o.slide === undefined, api, base, value);
+  if (o.tooltip !== undefined) check(typeof o.tooltip === 'string', api, base + '.tooltip', o.tooltip);
+  return {
+    ...(o.url !== undefined ? { url: o.url } : { slide: o.slide }),
+    ...(o.tooltip === undefined ? {} : { tooltip: o.tooltip }),
+  };
+}
+
 // src/gen-objects.ts:671-701,1003,1030-1046,1062; src/gen-xml.ts:107-110,422,488,505-511
 function frame(api, preset, o, size, index) {
   const shape = api === 'slide.addShape';
@@ -118,9 +136,14 @@ function frame(api, preset, o, size, index) {
   // Shapes have null text (src/gen-objects.ts:676), so src/gen-xml.ts:1160
   // skips the whole text body, including the wrap branch at src/gen-xml.ts:1080.
   // isTextBox is opt-in upstream, outside the v1 option contract.
+  // A top-level hyperlink is the shape's click action
+  // (src/gen-objects.ts:714-715, src/gen-xml.ts:414-419); runs do not
+  // inherit it, unlike upstream's scalar addText form (known difference).
   return {
     kind: 'shape', name: o.objectName || (shape ? 'Shape ' : 'Text ') + index,
-    rect, geometry: { preset }, textBox: false, fill, line, body: {}, paragraphs: [],
+    rect, geometry: { preset }, textBox: false, fill, line,
+    link: o.hyperlink === undefined ? undefined : link(o.hyperlink, api, 'hyperlink'),
+    body: {}, paragraphs: [],
   };
 }
 
@@ -194,6 +217,13 @@ export function textObject(text, input, size, index) {
     const prefix = path + 'options.';
     const r = options(api, opts, 'runOptions', prefix);
     const run = style(r, prefix, defaults);
+    if (r.hyperlink !== undefined) {
+      // src/gen-objects.ts:1211-1228; src/gen-xml.ts:975-977,1003-1022.
+      // Upstream underlines a linked run unless it carries its own style,
+      // even when underline is explicitly false (src/gen-xml.ts:975-977).
+      run.link = link(r.hyperlink, api, prefix + 'hyperlink');
+      run.u ??= 'sng';
+    }
     defaults.sz ??= run.sz;
     const align = r.align === undefined ? o.align : r.align;
     const token = align === undefined ? undefined : choice(alignments, align, prefix + 'align');

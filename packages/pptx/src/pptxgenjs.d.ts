@@ -9,6 +9,11 @@ export class PptxGenJSCompatError extends Error {
 }
 
 type Coordinate = number | `${number}` | `${number}%`;
+export interface HyperlinkOptions {
+  url?: string;
+  slide?: number;
+  tooltip?: string;
+}
 export interface ShapeOptions {
   x?: Coordinate;
   y?: Coordinate;
@@ -17,6 +22,7 @@ export interface ShapeOptions {
   objectName?: string;
   fill?: { color: string; transparency?: number };
   line?: { color?: string; width?: number };
+  hyperlink?: HyperlinkOptions;
 }
 interface Style {
   fontSize?: number | `${number}`;
@@ -37,7 +43,7 @@ export interface TextOptions extends ShapeOptions, Style {
 }
 export interface TextRun {
   text: string | number;
-  options?: Style & { breakLine?: boolean };
+  options?: Style & { breakLine?: boolean; hyperlink?: HyperlinkOptions };
 }
 export interface Slide {
   hidden: boolean;
