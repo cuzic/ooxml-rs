@@ -879,3 +879,18 @@ paragraph. A rankable `mc:AlternateContent` sibling (as in
 `sdk-HelloO14.docx`) permits the append and keeps its original bytes.
 Unresolved placements and the positional checks for moving a section break
 still apply. Run text restrictions, including R4, are unchanged.
+
+### Post-acceptance note — 文書プロパティ（ADR-0038 G1）
+
+`Document` の `core_text_property` / `set_core_text_property` と
+`app_text_property` / `set_app_text_property` は、`ooxml_core::doc_props` の
+`CoreProperty` / `AppProperty` のキー表を使う。読み取り時に part または要素が
+なければ `None` を返す。書き込み時は必要に応じて part、relationship、content type
+を作り、既存の統計は維持する。日付も指定された文字列をそのまま使う。
+未知のキーは `InvalidValue`、XML 1.0 で表現できない文字は `InvalidXmlChar` で拒否する。
+
+W1 と W3 は適用しない。W2 は各 story の対象プロパティを表示するフィールド
+（直接のコード、`DOCPROPERTY`、`INFO`）を調べ、参照先を判定できない壊れた
+フィールドや引数欠落も含め、`enable_update_fields_on_open` の明示的な指定が
+なければ `StaleFieldRisk` で拒否する。core プロパティにバインドされたコンテンツ
+コントロールは拒否の理由にせず、表示キャッシュも書き換えない。

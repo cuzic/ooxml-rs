@@ -1246,6 +1246,16 @@ pub(crate) enum NarrowMutant {
 }
 
 #[cfg(test)]
+crate::mutant_env::named_mutant!(NarrowMutant, "workbook.rs", [
+    CensusKeepsOldIndex,
+    CensusKeepsSpill,
+    StaleIndexKeys,
+    NoFirstVisibleLoad,
+    CopyTouchedCensus,
+    RenameDocsUntouched,
+]);
+
+#[cfg(test)]
 thread_local! {
     /// Every structural op does the whole rebuild (the "before" of the measurements).
     pub(crate) static NARROW_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1259,7 +1269,7 @@ thread_local! {
     /// Narrowed rebuilds taken, and ones that fell back to the whole rebuild (the census slices
     /// were not reused), on this thread.
     pub(crate) static NARROWED: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
-    pub(crate) static NARROW_MUTANT: std::cell::Cell<NarrowMutant> = const { std::cell::Cell::new(NarrowMutant::None) };
+    pub(crate) static NARROW_MUTANT: std::cell::Cell<NarrowMutant> = std::cell::Cell::new(crate::mutant_env::default().unwrap_or_default());
 }
 
 /// A census's index, sorted, for the tests' comparisons with a whole scan.

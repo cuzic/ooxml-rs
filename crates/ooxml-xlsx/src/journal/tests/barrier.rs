@@ -31,6 +31,18 @@ pub(crate) enum BarrierMutant {
     AllowUnsalted,
 }
 
+#[cfg(test)]
+crate::mutant_env::named_mutant!(BarrierMutant, "barrier.rs", [
+    NoTargets,
+    DropFirstHidden,
+    LinkTargetLast,
+    NoKey,
+    ReplayCanonical,
+    TableNoTargets,
+    TableProjectionFails,
+    AllowUnsalted,
+]);
+
 pub(crate) fn barrier(sheet: usize, range: Option<&str>, call: BarrierCall) -> OpInput {
     OpInput {
         sheet,

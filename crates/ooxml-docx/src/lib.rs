@@ -69,6 +69,7 @@ mod body;
 mod bookmarks;
 mod comments;
 mod controls;
+mod doc_props;
 mod document;
 mod effective;
 mod error;
@@ -105,13 +106,13 @@ pub use error::__surface_kinds;
 pub use fields::Operation;
 pub use insert_field::FieldSpec;
 pub use notes::NoteId;
-pub use numbering::{ListTemplate, NumId};
+pub use numbering::{AbstractNumId, LevelSpec, LevelSuffix, ListTemplate, NumId, NumberFormat};
 pub use format::{
     Border, BorderStyle, Lang, ParagraphBorders, Shading, ShadingPattern, TabKind, TabLeader, TabStop,
     Alignment, Color, FirstLine, FontSlots, HalfPoints, Highlight, LineSpacing, ParagraphFormat, Prop, RunFormat,
     Underline, VertAlign,
 };
-pub use structure::{BreakKind, HyperlinkTarget, NewParagraph, NewRun, RunPiece, ParagraphSpec, Place, RunPosition, SectionBreak};
+pub use structure::{BreakKind, HyperlinkTarget, NewParagraph, NewRun, Orientation, PageMargins, PageSize, ParagraphSpec, Place, RunPiece, RunPosition, Section, SectionBreak, SectionFormat};
 pub use images::{DrawingId, ImageSize};
 pub use styles::{StyleInfo, StyleKind, StyleSpec};
 pub use tables::{CellBorders, CellMargins, TableBorders, CellSpec, CellVAlign, InsertedTable, RowHeightRule, RowSpec, TableAlignment, TableLayout, TableSpec, TableWidth, Cell, CellMerge, CellRef, Row, RowTemplate, Table, TableRef};

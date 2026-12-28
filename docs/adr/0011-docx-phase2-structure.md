@@ -994,6 +994,24 @@ Recorded with the implementation (`impl/docx-phase2`); additive or clarifying.
   - One image per story: 2,192 inserted.
   - After saving and reopening there was no panic, no reopen failure and no text mismatch.
 
+### ADR-0038 G4a — section formatting (§6)
+
+`Document::section_count` and `section(i)` number the explicit `w:p/w:pPr/w:sectPr`
+of direct body paragraphs from zero in document order, followed by the last body-level
+`w:sectPr`. A `Section` exposes its `index()` and `raw()` node. A missing final property
+element has no number (`NoSectionProperties` on an attempted edit there, otherwise
+`NoSuchSection` for an invalid index). A break inside a table or content control makes
+numbering unsupported (count zero, lookup None, edits refused with `UnsupportedContext`).
+
+`Document::format_section(i, &SectionFormat)` uses the structure gate. Each of
+`PageSize` (optional `Orientation`, dimensions never swapped), `PageMargins` (all seven
+twip values), `SectionBreak` and the title-page flag supports Keep, Set and Clear.
+An omitted orientation in a supplied size removes the attribute. Clearing the break
+type restores nextPage. Refuse tracked section properties (`TrackedPropertyChange`),
+duplicate singleton children (`DuplicateProperty`) and missing namespace bindings
+for new attributes (`NamespaceNotInScope`). Validate insertions before applying the
+edited part. No other section or registry changes.
+
 ## Sources
 
 - Spike: `spikes/docx-phase2/README.md`, `registries.py`, `needs.py` and, since revision 2,
@@ -1147,3 +1165,19 @@ Absent sides and empty groups are omitted. The writer uses paragraph border
 and shading attributes and ECMA sequence order, without start/end or theme
 attributes. The existing depth check includes the extra level for cell sides
 and refuses with `Core(TooDeep)` before insertion. Grid checks are unchanged.
+
+### Post-acceptance note — ADR-0038 G6
+
+§5a gains two Structure operations. `add_abstract_numbering(&[LevelSpec])`
+returns an `AbstractNumId` and creates the numbering part if needed. It writes
+only the specified levels in ascending order, with built-in `NumberFormat`
+values (excluding custom), optional `LevelSuffix`, alignment, start, legal
+numbering and paragraph/run formatting planned against empty containers.
+Its deterministic nsid is the first unused eight-digit hexadecimal value
+starting at 1, with zero last. `create_list` retains random nsids.
+`add_numbering_instance(AbstractNumId, &[(u8, u32)])` returns a fresh `NumId`
+with start overrides in level order. A missing or ambiguous definition gives
+`InvalidNumbering`. Empty definitions, repeated or out-of-range levels (0–8),
+starts exceeding i32::MAX and numeric references outside %1–%9 give
+`InvalidValue`. Invalid XML characters give `InvalidXmlChar`. Existing format,
+registry and write gate refusals apply before committing either operation.
