@@ -773,6 +773,31 @@ fn section_format() -> SectionFormat {
 }
 
 #[test]
+fn section_format_twips_preserve_integer_spelling() {
+    let mut doc = open(concat!(
+        r#"<w:p/><w:sectPr><w:pgSz w:w="09000" w:h="012000"/>"#,
+        r#"<w:pgMar w:top="-0" w:right="02" w:bottom="-03" w:left="04" "#,
+        r#"w:header="05" w:footer="06" w:gutter="04294967295"/></w:sectPr>"#,
+    ));
+    let bytes = doc.to_bytes().unwrap();
+    let mut format = SectionFormat {
+        page_size: Prop::Set(PageSize { width: 9000, height: 12000, orientation: None }),
+        margins: Prop::Set(PageMargins {
+            top: 0, right: 2, bottom: -3, left: 4, header: 5, footer: 6, gutter: u32::MAX,
+        }),
+        ..Default::default()
+    };
+    doc.format_section(0, &format).unwrap();
+    assert_eq!(doc.to_bytes().unwrap(), bytes);
+
+    format.page_size = Prop::Set(PageSize { width: 9000, height: 12001, orientation: None });
+    format.margins = section_format().margins;
+    let expected = body_of(&doc).replace("012000", "12001").replace("-0\"", "-2147483648\"");
+    doc.format_section(0, &format).unwrap();
+    assert_eq!(body_of(&doc), expected);
+}
+
+#[test]
 fn section_format_locality() {
     for count in [1, 3] {
         let mut doc = open("<w:p/><w:p/><w:p/><w:sectPr><w:docGrid/></w:sectPr>");

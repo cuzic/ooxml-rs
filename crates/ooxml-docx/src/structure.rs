@@ -980,9 +980,23 @@ impl<'a> Section<'a> {
     }
 }
 
+// i64 covers both signed margins and the full unsigned twips range.
+// Keep the original spelling even when another attribute changes.
+fn changed_twips(section: &RawNode, child: QName, values: &[(QName, i64)]) -> Vec<(QName, String)> {
+    let existing = section.elements().find(|e| e.is(child));
+    let mut buf = core::fmt::NumBuffer::new();
+    let mut set = Vec::new();
+    for &(name, value) in values {
+        let old = existing.and_then(|e| e.attr(name)).and_then(|s| s.parse::<i64>().ok());
+        if old != Some(value) {
+            set.push((name, value.format_into(&mut buf).into()));
+        }
+    }
+    set
+}
+
 impl SectionFormat {
     fn plan(&self, node: &RawNode) -> Result<crate::format::ContainerPlan> {
-        use core::fmt::NumBuffer;
         if node.elements().any(|e| e.is(w("sectPrChange"))) {
             return Err(Error::TrackedPropertyChange { element: "w:sectPrChange" });
         }
@@ -1002,16 +1016,14 @@ impl SectionFormat {
             Prop::Clear => Prop::Clear,
             Prop::Set(k) => Prop::Set(k.as_str().into()),
         }, &[])?;
-        let mut buf = NumBuffer::new();
-        let mut signed = NumBuffer::new();
         match self.page_size {
             Prop::Keep => {}
             Prop::Clear => planner.clear(Kind::PgSz)?,
             Prop::Set(size) => {
-                let mut set = vec![
-                    (w("w"), size.width.format_into(&mut buf).into()),
-                    (w("h"), size.height.format_into(&mut buf).into()),
-                ];
+                let mut set = changed_twips(node, w("pgSz"), &[
+                    (w("w"), size.width.into()),
+                    (w("h"), size.height.into()),
+                ]);
                 let mut remove = vec![];
                 match size.orientation {
                     Some(Orientation::Portrait) => set.push((w("orient"), "portrait".into())),
@@ -1024,15 +1036,18 @@ impl SectionFormat {
         match self.margins {
             Prop::Keep => {}
             Prop::Clear => planner.clear(Kind::PgMar)?,
-            Prop::Set(m) => planner.attrs(Kind::PgMar, vec![
-                (w("top"), m.top.format_into(&mut signed).into()),
-                (w("right"), m.right.format_into(&mut buf).into()),
-                (w("bottom"), m.bottom.format_into(&mut signed).into()),
-                (w("left"), m.left.format_into(&mut buf).into()),
-                (w("header"), m.header.format_into(&mut buf).into()),
-                (w("footer"), m.footer.format_into(&mut buf).into()),
-                (w("gutter"), m.gutter.format_into(&mut buf).into()),
-            ], vec![])?,
+            Prop::Set(m) => {
+                let set = changed_twips(node, w("pgMar"), &[
+                    (w("top"), m.top.into()),
+                    (w("right"), m.right.into()),
+                    (w("bottom"), m.bottom.into()),
+                    (w("left"), m.left.into()),
+                    (w("header"), m.header.into()),
+                    (w("footer"), m.footer.into()),
+                    (w("gutter"), m.gutter.into()),
+                ]);
+                planner.attrs(Kind::PgMar, set, vec![])?;
+            }
         }
         planner.on_off(Kind::TitlePg, &self.title_page)?;
         Ok(planner.plan)
