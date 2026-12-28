@@ -574,6 +574,25 @@ impl Workbook {
         self.on_sheet(py, &sheet, |j| j.unfreeze(sheet.as_ref()))
     }
 
+    // ADR-0039 G-R1
+    /// Each cell's style as a list of rows of dicts (`None` for a missing cell);
+    /// a group the Rust types cannot represent is the string `"not_expressible"`.
+    fn cell_styles<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>, r#ref: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let (sheet, rng) = (SheetArg::parse(sheet)?, RefArg::parse(py, r#ref)?);
+        let read = self.on_sheet(py, &sheet, |j| {
+            let Some(range) = rng.clip(|| j.used_range(sheet.as_ref(), UsedRange::Stored))? else { return Ok(None) };
+            j.cell_styles(sheet.as_ref(), range).map(|cells| Some((range, cells)))
+        })?;
+        let rows = PyList::empty(py);
+        if let Some((range, cells)) = read {
+            let width = (range.last.col - range.first.col + 1) as usize;
+            for row in cells.chunks(width) {
+                rows.append(PyList::new(py, row.iter().map(|c| crate::cell_styles::to_py(py, c)).collect::<PyResult<Vec<_>>>()?)?)?;
+            }
+        }
+        Ok(rows.into_any())
+    }
+
     // ADR-0039 G-R2: merged ranges as A1 refs.
     fn merged_ranges(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
         let sheet = SheetArg::parse(sheet)?;

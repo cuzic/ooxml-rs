@@ -25,8 +25,13 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo xtask codegen --check
 ```
 
-- 3 つとも **CI で**通ること（CI は毎 PR、この 3 つを workspace 全体で回す）。手元で workspace 全体を回す必要はない。
+- PR の **CI** では変更に関係するジョブだけを回し、`cargo test` は変更クレートとその逆依存に絞る。
+  共通基盤の変更や影響範囲が不明な場合は workspace 全体をテストし、文書だけなら上記のテストを省略する。
+  clippy と codegen のチェックは毎 PR 全範囲で回す。対象のチェックはすべて通すこと。
+  手元で workspace 全体を回す必要はない。
   main と衝突している PR では CI が走らないので、先に main を取り込む。
+- main への push では全ジョブを workspace 全体で回す。main の CI が落ちたら、Claude が失敗したテスト名と
+  再現方法を記載した Issue を立て、修正 PR を最優先で出す。直るまで関係する PR のマージを止める。
 - 開発中と修正ラウンド（Minor の修正、main の取り込み）では、触ったモジュールのテストだけを手元で回してよい。
   PR の最初の push の前には、次を通す（「手元のビルドの負荷」も読む）:
   - 触ったクレートのテストと clippy:
@@ -42,7 +47,7 @@ cargo xtask codegen --check
   cargo run --release -p ooxml-pptx --example oracle_cases -- "$T/cases"
   "$T/venv/bin/python" -I crates/ooxml-pptx/tests/oracle/check.py "$T/cases" reference/fixtures/pptx
   ```
-- `bindings/python/` かその依存クレートに触れた PR は、CI の `python` ジョブも緑であること（毎 PR 回る。手元では任意）。
+- `bindings/python/` かその依存クレートに触れた PR は、CI の `python` ジョブも緑であること（手元では任意）。
 - **拒否は無変更**: 編集 API が `Err` を返したら、保存結果は入力とバイト単位で同一（`Err ⇒ byte-identical`）。
   新しい拒否には必ずこのテストを付ける。
 - **局所性**: 編集は触ったノードの span の外を変えない（ADR-0001 の T1/T1b/T2）。

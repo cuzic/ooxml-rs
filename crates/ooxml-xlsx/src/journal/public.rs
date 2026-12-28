@@ -609,6 +609,18 @@ impl Journal {
     }
 }
 
+// ADR-0039 G-R1
+impl Journal {
+    /// Each cell's style per group, row-major over `range` (normalized): the
+    /// number format code, the font as written, and fill, border and alignment
+    /// each as a value or not expressible. `None` for a missing cell. `xfId`
+    /// is ignored (groups as written in `cellXfs`); no `xf` index is exposed.
+    pub fn cell_styles(&mut self, sheet: SheetRef<'_>, range: CellRange) -> Result<Vec<Option<crate::CellStyleRead>>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.cell_styles(sheet, range))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

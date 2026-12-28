@@ -95,6 +95,15 @@ class Workbook:
     def set_row_hidden(self, sheet: _Sheet, row: int, hidden: bool) -> None: ...
     def freeze_panes(self, sheet: _Sheet, rows: int, cols: int) -> None: ...
     def unfreeze_panes(self, sheet: _Sheet) -> None: ...
+    # ADR-0039 G-R1: rows of per-cell style dicts (None = missing cell). Keys: number_format (str code; openpyxl's built-in
+    # table for ids without a numFmts entry; "not_expressible" for an id with no code),
+    # font {name|None, size|None, underline, color, family, scheme, charset, vert_align; and bold, italic, strike,
+    # outline, shadow, condense, extend as bool|None: None absent, True element without val}, fill {type: none|pattern|gradient, ...},
+    # border {left, right, top, bottom, diagonal: {style, color}|None, diagonal_up, diagonal_down},
+    # alignment {horizontal, vertical, text_rotation, wrap_text|None, indent, shrink_to_fit|None, reading_order}.
+    # A group the Rust types cannot represent is the string "not_expressible". colors:
+    # {"rgb": "AARRGGBB"} | {"theme": int, "tint": float} | {"indexed": int} | {"auto": True}.
+    def cell_styles(self, sheet: _Sheet, ref: _Range) -> list[list[dict[str, Any] | None]]: ...
 
 class Document:
     @staticmethod
