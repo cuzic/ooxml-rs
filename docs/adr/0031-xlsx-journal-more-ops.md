@@ -445,7 +445,8 @@ must take the source's pending Commit work with it:
     `style_seq`, or a sensitive-at-append style write while its style differs, the net rule of
     J1g); else `None`.
   - `base_formula = false` and `base_s = None` ("missing in the Base"), since the copy has no
-    Base. (Post-acceptance, #778: `base_formula` is the source cell's formula-ness at the copy.)
+    Base. (Post-acceptance, #778: `base_formula` is the source cell's base formula-ness: its carried
+    mark's `base_formula`, else its tracked `base_p`.)
 
   (A source cell the session removed has no copy cell, and a missing cell on a sheet without a
   Base is no difference.) Then C5 grows the copy's `dimension` and C7 canonicalizes those cells at the
@@ -1357,20 +1358,25 @@ task specs, review and merge as for every PR.
     copy's tree and panics on a difference; `copy_sheet_tests` pins the path (no index build in the
     copy of an edited source, one after `prune_empty_cells` left adjacent text items), and the read
     pin of the Journal `copy` sequence's `copy_sheet` drops the copy's index build (`index` 1 → 0).
-- **#778 — an inherited mark's `base_formula` is the source cell's at the copy
+- **#778 — an inherited mark's `base_formula` is the source cell's base one
   (`fix/xlsx-778-fullcalc`, PR #783).** §6.2 gave every inherited mark `base_formula = false`
-  ("missing in the Base"). The copy has no Base, but the sequential side judges a later write on
-  the copy against the copy as the call made it, so a copied formula cell counted as a formula
-  the session added: Commit's live-cell test (a content mark, `commit.rs`) and the dying-cell test
-  of a row or column delete and of `delete_sheet` (`formula_changed_among`) then set
-  `fullCalcOnLoad` where the sequential side does not (a formula written over a Base formula,
-  then the copy; a style-only change, the copy, then the copy's cell deleted). `copy_inputs` now
-  records whether the source cell holds a formula (P) when the copy runs, and `copy_marks` gives
-  that as the mark's `base_formula`; `base_s = None` stays. `formula_changed_among` also skips a
-  cell with no content mark (no tracked or carried `content_seq`), as Commit does: such a cell has
-  its base formula-ness. A number written over the copy's formula still sets the flag on both
-  sides; a formula, number, formula round trip on the copy sets the sequential flag (sticky) and
-  not the Journal's (oracle 1's allowed direction). Pins: `oracle1::full_calc_after_a_copy`,
+  ("missing in the Base"), so a copied formula cell counted as a formula the session added:
+  Commit's live-cell test (a content mark, `commit.rs`) and the dying-cell test of a row or column
+  delete and of `delete_sheet` (`formula_changed_among`) set `fullCalcOnLoad` where the
+  sequential side does not (a formula written over a Base formula, then the copy; a style-only
+  change, the copy, then the copy's cell deleted). R3 judges the session net, and the net base of
+  a copy cell is its source cell's base, not the source's state at the copy: `copy_inputs` takes
+  the source mark's base formula-ness as `formula_changed_among` reads it (the carried mark's
+  `base_formula`, else the tracked `base_p`), and `copy_marks` gives it to the copy's mark
+  (a copy of a copy passes it on); `base_s = None` stays. So the Journal flags only when a write
+  on the source or on the copy changed a cell's formula-ness, which the sequential side flags too:
+  a formula written on an empty source cell, the copy, then the source cell written back to no
+  formula leaves the copy's formula an added one, and both sides flag (PR #783 round 2 M1).
+  `formula_changed_among` also skips a cell with no content mark (no tracked or carried
+  `content_seq`), as Commit does: such a cell has its base formula-ness. A number written over
+  the copy's formula now sets the flag on both sides (on main the Journal missed it); a formula,
+  number, formula round trip on the copy sets the sequential flag (sticky) and not the Journal's
+  (oracle 1's allowed direction). Pins: `oracle1::full_calc_after_a_copy`,
   `structural::a_dead_cells_formula_change_is_kept` (a carried content mark under a style-only
   tracked entry).
 

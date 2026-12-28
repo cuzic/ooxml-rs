@@ -11,7 +11,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::commit::CalcInputs;
-use super::state::{p_content, state_of};
 use super::{Carry, Journal};
 use crate::error::Result;
 use crate::reference::CellIndex;
@@ -23,7 +22,7 @@ use super::sheets::SheetMutant;
 #[derive(Default)]
 pub(super) struct CopyInputs {
     /// The source's changed set (§6.2), present cells only: `(content mark, style mark, the
-    /// source cell holds a formula now)`; the last is the copy cell's `base_formula` (#783 M1).
+    /// source cell's base formula-ness)`; the last is the copy cell's `base_formula` (#783).
     pub(super) marks: BTreeMap<CellIndex, (bool, bool, bool)>,
     /// The source's recorded strips (round 1 B1), every position (round 2 M1).
     pub(super) pending: BTreeSet<CellIndex>,
@@ -89,12 +88,11 @@ impl Journal {
             // (as `close_epoch` carries a mark: a live style seq, or the carried one)
             let style = t.and_then(|t| t.style_seqs.last().copied()).or(c.and_then(|c| c.style_seq)).is_some();
             // a source cell the session removed has no copy cell
-            let snap = self.shadow.snapshot_cell(source, at)?;
-            if snap.node().is_some() {
-                // the copy's base is the copy as the call makes it: the source cell now
-                let cur = state_of(&mut self.shadow, source, at, snap.node())?;
-                let formula = p_content(&self.shadow, source, at, &cur).is_formula();
-                out.marks.insert(at, (content, style, formula));
+            if self.shadow.snapshot_cell(source, at)?.node().is_some() {
+                // the copy's net base is the source cell's base (R3 judges the session net):
+                // as `formula_changed_among` reads it, a carried mark's first (#783 round 2 M1)
+                let base_formula = c.map_or_else(|| t.is_some_and(|t| t.base_p.is_formula()), |c| c.base_formula);
+                out.marks.insert(at, (content, style, base_formula));
             }
         }
         // the records logged before the copy (round 2 m1), read without any cell state
@@ -113,7 +111,7 @@ impl Journal {
     }
 
     /// After the call and the copy's vectors: the inherited marks on the copy at `position`
-    /// (§6.2, m6's `Carry` fields; `base_formula` is the source cell's at the copy, #783 M1).
+    /// (§6.2, m6's `Carry` fields; `base_formula` is the source cell's base one, #783).
     pub(super) fn copy_marks(&mut self, position: usize, marks: &BTreeMap<CellIndex, (bool, bool, bool)>, seq: u64) {
         #[cfg(test)]
         COPIES.with(|c| {

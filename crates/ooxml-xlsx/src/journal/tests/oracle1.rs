@@ -2760,6 +2760,20 @@ mod full_calc_after_a_copy {
         assert_eq!(flags(vec![a1(Lit::Formula("1+1")), copy(), a1(Lit::Number(1.0)), delete_col_a()]), (true, true));
     }
 
+    /// PR #783 round 2 M1: a formula on the empty `Sheet2!B1`, Sheet2 copied to the end (sheet 1
+    /// stays the source), then the source cell is no formula again. Net, the copy's `B1` is a
+    /// formula the session added: the copy's base is the source cell's base, not its state at the
+    /// copy.
+    #[test]
+    fn a_formula_copied_then_taken_off_the_source() {
+        let b1 = |v| GenOp::Content(Where::Sheet2(0, 1), Value::Lit(v));
+        let copy_to_end = GenOp::SheetOp(SheetG { kind: 8, which: 127, name: 2 });
+        for last in [Lit::Number(3.0), Lit::ClearValue, Lit::RemoveFormula] {
+            let ops = vec![b1(Lit::Formula("1+1")), copy_to_end.clone(), b1(last.clone())];
+            assert_eq!(flags(ops), (true, true), "{last:?}");
+        }
+    }
+
     /// Formula, number, formula on the copy: the sequential flag is sticky, the Journal's net
     /// (it may flag less, oracle 1's direction).
     #[test]
