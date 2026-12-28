@@ -247,7 +247,7 @@ fn echo_view(j: &mut Journal) -> Vec<String> {
 
 /// Where every cell key the Journal knows now resolves (tracked, carried and
 /// echo keys alike).
-fn cell_keys(j: &Journal) -> Vec<CellKey> {
+pub(super) fn cell_keys(j: &Journal) -> Vec<CellKey> {
     let mut ks: Vec<CellKey> = j.tracked.keys().chain(j.carried.keys()).copied().collect();
     for k in j.keys().keys() {
         if let Key::Cell { sheet, row, col, .. } = *k {
@@ -266,7 +266,7 @@ fn indexes(j: &Journal, ks: &[CellKey]) -> Vec<String> {
 /// Session 2: each `(a, b)` picks an op near a key the first session wrote
 /// (a write to the same key, another group, a row delete or insert) or an
 /// unrelated write. A refused op is skipped.
-fn session_two(j: &mut Journal, ks: &[CellKey], s2: &[(u8, u8)]) {
+pub(super) fn session_two(j: &mut Journal, ks: &[CellKey], s2: &[(u8, u8)]) {
     for &(a, b) in s2 {
         let (row, col) = ks
             .get(usize::from(a) % ks.len().max(1))
@@ -290,7 +290,7 @@ fn session_two(j: &mut Journal, ks: &[CellKey], s2: &[(u8, u8)]) {
 /// session's saves compact) after the second save; the second save of an
 /// empty Journal is the first output; every cell key resolves to the same
 /// index across each save and replay.
-fn check_compaction(case: &super::oracle1::Case, s2: &[(u8, u8)], m: Option<SaveMutant>) -> Result<(), String> {
+pub(super) fn check_compaction(case: &super::oracle1::Case, s2: &[(u8, u8)], m: Option<SaveMutant>) -> Result<(), String> {
     let _twins = crate::comments::threads::StateGuids::on();
     let mut tally = Tally::default();
     tally.mutant = m;
@@ -327,7 +327,7 @@ fn check_compaction(case: &super::oracle1::Case, s2: &[(u8, u8)], m: Option<Save
     Ok(())
 }
 
-fn s2_s() -> impl Strategy<Value = Vec<(u8, u8)>> {
+pub(super) fn s2_s() -> impl Strategy<Value = Vec<(u8, u8)>> {
     prop::collection::vec((any::<u8>(), any::<u8>()), 0..6)
 }
 

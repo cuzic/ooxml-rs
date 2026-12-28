@@ -115,8 +115,15 @@ fn read_after_settle(j: &mut Journal) {
     }
 }
 
-fn law_case(case: &super::oracle1::Case, step: usize, panic: bool) {
+pub(super) fn law_case(case: &super::oracle1::Case, step: usize, panic: bool) {
+    law_case_with(case, step, panic, None, None);
+}
+
+/// [`law_case`] with a save mutant and a normalized-read mutant on the Journal from its first op.
+pub(super) fn law_case_with(case: &super::oracle1::Case, step: usize, panic: bool, mutant: Option<crate::journal::commit::SaveMutant>, norm: Option<NormMutant>) {
     let mut tally = Tally::default();
+    tally.mutant = mutant;
+    tally.norm_mutant = norm;
     tally.hooks = Hooks {
         after_op: Some(read_after_op),
         before_settle: Some(read_before_settle),
