@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::commit::CalcInputs;
+use super::state::{p_content, state_of};
 use super::{Carry, Journal};
 use crate::error::Result;
 use crate::reference::CellIndex;
@@ -21,8 +22,9 @@ use super::sheets::SheetMutant;
 /// are the copy's).
 #[derive(Default)]
 pub(super) struct CopyInputs {
-    /// The source's changed set (§6.2), present cells only: `(content mark, style mark)`.
-    pub(super) marks: BTreeMap<CellIndex, (bool, bool)>,
+    /// The source's changed set (§6.2), present cells only: `(content mark, style mark, the
+    /// source cell holds a formula now)`; the last is the copy cell's `base_formula` (#783 M1).
+    pub(super) marks: BTreeMap<CellIndex, (bool, bool, bool)>,
     /// The source's recorded strips (round 1 B1), every position (round 2 M1).
     pub(super) pending: BTreeSet<CellIndex>,
 }
@@ -87,8 +89,12 @@ impl Journal {
             // (as `close_epoch` carries a mark: a live style seq, or the carried one)
             let style = t.and_then(|t| t.style_seqs.last().copied()).or(c.and_then(|c| c.style_seq)).is_some();
             // a source cell the session removed has no copy cell
-            if self.shadow.snapshot_cell(source, at)?.node().is_some() {
-                out.marks.insert(at, (content, style));
+            let snap = self.shadow.snapshot_cell(source, at)?;
+            if snap.node().is_some() {
+                // the copy's base is the copy as the call makes it: the source cell now
+                let cur = state_of(&mut self.shadow, source, at, snap.node())?;
+                let formula = p_content(&self.shadow, source, at, &cur).is_formula();
+                out.marks.insert(at, (content, style, formula));
             }
         }
         // the records logged before the copy (round 2 m1), read without any cell state
@@ -107,18 +113,18 @@ impl Journal {
     }
 
     /// After the call and the copy's vectors: the inherited marks on the copy at `position`
-    /// (§6.2, m6's `Carry` fields: the copy has no Base).
-    pub(super) fn copy_marks(&mut self, position: usize, marks: &BTreeMap<CellIndex, (bool, bool)>, seq: u64) {
+    /// (§6.2, m6's `Carry` fields; `base_formula` is the source cell's at the copy, #783 M1).
+    pub(super) fn copy_marks(&mut self, position: usize, marks: &BTreeMap<CellIndex, (bool, bool, bool)>, seq: u64) {
         #[cfg(test)]
         COPIES.with(|c| {
             let (n, p, m) = c.get();
             c.set((n + 1, p, m + u32::from(!marks.is_empty())));
         });
-        for (&at, &(content, style)) in marks {
+        for (&at, &(content, style, base_formula)) in marks {
             let key = self.cell_key(position, at);
             self.carried.insert(
                 key,
-                Carry { content_seq: content.then_some(seq), base_formula: false, style_seq: style.then_some(seq), base_s: None },
+                Carry { content_seq: content.then_some(seq), base_formula, style_seq: style.then_some(seq), base_s: None },
             );
         }
     }

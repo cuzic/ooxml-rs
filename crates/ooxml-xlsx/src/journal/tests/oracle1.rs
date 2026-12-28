@@ -2703,20 +2703,68 @@ fn a_sheet_added_where_a_copy_was_deleted_takes_a_fresh_id() {
     }
 }
 
-/// Issue #778 (PR #774's CI, `sequential_equals_shadow`): a font on Sheet2!A1, Sheet2 copied
-/// to "Cp" at position 1, column A deleted on sheet 1 (the copy). The copy's style-only mark on
-/// `Cp!A1` (`base_formula = false`) over its copied formula counted as a formula-set change when
-/// the cell died, so the Journal set `fullCalcOnLoad`; the sequential delete strips nothing.
-#[test]
-fn full_calc_after_a_style_a_copy_and_a_column_delete_778() {
-    let case = Case {
-        fx: Fx::Oracle("A1:C5"),
-        ops: vec![
-            GenOp::Style(Where::Sheet2(0, 0), StyleK::Font(false)),
-            GenOp::SheetOp(SheetG { kind: 8, which: 127, name: 202 }),
-            GenOp::Structural(SGen { sheet2: true, row: false, insert: false, at: 0, count: 1 }),
-        ],
-        fault: None,
-    };
-    drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+/// Issue #778 and PR #783 round 1 M1: a copy's inherited marks and `fullCalcOnLoad`. Sheet 1
+/// is the copy "Cp" once Sheet2 (`A1 = Sheet1!A1+1`) is copied to position 1, so the ops after
+/// the copy act on the copy. Each case states both sides' flags.
+mod full_calc_after_a_copy {
+    use super::*;
+
+    fn flags(ops: Vec<GenOp>) -> (bool, bool) {
+        let case = Case { fx: Fx::Oracle("A1:C5"), ops, fault: None };
+        let out = drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+        let journal = out.journal.expect("the Journal saves");
+        (Doc::of(&out.seq).full_calc_on_load(), Doc::of(&journal).full_calc_on_load())
+    }
+
+    fn a1(v: Lit) -> GenOp {
+        GenOp::Content(Where::Sheet2(0, 0), Value::Lit(v))
+    }
+
+    fn style() -> GenOp {
+        GenOp::Style(Where::Sheet2(0, 0), StyleK::Font(false))
+    }
+
+    fn copy() -> GenOp {
+        GenOp::SheetOp(SheetG { kind: 8, which: 127, name: 202 })
+    }
+
+    fn delete_col_a() -> GenOp {
+        GenOp::Structural(SGen { sheet2: true, row: false, insert: false, at: 0, count: 1 })
+    }
+
+    /// #778 (PR #774's CI): a style-only mark on the copied formula `Cp!A1`, then the cell dies.
+    #[test]
+    fn a_style_a_copy_and_a_column_delete_778() {
+        assert_eq!(flags(vec![style(), copy(), delete_col_a()]), (false, false));
+    }
+
+    /// M1: a formula written over the Base formula, then the copy: formula-ness unchanged.
+    #[test]
+    fn a_formula_then_a_copy() {
+        assert_eq!(flags(vec![a1(Lit::Formula("1+1")), copy()]), (false, false));
+        assert_eq!(flags(vec![a1(Lit::Formula("1+1")), copy(), delete_col_a()]), (false, false));
+    }
+
+    /// M1: a formula written on the copy's formula cell (which carries a style mark).
+    #[test]
+    fn a_style_a_copy_then_a_formula_on_the_copy() {
+        assert_eq!(flags(vec![style(), copy(), a1(Lit::Formula("1+1"))]), (false, false));
+        assert_eq!(flags(vec![style(), copy(), a1(Lit::Formula("1+1")), delete_col_a()]), (false, false));
+    }
+
+    /// No false negative: the copy's inherited formula written over with a number is a
+    /// formula-set change on both sides, alive or deleted.
+    #[test]
+    fn a_number_over_the_copys_formula_still_flags() {
+        assert_eq!(flags(vec![a1(Lit::Formula("1+1")), copy(), a1(Lit::Number(1.0))]), (true, true));
+        assert_eq!(flags(vec![a1(Lit::Formula("1+1")), copy(), a1(Lit::Number(1.0)), delete_col_a()]), (true, true));
+    }
+
+    /// Formula, number, formula on the copy: the sequential flag is sticky, the Journal's net
+    /// (it may flag less, oracle 1's direction).
+    #[test]
+    fn a_round_trip_on_the_copy() {
+        let ops = vec![a1(Lit::Formula("1+1")), copy(), a1(Lit::Number(1.0)), a1(Lit::Formula("1+1"))];
+        assert_eq!(flags(ops), (true, false));
+    }
 }
