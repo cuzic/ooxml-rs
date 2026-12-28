@@ -348,3 +348,178 @@ fn apply_and_check(stem: &str, doc: &mut Document, m: &ooxml_docx::Match, replac
         assert_eq!(breaks, want, "{ctx}: (n1) no w:tab/w:br outside the replacement");
     }
 }
+
+// ---------------------------------------------------------------------
+// DT-12: the classifier decision table (#739)
+// ---------------------------------------------------------------------
+//
+// One row = one paragraph body, one needle (it occurs once), one
+// `RunFormatting`, and the expected outcome by the precedence in
+// `RefusalReason`: a matched run's own refusal (R1-R4, tracked rPr change)
+// -> MatchCrossesBoundary -> MarkerInsideMatch -> MixedFormatting ->
+// UnpreservedWhitespace -> Ok. Production (`Document::find`) and
+// `reference::classify` must both give that kind; Ok rows are applied and
+// checked by `apply_and_check`.
+//
+// Axes: run context {plain, field (simple / complex), ins, del, rPrChange,
+// AlternateContent, smartTag, hyperlink, non-text child (tab, br, drawing)}
+// x match shape {inside one run, across a run boundary, piercing the
+// boundary of a failing run} x anchors {none, at the edge, strictly inside:
+// bookmark / commentRange} x rPr {same, different, only invisible
+// (noProof)} x RunFormatting {IgnoreInvisible, Identical, FirstRun} x
+// whitespace {preserved, unpreserved leading / trailing edge}.
+// The two main axes (rPr x RunFormatting; anchors x rPr for the
+// crossing shape) are covered in full; the others are chosen pairwise by
+// hand so that each value of an axis meets at least two values of each other
+// axis where they can co-occur (anchors cannot sit inside one run; failing
+// contexts end at the first refusal). Rows that test precedence combine a
+// refusing condition with every lower-priority one.
+
+use RunFormatting::{FirstRun, Identical, IgnoreInvisible};
+
+const OK: Result<(), &str> = Ok(());
+const FIELD: Result<(), &str> = Err("InsideField");
+const REV: Result<(), &str> = Err("InsideRevision");
+const UNSUP: Result<(), &str> = Err("UnsupportedContext");
+const NOTEXT: Result<(), &str> = Err("RunNotTextOnly");
+const CROSS: Result<(), &str> = Err("MatchCrossesBoundary");
+const MARK: Result<(), &str> = Err("MarkerInsideMatch");
+const MIXED: Result<(), &str> = Err("MixedFormatting");
+const WS: Result<(), &str> = Err("UnpreservedWhitespace");
+
+macro_rules! run {
+    ($t:literal) => { concat!("<w:r><w:t>", $t, "</w:t></w:r>") };
+    ($rpr:literal, $t:literal) => { concat!("<w:r><w:rPr>", $rpr, "</w:rPr><w:t>", $t, "</w:t></w:r>") };
+}
+macro_rules! sp {
+    ($t:literal) => { concat!("<w:r><w:t xml:space=\"preserve\">", $t, "</w:t></w:r>") };
+}
+
+struct Row {
+    id: &'static str,
+    xml: &'static str,
+    needle: &'static str,
+    fmt: RunFormatting,
+    want: Result<(), &'static str>,
+}
+
+const fn row(id: &'static str, xml: &'static str, needle: &'static str, fmt: RunFormatting, want: Result<(), &'static str>) -> Row {
+    Row { id, xml, needle, fmt, want }
+}
+
+
+/// Ok rows that are applied (all Ok rows except the FirstRun-only and field rows).
+const APPLIED_ROWS: usize = 23;
+
+static TABLE: &[Row] = &[
+    // plain context, inside one run
+    row("plain-one-run", run!("hello world"), "world", IgnoreInvisible, OK),
+    row("plain-one-run-identical", run!("<w:b/>", "hello world"), "lo wo", Identical, OK),
+    row("plain-one-run-firstrun", run!("<w:i/>", "hello world"), "hello", FirstRun, OK),
+    // whitespace, inside one run
+    row("ws-leading-unpreserved", run!(" ab"), "ab", IgnoreInvisible, WS),
+    row("ws-trailing-unpreserved", run!("ab "), "ab", Identical, WS),
+    row("ws-leading-whole-t-matched", run!(" ab"), " ab", FirstRun, OK),
+    row("ws-leading-preserved", sp!(" ab"), "ab", IgnoreInvisible, OK),
+    row("ws-inner-only", run!("a b"), "b", Identical, OK),
+    // plain, across a run boundary: rPr x RunFormatting in full
+    row("cross-same-ignore", concat!(run!("<w:b/>", "ab"), run!("<w:b/>", "cd")), "bc", IgnoreInvisible, OK),
+    row("cross-same-identical", concat!(run!("<w:b/>", "ab"), run!("<w:b/>", "cd")), "bc", Identical, OK),
+    row("cross-same-firstrun", concat!(run!("<w:b/>", "ab"), run!("<w:b/>", "cd")), "bc", FirstRun, OK),
+    row("cross-diff-ignore", concat!(run!("<w:b/>", "ab"), run!("<w:i/>", "cd")), "bc", IgnoreInvisible, MIXED),
+    row("cross-diff-identical", concat!(run!("<w:b/>", "ab"), run!("<w:i/>", "cd")), "bc", Identical, MIXED),
+    row("cross-diff-firstrun", concat!(run!("<w:b/>", "ab"), run!("<w:i/>", "cd")), "bc", FirstRun, OK),
+    row("cross-invisible-ignore", concat!(run!("<w:noProof/>", "ab"), run!("cd")), "bc", IgnoreInvisible, OK),
+    row("cross-invisible-identical", concat!(run!("<w:noProof/>", "ab"), run!("cd")), "bc", Identical, MIXED),
+    row("cross-invisible-firstrun", concat!(run!("<w:noProof/>", "ab"), run!("cd")), "bc", FirstRun, OK),
+    // the differing rPr is outside the matched characters: the match lies in one run
+    row("diff-rpr-but-match-in-first", concat!(run!("<w:b/>", "ab"), run!("<w:i/>", "cd")), "ab", Identical, OK),
+    // anchors x rPr, crossing
+    row("anchor-none-same", concat!(run!("ab"), run!("cd")), "bc", Identical, OK),
+    row("anchor-inside-bookmark", concat!(run!("ab"), "<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", run!("cd")), "bc", IgnoreInvisible, MARK),
+    row("anchor-inside-bookmarkend-firstrun", concat!(run!("ab"), "<w:bookmarkEnd w:id=\"1\"/>", run!("cd")), "bc", FirstRun, MARK),
+    row("anchor-inside-comment", concat!(run!("ab"), "<w:commentRangeStart w:id=\"2\"/>", run!("cd")), "bc", Identical, MARK),
+    row("anchor-edge-start", concat!(run!("ab"), "<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", run!("cd")), "cd", IgnoreInvisible, OK),
+    row("anchor-edge-end", concat!(run!("ab"), "<w:commentRangeEnd w:id=\"2\"/>", run!("cd")), "ab", Identical, OK),
+    row("anchor-inside-and-diff-rpr", concat!(run!("<w:b/>", "ab"), "<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", run!("<w:i/>", "cd")), "bc", Identical, MARK),
+    row("anchor-edge-and-diff-rpr", concat!("<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", run!("<w:b/>", "ab"), run!("<w:i/>", "cd")), "bc", Identical, MIXED),
+    // m1: anchors x invisible-only rPr difference, crossing
+    row("anchor-inside-invisible", concat!(run!("<w:noProof/>", "ab"), "<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", run!("cd")), "bc", Identical, MARK),
+    row("anchor-edge-invisible-identical", concat!("<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", run!("<w:noProof/>", "ab"), run!("cd")), "bc", Identical, MIXED),
+    row("anchor-edge-invisible-ignore", concat!("<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", run!("<w:noProof/>", "ab"), run!("cd")), "bc", IgnoreInvisible, OK),
+    row("anchor-edge-same-crossing", concat!("<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", run!("ab"), run!("cd"), "<w:commentRangeEnd w:id=\"2\"/>"), "bc", Identical, OK),
+    // m2: only w:rFonts w:hint differs (the IgnoreInvisible hint branch)
+    row("hint-only-neutral-chars", concat!(run!("<w:rFonts w:hint=\"eastAsia\"/>", "ab"), run!("cd")), "bc", IgnoreInvisible, OK),
+    row("hint-only-non-neutral-chars", concat!(run!("<w:rFonts w:hint=\"eastAsia\"/>", "ab"), run!("\u{e9}d")), "b\u{e9}", IgnoreInvisible, MIXED),
+    // noProof differs over non-hint-neutral chars: accepted by the first comparison alone
+    row("invisible-non-neutral-chars", concat!(run!("<w:noProof/>", "ab"), run!("\u{e9}d")), "b\u{e9}", IgnoreInvisible, OK),
+    row("hint-only-identical", concat!(run!("<w:rFonts w:hint=\"eastAsia\"/>", "ab"), run!("cd")), "bc", Identical, MIXED),
+    // whitespace x rPr / anchors, crossing
+    row("cross-ws-unpreserved", concat!(run!(" ab"), run!("cd")), "bc", IgnoreInvisible, WS),
+    row("cross-ws-preserved", concat!(sp!(" ab"), run!("cd")), "bc", IgnoreInvisible, OK),
+    row("cross-ws-and-diff-rpr", concat!(run!("<w:b/>", " ab"), run!("<w:i/>", "cd")), "bc", Identical, MIXED),
+    row("cross-ws-and-anchor", concat!(run!(" ab"), "<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", run!("cd")), "bc", FirstRun, MARK),
+    // run context: field
+    row("simple-field", r#"<w:fldSimple w:instr="X"><w:r><w:t>abc</w:t></w:r></w:fldSimple>"#, "bc", IgnoreInvisible, FIELD),
+    row("complex-field-result", concat!(r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>X</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#, run!("abc"), r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#), "bc", Identical, FIELD),
+    // piercing a failing run: the match starts in a plain run, ends in the field run
+    row("pierce-field", concat!(run!("xx"), r#"<w:fldSimple w:instr="X"><w:r><w:t>ab</w:t></w:r></w:fldSimple>"#), "xa", FirstRun, FIELD),
+    row("pierce-field-over-anchor-and-rpr", concat!(run!("<w:b/>", "xx"), "<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", r#"<w:fldSimple w:instr="X"><w:r><w:rPr><w:i/></w:rPr><w:t>ab</w:t></w:r></w:fldSimple>"#), "xa", Identical, FIELD),
+    row("beside-field-ok", concat!(run!("pre"), r#"<w:fldSimple w:instr="X"><w:r><w:t>abc</w:t></w:r></w:fldSimple>"#), "re", IgnoreInvisible, OK),
+    // run context: ins / del / rPrChange
+    row("inside-ins", r#"<w:ins w:id="5" w:author="a"><w:r><w:t>abc</w:t></w:r></w:ins>"#, "bc", IgnoreInvisible, REV),
+    row("pierce-ins", concat!(run!("xx"), r#"<w:ins w:id="5" w:author="a"><w:r><w:t>ab</w:t></w:r></w:ins>"#), "xa", Identical, REV),
+    row("inside-rprchange", r#"<w:r><w:rPr><w:b/><w:rPrChange w:id="6" w:author="a"><w:rPr/></w:rPrChange></w:rPr><w:t>abc</w:t></w:r>"#, "bc", FirstRun, REV),
+    row("del-between-crosses", concat!(run!("ab"), r#"<w:del w:id="7" w:author="a"><w:r><w:delText>XX</w:delText></w:r></w:del>"#, run!("cd")), "bc", IgnoreInvisible, CROSS),
+    // run context: unsupported ancestors
+    row("alternate-content-between", concat!(run!("ab"), r#"<mc:AlternateContent><mc:Choice Requires="w14"><w:r><w:t>XX</w:t></w:r></mc:Choice><mc:Fallback/></mc:AlternateContent>"#, run!("cd")), "bc", Identical, CROSS),
+    row("smart-tag", r#"<w:smartTag w:uri="u" w:element="e"><w:r><w:t>abc</w:t></w:r></w:smartTag>"#, "bc", FirstRun, UNSUP),
+    // non-text children
+    row("run-with-tab-ok", r#"<w:r><w:t>ab</w:t><w:tab/><w:t>cd</w:t></w:r>"#, "b\tc", IgnoreInvisible, OK),
+    row("run-with-br-cross-ok", concat!(r#"<w:r><w:t>ab</w:t><w:br/></w:r>"#, run!("cd")), "b\nc", Identical, OK),
+    row("run-with-drawing", r#"<w:r><w:t>ab</w:t><w:drawing/></w:r>"#, "ab", IgnoreInvisible, NOTEXT),
+    row("textless-drawing-run-between", concat!(run!("ab"), r#"<w:r><w:drawing/></w:r>"#, run!("cd")), "bc", Identical, CROSS),
+    // boundaries x lower-priority conditions
+    row("hyperlink-edge", concat!(run!("ab"), r#"<w:hyperlink w:anchor="a"><w:r><w:t>cd</w:t></w:r></w:hyperlink>"#), "bc", IgnoreInvisible, CROSS),
+    row("hyperlink-over-anchor-rpr-ws", concat!(run!("<w:b/>", " ab"), "<w:bookmarkStart w:id=\"1\" w:name=\"x\"/>", r#"<w:hyperlink w:anchor="a"><w:r><w:rPr><w:i/></w:rPr><w:t>cd</w:t></w:r></w:hyperlink>"#), "bc", Identical, CROSS),
+    row("hyperlink-whole-inside-ok", r#"<w:hyperlink w:anchor="a"><w:r><w:t>abc</w:t></w:r></w:hyperlink>"#, "bc", FirstRun, OK),
+];
+
+#[test]
+fn dt12_t7_classifier_table() {
+    let mut bad = Vec::new();
+    let mut applied = 0;
+    for r in TABLE {
+        let xml = format!("<w:p>{}</w:p>", r.xml);
+        let bytes = docx(&xml, None, None);
+        let mut doc = Document::from_bytes(bytes).unwrap_or_else(|e| panic!("{}: {e}", r.id));
+        let opts = ReplaceOptions::default().formatting(r.fmt);
+        let found = doc.find(r.needle, &opts).unwrap();
+        let rf = match r.fmt {
+            IgnoreInvisible => reference::Formatting::IgnoreInvisible,
+            Identical => reference::Formatting::Identical,
+            FirstRun => reference::Formatting::FirstRun,
+            _ => unreachable!("new RunFormatting variant: extend the table"),
+        };
+        let part = String::from_utf8(doc.package().read_part("word/document.xml").unwrap()).unwrap();
+        let refs = reference::classify(&part, r.needle, rf);
+        let prod: Vec<_> = found.iter().map(|m| kind(&m.status)).collect();
+        let reff: Vec<_> = refs.iter().map(|m| m.outcome).collect();
+        if prod != [r.want] || reff != [r.want] {
+            bad.push(format!("{}: want {:?}, production {prod:?}, reference {reff:?}", r.id, r.want));
+            continue;
+        }
+        // documents with fields are refused by the document-level gate, whatever the match
+        if r.want.is_ok() && !r.xml.contains("fld") {
+            // replace_at applies the default rule (IgnoreInvisible): a FirstRun-only
+            // acceptance has nothing to apply.
+            if let Some(m) = doc.find(r.needle, &ReplaceOptions::default()).unwrap().into_iter().find(|m| m.status.is_ok()) {
+                apply_and_check(r.id, &mut doc, &m, "Z");
+                applied += 1;
+            }
+        }
+    }
+    // n1: a row that stops being applied must be noticed
+    assert_eq!(applied, APPLIED_ROWS, "applied Ok rows");
+    assert!(bad.is_empty(), "{} rows differ:\n{}", bad.len(), bad.join("\n"));
+}

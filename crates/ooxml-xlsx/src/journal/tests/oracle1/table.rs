@@ -129,7 +129,9 @@ const FIXTURES: [Fx; 3] = [Fx::Oracle("A1:C5"), Fx::Group, Fx::Sensitive];
 /// skip (§7.1 R1 (a)-(c)); a second spill onto its own anchor is `ArrayAnchor`; a write to a
 /// shared member is applied (R1 (b): group cells are never skipped); a write to a missing cell is
 /// applied (R1 (a)). `remove_formula` on A2, which has no formula, is a conditional op left alone
-/// (§7.1 R1 last sentence, §7.2 step 4): applied, not skipped, in the base and again states. No
+/// (§7.2 step 4 counts "skipped by R1" and "left alone" separately): applied, not skipped, in the
+/// base and again states. This pins an implementation choice: R1 (c) read literally would allow a
+/// skip, and the output is the same either way (R1 is an optimisation, §7.1). No
 /// row restores, since none writes a Base value back (the family rows below do).
 const EXPECT: [[(Want, R2); 5]; 12] = [
     // number
@@ -243,13 +245,18 @@ fn dt1_family_rows() -> Vec<Row> {
     // font (content stays 9, `s` differs), then 2 again: content back, `s` differs. (Without the 9,
     // R1 skips the final write: content and `s` already equal, §7.1 R1 (c).)
     spec.push(("r2/content_only".into(), o, vec![num(w(1, 0), 9.0), GenOp::Style(w(1, 0), StyleK::Font(true)), GenOp::Content(w(1, 0), Value::Revert)]));
+    // m1 (round 2): the same on the formula cell C1, where the content restore changes the output:
+    // §7.1 R2 "the cache comes back" (A2's plain number serializes the same either way).
+    spec.push(("r2/content_only_formula".into(), o, vec![num(w(0, 2), 9.0), GenOp::Style(w(0, 2), StyleK::Font(true)), GenOp::Content(w(0, 2), Value::Revert)]));
     // m1: §7.1 R1: a call with several ops is skipped only as a whole; a missing cell is never a
     // no-op (round 5 M1), even for `set_style_index(0)` under a column style (Oracle col B, style 1).
     spec.push(("r1/write_all_noop".into(), o, vec![GenOp::Write(vec![(w(1, 0), WVal::Number(2.0))], false)]));
     spec.push(("r1/write_partly_noop".into(), o, vec![GenOp::Write(vec![(w(1, 0), WVal::Number(2.0)), (w(9, 9), WVal::Number(5.0))], false)]));
     spec.push(("r1/missing_cell_style0".into(), o, vec![GenOp::Style(w(8, 1), StyleK::Index(0))]));
-    // m2: §7.1 R1 + §7.2 step 4: `remove_formula` on a formula cell (C1) applies; a second one
-    // finds no formula, a "conditional op left alone", which is applied and does nothing: not an R1 skip.
+    // m2: `remove_formula` on a formula cell (C1) applies; a second one finds no formula, a
+    // "conditional op left alone" (§7.2 step 4 counts it apart from an R1 skip): the Journal logs
+    // it applied and does nothing. This pins an implementation choice: a skip would satisfy §7.1
+    // too (R1 is an optimisation, invisible in the output).
     spec.push(("remove_formula/formula_cell".into(), o, vec![GenOp::Content(w(0, 2), Value::Lit(Lit::RemoveFormula))]));
     spec.push(("remove_formula/formula_cell_again".into(), o, vec![GenOp::Content(w(0, 2), Value::Lit(Lit::RemoveFormula)), GenOp::Content(w(0, 2), Value::Lit(Lit::RemoveFormula))]));
     spec.push(("revert/untouched".into(), o, vec![GenOp::Content(w(1, 0), Value::Revert)]));
@@ -279,6 +286,7 @@ const FAMILY_EXPECT: &[(&str, Want, R2)] = &[
     ("r2/formula", Want::Accepted, R2::Full("formula")),
     ("r2/inline", Want::Accepted, R2::Full("inline")),
     ("r2/content_only", Want::Accepted, R2::Content),
+    ("r2/content_only_formula", Want::Accepted, R2::Content),
     ("r1/write_all_noop", Want::Skipped, R2::Nothing),
     // applied whole, not skipped (§7.1 R1, round 9 m5), though A2's own write is a no-op; A2 then
     // ends in its snapshot state, so R2 restores it (§7.1 R2: for each target of the call)
@@ -326,7 +334,7 @@ const FAMILY_EXPECT: &[(&str, Want, R2)] = &[
 #[test]
 fn dt1_keyed_op_outcomes() {
     let (a, b) = (dt1_lit_rows(), dt1_family_rows());
-    assert_eq!((a.len(), b.len()), (60, 53 + 8 + 8));
+    assert_eq!((a.len(), b.len()), (60, 53 + 8 + 9));
     run_all(&a);
     run_all(&b);
 }
@@ -401,4 +409,20 @@ fn dt4_apply_fault_steps() {
     for (step, panic, fx, op) in &rows {
         run_fault(*step, *panic, *fx, op);
     }
+}
+
+/// m1 (round 2): a content restore changes output bytes only on a formula cell, where "the cache
+/// comes back" (ADR-0024 §7.1 R2); the oracles compare caches loosely (a Journal that strips less
+/// than the sequential side is allowed), so no table row sees it and this test reads the bytes.
+/// Row `r2/content_only_formula` over Oracle: C1 is `=A1*2` with cache 2; after 9, bold, revert
+/// the shadow must hold `<f>A1*2</f><v>2</v>` in C1 again.
+#[test]
+fn dt1_a_content_restore_brings_the_formula_cache_back() {
+    let row = dt1_family_rows().into_iter().find(|r| r.name == "dt1/r2/content_only_formula").expect("the row");
+    let (p, ..) = observe(&row);
+    let pkg = ooxml_core::Package::from_bytes(p.j.shadow().to_bytes().unwrap()).unwrap();
+    let sheet = String::from_utf8(pkg.read_part("xl/worksheets/sheet1.xml").unwrap().to_vec()).unwrap();
+    let start = sheet.find(r#"<c r="C1""#).expect("C1");
+    let cell = &sheet[start..start + sheet[start..].find("</c>").expect("end of C1")];
+    assert!(cell.contains("<f>A1*2</f><v>2</v>"), "the restored C1 lost its cache: {cell}");
 }
