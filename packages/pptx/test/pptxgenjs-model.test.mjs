@@ -473,7 +473,8 @@ test('numbered bullets default the scheme and start', async () => {
   assert.equal(textStart.paragraphs[0].bullet.autoNum.startAt, 10);
   const maxed = await text({ bullet: { type: 'number', startAt: 32767 } });
   assert.equal(maxed.paragraphs[0].bullet.autoNum.startAt, 32767);
-  for (const startAt of [0, 32768, 5.5, '', 'x']) {
+  assert.equal((await text({ bullet: { type: 'number', startAt: 0 } })).paragraphs[0].bullet.autoNum.startAt, 1);
+  for (const startAt of [32768, 5.5, '', 'x']) {
     assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { type: 'number', startAt } }),
       refusal('INVALID_VALUE', 'slide.addText', 'bullet.startAt'));
   }
@@ -521,7 +522,8 @@ test('bullet indent scales marL with the level', async () => {
   const plain = await text({ indentLevel: 3 });
   assert.equal(plain.paragraphs[0].level, 3);
   assert.ok(!Object.hasOwn(plain.paragraphs[0], 'marL'));
-  for (const indent of [0, -1, 'abc', NaN]) {
+  assert.deepEqual((await text({ bullet: { indent: 0 } })).paragraphs[0].marL, 342900);
+  for (const indent of [-1, 'abc', NaN]) {
     assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { indent } }),
       refusal('INVALID_VALUE', 'slide.addText', 'bullet.indent'));
   }
@@ -551,8 +553,10 @@ test('paragraph spacing converts points and refuses the rest', async () => {
   assert.deepEqual(obj.paragraphs[0].spaceBefore, { points: 1200 });
   assert.deepEqual(obj.paragraphs[0].spaceAfter, { points: 600 });
   assert.deepEqual((await text({ paraSpaceBefore: 1584 })).paragraphs[0].spaceBefore, { points: 158400 });
+  const zero = (await text({ paraSpaceBefore: 0, paraSpaceAfter: 0, lineSpacing: 0, lineSpacingMultiple: 0 })).paragraphs[0];
+  for (const key of ['spaceBefore', 'spaceAfter', 'lineSpacing']) assert.ok(!Object.hasOwn(zero, key));
   for (const [key, value] of [
-    ['paraSpaceBefore', 0], ['paraSpaceBefore', -1], ['paraSpaceBefore', 1584.01],
+    ['paraSpaceBefore', -1], ['paraSpaceBefore', 1584.01],
     ['paraSpaceBefore', 0.001], ['paraSpaceBefore', 'x'], ['paraSpaceBefore', true],
     ['paraSpaceAfter', NaN],
   ]) {
@@ -569,7 +573,7 @@ test('line spacing prefers points over multiples', async () => {
     (await text({ lineSpacing: 28, lineSpacingMultiple: 1.5 })).paragraphs[0].lineSpacing, { points: 2800 });
   assert.deepEqual((await text({ lineSpacingMultiple: 132 })).paragraphs[0].lineSpacing, { percent: 13200000 });
   for (const [key, value] of [
-    ['lineSpacing', 0], ['lineSpacing', 1584.01], ['lineSpacingMultiple', 0],
+    ['lineSpacing', 1584.01],
     ['lineSpacingMultiple', 132.01], ['lineSpacingMultiple', 132.00001], ['lineSpacingMultiple', 'x'],
     ['lineSpacingMultiple', true],
   ]) {
@@ -589,6 +593,7 @@ test('tab stops default, convert, and bound their inputs', async () => {
   assert.deepEqual((await text({ tabStops: [{ position: 2, alignment: 'dec' }] })).paragraphs[0].tabStops,
     [{ pos: 1828800, algn: 'dec' }]);
   assert.deepEqual((await text({ tabStops: [] })).paragraphs[0].tabStops, []);
+  assert.deepEqual((await text({ tabStops: [{ position: 0 }] })).paragraphs[0].tabStops, [{ pos: 914400, algn: 'l' }]);
   assert.deepEqual((await text({ tabStops: [{ position: 2147483647 }] })).paragraphs[0].tabStops,
     [{ pos: 2147483647, algn: 'l' }]);
   const many = Array(32).fill({ position: 1 });
@@ -596,7 +601,7 @@ test('tab stops default, convert, and bound their inputs', async () => {
   assert.throws(() => fixture().pres.addSlide().addText('x', { tabStops: [{ position: 2147483648 }] }),
     refusal('INVALID_VALUE', 'slide.addText', 'tabStops[0].position'));
   for (const [stop, option] of [
-    [{ position: 0 }, 'tabStops[0].position'], [{ position: -1 }, 'tabStops[0].position'],
+    [{ position: -1 }, 'tabStops[0].position'],
     [{ position: '2' }, 'tabStops[0].position'], [{ position: 150.5 }, 'tabStops[0].position'],
     [{ alignment: 'left' }, 'tabStops[0].alignment'], [{ alignment: '' }, 'tabStops[0].alignment'],
     [null, 'tabStops[0]'], ['x', 'tabStops[0]'],
@@ -620,7 +625,7 @@ test('paragraph options group, inherit, and conflict atomically', async () => {
     { text: 'a', options: { bullet: true } },
     { text: 'b', options: { bullet: { characterCode: '2713' } } },
   ]);
-  slide.addText([{ text: 'c' }, { text: 'd' }], { bullet: true });
+  slide.addText([{ text: 'c', options: { bullet: true } }, { text: 'd' }]);
   slide.addText([{ text: 'e', options: { paraSpaceBefore: 5 } }, { text: 'f' }]);
   slide.addText('g\nh', { bullet: true, indentLevel: 1 });
   const result = await plan();
@@ -642,6 +647,9 @@ test('paragraph options group, inherit, and conflict atomically', async () => {
   ]) {
     assert.throws(() => slide.addText(value), refusal('INVALID_VALUE', 'slide.addText', option));
   }
+  // Upstream writes a second pPr (buNone) for the second run; one paragraph cannot hold both.
+  assert.throws(() => slide.addText([{ text: 'c' }, { text: 'd' }], { bullet: true }),
+    refusal('INVALID_VALUE', 'slide.addText', 'text[1].options.bullet'));
   assert.throws(() => slide.addText([{ text: 'a' }, { text: 'b', options: { bullet: false } }], { bullet: true }),
     refusal('INVALID_VALUE', 'slide.addText', 'text[1].options.bullet'));
   assert.deepEqual(await plan(), result);
@@ -816,4 +824,39 @@ test('compression rejects non-booleans and unknown outputs atomically', async ()
     refusal('UNSUPPORTED_OPTION', 'pres.writeFile', 'outputType'));
   assert.equal(compressedFlags.length, flags);
   assert.deepEqual(await plan(), before);
+});
+
+// src/gen-xml.ts:1206,1279-1284 (PptxGenJS 4.0.1): shape bullet reaches item 0 only, tabStops never
+// reach items that carry options; later items write buNone under a shape bullet.
+test('shape bullet and tabStops with array text follow upstream', async () => {
+  const paras = async (value, opts) => (await text(opts, value)).paragraphs;
+  const NONE = { none: true };
+  const num = { autoNum: { scheme: 'arabicPeriod', startAt: 1 } };
+  const three = await paras([
+    { text: 'A', options: { breakLine: true } }, { text: 'B', options: { breakLine: true } }, { text: 'C' },
+  ], { bullet: { type: 'number' } });
+  assert.deepEqual(three.map(p => p.bullet), [num, NONE, NONE]);
+  assert.deepEqual(three.map(p => [p.marL, p.indent]), [[342900, -342900], [0, 0], [0, 0]]);
+  const two = await paras([{ text: 'A', options: { breakLine: true } }, { text: 'B', options: {} }], { bullet: true });
+  assert.deepEqual(two.map(p => p.bullet), [{ char: { char: '•', sizePct: 100000 } }, NONE]);
+  // Item 0's own `bullet: false` is replaced by the shape bullet.
+  const falsy = await paras([{ text: 'A', options: { bullet: false } }], { bullet: true });
+  assert.deepEqual(falsy[0].bullet, { char: { char: '•', sizePct: 100000 } });
+  // tabStops reach strings, never array items.
+  assert.deepEqual((await paras('A', { tabStops: [{ position: 1 }] }))[0].tabStops, [{ pos: 914400, algn: 'l' }]);
+  assert.ok(!Object.hasOwn((await paras([{ text: 'A' }], { tabStops: [{ position: 1 }] }))[0], 'tabStops'));
+  const tabbed = await paras([{ text: 'A', options: {} }], { tabStops: [{ position: 1 }] });
+  assert.ok(!Object.hasOwn(tabbed[0], 'tabStops'));
+  const levelled = await paras([{ text: 'A', options: { breakLine: true } }, { text: 'B' }],
+    { indentLevel: 1, tabStops: [{ position: 2 }] });
+  assert.deepEqual(levelled.map(p => [p.level, Object.hasOwn(p, 'tabStops')]), [[1, false], [1, false]]);
+  // Strings keep the bullet on every line.
+  assert.deepEqual((await paras('A\nB', { bullet: true })).map(p => p.bullet),
+    Array(2).fill({ char: { char: '•', sizePct: 100000 } }));
+});
+
+// src/gen-xml.ts:937-941: an empty list still writes an empty tabLst.
+test('empty tabStops reaches the plan as an empty list', async () => {
+  const [p] = (await text({ tabStops: [] })).paragraphs;
+  assert.deepEqual(p.tabStops, []);
 });

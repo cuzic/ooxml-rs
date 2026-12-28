@@ -177,11 +177,12 @@ function style(o, prefix, defaults = {}) {
 // raw, so only schema-valid names reach the plan; anything else is refused.
 const schemes = 'alphaLcParenBoth alphaUcParenBoth alphaLcParenR alphaUcParenR alphaLcPeriod alphaUcPeriod arabicParenBoth arabicParenR arabicPeriod arabicPlain romanLcParenBoth romanUcParenBoth romanLcParenR romanUcParenR romanLcPeriod romanUcPeriod circleNumDbPlain circleNumWdBlackPlain circleNumWdWhitePlain arabicDbPeriod arabicDbPlain ea1ChsPeriod ea1ChsPlain ea1ChtPeriod ea1ChtPlain ea1JpnChsDbPeriod ea1JpnKorPlain ea1JpnKorPeriod arabic1Minus arabic2Minus hebrew2Minus thaiAlphaPeriod thaiAlphaParenR thaiAlphaParenBoth thaiNumPeriod thaiNumParenR thaiNumParenBoth hindiAlphaPeriod hindiNumPeriod hindiNumParenR hindiAlpha1Period'.split(' ');
 
-// src/gen-xml.ts:865-866,877-882; src/gen-objects.ts:1063. Values that
-// round to zero are refused rather than collapsed to it.
+// src/gen-xml.ts:865-866,877-882; src/gen-objects.ts:1063. Zero is omitted
+// like upstream; other values that round to zero are refused.
 function spacingPoints(value, key) {
   if (value === undefined) return undefined;
   const n = typeof value === 'string' ? Number(value) : value;
+  if (n === 0) return undefined;
   const pts = Math.round(check(Number.isFinite(n), api, key, value) * 100);
   check(pts >= 1 && pts <= 158400, api, key, value);
   return { points: pts };
@@ -191,6 +192,7 @@ function spacingPoints(value, key) {
 function spacingPercent(value, key) {
   if (value === undefined) return undefined;
   const n = typeof value === 'string' ? Number(value) : value;
+  if (n === 0) return undefined;
   const pct = Math.round(check(Number.isFinite(n), api, key, value) * 100000);
   check(pct >= 1 && pct <= 13200000, api, key, value);
   return { percent: pct };
@@ -218,8 +220,9 @@ function tabStops(value, prefix) {
     }
     const s = options(api, stop, 'tabStop', at);
     const pos = s.position === undefined ? 1 : s.position;
-    check(typeof pos === 'number' && Number.isFinite(pos) && pos > 0, api, at + 'position', s.position);
-    const emu = pos > 100 ? pos : Math.round(pos * 914400);
+    check(typeof pos === 'number' && Number.isFinite(pos) && pos >= 0, api, at + 'position', s.position);
+    // `stop.position || 1`: zero is the 1 in default.
+    const emu = pos === 0 ? 914400 : pos > 100 ? pos : Math.round(pos * 914400);
     check(Number.isInteger(emu) && emu <= 2147483647, api, at + 'position', s.position);
     const algn = s.alignment === undefined ? 'l' : s.alignment;
     check(algn === 'l' || algn === 'ctr' || algn === 'r' || algn === 'dec', api, at + 'alignment', s.alignment);
@@ -242,7 +245,9 @@ function bullet(value, prefix) {
   }
   const b = options(api, value, 'bullet', key + '.');
   const n = typeof b.indent === 'string' ? Number(b.indent) : b.indent;
-  const indent = b.indent === undefined ? 27 : check(Number.isFinite(n) && n > 0, api, key + '.indent', b.indent);
+  // `if (bullet.indent)`: numeric zero is the 27 pt default.
+  const indent = b.indent === undefined || b.indent === 0 ? 27
+    : check(Number.isFinite(n) && n > 0, api, key + '.indent', b.indent);
   const indentEmu = Math.round(indent * 12700);
   const pack = value => ({ value, indentEmu, rawIndent: b.indent });
   if (b.type !== undefined) {
@@ -252,9 +257,10 @@ function bullet(value, prefix) {
     const style = b.style === undefined ? 'arabicPeriod' : b.style;
     check(typeof style === 'string' && schemes.includes(style), api, key + '.style', b.style);
     const startAt = typeof b.startAt === 'string' ? (b.startAt === '' ? NaN : Number(b.startAt)) : b.startAt;
-    check(startAt === undefined || (Number.isInteger(startAt) && startAt >= 1 && startAt <= 32767),
+    check(startAt === undefined || startAt === 0 || (Number.isInteger(startAt) && startAt >= 1 && startAt <= 32767),
       api, key + '.startAt', b.startAt);
-    return pack({ autoNum: { scheme: style, startAt: startAt === undefined ? 1 : startAt } });
+    // `startAt || '1'`: numeric zero is 1.
+    return pack({ autoNum: { scheme: style, startAt: startAt || 1 } });
   }
   check(b.style === undefined, api, key + '.style', b.style);
   check(b.startAt === undefined, api, key + '.startAt', b.startAt);
@@ -343,6 +349,8 @@ function adoptParagraph(paragraph, defaults, own, raw, prefix, indents) {
   }
 }
 
+const NO_BULLET = { value: { none: true }, indentEmu: 0, rawIndent: undefined };
+
 // src/slide.ts:241-244; src/gen-xml.ts:1065,1211-1256,1279,1304
 export function textObject(text, input, size, index) {
   const o = options(api, input);
@@ -366,7 +374,21 @@ export function textObject(text, input, size, index) {
     const prefix = path + 'options.';
     const r = options(api, opts, 'runOptions', prefix);
     const run = style(r, prefix, defaults);
-    const rPara = paragraphOpts(r, prefix);
+    let rPara = paragraphOpts(r, prefix);
+    // src/gen-xml.ts:1206,1279-1284 (checked against 4.0.1 output): in array text only item 0
+    // takes the shape bullet (when its own is falsy), later items write buNone under a shape
+    // bullet, and tabStops never reach array items. Strings take both on every line.
+    let itemDefaults = paraDefaults;
+    if (Array.isArray(text)) {
+      itemDefaults = { ...paraDefaults, tabStops: undefined };
+      const on = b => b && !b.value.none;
+      if (i === 0) {
+        if (!on(rPara.bullet) && on(paraDefaults.bullet)) rPara = { ...rPara, bullet: undefined };
+        else itemDefaults.bullet = undefined;
+      } else {
+        itemDefaults.bullet = rPara.bullet === undefined && on(paraDefaults.bullet) ? NO_BULLET : undefined;
+      }
+    }
     defaults.sz ??= run.sz;
     const align = r.align === undefined ? o.align : r.align;
     const token = align === undefined ? undefined : choice(alignments, align, prefix + 'align');
@@ -381,7 +403,7 @@ export function textObject(text, input, size, index) {
         paragraph = { align: token, runs: [] };
         object.paragraphs.push(paragraph);
       }
-      adoptParagraph(paragraph, paraDefaults, rPara, r, prefix, indents);
+      adoptParagraph(paragraph, itemDefaults, rPara, r, prefix, indents);
       if (line) paragraph.runs.push({ text: line, ...run });
       if (r.breakLine || lines.length > 1) paragraph = undefined;
     }

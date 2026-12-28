@@ -11,7 +11,7 @@ fn empty() -> Value {
     json!({"version":1,"base":null,"created":CREATED,"presentation":{"props":{}},"slides":[]})
 }
 
-static BASE: LazyLock<Vec<u8>> = LazyLock::new(|| build(None, &empty().to_string()).unwrap());
+static BASE: LazyLock<Vec<u8>> = LazyLock::new(|| build(None, &empty().to_string(), None).unwrap());
 static INFO: LazyLock<Value> = LazyLock::new(|| json!(inspect(&BASE).unwrap()));
 
 fn slide(info: &Value, i: usize, objects: Value) -> Value {
@@ -45,7 +45,7 @@ fn ph(i: usize, selector: Value) -> Value {
 
 fn refuse(text: &str, loaded: bool, code: &str, path: &str) {
     let bytes = BASE.clone();
-    let err = build(loaded.then_some(bytes.as_slice()), text).expect_err("unexpected success");
+    let err = build(loaded.then_some(bytes.as_slice()), text, None).expect_err("unexpected success");
     assert_eq!((err.code, err.path.as_str()), (code, path), "{err:?}");
     assert_eq!(bytes, *BASE);
 }
@@ -100,7 +100,7 @@ fn paragraph_formatting() {
         {"tabStops":[],"runs":[{"text":"Tabs"}]},
         {"bullet":{"char":{"char":"–"}},"runs":[{"text":"Unsized"}]}
     ]);
-    let bytes = build(None, &p.to_string()).unwrap();
+    let bytes = build(None, &p.to_string(), None).unwrap();
     let pres = Presentation::from_bytes(bytes).unwrap();
     let xml = String::from_utf8(pres.package().read_part("ppt/slides/slide1.xml").unwrap()).unwrap();
     for token in [
@@ -205,7 +205,7 @@ fn paragraph_format_bounds_accepted() {
         {"bullet":{"autoNum":{"scheme":"arabicPeriod","startAt":1}},
          "runs":[{"text":"one"}]}
     ]);
-    let bytes = build(None, &p.to_string()).unwrap();
+    let bytes = build(None, &p.to_string(), None).unwrap();
     let pres = Presentation::from_bytes(bytes).unwrap();
     let xml = String::from_utf8(pres.package().read_part("ppt/slides/slide1.xml").unwrap()).unwrap();
     for token in ["buSzPct val=\"400000\"", "buSzPct val=\"25000\"",
@@ -226,4 +226,15 @@ fn paragraph_tab_limit_precedes_application() {
     later["objects"][0]["paragraphs"][0]["tabStops"] = json!(stops);
     p["slides"].as_array_mut().unwrap().push(later);
     reject(p, "ValueOutOfRange", "/slides/1/objects/0/paragraphs/0/tabStops");
+}
+#[test]
+fn empty_tab_stops_write_an_empty_list() {
+    let mut p = plan();
+    p["base"] = Value::Null;
+    p["slides"][0]["objects"][0]["paragraphs"] = json!([para_with(json!({"tabStops":[]}))]);
+    let bytes = build(None, &p.to_string(), None).unwrap();
+    let pres = Presentation::from_bytes(bytes).unwrap();
+    let xml = String::from_utf8(pres.package().read_part("ppt/slides/slide1.xml").unwrap()).unwrap();
+    assert!(xml.contains("tabLst"), "{xml}");
+    assert_eq!(xml.matches("<a:tab ").count(), 0, "{xml}");
 }

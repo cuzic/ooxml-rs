@@ -1037,6 +1037,13 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   without a `bullet` option inherit instead of writing upstream's `buNone`
   with zero indents (explicit `false` writes it); `lineSpacing` silently wins
   over `lineSpacingMultiple` on the merged options, as upstream does.
+- Review round 1 (M1, m1): with array text, the shape `bullet` reaches item 0 only
+  (replacing its falsy own `bullet`), later items under a shape bullet write `buNone`, and
+  shape `tabStops` never reach array items (strings take both on every line), as PptxGenJS
+  4.0.1 does. Two runs of one paragraph where upstream would write a second `a:pPr` stay
+  `INVALID_VALUE`. Zero `paraSpaceBefore`/`paraSpaceAfter`/`lineSpacing`/`lineSpacingMultiple`
+  is omitted, `bullet.indent: 0` is 27 pt, `tabStops[].position: 0` is 1 in and numeric
+  `startAt: 0` is 1, as upstream.
 
 ### M1 unit 4 (presentation rtl, theme fonts, compression)
 
