@@ -1147,6 +1147,8 @@ impl Pair {
         // read it): its cell-level predicates are skipped and counted (#735)
         let base_doc = self.base_doc();
         if base_doc.is_none() {
+            // only after a structural op, so a held case is one of `probe_report`'s skipped (PR #757 m2)
+            assert!(!self.struct_log.is_empty(), "the probe refused a case without a structural op\nops: {:#?}", self.applied);
             HELD_TO_P.with(|c| c.set(c.get() + 1));
         }
         if let Some(base_doc) = &base_doc
