@@ -96,10 +96,12 @@ fn dt10_history_noise_across_epochs() {
 
 // ---- DT-11: the frozen kills of NoR2 and CopyNoInheritance ----
 
-fn mutant_rows() -> Vec<(&'static str, ACase, Option<SaveMutant>, Option<SheetMutant>)> {
+fn mutant_rows() -> Vec<(&'static str, ACase, Option<SaveMutant>, Option<SheetMutant>, Counts)> {
     vec![
-        // draw 0 of the NoR2 loop (the Thread fixture, variant 2): a formula removed, a block on a
-        // cell F does not touch whose write-back R2 must restore
+        // draw 0 of the NoR2 loop (the Thread fixture, variant 2), reduced while the kill held: a
+        // formula removed, a closed block on a cell F does not touch whose write-back R2 must
+        // restore. The reduction dropped the structural op (the kill needs no epoch boundary, so
+        // this is the plain NoR2 kill; the across-epoch one is `splice::mutant_r2_removed_is_killed_across_epochs`)
         (
             "dt11x/no_r2",
             ACase {
@@ -110,18 +112,22 @@ fn mutant_rows() -> Vec<(&'static str, ACase, Option<SaveMutant>, Option<SheetMu
             },
             Some(SaveMutant::NoR2),
             None,
+            counts(|c| { c.byte_asserted = 1; c.blocks_closed = 1; c.by_variant[2] = 1 }),
         ),
-        // draw 14 of the CopyNoInheritance loop: a copy of a sheet whose source cell changed
+        // draw 14 of the CopyNoInheritance loop, reduced: a copy of a sheet whose source cell
+        // changed, and a one-call block (kind 3) on the copy's `A2` (the frozen noise cell is moved
+        // from `C1`, which F writes, so that it is placed)
         (
             "dt11x/copy_no_inheritance",
             ACase {
                 fx: Fx::Oracle("A1:C5"),
                 variant: 3,
                 f: vec![AOp::Plain(FOp::Single { pos: 242, call: FCall::Num(3), rt: Some(4) }), AOp::Copy(0)],
-                noise: vec![ANoise { g: NoiseG { cell: 210, block: 3, a: 0, slot: 212 }, slot2: 14, copy: 54 }],
+                noise: vec![ANoise { g: NoiseG { cell: 4, block: 3, a: 0, slot: 212 }, slot2: 14, copy: 1 }],
             },
             None,
             Some(SheetMutant::CopyNoInheritance),
+            counts(|c| { c.byte_asserted = 1; c.blocks_closed = 1; c.copies_ok = 1; c.copy_blocks = 1; c.by_variant[3] = 1 }),
         ),
     ]
 }
@@ -130,11 +136,13 @@ fn mutant_rows() -> Vec<(&'static str, ACase, Option<SaveMutant>, Option<SheetMu
 fn dt11_across_mutant_kills() {
     let rows = mutant_rows();
     assert_eq!(rows.len(), 2);
-    for (name, case, m, sm) in rows {
+    for (name, case, m, sm, want) in rows {
         let mut c = Counts::default();
         check(&case, &mut c, None).unwrap_or_else(|e| panic!("row {name}: unmutated: {e}"));
-        // the row compares: F and L ran, F's op was accepted, a noise block was placed
-        assert_eq!((c.cases, c.skipped), (1, 0), "row {name}: {c:?}");
+        // the row compares: F and L ran, and the noise block was placed (a closed block, and on
+        // the copy where the row says so), not dropped because F writes its cell
+        c.p_only_byte_equal = 0;
+        assert!(same(&c, &want), "row {name}: counts {c:?}, want {want:?}");
         let mut c2 = Counts::default();
         let killed = caught(|| check_with(&case, &mut c2, m, sm).unwrap());
         assert!(killed, "row {name}: the mutant survives");
