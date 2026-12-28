@@ -302,7 +302,7 @@ pub(crate) struct XfContent {
     /// `borderId`, verbatim, sorted by name.
     pub(crate) attrs: Vec<(String, String)>,
     pub(crate) num_fmt: NumFmtRef,
-    pub(crate) font: Part<Font>,
+    pub(crate) font: Part<crate::DeclaredFont>,
     pub(crate) fill: Part<Fill>,
     pub(crate) border: Part<Border>,
     /// The `alignment` attributes, sorted by name.
@@ -1503,6 +1503,12 @@ impl Styles {
     }
 }
 
+/// The font to validate: an undeclared name is not written, so only a declared one is checked.
+fn probe_font(f: &crate::DeclaredFont) -> Font {
+    let name = if f.fields & super::read::DECLARED_FONT_NAME != 0 { f.font.name.clone() } else { "x".into() };
+    Font { name, ..f.font.clone() }
+}
+
 /// The group a preserving edit replaces.
 enum Group<'a> {
     NumFormat(&'a NumFormat),
@@ -1921,11 +1927,7 @@ impl Planner {
         let probe = Format {
             font: match group {
                 Group::Font(f) => Some((*f).clone()),
-                // an undeclared name is not written, so only a declared one is validated
-                Group::DeclaredFont(f) => Some(Font {
-                    name: if f.fields & super::read::DECLARED_FONT_NAME != 0 { f.font.name.clone() } else { "x".into() },
-                    ..f.font.clone()
-                }),
+                Group::DeclaredFont(f) => Some(probe_font(f)),
                 _ => None,
             },
             fill: match group {
@@ -2017,9 +2019,9 @@ impl Planner {
         let font = match &c.font {
             Part::Base(i) => self.base_ref(Which::Fonts, *i, base.fonts)?,
             Part::Session(f) => {
-                probe(Format { font: Some(f.clone()), ..Format::default() })?;
+                probe(Format { font: Some(probe_font(f)), ..Format::default() })?;
                 self.ensure_reserved(wb, Which::Fonts)?;
-                self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font(p, f))?
+                self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font_with(p, &f.font, f.fields))?
             }
         };
         let fill = match &c.fill {
@@ -2208,7 +2210,10 @@ impl Workbook {
         let font = if font < base.fonts {
             Part::Base(font)
         } else {
-            Part::Session(super::read::font_from_node(node("fonts", font)?).ok_or_else(|| unreadable("fonts", font))?)
+            // `outline`/`shadow` cannot be written back (`build_font_with`), so such a font is not a value
+            let declared = super::read::declared_font_from_node(node("fonts", font)?)
+                .filter(|d| d.fields & (super::read::DECLARED_FONT_OUTLINE | super::read::DECLARED_FONT_SHADOW) == 0);
+            Part::Session(declared.ok_or_else(|| unreadable("fonts", font))?)
         };
         let fill = if fill < base.fills {
             Part::Base(fill)
