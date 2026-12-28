@@ -198,6 +198,16 @@ impl Document {
             return Ok(part);
         }
 
+        self.stage_new_word_part(plan, local, xml, relationship).map(|(part, _)| part)
+    }
+
+    pub(crate) fn stage_new_word_part(
+        &self,
+        plan: &mut RegistryPlan,
+        local: &str,
+        xml: XmlDocument,
+        relationship: &str,
+    ) -> Result<(String, String)> {
         let content_type = format!("{CONTENT}.{local}+xml");
         let name = match plan.add_part(
             &self.pkg,
@@ -216,13 +226,13 @@ impl Document {
             )?,
             result => result?,
         };
-        plan.add_relationship(
+        let id = plan.add_relationship(
             &self.pkg,
             Some(self.main_part_name()),
             relationship,
             Target::Part(name.clone()),
         )?;
-        Ok(name)
+        Ok((name, id))
     }
 
     fn add_note(

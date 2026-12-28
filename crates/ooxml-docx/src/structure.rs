@@ -20,7 +20,7 @@ use crate::fields::Operation;
 use crate::format::{Kind, Planner, Prop, apply_section};
 use crate::names::is;
 use crate::replace::mark_run_properties;
-use crate::story::{ParaRef, RunRef, StoryIndex, StoryKind};
+use crate::story::{HeaderFooterType, ParaRef, RunRef, StoryIndex, StoryKind};
 use crate::styles::StyleKind;
 use crate::text::{Piece, map_text};
 use crate::format::{ContainerPlan, ParagraphFormat, RunFormat, apply_ppr, apply_rpr, plan_paragraph, plan_run};
@@ -1375,4 +1375,131 @@ impl Document {
         }
         Ok(())
     }
+}
+
+// ADR-0038 G5. Work on a clone of the main part so even a failed
+// namespace or slot check leaves both the tree and registries untouched.
+fn write_story_reference<C: ChildOf<SectionProperties>>(
+    mut sect: LensMut<'_, SectionProperties>,
+    existing: Option<usize>,
+    ty: &str,
+    id: &str,
+    decls: &[NsDecl<'_>],
+) -> Result<()> {
+    if let Some(i) = existing {
+        sect.into_child_at::<C>(i).expect("matched reference").set_attr(R_ID, id)?;
+    } else {
+        let mut reference = sect.insert_with_ns::<C>(decls)?;
+        reference.set_attr(w("type"), ty)?;
+        reference.set_attr(R_ID, id)?;
+    }
+    Ok(())
+}
+
+impl Document {
+    /// Adds a header with one empty paragraph at index zero. Later sections
+    /// inherit it until another header of this kind is specified. Replacing
+    /// a direct reference keeps the old part and relationship even if unused.
+    /// First and even headers require titlePg and evenAndOddHeaders respectively
+    /// for display. Neither setting is changed.
+    pub fn add_header(&mut self, section: usize, kind: HeaderFooterType) -> Result<StoryIndex> {
+        self.add_header_footer(section, kind, StoryKind::Header)
+    }
+
+    /// Adds a footer with one empty paragraph at index zero. Later sections
+    /// inherit it until another footer of this kind is specified. Replacing
+    /// a direct reference keeps the old part and relationship even if unused.
+    /// As with [Self::add_header], display settings are left unchanged.
+    pub fn add_footer(&mut self, section: usize, kind: HeaderFooterType) -> Result<StoryIndex> {
+        self.add_header_footer(section, kind, StoryKind::Footer)
+    }
+
+    fn add_header_footer(&mut self, section: usize, kind: HeaderFooterType, story: StoryKind) -> Result<StoryIndex> {
+        self.write_gate_for(Operation::Structure)?;
+        let paths = self.section_paths()?;
+        let Some(path) = paths.get(section) else {
+            if section == paths.len() && paths.last().is_none_or(|p| p.len() != 2) {
+                return Err(Error::NoSectionProperties);
+            }
+            return Err(Error::NoSuchSection(section));
+        };
+        let (local, root, reference) = match story {
+            StoryKind::Header => ("header", "hdr", HeaderReference::QNAME),
+            StoryKind::Footer => ("footer", "ftr", FooterReference::QNAME),
+            _ => unreachable!(),
+        };
+        let ty = match kind {
+            HeaderFooterType::Default => "default",
+            HeaderFooterType::First => "first",
+            HeaderFooterType::Even => "even",
+        };
+        let main = self.main_part_name();
+        let doc = self.pkg.parsed_part(main).expect("main part parsed");
+        let sect = node_at(doc.root(), path);
+        if sect.elements().any(|e| e.is(w("sectPrChange"))) {
+            return Err(Error::TrackedPropertyChange { element: "w:sectPrChange" });
+        }
+        let mut refs = sect.indexed_elements().filter(|(_, e)| {
+            e.is(reference) && e.attr(w("type")).unwrap_or("default") == ty
+        });
+        let existing = refs.next();
+        if refs.next().is_some() {
+            return Err(Error::DuplicateProperty { name: format!("w:{local}Reference") });
+        }
+        drop(refs);
+        if let Some((_, r)) = existing {
+            let id = r.attr(R_ID).unwrap_or_default();
+            if self.pkg.relationships(main)?.by_id(id).is_none() {
+                return Err(Error::RelIdReferenced { id: id.to_owned() });
+            }
+        }
+        let mut xml = self.new_wml_xml(root)?;
+        if story == StoryKind::Header {
+            xml.lens_mut::<Header>()?.insert::<P>()?;
+        } else {
+            xml.lens_mut::<Footer>()?.insert::<P>()?;
+        }
+        let mut plan = RegistryPlan::new(&self.pkg);
+        let (part, id) = self.stage_new_word_part(&mut plan, local, xml, &format!("{NS_R}/{local}"))?;
+        check_story_id(doc.root(), &id)?;
+        let decls: &[NsDecl<'_>] = if crate::format::prefix_in_scope(doc.root(), path, NS_R) {
+            &[]
+        } else {
+            &[NsDecl { prefix: "r", uri: NS_R }]
+        };
+        let mut edited = doc.clone();
+        let lens = sect_lens(&mut edited, path)?;
+        let i = existing.map(|(i, _)| i);
+        if story == StoryKind::Header {
+            write_story_reference::<HeaderReference>(lens, i, ty, &id, decls)?;
+        } else {
+            write_story_reference::<FooterReference>(lens, i, ty, &id, decls)?;
+        }
+        plan.stage_part(&self.pkg, main, edited)?;
+        self.pkg.apply(plan)?;
+        Ok(self.append_header_footer_story(story, part))
+    }
+}
+
+fn check_story_id(root: &RawNode, id: &str) -> Result<()> {
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if n.attrs().iter().any(|a| a.name().ns() == NS_R && a.value().eq_ignore_ascii_case(id)) {
+            return Err(Error::RelIdReferenced { id: id.to_owned() });
+        }
+        stack.extend(n.elements());
+    }
+    Ok(())
+}
+
+// Core already skips these values when allocating an id. Exercise the
+// defensive check with a deliberately conflicting candidate.
+#[test]
+fn conflicting_story_id() {
+    let body = format!(r#"<w:p xmlns:r="{NS_R}" r:embed="RID1"/><w:sectPr/>"#);
+    let input = crate::test_package::docx(&body, None);
+    let doc = Document::from_bytes(input.clone()).unwrap();
+    let root = doc.story_root_node(StoryIndex::MAIN);
+    std::assert_matches!(check_story_id(root, "rId1"), Err(Error::RelIdReferenced { .. }));
+    assert_eq!(doc.to_bytes().unwrap(), input);
 }

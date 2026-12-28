@@ -1192,3 +1192,19 @@ with start overrides in level order. A missing or ambiguous definition gives
 starts exceeding i32::MAX and numeric references outside %1–%9 give
 `InvalidValue`. Invalid XML characters give `InvalidXmlChar`. Existing format,
 registry and write gate refusals apply before committing either operation.
+
+### ADR-0038 G5 — creating section headers and footers
+
+`Document::add_header(section, kind)` and `add_footer` use the §10 structure gate
+and the explicit section numbering of `format_section`. Following §§1–2, stage a
+fresh WML part (one empty paragraph), its content type and main relationship,
+and the edited main tree in one registry plan. Try `word/header.xml` or
+`word/footer.xml` first and use numbered names on collision. Return the appended
+`StoryIndex` and recompute section uses, including inheritance until the next
+direct reference of that kind (ECMA-376 Part 1 §17.10.5). Replace only the id
+of a matching direct reference and retain the old part and relationship even
+if unused. First and even references do not enable titlePg or evenAndOddHeaders.
+
+Section lookup errors, sectPrChange, duplicate matching references, an unknown
+old relationship id, a new id already used in any main-part relationships
+attribute, Layer 2 errors and registry refusals leave the package unchanged.

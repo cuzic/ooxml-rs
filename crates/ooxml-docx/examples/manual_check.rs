@@ -461,11 +461,19 @@ fn phase2_part1(out: &Path, push: &mut dyn FnMut(&'static str, &'static str, Str
             title_page: Prop::Set(i == 1),
         })?;
     }
+    // Exercise inheritance and a first-page override in the same two sections.
+    use ooxml_docx::{HeaderFooterType as Hf, TextOptions};
+    for (section, kind, text) in [(0, Hf::Default, "Shared"), (0, Hf::First, "First"), (0, Hf::Even, "Even"), (1, Hf::First, "Landscape")] {
+        let story = doc.add_header(section, kind)?;
+        doc.set_paragraph_text(ParaRef::new(story, 0), text, &TextOptions::default())?;
+    }
+    let footer = doc.add_footer(0, Hf::Default)?;
+    doc.set_paragraph_text(ParaRef::new(footer, 0), "Shared footer", &TextOptions::default())?;
     save(&doc, out, "57-section-format.docx")?;
     push(
         "57-section-format.docx", "",
-        "Formatted two sections with different paper sizes and margins.".into(),
-        "Paragraphs 1–2 are portrait Letter. Paragraphs 3–4 start on an odd landscape A4 page with a wider left margin and Different First Page enabled.",
+        "Formatted two sections with different paper sizes and margins. Added shared headers and a footer with a first-page header override.".into(),
+        "Paragraphs 1–2 are portrait Letter. Paragraphs 3–4 start on an odd landscape A4 page with a wider left margin and Different First Page enabled. The portrait page shows Shared and Shared footer. The first landscape page shows Landscape.",
     );
     // 21/22: nextPage and continuous breaks in a landscape section with page numbering starting at 5
     for (file, kind, label) in [
