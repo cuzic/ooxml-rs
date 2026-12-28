@@ -184,8 +184,10 @@ fn guarded(edit: impl FnOnce(&mut Journal), taken: u64) {
     edit(&mut j);
     let hits = SST_SCAN_HITS.get();
     let with = dump(SharedStrings::activate_with(&mut j.shadow, true));
-    assert_eq!(SST_SCAN_HITS.get() - hits, taken);
+    let took = SST_SCAN_HITS.get() - hits;
+    // the values first: a guard's mutant shows as a wrong count, not only as a sheet taken
     assert_eq!(with, dump(SharedStrings::activate(&mut j.shadow)));
+    assert_eq!(took, taken);
     VERIFY_SST_SCAN.set(true);
 }
 
