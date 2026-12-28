@@ -453,6 +453,7 @@ fn mutant_output_memo_before_c7_is_caught_by_the_verification() {
         put(&mut j, on(0, 0, 0, CellCall::Font(bold())));
         j.save().unwrap();
         j.mutant = Some(SaveMutant::OutputMemoBeforeC7);
+        crate::mutant_env::own();
         put(&mut j, on(0, 9, 5, CellCall::Number(4.0)));
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j.save().map(drop)))
             .err()

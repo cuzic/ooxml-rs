@@ -343,6 +343,32 @@ impl Staged {
     }
 }
 
+/// The mutants in force: the one a test set on this journal, else `OOXML_MUTANT`'s (`mutant_env`).
+#[cfg(test)]
+impl Journal {
+    fn barrier_mutant(&self) -> Option<tests::barrier::BarrierMutant> {
+        self.barrier_mutant.or_else(crate::mutant_env::default)
+    }
+    fn mutant(&self) -> Option<commit::SaveMutant> {
+        self.mutant.or_else(crate::mutant_env::default)
+    }
+    fn norm_mutant(&self) -> Option<normalized::NormMutant> {
+        self.norm_mutant.or_else(crate::mutant_env::default)
+    }
+    fn structural_mutant(&self) -> Option<tests::structural::StructuralMutant> {
+        self.structural_mutant.or_else(crate::mutant_env::default)
+    }
+    fn sheet_mutant(&self) -> Option<sheets::SheetMutant> {
+        self.sheet_mutant.or_else(crate::mutant_env::default)
+    }
+    fn splice_mutant(&self) -> Option<tests::splice::SpliceMutant> {
+        self.splice_mutant.or_else(crate::mutant_env::default)
+    }
+    fn trunc_mutant(&self) -> Option<truncate::TruncMutant> {
+        self.trunc_mutant.or_else(crate::mutant_env::default)
+    }
+}
+
 impl Journal {
     pub(crate) fn open(base: impl Into<Arc<[u8]>>) -> Result<Journal> {
         let base: (Arc<[u8]>, ooxml_core::ArchiveId) = (base.into(), ooxml_core::ArchiveId::fresh());
@@ -692,7 +718,7 @@ impl Journal {
         fresh: Option<&[Run]>,
     ) -> std::result::Result<Accepted, JournalError> {
         #[cfg(test)]
-        let allow_unsalted = self.barrier_mutant == Some(tests::barrier::BarrierMutant::AllowUnsalted);
+        let allow_unsalted = self.barrier_mutant() == Some(tests::barrier::BarrierMutant::AllowUnsalted);
         #[cfg(not(test))]
         let allow_unsalted = false;
         if let OpKind::Barrier { call, .. } = &input.kind
@@ -1059,8 +1085,8 @@ impl Journal {
             assert_eq!(grew_styles, before != after);
         }
         #[cfg(test)]
-        let grew_styles = (grew_styles && self.trunc_mutant != Some(truncate::TruncMutant::FastNoGrowthMark))
-            || (self.quiet_keys && self.trunc_mutant == Some(truncate::TruncMutant::ForceKeptStyleGrowth));
+        let grew_styles = (grew_styles && self.trunc_mutant() != Some(truncate::TruncMutant::FastNoGrowthMark))
+            || (self.quiet_keys && self.trunc_mutant() == Some(truncate::TruncMutant::ForceKeptStyleGrowth));
         self.tracked.extend(fresh);
         let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
         for key in self.keys_of(&op) {
@@ -1235,7 +1261,7 @@ impl Journal {
             });
         }
         #[cfg(test)]
-        let keep_text = self.barrier_mutant != Some(tests::barrier::BarrierMutant::ReplayCanonical);
+        let keep_text = self.barrier_mutant() != Some(tests::barrier::BarrierMutant::ReplayCanonical);
         #[cfg(not(test))]
         let keep_text = true;
         if keep_text && parse_ranges(&spec.text).as_deref() == Some(now.as_slice()) {
@@ -1257,7 +1283,7 @@ impl Journal {
         let listed: Result<Vec<CellIndex>> = match call {
             BarrierCall::SetHyperlink(_, opts) if opts.text.is_some() => {
                 #[cfg(test)]
-                if self.barrier_mutant == Some(tests::barrier::BarrierMutant::LinkTargetLast) {
+                if self.barrier_mutant() == Some(tests::barrier::BarrierMutant::LinkTargetLast) {
                     return Ok(parsed().map(|r| r.last).into_iter().collect());
                 }
                 Ok(parsed().map(|r| r.first).into_iter().collect())
@@ -1275,7 +1301,7 @@ impl Journal {
             // `Table::write_candidates`
             BarrierCall::AddTable(t) => {
                 #[cfg(test)]
-                if self.barrier_mutant == Some(tests::barrier::BarrierMutant::TableNoTargets) {
+                if self.barrier_mutant() == Some(tests::barrier::BarrierMutant::TableNoTargets) {
                     return Ok(Vec::new());
                 }
                 Ok(t.write_candidates())
@@ -1373,7 +1399,7 @@ impl Journal {
         #[allow(unused_mut)]
         let mut cells = cells.unwrap_or_default();
         #[cfg(test)]
-        match self.barrier_mutant {
+        match self.barrier_mutant() {
             // no target at all: nothing is snapshotted, tracked or restored
             Some(tests::barrier::BarrierMutant::NoTargets) => cells.clear(),
             // a merge_clearing that forgets the first hidden cell
@@ -1408,7 +1434,7 @@ impl Journal {
                     let result = (|| {
                         if prefix.is_none() {
                             #[cfg(test)]
-                            if self.barrier_mutant == Some(tests::barrier::BarrierMutant::TableProjectionFails) {
+                            if self.barrier_mutant.or_else(crate::mutant_env::default) == Some(tests::barrier::BarrierMutant::TableProjectionFails) {
                                 return Err(Error::Malformed("injected table projection failure".into()));
                             }
                             prefix = Some(Self::table_validation_prefix(
@@ -1463,7 +1489,7 @@ impl Journal {
         // name op (ADR-0031 §3 "Interactions", Q5); it has no targets for R2 to restore. A call
         // that staged nothing changed no value: it keeps the epoch, as a name no-op (§2.5)
         #[cfg(test)]
-        let filter_epoch = self.sheet_mutant != Some(sheets::SheetMutant::AutofilterNoEpoch);
+        let filter_epoch = self.sheet_mutant() != Some(sheets::SheetMutant::AutofilterNoEpoch);
         #[cfg(not(test))]
         let filter_epoch = true;
         if filter_epoch && filter_staged {
@@ -1479,7 +1505,7 @@ impl Journal {
         #[cfg(test)]
         let op = self.tab_color_mutant(input, op);
         #[cfg(test)]
-        let keyed = self.barrier_mutant != Some(tests::barrier::BarrierMutant::NoKey);
+        let keyed = self.barrier_mutant() != Some(tests::barrier::BarrierMutant::NoKey);
         #[cfg(not(test))]
         let keyed = true;
         if keyed {
@@ -1616,7 +1642,7 @@ impl Journal {
             // a restore ends the current difference only: a carried mark
             // stays (§4.4, review round 8 M3)
             #[cfg(test)]
-            if self.structural_mutant == Some(tests::structural::StructuralMutant::RestoreClearsCarried) {
+            if self.structural_mutant.or_else(crate::mutant_env::default) == Some(tests::structural::StructuralMutant::RestoreClearsCarried) {
                 self.carried.remove(&key);
             }
             t.differs = false;
@@ -1681,7 +1707,7 @@ impl Journal {
         } else {
             t.differs = true;
             #[cfg(test)]
-            if self.mutant == Some(commit::SaveMutant::R3MissingIsContent)
+            if self.mutant.or_else(crate::mutant_env::default) == Some(commit::SaveMutant::R3MissingIsContent)
                 && !content_written
                 && !t.state.present
                 && cur.present
@@ -1696,7 +1722,7 @@ impl Journal {
                 let seeded_by_mutant = {
                     use commit::SaveMutant as M;
                     *p == t.base_p
-                        && ((self.mutant == Some(M::R3HandoffSeeded) && !named) || (self.mutant == Some(M::R3SeedRaw) && named))
+                        && ((self.mutant.or_else(crate::mutant_env::default) == Some(M::R3HandoffSeeded) && !named) || (self.mutant.or_else(crate::mutant_env::default) == Some(M::R3SeedRaw) && named))
                 };
                 #[cfg(not(test))]
                 let seeded_by_mutant = false;

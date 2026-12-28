@@ -52,6 +52,7 @@ fn the_prefix_comparison_at_the_step_sees_the_stale_cache_mutant() {
             p.prefix_check_under_mutant = true;
             if mutant {
                 p.j.sheet_mutant = Some(crate::journal::sheets::SheetMutant::ChartReadsStaleCache);
+                crate::mutant_env::own();
             }
             p.step(num("A2", 9.0)).unwrap();
             let chart = crate::Chart::new(crate::ChartType::Column).series(crate::Series::values("Sheet1!$G$2:$G$3"));

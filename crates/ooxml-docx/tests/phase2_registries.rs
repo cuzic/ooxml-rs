@@ -6,7 +6,7 @@ use std::assert_matches;
 
 use common::*;
 use ooxml_docx::{
-    Alignment, BookmarkRange, Document, Error, Highlight, ListTemplate, ParaRef, ParagraphFormat, Prop, ReplaceOptions, RunFormat,
+    Alignment, BookmarkRange, Document, Error, Highlight, LevelSpec, LevelSuffix, ListTemplate, NumberFormat, ParaRef, ParagraphFormat, Prop, ReplaceOptions, RunFormat,
     StoryIndex, StyleKind, StyleSpec,
 };
 
@@ -418,6 +418,11 @@ fn phase2_operation_gates() {
         refusals(&mut doc, |d| d.create_list(ListTemplate::Decimal)),
         Error::StaleFieldRisk { .. }
     );
+    assert_matches!(
+        refusals(&mut doc, |d| d.add_abstract_numbering(&[level(0, NumberFormat::Decimal, "%1")])),
+        Error::StaleFieldRisk { .. }
+    );
+    assert_matches!(refusals(&mut doc, |d| d.add_numbering_instance(0, &[])), Error::StaleFieldRisk { .. });
     assert_matches!(refusals(&mut doc, |d| d.apply_list(p(0), 1, 0)), Error::StaleFieldRisk { .. });
     assert_matches!(refusals(&mut doc, |d| d.restart_list(p(0), 1)), Error::StaleFieldRisk { .. });
     assert_matches!(refusals(&mut doc, |d| d.remove_from_list(p(0))), Error::StaleFieldRisk { .. });
@@ -1112,4 +1117,97 @@ fn builtin_style_refusals() {
     assert_matches!(gated("<w:trackRevisions/>"), Error::TrackRevisionsOn);
     assert_matches!(gated("<w:documentProtection w:edit='readOnly' w:enforcement='1'/>"), Error::DocumentProtected { .. });
     assert_matches!(refusals(&mut open("<w:p/>", &[]), |d| d.add_builtin_style(&style("Title"))), Error::NoStylesPart);
+}
+
+fn level(level: u8, format: NumberFormat, text: &str) -> LevelSpec {
+    LevelSpec {
+        level, format, text: text.into(), start: None, alignment: None, suffix: None, is_legal: false,
+        paragraph: ParagraphFormat::default(),
+        run: RunFormat::default(),
+    }
+}
+
+#[test]
+fn custom_numbering_round_trip() {
+    let input = package(&document_xml("<w:p/><w:p/>"), &[]);
+    let build = || {
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        let mut decimal = level(0, NumberFormat::Decimal, "%1.");
+        decimal.start = Some(3);
+        decimal.alignment = Some(Alignment::Right);
+        decimal.suffix = Some(LevelSuffix::Space);
+        decimal.is_legal = true;
+        decimal.paragraph.indent_left = Prop::Set(720);
+        decimal.run.fonts.ascii = Prop::Set("Arial".into());
+        let mut bullet = level(2, NumberFormat::Bullet, "•");
+        bullet.run.bold = Prop::Clear;
+        bullet.paragraph.indent_left = Prop::Clear;
+        let id = doc.add_abstract_numbering(&[bullet, decimal, level(1, NumberFormat::LowerLetter, "%2)")]).unwrap();
+        assert_eq!(id, 0);
+        let a = doc.add_numbering_instance(id, &[]).unwrap();
+        let b = doc.add_numbering_instance(id, &[(1, 7), (0, 0)]).unwrap();
+        assert_eq!((a, b), (1, 2));
+        doc.apply_list(p(0), a, 2).unwrap();
+        doc.apply_list(p(1), b, 1).unwrap();
+        doc.to_bytes().unwrap()
+    };
+    let bytes = build();
+    assert_eq!(bytes, build());
+    let doc = Document::from_bytes(bytes).unwrap();
+    let output = xml(&doc, "word/numbering.xml");
+    roxmltree::Document::parse(&output).unwrap();
+    assert!(output.contains(concat!(
+        r#"<w:multiLevelType w:val="hybridMultilevel"/><w:lvl w:ilvl="0"><w:start w:val="3"/>"#,
+        r#"<w:numFmt w:val="decimal"/><w:isLgl/><w:suff w:val="space"/><w:lvlText w:val="%1."/><w:lvlJc w:val="right"/>"#,
+        r#"<w:pPr><w:ind w:left="720"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial"/></w:rPr></w:lvl>"#,
+        r#"<w:lvl w:ilvl="1"><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%2)"/></w:lvl>"#,
+        r#"<w:lvl w:ilvl="2"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl></w:abstractNum>"#,
+        r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="0"/>"#,
+        r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="0"/></w:lvlOverride>"#,
+        r#"<w:lvlOverride w:ilvl="1"><w:startOverride w:val="7"/></w:lvlOverride></w:num>"#
+    )), "{output}");
+    let main = xml(&doc, MAIN);
+    assert!(main.contains(r#"<w:ilvl w:val="2"/><w:numId w:val="1"/>"#));
+    assert!(main.contains(r#"<w:ilvl w:val="1"/><w:numId w:val="2"/>"#));
+}
+
+#[test]
+fn custom_numbering_preserves_loaded_definitions() {
+    let old = "<w:abstractNum w:abstractNumId='4'> <w:nsid w:val='00000001'/></w:abstractNum>";
+    let num = "<w:num w:numId='8'><w:abstractNumId w:val='4'/></w:num>";
+    let source = story_xml("numbering", &format!("{old}{num}"));
+    let mut doc = open("<w:p/>", &[("numbering", "n.xml", &source)]);
+    let before = doc.to_bytes().unwrap();
+    assert_eq!(doc.add_numbering_instance(4, &[(8, i32::MAX as u32)]).unwrap(), 9);
+    assert_eq!(doc.add_abstract_numbering(&[level(8, NumberFormat::Decimal, "%9%")]).unwrap(), 5);
+    let output = xml(&doc, "word/n.xml");
+    assert!(output.contains(old) && output.contains(num));
+    assert!(output.contains(r#"<w:nsid w:val="00000002"/>"#));
+    assert!(output.contains(r#"<w:num w:numId="9"><w:abstractNumId w:val="4"/>"#));
+    unchanged_parts(&doc, &before, &["word/n.xml"]);
+}
+
+#[test]
+fn custom_numbering_refusals() {
+    let mut doc = open("<w:p/>", &[]);
+    let spec = |i, text| level(i, NumberFormat::Decimal, text);
+    let mut large = spec(0, "%1");
+    large.start = Some(1 << 31);
+    for levels in [
+        vec![], vec![spec(9, "")], vec![spec(1, ""), spec(1, "")], vec![large],
+        vec![spec(0, "%1.%0")], vec![spec(0, "%10")],
+    ] {
+        assert_matches!(refusals(&mut doc, |d| d.add_abstract_numbering(&levels)), Error::InvalidValue { .. });
+    }
+    assert_matches!(refusals(&mut doc, |d| d.add_abstract_numbering(&[spec(0, "\0")])), Error::InvalidXmlChar { .. });
+    assert_matches!(refusals(&mut doc, |d| d.add_numbering_instance(0, &[])), Error::InvalidNumbering);
+    let source = story_xml("numbering", "<w:abstractNum w:abstractNumId='0'/>");
+    let mut doc = open("<w:p/>", &[("numbering", "n.xml", &source)]);
+    assert_matches!(refusals(&mut doc, |d| d.add_numbering_instance(1, &[])), Error::InvalidNumbering);
+    for overrides in [vec![(9, 1)], vec![(0, 1 << 31)], vec![(0, 1), (0, 2)]] {
+        assert_matches!(refusals(&mut doc, |d| d.add_numbering_instance(0, &overrides)), Error::InvalidValue { .. });
+    }
+    let duplicate = story_xml("numbering", "<w:abstractNum w:abstractNumId='0'/><w:abstractNum w:abstractNumId='00'/>");
+    let mut doc = open("<w:p/>", &[("numbering", "n.xml", &duplicate)]);
+    assert_matches!(refusals(&mut doc, |d| d.add_numbering_instance(0, &[])), Error::InvalidNumbering);
 }

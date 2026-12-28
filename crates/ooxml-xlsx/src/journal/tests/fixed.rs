@@ -1123,6 +1123,7 @@ fn add_table_projection_failure_is_internal_and_leaves_state_unchanged() {
     let before_state = state_of_journal(&pair.j);
     let next = pair.j.next_seq;
     pair.j.barrier_mutant = Some(BarrierMutant::TableProjectionFails);
+    crate::mutant_env::own();
     let result = pair.j.append(Api::Native, group_array_result_totals_table());
     std::assert_matches!(
         result,

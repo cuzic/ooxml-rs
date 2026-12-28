@@ -385,6 +385,17 @@ paragraph or after a given run.
   checks, so no image is inserted inside a field result, a revision or a content control.
 - **Gates:** W1 and W3. W2 per ADR-0007 §6 with a new **structure** column (§10).
 
+#### Post-acceptance note: image options and BMP（ADR-0038 G8）
+
+`insert_image_with` takes `ImageOptions` with size, alt text, signed i32 rotation
+(in 60,000ths of a degree) and horizontal and vertical flips. JS converts and normalizes
+degrees. Rust omits zero rotation and false flips on `pic:spPr/a:xfrm`, preserving
+`insert_image` output. BMP (`BM`, `image/bmp`, `.bmp`) uses BITMAPINFOHEADER dimensions
+(absolute height for top-down rows) and PNG-style pixels-per-metre rounding.
+Truncated headers and nonpositive widths or zero heights yield `UnsupportedImage`.
+Table cells use their containing story's relationships. Headers, footers, footnotes
+and endnotes each relate to the shared media from their own part.
+
 ### 4. Hyperlinks
 
 - **External:** `w:hyperlink r:id` with a new relationship (`…/hyperlink`,
@@ -1007,6 +1018,24 @@ Recorded with the implementation (`impl/docx-phase2`); additive or clarifying.
   - One image per story: 2,192 inserted.
   - After saving and reopening there was no panic, no reopen failure and no text mismatch.
 
+### ADR-0038 G4a — section formatting (§6)
+
+`Document::section_count` and `section(i)` number the explicit `w:p/w:pPr/w:sectPr`
+of direct body paragraphs from zero in document order, followed by the last body-level
+`w:sectPr`. A `Section` exposes its `index()` and `raw()` node. A missing final property
+element has no number (`NoSectionProperties` on an attempted edit there, otherwise
+`NoSuchSection` for an invalid index). A break inside a table or content control makes
+numbering unsupported (count zero, lookup None, edits refused with `UnsupportedContext`).
+
+`Document::format_section(i, &SectionFormat)` uses the structure gate. Each of
+`PageSize` (optional `Orientation`, dimensions never swapped), `PageMargins` (all seven
+twip values), `SectionBreak` and the title-page flag supports Keep, Set and Clear.
+An omitted orientation in a supplied size removes the attribute. Clearing the break
+type restores nextPage. Refuse tracked section properties (`TrackedPropertyChange`),
+duplicate singleton children (`DuplicateProperty`) and missing namespace bindings
+for new attributes (`NamespaceNotInScope`). Validate insertions before applying the
+edited part. No other section or registry changes.
+
 ## Sources
 
 - Spike: `spikes/docx-phase2/README.md`, `registries.py`, `needs.py` and, since revision 2,
@@ -1127,3 +1156,52 @@ The schema admits the full u32 input range for percentages, twips and heights.
 Empty dimensions and zero spans give `InvalidValue`. A row must cover exactly
 the grid and each continuation must match the start column and span of a restart
 or continuation immediately above it, otherwise insertion returns `InconsistentGrid`.
+
+### ADR-0038 G2b — formatted paragraph and run insertion (§9.1)
+
+`Document::insert_paragraph_with(Place, &NewParagraph)` uses the structure gate
+and the placement, container and final section transfer rules of §9.1. An empty
+run list creates an empty paragraph. Paragraph and character style ids resolve
+against the existing styles of the corresponding kind. Direct formatting uses
+the ADR-0007 planners on absent property containers, so Keep and Clear add
+nothing.
+
+`Document::insert_runs(RunPosition, &[NewRun])` inserts in order at paragraph
+end or after a direct run and returns the first new run. It shares image
+placement checks (including NestedHyperlink). The text gate applies unless
+any explicit break is Page or Column, which requires the structure gate.
+RunPiece supports text (including the usual tab and newline mapping), Tab
+and Break (Line, Page, Column).
+
+An empty insert_runs slice, a run without pieces or an empty Text is
+InvalidValue. Both operations preflight all runs before writing, including
+style resolution, formatting, XML characters, depth and namespace bindings.
+All existing placement and validation errors leave the input unchanged.
+
+### ADR-0038 G3b — Table and cell formatting (post-acceptance)
+
+`insert_table` accepts optional `TableSpec.borders` (`TableBorders`), `shading`
+(`Shading`) and `cell_margins` (`CellMargins`). Each `CellSpec` can override these
+with `borders` (`CellBorders`), `shading` and `margins`. Both border sets use
+`Border` for top, left, bottom, right, inside_h and inside_v. Cells also support
+tl2br and tr2bl. Margins use `TableWidth` on the four physical sides.
+Absent sides and empty groups are omitted. The writer uses paragraph border
+and shading attributes and ECMA sequence order, without start/end or theme
+attributes. The existing depth check includes the extra level for cell sides
+and refuses with `Core(TooDeep)` before insertion. Grid checks are unchanged.
+
+### Post-acceptance note — ADR-0038 G6
+
+§5a gains two Structure operations. `add_abstract_numbering(&[LevelSpec])`
+returns an `AbstractNumId` and creates the numbering part if needed. It writes
+only the specified levels in ascending order, with built-in `NumberFormat`
+values (excluding custom), optional `LevelSuffix`, alignment, start, legal
+numbering and paragraph/run formatting planned against empty containers.
+Its deterministic nsid is the first unused eight-digit hexadecimal value
+starting at 1, with zero last. `create_list` retains random nsids.
+`add_numbering_instance(AbstractNumId, &[(u8, u32)])` returns a fresh `NumId`
+with start overrides in level order. A missing or ambiguous definition gives
+`InvalidNumbering`. Empty definitions, repeated or out-of-range levels (0–8),
+starts exceeding i32::MAX and numeric references outside %1–%9 give
+`InvalidValue`. Invalid XML characters give `InvalidXmlChar`. Existing format,
+registry and write gate refusals apply before committing either operation.

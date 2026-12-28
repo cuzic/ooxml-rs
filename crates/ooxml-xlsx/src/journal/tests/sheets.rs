@@ -62,6 +62,7 @@ fn j() -> Journal {
 
 fn mutant(j: &mut Journal, m: SheetMutant) {
     j.sheet_mutant = Some(m);
+    crate::mutant_env::own();
 }
 
 fn bytes(j: &Journal) -> Vec<u8> {
@@ -217,6 +218,7 @@ fn every_sheet_op_closes_every_snapshot_and_bumps_the_epoch() {
 fn mutant_closing_only_the_own_sheet_misses_a_sheet_op() {
     let mut j = j();
     j.structural_mutant = Some(crate::journal::tests::structural::StructuralMutant::OwnSheetOnly);
+    crate::mutant_env::own();
     j.append(Api::Native, num("A3", 9.0)).unwrap();
     j.append(Api::Native, add("Sn", 4)).unwrap();
     assert_eq!(j.open_snapshots(), 1, "the mutant leaves Sa's snapshot open");
@@ -254,6 +256,7 @@ fn round_9_m1_mutant_own_sheet_only_loses_the_mark() {
     for (what, op) in m1_ops() {
         let mut j = j();
         j.structural_mutant = Some(crate::journal::tests::structural::StructuralMutant::OwnSheetOnly);
+        crate::mutant_env::own();
         j.append(Api::Native, num("A6", 9.0)).unwrap();
         j.append(Api::Native, op).unwrap();
         j.append(Api::Native, formula("A6", "MATCH(7,Sb!A:A,0)")).unwrap();

@@ -69,6 +69,7 @@ mod body;
 mod bookmarks;
 mod comments;
 mod controls;
+mod doc_props;
 mod document;
 mod effective;
 mod error;
@@ -105,16 +106,16 @@ pub use error::__surface_kinds;
 pub use fields::Operation;
 pub use insert_field::FieldSpec;
 pub use notes::NoteId;
-pub use numbering::{ListTemplate, NumId};
+pub use numbering::{AbstractNumId, LevelSpec, LevelSuffix, ListTemplate, NumId, NumberFormat};
 pub use format::{
     Border, BorderStyle, Lang, ParagraphBorders, Shading, ShadingPattern, TabKind, TabLeader, TabStop,
     Alignment, Color, FirstLine, FontSlots, HalfPoints, Highlight, LineSpacing, ParagraphFormat, Prop, RunFormat,
     Underline, VertAlign,
 };
-pub use structure::{HyperlinkTarget, ParagraphSpec, Place, RunPosition, SectionBreak};
-pub use images::{DrawingId, ImageSize};
+pub use structure::{BreakKind, HyperlinkTarget, NewParagraph, NewRun, Orientation, PageMargins, PageSize, ParagraphSpec, Place, RunPiece, RunPosition, Section, SectionBreak, SectionFormat};
+pub use images::{DrawingId, ImageOptions, ImageSize};
 pub use styles::{StyleInfo, StyleKind, StyleSpec};
-pub use tables::{CellSpec, CellVAlign, InsertedTable, RowHeightRule, RowSpec, TableAlignment, TableLayout, TableSpec, TableWidth, Cell, CellMerge, CellRef, Row, RowTemplate, Table, TableRef};
+pub use tables::{CellBorders, CellMargins, TableBorders, CellSpec, CellVAlign, InsertedTable, RowHeightRule, RowSpec, TableAlignment, TableLayout, TableSpec, TableWidth, Cell, CellMerge, CellRef, Row, RowTemplate, Table, TableRef};
 pub use replace::{Match, OnRefused, Refusal, RefusalReason, ReplaceOptions, ReplaceReport, RunFormatting, Scope, TextOptions};
 pub use story::{
     Container, DocumentId, HeaderFooterType, ParaRef, RunRef, SectionUse, Story, StoryId, StoryIndex, StoryKind,

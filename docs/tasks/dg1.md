@@ -55,3 +55,10 @@ blank base 自体（upstream の `new Document({ sections: [{ children: [] }] })
   `DOCPROPERTY <名前>`、`INFO <名前>`）が文書にあり、`enable_update_fields_on_open` していなければ `StaleFieldRisk { codes }`
   で拒否する（fail closed、byte-identical のテストつき）。W1（変更履歴）と W3（保護）はかけない。core のプロパティに
   データバインドしたコンテンツコントロールは拒否しない。ADR-0015 か ADR-0004 の note に書く。
+
+## manual_check のファイルを足すとき（2026-12-28 追記）
+
+`crates/ooxml-docx/examples/manual_check.rs` に新しいファイルを足すときは:
+- 名前は `NN-<内容>.docx`。NN は main と open な `loop-dg*` PR で使われていない次の番号にする（55 と 56 は使用済み）。
+- 同じ名前で `tools/lo-check/expected.json` に項目を足す（`text` と、必要なら `xml` の件数）。無いと CI の libreoffice ジョブが `manifest coverage: missing` で落ちる。
+- python-docx の読み戻しを足すなら `crates/ooxml-docx/tests/oracle/phase2_registries.py` も同じ名前にする。

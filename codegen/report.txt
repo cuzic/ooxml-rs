@@ -416,9 +416,13 @@ SDK attribute entries 8510, joined to an XSD default 1511, dropped as DefaultMis
   [wml] Write w:CT_Border/w:bdr -> Border (empty, 9 attrs)
   [wml] Write w:CT_Border/w:between -> BetweenBorder (empty, 9 attrs)
   [wml] Write w:CT_Border/w:bottom -> BottomBorder (empty, 9 attrs)
+  [wml] Write w:CT_Border/w:insideH -> InsideHorizontalBorder (empty, 9 attrs)
+  [wml] Write w:CT_Border/w:insideV -> InsideVerticalBorder (empty, 9 attrs)
   [wml] Write w:CT_Border/w:left -> LeftBorder (empty, 9 attrs)
   [wml] Write w:CT_Border/w:right -> RightBorder (empty, 9 attrs)
+  [wml] Write w:CT_Border/w:tl2br -> TopLeftToBottomRightCellBorder (empty, 9 attrs)
   [wml] Write w:CT_Border/w:top -> TopBorder (empty, 9 attrs)
+  [wml] Write w:CT_Border/w:tr2bl -> TopRightToBottomLeftCellBorder (empty, 9 attrs)
   [wml] Write w:CT_Br/w:br -> Break (empty, 2 attrs)
   [wml] Write w:CT_Color/w:color -> Color (empty, 4 attrs)
   [wml] Write w:CT_Comment/w:comment -> Comment (1 slots, 5 attrs)
@@ -470,6 +474,7 @@ SDK attribute entries 8510, joined to an XSD default 1511, dropped as DefaultMis
   [wml] Write w:CT_Lang/w:lid -> LanguageId (empty, 1 attrs)
   [wml] Write w:CT_Language/w:lang -> Languages (empty, 3 attrs)
   [wml] Write w:CT_LevelJustification/w:lvlJc -> LevelJustification (empty, 1 attrs)
+  [wml] Write w:CT_LevelSuffix/w:suff -> LevelSuffix (empty, 1 attrs)
   [wml] Write w:CT_LevelText/w:lvlText -> LevelText (empty, 2 attrs)
   [wml] Write w:CT_LineNumber/w:lnNumType -> LineNumberType (empty, 4 attrs)
   [wml] Write w:CT_Lock/w:lock -> Lock (empty, 1 attrs)
@@ -496,12 +501,14 @@ SDK attribute entries 8510, joined to an XSD default 1511, dropped as DefaultMis
   [wml] Write w:CT_OnOff/w:dstrike -> DoubleStrike (empty, 1 attrs)
   [wml] Write w:CT_OnOff/w:i -> Italic (empty, 1 attrs)
   [wml] Write w:CT_OnOff/w:iCs -> ItalicComplexScript (empty, 1 attrs)
+  [wml] Write w:CT_OnOff/w:isLgl -> IsLegalNumberingStyle (empty, 1 attrs)
   [wml] Write w:CT_OnOff/w:keepLines -> KeepLines (empty, 1 attrs)
   [wml] Write w:CT_OnOff/w:keepNext -> KeepNext (empty, 1 attrs)
   [wml] Write w:CT_OnOff/w:pageBreakBefore -> PageBreakBefore (empty, 1 attrs)
   [wml] Write w:CT_OnOff/w:showingPlcHdr -> ShowingPlaceholder (empty, 1 attrs)
   [wml] Write w:CT_OnOff/w:smallCaps -> SmallCaps (empty, 1 attrs)
   [wml] Write w:CT_OnOff/w:strike -> Strike (empty, 1 attrs)
+  [wml] Write w:CT_OnOff/w:titlePg -> TitlePage (empty, 1 attrs)
   [wml] Read w:CT_OnOff/w:trackRevisions -> TrackRevisions (empty, 1 attrs)
   [wml] Read w:CT_OnOff/w:updateFields -> UpdateFieldsOnOpen (empty, 1 attrs)
   [wml] Write w:CT_OnOff/w:widowControl -> WidowControl (empty, 1 attrs)
@@ -517,11 +524,14 @@ SDK attribute entries 8510, joined to an XSD default 1511, dropped as DefaultMis
   [wml] Write w:CT_PPrChange/w:pPrChange -> ParagraphPropertiesChange (1 slots, 4 attrs)
   [wml] Write w:CT_PPrExtended/w:pPr -> ParagraphPropertiesExtended (33 slots, 0 attrs)
   [wml] Write w:CT_PPrStyle/w:pPr -> StyleParagraphProperties (31 slots, 0 attrs)
+  [wml] Write w:CT_PageMar/w:pgMar -> PageMargin (empty, 7 attrs)
   [wml] Write w:CT_PageNumber/w:pgNumType -> PageNumberType (empty, 4 attrs)
+  [wml] Write w:CT_PageSz/w:pgSz -> PageSize (empty, 4 attrs)
   [wml] Write w:CT_ParaRPr/w:rPr -> ParagraphMarkRunProperties (57 slots, 0 attrs)
   [wml] Write w:CT_R/w:r -> Run (2 slots, 3 attrs)
   [wml] Read w:CT_RPr/w:rPr -> RunProperties (51 slots, 0 attrs)
   [wml] Write w:CT_RPrChange/w:rPrChange -> RunPropertiesChange (1 slots, 4 attrs)
+  [wml] Write w:CT_RPrList/w:rPr -> NumberingSymbolRunProperties (36 slots, 0 attrs)
   [wml] Write w:CT_RPrOriginal/w:rPr -> PreviousRunProperties (1 slots, 0 attrs)
   [wml] Write w:CT_RPrStyle/w:rPr -> StyleRunProperties (35 slots, 0 attrs)
   [wml] Write w:CT_Row/w:tr -> TableRow (3 slots, 6 attrs)
@@ -561,16 +571,24 @@ SDK attribute entries 8510, joined to an XSD default 1511, dropped as DefaultMis
   [wml] Write w:CT_TabStop/w:tab -> TabStop (empty, 3 attrs)
   [wml] Write w:CT_Tabs/w:tabs -> Tabs (1 slots, 0 attrs)
   [wml] Write w:CT_Tbl/w:tbl -> Table (4 slots, 0 attrs)
+  [wml] Write w:CT_TblBorders/w:tblBorders -> TableBorders (8 slots, 0 attrs)
+  [wml] Write w:CT_TblCellMar/w:tblCellMar -> TableCellMarginDefault (6 slots, 0 attrs)
   [wml] Write w:CT_TblGrid/w:tblGrid -> TableGrid (2 slots, 0 attrs)
   [wml] Write w:CT_TblGridCol/w:gridCol -> GridColumn (empty, 1 attrs)
   [wml] Write w:CT_TblJc/w:jc -> TableJustification (empty, 1 attrs)
   [wml] Write w:CT_TblLayoutType/w:tblLayout -> TableLayout (empty, 1 attrs)
   [wml] Write w:CT_TblPr/w:tblPr -> TableProperties (16 slots, 0 attrs)
   [wml] Write w:CT_TblPrEx/w:tblPrEx -> TablePropertyExceptions (10 slots, 0 attrs)
+  [wml] Write w:CT_TblWidth/w:bottom -> BottomMargin (empty, 2 attrs)
+  [wml] Write w:CT_TblWidth/w:left -> LeftMargin (empty, 2 attrs)
+  [wml] Write w:CT_TblWidth/w:right -> RightMargin (empty, 2 attrs)
   [wml] Write w:CT_TblWidth/w:tblW -> TableWidth (empty, 2 attrs)
   [wml] Write w:CT_TblWidth/w:tcW -> TableCellWidth (empty, 2 attrs)
+  [wml] Write w:CT_TblWidth/w:top -> TopMargin (empty, 2 attrs)
   [wml] Write w:CT_TblWidthShort/w:tblInd -> TableIndentation (empty, 2 attrs)
   [wml] Write w:CT_Tc/w:tc -> TableCell (2 slots, 0 attrs)
+  [wml] Write w:CT_TcBorders/w:tcBorders -> TableCellBorders (10 slots, 0 attrs)
+  [wml] Write w:CT_TcMar/w:tcMar -> TableCellMargin (6 slots, 0 attrs)
   [wml] Write w:CT_TcPr/w:tcPr -> TableCellProperties (15 slots, 0 attrs)
   [wml] Write w:CT_Text/w:delInstrText -> DeletedFieldCode (text, 1 attrs)
   [wml] Write w:CT_Text/w:delText -> DeletedText (text, 1 attrs)
@@ -763,7 +781,7 @@ SDK attribute entries 8510, joined to an XSD default 1511, dropped as DefaultMis
   [pml] Read xsd:string/p:text -> Text (text, 0 attrs)
   [props] Write xsd:string/vt:lpstr -> VTLPSTR (text, 0 attrs)
 
-## Diagnostics (54 total: {"DefaultMismatch": 36, "EcmaOrder": 8, "UnresolvedBase": 10})
+## Diagnostics (50 total: {"DefaultMismatch": 36, "EcmaOrder": 4, "UnresolvedBase": 10})
 DefaultMismatch a:CT_AlphaModulateFixedEffect/a:alphaModFix@:amt: XSD default "100%" does not fit SDK type Int32Value; dropped
 DefaultMismatch a:CT_Camera/a:camera@:zoom: XSD default "100%" does not fit SDK type Int32Value; dropped
 DefaultMismatch a:CT_HSLEffect/a:hsl@:lum: XSD default "0%" does not fit SDK type Int32Value; dropped
@@ -802,10 +820,6 @@ DefaultMismatch p:CT_TLCommonTimeNodeData/p:cTn@:decel: XSD default "0%" does no
 DefaultMismatch p:CT_TLCommonTimeNodeData/p:cTn@:spd: XSD default "100%" does not fit SDK type Int32Value; dropped
 EcmaOrder w:CT_OdsoFieldMapData/w:fieldMapData: SDK slots allow an order of type/name that the ECMA XSD forbids; unsupported
 EcmaOrder w:CT_SdtPr/w:sdtPr: SDK slots allow an order of rPr/alias that the ECMA XSD forbids; unsupported
-EcmaOrder w:CT_TblBorders/w:tblBorders: SDK slots allow an order of left/start that the ECMA XSD forbids; unsupported
-EcmaOrder w:CT_TblCellMar/w:tblCellMar: SDK slots allow an order of left/start that the ECMA XSD forbids; unsupported
-EcmaOrder w:CT_TcBorders/w:tcBorders: SDK slots allow an order of left/start that the ECMA XSD forbids; unsupported
-EcmaOrder w:CT_TcMar/w:tcMar: SDK slots allow an order of left/start that the ECMA XSD forbids; unsupported
 EcmaOrder x:CT_FieldGroup/x:fieldGroup: SDK slots allow an order of rangePr/discretePr that the ECMA XSD forbids; unsupported
 EcmaOrder x:CT_Macrosheet/xne:macrosheet: SDK slots allow an order of picture/drawingHF that the ECMA XSD forbids; unsupported
 UnresolvedBase w:CT_CustomXmlBlock/w:customXml: base class CustomXmlElement is not in its schema file; attrs_incomplete

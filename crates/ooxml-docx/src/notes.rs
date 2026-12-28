@@ -10,6 +10,8 @@ use ooxml_core::{
 use ooxml_schema::wml::*;
 
 use crate::document::write_pieces;
+use crate::structure::ParagraphPlan;
+use crate::{NewParagraph, StyleKind};
 use crate::names::descendants;
 use crate::text::{Piece, map_text};
 use crate::{Document, Error, Operation, Result, RunPosition, StoryKind};
@@ -45,10 +47,20 @@ pub(crate) fn styled_run<'a>(
     Ok(run)
 }
 
+enum NoteInput<'a> {
+    Plain(&'a [String]),
+    Blocks(&'a [NewParagraph]),
+}
+
+enum NotePlan<'a> {
+    Plain(Vec<Vec<Piece>>),
+    Blocks(Vec<(Option<&'a str>, ParagraphPlan<'a>)>),
+}
+
 fn make_note<R, N, M>(
     xml: &mut XmlDocument,
     id: i32,
-    paragraphs: &[Vec<Piece>],
+    paragraphs: &NotePlan<'_>,
     body_style: &str,
     reference_style: &str,
 ) -> Result<()>
@@ -61,15 +73,34 @@ where
     let mut root = xml.lens_mut::<R>()?;
     let mut note = root.insert_with_ns::<N>(W)?;
     note.set_attr(w("id"), id.format_into(&mut NumBuffer::new()))?;
-    for (index, pieces) in paragraphs.iter().enumerate() {
-        let mut p = note.insert::<Paragraph>()?;
-        p.insert::<ParagraphProperties>()?
-            .insert::<ParagraphStyleId>()?
-            .set_attr(w("val"), body_style)?;
-        if index == 0 {
-            styled_run(&mut p, None, reference_style)?.insert::<M>()?;
+    match paragraphs {
+        NotePlan::Plain(lines) => {
+            for (index, pieces) in lines.iter().enumerate() {
+                let mut p = note.insert::<Paragraph>()?;
+                p.insert::<ParagraphProperties>()?
+                    .insert::<ParagraphStyleId>()?
+                    .set_attr(w("val"), body_style)?;
+                if index == 0 {
+                    styled_run(&mut p, None, reference_style)?.insert::<M>()?;
+                }
+                write_pieces(&mut p.insert::<Run>()?, pieces)?;
+            }
         }
-        write_pieces(&mut p.insert::<Run>()?, pieces)?;
+        NotePlan::Blocks(blocks) => {
+            for (index, (style, plan)) in blocks.iter().enumerate() {
+                let mut p = note.insert::<Paragraph>()?;
+                if let Some(id) = style {
+                    p.insert::<ParagraphProperties>()?
+                        .insert::<ParagraphStyleId>()?
+                        .set_attr(w("val"), id)?;
+                }
+                // ParagraphPlan inserts properties in schema order and appends runs.
+                if index == 0 {
+                    styled_run(&mut p, None, reference_style)?.insert::<M>()?;
+                }
+                plan.write(&mut p)?;
+            }
+        }
     }
     Ok(())
 }
@@ -101,12 +132,23 @@ where
 impl Document {
     /// Adds a footnote in the document body at a paragraph boundary or after a direct text run.
     pub fn add_footnote(&mut self, at: RunPosition, paragraphs: Vec<String>) -> Result<NoteId> {
-        self.add_note(at, &paragraphs, false)
+        self.add_note(at, NoteInput::Plain(&paragraphs), false)
     }
 
     /// Adds an endnote in the document body at a paragraph boundary or after a direct text run.
     pub fn add_endnote(&mut self, at: RunPosition, paragraphs: Vec<String>) -> Result<NoteId> {
-        self.add_note(at, &paragraphs, true)
+        self.add_note(at, NoteInput::Plain(&paragraphs), true)
+    }
+
+    /// Adds a footnote with one or more formatted paragraphs. The first run
+    /// displays the mark. No paragraph style or leading space is implied.
+    pub fn add_footnote_blocks(&mut self, at: RunPosition, blocks: &[NewParagraph]) -> Result<NoteId> {
+        self.add_note(at, NoteInput::Blocks(blocks), false)
+    }
+
+    /// Adds an endnote with the same paragraph rules as [Self::add_footnote_blocks].
+    pub fn add_endnote_blocks(&mut self, at: RunPosition, blocks: &[NewParagraph]) -> Result<NoteId> {
+        self.add_note(at, NoteInput::Blocks(blocks), true)
     }
 
     fn related_note_part(&self, name: &str) -> Result<Option<String>> {
@@ -186,7 +228,7 @@ impl Document {
     fn add_note(
         &mut self,
         at: RunPosition,
-        paragraphs: &[String],
+        input: NoteInput<'_>,
         endnote: bool,
     ) -> Result<NoteId> {
         self.write_gate_for(Operation::Structure)?;
@@ -224,23 +266,51 @@ impl Document {
         let (mut path, item) = self.para_location(para)?;
         path.push(item);
 
-        if paragraphs.is_empty() {
-            return Err(Error::InvalidValue {
-                what: "note paragraphs",
-                value: String::new(),
-            });
-        }
-        let pieces = paragraphs
-            .iter()
-            .enumerate()
-            .map(|(index, text)| {
-                if index == 0 {
-                    map_text(&format!(" {text}"))
-                } else {
-                    map_text(text)
+        let content = match input {
+            NoteInput::Plain(paragraphs) => {
+                if paragraphs.is_empty() {
+                    return Err(Error::InvalidValue {
+                        what: "note paragraphs",
+                        value: String::new(),
+                    });
                 }
-            })
-            .collect::<Result<Vec<_>>>()?;
+                let lines = paragraphs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, text)| {
+                        if index == 0 {
+                            map_text(&format!(" {text}"))
+                        } else {
+                            map_text(text)
+                        }
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                NotePlan::Plain(lines)
+            }
+            NoteInput::Blocks(blocks) => {
+                if blocks.is_empty() {
+                    return Err(Error::InvalidValue { what: "note content", value: String::new() });
+                }
+                // The note declares w. Its mark always reaches depth six
+                // (notes/note/p/r/rPr/rStyle), as deep as any formatted run.
+                let limit = self.pkg.parse_options().max_depth;
+                if limit < 6 {
+                    return Err(ooxml_core::Error::TooDeep { limit, position: 0 }.into());
+                }
+                let mut plans = Vec::with_capacity(blocks.len());
+                for block in blocks {
+                    let style = block.style.as_deref();
+                    if let Some(id) = style {
+                        self.resolve_style(id, StyleKind::Paragraph)?;
+                    }
+                    let inherited = |el, attr| self.inherited_ppr_attr(style, el, attr);
+                    let format = crate::format::plan_paragraph(None, &block.format, &inherited)?;
+                    let runs = self.plan_new_runs(&block.runs)?;
+                    plans.push((style, ParagraphPlan { format, runs }));
+                }
+                NotePlan::Blocks(plans)
+            }
+        };
         let target = self.stories[para.story.0].id.part.clone();
         let mut source = self.pkg.xml_part(&target)?.clone();
         let mut parts = [
@@ -297,8 +367,10 @@ impl Document {
             None => self.new_wml_xml("styles")?,
         };
         let mut used = self.used_style_ids()?;
-        let (body_style, body_added) =
-            named_annotation_style(&mut styles, &mut used, body_name, body_id, "paragraph", None)?;
+        let (body_style, body_added) = match content {
+            NotePlan::Plain(_) => named_annotation_style(&mut styles, &mut used, body_name, body_id, "paragraph", None)?,
+            NotePlan::Blocks(_) => (String::new(), false),
+        };
         let (ref_style, ref_added) =
             named_annotation_style(&mut styles, &mut used, ref_name, ref_id, "character", None)?;
 
@@ -337,7 +409,7 @@ impl Document {
                     make_note::<Endnotes, Endnote, EndnoteReferenceMark>(
                         &mut xml,
                         id,
-                        &pieces,
+                        &content,
                         &body_style,
                         &ref_style,
                     )?;
@@ -345,7 +417,7 @@ impl Document {
                     make_note::<Footnotes, Footnote, FootnoteReferenceMark>(
                         &mut xml,
                         id,
-                        &pieces,
+                        &content,
                         &body_style,
                         &ref_style,
                     )?;

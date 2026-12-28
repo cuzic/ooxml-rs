@@ -7,10 +7,10 @@
 //! rank-based placement as the write (ADR-0020 U3).
 
 use core::fmt::NumBuffer;
-use ooxml_schema::wml;
 use ooxml_core::name::MC_ALTERNATE_CONTENT;
 use ooxml_core::{ChildOf, Content, ElementSpec, LensMut, QName, RawItem, RawNode};
 use ooxml_schema::wml::{
+    self, SectionProperties,
     Bold, BoldComplexScript, Color as ColorEl, FontSize, FontSizeComplexScript, Highlight as HighlightEl,
     Indentation, Italic, ItalicComplexScript, Justification, KeepLines, KeepNext, NS_W, Paragraph as P,
     ParagraphProperties, ParagraphStyleId, Run as R, RunFonts, RunProperties, RunStyle, SpacingBetweenLines, Strike,
@@ -86,6 +86,8 @@ macro_rules! lexical_enum {
         }
     };
 }
+
+pub(crate) use lexical_enum;
 
 lexical_enum!(
     /// `ST_Border` line styles (excluding art borders).
@@ -562,6 +564,10 @@ pub(crate) enum Kind {
     Spacing,
     Ind,
     Jc,
+    SectType,
+    PgSz,
+    PgMar,
+    TitlePg,
 }
 
 impl Kind {
@@ -600,6 +606,10 @@ impl Kind {
             Kind::Spacing => SpacingBetweenLines::QNAME,
             Kind::Ind => Indentation::QNAME,
             Kind::Jc => Justification::QNAME,
+            Kind::SectType => wml::SectionType::QNAME,
+            Kind::PgSz => wml::PageSize::QNAME,
+            Kind::PgMar => wml::PageMargin::QNAME,
+            Kind::TitlePg => wml::TitlePage::QNAME,
         }
     }
 }
@@ -611,7 +621,15 @@ const VAL: QName = w("val");
 
 type Attributes = Vec<(QName, String)>;
 
-fn border_attrs(b: Border) -> Attributes {
+pub(crate) fn shading_attrs(shd: Shading) -> Attributes {
+    vec![
+        (VAL, shd.pattern.as_str().into()),
+        (w("color"), shd.color.lexical()),
+        (w("fill"), shd.fill.lexical()),
+    ]
+}
+
+pub(crate) fn border_attrs(b: Border) -> Attributes {
     vec![
         (VAL, b.style.as_str().into()),
         (w("sz"), b.size.format_into(&mut NumBuffer::new()).into()),
@@ -689,6 +707,10 @@ pub(crate) struct ContainerPlan {
 }
 
 impl ContainerPlan {
+    pub(crate) fn has_nested_children(&self) -> bool {
+        self.props.iter().any(|op| op.children.as_ref().is_some_and(|c| !c.is_empty()))
+    }
+
     /// Does the plan only remove (elements or attributes)? Only then can it
     /// leave its container empty, and the empty container be removed.
     pub(crate) fn removes_only(&self) -> bool {
@@ -746,7 +768,13 @@ impl<'a> Planner<'a> {
         // U3 permits a new sibling, while retaining the existing direct
         // property edit guard and refusing properties supplied by a branch.
         if branch_supplies(c, q) || (first.is_some() && c.elements().any(|e| e.is(MC_ALTERNATE_CONTENT))) {
-            let parent = if c.is(RunProperties::QNAME) { RunProperties::QNAME } else { ParagraphProperties::QNAME };
+            let parent = if c.is(RunProperties::QNAME) {
+                RunProperties::QNAME
+            } else if c.is(SectionProperties::QNAME) {
+                SectionProperties::QNAME
+            } else {
+                ParagraphProperties::QNAME
+            };
             return Err(Error::Core(ooxml_core::Error::UnresolvedSibling(parent)));
         }
         if found.next().is_some() {
@@ -793,11 +821,7 @@ impl<'a> Planner<'a> {
             Prop::Keep => {}
             Prop::Clear => self.clear(Kind::Shading)?,
             Prop::Set(shd) => {
-                let attrs = vec![
-                    (VAL, shd.pattern.as_str().into()),
-                    (w("color"), shd.color.lexical()),
-                    (w("fill"), shd.fill.lexical()),
-                ];
+                let attrs = shading_attrs(*shd);
                 self.push(Kind::Shading, self.existing(Kind::Shading)?, attrs, vec![
                     w("themeColor"), w("themeTint"), w("themeShade"),
                     w("themeFill"), w("themeFillTint"), w("themeFillShade"),
@@ -807,7 +831,7 @@ impl<'a> Planner<'a> {
         Ok(())
     }
 
-    fn clear(&mut self, kind: Kind) -> Result<()> {
+    pub(crate) fn clear(&mut self, kind: Kind) -> Result<()> {
         if let Some((i, _)) = self.existing(kind)? {
             self.plan.props.push(PropPlan { children: None, kind, existing: Some(i), remove_element: true, set: vec![], remove: vec![] });
         }
@@ -1251,6 +1275,19 @@ pub(crate) fn apply_rpr(rpr: &mut LensMut<'_, RunProperties>, op: &PropPlan) -> 
         SzCs => FontSizeComplexScript, Highlight => HighlightEl, U => UnderlineEl, VertAlign => VerticalTextAlignment)
 }
 
+pub(crate) fn apply_section(sect: &mut LensMut<'_, SectionProperties>, plan: &ContainerPlan) -> Result<()> {
+    for op in plan.props.iter().filter(|op| op.existing.is_none()) {
+        let idx = slot_index::<SectionProperties>(sect.node(), op.kind.qname());
+        dispatch!(op.kind, check_one (sect, idx);
+            SectType => wml::SectionType, PgSz => wml::PageSize, PgMar => wml::PageMargin, TitlePg => wml::TitlePage)?;
+    }
+    for op in &plan.props {
+        dispatch!(op.kind, apply_one (sect, op);
+            SectType => wml::SectionType, PgSz => wml::PageSize, PgMar => wml::PageMargin, TitlePg => wml::TitlePage)?;
+    }
+    Ok(())
+}
+
 fn check_ppr(ppr: &LensMut<'_, ParagraphProperties>, op: &PropPlan) -> ooxml_core::Result<()> {
     let idx = slot_index::<ParagraphProperties>(ppr.node(), op.kind.qname());
     dispatch!(op.kind, check_one (ppr, idx);
@@ -1531,7 +1568,7 @@ impl Document {
         self.with_para(p, |para| {
             // Replacements start from an empty property, so only depth and
             // prefix binding can prevent inserting the planned children.
-            if plan.props.iter().any(|op| op.children.as_ref().is_some_and(|c| !c.is_empty()))
+            if plan.has_nested_children()
                 && para.path().len() + 4 > max_depth
             {
                 return Err(Error::Core(ooxml_core::Error::TooDeep { limit: max_depth, position: 0 }));
