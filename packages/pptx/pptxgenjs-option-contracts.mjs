@@ -4,7 +4,7 @@ const style = ['fontSize', 'fontFace', 'bold', 'italic', 'underline', 'color', '
 export const contracts = {
   'pres.defineLayout': ['name', 'width', 'height'],
   'pres.addSlide': [],
-  'pres.write': ['outputType'],
+  'pres.write': ['outputType', 'compression'],
   'slide.addShape': frame,
   'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap'],
   run: ['text', 'options'],
