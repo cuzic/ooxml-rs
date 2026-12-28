@@ -1367,13 +1367,17 @@ impl Document {
         changes.stage_part(&self.pkg, &part, xml)?;
         self.pkg.apply(changes)?;
         self.reindex(StoryIndex::MAIN);
+        self.bump_section_paragraph(path);
+        Ok(())
+    }
+
+    fn bump_section_paragraph(&mut self, path: &[usize]) {
         let index = &self.stories[StoryIndex::MAIN.0].index;
         if path.len() == 4
             && let Some(p) = index.paragraphs.iter().position(|p| index.path(p.frame) == path[..2])
         {
             self.bump(ParaRef::new(StoryIndex::MAIN, p));
         }
-        Ok(())
     }
 }
 
@@ -1477,6 +1481,7 @@ impl Document {
         }
         plan.stage_part(&self.pkg, main, edited)?;
         self.pkg.apply(plan)?;
+        self.bump_section_paragraph(path);
         Ok(self.append_header_footer_story(story, part))
     }
 }

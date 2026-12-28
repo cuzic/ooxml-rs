@@ -1203,7 +1203,9 @@ and the edited main tree in one registry plan. Try `word/header.xml` or
 `StoryIndex` and recompute section uses, including inheritance until the next
 direct reference of that kind (ECMA-376 Part 1 §17.10.5). Replace only the id
 of a matching direct reference and retain the old part and relationship even
-if unused. First and even references do not enable titlePg or evenAndOddHeaders.
+if unused. When the section ends in a paragraph, a successful addition or
+replacement advances only that paragraph’s generation. Refusals leave all
+generations unchanged. First and even references do not enable titlePg or evenAndOddHeaders.
 
 Section lookup errors, sectPrChange, duplicate matching references, an unknown
 old relationship id, a new id already used in any main-part relationships

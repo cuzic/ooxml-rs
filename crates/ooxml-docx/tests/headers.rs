@@ -148,3 +148,31 @@ fn existing_display_settings_are_respected() {
     }
     assert_eq!(part(&doc.to_bytes().unwrap(), "word/settings.xml"), settings.as_bytes());
 }
+
+#[test]
+fn section_reference_changes_invalidate_only_the_owning_paragraph() {
+    let opts = ooxml_docx::ReplaceOptions::default();
+    for add in [Document::add_header, Document::add_footer] {
+        let xml = document_xml(concat!(
+            "<w:p><w:r><w:t>other</w:t></w:r></w:p>",
+            "<w:p><w:pPr><w:sectPr/></w:pPr><w:r><w:t>owner</w:t></w:r></w:p>",
+            "<w:sectPr/>",
+        ));
+        let mut doc = Document::from_bytes(package(&xml, &[])).unwrap();
+        let other = doc.find("other", &opts).unwrap().remove(0);
+        for _ in 0..2 {
+            let owner = doc.find("owner", &opts).unwrap().remove(0);
+            add(&mut doc, 0, Default).unwrap();
+            std::assert_matches!(doc.replace_at(&owner, "changed", &opts), Err(Error::StaleMatch));
+        }
+        doc.replace_at(&other, "changed", &opts).unwrap();
+
+        let xml = xml.replace("<w:sectPr/>", "<w:sectPr><w:sectPrChange/></w:sectPr>");
+        let input = package(&xml, &[]);
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        let owner = doc.find("owner", &opts).unwrap().remove(0);
+        std::assert_matches!(add(&mut doc, 0, Default), Err(Error::TrackedPropertyChange { .. }));
+        assert_eq!(doc.to_bytes().unwrap(), input);
+        assert_eq!(doc.generation(owner.para), owner.generation);
+    }
+}
