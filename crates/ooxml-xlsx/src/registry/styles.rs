@@ -411,24 +411,39 @@ fn style_value(node: &RawNode) -> Option<u32> {
     node.attr(QName::new("", attr)).and_then(|v| v.trim().parse::<u32>().ok())
 }
 
-/// [`super::scan_sheet`] read from a parsed tree (#656 U2): the `t="s"` count as
-/// [`super::shared_in_tree`] takes it and the largest [`style_value`], of every element at any
-/// depth. With `VERIFY_TREE_COUNT` (on in tests) it is compared with a scan of the part's current
-/// text (`read_part`), and a difference panics.
+/// [`super::scan_sheet`] read from a parsed tree (#656 U2), in one walk: the `t="s"` cells at
+/// `sheetData/row/c` as [`super::shared_in_tree`] counts them (#721; the others in
+/// `shared_elsewhere`), and the largest [`style_value`] of every element at any depth. With
+/// `VERIFY_TREE_COUNT` (on in tests) it is compared with a scan of the part's current text
+/// (`read_part`), and a difference panics.
 #[cfg_attr(not(test), expect(unused_variables))]
 fn scan_tree(pkg: &ooxml_core::Package, part: &str, doc: &XmlDocument) -> super::SheetScan {
-    let (c, t) = (QName::new(crate::SML_NS, "c"), QName::new("", "t"));
+    let (t, sml) = (QName::new("", "t"), |local| QName::new(crate::SML_NS, local));
     let mut out = super::SheetScan::default();
-    let mut stack = vec![doc.root()];
-    while let Some(node) = stack.pop() {
-        out.shared += u64::from(node.is(c) && node.attr(t).is_some_and(|v| v.trim() == "s"));
-        out.max_s = out.max_s.max(style_value(node));
-        stack.extend(node.elements());
+    // a node and its level on the root/`sheetData`/`row` path (`None`: off it)
+    let mut stack = vec![(doc.root(), Some(0u8))];
+    while let Some((node, level)) = stack.pop() {
+        if node.is(sml("c")) && node.attr(t).is_some_and(|v| v.trim() == "s") {
+            *(if level == Some(3) { &mut out.shared } else { &mut out.shared_elsewhere }) += 1;
+        }
+        let s = style_value(node);
+        #[cfg(test)]
+        let s = s.filter(|_| !(node.is(sml("row")) && crate::mutant_hooks::on(crate::mutant_hooks::Hook::TreeScanIgnoresRowS)));
+        out.max_s = out.max_s.max(s);
+        stack.extend(node.elements().map(|e| {
+            let next = match level {
+                Some(0) => "sheetData",
+                Some(1) => "row",
+                Some(2) => "c",
+                _ => "",
+            };
+            (e, level.filter(|_| !next.is_empty() && e.is(sml(next))).map(|l| l + 1))
+        }));
     }
     #[cfg(test)]
     if super::VERIFY_TREE_COUNT.get() {
-        let text = super::scan_sheet(&pkg.read_part(part).expect("a parsed part reads")).ok().map(|s| (s.shared, s.max_s));
-        assert_eq!(Some((out.shared, out.max_s)), text, "#656 U2: the tree scan of {part} is the scan of its current text");
+        let text = super::scan_sheet(&pkg.read_part(part).expect("a parsed part reads")).ok().map(|s| (s.shared, s.shared_elsewhere, s.max_s));
+        assert_eq!(Some((out.shared, out.shared_elsewhere, out.max_s)), text, "#656 U2: the tree scan of {part} is the scan of its current text");
     }
     out
 }

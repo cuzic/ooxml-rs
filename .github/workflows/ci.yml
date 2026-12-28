@@ -5,10 +5,68 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      xlsx: ${{ steps.paths.outputs.xlsx }}
+      xlsx-package: ${{ steps.paths.outputs.xlsx-package }}
+      pptx: ${{ steps.paths.outputs.pptx }}
+      pptx-package: ${{ steps.paths.outputs.pptx-package }}
+      docx: ${{ steps.paths.outputs.docx }}
+      python: ${{ steps.paths.outputs.python }}
+    steps:
+      - uses: dorny/paths-filter@v3
+        id: paths
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            common: &common
+              - 'Cargo.toml'
+              # Cargo.lock is gitignored, so this only matches if it becomes tracked.
+              - 'Cargo.lock'
+              - '.cargo/**'
+              - 'rust-toolchain*'
+              - '.github/workflows/ci.yml'
+              - 'crates/ooxml-core/**'
+              - 'crates/ooxml-schema/**'
+              - 'codegen/**'
+              - 'xtask/**'
+            xlsx: &xlsx
+              - *common
+              - 'crates/ooxml-xlsx/**'
+              - 'reference/fixtures/xlsx/**'
+            xlsx-package:
+              - *xlsx
+              - 'crates/ooxml-xlsx-wasm/**'
+              - 'packages/xlsx/**'
+            pptx: &pptx
+              - *common
+              - 'crates/ooxml-pptx/**'
+              - 'reference/fixtures/pptx/**'
+            pptx-package:
+              - *pptx
+              - 'crates/ooxml-pptx-wasm/**'
+              - 'packages/pptx/**'
+            docx: &docx
+              - *common
+              - 'crates/ooxml-docx/**'
+              - 'reference/fixtures/docx/**'
+            python:
+              - *xlsx
+              - *pptx
+              - *docx
+              - 'bindings/python/**'
+
   check:
     name: test, clippy, codegen --check (Rust 1.99)
     runs-on: ubuntu-latest
@@ -18,13 +76,28 @@ jobs:
       CARGO_PROFILE_DEV_OPT_LEVEL: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && 1 || 0 }}
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99"
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Self-test affected crate selection
+        run: tools/ci-affected-crates.sh --self-test
+      - name: Select crates for cargo test
+        id: scope
+        if: github.event_name == 'pull_request'
+        run: |
+          args=$(tools/ci-affected-crates.sh "origin/$GITHUB_BASE_REF")
+          echo "args=$args" >> "$GITHUB_OUTPUT"
       - name: cargo test
-        run: cargo test --workspace --all-features
+        if: github.event_name == 'push' || steps.scope.outputs.args != ''
+        env:
+          TEST_ARGS: ${{ github.event_name == 'push' && '--workspace' || steps.scope.outputs.args }}
+        run: |
+          read -ra args <<< "$TEST_ARGS"
+          cargo test "${args[@]}" --all-features
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: chunked deflate without parallel-deflate (ADR-0030 D2)
@@ -37,6 +110,8 @@ jobs:
         run: cargo xtask pptx-template --check
 
   xlsx-types:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.xlsx-package == 'true'
     name: XLSX package types (TypeScript 5.9.3)
     runs-on: ubuntu-latest
     steps:
@@ -58,6 +133,8 @@ jobs:
           ./node_modules/.bin/tsc --noEmit --strict --target es2022 --module esnext --moduleResolution bundler imports-browser.mts
 
   xlsx-node:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.xlsx-package == 'true'
     name: XLSX package tests (Node 26)
     runs-on: ubuntu-latest
     steps:
@@ -87,32 +164,10 @@ jobs:
       - name: Test the packed XLSX package
         run: bash packages/xlsx/test/ci-node.sh
 
-  xlsx-browser-changes:
-    runs-on: ubuntu-latest
-    permissions:
-      pull-requests: read
-    outputs:
-      changed: ${{ steps.paths.outputs.xlsx }}
-    steps:
-      - uses: dorny/paths-filter@v3
-        id: paths
-        if: github.event_name == 'pull_request'
-        with:
-          filters: |
-            xlsx:
-              - 'packages/xlsx/**'
-              - 'crates/ooxml-xlsx-wasm/**'
-              - 'crates/ooxml-xlsx/**'
-              - 'crates/ooxml-core/**'
-              - 'crates/ooxml-schema/**'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - '.github/workflows/ci.yml'
-
   xlsx-browser:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.xlsx-package == 'true'
     name: XLSX browser distribution (Chromium, Firefox)
-    needs: xlsx-browser-changes
-    if: github.event_name == 'push' || needs.xlsx-browser-changes.outputs.changed == 'true'
     # Playwright 1.58.2 cannot install browsers on Ubuntu 26.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -144,6 +199,8 @@ jobs:
         run: bash packages/xlsx/test/ci-browser.sh
 
   pptx-node:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.pptx-package == 'true'
     name: PPTX package tests (Node 26)
     runs-on: ubuntu-latest
     steps:
@@ -174,6 +231,8 @@ jobs:
         run: bash packages/pptx/test/ci-node.sh
 
   pptx-readback:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.pptx == 'true'
     # ADR-0005 §7 T3, independent half: python-pptx (pinned) reads every
     # edited output and its input; check.py compares with the expected
     # model and with ooxml-pptx's own read.
@@ -216,6 +275,8 @@ jobs:
         run: python -I crates/ooxml-pptx/tests/oracle/smartart.py "$RUNNER_TEMP/pptx-smartart" reference/fixtures/pptx
 
   docx-readback:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.docx == 'true'
     name: docx registry read-back (python-docx 1.2.0)
     runs-on: ubuntu-latest
     steps:
@@ -235,6 +296,8 @@ jobs:
         run: python -I crates/ooxml-docx/tests/oracle/phase2_registries.py "$RUNNER_TEMP/docx-oracle"
 
   xlsx-readback:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.xlsx == 'true'
     name: xlsx table read-back (openpyxl 3.1.5)
     runs-on: ubuntu-latest
     steps:
@@ -254,6 +317,8 @@ jobs:
         run: python -I crates/ooxml-xlsx/tests/oracle/tables.py "$RUNNER_TEMP/xlsx-oracle" && python -I crates/ooxml-xlsx/tests/oracle/comments.py "$RUNNER_TEMP/xlsx-oracle"
 
   xlsx-chunked-readers:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.xlsx == 'true'
     # ADR-0030 D1: a chunked 100,000-row worksheet read by LibreOffice (headless),
     # SheetJS, ExcelJS (their own inflate code), zipfile and openpyxl.
     name: xlsx chunked worksheet readers (ADR-0030 D1)
@@ -289,8 +354,8 @@ jobs:
         run: python -I crates/ooxml-xlsx/tests/oracle/chunked.py "$RUNNER_TEMP/chunked/chunked-100000.xlsx" 100000 "$RUNNER_TEMP/chunked/csv/chunked-100000.csv"
 
   python:
-    # ADR-0023 §10: the binding workspace. No path filter: runs on every push
-    # and PR, so a Rust change that breaks the binding fails CI.
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.python == 'true'
     name: Python binding (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -327,8 +392,12 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then bindir=Scripts; else bindir=bin; fi
           # pytest pin mirrors requirements-ci.txt (kept in sync by hand).
           python -m venv .venv-rel
-          .venv-rel/$bindir/python -m pip install dist/*.whl "pytest==9.2.0"
+          .venv-rel/$bindir/python -m pip install dist/*.whl "pytest==9.2.0" "openpyxl==3.1.5" "tomli==2.2.1; python_version < '3.11'"
           .venv-rel/$bindir/python -I -m pytest tests -m "not fault_injection"
+      - name: openpyxl compat harness (ADR-0039 §9; any fail fails the job)
+        if: runner.os == 'Linux'
+        run: |
+          .venv-rel/bin/python -I tests/openpyxl_compat/harness.py --py "$PWD/.venv-rel/bin/python" --check
       - name: test the fault-injection wheel
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then bindir=Scripts; else bindir=bin; fi

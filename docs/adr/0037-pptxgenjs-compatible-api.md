@@ -599,6 +599,24 @@ details and reproduction steps are in `spikes/0037-pptxgenjs/NOTES.md`. Load ave
   demos and the semantic harness (owner-inbox 5). The 50-slide loaded deck needs `load`. Both
   are recorded when those units land.
 
+#### Vendored demos and owner decisions (note) (2026-12-28)
+
+- **Owner decisions (2026-12-28).** Differences from PptxGenJS output are matched only where they
+  change rendering: the blank deck's theme colours and master body sizes follow PptxGenJS (queue task
+  m1u17). XML-only quirks (owner-inbox 6: `lang`/`dirty`, object ids, `folderCorner`, `buNone`, notes
+  written for every slide, and the like) go into `known-differences.json`. The rendering comparison
+  (criterion 6) runs as a separate CI job on `workflow_dispatch` and nightly, not on every PR. The
+  owner's PowerPoint check (criterion 9) and the two-master fixture (criterion 7) come after M1 is
+  complete; m1u13 proceeds without the fixture.
+- **Vendoring.** `packages/pptx/test/pptxgenjs/upstream/` holds the demo modules of tag v4.0.1
+  (commit `3c9ec1b6`), produced by `packages/pptx/test/pptxgenjs/vendor-upstream.py`, which executes
+  nothing from the checkout. Besides `IMAGE_PATHS`, two edits were needed: the remote background in
+  `demo_master.mjs` and the 23 images embedded in `media.mjs`. No upstream image is redistributed:
+  every image, embedded or not, is a generated file of the same format and pixel size, and media
+  files are 1-second generated samples (`upstream/NOTICE`, `upstream/replacements.txt`).
+- **Non-determinism.** `demo_chart.mjs:2396` uses `Math.random()`. The harness must seed or stub it
+  identically for both libraries before chart modules (M3) are scored.
+
 ## Milestones
 
 | Milestone | Scope | Rust prerequisites (#676) |

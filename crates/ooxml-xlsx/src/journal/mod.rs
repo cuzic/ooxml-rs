@@ -163,6 +163,12 @@ pub(crate) struct Journal {
     base_sst: Option<BaseSstCounts>,
     /// The last seq the Base includes: 0 at open, `next_seq - 1` after a save.
     commit_mark: u64,
+    /// The calls that logged more than one op, first seq to last (ADR-0024 §10.3):
+    /// `truncate` may cut only at a call's end. A call of one op has no entry.
+    calls: std::collections::BTreeMap<u64, u64>,
+    /// Where the open multi-op call began (between `begin_call` and `end_call`/`cancel_call`):
+    /// a panic in it is undone back to here, not just the op that panicked.
+    open_call: Option<Mark>,
     /// Shadow sheet index to id.
     sheets: Vec<SheetId>,
     rows: HashMap<SheetId, AxisVec<RowId>>,
@@ -399,6 +405,8 @@ impl Journal {
             base_counts,
             base_sst,
             commit_mark: 0,
+            calls: std::collections::BTreeMap::new(),
+            open_call: None,
             sheets,
             rows,
             cols,
@@ -554,10 +562,13 @@ impl Journal {
     /// `Err` if the replay failed (the Journal is then broken).
     pub(crate) fn settle(&mut self) -> std::result::Result<(), JournalError> {
         if self.stale.is_some() || self.shadow.check_poisoned().is_err() {
-            let mark = self.stale.take().unwrap_or(Mark {
+            // an open multi-op call is undone whole, from where it began
+            let open = self.open_call.take();
+            let mark = open.or(self.stale.take()).unwrap_or(Mark {
                 log_len: self.log.len(),
                 next_seq: self.next_seq,
             });
+            self.stale = None;
             let source = self
                 .shadow
                 .check_poisoned()

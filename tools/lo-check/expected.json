@@ -253,6 +253,14 @@
       ["word/document.xml", ".//w:t[.='1']", 1]
     ]
   },
+  "docx/55-created-table.docx": {
+    "text": ["Joined", "Top", "Bottom"],
+    "xml": [
+      ["word/document.xml", ".//w:tbl", 1],
+      ["word/document.xml", ".//w:gridSpan[@w:val='2']", 2],
+      ["word/document.xml", ".//w:vMerge[@w:val='restart']", 1]
+    ]
+  },
   "pptx/M1-slide-comment.pptx": {"text": []},
   "pptx/M2-title-comment.pptx": {"text": []},
   "pptx/M3-shape-without-creation-id.pptx": {"text": []},

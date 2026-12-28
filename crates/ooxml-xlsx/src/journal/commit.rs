@@ -1129,6 +1129,7 @@ impl Journal {
         #[cfg(test)]
         self.skipped.clear();
         self.commit_mark = self.next_seq - 1;
+        self.calls.clear();
         Ok(self.base.0.to_vec())
     }
 }

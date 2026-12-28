@@ -7715,6 +7715,16 @@ try {
     assert.deepEqual(dupSaved.conditionalFormattings.map(({ rules }) => rules.map(rule => rule.priority)), [[1, 1], [2]]);
   }
 
+
+{
+  // openpyxl writes <v></v> for a formula cell; ExcelJS reads no cached value, not 0/false.
+  const rows = [];
+  for await (const worksheet of new stream.xlsx.WorkbookReader('fixtures/openpyxl-empty-v.xlsx', {})) {
+    for await (const row of worksheet) rows.push(row.getCell(1).value);
+    break;
+  }
+  assert.deepEqual(rows, [1, { formula: 'A1*2' }, { formula: 'A1>0' }, { formula: '"x"' }, null]);
+}
 } finally {
   fs.rmSync(directory, { recursive: true });
 }

@@ -1,0 +1,692 @@
+"""Proxies of ooxml_rs.openpyxl (ADR-0039 §2, §2.1, §3, §5, §6).
+
+``Workbook``, ``Worksheet`` and ``Cell`` hold the native handle, a sheet name and a coordinate; they hold no
+Rust object. Every access takes the workbook's ``_state_lock`` (an RLock) from the state check to the native
+return. Prefetched values are dropped per written cell; anything else that can change values (structural
+edits, renames, sheet operations) clears every prefetch.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import os
+import re
+import threading
+from decimal import Decimal
+from inspect import isgenerator
+
+import ooxml_rs
+from ooxml_rs import CLEAR, CellError, Formula, OoxmlError, RefusedError
+
+from .exceptions import unsupported
+from .utils.cell import column_index_from_string, get_column_letter, range_boundaries
+from .utils.exceptions import IllegalCharacterError, ReadOnlyWorkbookException
+
+_ILLEGAL = re.compile(r"[\000-\010]|[\013-\014]|[\016-\037]")  # cell/cell.py L45
+ERROR_CODES = ("#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A")  # cell/cell.py L46
+_TIME_TYPES = (_dt.datetime, _dt.date, _dt.time, _dt.timedelta)
+_TIME_FORMATS = (  # styles/numbers.py; datetime before date (subclass)
+    (_dt.datetime, "yyyy-mm-dd h:mm:ss"),
+    (_dt.date, "yyyy-mm-dd"),
+    (_dt.time, "h:mm:ss"),
+    (_dt.timedelta, "[hh]:mm:ss"),
+)
+_STRIP_RE = re.compile(r'".*?"|\[(?!hh?\]|mm?\]|ss?\])[^\]]*\]')
+_TITLE_BAD = re.compile(r"[\\*?:/\[\]]")
+_PREFETCH_CHUNK = 500  # rows read per native call by iter_rows
+_PREFETCH_MAX = 500_000  # shortcut: the prefetch is dropped wholesale past this size, no LRU
+
+
+def is_date_format(fmt):  # styles/numbers.py L104
+    if fmt is None:
+        return False
+    fmt = _STRIP_RE.sub("", fmt.split(";")[0])
+    return re.search(r"(?<![_\\])[dmhysDMHYS]", fmt) is not None
+
+
+def _bind(value):
+    """Upstream ``_bind_value`` mapped to a native value; dates are returned as they are (see ``_write``)."""
+    if value is None:
+        return CLEAR
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, (int, float)):
+        return value
+    if isinstance(value, bytes):
+        value = value.decode("utf-8")
+    if isinstance(value, str):
+        value = value[:32767]
+        if _ILLEGAL.search(value):
+            raise IllegalCharacterError(f"{value} cannot be used in worksheets.")
+        if len(value) > 1 and value.startswith("="):
+            return Formula(value)  # the native Formula strips exactly one '=' (post-acceptance note)
+        if value in ERROR_CODES:
+            return CellError(value)
+        return value
+    if isinstance(value, _TIME_TYPES):
+        return value
+    raise ValueError(f"Cannot convert {value!r} to Excel")
+
+
+def _unwrap(v):
+    if isinstance(v, Formula):
+        return "=" + v.text
+    return v.code if isinstance(v, CellError) else v
+
+
+def _avoid_duplicate_name(names, value):  # workbook/child.py L11-L33
+    if any(n.lower() == value.lower() for n in names):
+        rx = re.compile(f"(?P<title>{re.escape(value)})(?P<count>\\d*),?", re.I)
+        counts = [int(i) for (_t, i) in rx.findall(",".join(names)) if i.isdigit()]
+        value = f"{value}{(max(counts) if counts else 0) + 1}"
+    return value
+
+
+def _check_title(title):
+    if not title:
+        raise ValueError("Title must have at least one character")
+    m = _TITLE_BAD.search(title)
+    if m:
+        raise ValueError(f"Invalid character {m.group(0)} found in sheet title")
+
+
+def _axis_insert(a, b, at, n):
+    out = []
+    if a < at:
+        out.append((a, min(b, at - 1)))
+    if b >= at:
+        out.append((max(a, at) + n, b + n))
+    return out
+
+
+def _axis_delete(a, b, at, n):
+    out = []
+    if a < at:
+        out.append((a, min(b, at - 1)))
+    if b >= at + n:
+        out.append((max(a, at + n) - n, b - n))
+    return out
+
+
+def _guarded(cls):
+    """``__slots__`` classes whose unknown attributes fail at the access (§6) instead of being created."""
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        raise unsupported(f"{cls.__name__}.{name}")
+
+    cls.__getattr__ = __getattr__
+    return cls
+
+
+@_guarded
+class Cell:
+    __slots__ = ("_ws", "_row", "_col", "_gen")
+
+    def __init__(self, ws, row, col, gen=None):
+        object.__setattr__(self, "_ws", ws)
+        object.__setattr__(self, "_row", row)
+        object.__setattr__(self, "_col", col)
+        object.__setattr__(self, "_gen", ws._sgen if gen is None else gen)
+
+    def __setattr__(self, name, value):
+        if name == "value":
+            with self._ws._wb._state_lock:
+                self._set(value)
+        elif name == "number_format":
+            with self._ws._wb._state_lock:
+                self._set_number_format(value)
+        else:
+            raise unsupported(f"Cell.{name} (assignment)")
+
+    def __repr__(self):
+        return f"<Cell {self._ws._name!r}.{self.coordinate}>"
+
+    row = property(lambda s: s._row)
+    column = property(lambda s: s._col)
+    col_idx = property(lambda s: s._col)
+    parent = property(lambda s: s._ws)
+    coordinate = property(lambda s: f"{get_column_letter(s._col)}{s._row}")
+    column_letter = property(lambda s: get_column_letter(s._col))
+
+    def _guard(self, write=False):
+        ws = self._ws
+        ws._check()
+        if self._gen != ws._sgen:
+            raise RefusedError("cell proxy predates a structural edit", crate="binding", kind="StaleCell", sheet=ws._name)
+        if write and ws._wb._read_only:
+            raise AttributeError("Cell is read only")
+
+    def _set(self, value):  # the caller holds the lock
+        self._guard(write=True)
+        ws, wb, r, c = self._ws, self._ws._wb, self._row, self._col
+        v = _bind(value)
+        try:
+            wb._write(ws._name, r, c, v)
+        finally:
+            ws._cache.pop((r, c), None)  # per written cell (post-acceptance note of ADR-0039 §2)
+
+    def _set_number_format(self, code):
+        self._guard(write=True)
+        ws = self._ws
+        try:
+            ws._wb._native.set_number_format(ws._name, [(self._row, self._col)], code)
+        finally:
+            ws._cache.pop((self._row, self._col), None)  # a style write drops the cell's prefetch
+
+    @property
+    def value(self):
+        with self._ws._wb._state_lock:
+            self._guard()
+            return _unwrap(self._ws._read(self._row, self._col))
+
+    @property
+    def number_format(self):
+        with self._ws._wb._state_lock:
+            self._guard()
+            return self._ws._wb._number_format(self._ws._name, self._row, self._col)
+
+    @property
+    def data_type(self):
+        with self._ws._wb._state_lock:
+            self._guard()
+            v = self._ws._read(self._row, self._col)
+        if isinstance(v, bool):
+            return "b"
+        if isinstance(v, (int, float)):
+            return "n"
+        if isinstance(v, str):
+            return "s"
+        if isinstance(v, Formula):
+            return "f"
+        if isinstance(v, CellError):
+            return "e"
+        return "n" if v is None else "d"
+
+    @property
+    def is_date(self):  # cell/cell.py L250
+        with self._ws._wb._state_lock:
+            dt = self.data_type
+            return dt == "d" or (dt == "n" and is_date_format(self.number_format))
+
+
+@_guarded
+class Worksheet:
+    __slots__ = (
+        "_wb", "_name", "_dead", "_sgen", "_touched", "_tx", "_current_row", "_cache", "__weakref__",
+    )
+
+    def __init__(self, wb, name):
+        s = object.__setattr__
+        s(self, "_wb", wb)
+        s(self, "_name", name)
+        s(self, "_dead", False)
+        s(self, "_sgen", 0)  # structure generation (StaleCell)
+        s(self, "_touched", [])  # (r1, c1, r2, c2) rectangles handed out as Cells (upstream creates them)
+        s(self, "_tx", None)  # their bounding extent, kept incrementally
+        s(self, "_cache", {})
+        # upstream's loader sets _current_row to the last stored row
+        rng = wb._native.used_range(name, "stored")
+        s(self, "_current_row", range_boundaries(rng)[3] if rng else 0)
+
+    def __setattr__(self, name, value):
+        if name == "title":
+            return self._set_title(value)
+        raise unsupported(f"Worksheet.{name} (assignment)")
+
+    def __repr__(self):
+        return f'<Worksheet "{self._name}">'
+
+    # -- state helpers; callers hold the lock
+    def _check(self):
+        if self._dead:
+            raise RefusedError("worksheet was removed", crate="binding", kind="SheetGone", sheet=self._name)
+
+    def _touch(self, r1, c1, r2, c2):
+        t, x = self._touched, self._tx
+        if t and t[-1] == (r1, c1, r2, c2):
+            return
+        t.append((r1, c1, r2, c2))
+        s = object.__setattr__
+        s(self, "_tx", (r1, c1, r2, c2) if x is None else (min(x[0], r1), min(x[1], c1), max(x[2], r2), max(x[3], c2)))
+        if r2 > self._current_row:
+            s(self, "_current_row", r2)
+
+    def _extent(self):
+        """(min_row, min_col, max_row, max_col) of the cells upstream would hold: stored, touched, merged."""
+        native = self._wb._native
+        rs = [self._tx] if self._tx else []
+        rng = native.used_range(self._name, "stored")
+        if rng:
+            c1, r1, c2, r2 = range_boundaries(rng)
+            rs.append((r1, c1, r2, c2))
+        for m in native.merged_ranges(self._name):
+            c1, r1, c2, r2 = range_boundaries(m)
+            rs.append((r1, c1, r2, c2))
+        if not rs:
+            return None
+        return (min(r[0] for r in rs), min(r[1] for r in rs), max(r[2] for r in rs), max(r[3] for r in rs))
+
+    def _read(self, r, c):
+        cache = self._cache
+        if (r, c) not in cache:
+            cache[(r, c)] = self._read_native(((r, c), (r, c)))[0][0]
+        return cache[(r, c)]
+
+    def _read_native(self, ref):
+        wb = self._wb
+        try:
+            return wb._native.read_range(self._name, ref, formulas="value" if wb._data_only else "formula")
+        except OoxmlError as e:
+            if e.kind == "FormulaUnavailable":  # §3: never return the cached value in place of the formula
+                raise unsupported("reading a formula whose text is unavailable (Cell.value)") from e
+            raise
+
+    def _prefetch(self, r1, c1, r2, c2):
+        rows = self._read_native(((r1, c1), (r2, c2)))
+        if len(self._cache) > _PREFETCH_MAX:
+            self._cache.clear()
+        for i, row in enumerate(rows):
+            for j, v in enumerate(row):
+                self._cache[(r1 + i, c1 + j)] = v
+
+    def _clear_all(self):
+        self._cache.clear()
+
+    def _writable(self):
+        if self._wb._read_only:
+            raise AttributeError("Worksheet is read only")
+
+    # -- public API
+    @property
+    def title(self):
+        with self._wb._state_lock:
+            return self._name
+
+    def _set_title(self, value):
+        wb = self._wb
+        _check_title(value)
+        with wb._state_lock:
+            self._check()
+            if value != self._name:
+                value = _avoid_duplicate_name(wb._native.sheet_names(), value)
+                wb._native.rename_sheet(self._name, value)
+                wb._proxies.pop(self._name)
+                object.__setattr__(self, "_name", value)
+                wb._proxies[value] = self
+                wb._clear_all()
+
+    @property
+    def parent(self):
+        return self._wb
+
+    def cell(self, row, column, value=None):
+        if row < 1 or column < 1:
+            raise ValueError("Row or column values must be at least 1")
+        if not 0 < row < 1048577:
+            raise ValueError(f"Row numbers must be between 1 and 1048576. Row number supplied was {row}")
+        with self._wb._state_lock:
+            self._check()
+            self._touch(row, column, row, column)
+            c = Cell(self, row, column)
+            if value is not None:
+                c._set(value)
+            return c
+
+    def __getitem__(self, key):  # worksheet.py L275
+        if isinstance(key, slice):
+            if not all([key.start, key.stop]):
+                raise IndexError(f"{key} is not a valid coordinate or range")
+            key = f"{key.start}:{key.stop}"
+        if isinstance(key, int):
+            key = str(key)
+        min_col, min_row, max_col, max_row = range_boundaries(key)
+        if not any([min_col, min_row, max_col, max_row]):
+            raise IndexError(f"{key} is not a valid coordinate or range")
+        if min_row is None:
+            cols = tuple(self.iter_cols(min_col, max_col))
+            return cols[0] if min_col == max_col else cols
+        if min_col is None:
+            rows = tuple(self.iter_rows(min_col=min_col, min_row=min_row, max_col=self.max_column, max_row=max_row))
+            return rows[0] if min_row == max_row else rows
+        if ":" not in key:
+            return self.cell(min_row, min_col)
+        return tuple(self.iter_rows(min_row=min_row, min_col=min_col, max_row=max_row, max_col=max_col))
+
+    def __setitem__(self, key, value):
+        self[key].value = value
+
+    def __iter__(self):
+        return self.iter_rows()
+
+    def append(self, iterable):
+        wb = self._wb
+        with wb._state_lock:
+            self._check()
+            self._writable()
+            row = self._current_row + 1
+            if isinstance(iterable, dict):
+                items = [(column_index_from_string(k) if isinstance(k, str) else k, v) for k, v in iterable.items()]
+            elif isinstance(iterable, (list, tuple, range)) or isgenerator(iterable):
+                items = list(enumerate(iterable, 1))
+            else:
+                raise TypeError(f"Value must be a list, tuple, range or generator, or a dict. Supplied value is {type(iterable)}")
+            bound = [(c, _bind(v)) for c, v in items]  # refuse before any write
+            try:
+                with wb._native.transaction():  # all-or-nothing: a refused date rolls the whole row back
+                    plain = [((row, c), v) for c, v in bound if not isinstance(v, _TIME_TYPES)]
+                    if plain:
+                        wb._native.write_cells(self._name, plain)
+                    for c, v in bound:
+                        if isinstance(v, _TIME_TYPES):
+                            wb._write(self._name, row, c, v)
+            finally:
+                for c, _ in bound:
+                    self._cache.pop((row, c), None)
+            if bound:  # after success only, so a refusal moves neither max_row nor _current_row
+                self._touch(row, min(c for c, _ in bound), row, max(c for c, _ in bound))
+            object.__setattr__(self, "_current_row", row)
+
+    def iter_rows(self, min_row=None, max_row=None, min_col=None, max_col=None, values_only=False):
+        with self._wb._state_lock:
+            self._check()
+            if self._current_row == 0 and not any([min_col, min_row, max_col, max_row]):
+                return iter(())
+            ext = self._extent()
+            min_col = min_col or 1
+            min_row = min_row or 1
+            max_col = max_col or (ext[3] if ext else 1)
+            max_row = max_row or (ext[2] if ext else 1)
+            gen = self._sgen
+        return self._rows_gen(min_row, max_row, min_col, max_col, values_only, gen)
+
+    def _rows_gen(self, r1, r2, c1, c2, values_only, gen):
+        wb = self._wb
+        for r in range(r1, r2 + 1):
+            with wb._state_lock:
+                self._check()
+                if (r - r1) % _PREFETCH_CHUNK == 0 and c2 >= c1:
+                    self._prefetch(r, c1, min(r2, r + _PREFETCH_CHUNK - 1), c2)
+                self._touch(r, c1, r, c2)
+                if values_only:
+                    row = tuple(_unwrap(self._read(r, c)) for c in range(c1, c2 + 1))
+            yield row if values_only else tuple(Cell(self, r, c, gen) for c in range(c1, c2 + 1))
+
+    def iter_cols(self, min_col=None, max_col=None, min_row=None, max_row=None, values_only=False):
+        # shortcut: reads the whole rectangle by rows, then transposes; fine for M1 sizes
+        rows = list(self.iter_rows(min_row, max_row, min_col, max_col, values_only))
+        return iter(tuple(col) for col in zip(*rows))
+
+    @property
+    def rows(self):
+        return self.iter_rows()
+
+    @property
+    def columns(self):
+        return self.iter_cols()
+
+    @property
+    def values(self):
+        yield from self.iter_rows(values_only=True)
+
+    def _dim(self, i):
+        with self._wb._state_lock:
+            self._check()
+            ext = self._extent()
+            return ext[i] if ext else 1
+
+    min_row = property(lambda s: s._dim(0))
+    min_column = property(lambda s: s._dim(1))
+    max_row = property(lambda s: s._dim(2))
+    max_column = property(lambda s: s._dim(3))
+
+    @property
+    def dimensions(self):
+        with self._wb._state_lock:
+            self._check()
+            ext = self._extent()
+        if not ext:
+            return "A1:A1"
+        return f"{get_column_letter(ext[1])}{ext[0]}:{get_column_letter(ext[3])}{ext[2]}"
+
+    def _structural(self, op, at, n, axis):
+        wb = self._wb
+        with wb._state_lock:
+            self._check()
+            self._writable()
+            s = object.__setattr__
+            s(self, "_sgen", self._sgen + 1)  # advanced even if the call refuses: a refusal changes nothing
+            try:
+                getattr(wb._native, op)(self._name, at, n)
+            finally:
+                wb._clear_all()
+            if axis == 1 and isinstance(at, str):
+                at = column_index_from_string(at)
+            f = _axis_insert if op.startswith("insert") else _axis_delete
+            new = []
+            for (r1, c1, r2, c2) in self._touched:
+                if axis == 0:
+                    new += [(a, c1, b, c2) for a, b in f(r1, r2, at, n)]
+                else:
+                    new += [(r1, a, r2, b) for a, b in f(c1, c2, at, n)]
+            self._touched[:] = new
+            s(self, "_tx", (min(t[0] for t in new), min(t[1] for t in new), max(t[2] for t in new), max(t[3] for t in new)) if new else None)
+            if axis == 0:  # upstream: _current_row = max_row after insert/delete rows
+                ext = self._extent()
+                s(self, "_current_row", ext[2] if ext else 0)
+
+    def insert_rows(self, idx, amount=1):
+        self._structural("insert_rows", idx, amount, 0)
+
+    def delete_rows(self, idx, amount=1):
+        self._structural("delete_rows", idx, amount, 0)
+
+    def insert_cols(self, idx, amount=1):
+        self._structural("insert_cols", idx, amount, 1)
+
+    def delete_cols(self, idx, amount=1):
+        self._structural("delete_cols", idx, amount, 1)
+
+
+@_guarded
+class Workbook:
+    __slots__ = ("_native", "_data_only", "_read_only", "_state_lock", "_proxies", "_new", "_idx")
+
+    def __init__(self, write_only=False, *, _native=None, _data_only=False, _read_only=False):
+        if write_only:
+            raise unsupported("Workbook(write_only=True)")
+        s = object.__setattr__
+        s(self, "_state_lock", threading.RLock())
+        s(self, "_native", _native or ooxml_rs.Workbook.new())
+        s(self, "_data_only", _data_only)
+        s(self, "_read_only", _read_only)
+        s(self, "_proxies", {})
+        s(self, "_idx", None)  # upstream's _active_sheet_index; None while the native build cannot read it
+        s(self, "_new", _native is None)  # the active sheet of a new workbook is its first sheet
+        if _native is None:
+            names = self._native.sheet_names()
+            if names != ["Sheet"]:
+                self._native.rename_sheet(names[0], "Sheet")
+        if hasattr(self._native, "active_sheet"):  # G-R6: read once, as upstream's loader does
+            a = self._native.active_sheet()
+            s(self, "_idx", self._native.sheet_names().index(a) if isinstance(a, str) else a)
+
+    def _restore_active(self):
+        """Native sheet ops move activeTab with the sheet; upstream never changes the index (caller holds the lock)."""
+        if self._idx is not None and 0 <= self._idx < len(self._native.sheet_names()):
+            self._native.set_active_sheet(self._idx)
+
+    def __setattr__(self, name, value):
+        if name == "active":
+            with self._state_lock:
+                if not hasattr(self._native, "set_active_sheet"):  # G-W7 not in this build
+                    raise unsupported("Workbook.active (assignment)")
+                if isinstance(value, int):
+                    value = self._native.sheet_names()[value]
+                elif isinstance(value, Worksheet):
+                    self._own(value)
+                    value = value._name
+                else:
+                    raise TypeError("Value must be either a worksheet or an integer")
+                value = self._native.sheet_names().index(value)
+                self._native.set_active_sheet(value)
+                object.__setattr__(self, "_idx", value)
+        else:
+            raise unsupported(f"Workbook.{name} (assignment)")
+
+    def _clear_all(self):
+        for ws in self._proxies.values():
+            ws._clear_all()
+
+    def _proxy(self, name):
+        ws = self._proxies.get(name)
+        if ws is None:
+            ws = self._proxies[name] = Worksheet(self, name)
+        return ws
+
+    def _number_format(self, sheet, r, c):
+        (row,) = self._native.cell_styles(sheet, ((r, c), (r, c)))
+        st = row[0]
+        if st is None:
+            return "General"
+        if st["number_format"] == "not_expressible":
+            raise unsupported("Cell.number_format of a format without a code")
+        return st["number_format"]
+
+    def _write(self, sheet, r, c, v):
+        """One native write; dates take upstream's number format rule (§3, G-W6). The caller holds the lock."""
+        if isinstance(v, _TIME_TYPES):
+            code = self._number_format(sheet, r, c)
+            if not is_date_format(code):
+                code = next(f for t, f in _TIME_FORMATS if isinstance(v, t))
+            self._native.write_date(sheet, r, c, v, code)
+        else:
+            self._native.write_cells(sheet, [((r, c), v)])
+
+    @property
+    def read_only(self):
+        return self._read_only
+
+    @property
+    def data_only(self):
+        return self._data_only
+
+    @property
+    def sheetnames(self):
+        with self._state_lock:
+            return self._native.sheet_names()
+
+    @property
+    def worksheets(self):
+        with self._state_lock:
+            return [self._proxy(n) for n in self._native.sheet_names()]
+
+    @property
+    def active(self):
+        with self._state_lock:
+            names = self._native.sheet_names()
+            if self._idx is not None:
+                idx = self._idx
+            elif self._new:
+                idx = 0
+            else:  # a loaded workbook's activeTab cannot be read yet: fail closed
+                raise unsupported("Workbook.active of a loaded workbook")
+            return self._proxy(names[idx]) if 0 <= idx < len(names) else None
+
+    def __getitem__(self, key):
+        with self._state_lock:
+            if key not in self._native.sheet_names():
+                raise KeyError(f"Worksheet {key} does not exist.")
+            return self._proxy(key)
+
+    def __contains__(self, key):
+        return key in self.sheetnames
+
+    def __iter__(self):
+        return iter(self.worksheets)
+
+    def __delitem__(self, key):
+        self.remove(self[key])
+
+    def _own(self, worksheet, message=None):
+        """Upstream raises ValueError for a worksheet of another workbook; never act on a same-named sheet."""
+        if not isinstance(worksheet, Worksheet) or worksheet._wb is not self:
+            raise ValueError(message or f"{worksheet!r} is not in list")
+        worksheet._check()
+
+    def index(self, worksheet):
+        with self._state_lock:
+            self._own(worksheet)
+            return self._native.sheet_names().index(worksheet._name)
+
+    def create_sheet(self, title=None, index=None):
+        with self._state_lock:
+            if self._read_only:
+                raise ReadOnlyWorkbookException("Cannot create new sheet in a read-only workbook")
+            title = title or "Sheet"
+            _check_title(title)
+            title = _avoid_duplicate_name(self._native.sheet_names(), title)
+            self._native.add_sheet(title, index)
+            self._restore_active()
+            self._clear_all()
+            return self._proxy(title)
+
+    def remove(self, worksheet):
+        with self._state_lock:
+            self._own(worksheet)
+            self._native.delete_sheet(worksheet._name)
+            self._restore_active()
+            object.__setattr__(worksheet, "_dead", True)
+            self._proxies.pop(worksheet._name, None)
+            self._clear_all()
+
+    def copy_worksheet(self, from_worksheet):
+        with self._state_lock:
+            if self._read_only:
+                raise ValueError("Cannot copy worksheets in read-only or write-only mode")
+            self._own(from_worksheet, "Cannot copy between worksheets from different workbooks")
+            new = _avoid_duplicate_name(self._native.sheet_names(), f"{from_worksheet._name} Copy")
+            self._native.copy_sheet(from_worksheet._name, new)
+            self._restore_active()
+            self._clear_all()
+            return self._proxy(new)
+
+    def move_sheet(self, sheet, offset=0):
+        with self._state_lock:
+            if not isinstance(sheet, Worksheet):
+                sheet = self[sheet]
+            self._own(sheet)
+            names = self._native.sheet_names()
+            # upstream: del, then list.insert(idx + offset) on the n-1 remaining sheets (clamped, negatives from the end)
+            m, p = len(names) - 1, names.index(sheet._name) + offset
+            self._native.move_sheet(sheet._name, max(0, p + m) if p < 0 else min(p, m))
+            self._restore_active()
+            self._clear_all()
+
+    def save(self, filename):
+        if self._read_only:
+            raise TypeError("Workbook is read-only")
+        if self._data_only:  # upstream turns formulas into values on save; ooxml-rs keeps them (ADR-0001)
+            raise unsupported("saving a data_only workbook (formulas -> values)")
+        with self._state_lock:
+            if hasattr(filename, "write"):
+                filename.write(self._native.to_bytes())
+            else:
+                self._native.save(os.fspath(filename))
+
+    def close(self):
+        pass
+
+
+def load_workbook(filename, read_only=False, keep_vba=False, data_only=False, keep_links=True, rich_text=False):
+    if rich_text:
+        raise unsupported("load_workbook(rich_text=True)")
+    # keep_vba, keep_links: ooxml-rs keeps everything, so both are accepted and ignored (§6)
+    if hasattr(filename, "read"):
+        native = ooxml_rs.Workbook.from_bytes(filename.read())
+    else:
+        native = ooxml_rs.Workbook.open(os.fspath(filename))
+    return Workbook(_native=native, _data_only=data_only, _read_only=read_only)

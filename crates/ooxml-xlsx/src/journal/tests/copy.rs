@@ -731,3 +731,110 @@ fn a_refused_copy_changes_nothing() {
         assert!(p.step(op).is_err(), "{what}");
     }
 }
+
+// ---------------------------------------------------------------- `t="s"` outside `sheetData/row` (#721)
+
+/// `Sheet1`: `A1` and `A2` shared strings in its rows, and three more `t="s"` cells Excel does not
+/// read as cells: in an `extLst`, and in both branches of an `mc:AlternateContent` inside it (a
+/// worksheet-level `mc:AlternateContent` blocks `copy_sheet`).
+fn stray_shared_base() -> Vec<u8> {
+    let mut wb = Workbook::new().unwrap();
+    wb.add_sheet("Sheet2", 1).unwrap();
+    {
+        let mut ws = wb.worksheet_by_name("Sheet1").unwrap();
+        ws.cell_mut(0, 0).unwrap().set_string("h").unwrap();
+        ws.cell_mut(1, 0).unwrap().set_string("k").unwrap();
+    }
+    // no `r` attributes: `copy_sheet` refuses references it cannot rewrite in an unknown `ext`
+    let stray = r#"<row><c t="s"><v>0</v></c></row>"#;
+    let tail = format!(
+        r#"<extLst><ext uri="{{00000000-0000-0000-0000-000000000721}}"><c t="s"><v>1</v></c><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" Requires="x14">{}</mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent></ext></extLst></worksheet>"#,
+        stray, stray
+    );
+    rezip_replace(&wb.to_bytes().unwrap(), "xl/worksheets/sheet1.xml", "</worksheet>", &tail)
+}
+
+fn sst_count(bytes: &[u8]) -> u64 {
+    let xml = part(bytes, "xl/sharedStrings.xml");
+    let doc = ooxml_core::XmlDocument::parse(xml.as_bytes()).unwrap();
+    doc.root().attr(ooxml_core::QName::new("", "count")).unwrap().parse().unwrap()
+}
+
+/// #721: the running `t="s"` count (the text scan and the tree walk) and the sst compaction's
+/// recount both take `sheetData/row/c` only; a copy then a string write on `Sheet2` saves (the Journal and
+/// the sequential `Workbook`, `check`) with `sst/@count` 5 (2 + the copy's 2 + 1), the stray
+/// cells left out; the export to inline strings still refuses the stray cells.
+#[test]
+fn shared_cells_outside_rows_are_not_counted() {
+    let base = stray_shared_base();
+    let xml = part(&base, "xl/worksheets/sheet1.xml");
+    let scan = crate::registry::scan_sheet(xml.as_bytes()).unwrap();
+    assert_eq!((scan.shared, scan.shared_elsewhere), (2, 3));
+    assert_eq!(crate::registry::shared_in_tree(&ooxml_core::XmlDocument::parse(xml.as_bytes()).unwrap()).unwrap(), 2);
+    // on `Sheet2` (index 2 after the copy): a cell write on `Sheet1` refuses its `extLst` rows
+    let string = OpInput { sheet: 2, kind: OpKind::Cell { at: at("B1"), call: CellCall::String("new".into()) } };
+    let out = check(&base, &[copy(0, "Copy", 1), string.clone()]);
+    assert_eq!(sst_count(&out), 5, "{}", part(&out, "xl/sharedStrings.xml"));
+    let mut j = Journal::open(base.clone()).unwrap();
+    j.append(Api::Native, copy(0, "Copy", 1)).unwrap();
+    assert_eq!(sst_count(&j.save().unwrap()), 4);
+    let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+    wb.copy_sheet(crate::SheetRef::Index(0), "Copy", 1).unwrap();
+    assert_eq!(sst_count(&wb.to_bytes().unwrap()), 4);
+    let e = wb.to_bytes_with_string_storage(false, false, None, None).unwrap_err();
+    assert!(e.to_string().contains("outside sheetData/row"), "{e}");
+}
+
+/// #721 M1 (PR #733 round 1): removing a validation that holds a stray `t="s"` cell, then a
+/// string write on `Sheet2`: the sst activation's count from the edits (the memo) is the scan's
+/// (`VERIFY_SST_SCAN`), and `sst/@count` is 3 (the rows' 2 and the new one).
+#[test]
+fn removing_a_stray_shared_cell_keeps_the_count() {
+    let base = rezip_replace(
+        &stray_shared_base(),
+        "xl/worksheets/sheet1.xml",
+        "<extLst>",
+        r#"<dataValidations count="1"><dataValidation type="whole" sqref="C1"><formula1>1</formula1><c t="s"><v>0</v></c></dataValidation></dataValidations><extLst>"#,
+    );
+    let string = OpInput { sheet: 1, kind: OpKind::Cell { at: at("B1"), call: CellCall::String("new".into()) } };
+    let out = check(&base, &[super::barrier::barrier(0, Some("C1"), crate::journal::op::BarrierCall::RemoveValidation), string]);
+    assert_eq!(sst_count(&out), 3);
+    assert!(!part(&out, "xl/worksheets/sheet1.xml").contains("dataValidation"));
+}
+
+/// #734 m1: the string registry active before the copy (a string on `Sheet2`), then a copy of a
+/// source with `t="s"` cells off `sheetData/row`: the copy keeps the registry, its `refs` raised
+/// by the copy's row cells only, and `VERIFY_COPY_KEEP` compares it with a fresh activation. The
+/// next string write and the save follow: `sst/@count` 6 (the rows' 2, `B2`, the copy's 2, `B3`).
+#[test]
+fn a_copy_with_the_registry_active_keeps_the_row_refs() {
+    let base = stray_shared_base();
+    let string = |a1: &str| OpInput { sheet: 1, kind: OpKind::Cell { at: at(a1), call: CellCall::String(a1.into()) } };
+    let mut wb = Workbook::from_bytes(base.clone()).unwrap();
+    wb.worksheet_by_name("Sheet2").unwrap().cell_mut(1, 1).unwrap().set_string("B2").unwrap();
+    assert!(wb.registries.strings.is_some(), "the write activated the string registry");
+    wb.copy_sheet(crate::SheetRef::Index(0), "Copy", 2).unwrap();
+    let refs = wb.registries.strings.as_ref().expect("the copy keeps the string registry").refs;
+    assert_eq!(refs, 5);
+    wb.worksheet_by_name("Sheet2").unwrap().cell_mut(2, 1).unwrap().set_string("B3").unwrap();
+    assert_eq!(sst_count(&wb.to_bytes().unwrap()), 6);
+    let out = check(&base, &[string("B2"), copy(0, "Copy", 2), string("B3")]);
+    assert_eq!(sst_count(&out), 6);
+}
+
+/// #735: a copy of `Sheet1` with its thread on `B2`, the thread's removal from `Sheet1`, then
+/// a delete of column A on `Sheet1`. The Journal accepts the delete (the thread is gone); the
+/// probe replays no barrier, so it refuses it, and there is no Base for the copy's cells: the
+/// case is held to P (`Pair::finish` skips the cell-level predicates and counts it) instead of
+/// judging the copy's kept `A5` cache against a Base without the copy.
+#[test]
+fn a_copy_whose_probe_refuses_a_later_structural_op_is_held_to_p() {
+    let mut p = Pair::new(&super::barrier2::thread_base());
+    p.step(copy(0, "Cp", 2)).unwrap();
+    p.step(super::barrier2::cell_call("B2", crate::journal::op::BarrierCall::RemoveCommentThread)).unwrap();
+    p.step_structural(super::model::StructOp { sheet: 0, axis: super::model::Axis::Col, insert: false, at: 0, count: 1 }).unwrap();
+    assert!(p.probe().1, "the probe refuses the delete");
+    let held = super::held_to_p();
+    p.finish();
+    assert_eq!(super::held_to_p(), held + 1);
+}

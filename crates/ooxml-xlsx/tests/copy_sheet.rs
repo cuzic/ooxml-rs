@@ -415,6 +415,79 @@ fn copied_drawing_has_its_own_chart_and_shares_media() {
     }
 }
 
+/// #608: a chart's user shape that links its text to the source sheet by name
+/// (`cdr:sp/@textlink`, L46) follows the copy, as the drawing's `xdr:sp` does.
+#[test]
+fn copied_chart_text_box_link_follows_the_new_name() {
+    const DRAWING: &str = "xl/drawings/drawing1.xml";
+    const CHART: &str = "xl/charts/chart1.xml";
+    const SHAPES: &str = "xl/drawings/chartShapes1.xml";
+    const CDR: &str = "http://schemas.openxmlformats.org/drawingml/2006/chartDrawing";
+    let input = common::p1::book(&[("Data", ""), ("Other", "")], "", "");
+    let mut pkg = Package::from_bytes(input).unwrap();
+    let drawing_id = add_part(
+        &mut pkg,
+        SHEET,
+        "drawing",
+        DRAWING,
+        "application/vnd.openxmlformats-officedocument.drawing+xml",
+        b"<xdr:wsDr xmlns:xdr='http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'/>",
+    );
+    add_part(
+        &mut pkg,
+        DRAWING,
+        "chart",
+        CHART,
+        "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+        b"<c:chartSpace xmlns:c='http://schemas.openxmlformats.org/drawingml/2006/chart'/>",
+    );
+    let shapes = format!(
+        "<cdr:userShapes xmlns:cdr='{CDR}'><cdr:sp textlink='Data!A1'/><cdr:sp textlink='Other!B2'/></cdr:userShapes>"
+    );
+    add_part(
+        &mut pkg,
+        CHART,
+        "chartUserShapes",
+        SHAPES,
+        "application/vnd.openxmlformats-officedocument.drawingml.chartshapes+xml",
+        shapes.as_bytes(),
+    );
+    let before = replace_part(
+        &pkg.to_bytes().unwrap(),
+        SHEET,
+        "</worksheet>",
+        &format!("<drawing xmlns:r='{R}' r:id='{drawing_id}'/></worksheet>"),
+    );
+    let mut wb = Workbook::from_bytes(before.clone()).unwrap();
+    let report = wb.copy_sheet(SheetRef::Name("Data"), "Copy", 1).unwrap();
+    let copy = wb
+        .worksheet_ref(SheetRef::Name("Copy"))
+        .unwrap()
+        .part_name()
+        .to_owned();
+    let pkg = wb.package();
+    let first = |source: &str, rel: &str| {
+        let rels = pkg.relationships(source).unwrap();
+        rels.resolve(rels.by_type(&format!("{R}/{rel}")).next().unwrap())
+            .unwrap()
+    };
+    let chart = first(&first(&copy, "drawing"), "chart");
+    let copied_shapes = first(&chart, "chartUserShapes");
+    assert_ne!(copied_shapes, SHAPES);
+    let output = wb.to_bytes().unwrap();
+    assert_eq!(
+        common::text(&output, &copied_shapes),
+        shapes.replace("Data!A1", "Copy!A1")
+    );
+    assert!(report.rewritten.iter().any(|r| r.part == copied_shapes
+        && r.location.ends_with("sp@textlink")
+        && r.before == "Data!A1"
+        && r.after == "Copy!A1"));
+    for part in [SHEET, DRAWING, CHART, SHAPES] {
+        assert_eq!(common::part(&output, part), common::part(&before, part), "{part}");
+    }
+}
+
 #[test]
 fn copied_table_identity_and_references_follow_the_new_name() {
     const TABLE: &str = "xl/tables/table1.xml";

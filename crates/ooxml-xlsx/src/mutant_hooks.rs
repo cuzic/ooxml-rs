@@ -72,6 +72,8 @@ pub(crate) enum Hook {
     SstScanReusesEdited,
     /// The `t="s"` count from the edits does not subtract what the serializer no longer writes.
     SstDeltaIgnoresRemoved,
+    /// #721 M1: `edited_shared` counts the `t="s"` cells of a dirty subtree at any depth.
+    SstDeltaAnyDepth,
     /// ADR-0030 D1: cut before rows with `N mod 1024 = 1` (revision 1's rule).
     ChunkModRows,
     /// ADR-0030 D1: the sheet header goes into the first row chunk.
@@ -85,6 +87,8 @@ pub(crate) enum Hook {
     CopyWalkSkipsTables,
     /// ADR-0031 §8 item 3 (C2): the tree's `t="s"` count stops at the rows.
     TreeCountRowsOnly,
+    /// #656 U2 (#729): the style registry's tree walk (`scan_tree`) does not read `row/@s`.
+    TreeScanIgnoresRowS,
     /// ADR-0031 §8 item 4 (C2): the copy's narrowed rebuild keeps the old index of the sheets
     /// past the copy.
     CopyNarrowUnshifted,

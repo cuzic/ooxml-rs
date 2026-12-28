@@ -413,6 +413,42 @@ impl Journal {
         }))
     }
 
+    /// ADR-0039 G-R1: the cells' styles per group, row-major; `None` for a
+    /// missing cell. No index is exposed (F12).
+    pub(crate) fn cell_styles(
+        &mut self,
+        sheet: usize,
+        range: crate::CellRange,
+    ) -> std::result::Result<Vec<Option<crate::CellStyleRead>>, JournalError> {
+        self.enter_read()?;
+        (|| {
+            let range = crate::read_range::normalized(range)?;
+            let area = u64::from(range.last.col - range.first.col + 1) * u64::from(range.last.row - range.first.row + 1);
+            let limit = crate::ReadOptions::default().max_cells;
+            if area > limit {
+                return Err(crate::Error::RangeTooLarge { cells: area, limit });
+            }
+            let mut ws = self.shadow.worksheet_by_index(sheet)?;
+            let mut out = Vec::with_capacity(area as usize);
+            // one read per distinct `xf` (the index never leaves this function)
+            let mut by_xf = std::collections::HashMap::new();
+            for row in range.first.row..=range.last.row {
+                for col in range.first.col..=range.last.col {
+                    let Some(i) = ws.effective_cell_style_index(row, col)? else {
+                        out.push(None);
+                        continue;
+                    };
+                    if let std::collections::hash_map::Entry::Vacant(e) = by_xf.entry(i) {
+                        e.insert(ws.style_read_of(i)?);
+                    }
+                    out.push(Some(by_xf[&i].clone()));
+                }
+            }
+            Ok(out)
+        })()
+        .map_err(JournalError::Op)
+    }
+
     /// §6.1: the `dimension` the next save writes, by C5's own rule (the
     /// shadow's element grown by the changed set; a cell R1 skipped or R2
     /// restored is not in it). `None` for a sheet without `dimension`.

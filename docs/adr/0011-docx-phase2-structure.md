@@ -1095,3 +1095,22 @@ Bookmark names, field and hyperlink references, and marker removal use the
 main annotation stories. A part related directly to the glossary alone
 is preserved, as in ADR-0015's main comment deletion. The registry still
 counts glossary annotation IDs when allocating a new bookmark ID.
+
+### ADR-0038 G3a — Table creation (post-acceptance)
+
+§7 now includes `Document::insert_table(Place, &TableSpec)` under the structure gate
+and the neighbour checks of paragraph insertion. It refuses placement after a final
+paragraph carrying the last section properties (`SectionBreakAtEnd`).
+Outside `w:body`, insertion at the end of a container includes a trailing empty `w:p`.
+`InsertedTable` returns a table reference and one empty paragraph reference per
+physical cell. Fill backwards or resolve again with `Paragraph::cell_ref`.
+
+`TableWidth`, `TableAlignment` and `TableLayout` control tblPr (tblW, jc, tblInd,
+tblLayout). Column widths in twips define tblGrid/gridCol. Each `RowSpec` can add
+trPr (cantSplit, trHeight with `RowHeightRule`, tblHeader). Each `CellSpec` writes
+tcPr only when needed (optional tcW, gridSpan above one, vMerge using `CellMerge`, vAlign using
+`CellVAlign`) and one empty p. Integer percentages are fiftieths of a percent.
+The schema admits the full u32 input range for percentages, twips and heights.
+Empty dimensions and zero spans give `InvalidValue`. A row must cover exactly
+the grid and each continuation must match the start column and span of a restart
+or continuation immediately above it, otherwise insertion returns `InconsistentGrid`.

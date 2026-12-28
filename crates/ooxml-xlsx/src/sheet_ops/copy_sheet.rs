@@ -19,7 +19,7 @@ use crate::formula::precedents::Rect;
 use crate::images::{OFFICE, part_error, walk};
 use crate::{Error, MAX_COLS, MAX_ROWS, Result, SheetRef, StructuralEditReport, Workbook};
 
-use super::{Change, R_NS, REL_CALC_CHAIN, REL_WORKSHEET};
+use super::{Change, Keep, R_NS, REL_CALC_CHAIN, REL_WORKSHEET};
 use identities::Identities;
 use parts::Kind;
 use references::{Patches, References, TableCopy};
@@ -70,9 +70,15 @@ impl Workbook {
         #[cfg(not(test))]
         let consume = false;
         shadow.guid_source = if consume { self.guid_source.clone() } else { std::mem::take(&mut self.guid_source) };
+        #[cfg(test)]
+        let styles_before = self.registries.styles.as_ref().filter(|_| VERIFY_COPY_KEEP.get()).map(|s| s.dump()).map(|kept| (kept, fresh_style_dump(self)));
         let copied = self.copy_sheet_on(&mut shadow, source_index, &source_name, &source_part, new_name, position);
         if !consume {
             self.guid_source = std::mem::take(&mut shadow.guid_source);
+        }
+        #[cfg(test)]
+        if copied.is_ok() && VERIFY_COPY_KEEP.get() {
+            self.verify_copy_keep(styles_before);
         }
         copied
     }
@@ -261,6 +267,19 @@ impl Workbook {
         )?;
         crate::workbook::prof("copy: fork rebuild", t);
         let t = crate::workbook::tick();
+        // #656 U6a: `invalidate` strips on the copy through its row index; it is the source's
+        let source_now = source_index + usize::from(source_index >= position);
+        if let Some(index) = copy_index(shadow, source_now, &source_part) {
+            #[cfg(test)]
+            if VERIFY_COPY_INDEX.get() {
+                let part = shadow.sheets[position].part.clone().expect("the copy is a worksheet");
+                let built = crate::index::SheetIndex::build(shadow.pkg.xml_part(&part)?);
+                assert_eq!(index.dump(), built.dump(), "#656 U6a: the copy's index taken from the source's is a fresh build");
+            }
+            shadow.indexes.insert(position, index);
+        }
+        crate::workbook::prof("copy: index", t);
+        let t = crate::workbook::tick();
         let chain_changed = shadow
             .census
             .alive()
@@ -295,6 +314,13 @@ impl Workbook {
         let t = crate::workbook::tick();
         let mut invalidated = shadow.invalidate(&mut change, &seeds, vec![sheet_rect], &[])?;
         crate::workbook::prof("copy: invalidate", t);
+        // #656 U3: the copy adds no `si` or `xf` and only repeats ids the package already holds, so
+        // both registries equal a fresh activation; the string registry's `refs` goes up by the
+        // copy's `t="s"` cells less the stripped ones (`Change::refs_to_lower`). The new name and the
+        // rewritten formulas are new text a style scan may read (`numFmtId='9'!A1`)
+        let mut texts = vec![new_name];
+        texts.extend(change.rewritten.iter().flat_map(|r| [r.before.as_str(), r.after.as_str()]));
+        change.keep = Keep::ALL.unless_style_scan_text(&texts);
         let t = crate::workbook::tick();
         self.stage_shared_string_count(&mut change)?;
         crate::workbook::prof("copy: sst count", t);
@@ -382,6 +408,37 @@ fn stage_copies(
     Ok((map, rid))
 }
 
+/// #656 U6a: the copy's row index, a clone of the source's. The copy's tree is a parse of the
+/// source's current text with only attribute values and formula text patched, so its `sheetData`
+/// and rows hold their items where the source tree does, unless an edit (or a rebase) left an
+/// empty or two adjacent text items there, which the reparse drops or merges: `None` then (and
+/// without a source index), and `ensure_index` builds it.
+fn copy_index(wb: &Workbook, source: usize, part: &str) -> Option<crate::index::SheetIndex> {
+    let index = wb.indexes.get(&source)?;
+    let doc = wb.pkg.parsed_part(part)?;
+    if let Some(sd) = crate::index::sheet_data(doc)
+        && (!reparses_alike(sd) || !sd.elements().filter(|n| n.is(sml::Row::QNAME)).all(reparses_alike))
+    {
+        return None;
+    }
+    Some(index.clone())
+}
+
+/// No empty text item and no two text items in a row among the node's children: a reparse of its
+/// text gives the same items.
+fn reparses_alike(node: &ooxml_core::RawNode) -> bool {
+    let mut after_text = false;
+    node.children().iter().all(|item| {
+        let ooxml_core::RawItem::Text(text) = item else {
+            after_text = false;
+            return true;
+        };
+        let alike = !after_text && !text.value().is_empty();
+        after_text = true;
+        alike
+    })
+}
+
 /// The part's parsed tree when it is the package's original entry unedited: not dirty, not
 /// detached, and parsed from this archive's entry (its source id is the part's `Original`
 /// revision). Otherwise `None`, and the copy parses the current text (ADR-0031 §8 item 2, #654).
@@ -413,6 +470,49 @@ thread_local! {
     pub(crate) static REUSE_TREE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// How many parts the copies on this thread read from an unedited tree.
     pub(crate) static REUSED_TREES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// #656 U3: after every copy, the registries it kept are compared with a fresh activation
+    /// (the measurements turn it off).
+    pub(crate) static VERIFY_COPY_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// #656 U6a: the copy's row index taken from the source's is compared with a fresh build (the
+    /// measurements turn it off).
+    pub(crate) static VERIFY_COPY_INDEX: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// A fresh activation's style registry, the workbook's own left in place.
+#[cfg(test)]
+fn fresh_style_dump(wb: &mut Workbook) -> Option<String> {
+    let kept = wb.registries.styles.take();
+    let fresh = crate::registry::styles::Styles::activate(wb).ok().map(|s| s.dump());
+    wb.registries.styles = kept;
+    fresh
+}
+
+#[cfg(test)]
+impl Workbook {
+    /// #656 U3: a kept string registry equals a fresh activation in full. A kept style registry's
+    /// `max_ref` is a memo once writes used it (writes do not raise it), so the copy must leave a
+    /// fresh activation as it was before; a registry that equalled one then equals one now.
+    fn verify_copy_keep(&mut self, styles_before: Option<(String, Option<String>)>) {
+        use crate::registry::strings::SharedStrings;
+        if let Some(kept) = self.registries.strings.take() {
+            let fresh = SharedStrings::activate(self).expect("a fresh string activation");
+            assert_eq!(Some(kept.lookup_dump()), fresh.as_ref().map(SharedStrings::lookup_dump), "#656 U3: the kept string registry is a fresh activation's");
+            self.registries.strings = Some(kept);
+        }
+        if let Some(kept) = self.registries.styles.as_ref().map(|s| s.dump()) {
+            let (kept_before, fresh_before) = styles_before.expect("a kept style registry was active before the copy");
+            assert_eq!(kept, kept_before, "#656 U3: the kept style registry is the one before the copy");
+            let fresh = fresh_style_dump(self);
+            assert_eq!(fresh, fresh_before, "#656 U3: the copy kept the style registry and changed what an activation finds");
+            if fresh_before.as_ref() == Some(&kept_before) {
+                assert_eq!(Some(kept), fresh, "#656 U3: the kept style registry is a fresh activation's");
+            }
+        }
+    }
 }
 
 fn numbered(part: &str) -> String {

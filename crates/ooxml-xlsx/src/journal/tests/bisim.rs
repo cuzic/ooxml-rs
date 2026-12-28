@@ -188,6 +188,11 @@ thread_local! {
     static COVER: std::cell::Cell<[u32; 6]> = const { std::cell::Cell::new([0; 6]) };
 }
 
+/// The counts of [`COVER`] so far on this thread (DT-8 reads deltas of it).
+pub(super) fn covered() -> [u32; 6] {
+    COVER.with(std::cell::Cell::get)
+}
+
 fn cover(i: usize) {
     COVER.with(|c| {
         let mut v = c.get();
@@ -273,7 +278,7 @@ pub(super) fn bisimulate(
     }
 }
 
-fn run_case(l1: &Case, l2: &Case, mutant: Option<SaveMutant>, skip: Option<usize>) -> Result<(), String> {
+pub(super) fn run_case(l1: &Case, l2: &Case, mutant: Option<SaveMutant>, skip: Option<usize>) -> Result<(), String> {
     let mut tally = Tally::default();
     tally.mutant = mutant;
     let mut p = drive(l1, &mut tally, &mut FaultQueue::new());
