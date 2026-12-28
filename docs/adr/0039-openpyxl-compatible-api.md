@@ -91,15 +91,21 @@ changes, by section:
   the Journal and the binding do not expose them. § 7 gets two rows: G-R6 `active_sheet()` (the
   first `workbookView`'s `activeTab`, 0 when absent) and G-W7 `set_active_sheet(sheet)`. Until they
   land the layer refuses with `UnsupportedFeatureError`: the setter always; the getter on a loaded
-  workbook (on `Workbook()` the first sheet is right). With them, `wb.active` reads and writes the
-  file as upstream, and there is no known difference.
+  workbook (on `Workbook()` the first sheet is right). With them, the `Workbook` proxy keeps
+  upstream's `_active_sheet_index`: read once from G-R6 at load, changed only by `wb.active = …`
+  (upstream's `move_sheet`, `remove` and `create_sheet` never change it), and written back with
+  G-W7 under `_state_lock` after every sheet operation, because the native sheet operations move
+  `activeTab` to follow the active sheet (and off hidden sheets). Out of range after `remove`, it
+  is refused as upstream's getter would fail. So `wb.active` matches upstream without a known
+  difference.
 - **§ 5, `freeze_panes`.** The native setter writes the `sheetView` with `workbookViewId="0"`,
   inserting one after the existing views when there is none; the read (G-R4) and upstream use the
   first `sheetView`. They differ whenever the first `sheetView` is not view 0 (with or without a
   view 0 elsewhere). The compat setter (C3) decides whether to write the first view as upstream;
   until then the harness corpus has no such file.
 - **§ 3, `"==x"`.** The layer passes `Formula(text)` with the leading `=` (§ 3 updated): the
-  native strip of one `=` then gives upstream's formula text, so S1's c02 difference disappears.
+  native strip of one `=` then gives upstream's formula text, so S1's c02 difference disappears. C1 pins this with a test of
+  `"==x"` through the binding, and the `Formula` docstring states the one-`=` strip.
 - **§ 10, new known differences** (added to the table): the empty string, row heights after
   structural edits, sub-millisecond time, dates before serial 0.
 
