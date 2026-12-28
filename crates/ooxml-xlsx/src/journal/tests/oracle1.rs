@@ -1932,8 +1932,9 @@ fn a_delete_of_b2_after_its_thread_is_removed() {
 }
 
 /// #761: the structural generator reaches the path above (on the deterministic seed, 10 of
-/// 300 cases, and 5 to 11 on seven ChaCha seeds; with the removal at `B2` taken out, or only
-/// inserts at `B2`, none).
+/// 300 cases over every fixture, and 5 to 11 on seven ChaCha seeds; #791: 15 of 240 on the
+/// Thread fixture only; with the removal at `B2` taken out, or only inserts at `B2`, or the
+/// Thread fixture's cases not split, none).
 #[test]
 fn the_structural_generator_removes_b2s_thread_before_a_delete_of_b2() {
     use proptest::strategy::ValueTree;
