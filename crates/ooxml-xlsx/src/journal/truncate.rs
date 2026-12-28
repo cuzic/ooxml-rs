@@ -110,10 +110,29 @@ impl Journal {
     }
 
     /// Where the call that holds `seq` ends, if `seq` is one `truncate` may
-    /// name (the commit mark or a live op). Every call logs one op until a
-    /// flush exists (§11), so a call ends where it is.
+    /// name (the commit mark or a live op). A call of one op ends where it is;
+    /// a multi-op call ([`Self::end_call`]) ends at its last seq.
     pub(super) fn call_end(&self, seq: u64) -> Option<u64> {
-        (self.commit_mark..=self.current_seq()).contains(&seq).then_some(seq)
+        if !(self.commit_mark..=self.current_seq()).contains(&seq) {
+            return None;
+        }
+        let inside = self.calls.range(..=seq).next_back().filter(|&(_, &last)| last >= seq);
+        Some(inside.map_or(seq, |(_, &last)| last))
+    }
+
+    /// The seq to hand to [`Self::end_call`] once a call that may log several
+    /// ops is done.
+    pub(crate) fn begin_call(&self) -> u64 {
+        self.current_seq()
+    }
+
+    /// Records the ops logged since `entry` (from [`Self::begin_call`]) as one
+    /// call, if there are several. Not called for a call that was rolled back.
+    pub(crate) fn end_call(&mut self, entry: u64) {
+        let last = self.current_seq();
+        if last > entry + 1 {
+            self.calls.insert(entry + 1, last);
+        }
     }
 
     /// Cuts the log to the ops with `seq' <= seq`, ends no echo with a cut op,
@@ -157,6 +176,7 @@ impl Journal {
         drop(self.raw_input.split_off(&(seq + 1)));
         drop(self.calcs.split_off(&(seq + 1)));
         self.echo_ends.retain(|_, by| *by <= seq);
+        drop(self.calls.split_off(&(seq + 1)));
         self.next_seq = seq + 1;
         self.stale = None;
         #[cfg(test)]

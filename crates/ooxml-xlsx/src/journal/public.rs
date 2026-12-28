@@ -513,19 +513,30 @@ impl Journal {
         self.append(sheet, OpKind::Barrier { range: Some(range.to_string()), call })
     }
 
-    /// One op per cell; a refusal cuts the log back to where it was. Each cell is its own op, so `truncate` can name a seq between them (open: ADR-0024 §10.3).
+    /// One op per cell, as one call: a refusal cuts the log back to where it was, and `truncate`
+    /// inside the batch is refused (ADR-0024 §10.3).
     fn style_cells(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], call: CellCall) -> Result<()> {
         let sheet = self.resolve(sheet)?;
-        let entry = self.current_seq();
-        for &at in cells {
-            if let Err(e) = self.append(sheet, OpKind::Cell { at, call: call.clone() }) {
-                if self.current_seq() != entry {
-                    // the refusal is what the caller needs; a failed undo shows on the next call
-                    let _ = self.truncate(entry);
-                }
-                return Err(e);
+        self.multi_op_call(|j| {
+            for &at in cells {
+                j.append(sheet, OpKind::Cell { at, call: call.clone() })?;
             }
+            Ok(())
+        })
+    }
+
+    /// Runs `f` (several `append`s) as one call: all of its ops or none stay, and the call's
+    /// extent is recorded so that `truncate` cannot cut inside it. For batch helpers.
+    pub(crate) fn multi_op_call(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        let entry = self.inner.begin_call();
+        if let Err(e) = f(self) {
+            if self.current_seq() != entry {
+                // the refusal is what the caller needs; a failed undo shows on the next call
+                let _ = self.truncate(entry);
+            }
+            return Err(e);
         }
+        self.inner.end_call(entry);
         Ok(())
     }
 

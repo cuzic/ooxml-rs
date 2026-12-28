@@ -163,6 +163,9 @@ pub(crate) struct Journal {
     base_sst: Option<BaseSstCounts>,
     /// The last seq the Base includes: 0 at open, `next_seq - 1` after a save.
     commit_mark: u64,
+    /// The calls that logged more than one op, first seq to last (ADR-0024 §10.3):
+    /// `truncate` may cut only at a call's end. A call of one op has no entry.
+    calls: std::collections::BTreeMap<u64, u64>,
     /// Shadow sheet index to id.
     sheets: Vec<SheetId>,
     rows: HashMap<SheetId, AxisVec<RowId>>,
@@ -373,6 +376,7 @@ impl Journal {
             base_counts,
             base_sst,
             commit_mark: 0,
+            calls: std::collections::BTreeMap::new(),
             sheets,
             rows,
             cols,

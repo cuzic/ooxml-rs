@@ -1,7 +1,7 @@
 //! ADR-0039 G-W1..G-W4: the public style, merge, dimension and pane writes of the Journal.
 
 use ooxml_xlsx::{
-    Border, CellIndex, CellRange, CellWrite, Color, Fill, Font, Journal, SheetRef, Side,
+    Border, CellIndex, CellRange, CellWrite, Color, Error, Fill, Font, Journal, SheetRef, Side,
 };
 
 fn at(row: u32, col: u32) -> CellIndex {
@@ -142,4 +142,41 @@ fn a_refused_batch_after_uncommitted_ops_matches_a_journal_that_never_saw_it() {
     assert!(j.set_num_format(s1(), &[at(0, 0), at(1, 1), at(2_000_000, 0)], "0.0").is_err());
     assert_eq!(j.current_seq(), seq);
     assert_eq!(j.to_bytes().unwrap(), clean.to_bytes().unwrap());
+}
+
+/// ADR-0024 §10.3: `truncate` inside a style batch is refused and changes nothing; at its end and
+/// before it, it is accepted; after a rollback the next truncate is unaffected.
+#[test]
+fn truncate_inside_a_style_batch_is_refused() {
+    let build = || {
+        let mut j = Journal::new().unwrap();
+        j.write_cells(s1(), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
+        let entry = j.current_seq();
+        j.set_num_format(s1(), &[at(0, 0), at(1, 0), at(2, 0)], "0.0").unwrap();
+        (j, entry)
+    };
+    let (mut j, entry) = build();
+    let (mut twin, _) = build();
+    let end = j.current_seq();
+    assert_eq!(end, entry + 3);
+    for inside in [entry + 1, entry + 2] {
+        let e = j.truncate(inside).unwrap_err();
+        assert!(
+            matches!(e, Error::TruncateRefused { reason: ooxml_xlsx::TruncateRefusal::InsideCall { call_end }, .. } if call_end == end),
+            "{e:?}"
+        );
+        assert_eq!(j.current_seq(), end);
+    }
+    // a refused batch leaves no record: a later one-op call is cut like any
+    assert!(j.set_num_format(s1(), &[at(0, 1), at(2_000_000, 0)], "0.0").is_err());
+    assert_eq!(j.current_seq(), end);
+    j.write_cells(s1(), &[(at(5, 0), CellWrite::Number(2.0))]).unwrap();
+    j.truncate(end).unwrap(); // the batch's end
+    assert_eq!(j.to_bytes().unwrap(), twin.to_bytes().unwrap(), "the refused cuts changed nothing");
+    // after the commit the batch is below the mark
+    assert!(matches!(j.truncate(entry), Err(Error::TruncateRefused { .. })));
+    // and a fresh batch is cut back to the seq before it
+    let (mut k, entry) = build();
+    k.truncate(entry).unwrap();
+    assert_eq!(k.current_seq(), entry);
 }
