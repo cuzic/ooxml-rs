@@ -397,6 +397,8 @@ impl std::ops::AddAssign for Counts {
 /// with a Journal that ran only those. `save_at`: an earlier save after that
 /// many ops, on both.
 fn oracle8(case: &Case, k: usize, save_at: Option<usize>) -> Counts {
+    // n1: `steps_of` (`drive`) now runs before `oracle8_on` takes `StateGuids`; `drive` does not
+    // depend on how GUIDs are drawn (oracle 1 runs without it), so the order does not matter.
     let (base, steps) = steps_of(case);
     oracle8_on(&base, &steps, k, save_at)
 }

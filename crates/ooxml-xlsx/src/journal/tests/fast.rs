@@ -1535,6 +1535,17 @@ fn path(c: Counts) -> Path {
     (c.fast.min(1), c.replayed.min(1), c.refused)
 }
 
+/// A row that is not refused really cut, and compared saved bytes right after the cut (not two
+/// equal `Err`s); a fast row did so on a fast cut (the guarantee the skipped coverage test gave).
+fn assert_compared(name: &str, want: Path, c: Counts) {
+    if want != REFUSED {
+        assert!(c.cut == 1 && c.immediate_saves == 1, "row {name}: no cut or no byte comparison: {c:?}");
+    }
+    if want == FAST {
+        assert_eq!(c.immediate_fast_saves, 1, "row {name}: the byte comparison was not of a fast cut: {c:?}");
+    }
+}
+
 /// The rows. Axes: the cut op (§10.3 lists what the fast path takes: a keyed single-cell op on an
 /// ordinary cell; and what makes it replay: a cut structural, sheet, splice, barrier or row/col op,
 /// a `write_cells` of several cells, a shared or array cell, a kept op that would be re-applied
@@ -1595,6 +1606,7 @@ fn dt6_fast_truncate_paths() {
         assert!(j.current_seq() > 0 && j.log().len() >= r.steps.len(), "{}: calls logged: {}", r.name, j.log().len());
         let c = oracle14_on(&r.base, &r.steps, r.k, r.near_end, r.save_at).unwrap_or_else(|e| panic!("{}: {e}", r.name));
         assert_eq!(path(c), r.want, "row {}: {c:?}", r.name);
+        assert_compared(r.name, r.want, c);
     }
 }
 
@@ -1672,7 +1684,8 @@ fn dt6_generation_bumps(m: Option<TruncMutant>) -> Result<Counts, String> {
         j.trunc_mutant = m;
         let before = j.generation;
         j.truncate(t).map_err(|e| format!("{}: {e:?}", r.name))?;
-        // the fast path bumps once; a replay rebuilds (and bumps) more than once
+        // not in §10.3: inferred from the implementation note "`generation` needs no extra bump: every
+        // append and every replay already bumps it". The fast path bumps once; a replay at least once.
         let ok = if r.want == FAST { j.generation == before + 1 } else { j.generation > before };
         if !ok {
             return Err(format!("{}: generation {before} -> {}", r.name, j.generation));
