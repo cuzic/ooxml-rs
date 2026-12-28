@@ -744,6 +744,17 @@ fn create_table_trailing_paragraph() {
         let xml = body_of(&d);
         assert!(xml.contains("</w:tbl><w:p/></w:tc>"), "{xml}");
     }
+    for marker in [r#"<w:bookmarkEnd w:id="0"/>"#, r#"<w:commentRangeEnd w:id="0"/>"#] {
+        for (tail, expected) in [
+            (marker.to_owned(), format!("<w:p/>{marker}")),
+            (format!("{marker}<w:p/>"), format!("{marker}<w:p/>")),
+        ] {
+            let mut d = open(&format!("<w:tbl><w:tr><w:tc><w:p/>{tail}</w:tc></w:tr></w:tbl>"));
+            d.insert_table(place, &spec).unwrap();
+            let xml = body_of(&d);
+            assert!(xml.contains(&format!("</w:tbl>{expected}</w:tc>")), "{xml}");
+        }
+    }
     let mut d = open("<w:p/>");
     d.insert_table(place, &spec).unwrap();
     assert!(body_of(&d).ends_with("</w:tbl>"));

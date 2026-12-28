@@ -1616,7 +1616,7 @@ impl TableSpec {
 
 impl Document {
     /// Inserts a table beside a paragraph under the structure gate.
-    /// Outside `w:body`, a table at the end of its container is followed by an empty paragraph.
+    /// Outside `w:body`, a table inserted as the last block is followed by an empty paragraph.
     /// Refuses unsupported neighbours, placement after the final section
     /// break, empty dimensions, zero spans and inconsistent grids or merges.
     pub fn insert_table(&mut self, place: Place, spec: &TableSpec) -> Result<InsertedTable> {
@@ -1638,7 +1638,11 @@ impl Document {
         let root = self.story_root_node(story);
         let container = node_at(root, &path);
         let pos = if after { next_slot_sibling(container, item) } else { item };
-        let trailing_p = !container.is(w("body")) && pos == container.children().len();
+        let trailing_p = !container.is(w("body"))
+            && !container.indexed_elements().any(|(i, e)| {
+                i >= pos && e.name().ns() == NS_W
+                    && matches!(e.name().local(), "p" | "tbl" | "sdt" | "customXml" | "altChunk")
+            });
         // All descendants use the same namespace. The deepest possible
         // element is tbl/tr/tc/tcPr/<property>, otherwise tbl/tr/tc/p.
         if !crate::format::wml_prefix_in_scope(root, &path) {
