@@ -108,7 +108,7 @@ pub struct Document {
     /// for every operation (ADR-0007 §6.3).
     pub(crate) fields_opt_in: bool,
     pub(crate) update_fields: Option<bool>,
-    even_and_odd: bool,
+    pub(crate) even_and_odd: bool,
     write_protection: Option<WriteProtection>,
     comment_protection: Option<String>,
     tracked_protection: Option<String>,
@@ -443,9 +443,9 @@ impl Document {
             .collect()
     }
 
-    pub(crate) fn refresh_section_uses(&mut self, rels: &ooxml_core::opc::Relationships, even_and_odd: bool) {
+    pub(crate) fn refresh_section_uses(&mut self, rels: &ooxml_core::opc::Relationships) {
         let root = self.pkg.parsed_part(&self.main).expect("parsed on open").root();
-        let mut uses = section_uses(root, &self.stories[0].index, &self.pkg, rels, even_and_odd);
+        let mut uses = section_uses(root, &self.stories[0].index, &self.pkg, rels, self.even_and_odd);
         for story in &mut self.stories {
             story.sections = uses.remove(&story.id.part).unwrap_or_default();
         }

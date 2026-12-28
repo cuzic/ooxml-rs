@@ -1297,6 +1297,9 @@ fn settings_displayed() {
     for on in [true, false] {
         doc.set_even_and_odd_headers(on).unwrap();
         assert_eq!(displayed(&doc), on);
+        // M1 (PR #801): adding a header/footer recomputes every story's sections from the stored flag.
+        doc.add_footer(0, ooxml_docx::HeaderFooterType::Default).unwrap();
+        assert_eq!(displayed(&doc), on);
     }
 }
 

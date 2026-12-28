@@ -35,7 +35,8 @@ impl Document {
         self.write_setting::<EvenAndOddHeaders>("w:evenAndOddHeaders", (!on).then_some("false"), |val| {
             header_flag(val) == Some(on)
         })?;
-        self.refresh_section_uses(&rels, on);
+        self.even_and_odd = on;
+        self.refresh_section_uses(&rels);
         Ok(())
     }
 
