@@ -793,6 +793,7 @@ pub(super) fn measuring() {
     crate::sheet_ops::copy_sheet::FULL_WALK.set(std::env::var_os("OOXML_C2_OFF").is_some());
     crate::sheet_ops::copy_sheet::REUSE_TREE_OFF.set(std::env::var_os("OOXML_C2_OFF").is_some());
     crate::registry::VERIFY_TREE_COUNT.set(false);
+    crate::sheet_ops::copy_sheet::VERIFY_COPY_KEEP.set(false);
     // #655: `OOXML_CENSUS_TREE_OFF=1` scans a clean tree's text for the census (the old path)
     crate::workbook::VERIFY_CENSUS_TREE.set(false);
     crate::workbook::CENSUS_TREE_OFF.set(std::env::var_os("OOXML_CENSUS_TREE_OFF").is_some());
