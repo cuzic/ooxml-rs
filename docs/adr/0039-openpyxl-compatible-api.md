@@ -524,7 +524,7 @@ fields; a difference without an entry is a harness `fail`.
 | `datetime`/`time`/`timedelta` with microseconds | written to full precision | rounded to milliseconds | the Rust date type (#752) |
 | Dates before 1899-12-31 (before 1904-01-01 in a 1904 workbook), e.g. `1899-12-30` | written | refused (`DateOutOfRange`) | the Rust date type (#752) |
 | Active sheet saved after `remove` leaves the index out of range | no `activeTab` (Excel opens the first sheet) | the native `activeTab`, clamped to the last sheet | G-W7 cannot write "none"; the getter still returns `None` as upstream |
-| Active sheet saved when the index is on a hidden sheet | `activeTab` = the index-th visible sheet | the index as is | upstream's writer rule (`visible_sheets[idx]`); the getter matches |
+| Active sheet saved when the index is on a hidden sheet | `activeTab` = the index-th visible sheet (none when there are too few visible sheets), and `wb.active` becomes that sheet after the save | the index as is; `wb.active` unchanged by the save | upstream's writer rule (`visible_sheets[idx]`); the getter matches only before a save |
 | `column_dimensions["D"]` inside a stored `C:E` range, then set | writes an overlapping `<col>` | splits the range | the file stays valid |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
 
