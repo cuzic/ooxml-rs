@@ -1757,6 +1757,13 @@ Final §12 signatures:
   raises the built-in `IndexError`); `delete_slide(index)`, `move_slide(from_index, to)` →
   `None`; `duplicate_slide(index, at=None) -> int` (default `index + 1`).
 
+### §11.1 amended by ADR-0039 (2026-12-27)
+
+[ADR-0039](0039-openpyxl-compatible-api.md) § 2 allows pure-Python proxy objects (`Worksheet`,
+`Cell`) in `ooxml_rs.openpyxl` that hold only the handle and owned identifiers, each access being
+one ordinary binding call; § 2.1 adds the thread rules for their Python-side state. The rule that
+no Python object holds a Rust borrow or index is unchanged.
+
 ## Review response (round 1)
 
 | Finding | Response |
