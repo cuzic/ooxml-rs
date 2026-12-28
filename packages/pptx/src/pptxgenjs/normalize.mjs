@@ -176,7 +176,9 @@ export function slideNumberProp(input, size) {
   check(o.valign === undefined || ['top', 'middle', 'bottom'].includes(o.valign), slideNumberApi, 'valign', o.valign);
   const anchor = o.valign === undefined ? undefined : { top: 't', middle: 'ctr', bottom: 'b' }[o.valign];
   if (o.fontFace !== undefined) check(typeof o.fontFace === 'string', slideNumberApi, 'fontFace', o.fontFace);
-  // src/gen-xml.ts:746 reads `bold` for truthiness; ours requires a boolean.
+  // src/gen-xml.ts:746 reads `bold` for truthiness and writes b="0" when it
+  // is falsy or missing; ours requires a boolean but still emits false, so
+  // a bold layout placeholder cannot make the number bold.
   if (o.bold !== undefined) check(typeof o.bold === 'boolean', slideNumberApi, 'bold', o.bold);
   // src/gen-xml.ts:734-739: the size/color/face block exists when fontFace,
   // fontSize or color is set, and its sz defaults to 12. A zero fontSize
@@ -185,7 +187,7 @@ export function slideNumberProp(input, size) {
   const sz = o.fontSize === undefined || o.fontSize === 0 ? undefined : fontSize(o.fontSize, slideNumberApi, 'fontSize');
   const run = {
     sz: sz ?? (ink === undefined && o.fontFace === undefined ? undefined : 1200),
-    b: o.bold || undefined,
+    b: o.bold ?? false,
     color: ink,
     font: o.fontFace,
   };

@@ -43,6 +43,7 @@ def slidenumber_of(slide):
         if rpr is not None:
             info["sz"] = int(rpr.get("sz")) // 100 if rpr.get("sz") is not None else None
             info["bold"] = rpr.get("b") == "1"
+            info["b"] = rpr.get("b")
             clr = rpr.find("a:solidFill/a:srgbClr", NS)
             info["color"] = clr.get("val") if clr is not None else None
             latin = rpr.find("a:latin", NS)

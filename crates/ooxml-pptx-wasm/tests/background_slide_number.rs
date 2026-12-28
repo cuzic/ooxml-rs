@@ -74,6 +74,11 @@ fn numbered() -> Value {
     let mut second = slide(&INFO, 6, json!([]));
     second["slideNumber"] = json!({"rect":{"x":0,"y":0,"cx":800000,"cy":300000},"align":"l"});
     p["slides"].as_array_mut().unwrap().push(second);
+    // JS emits b:false for both omitted and explicit non-bold (gen-xml.ts:746).
+    let mut third = slide(&INFO, 6, json!([]));
+    third["slideNumber"] = json!({"rect":{"x":0,"y":0,"cx":800000,"cy":300000},"align":"l",
+        "run":{"b":false}});
+    p["slides"].as_array_mut().unwrap().push(third);
     p
 }
 
@@ -95,6 +100,12 @@ fn background_and_slide_number() {
         assert!(second.contains(token), "{token}: {second}");
     }
     assert!(!second.contains("<p:bg>"), "{second}");
+    // Explicit non-bold writes b="0" on the field run, as upstream does.
+    let third = xml("ppt/slides/slide3.xml");
+    for token in ["sldNum", ">3<", "b=\"0\""] {
+        assert!(third.contains(token), "{token}: {third}");
+    }
+    assert!(!third.contains("b=\"1\""), "{third}");
     // The slide number follows every object, as upstream writes it last.
     assert!(first.find("sldNum") > first.find("Sample"), "{first}");
 }

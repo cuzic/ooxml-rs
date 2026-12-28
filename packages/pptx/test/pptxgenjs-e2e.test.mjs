@@ -77,6 +77,9 @@ test('slide background and slide number read back position and formatting', asyn
     x: 1, y: 2, w: 3, h: 0.5, align: 'right', bold: true, color: '445566',
     fontFace: 'Arial', fontSize: 14, margin: [1, 2, 3, 4], valign: 'bottom',
   };
+  // Upstream writes b="0" for both omitted and explicit non-bold (gen-xml.ts:746).
+  deck.addSlide().slideNumber = {};
+  deck.addSlide().slideNumber = { bold: false };
   const path = join(dir, 'number.pptx');
   await writeFile(path, await deck.write({ outputType: 'uint8array' }));
   const result = JSON.parse(execFileSync(python, ['-I', reader, path]));
@@ -85,9 +88,15 @@ test('slide background and slide number read back position and formatting', asyn
   assert.equal(result.slides[1].background, '112233');
   assert.deepEqual(result.slides[1].slideNumber, {
     rect: [914400, 1828800, 2743200, 457200], text: '2',
-    sz: 14, bold: true, color: '445566', font: 'Arial',
+    sz: 14, bold: true, b: '1', color: '445566', font: 'Arial',
     align: 'r', anchor: 'b', insets: [50800, 12700, 25400, 38100],
   });
+  for (const i of [2, 3]) {
+    const sn = result.slides[i].slideNumber;
+    assert.equal(sn.text, String(i + 1));
+    assert.equal(sn.bold, false);
+    assert.equal(sn.b, '0');
+  }
 });
 
 test('option refusal is synchronous and Rust errors retain the plan path', async () => {

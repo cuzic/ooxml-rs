@@ -490,8 +490,19 @@ test('slide number defaults', async () => {
   slide.slideNumber = {};
   assert.deepEqual(slide.slideNumber, {});
   assert.deepEqual((await plan()).slides[0].slideNumber, {
-    rect: { x: 0, y: 0, cx: 800000, cy: 300000 }, align: 'l', body: {}, run: {},
+    rect: { x: 0, y: 0, cx: 800000, cy: 300000 }, align: 'l', body: {}, run: { b: false },
   });
+});
+
+// src/gen-xml.ts:746 writes b="0" when bold is falsy or missing.
+test('slide number preserves explicit non-bold', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().slideNumber = { bold: false };
+  pres.addSlide().slideNumber = {};
+  assert.deepEqual((await plan()).slides.map(s => s.slideNumber.run), [
+    { b: false },
+    { b: false },
+  ]);
 });
 
 // src/gen-xml.ts:710-747
@@ -526,8 +537,8 @@ test('slide number zero font size behaves as missing', async () => {
   pres.addSlide().slideNumber = { fontSize: 0, color: 'FF0000' };
   pres.addSlide().slideNumber = { fontSize: 0 };
   assert.deepEqual((await plan()).slides.map(s => s.slideNumber.run), [
-    { sz: 1200, color: { rgb: 'FF0000' } },
-    {},
+    { sz: 1200, b: false, color: { rgb: 'FF0000' } },
+    { b: false },
   ]);
 });
 
