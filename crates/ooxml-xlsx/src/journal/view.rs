@@ -430,9 +430,18 @@ impl Journal {
             }
             let mut ws = self.shadow.worksheet_by_index(sheet)?;
             let mut out = Vec::with_capacity(area as usize);
+            // one read per distinct `xf` (the index never leaves this function)
+            let mut by_xf = std::collections::HashMap::new();
             for row in range.first.row..=range.last.row {
                 for col in range.first.col..=range.last.col {
-                    out.push(ws.cell_style_read(row, col)?);
+                    let Some(i) = ws.effective_cell_style_index(row, col)? else {
+                        out.push(None);
+                        continue;
+                    };
+                    if let std::collections::hash_map::Entry::Vacant(e) = by_xf.entry(i) {
+                        e.insert(ws.style_read_of(i)?);
+                    }
+                    out.push(Some(by_xf[&i].clone()));
                 }
             }
             Ok(out)

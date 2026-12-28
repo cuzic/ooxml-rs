@@ -2,8 +2,7 @@
 //! represent is the string `"not_expressible"`; a missing cell is `None`.
 
 use ooxml_xlsx::{
-    Alignment, Border, CellStyleRead, Color, DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DECLARED_FONT_NAME,
-    DECLARED_FONT_OUTLINE, DECLARED_FONT_SHADOW, DECLARED_FONT_SIZE, DeclaredFont, Fill, Gradient, GroupRead, Side,
+    Alignment, Border, CellStyleRead, Color, DeclaredFlags, DECLARED_FONT_NAME, DECLARED_FONT_SIZE, DeclaredFont, Fill, Gradient, GroupRead, Side,
     Underline, VertAlign,
 };
 use pyo3::prelude::*;
@@ -35,13 +34,13 @@ fn group<'py, T>(
     }
 }
 
-fn font<'py>(py: Python<'py>, f: &DeclaredFont) -> PyResult<Bound<'py, PyAny>> {
+fn font<'py>(py: Python<'py>, f: &DeclaredFont, fl: &DeclaredFlags) -> PyResult<Bound<'py, PyAny>> {
     let (d, x, has) = (PyDict::new(py), &f.font, |bit| f.fields & bit != 0);
     d.set_item("name", has(DECLARED_FONT_NAME).then_some(&x.name))?;
     d.set_item("size", has(DECLARED_FONT_SIZE).then(|| x.size.get()))?;
-    d.set_item("bold", x.bold)?;
-    d.set_item("italic", x.italic)?;
-    d.set_item("strike", x.strike)?;
+    d.set_item("bold", fl.bold)?;
+    d.set_item("italic", fl.italic)?;
+    d.set_item("strike", fl.strike)?;
     d.set_item("underline", x.underline.map(|u| match u {
         Underline::Single => "single",
         Underline::Double => "double",
@@ -57,10 +56,10 @@ fn font<'py>(py: Python<'py>, f: &DeclaredFont) -> PyResult<Bound<'py, PyAny>> {
         VertAlign::Superscript => "superscript",
         _ => "subscript",
     }))?;
-    d.set_item("outline", has(DECLARED_FONT_OUTLINE))?;
-    d.set_item("shadow", has(DECLARED_FONT_SHADOW))?;
-    d.set_item("condense", has(DECLARED_FONT_CONDENSE))?;
-    d.set_item("extend", has(DECLARED_FONT_EXTEND))?;
+    d.set_item("outline", fl.outline)?;
+    d.set_item("shadow", fl.shadow)?;
+    d.set_item("condense", fl.condense)?;
+    d.set_item("extend", fl.extend)?;
     Ok(d.into_any())
 }
 
@@ -111,14 +110,14 @@ fn border<'py>(py: Python<'py>, b: &Border) -> PyResult<Bound<'py, PyAny>> {
     Ok(d.into_any())
 }
 
-fn alignment<'py>(py: Python<'py>, a: &Alignment) -> PyResult<Bound<'py, PyAny>> {
+fn alignment<'py>(py: Python<'py>, a: &Alignment, fl: &DeclaredFlags) -> PyResult<Bound<'py, PyAny>> {
     let d = PyDict::new(py);
     d.set_item("horizontal", &a.horizontal)?;
     d.set_item("vertical", &a.vertical)?;
     d.set_item("text_rotation", a.rotation)?;
-    d.set_item("wrap_text", a.wrap)?;
+    d.set_item("wrap_text", fl.wrap_text)?;
     d.set_item("indent", a.indent)?;
-    d.set_item("shrink_to_fit", a.shrink)?;
+    d.set_item("shrink_to_fit", fl.shrink_to_fit)?;
     d.set_item("reading_order", a.reading_order)?;
     Ok(d.into_any())
 }
@@ -126,10 +125,11 @@ fn alignment<'py>(py: Python<'py>, a: &Alignment) -> PyResult<Bound<'py, PyAny>>
 pub fn to_py<'py>(py: Python<'py>, s: &Option<CellStyleRead>) -> PyResult<Bound<'py, PyAny>> {
     let Some(s) = s else { return Ok(py.None().into_bound(py)) };
     let d = PyDict::new(py);
-    d.set_item("number_format", &s.num_fmt)?;
-    d.set_item("font", group(py, &s.font, font)?)?;
+    d.set_item("number_format", group(py, &s.num_fmt, |_, c| Ok(c.into_pyobject(py)?.into_any()))?)?;
+    let fl = &s.flags;
+    d.set_item("font", group(py, &s.font, |py, f| font(py, f, fl))?)?;
     d.set_item("fill", group(py, &s.fill, fill)?)?;
     d.set_item("border", group(py, &s.border, border)?)?;
-    d.set_item("alignment", group(py, &s.alignment, alignment)?)?;
+    d.set_item("alignment", group(py, &s.alignment, |py, a| alignment(py, a, fl))?)?;
     Ok(d.into_any())
 }
