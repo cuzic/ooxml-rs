@@ -286,11 +286,31 @@ pub struct StyleSpec<'a> {
     pub based_on: Option<&'a str>,
     /// Existing following style id of the same kind.
     pub next: Option<&'a str>,
+    /// Existing linked style id (paragraph ↔ character), `w:link`.
+    pub link: Option<&'a str>,
+    /// UI sorting priority (`w:uiPriority`).
+    pub ui_priority: Option<u32>,
+    /// Hide from the main UI (`w:semiHidden`).
+    pub semi_hidden: Option<bool>,
+    /// Show once used (`w:unhideWhenUsed`).
+    pub unhide_when_used: Option<bool>,
+    /// Include in the quick style gallery (`w:qFormat`).
+    pub quick_format: Option<bool>,
     /// Run formatting of the new style.
     pub run: crate::RunFormat,
     /// Paragraph formatting of a paragraph style.
     pub paragraph: crate::ParagraphFormat,
 }
+
+// Word styles.xml w:name spellings for ADR-0038 §4 and the base styles,
+// folded like latent style names.
+const BUILTIN_NAMES: &[&str] = &[
+    "normal", "heading 1", "heading 2", "heading 3", "heading 4", "heading 5",
+    "heading 6", "heading 7", "heading 8", "heading 9", "title", "list paragraph",
+    "footnote reference", "endnote reference", "footnote text", "endnote text", "hyperlink",
+    "toc 1", "toc 2", "toc 3", "toc 4", "toc 5", "toc 6", "toc 7", "toc 8", "toc 9",
+    "strong", "caption", "bibliography", "line number", "default paragraph font", "table normal",
+];
 
 impl Document {
     pub(crate) fn used_style_ids(&mut self) -> Result<BTreeSet<String>> {
@@ -313,9 +333,22 @@ impl Document {
 
     /// Append a custom style and return its id. Requires a styles part.
     pub fn add_style(&mut self, spec: &StyleSpec<'_>) -> Result<String> {
+        self.append_style(spec, false)
+    }
+
+    /// Adds a Word built-in style under its English name, without `w:customStyle`.
+    /// Names listed only in `w:latentStyles` are allowed. Returns the id.
+    pub fn add_builtin_style(&mut self, spec: &StyleSpec<'_>) -> Result<String> {
+        self.append_style(spec, true)
+    }
+
+    fn append_style(&mut self, spec: &StyleSpec<'_>, builtin: bool) -> Result<String> {
         use crate::format::{apply_ppr, apply_rpr, plan_paragraph, plan_run};
         use ooxml_core::{NsDecl, RegistryPlan};
-        use ooxml_schema::wml::{BasedOn, NextParagraphStyle, PrimaryStyle, Style, StyleName, StyleParagraphProperties, StyleRunProperties, Styles};
+        use ooxml_schema::wml::{
+            BasedOn, LinkedStyle, NextParagraphStyle, PrimaryStyle, SemiHidden, Style, StyleName,
+            StyleParagraphProperties, StyleRunProperties, Styles, UIPriority, UnhideWhenUsed,
+        };
 
         self.write_gate_w1_w3()?;
         if self.styles_ambiguous {
@@ -342,13 +375,24 @@ impl Document {
         if !self.style_ids_by_name(spec.name).is_empty() {
             return Err(Error::DuplicateStyleName { name: spec.name.into() });
         }
-        if root.elements().filter(|n| n.is(w("latentStyles"))).flat_map(RawNode::elements)
-            .any(|n| n.is(w("lsdException")) && n.attr(w("name")).is_some_and(|n| fold(n) == name))
-        {
+        let latent = root.elements().filter(|n| n.is(w("latentStyles"))).flat_map(RawNode::elements)
+            .any(|n| n.is(w("lsdException")) && n.attr(w("name")).is_some_and(|n| fold(n) == name));
+        if builtin && !latent && !BUILTIN_NAMES.contains(&name.as_str()) {
+            return Err(Error::InvalidValue { what: "built-in style name", value: spec.name.into() });
+        }
+        if !builtin && latent {
             return Err(Error::BuiltInStyleName { name: spec.name.into() });
         }
         for id in [spec.based_on, spec.next].into_iter().flatten() {
             self.resolve_style(id, spec.kind)?;
+        }
+        if let Some(id) = spec.link {
+            let expected = if spec.kind == StyleKind::Paragraph {
+                StyleKind::Character
+            } else {
+                StyleKind::Paragraph
+            };
+            self.resolve_style(id, expected)?;
         }
         let used = self.used_style_ids()?;
         let id = if let Some(id) = spec.id {
@@ -380,7 +424,9 @@ impl Document {
         let mut style = styles.insert_with_ns::<Style>(&[NsDecl { prefix: "w", uri: NS_W }])?;
         style.set_attr(w("styleId"), &id)?;
         style.set_attr(w("type"), kind)?;
-        style.set_attr(w("customStyle"), "1")?;
+        if !builtin {
+            style.set_attr(w("customStyle"), "1")?;
+        }
         style.insert::<StyleName>()?.set_attr(w("val"), spec.name)?;
         if let Some(id) = spec.based_on {
             style.insert::<BasedOn>()?.set_attr(w("val"), id)?;
@@ -388,7 +434,30 @@ impl Document {
         if let Some(id) = spec.next {
             style.insert::<NextParagraphStyle>()?.set_attr(w("val"), id)?;
         }
-        style.insert::<PrimaryStyle>()?;
+        if let Some(id) = spec.link {
+            style.insert::<LinkedStyle>()?.set_attr(w("val"), id)?;
+        }
+        if let Some(priority) = spec.ui_priority {
+            style.insert::<UIPriority>()?.set_attr(w("val"), priority.format_into(&mut core::fmt::NumBuffer::new()))?;
+        }
+        if let Some(enabled) = spec.semi_hidden {
+            let mut flag = style.insert::<SemiHidden>()?;
+            if !enabled {
+                flag.set_attr(w("val"), "false")?;
+            }
+        }
+        if let Some(enabled) = spec.unhide_when_used {
+            let mut flag = style.insert::<UnhideWhenUsed>()?;
+            if !enabled {
+                flag.set_attr(w("val"), "false")?;
+            }
+        }
+        if let Some(enabled) = spec.quick_format {
+            let mut flag = style.insert::<PrimaryStyle>()?;
+            if !enabled {
+                flag.set_attr(w("val"), "false")?;
+            }
+        }
         if !paragraph.props.is_empty() {
             let mut ppr = style.insert::<StyleParagraphProperties>()?.cast()?;
             for op in &paragraph.props {

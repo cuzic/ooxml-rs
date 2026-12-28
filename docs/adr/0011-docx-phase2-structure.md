@@ -653,6 +653,19 @@ appends a `w:style` to `styles.xml`:
   template. The template is not specified here; the owner question goes together with
   `Document::new()`.
 
+#### Post-acceptance note — built-in styles and more style options（ADR-0038 G7, part 1）
+
+`Document::add_builtin_style` omits `customStyle` and accepts names from the fixed English
+list in `styles.rs` or the base’s latent exceptions, ignoring case. Other names return
+`InvalidValue` for "built-in style name". Custom styles still reject latent names. Both
+methods require a styles part and retain W1/W3, name uniqueness and id reservation checks.
+Callers resolve names with `style_ids_by_name` and pass ids. The optional `link` must
+resolve to the opposite kind (paragraph ↔ character), or returns `UnknownStyle` or
+`StyleTypeMismatch` for missing or wrong-kind ids. `StyleSpec` also takes `ui_priority`,
+`semi_hidden`, `unhide_when_used` and `quick_format`. Absent options are omitted. Boolean
+true writes an empty element and false writes `w:val="false"`. Use `quick_format: Some(true)`
+to preserve the former unconditional `qFormat`.
+
 ### 9. Run splitting and paragraph insertion (the primitives the features share)
 
 #### 9.1 New paragraphs
@@ -1192,3 +1205,35 @@ with start overrides in level order. A missing or ambiguous definition gives
 starts exceeding i32::MAX and numeric references outside %1–%9 give
 `InvalidValue`. Invalid XML characters give `InvalidXmlChar`. Existing format,
 registry and write gate refusals apply before committing either operation.
+
+### ADR-0038 G4b — columns and page numbering (§6)
+
+`SectionFormat::columns` replaces or clears the entire `w:cols`. `Columns` writes
+the count and equal-width flag explicitly, an optional gap in twips and a
+separator when enabled. Unequal widths require one `Column` per column with
+its width and optional following gap in twips. Zero count, explicit widths
+for equal columns, a count mismatch or more than 45 explicit children
+(CT_Columns) give `InvalidValue`.
+
+`SectionFormat::page_numbering` uses `PageNumbering` to set or clear the
+start and `NumberFormat` independently, including after a section split.
+Starts above i32::MAX give `InvalidValue`. Clearing the last attribute removes
+`w:pgNumType` only when no other content except layout whitespace remains.
+
+### ADR-0038 G5 — creating section headers and footers
+
+`Document::add_header(section, kind)` and `add_footer` use the §10 structure gate
+and the explicit section numbering of `format_section`. Following §§1–2, stage a
+fresh WML part (one empty paragraph), its content type and main relationship,
+and the edited main tree in one registry plan. Try `word/header.xml` or
+`word/footer.xml` first and use numbered names on collision. Return the appended
+`StoryIndex` and recompute section uses, including inheritance until the next
+direct reference of that kind (ECMA-376 Part 1 §17.10.5). Replace only the id
+of a matching direct reference and retain the old part and relationship even
+if unused. When the section ends in a paragraph, a successful addition or
+replacement advances only that paragraph’s generation. Refusals leave all
+generations unchanged. First and even references do not enable titlePg or evenAndOddHeaders.
+
+Section lookup errors, sectPrChange, duplicate matching references, an unknown
+old relationship id, a new id already used in any main-part relationships
+attribute, Layer 2 errors and registry refusals leave the package unchanged.

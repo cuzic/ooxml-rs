@@ -500,6 +500,13 @@ impl Journal {
         self.style_cells(sheet, cells, CellCall::NumFormat(code.to_owned()))
     }
 
+    // ADR-0039 G-W5: a font with declared fields only.
+
+    /// As `CellMut::set_declared_font` on every cell of `cells`: a refusal leaves nothing applied.
+    pub fn set_declared_font(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], font: &crate::DeclaredFont) -> Result<()> {
+        self.style_cells(sheet, cells, CellCall::DeclaredFont(font.clone()))
+    }
+
     // ADR-0039 G-W2: merges.
 
     /// As `Worksheet::merge_clearing` (`clearing`) or `Worksheet::merge`.

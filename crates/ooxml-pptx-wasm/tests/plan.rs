@@ -11,7 +11,7 @@ fn empty() -> Value {
     json!({"version":1,"base":null,"created":CREATED,"presentation":{"props":{}},"slides":[]})
 }
 
-static BASE: LazyLock<Vec<u8>> = LazyLock::new(|| build(None, &empty().to_string()).unwrap());
+static BASE: LazyLock<Vec<u8>> = LazyLock::new(|| build(None, &empty().to_string(), None).unwrap());
 static INFO: LazyLock<Value> = LazyLock::new(|| json!(inspect(&BASE).unwrap()));
 
 fn slide(info: &Value, i: usize, objects: Value) -> Value {
@@ -48,7 +48,7 @@ fn blank() {
     let mut p = empty();
     p["presentation"]["slideSize"] = json!({"cx":9144000,"cy":5143500});
     p["presentation"]["props"] = json!({"author":"Writer","title":"Title","company":"Co","revision":"3","subject":"Notes"});
-    let bytes = build(None, &p.to_string()).unwrap();
+    let bytes = build(None, &p.to_string(), None).unwrap();
     let info = json!(inspect(&bytes).unwrap());
     assert_eq!(info["slideCount"], 0);
     assert_eq!(info["slideSize"], p["presentation"]["slideSize"]);
@@ -76,7 +76,7 @@ fn formatted_slides() {
     p["slides"][0]["notes"] = json!("Speaker");
     // Title Slide uses ctrTitle. Title and Content has a title.
     p["slides"].as_array_mut().unwrap().push(ph(1, json!({"type":"title"}))["slides"][0].take());
-    let bytes = build(None, &p.to_string()).unwrap();
+    let bytes = build(None, &p.to_string(), None).unwrap();
     let pres = Presentation::from_bytes(bytes).unwrap();
     let xml = |name| String::from_utf8(pres.package().read_part(name).unwrap()).unwrap();
     let first = xml("ppt/slides/slide1.xml");
@@ -96,14 +96,14 @@ fn loaded() {
     assert!(info["masters"][0]["layouts"].as_array().unwrap().len() > 1);
     let mut p = empty();
     p["base"] = json!({"sha256":info["sha256"]});
-    assert_eq!(build(Some(base), &p.to_string()).unwrap(), base.as_slice());
+    assert_eq!(build(Some(base), &p.to_string(), None).unwrap(), base.as_slice());
     p["presentation"]["slideSize"] = info["slideSize"].clone();
-    assert_eq!(build(Some(base), &p.to_string()).unwrap(), base.as_slice());
+    assert_eq!(build(Some(base), &p.to_string(), None).unwrap(), base.as_slice());
     let title = ph(1, json!({"type":"title"})).pointer(OBJ).unwrap().clone();
     p["slides"] = json!([slide(&info, 1, json!([title, shape()]))]);
     p["slides"][0]["notes"] = json!("Loaded deck notes");
     let old = Presentation::from_bytes(base.to_vec()).unwrap();
-    let mut new = Presentation::from_bytes(build(Some(base), &p.to_string()).unwrap()).unwrap();
+    let mut new = Presentation::from_bytes(build(Some(base), &p.to_string(), None).unwrap()).unwrap();
     assert_eq!(new.slide_count(), old.slide_count() + 1);
     let index = old.slide_count();
     let notes = new.notes(index).unwrap().unwrap();
@@ -122,7 +122,7 @@ fn loaded() {
     };
     check_locality(&new, false);
     p["presentation"]["props"]["company"] = json!("Company");
-    let changed = Presentation::from_bytes(build(Some(base), &p.to_string()).unwrap()).unwrap();
+    let changed = Presentation::from_bytes(build(Some(base), &p.to_string(), None).unwrap()).unwrap();
     check_locality(&changed, true);
     assert_eq!(changed.core_text_property("modified").unwrap().as_deref(), Some(CREATED));
     assert_eq!(changed.core_text_property("creator").unwrap(), old.core_text_property("creator").unwrap());
@@ -130,7 +130,7 @@ fn loaded() {
 
 fn refuse(text: &str, loaded: bool, code: &str, path: &str) {
     let bytes = BASE.clone();
-    let err = build(loaded.then_some(bytes.as_slice()), text).expect_err("unexpected success");
+    let err = build(loaded.then_some(bytes.as_slice()), text, None).expect_err("unexpected success");
     assert_eq!((err.code, err.path.as_str()), (code, path), "{err:?}");
     assert_eq!(bytes, *BASE);
 }
@@ -152,10 +152,23 @@ fn invalid_plan() {
     refuse("{", true, "InvalidPlan", "");
     refuse(&format!("{} true", plan()), true, "InvalidPlan", "");
     for (path, value) in [
-        ("/presentation/rtl", json!(false)), ("/presentation/props", json!(["t","s","a","c","1"])),
+        ("/presentation/rtl", json!("true")), ("/presentation/props", json!(["t","s","a","c","1"])),
         ("/slides/0/hidden", json!("false")), ("/base/sha256", json!("A".repeat(64))),
         ("/base/sha256", json!("a")), ("/slides/0/objects/0/kind", json!("picture")),
+        ("/presentation/themeFonts", json!("Arial")),
     ] { change(path, value, "InvalidPlan"); }
+    {
+        let mut p = plan();
+        p["presentation"]["themeFonts"] = json!({"major":"Arial","minor":"Calibri"});
+        p["presentation"]["themeFonts"]["major"] = json!(42);
+        reject(p, "InvalidPlan", "/presentation/themeFonts/major");
+    }
+    for key in ["major", "minor"] {
+        let mut p = empty();
+        p["presentation"]["themeFonts"] = json!({"major":"Arial","minor":"Calibri"});
+        p["presentation"]["themeFonts"][key] = json!("");
+        refuse(&p.to_string(), false, "InvalidPlan", &format!("/presentation/themeFonts/{key}"));
+    }
     for (field, value) in [
         ("geometry/adj", json!(1)), ("geometry/preset", json!("unknown")),
         ("body/anchor", json!("left")), ("body/autofit", json!("bad")), ("body/wrap", json!("bad")),
@@ -210,6 +223,9 @@ fn xml_character() {
     change("/slides/0/layout/existing/name", json!("a\0"), "InvalidXmlChar");
     change(&format!("{RUN}/text"), json!("a\0"), "InvalidXmlChar");
     change("/presentation/props/title", json!("\u{ffff}"), "InvalidXmlChar");
+    let mut p = empty();
+    p["presentation"]["themeFonts"] = json!({"major":"a\0"});
+    refuse(&p.to_string(), false, "InvalidXmlChar", "/presentation/themeFonts/major");
 }
 
 #[test]
@@ -325,7 +341,7 @@ fn placeholder_reused() {
     let mut p = ph(1, json!({"type":"title"}));
     let another = p["slides"][0].clone();
     p["slides"].as_array_mut().unwrap().push(another);
-    build(Some(&BASE), &p.to_string()).unwrap();
+    build(Some(&BASE), &p.to_string(), None).unwrap();
 }
 
 #[test]
@@ -358,7 +374,7 @@ fn ordinary_shape_and_index_selection() {
     obj["fill"] = json!({"solid":{"rgb":"ABCDEF","alpha":100000}});
     obj["body"]["autofit"] = json!("normal");
     p["slides"][0]["objects"].as_array_mut().unwrap().push(obj);
-    let pres = Presentation::from_bytes(build(Some(&BASE), &p.to_string()).unwrap()).unwrap();
+    let pres = Presentation::from_bytes(build(Some(&BASE), &p.to_string(), None).unwrap()).unwrap();
     let xml = String::from_utf8(pres.package().read_part("ppt/slides/slide1.xml").unwrap()).unwrap();
     for token in ["ellipse", "ABCDEF", "normAutofit", "A title"] {
         assert!(xml.contains(token), "{token}: {xml}");
@@ -380,4 +396,181 @@ fn placeholder_validation_precedes_application() {
     let later = ph(1, json!({"idx":999}))["slides"][0].take();
     p["slides"].as_array_mut().unwrap().push(later);
     reject(p, "PlaceholderNotFound", "/slides/1/objects/0/placeholder");
+}
+
+#[test]
+fn rtl_blank() {
+    let unset = build(None, &empty().to_string(), None).unwrap();
+    let pres = Presentation::from_bytes(unset.clone()).unwrap();
+    assert!(!pres.rtl());
+    let xml = String::from_utf8(pres.package().read_part("ppt/presentation.xml").unwrap()).unwrap();
+    assert!(!xml.contains("rtl=\"1\""), "{xml}");
+
+    let mut p = empty();
+    p["presentation"]["rtl"] = json!(false);
+    let explicit = build(None, &p.to_string(), None).unwrap();
+    assert!(!Presentation::from_bytes(explicit.clone()).unwrap().rtl());
+    let xml_unset = String::from_utf8(Presentation::from_bytes(unset).unwrap()
+        .package().read_part("ppt/presentation.xml").unwrap()).unwrap();
+    let xml_false = String::from_utf8(Presentation::from_bytes(explicit).unwrap()
+        .package().read_part("ppt/presentation.xml").unwrap()).unwrap();
+    assert_eq!(xml_unset, xml_false);
+
+    let mut p = empty();
+    p["presentation"]["rtl"] = json!(true);
+    let bytes = build(None, &p.to_string(), None).unwrap();
+    assert!(Presentation::from_bytes(bytes.clone()).unwrap().rtl());
+    let xml = String::from_utf8(Presentation::from_bytes(bytes).unwrap()
+        .package().read_part("ppt/presentation.xml").unwrap()).unwrap();
+    assert!(xml.contains("rtl=\"1\""), "{xml}");
+}
+
+#[test]
+fn rtl_loaded() {
+    let mut p = empty();
+    p["base"] = json!({"sha256": INFO["sha256"]});
+    p["presentation"]["rtl"] = json!(true);
+    let out = build(Some(&BASE), &p.to_string(), None).unwrap();
+    assert!(Presentation::from_bytes(out.clone()).unwrap().rtl());
+    let old = Presentation::from_bytes(BASE.clone()).unwrap();
+    let new = Presentation::from_bytes(out.clone()).unwrap();
+    for name in old.package().part_names() {
+        if name == "ppt/presentation.xml" {
+            continue;
+        }
+        assert_eq!(old.package().read_part(name).unwrap(), new.package().read_part(name).unwrap(), "{name}");
+    }
+    assert_eq!(new.core_text_property("modified").unwrap(), old.core_text_property("modified").unwrap());
+
+    let info = json!(inspect(&out).unwrap());
+    let mut p2 = empty();
+    p2["base"] = json!({"sha256": info["sha256"]});
+    p2["presentation"]["rtl"] = json!(false);
+    let out2 = build(Some(&out), &p2.to_string(), None).unwrap();
+    assert!(!Presentation::from_bytes(out2).unwrap().rtl());
+
+    let mut p3 = empty();
+    p3["base"] = json!({"sha256": info["sha256"]});
+    assert_eq!(build(Some(&out), &p3.to_string(), None).unwrap(), out);
+}
+
+fn theme_xml(bytes: &[u8]) -> String {
+    let pres = Presentation::from_bytes(bytes.to_vec()).unwrap();
+    String::from_utf8(pres.package().read_part("ppt/theme/theme1.xml").unwrap()).unwrap()
+}
+
+#[test]
+fn theme_fonts_blank() {
+    let base = theme_xml(&build(None, &empty().to_string(), None).unwrap());
+    assert!(base.contains("<a:latin typeface=\"Calibri Light\""), "{base}");
+    assert!(base.contains("<a:latin typeface=\"Calibri\""), "{base}");
+
+    let mut p = empty();
+    p["presentation"]["themeFonts"] = json!({"major":"Arial"});
+    let major = theme_xml(&build(None, &p.to_string(), None).unwrap());
+    assert!(major.contains("typeface=\"Arial\""), "{major}");
+    assert!(!major.contains("Calibri Light"), "{major}");
+    assert!(major.contains("<a:latin typeface=\"Calibri\""), "{major}");
+
+    let mut p = empty();
+    p["presentation"]["themeFonts"] = json!({"minor":"Verdana"});
+    let minor = theme_xml(&build(None, &p.to_string(), None).unwrap());
+    assert!(minor.contains("typeface=\"Verdana\""), "{minor}");
+    assert!(minor.contains("Calibri Light"), "{minor}");
+    assert!(!minor.contains("typeface=\"Calibri\""), "{minor}");
+
+    let mut p = empty();
+    p["presentation"]["themeFonts"] = json!({"major":"Arial","minor":"Verdana"});
+    let both = theme_xml(&build(None, &p.to_string(), None).unwrap());
+    assert!(both.contains("typeface=\"Arial\""), "{both}");
+    assert!(both.contains("typeface=\"Verdana\""), "{both}");
+    assert!(!both.contains("Calibri Light"), "{both}");
+    assert!(!both.contains("typeface=\"Calibri\""), "{both}");
+
+    let mut p = empty();
+    p["presentation"]["themeFonts"] = json!({});
+    let unchanged = theme_xml(&build(None, &p.to_string(), None).unwrap());
+    assert_eq!(unchanged, base);
+}
+
+#[test]
+fn theme_on_load() {
+    for fonts in [json!({"major":"Arial"}), json!({"minor":"Verdana"}),
+                  json!({"major":"A","minor":"B"}), json!({})] {
+        let mut p = plan();
+        p["presentation"]["themeFonts"] = fonts;
+        reject(p, "ThemeOnLoad", "/presentation/themeFonts");
+    }
+}
+
+#[test]
+fn theme_typeface_prefix_refused() {
+    for prefix in ["+mj-lt", "+MN-EA", "  +mj-cs"] {
+        let mut p = empty();
+        p["presentation"]["themeFonts"] = json!({"major": prefix});
+        refuse(&p.to_string(), false, "ValueOutOfRange", "/presentation/themeFonts/major");
+    }
+}
+
+fn zip_methods(bytes: &[u8]) -> Vec<(String, zip::CompressionMethod)> {
+    let mut ar = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    (0..ar.len()).map(|i| {
+        let f = ar.by_index_raw(i).unwrap();
+        (f.name().unwrap().into_owned(), f.compression())
+    }).collect()
+}
+
+#[test]
+fn compression_blank() {
+    let mut p = plan();
+    p["base"] = Value::Null;
+    for (compressed, want) in [(Some(true), zip::CompressionMethod::Deflated),
+                               (Some(false), zip::CompressionMethod::Stored)] {
+        let out = build(None, &p.to_string(), compressed).unwrap();
+        let methods = zip_methods(&out);
+        assert!(!methods.is_empty());
+        for (name, method) in &methods {
+            if name.ends_with('/') {
+                continue;
+            }
+            assert_eq!(*method, want, "{name} (compressed={compressed:?})");
+        }
+        assert_eq!(Presentation::from_bytes(out).unwrap().slide_count(), 1);
+    }
+    let out = build(None, &p.to_string(), None).unwrap();
+    for (name, method) in zip_methods(&out) {
+        if name.ends_with('/') {
+            continue;
+        }
+        assert_eq!(method, zip::CompressionMethod::Deflated, "{name} (compressed=None)");
+    }
+}
+
+#[test]
+fn compression_loaded() {
+    for compressed in [true, false] {
+        let out = build(Some(&BASE), &plan().to_string(), Some(compressed)).unwrap();
+        let want = if compressed { zip::CompressionMethod::Deflated } else { zip::CompressionMethod::Stored };
+        let before = zip_methods(&BASE);
+        let after = zip_methods(&out);
+        let rewritten = ["ppt/presentation.xml", "ppt/_rels/presentation.xml.rels",
+                         "[Content_Types].xml", "docProps/app.xml", "ppt/slides/slide1.xml"];
+        for (name, method) in &after {
+            if name.ends_with('/') {
+                continue;
+            }
+            match before.iter().find(|(n, _)| n == name) {
+                None => assert_eq!(*method, want, "{name} new (compressed={compressed})"),
+                Some(_) if rewritten.contains(&name.as_str()) =>
+                    assert_eq!(*method, want, "{name} rewritten (compressed={compressed})"),
+                Some((_, orig)) => assert_eq!(*method, *orig, "{name} untouched (compressed={compressed})"),
+            }
+        }
+        let theme = after.iter().find(|(n, _)| n == "ppt/theme/theme1.xml").unwrap();
+        assert_eq!(theme.1, zip::CompressionMethod::Deflated);
+    }
+    let out = build(Some(&BASE), &plan().to_string(), None).unwrap();
+    let after = zip_methods(&out);
+    let slide = after.iter().find(|(n, _)| n == "ppt/slides/slide1.xml").unwrap();
+    assert_eq!(slide.1, zip::CompressionMethod::Deflated);
 }

@@ -20,7 +20,7 @@ use crate::fields::Operation;
 use crate::format::{Kind, Planner, Prop, apply_section};
 use crate::names::is;
 use crate::replace::mark_run_properties;
-use crate::story::{ParaRef, RunRef, StoryIndex, StoryKind};
+use crate::story::{HeaderFooterType, ParaRef, RunRef, StoryIndex, StoryKind};
 use crate::styles::StyleKind;
 use crate::text::{Piece, map_text};
 use crate::format::{ContainerPlan, ParagraphFormat, RunFormat, apply_ppr, apply_rpr, plan_paragraph, plan_run};
@@ -1196,6 +1196,31 @@ pub struct PageMargins {
     pub gutter: u32,
 }
 
+/// Width and optional following gap in twips for one explicit column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Column {
+    pub width: u32,
+    pub space: Option<u32>,
+}
+
+/// Section columns. Supply one width per column only for unequal widths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Columns {
+    pub count: u16,
+    /// Default gap in twips.
+    pub space: Option<u32>,
+    pub separator: bool,
+    pub equal_width: bool,
+    pub widths: Vec<Column>,
+}
+
+/// Independent page number restart and display format.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageNumbering {
+    pub start: Prop<u32>,
+    pub format: Prop<crate::NumberFormat>,
+}
+
 /// Direct section properties. Unspecified fields retain their values.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SectionFormat {
@@ -1205,6 +1230,9 @@ pub struct SectionFormat {
     pub kind: Prop<SectionBreak>,
     /// Use a different header and footer on the first page.
     pub title_page: Prop<bool>,
+    /// Set replaces the entire w:cols element.
+    pub columns: Prop<Columns>,
+    pub page_numbering: PageNumbering,
 }
 
 /// A numbered section in the main body.
@@ -1297,6 +1325,56 @@ impl SectionFormat {
                 planner.attrs(Kind::PgMar, set, vec![])?;
             }
         }
+        let mut buf = core::fmt::NumBuffer::new();
+        let mut set = vec![];
+        let mut remove = vec![];
+        match self.page_numbering.start {
+            Prop::Keep => {}
+            Prop::Clear => remove.push(w("start")),
+            Prop::Set(n) => {
+                let value = n.format_into(&mut buf);
+                if n > i32::MAX as u32 {
+                    return Err(Error::InvalidValue { what: "page number start", value: value.into() });
+                }
+                set.push((w("start"), value.into()));
+            }
+        }
+        match self.page_numbering.format {
+            Prop::Keep => {}
+            Prop::Clear => remove.push(w("fmt")),
+            Prop::Set(fmt) => set.push((w("fmt"), fmt.as_str().into())),
+        }
+        planner.attrs(Kind::PgNumType, set, remove)?;
+        match &self.columns {
+            Prop::Keep => {}
+            Prop::Clear => planner.clear(Kind::Cols)?,
+            Prop::Set(c) => {
+                let len = c.widths.len();
+                if c.count == 0 {
+                    return Err(Error::InvalidValue { what: "column count", value: "0".into() });
+                }
+                // CT_Columns limits explicit w:col children, not w:num.
+                if len > 45 || (c.equal_width && len != 0) || (!c.equal_width && len != usize::from(c.count)) {
+                    return Err(Error::InvalidValue { what: "column widths", value: len.format_into(&mut core::fmt::NumBuffer::new()).into() });
+                }
+                let mut attrs = vec![(w("num"), c.count.format_into(&mut core::fmt::NumBuffer::new()).into())];
+                if let Some(space) = c.space {
+                    attrs.push((w("space"), space.format_into(&mut buf).into()));
+                }
+                if c.separator {
+                    attrs.push((w("sep"), "1".into()));
+                }
+                attrs.push((w("equalWidth"), if c.equal_width { "1" } else { "0" }.into()));
+                let widths = c.widths.iter().map(|col| {
+                    let mut attrs = vec![(w("w"), col.width.format_into(&mut buf).into())];
+                    if let Some(space) = col.space {
+                        attrs.push((w("space"), space.format_into(&mut buf).into()));
+                    }
+                    attrs
+                }).collect();
+                planner.columns(attrs, widths)?;
+            }
+        }
         planner.on_off(Kind::TitlePg, &self.title_page)?;
         Ok(planner.plan)
     }
@@ -1367,12 +1445,144 @@ impl Document {
         changes.stage_part(&self.pkg, &part, xml)?;
         self.pkg.apply(changes)?;
         self.reindex(StoryIndex::MAIN);
+        self.bump_section_paragraph(path);
+        Ok(())
+    }
+
+    fn bump_section_paragraph(&mut self, path: &[usize]) {
         let index = &self.stories[StoryIndex::MAIN.0].index;
         if path.len() == 4
             && let Some(p) = index.paragraphs.iter().position(|p| index.path(p.frame) == path[..2])
         {
             self.bump(ParaRef::new(StoryIndex::MAIN, p));
         }
-        Ok(())
     }
+}
+
+// ADR-0038 G5. Work on a clone of the main part so even a failed
+// namespace or slot check leaves both the tree and registries untouched.
+fn write_story_reference<C: ChildOf<SectionProperties>>(
+    mut sect: LensMut<'_, SectionProperties>,
+    existing: Option<usize>,
+    ty: &str,
+    id: &str,
+    decls: &[NsDecl<'_>],
+) -> Result<()> {
+    if let Some(i) = existing {
+        sect.into_child_at::<C>(i).expect("matched reference").set_attr(R_ID, id)?;
+    } else {
+        let mut reference = sect.insert_with_ns::<C>(decls)?;
+        reference.set_attr(w("type"), ty)?;
+        reference.set_attr(R_ID, id)?;
+    }
+    Ok(())
+}
+
+impl Document {
+    /// Adds a header with one empty paragraph at index zero. Later sections
+    /// inherit it until another header of this kind is specified. Replacing
+    /// a direct reference keeps the old part and relationship even if unused.
+    /// First and even headers require titlePg and evenAndOddHeaders respectively
+    /// for display. Neither setting is changed.
+    pub fn add_header(&mut self, section: usize, kind: HeaderFooterType) -> Result<StoryIndex> {
+        self.add_header_footer(section, kind, StoryKind::Header)
+    }
+
+    /// Adds a footer with one empty paragraph at index zero. Later sections
+    /// inherit it until another footer of this kind is specified. Replacing
+    /// a direct reference keeps the old part and relationship even if unused.
+    /// As with [Self::add_header], display settings are left unchanged.
+    pub fn add_footer(&mut self, section: usize, kind: HeaderFooterType) -> Result<StoryIndex> {
+        self.add_header_footer(section, kind, StoryKind::Footer)
+    }
+
+    fn add_header_footer(&mut self, section: usize, kind: HeaderFooterType, story: StoryKind) -> Result<StoryIndex> {
+        self.write_gate_for(Operation::Structure)?;
+        let paths = self.section_paths()?;
+        let Some(path) = paths.get(section) else {
+            if section == paths.len() && paths.last().is_none_or(|p| p.len() != 2) {
+                return Err(Error::NoSectionProperties);
+            }
+            return Err(Error::NoSuchSection(section));
+        };
+        let (local, root, reference) = match story {
+            StoryKind::Header => ("header", "hdr", HeaderReference::QNAME),
+            StoryKind::Footer => ("footer", "ftr", FooterReference::QNAME),
+            _ => unreachable!(),
+        };
+        let ty = match kind {
+            HeaderFooterType::Default => "default",
+            HeaderFooterType::First => "first",
+            HeaderFooterType::Even => "even",
+        };
+        let main = self.main_part_name();
+        let doc = self.pkg.parsed_part(main).expect("main part parsed");
+        let sect = node_at(doc.root(), path);
+        if sect.elements().any(|e| e.is(w("sectPrChange"))) {
+            return Err(Error::TrackedPropertyChange { element: "w:sectPrChange" });
+        }
+        let mut refs = sect.indexed_elements().filter(|(_, e)| {
+            e.is(reference) && e.attr(w("type")).unwrap_or("default") == ty
+        });
+        let existing = refs.next();
+        if refs.next().is_some() {
+            return Err(Error::DuplicateProperty { name: format!("w:{local}Reference") });
+        }
+        drop(refs);
+        if let Some((_, r)) = existing {
+            let id = r.attr(R_ID).unwrap_or_default();
+            if self.pkg.relationships(main)?.by_id(id).is_none() {
+                return Err(Error::RelIdReferenced { id: id.to_owned() });
+            }
+        }
+        let mut xml = self.new_wml_xml(root)?;
+        if story == StoryKind::Header {
+            xml.lens_mut::<Header>()?.insert::<P>()?;
+        } else {
+            xml.lens_mut::<Footer>()?.insert::<P>()?;
+        }
+        let mut plan = RegistryPlan::new(&self.pkg);
+        let (part, id) = self.stage_new_word_part(&mut plan, local, xml, &format!("{NS_R}/{local}"))?;
+        check_story_id(doc.root(), &id)?;
+        let decls: &[NsDecl<'_>] = if crate::format::prefix_in_scope(doc.root(), path, NS_R) {
+            &[]
+        } else {
+            &[NsDecl { prefix: "r", uri: NS_R }]
+        };
+        let mut edited = doc.clone();
+        let lens = sect_lens(&mut edited, path)?;
+        let i = existing.map(|(i, _)| i);
+        if story == StoryKind::Header {
+            write_story_reference::<HeaderReference>(lens, i, ty, &id, decls)?;
+        } else {
+            write_story_reference::<FooterReference>(lens, i, ty, &id, decls)?;
+        }
+        plan.stage_part(&self.pkg, main, edited)?;
+        self.pkg.apply(plan)?;
+        self.bump_section_paragraph(path);
+        Ok(self.append_header_footer_story(story, part))
+    }
+}
+
+fn check_story_id(root: &RawNode, id: &str) -> Result<()> {
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if n.attrs().iter().any(|a| a.name().ns() == NS_R && a.value().eq_ignore_ascii_case(id)) {
+            return Err(Error::RelIdReferenced { id: id.to_owned() });
+        }
+        stack.extend(n.elements());
+    }
+    Ok(())
+}
+
+// Core already skips these values when allocating an id. Exercise the
+// defensive check with a deliberately conflicting candidate.
+#[test]
+fn conflicting_story_id() {
+    let body = format!(r#"<w:p xmlns:r="{NS_R}" r:embed="RID1"/><w:sectPr/>"#);
+    let input = crate::test_package::docx(&body, None);
+    let doc = Document::from_bytes(input.clone()).unwrap();
+    let root = doc.story_root_node(StoryIndex::MAIN);
+    std::assert_matches!(check_story_id(root, "rId1"), Err(Error::RelIdReferenced { .. }));
+    assert_eq!(doc.to_bytes().unwrap(), input);
 }
