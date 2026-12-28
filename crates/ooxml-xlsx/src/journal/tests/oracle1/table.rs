@@ -985,6 +985,7 @@ fn dt3_rows_kill_the_reachable_mutants() {
     ] {
         assert_killed(&rows, false, &format!("{m:?}"), row, &move |p| p.j.sheet_mutant = Some(m));
     }
+}
 
 /// m1 (round 2): a content restore changes output bytes only on a formula cell, where "the cache
 /// comes back" (ADR-0024 §7.1 R2); the oracles compare caches loosely (a Journal that strips less
