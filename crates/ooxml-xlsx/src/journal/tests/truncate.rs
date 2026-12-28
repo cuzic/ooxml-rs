@@ -503,6 +503,13 @@ pub(super) fn cases() -> u32 {
     std::env::var("OOXML_J3_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(256)
 }
 
+/// `truncate.txt`'s Thread seed (`dfb30f1e…`), shrunk, at its `k`: the Thread fixture's draws
+/// changed in #761, so the seed no longer makes this case.
+#[test]
+fn truncate_after_a_copy_on_the_thread_fixture() {
+    oracle8(&super::oracle1::thread_copy_revert_case(), 3, None);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases()))]
 
