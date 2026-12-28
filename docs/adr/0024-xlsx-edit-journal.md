@@ -4783,3 +4783,8 @@ Numbers follow the bibliography compiled for this ADR (Evidence, above).
   12s) and 88 s and 64 s (oracle 13 and 13s), about 399 s. The `ooxml-xlsx` lib suite took
   2,193 s on main `c9c9434e` and 1,544 s on PR #629; the job took 54 min and 40 min (the
   runners differ, so the difference is not all R2's). Details in ADR-0029's note R2.
+
+PR #779 (ADR-0039 G-W5, declared-only fonts): normalized reads of an `xf` that `Format` cannot express compare by its
+resolved content, never by index. A session index is renumbered by a save, and reopening the output turns the entry into a
+Base one, so neither kind of index is stable. The key is the `xf`, its number format code, font, fill and border rendered
+from their elements (`Workbook::xf_resolved`), plus the `reasons`; expressible formats are unchanged.
