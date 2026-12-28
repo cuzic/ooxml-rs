@@ -987,7 +987,9 @@ fn changed_twips(section: &RawNode, child: QName, values: &[(QName, i64)]) -> Ve
     let mut buf = core::fmt::NumBuffer::new();
     let mut set = Vec::new();
     for &(name, value) in values {
-        let old = existing.and_then(|e| e.attr(name)).and_then(|s| s.parse::<i64>().ok());
+        let old = existing
+            .and_then(|e| e.attr(name))
+            .and_then(|s| s.trim_matches([' ', '\t', '\r', '\n']).parse::<i64>().ok());
         if old != Some(value) {
             set.push((name, value.format_into(&mut buf).into()));
         }

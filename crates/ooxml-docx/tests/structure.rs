@@ -775,8 +775,8 @@ fn section_format() -> SectionFormat {
 #[test]
 fn section_format_twips_preserve_integer_spelling() {
     let mut doc = open(concat!(
-        r#"<w:p/><w:sectPr><w:pgSz w:w="09000" w:h="012000"/>"#,
-        r#"<w:pgMar w:top="-0" w:right="02" w:bottom="-03" w:left="04" "#,
+        r#"<w:p/><w:sectPr><w:pgSz w:w=" 09000 " w:h="012000"/>"#,
+        r#"<w:pgMar w:top=" -0 " w:right="02" w:bottom="-03" w:left="04" "#,
         r#"w:header="05" w:footer="06" w:gutter="04294967295"/></w:sectPr>"#,
     ));
     let bytes = doc.to_bytes().unwrap();
@@ -790,9 +790,14 @@ fn section_format_twips_preserve_integer_spelling() {
     doc.format_section(0, &format).unwrap();
     assert_eq!(doc.to_bytes().unwrap(), bytes);
 
+    let mut escaped = open(&body_of(&doc).replace(" 09000 ", "&#x9;09000&#xD;&#xA;"));
+    let original = escaped.to_bytes().unwrap();
+    escaped.format_section(0, &format).unwrap();
+    assert_eq!(escaped.to_bytes().unwrap(), original);
+
     format.page_size = Prop::Set(PageSize { width: 9000, height: 12001, orientation: None });
     format.margins = section_format().margins;
-    let expected = body_of(&doc).replace("012000", "12001").replace("-0\"", "-2147483648\"");
+    let expected = body_of(&doc).replace("012000", "12001").replace(" -0 \"", "-2147483648\"");
     doc.format_section(0, &format).unwrap();
     assert_eq!(body_of(&doc), expected);
 }
