@@ -20,6 +20,7 @@ use crate::journal::project::{self, BaseCell, Val as PVal};
 
 mod moves;
 mod table;
+mod dt79;
 mod spill;
 
 #[derive(Clone, Copy, Debug)]
@@ -1260,6 +1261,8 @@ pub(super) struct Tally {
     pub(super) hooks: Hooks,
     /// A hand mutant for the whole case (J1g's ledger over generated cases).
     pub(super) mutant: Option<crate::journal::commit::SaveMutant>,
+    /// A hand mutant of the normalized read (DT-9's mutant rows).
+    pub(super) norm_mutant: Option<crate::journal::normalized::NormMutant>,
     /// A hand mutant of the structural ops (J2e's ledger over generated cases).
     pub(super) struct_mutant: Option<super::structural::StructuralMutant>,
     /// A hand mutant of the sheet ops (J3e-a: the chart sheets of the generated cases).
@@ -1448,6 +1451,7 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
     let mut p = Pair::new(&case.fx.bytes());
     p.mutant = tally.mutant;
     p.j.mutant = tally.mutant;
+    p.j.norm_mutant = tally.norm_mutant;
     p.struct_mutant = tally.struct_mutant;
     p.j.structural_mutant = tally.struct_mutant;
     p.j.sheet_mutant = tally.sheet_mutant;
