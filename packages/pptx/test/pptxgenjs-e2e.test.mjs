@@ -5,11 +5,35 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import PptxGenJS, { PptxGenJSCompatError } from '@ooxml-rs/pptx/pptxgenjs';
 
 const reader = fileURLToPath(new URL('./pptxgenjs-readback.py', import.meta.url));
 
+// This file also runs in a bare worktree (the loop's verify command), where the
+// package may not be built and python-pptx may be missing. Skip loudly instead
+// of failing there; CI (ci-node.sh) always provides both, so nothing is skipped.
+let PptxGenJS, PptxGenJSCompatError, loadError;
+try {
+  ({ default: PptxGenJS, PptxGenJSCompatError } = await import('@ooxml-rs/pptx/pptxgenjs'));
+} catch (error) {
+  loadError = error;
+}
+
+function needsBuild(t) {
+  if (loadError) {
+    t.skip('requires a built package (run packages/pptx/build.sh first)');
+    return false;
+  }
+  return true;
+}
+
 test('Wasm writes readable decks through all Node paths', async t => {
+  if (!needsBuild(t)) return;
+  try {
+    execFileSync('python3', ['-I', '-c', 'import pptx'], { stdio: 'pipe' });
+  } catch {
+    t.skip('requires python-pptx on PATH (see packages/pptx/test/ci-node.sh)');
+    return;
+  }
   const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const deck = new PptxGenJS();
@@ -62,7 +86,8 @@ test('Wasm writes readable decks through all Node paths', async t => {
   }
 });
 
-test('option refusal is synchronous and Rust errors retain the plan path', async () => {
+test('option refusal is synchronous and Rust errors retain the plan path', async t => {
+  if (!needsBuild(t)) return;
   const deck = new PptxGenJS();
   const slide = deck.addSlide();
   assert.throws(() => slide.addText('x', { rotate: 10 }),

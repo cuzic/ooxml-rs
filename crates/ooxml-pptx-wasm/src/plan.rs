@@ -15,6 +15,9 @@ pub struct BuildError {
 
 pub type Result<T> = std::result::Result<T, BuildError>;
 
+/// The only plan version `parse` accepts. The JSON Schema pins the same value.
+pub const PLAN_VERSION: i64 = 1;
+
 pub fn error(code: &'static str, path: &str, message: impl Into<String>) -> BuildError {
     BuildError { code, path: path.into(), message: message.into() }
 }
@@ -46,9 +49,19 @@ impl<'de, const MIN: i64, const MAX: i64> Deserialize<'de> for Number<MIN, MAX> 
     }
 }
 
-type Coordinate = Number<{-27_273_042_329_600}, 27_273_042_316_900>;
-type Extent = Number<0, 27_273_042_316_900>;
-type SlideSize = Number<914_400, 51_206_400>;
+pub type Coordinate = Number<{-27_273_042_329_600}, 27_273_042_316_900>;
+pub type Extent = Number<0, 27_273_042_316_900>;
+pub type SlideSize = Number<914_400, 51_206_400>;
+/// Alpha in thousandths of a percent.
+pub type Alpha = Number<0, 100_000>;
+/// Line width in EMU.
+pub type LineWidth = Number<0, 20_116_800>;
+/// One body inset in EMU.
+pub type Inset = Number<0, 2_147_483_647>;
+/// Paragraph outline level.
+pub type OutlineLevel = Number<0, 8>;
+/// Font size in hundredths of a point.
+pub type FontSize = Number<100, 400_000>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -163,7 +176,7 @@ pub enum Fill {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Line {
-    pub w: Number<0, 20_116_800>,
+    pub w: LineWidth,
     pub solid: Color,
 }
 
@@ -172,7 +185,7 @@ pub struct Line {
 pub struct Color {
     pub rgb: Option<String>,
     pub scheme: Option<Token<SchemeColor>>,
-    pub alpha: Option<Number<0, 100_000>>,
+    pub alpha: Option<Alpha>,
 }
 
 impl Color {
@@ -197,15 +210,17 @@ impl Color {
 #[serde(deny_unknown_fields)]
 pub struct Body {
     pub anchor: Option<Token<dml::TextAnchoringTypeValues>>,
-    pub insets: Option<[Number<0, 2_147_483_647>; 4]>,
+    pub insets: Option<[Inset; 4]>,
     pub wrap: Option<Wrap>,
     pub autofit: Option<Fit>,
 }
 
+// Variants are listed by hand in schema.rs; keep the two in sync.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "lowercase")]
 pub enum Wrap { Square, None }
 
+// Variants are listed by hand in schema.rs; keep the two in sync.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "lowercase")]
 pub enum Fit { None, Normal, Shape }
@@ -214,7 +229,7 @@ pub enum Fit { None, Normal, Shape }
 #[serde(deny_unknown_fields)]
 pub struct Paragraph {
     pub align: Option<Token<dml::TextAlignmentTypeValues>>,
-    pub level: Option<Number<0, 8>>,
+    pub level: Option<OutlineLevel>,
     pub runs: Vec<Run>,
 }
 
@@ -222,7 +237,7 @@ pub struct Paragraph {
 #[serde(deny_unknown_fields)]
 pub struct Run {
     pub text: String,
-    pub sz: Option<Number<100, 400_000>>,
+    pub sz: Option<FontSize>,
     pub b: Option<bool>,
     pub i: Option<bool>,
     pub u: Option<Token<dml::TextUnderlineValues>>,
@@ -292,8 +307,8 @@ pub fn parse(text: &str) -> Result<Plan> {
     if json.get("base").is_none() {
         return Err(invalid("/base", "missing base"));
     }
-    if plan.version != 1 {
-        return Err(error("UnsupportedVersion", "/version", "expected plan version 1"));
+    if plan.version != PLAN_VERSION {
+        return Err(error("UnsupportedVersion", "/version", format!("expected plan version {PLAN_VERSION}")));
     }
     if let Some(base) = &plan.base
         && (base.sha256.len() != 64 || !base.sha256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))) {

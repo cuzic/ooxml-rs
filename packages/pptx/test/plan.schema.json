@@ -1,0 +1,810 @@
+{
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "base": {
+      "additionalProperties": false,
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "sha256"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "created": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "presentation": {
+      "type": "object",
+      "properties": {
+        "slideSize": {
+          "additionalProperties": false,
+          "properties": {
+            "cx": {
+              "type": "integer",
+              "minimum": 914400,
+              "maximum": 51206400
+            },
+            "cy": {
+              "type": "integer",
+              "minimum": 914400,
+              "maximum": 51206400
+            }
+          },
+          "required": [
+            "cx",
+            "cy"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "props": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "subject": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "author": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "company": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "revision": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "slides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "layout": {
+            "type": "object",
+            "properties": {
+              "existing": {
+                "type": "object",
+                "properties": {
+                  "master": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "layout": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "part": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "master",
+                  "layout",
+                  "name",
+                  "part"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "existing"
+            ],
+            "additionalProperties": false
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "objects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "rect": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "type": "integer",
+                      "minimum": -27273042329600,
+                      "maximum": 27273042316900
+                    },
+                    "y": {
+                      "type": "integer",
+                      "minimum": -27273042329600,
+                      "maximum": 27273042316900
+                    },
+                    "cx": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 27273042316900
+                    },
+                    "cy": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 27273042316900
+                    }
+                  },
+                  "required": [
+                    "x",
+                    "y",
+                    "cx",
+                    "cy"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "geometry": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "preset": {
+                      "type": "string",
+                      "enum": [
+                        "line",
+                        "lineInv",
+                        "triangle",
+                        "rtTriangle",
+                        "rect",
+                        "diamond",
+                        "parallelogram",
+                        "trapezoid",
+                        "nonIsoscelesTrapezoid",
+                        "pentagon",
+                        "hexagon",
+                        "heptagon",
+                        "octagon",
+                        "decagon",
+                        "dodecagon",
+                        "star4",
+                        "star5",
+                        "star6",
+                        "star7",
+                        "star8",
+                        "star10",
+                        "star12",
+                        "star16",
+                        "star24",
+                        "star32",
+                        "roundRect",
+                        "round1Rect",
+                        "round2SameRect",
+                        "round2DiagRect",
+                        "snipRoundRect",
+                        "snip1Rect",
+                        "snip2SameRect",
+                        "snip2DiagRect",
+                        "plaque",
+                        "ellipse",
+                        "teardrop",
+                        "homePlate",
+                        "chevron",
+                        "pieWedge",
+                        "pie",
+                        "blockArc",
+                        "donut",
+                        "noSmoking",
+                        "rightArrow",
+                        "leftArrow",
+                        "upArrow",
+                        "downArrow",
+                        "stripedRightArrow",
+                        "notchedRightArrow",
+                        "bentUpArrow",
+                        "leftRightArrow",
+                        "upDownArrow",
+                        "leftUpArrow",
+                        "leftRightUpArrow",
+                        "quadArrow",
+                        "leftArrowCallout",
+                        "rightArrowCallout",
+                        "upArrowCallout",
+                        "downArrowCallout",
+                        "leftRightArrowCallout",
+                        "upDownArrowCallout",
+                        "quadArrowCallout",
+                        "bentArrow",
+                        "uturnArrow",
+                        "circularArrow",
+                        "leftCircularArrow",
+                        "leftRightCircularArrow",
+                        "curvedRightArrow",
+                        "curvedLeftArrow",
+                        "curvedUpArrow",
+                        "curvedDownArrow",
+                        "swooshArrow",
+                        "cube",
+                        "can",
+                        "lightningBolt",
+                        "heart",
+                        "sun",
+                        "moon",
+                        "smileyFace",
+                        "irregularSeal1",
+                        "irregularSeal2",
+                        "foldedCorner",
+                        "bevel",
+                        "frame",
+                        "halfFrame",
+                        "corner",
+                        "diagStripe",
+                        "chord",
+                        "arc",
+                        "leftBracket",
+                        "rightBracket",
+                        "leftBrace",
+                        "rightBrace",
+                        "bracketPair",
+                        "bracePair",
+                        "straightConnector1",
+                        "bentConnector2",
+                        "bentConnector3",
+                        "bentConnector4",
+                        "bentConnector5",
+                        "curvedConnector2",
+                        "curvedConnector3",
+                        "curvedConnector4",
+                        "curvedConnector5",
+                        "callout1",
+                        "callout2",
+                        "callout3",
+                        "accentCallout1",
+                        "accentCallout2",
+                        "accentCallout3",
+                        "borderCallout1",
+                        "borderCallout2",
+                        "borderCallout3",
+                        "accentBorderCallout1",
+                        "accentBorderCallout2",
+                        "accentBorderCallout3",
+                        "wedgeRectCallout",
+                        "wedgeRoundRectCallout",
+                        "wedgeEllipseCallout",
+                        "cloudCallout",
+                        "cloud",
+                        "ribbon",
+                        "ribbon2",
+                        "ellipseRibbon",
+                        "ellipseRibbon2",
+                        "leftRightRibbon",
+                        "verticalScroll",
+                        "horizontalScroll",
+                        "wave",
+                        "doubleWave",
+                        "plus",
+                        "flowChartProcess",
+                        "flowChartDecision",
+                        "flowChartInputOutput",
+                        "flowChartPredefinedProcess",
+                        "flowChartInternalStorage",
+                        "flowChartDocument",
+                        "flowChartMultidocument",
+                        "flowChartTerminator",
+                        "flowChartPreparation",
+                        "flowChartManualInput",
+                        "flowChartManualOperation",
+                        "flowChartConnector",
+                        "flowChartPunchedCard",
+                        "flowChartPunchedTape",
+                        "flowChartSummingJunction",
+                        "flowChartOr",
+                        "flowChartCollate",
+                        "flowChartSort",
+                        "flowChartExtract",
+                        "flowChartMerge",
+                        "flowChartOfflineStorage",
+                        "flowChartOnlineStorage",
+                        "flowChartMagneticTape",
+                        "flowChartMagneticDisk",
+                        "flowChartMagneticDrum",
+                        "flowChartDisplay",
+                        "flowChartDelay",
+                        "flowChartAlternateProcess",
+                        "flowChartOffpageConnector",
+                        "actionButtonBlank",
+                        "actionButtonHome",
+                        "actionButtonHelp",
+                        "actionButtonInformation",
+                        "actionButtonForwardNext",
+                        "actionButtonBackPrevious",
+                        "actionButtonEnd",
+                        "actionButtonBeginning",
+                        "actionButtonReturn",
+                        "actionButtonDocument",
+                        "actionButtonSound",
+                        "actionButtonMovie",
+                        "gear6",
+                        "gear9",
+                        "funnel",
+                        "mathPlus",
+                        "mathMinus",
+                        "mathMultiply",
+                        "mathDivide",
+                        "mathEqual",
+                        "mathNotEqual",
+                        "cornerTabs",
+                        "squareTabs",
+                        "plaqueTabs",
+                        "chartX",
+                        "chartStar",
+                        "chartPlus"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "preset"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "textBox": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "placeholder": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {
+                      "enum": [
+                        "title",
+                        "body",
+                        "ctrTitle",
+                        "subTitle",
+                        "dt",
+                        "sldNum",
+                        "ftr",
+                        "hdr",
+                        "obj",
+                        "chart",
+                        "tbl",
+                        "clipArt",
+                        "dgm",
+                        "media",
+                        "sldImg",
+                        "pic"
+                      ],
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "idx": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "fill": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "none": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "none"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "solid": {
+                          "type": "object",
+                          "properties": {
+                            "rgb": {
+                              "pattern": "^[0-9A-Fa-f]{6}$",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "scheme": {
+                              "enum": [
+                                "bg1",
+                                "tx1",
+                                "bg2",
+                                "tx2",
+                                "accent1",
+                                "accent2",
+                                "accent3",
+                                "accent4",
+                                "accent5",
+                                "accent6",
+                                "hlink",
+                                "folHlink",
+                                "phClr",
+                                "dk1",
+                                "lt1",
+                                "dk2",
+                                "lt2"
+                              ],
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "alpha": {
+                              "maximum": 100000,
+                              "minimum": 0,
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "solid"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "line": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "w": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 20116800
+                    },
+                    "solid": {
+                      "type": "object",
+                      "properties": {
+                        "rgb": {
+                          "pattern": "^[0-9A-Fa-f]{6}$",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "scheme": {
+                          "enum": [
+                            "bg1",
+                            "tx1",
+                            "bg2",
+                            "tx2",
+                            "accent1",
+                            "accent2",
+                            "accent3",
+                            "accent4",
+                            "accent5",
+                            "accent6",
+                            "hlink",
+                            "folHlink",
+                            "phClr",
+                            "dk1",
+                            "lt1",
+                            "dk2",
+                            "lt2"
+                          ],
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "alpha": {
+                          "maximum": 100000,
+                          "minimum": 0,
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "w",
+                    "solid"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "body": {
+                  "type": "object",
+                  "properties": {
+                    "anchor": {
+                      "enum": [
+                        "t",
+                        "ctr",
+                        "b"
+                      ],
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "insets": {
+                      "maxItems": 4,
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2147483647
+                      },
+                      "minItems": 4,
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "wrap": {
+                      "enum": [
+                        "square",
+                        "none"
+                      ],
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "autofit": {
+                      "enum": [
+                        "none",
+                        "normal",
+                        "shape"
+                      ],
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "paragraphs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "align": {
+                        "enum": [
+                          "l",
+                          "ctr",
+                          "r",
+                          "just",
+                          "justLow",
+                          "dist",
+                          "thaiDist"
+                        ],
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "level": {
+                        "maximum": 8,
+                        "minimum": 0,
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "runs": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "text": {
+                              "type": "string"
+                            },
+                            "sz": {
+                              "maximum": 400000,
+                              "minimum": 100,
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "b": {
+                              "type": [
+                                "boolean",
+                                "null"
+                              ]
+                            },
+                            "i": {
+                              "type": [
+                                "boolean",
+                                "null"
+                              ]
+                            },
+                            "u": {
+                              "enum": [
+                                "none",
+                                "words",
+                                "sng",
+                                "dbl",
+                                "heavy",
+                                "dotted",
+                                "dottedHeavy",
+                                "dash",
+                                "dashHeavy",
+                                "dashLong",
+                                "dashLongHeavy",
+                                "dotDash",
+                                "dotDashHeavy",
+                                "dotDotDash",
+                                "dotDotDashHeavy",
+                                "wavy",
+                                "wavyHeavy",
+                                "wavyDbl"
+                              ],
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "color": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "rgb": {
+                                  "pattern": "^[0-9A-Fa-f]{6}$",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "scheme": {
+                                  "enum": [
+                                    "bg1",
+                                    "tx1",
+                                    "bg2",
+                                    "tx2",
+                                    "accent1",
+                                    "accent2",
+                                    "accent3",
+                                    "accent4",
+                                    "accent5",
+                                    "accent6",
+                                    "hlink",
+                                    "folHlink",
+                                    "phClr",
+                                    "dk1",
+                                    "lt1",
+                                    "dk2",
+                                    "lt2"
+                                  ],
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "alpha": {
+                                  "maximum": 100000,
+                                  "minimum": 0,
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "type": [
+                                "object",
+                                "null"
+                              ]
+                            },
+                            "font": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "text"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "runs"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "paragraphs"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "layout",
+          "hidden",
+          "objects"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "version",
+    "base",
+    "created",
+    "presentation",
+    "slides"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Deck plan v1 (ooxml-pptx-wasm)"
+}

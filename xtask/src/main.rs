@@ -20,6 +20,7 @@ mod lower;
 mod manual_check;
 mod model;
 mod pptx_template;
+mod pptxgenjs_schema;
 mod preset_geometry;
 mod sdk;
 mod stats;
@@ -183,13 +184,15 @@ fn run() -> Res<bool> {
         ["manual-check", out] => manual_check::run(&root, Path::new(out)),
         ["pptx-template"] => pptx_template::run(&root, false),
         ["pptx-template", "--check"] => pptx_template::run(&root, true),
+        ["pptxgenjs-schema"] => pptxgenjs_schema::run(&root, false),
+        ["pptxgenjs-schema", "--check"] => pptxgenjs_schema::run(&root, true),
         ["stats"] => {
             let out = generate(&root)?;
             print!("{}", out[REPORT_FILE]);
             Ok(true)
         }
         _ => {
-            eprintln!("usage: cargo xtask codegen [--check] | cargo xtask stats | cargo xtask manual-check <outdir> | cargo xtask pptx-template [--check]");
+            eprintln!("usage: cargo xtask codegen [--check] | cargo xtask stats | cargo xtask manual-check <outdir> | cargo xtask pptx-template [--check] | cargo xtask pptxgenjs-schema [--check]");
             Ok(false)
         }
     }

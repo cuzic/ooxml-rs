@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createPptxGenJS, PptxGenJSCompatError } from '../src/pptxgenjs/index.mjs';
 
 // plan.rs v1. Every object key is checked on the JSON actually crossing the boundary.
@@ -34,6 +35,61 @@ function verify(value, allowed) {
   }
 }
 
+// ADR-0037 §1: the plan schema is generated from the Rust types by
+// `cargo xtask pptxgenjs-schema`. Every plan below is checked against it in
+// addition to the structural `verify` above. This validator covers exactly
+// the keywords the generator emits.
+const planSchema = JSON.parse(readFileSync(new URL('./plan.schema.json', import.meta.url)));
+
+function checkSchema(schema, value, path = '') {
+  const fail = message => { throw new Error(`plan schema violation at ${path || '/'}: ${message}`); };
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  if (schema.const !== undefined && !same(value, schema.const)) fail('expected ' + JSON.stringify(schema.const));
+  if (schema.enum !== undefined && !schema.enum.some(item => same(item, value))) fail('not an allowed value');
+  if (schema.anyOf !== undefined && !schema.anyOf.some(branch => {
+    try { checkSchema(branch, value, path); return true; } catch { return false; }
+  })) fail('matches none of the allowed forms');
+  const types = schema.type === undefined ? [] : Array.isArray(schema.type) ? schema.type : [schema.type];
+  if (value === null) {
+    if (types.length && !types.includes('null')) fail('null is not allowed here');
+    return;
+  }
+  if (types.length) {
+    const ok = types.some(t =>
+      t === 'array' ? Array.isArray(value)
+      : t === 'object' ? typeof value === 'object' && !Array.isArray(value)
+      : t === 'integer' ? Number.isInteger(value)
+      : t !== 'null' && typeof value === t);
+    if (!ok) fail('expected ' + types.join(' or '));
+  }
+  if (typeof value === 'string' && schema.pattern !== undefined && !new RegExp(schema.pattern).test(value)) {
+    fail('does not match ' + schema.pattern);
+  }
+  if (typeof value === 'number') {
+    if (schema.minimum !== undefined && value < schema.minimum) fail('below minimum ' + schema.minimum);
+    if (schema.maximum !== undefined && value > schema.maximum) fail('above maximum ' + schema.maximum);
+  }
+  if (Array.isArray(value)) {
+    if (schema.minItems !== undefined && value.length < schema.minItems) fail('fewer than ' + schema.minItems + ' items');
+    if (schema.maxItems !== undefined && value.length > schema.maxItems) fail('more than ' + schema.maxItems + ' items');
+    if (schema.items !== undefined) value.forEach((item, i) => checkSchema(schema.items, item, path + '/' + i));
+    return;
+  }
+  if (typeof value === 'object') {
+    for (const key of schema.required ?? []) {
+      if (!Object.hasOwn(value, key)) fail('missing required key ' + JSON.stringify(key));
+    }
+    for (const [key, child] of Object.entries(value)) {
+      const sub = schema.properties?.[key];
+      if (sub === undefined) {
+        if (schema.additionalProperties === false) fail('unknown key ' + JSON.stringify(key));
+      } else {
+        checkSchema(sub, child, path + '/' + key.replaceAll('~', '~0').replaceAll('/', '~1'));
+      }
+    }
+  }
+}
+
 // Built-in inspect layout data. Fingerprint and placeholder details are unused in this unit.
 const blankDeckInfo = {
   masters: [{
@@ -55,6 +111,7 @@ function fixture(build = () => Uint8Array.of(10, 0, 255, 42).subarray(1, 3)) {
       assert.equal(base, null);
       const plan = JSON.parse(json);
       verify(plan, schema);
+      checkSchema(planSchema, plan);
       plans.push(plan);
       return build();
     },
@@ -436,4 +493,74 @@ test('strip leading hash before matching scheme colors', async () => {
   assert.deepEqual(obj.paragraphs[0].runs[0].color, { scheme: 'tx1' });
   assert.deepEqual(obj.fill.solid, { scheme: 'bg2' });
   assert.deepEqual(obj.line.solid, { scheme: 'accent6' });
+});
+
+// plan.rs `parse`/`check_json` and deck.rs validation: malformed plans never
+// reach the backend, so the schema rejects each class here.
+test('plan schema rejects malformed plans', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addText('Hello', { x: 1, y: 1, w: 4, h: 1, fontSize: 24, color: '0088CC' });
+  const valid = await plan();
+  checkSchema(planSchema, valid);
+  const cases = [
+    ['unknown field', p => { p.slides[0].bogus = 1; }],
+    ['wrong type', p => { p.slides[0].hidden = 'false'; }],
+    ['missing required key', p => { delete p.version; }],
+    ['missing base', p => { delete p.base; }],
+    ['wrong version', p => { p.version = 2; }],
+    ['bad timestamp', p => { p.created = 'yesterday'; }],
+    ['out of range', p => { p.slides[0].objects[0].rect.cx = 27273042316901; }],
+    ['bad enum', p => { p.slides[0].objects[0].geometry.preset = 'unknown'; }],
+    ['bad rgb', p => { p.slides[0].objects[0].paragraphs[0].runs[0].color.rgb = 'red'; }],
+    ['wrap object', p => { p.slides[0].objects[0].body.wrap = { square: null }; }],
+    ['fill with both variants', p => { p.slides[0].objects[0].fill = { none: true, solid: { rgb: '000000' } }; }],
+    ['null props', p => { p.presentation.props = null; }],
+    ['numeric notes', p => { p.slides[0].notes = 42; }],
+  ];
+  for (const [name, mutate] of cases) {
+    const bad = structuredClone(valid);
+    mutate(bad);
+    assert.throws(() => checkSchema(planSchema, bad), name);
+  }
+});
+
+// A schema that drifts from the Rust types must fail this suite: each
+// mutation flips the verdict on a plan whose validity is known.
+test('plan schema mutations flip validation verdicts', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addText('Hello', { fontSize: 24 });
+  const valid = await plan();
+  const narrow = [
+    ['dropped enum value', s => {
+      const preset = s.properties.slides.items.properties.objects.items.properties.geometry.properties.preset;
+      preset.enum = preset.enum.filter(v => v !== 'rect');
+    }],
+    ['bogus required key', s => { s.properties.slides.items.required.push('bogus'); }],
+    ['tightened range', s => {
+      s.properties.slides.items.properties.objects.items.properties.rect.properties.cx.maximum = 100;
+    }],
+  ];
+  for (const [name, mutate] of narrow) {
+    const schema = structuredClone(planSchema);
+    mutate(schema);
+    assert.throws(() => checkSchema(schema, valid), name);
+  }
+  const widen = [
+    ['unknown fields allowed', s => { delete s.properties.slides.items.additionalProperties; },
+      p => { p.slides[0].bogus = 1; }],
+    ['version const dropped', s => { delete s.properties.version.const; },
+      p => { p.version = 2; }],
+    ['rgb pattern dropped', s => {
+      const runs = s.properties.slides.items.properties.objects.items.properties.paragraphs.items.properties.runs.items.properties;
+      delete runs.color.properties.rgb.pattern;
+    }, p => { p.slides[0].objects[0].paragraphs[0].runs[0].color.rgb = 'red'; }],
+  ];
+  for (const [name, mutateSchema, mutatePlan] of widen) {
+    const schema = structuredClone(planSchema);
+    const bad = structuredClone(valid);
+    mutateSchema(schema);
+    mutatePlan(bad);
+    assert.throws(() => checkSchema(planSchema, bad), name);
+    checkSchema(schema, bad);
+  }
 });

@@ -1008,3 +1008,30 @@ build with `--no-default-features`, which retains only the template API.
 Measured release sizes after wasm-bindgen (bytes, raw / `gzip -nc`) were 3,543,020 / 741,666
 for the shared module and 1,969,350 / 520,529 for the template module. The standalone JS bundle
 was 2,633,466 bytes within the existing 3,000,000-byte budget.
+
+### M1 unit 14 (plan JSON Schema and compat table)
+
+- `crates/ooxml-pptx-wasm/src/schema.rs` generates the plan JSON Schema from the plan
+  types: `Number` ranges flow from the const generics (via new public aliases `Alpha`,
+  `LineWidth`, `Inset`, `OutlineLevel`, `FontSize` alongside the existing three), token
+  enums from `EnumType::VALUES`, required-ness from the serde attributes, and
+  `additionalProperties: false` from `deny_unknown_fields`. Scalar format patterns
+  (`created`, `sha256`, `rgb`) mirror same-file validation. No new dependency: the
+  existing `serde_json` suffices, so `schemars` was not added.
+- `cargo xtask pptxgenjs-schema [--check]` writes `packages/pptx/test/plan.schema.json`.
+  `PLAN_VERSION` (1) is shared by `parse` and the schema.
+- `packages/pptx/test/generate-compat-table.mjs [--check]` renders the option-contract
+  table into `packages/pptx/test/pptxgenjs-compat-table.md`, in the shape of the xlsx table
+  (`details`/`summary`, `--check` mode). It is a standalone file rather than a README
+  region; embedding it in the package README is left for the unit that owns the README.
+  Declaration coverage against the upstream `types/index.d.ts` lands with the harness
+  unit that vendors it.
+- `packages/pptx/test/pptxgenjs-generated.test.mjs` runs both `--check` commands, so the
+  committed outputs cannot drift silently.
+- No new plan fields and no new rejection codes.
+- Known limits: the schema is structural. Deck-dependent and cross-field rules
+  (placeholder resolution, the color exactly-one rule, `kind`, run line breaks,
+  XML-legal characters) stay in Rust validation only. The `Wrap`/`Fit` string
+  enums are listed by hand, pinned by round-trip tests.
+- JS: every `pptxgenjs-model` plan is validated against the schema, plus negative
+  cases per rejection class and schema-mutation tests that flip verdicts both ways.
