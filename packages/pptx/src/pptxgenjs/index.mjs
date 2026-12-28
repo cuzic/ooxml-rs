@@ -57,19 +57,31 @@ function dimension(value, key) {
   return Math.round(value * 914400);
 }
 
-// src/pptxgen.ts:553-560,585-590
+// PptxGenJS v4.0.1 src/pptxgen.ts:552-560,585-593; src/core-interfaces.ts:1686-1701
+// `compression` applies only to the default Blob output and to STREAM; an
+// explicit outputType stores (no compression option, src/pptxgen.ts:553-557).
+// Unspecified compression keeps `to_bytes()`; specified true/false maps to
+// `to_bytes_with_compression` (STREAM applies, explicit outputType stores).
 function outputType(input) {
-  if (input === null) return 'blob';
-  const { outputType = 'blob' } = options('pres.write', typeof input === 'string' ? { outputType: input } : input);
+  if (input === null) return { type: 'blob', compressed: undefined };
+  const raw = typeof input === 'string' ? { outputType: input } : input;
+  const opts = options('pres.write', raw);
+  const { compression } = opts;
+  if (compression !== undefined) check(typeof compression === 'boolean', 'pres.write', 'compression', compression);
+  let { outputType } = opts;
+  const missing = outputType === undefined;
+  if (missing) outputType = 'blob';
   // src/pptxgen.ts:552-557 handles exact STREAM before JSZip 3.10.2
   // lib/object.js:330-342 lowercases the types listed in lib/support.js:3-12.
   check(typeof outputType === 'string', 'pres.write', 'outputType', outputType);
-  if (outputType === '') return 'blob';
+  if (outputType === '') return { type: 'blob', compressed: compression };
   const type = outputType === 'STREAM' ? 'nodebuffer' : outputType.toLowerCase();
   const types = ['array', 'arraybuffer', 'base64', 'binarystring', 'blob', 'string', 'uint8array'];
   if (typeof Buffer !== 'undefined') types.push('nodebuffer');
   check(types.includes(type), 'pres.write', 'outputType', outputType);
-  return type;
+  const compressed = compression === undefined ? undefined
+    : outputType === 'STREAM' || missing ? compression : false;
+  return { type, compressed };
 }
 
 function convert(bytes, type) {
@@ -128,6 +140,30 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           slideSize = layouts.get(layout);
         },
       });
+      // PptxGenJS v4.0.1 src/pptxgen.ts:219-226,341; src/gen-xml.ts:1780-1784.
+      // Only an explicit assignment enters the plan (ADR-0037 §4 M4).
+      let rtlMode = false, rtlAssigned = false;
+      Object.defineProperty(this, 'rtlMode', {
+        get: () => rtlMode,
+        set(value) {
+          rtlMode = check(typeof value === 'boolean', 'pres.rtlMode', undefined, value);
+          rtlAssigned = true;
+        },
+      });
+      // PptxGenJS v4.0.1 src/pptxgen.ts:194-201; src/core-interfaces.ts:462-475;
+      // src/gen-xml.ts:1767-1769. Falsy faces fall back to the defaults upstream,
+      // which the template already carries, so only truthy faces enter the plan.
+      let theme;
+      Object.defineProperty(this, 'theme', {
+        get: () => theme,
+        set(value) {
+          const faces = options('pres.theme', value, ['headFontFace', 'bodyFontFace']);
+          for (const key of ['headFontFace', 'bodyFontFace']) {
+            if (faces[key] !== undefined) check(typeof faces[key] === 'string', 'pres.theme', key, faces[key]);
+          }
+          theme = faces;
+        },
+      });
       Object.assign(this, {
         ShapeType,
         defineLayout(input) {
@@ -143,26 +179,28 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           slides.push(record);
           return slideModel(record, slideSize);
         },
-        // PptxGenJS v4.0.1 src/pptxgen.ts:552-554,568-578
+        // PptxGenJS v4.0.1 src/pptxgen.ts:552-554,568-578; src/core-interfaces.ts:1686-1693
         async stream(input = {}) {
-          options('pres.stream', input, []);
-          return this.write('STREAM');
+          const { compression } = options('pres.stream', input, ['compression']);
+          if (compression !== undefined) check(typeof compression === 'boolean', 'pres.stream', 'compression', compression);
+          return this.write(compression === undefined ? 'STREAM' : { outputType: 'STREAM', compression });
         },
-        // PptxGenJS v4.0.1 src/pptxgen.ts:596-631
+        // PptxGenJS v4.0.1 src/pptxgen.ts:596-631; src/core-interfaces.ts:1702-1708
         async writeFile(input = {}) {
           const api = 'pres.writeFile';
           if (typeof input === 'string') input = { fileName: input };
-          const { fileName: raw = 'Presentation.pptx' } = options(api, input, ['fileName']);
+          const { fileName: raw = 'Presentation.pptx', compression } = options(api, input, ['fileName', 'compression']);
           check(typeof raw === 'string', api, 'fileName', raw);
+          if (compression !== undefined) check(typeof compression === 'boolean', api, 'compression', compression);
           const fileName = raw.toLowerCase().endsWith('.pptx') ? raw : raw + '.pptx';
           if (typeof process !== 'undefined' && process.versions?.node && process.release?.name === 'node') {
-            const data = await this.write('nodebuffer');
+            const data = await this.write(compression === undefined ? 'nodebuffer' : { outputType: 'nodebuffer', compression });
             const fsModule = 'node:fs/promises';
             const { writeFile } = await import(fsModule);
             await writeFile(fileName, data);
           } else {
             const anchor = document.createElement('a');
-            const url = URL.createObjectURL(await this.write());
+            const url = URL.createObjectURL(await this.write(compression === undefined ? undefined : { compression }));
             try {
               anchor.href = url;
               anchor.download = fileName;
@@ -176,13 +214,21 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           return fileName;
         },
         async write(input = {}) {
-          const type = outputType(input);
+          const { type, compressed } = outputType(input);
           // src/gen-xml.ts:1522-1523
           const created = clock().toISOString().slice(0, 19) + 'Z';
-          const plan = { version: 1, base: null, created, presentation: { slideSize, props }, slides };
+          const presentation = { slideSize, props };
+          if (rtlAssigned) presentation.rtl = rtlMode;
+          if (theme?.headFontFace || theme?.bodyFontFace) {
+            presentation.themeFonts = {
+              ...(theme.headFontFace ? { major: theme.headFontFace } : {}),
+              ...(theme.bodyFontFace ? { minor: theme.bodyFontFace } : {}),
+            };
+          }
+          const plan = { version: 1, base: null, created, presentation, slides };
           let bytes;
           try {
-            bytes = await backend.build(null, JSON.stringify(plan));
+            bytes = await backend.build(null, JSON.stringify(plan), compressed);
           } catch (cause) {
             throw buildError(cause);
           }

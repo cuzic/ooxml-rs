@@ -3,11 +3,37 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import PptxGenJS, { PptxGenJSCompatError } from '@ooxml-rs/pptx/pptxgenjs';
 
 const reader = fileURLToPath(new URL('./pptxgenjs-readback.py', import.meta.url));
+
+// python-pptx at the repo oracle pin (crates/ooxml-pptx/tests/oracle/requirements.txt).
+// CI provides it through a venv first on PATH (test/ci-node.sh); otherwise
+// bootstrap `pip install --target` into scratch once per process and hand the
+// directory to the reader, which stays plain `python3 -I` either way.
+let depsDir = null;
+let pythonArgsPromise = null;
+function pythonArgs() {
+  pythonArgsPromise ??= (async () => {
+    try {
+      execFileSync('python3', ['-I', '-c', 'import pptx'], { stdio: 'pipe' });
+      return [];
+    } catch {
+      depsDir = await mkdtemp(join(tmpdir(), 'pptxgenjs-deps-'));
+      execFileSync('python3', ['-m', 'pip', 'install', '--quiet', '--target', depsDir, 'python-pptx==1.0.2'],
+        { stdio: 'pipe', timeout: 300_000 });
+      execFileSync('python3', ['-I', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import pptx', depsDir],
+        { stdio: 'pipe' });
+      return ['--deps-dir', depsDir];
+    }
+  })();
+  return pythonArgsPromise;
+}
+after(async () => {
+  if (depsDir) await rm(depsDir, { recursive: true, force: true });
+});
 
 test('Wasm writes readable decks through all Node paths', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
@@ -40,10 +66,11 @@ test('Wasm writes readable decks through all Node paths', async t => {
   const fileName = join(dir, 'example');
   assert.equal(await deck.writeFile({ fileName }), fileName + '.pptx');
   const end = Date.now();
+  const py = await pythonArgs();
   for (const data of [null, bytes, buffer, stream]) {
     const path = join(dir, data ? 'bytes.pptx' : 'example.pptx');
     if (data) await writeFile(path, data);
-    const { created, ...result } = JSON.parse(execFileSync('python3', ['-I', reader, path]));
+    const { created, rtl, themeFonts, ...result } = JSON.parse(execFileSync('python3', ['-I', reader, path, ...py]));
     assert.ok(Date.parse(created) >= start - 1000 && Date.parse(created) <= end, created);
     assert.deepEqual(result, {
       size: [12192000, 6858000], title: 'Research & design', author: 'Alex',
@@ -72,4 +99,37 @@ test('option refusal is synchronous and Rust errors retain the plan path', async
     constructor: PptxGenJSCompatError, code: 'BUILD',
     path: '/presentation/props/title', rustCode: 'InvalidXmlChar',
   });
+});
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:194-201,219-226; src/gen-xml.ts:1767-1769,1780-1784
+test('rtlMode and theme fonts round-trip through python-pptx', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-rtl-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const py = await pythonArgs();
+  const read = async (deck, name) => {
+    const path = join(dir, name);
+    await writeFile(path, await deck.write({ outputType: 'uint8array' }));
+    return JSON.parse(execFileSync('python3', ['-I', reader, path, ...py]));
+  };
+  const deck = new PptxGenJS();
+  deck.rtlMode = true;
+  deck.theme = { headFontFace: 'Arial Narrow', bodyFontFace: 'Arial' };
+  deck.addSlide().addText('Hello', { x: 1, y: 1, w: 4, h: 1, fontSize: 18, color: '000000' });
+  const back = await read(deck, 'rtl-theme.pptx');
+  assert.equal(back.rtl, true);
+  assert.deepEqual(back.themeFonts, { major: 'Arial Narrow', minor: 'Arial' });
+
+  const plain = new PptxGenJS();
+  plain.addSlide().addText('Hi', { x: 1, y: 1, w: 2, h: 1, fontSize: 18, color: '000000' });
+  const plainBack = await read(plain, 'plain.pptx');
+  assert.equal(plainBack.rtl, false);
+  assert.deepEqual(plainBack.themeFonts, { major: 'Calibri Light', minor: 'Calibri' });
+
+  const off = new PptxGenJS();
+  off.rtlMode = false;
+  off.theme = { headFontFace: 'Arial' };
+  off.addSlide();
+  const offBack = await read(off, 'off.pptx');
+  assert.equal(offBack.rtl, false);
+  assert.deepEqual(offBack.themeFonts, { major: 'Arial', minor: 'Calibri' });
 });

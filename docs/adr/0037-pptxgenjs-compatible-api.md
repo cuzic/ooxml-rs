@@ -990,3 +990,23 @@ build with `--no-default-features`, which retains only the template API.
 Measured release sizes after wasm-bindgen (bytes, raw / `gzip -nc`) were 3,543,020 / 741,666
 for the shared module and 1,969,350 / 520,529 for the template module. The standalone JS bundle
 was 2,633,466 bytes within the existing 3,000,000-byte budget.
+
+### M1 unit 4 (presentation rtl, theme fonts, compression)
+
+- Plan `presentation.rtl` (boolean, only when `pres.rtlMode` is assigned) maps to
+  `Presentation::set_rtl`. `presentation.themeFonts { major, minor }` (each optional;
+  from `pres.theme` `headFontFace`/`bodyFontFace`, truthy faces only) maps to
+  `master_theme_mut(0)` `set_major_font`/`set_minor_font` (latin only) on blank decks.
+- New refusal code `ThemeOnLoad` at `/presentation/themeFonts`: any `themeFonts` with a
+  `base` is refused. Empty typefaces are `InvalidPlan`; `+mj-`/`+mn-` prefixes surface
+  the public `ValueOutOfRange` at the face path.
+- `build(base, plan, compressed)` takes the ZIP method outside the plan: `None`
+  (compression unspecified) keeps `to_bytes()`; `Some(c)` uses
+  `to_bytes_with_compression(c)`. JS passes `undefined` when `compression` is absent;
+  when present, the default Blob output and `STREAM` pass it through while an explicit
+  `outputType` passes `false` (stored, `src/pptxgen.ts:553-557`). `stream()` and
+  `writeFile()` accept `compression` (`src/core-interfaces.ts:1686-1708`).
+- Known differences: an unspecified `compression` keeps `to_bytes()` (DEFLATE for fresh
+  parts) where upstream stores; `pres.theme = undefined` and non-object values are
+  `INVALID_VALUE` (upstream stores them and falls back to defaults); empty faces are
+  omitted from the plan (upstream falls back to the same defaults the template carries).
