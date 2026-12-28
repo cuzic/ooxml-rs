@@ -1355,7 +1355,8 @@ task specs, review and merge as for every PR.
     `ensure_index`. No output byte, refusal or public API changes. `VERIFY_COPY_INDEX` (on in
     tests, off in the measurements) compares the taken index with a fresh `SheetIndex::build` of the
     copy's tree and panics on a difference; `copy_sheet_tests` pins the path (no index build in the
-    copy of an edited source, one after `prune_empty_cells` left adjacent text items).
+    copy of an edited source, one after `prune_empty_cells` left adjacent text items), and the read
+    pin of the Journal `copy` sequence's `copy_sheet` drops the copy's index build (`index` 1 → 0).
 
 ## Open questions for the owner (decided 2026-12-17)
 
