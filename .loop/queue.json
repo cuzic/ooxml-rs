@@ -5,7 +5,8 @@
     "m1u1–m1u3 は PR #703 <- #705 <- #708 の積み上げ（state pr_open、pr に番号）。マージは s1b（owner-inbox 1）の後。ドライバは PR の状態を見るだけ。",
     "s1b は owner の作業の目印（blocked_owner）。owner が終えたら state を merged にする。",
     "dg* は ADR-0038（docx 互換 API）の Rust 側の不足 G1–G12（#726）。仕様は docs/tasks/dg*.md。",
-    "max_parallel 6（2026-12-28）: docx（dg*）と PptxGenJS（m1u*）は触るクレートが別なので、交互に並べて両方を同時に進める。"
+    "max_parallel 6（2026-12-28）: docx（dg*）と PptxGenJS（m1u*）は触るクレートが別なので、交互に並べて両方を同時に進める。",
+    "dg* の verify は heavy.sh を通さない（2026-12-28 owner）: 1 クレートの test/clippy は AGENTS.md の heavy の対象外。3 回の順番待ちで 1 時間止まっていた。"
   ],
   "max_parallel": 6,
   "env": {
@@ -159,7 +160,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -231,7 +232,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -303,7 +304,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -375,7 +376,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -443,7 +444,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -516,7 +517,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -588,7 +589,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -653,7 +654,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -721,7 +722,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
       "protect": [
         ".github/**",
         "tools/**"
@@ -783,7 +784,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -852,7 +853,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -922,7 +923,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
       "protect": [
         ".github/**",
         "tools/**"
@@ -984,7 +985,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
       "protect": [
         ".github/**",
         "tools/**"
@@ -1052,7 +1053,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -1122,7 +1123,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
       "protect": [
         ".github/**",
         "tools/**"
@@ -1185,7 +1186,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
@@ -1241,7 +1242,7 @@
         "muse",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
       "protect": [
         ".github/**",
         "tools/**"
