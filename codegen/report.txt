@@ -425,6 +425,8 @@ SDK attribute entries 8510, joined to an XSD default 1511, dropped as DefaultMis
   [wml] Write w:CT_Border/w:tr2bl -> TopRightToBottomLeftCellBorder (empty, 9 attrs)
   [wml] Write w:CT_Br/w:br -> Break (empty, 2 attrs)
   [wml] Write w:CT_Color/w:color -> Color (empty, 4 attrs)
+  [wml] Write w:CT_Column/w:col -> Column (empty, 2 attrs)
+  [wml] Write w:CT_Columns/w:cols -> Columns (1 slots, 4 attrs)
   [wml] Write w:CT_Comment/w:comment -> Comment (1 slots, 5 attrs)
   [wml] Write w:CT_Comments/w:comments -> Comments (1 slots, 0 attrs)
   [wml] Write w:CT_DataBinding/w:dataBinding -> DataBinding (empty, 3 attrs)

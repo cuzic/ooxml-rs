@@ -8529,6 +8529,219 @@ impl<'a> ColorViewMut<'a> {
         self.0.remove_attr(Color::ATTR_W_THEME_SHADE)
     }
 }
+/// `w:CT_Column/w:col` — Single Column Definition.
+#[derive(Debug)]
+pub enum Column {}
+impl Column {
+    /// `w:w`
+    pub const ATTR_W_W: ooxml_core::QName = ooxml_core::QName::new(NS_W, "w");
+    /// `w:space`
+    pub const ATTR_W_SPACE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "space");
+}
+impl ooxml_core::ElementSpec for Column {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "col");
+    const SDK_NAME: &'static str = "w:CT_Column/w:col";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: Column::ATTR_W_W,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: Column::ATTR_W_SPACE,
+            ty: ooxml_core::SimpleType::String,
+            default: Some("0"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`Column`].
+#[derive(Clone, Debug)]
+pub struct ColumnView<'a>(pub ooxml_core::Lens<'a, Column>);
+impl<'a> ColumnView<'a> {
+    /// `w:w` — Column Width
+    pub fn width(&self) -> Option<&'a str> {
+        self.0.attr(Column::ATTR_W_W)
+    }
+    /// `w:space` — Space Before Following Column (default `0`)
+    pub fn space(&self) -> &'a str {
+        self.0.attr(Column::ATTR_W_SPACE).unwrap_or("0")
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`Column`]. Reads go through [`ColumnViewMut::as_view`].
+#[derive(Debug)]
+pub struct ColumnViewMut<'a>(pub ooxml_core::LensMut<'a, Column>);
+impl<'a> ColumnViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> ColumnView<'_> {
+        ColumnView(self.0.as_lens())
+    }
+    /// Sets `w:w` — Column Width
+    pub fn set_width(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(Column::ATTR_W_W, v)
+    }
+    /// Removes `w:w`.
+    pub fn remove_width(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(Column::ATTR_W_W)
+    }
+    /// Sets `w:space` — Space Before Following Column (default `0`)
+    pub fn set_space(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(Column::ATTR_W_SPACE, v)
+    }
+    /// Removes `w:space`.
+    pub fn remove_space(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(Column::ATTR_W_SPACE)
+    }
+}
+/// `w:CT_Columns/w:cols` — Defines the Columns Class.
+#[derive(Debug)]
+pub enum Columns {}
+impl Columns {
+    /// `w:equalWidth`
+    pub const ATTR_W_EQUAL_WIDTH: ooxml_core::QName = ooxml_core::QName::new(
+        NS_W,
+        "equalWidth",
+    );
+    /// `w:space`
+    pub const ATTR_W_SPACE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "space");
+    /// `w:num`
+    pub const ATTR_W_NUM: ooxml_core::QName = ooxml_core::QName::new(NS_W, "num");
+    /// `w:sep`
+    pub const ATTR_W_SEP: ooxml_core::QName = ooxml_core::QName::new(NS_W, "sep");
+}
+impl ooxml_core::ElementSpec for Columns {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "cols");
+    const SDK_NAME: &'static str = "w:CT_Columns/w:cols";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: Columns::ATTR_W_EQUAL_WIDTH,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: Columns::ATTR_W_SPACE,
+            ty: ooxml_core::SimpleType::String,
+            default: Some("720"),
+        },
+        ooxml_core::AttrSpec {
+            name: Columns::ATTR_W_NUM,
+            ty: ooxml_core::SimpleType::Int16,
+            default: Some("1"),
+        },
+        ooxml_core::AttrSpec {
+            name: Columns::ATTR_W_SEP,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "col")],
+                wildcard: None,
+                max_each: Some(45),
+                max_total: Some(45),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<Columns> for Column {}
+/// Read-only view of [`Columns`].
+#[derive(Clone, Debug)]
+pub struct ColumnsView<'a>(pub ooxml_core::Lens<'a, Columns>);
+impl<'a> ColumnsView<'a> {
+    /// `w:equalWidth` — Equal Column Widths
+    pub fn equal_width(&self) -> Result<Option<bool>, ooxml_core::AttrError> {
+        self.0.attr_parsed(Columns::ATTR_W_EQUAL_WIDTH, ooxml_core::value::parse_on_off)
+    }
+    /// `w:space` — Spacing Between Equal Width Columns (default `720`)
+    pub fn space(&self) -> &'a str {
+        self.0.attr(Columns::ATTR_W_SPACE).unwrap_or("720")
+    }
+    /// `w:num` — Number of Equal Width Columns (default `1`)
+    pub fn column_count(&self) -> Result<i16, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(Columns::ATTR_W_NUM, "1", ooxml_core::value::parse_i16)
+    }
+    /// `w:sep` — Draw Line Between Columns
+    pub fn separator(&self) -> Result<Option<bool>, ooxml_core::AttrError> {
+        self.0.attr_parsed(Columns::ATTR_W_SEP, ooxml_core::value::parse_on_off)
+    }
+    /// `w:col` children in document order.
+    pub fn column_iter(&self) -> impl Iterator<Item = ColumnView<'a>> {
+        self.0.children::<Column>().map(ColumnView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`Columns`]. Reads go through [`ColumnsViewMut::as_view`].
+#[derive(Debug)]
+pub struct ColumnsViewMut<'a>(pub ooxml_core::LensMut<'a, Columns>);
+impl<'a> ColumnsViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> ColumnsView<'_> {
+        ColumnsView(self.0.as_lens())
+    }
+    /// Sets `w:equalWidth` — Equal Column Widths
+    pub fn set_equal_width(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(Columns::ATTR_W_EQUAL_WIDTH, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `w:equalWidth`.
+    pub fn remove_equal_width(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(Columns::ATTR_W_EQUAL_WIDTH)
+    }
+    /// Sets `w:space` — Spacing Between Equal Width Columns (default `720`)
+    pub fn set_space(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(Columns::ATTR_W_SPACE, v)
+    }
+    /// Removes `w:space`.
+    pub fn remove_space(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(Columns::ATTR_W_SPACE)
+    }
+    /// Sets `w:num` — Number of Equal Width Columns (default `1`)
+    pub fn set_column_count(&mut self, v: i16) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i16(v, |s| self.0.set_attr(Columns::ATTR_W_NUM, s))
+    }
+    /// Removes `w:num`.
+    pub fn remove_column_count(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(Columns::ATTR_W_NUM)
+    }
+    /// Sets `w:sep` — Draw Line Between Columns
+    pub fn set_separator(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(Columns::ATTR_W_SEP, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `w:sep`.
+    pub fn remove_separator(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(Columns::ATTR_W_SEP)
+    }
+    /// First `w:col` child matching `pred`, mutably.
+    pub fn column_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<ColumnViewMut<'_>> {
+        self.0.child_mut_by::<Column>(pred).map(ColumnViewMut)
+    }
+    /// Inserts a `w:col` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_column_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<ColumnViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<Column>(before).map(ColumnViewMut)
+    }
+    /// Appends a `w:col` at the end of its slot.
+    pub fn insert_column(&mut self) -> Result<ColumnViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<Column>().map(ColumnViewMut)
+    }
+    /// Removes the first `w:col` child.
+    pub fn remove_column(&mut self) -> bool {
+        self.0.remove::<Column>()
+    }
+}
 /// `w:CT_Comment/w:comment` — Comment Content.
 #[derive(Debug)]
 pub enum Comment {}
@@ -26628,6 +26841,7 @@ impl ooxml_core::ElementSpec for SectionProperties {
         ],
     );
 }
+impl ooxml_core::ChildOf<SectionProperties> for Columns {}
 impl ooxml_core::ChildOf<SectionProperties> for FooterReference {}
 impl ooxml_core::ChildOf<SectionProperties> for HeaderReference {}
 impl ooxml_core::ChildOf<SectionProperties> for LineNumberType {}
@@ -26691,6 +26905,10 @@ impl<'a> SectionPropertiesView<'a> {
     /// `w:rsidSect` — Section Properties Revision ID
     pub fn rsid_sect(&self) -> Option<&'a str> {
         self.0.attr(SectionProperties::ATTR_W_RSID_SECT)
+    }
+    /// First `w:cols` child.
+    pub fn columns(&self) -> Option<ColumnsView<'a>> {
+        self.0.child::<Columns>().map(ColumnsView)
     }
     /// `w:footerReference` children in document order.
     pub fn footer_reference_iter(
@@ -26776,6 +26994,20 @@ impl<'a> SectionPropertiesViewMut<'a> {
     /// Removes `w:rsidSect`.
     pub fn remove_rsid_sect(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(SectionProperties::ATTR_W_RSID_SECT)
+    }
+    /// First `w:cols` child, mutably.
+    pub fn columns_mut(&mut self) -> Option<ColumnsViewMut<'_>> {
+        self.0.child_mut::<Columns>().map(ColumnsViewMut)
+    }
+    /// Existing `w:cols` child, or a new one in schema position.
+    pub fn get_or_insert_columns(
+        &mut self,
+    ) -> Result<ColumnsViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Columns>().map(ColumnsViewMut)
+    }
+    /// Removes the first `w:cols` child.
+    pub fn remove_columns(&mut self) -> bool {
+        self.0.remove::<Columns>()
     }
     /// First `w:footerReference` child matching `pred`, mutably.
     pub fn footer_reference_mut_by(
@@ -34217,6 +34449,9 @@ const _: () = ooxml_core::schema::assert_spec::<TopBorder>();
 const _: () = ooxml_core::schema::assert_spec::<TopRightToBottomLeftCellBorder>();
 const _: () = ooxml_core::schema::assert_spec::<Break>();
 const _: () = ooxml_core::schema::assert_spec::<Color>();
+const _: () = ooxml_core::schema::assert_spec::<Column>();
+const _: () = ooxml_core::schema::assert_spec::<Columns>();
+const _: () = ooxml_core::schema::assert_child::<Columns, Column>();
 const _: () = ooxml_core::schema::assert_spec::<Comment>();
 const _: () = ooxml_core::schema::assert_child::<Comment, BookmarkStart>();
 const _: () = ooxml_core::schema::assert_child::<Comment, BookmarkEnd>();
@@ -34970,6 +35205,7 @@ const _: () = ooxml_core::schema::assert_child::<SdtRun, SdtContentRun>();
 const _: () = ooxml_core::schema::assert_child::<SdtRun, SdtProperties>();
 const _: () = ooxml_core::schema::assert_spec::<SdtContentText>();
 const _: () = ooxml_core::schema::assert_spec::<SectionProperties>();
+const _: () = ooxml_core::schema::assert_child::<SectionProperties, Columns>();
 const _: () = ooxml_core::schema::assert_child::<SectionProperties, FooterReference>();
 const _: () = ooxml_core::schema::assert_child::<SectionProperties, HeaderReference>();
 const _: () = ooxml_core::schema::assert_child::<SectionProperties, LineNumberType>();
