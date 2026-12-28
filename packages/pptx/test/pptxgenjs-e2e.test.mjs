@@ -1,15 +1,51 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import PptxGenJS, { PptxGenJSCompatError } from '@ooxml-rs/pptx/pptxgenjs';
 
 const reader = fileURLToPath(new URL('./pptxgenjs-readback.py', import.meta.url));
 
-test('Wasm writes readable decks through all Node paths', async t => {
+// The Node entry needs packages/pptx/wasm/*, which only exists after
+// `bash packages/pptx/build.sh` (CI's pptx-node job builds it in ci-node.sh
+// and runs this file for real). A static import would fail the whole file
+// at load without that build, so import lazily and skip instead; anything
+// else that breaks the import still fails.
+const wasmDir = fileURLToPath(new URL('../wasm/', import.meta.url));
+const wasmMissing = ['ooxml_pptx_wasm.js', 'ooxml_pptx_wasm_bg.wasm']
+  .filter(file => !existsSync(join(wasmDir, file)));
+const wasmSkip = wasmMissing.length === 0 ? false
+  : `${wasmMissing.join(', ')} is not built (bash packages/pptx/build.sh)`;
+let PptxGenJS, PptxGenJSCompatError;
+if (!wasmSkip) {
+  ({ default: PptxGenJS, PptxGenJSCompatError } = await import('@ooxml-rs/pptx/pptxgenjs'));
+}
+
+// The readback script needs python3, and its default mode needs python-pptx
+// (CI's pptx-node job installs it into a venv on PATH).
+function missingPython() {
+  try {
+    execFileSync('python3', ['--version'], { stdio: 'ignore' });
+  } catch {
+    return 'python3 is not available';
+  }
+  return false;
+}
+function missingPptxModule() {
+  try {
+    execFileSync('python3', ['-I', '-c', 'import pptx'], { stdio: 'ignore' });
+  } catch {
+    return 'python-pptx is not installed';
+  }
+  return false;
+}
+const pythonSkip = wasmSkip || missingPython();
+const readbackSkip = pythonSkip || missingPptxModule();
+
+test('Wasm writes readable decks through all Node paths', { skip: readbackSkip }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const deck = new PptxGenJS();
@@ -62,7 +98,7 @@ test('Wasm writes readable decks through all Node paths', async t => {
   }
 });
 
-test('hyperlinks resolve to relationship targets with tooltips', async t => {
+test('hyperlinks resolve to relationship targets with tooltips', { skip: pythonSkip }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const deck = new PptxGenJS();
@@ -103,7 +139,7 @@ test('hyperlinks resolve to relationship targets with tooltips', async t => {
   });
 });
 
-test('option refusal is synchronous and Rust errors retain the plan path', async () => {
+test('option refusal is synchronous and Rust errors retain the plan path', { skip: wasmSkip }, async () => {
   const deck = new PptxGenJS();
   const slide = deck.addSlide();
   assert.throws(() => slide.addText('x', { rotate: 10 }),
