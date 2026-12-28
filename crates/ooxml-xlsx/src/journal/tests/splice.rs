@@ -32,6 +32,14 @@ pub(crate) enum SpliceMutant {
     PerStepRewrite,
 }
 
+#[cfg(test)]
+crate::mutant_env::named_mutant!(SpliceMutant, "splice.rs", [
+    PartWayKeepsSteps,
+    EchoKeptOnDeath,
+    EchoKeptOnRewrite,
+    PerStepRewrite,
+]);
+
 pub(super) fn base() -> Vec<u8> {
     oracle_workbook("A1:C5")
 }
