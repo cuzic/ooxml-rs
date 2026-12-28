@@ -428,6 +428,9 @@ fn tab_color_s() -> impl Strategy<Value = GenOp> {
 /// existing one).
 const NOTE_CELLS: [&str; 5] = ["A1", "C3", "D10", "B4", "H1"];
 
+/// The `BGen::Thread` draw that names `B2` on [`Fx::Thread`] (#761); past [`NOTE_CELLS`].
+const THREAD_B2: u8 = NOTE_CELLS.len() as u8;
+
 /// The table a generated table op names: `r < 6` by its generated name,
 /// otherwise (r >= 6) by a display name that differs from the name.
 fn table_ref(r: u8) -> String {
@@ -735,9 +738,19 @@ pub(super) fn structural_case_s() -> impl Strategy<Value = Case> {
         2 => Just(Fx::Group),
         2 => Just(Fx::Thread),
     ];
-    let op = prop_oneof![1 => keyed_op_s(), 1 => struct_or_sheet_s()];
-    (fx, prop::collection::vec(op, 1..=10), fault_s())
-        .prop_map(|(fx, ops, fault)| Case { fx, ops: with_table(ops), fault })
+    fx.prop_flat_map(|fx| {
+        let op = prop_oneof![1 => keyed_op_s(), 1 => struct_or_sheet_s()];
+        // #761: on the Thread fixture, remove `B2`'s thread and draw structural ops across `B2`,
+        // so one is accepted after the removal (the probe replays no barrier: it skips those cases)
+        let op = if matches!(fx, Fx::Thread) {
+            let across = (any::<bool>(), any::<bool>(), 0u32..2, 1u32..=3)
+                .prop_map(|(row, insert, at, count)| GenOp::Structural(SGen { sheet2: false, row, insert, at, count }));
+            prop_oneof![4 => op, 1 => Just(GenOp::Barrier(BGen::Thread(THREAD_B2))), 1 => across].boxed()
+        } else {
+            op.boxed()
+        };
+        (prop::collection::vec(op, 1..=10), fault_s()).prop_map(move |(ops, fault)| Case { fx, ops: with_table(ops), fault })
+    })
 }
 
 /// A keyed case with a chart sheet drawn in at a random place (J3e-a): the sources are
@@ -923,6 +936,8 @@ impl Resolver {
                 };
                 barrier::barrier(0, Some(cell(c)), call)
             }
+            // #761: the Thread fixture's own thread, on `B2` (no other fixture has a thread)
+            BGen::Thread(THREAD_B2) if matches!(self.fx, Fx::Thread) => barrier::barrier(0, Some("B2"), BarrierCall::RemoveCommentThread),
             BGen::Thread(c) => barrier::barrier(0, Some(cell(c)), BarrierCall::RemoveCommentThread),
             BGen::Image { kind: 0, at: a } => {
                 let anchor = Anchor::one_cell(crate::Marker::from(at(cell(a))), crate::Size::Natural);
@@ -1802,6 +1817,53 @@ fn the_structural_generator_accepts_and_refuses_structural_ops() {
     }
     assert!(drawn >= 150 && accepted >= 100 && drawn - accepted >= 1, "drawn {drawn}, accepted {accepted}");
     assert!(kinds.len() >= 6, "{kinds:?}");
+}
+
+/// #761: `B2`'s thread was removed, and then a structural op across `B2` (on sheet 0, before or at
+/// row or column 2) was accepted on both sides, with none across it before the removal.
+fn removes_b2s_thread_then_crosses_b2(p: &Pair) -> bool {
+    let removed = p.applied.iter().position(|op| {
+        op.sheet == 0 && matches!(&op.kind, OpKind::Barrier { range: Some(r), call: BarrierCall::RemoveCommentThread } if r == "B2")
+    });
+    let mut across = p.struct_log.iter().filter(|(_, o)| o.sheet == 0 && o.at <= 1);
+    removed.is_some_and(|i| across.next().is_some_and(|(n, _)| *n > i))
+}
+
+/// #761 (PR #757 round 1 m3): on the Thread fixture `B2`'s thread is removed and then a
+/// structural op across `B2` is accepted, without and with a copy of the sheet first.
+#[test]
+fn a_structural_op_across_b2_after_its_thread_is_removed() {
+    let s = |row, insert, at| GenOp::Structural(SGen { sheet2: false, row, insert, at, count: 1 });
+    let thread = GenOp::Barrier(BGen::Thread(THREAD_B2));
+    let copy = GenOp::SheetOp(SheetG { kind: 8, which: 0, name: 5 });
+    for ops in [
+        vec![thread.clone(), s(true, true, 0)],
+        vec![thread.clone(), s(false, false, 1)],
+        vec![copy.clone(), thread.clone(), s(true, false, 1)],
+        vec![thread.clone(), copy, s(false, true, 1)],
+    ] {
+        let case = Case { fx: Fx::Thread, ops, fault: None };
+        let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+        assert!(removes_b2s_thread_then_crosses_b2(&p), "{case:?}");
+        p.finish_live();
+    }
+}
+
+/// #761: the structural generator reaches the path above (on the deterministic seed, 10 of
+/// 300 cases; with `B2` out of the thread op's targets, none).
+#[test]
+fn the_structural_generator_removes_b2s_thread_before_a_structural_op_across_it() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let mut reached = 0;
+    for _ in 0..300 {
+        let case = structural_case_s().new_tree(&mut runner).unwrap().current();
+        let p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+        reached += u32::from(removes_b2s_thread_then_crosses_b2(&p));
+    }
+    println!("B2's thread removed before a structural op across it in {reached} of 300 cases");
+    assert!(reached >= 3, "reached in {reached} cases");
 }
 
 /// PR #548 round 2 m1: the display-name table arm of the generator is drawn often
