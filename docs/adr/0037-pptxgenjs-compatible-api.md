@@ -1019,7 +1019,10 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
 - JS accepts `hyperlink` in `slide.addShape` options, top-level `slide.addText`
   options (as the shape's click action) and run options. A linked run without
   an underline gets `u="sng"`, even for explicit `underline: false`
-  (upstream `src/gen-xml.ts:975-977`).
+  (upstream `src/gen-xml.ts:975-977`). Empty text and numeric zero are dropped
+  as upstream does, except a linked empty run is kept so Rust validates the
+  target (fail closed: otherwise an out-of-range slide would escape
+  `LinkSlideNotFound`).
 - Rust checks every link before applying anything: exactly one of `url` and
   `slide` (`InvalidPlan`), and `1 ≤ slide ≤ final slide count`
   (`LinkSlideNotFound` at `…/link/slide`, ADR §2). All slides are created

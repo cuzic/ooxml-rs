@@ -480,6 +480,24 @@ test('top-level addText hyperlink is a shape link only', async () => {
   assert.ok(!Object.hasOwn(obj.paragraphs[0].runs[0], 'u'));
 });
 
+// src/slide.ts:242; src/gen-xml.ts:1065,1211-1222. Empty text and numeric
+// zero are dropped, but a linked empty run is kept so Rust validates the
+// target (LinkSlideNotFound for an out-of-range slide).
+test('linked empty runs are kept for Rust validation', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addText([
+    { text: '', options: { hyperlink: { slide: 99 } } },
+    { text: 0, options: { hyperlink: { url: 'https://example.com/zero' } } },
+    { text: '' },
+    { text: 0 },
+  ]);
+  const runs = (await plan()).slides[0].objects[0].paragraphs[0].runs;
+  assert.deepEqual(runs.map(r => [r.text, r.link, r.u]), [
+    ['', { slide: 99 }, 'sng'],
+    ['', { url: 'https://example.com/zero' }, 'sng'],
+  ]);
+});
+
 // src/gen-objects.ts:507,1212-1216; src/gen-xml.ts:1004-1005
 test('hyperlink refusals record nothing', async () => {
   const { pres, plan } = fixture();

@@ -236,7 +236,10 @@ export function textObject(text, input, size, index) {
         paragraph = { align: token, runs: [] };
         object.paragraphs.push(paragraph);
       }
-      if (line) paragraph.runs.push({ text: line, ...run });
+      // src/slide.ts:242, src/gen-xml.ts:1065: empty fragments are dropped.
+      // A linked empty run is kept anyway so Rust validates the target
+      // (LinkSlideNotFound); dropping it would discard the link (fail closed).
+      if (line || run.link !== undefined) paragraph.runs.push({ text: line, ...run });
       if (r.breakLine || lines.length > 1) paragraph = undefined;
     }
   }

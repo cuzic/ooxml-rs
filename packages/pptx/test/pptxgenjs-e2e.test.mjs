@@ -134,12 +134,14 @@ test('hyperlinks resolve to relationship targets with tooltips', { skip: pythonS
       { rels: [], links: [] },
     ],
   });
-  const bad = new PptxGenJS();
-  bad.addSlide().addText([{ text: 'bad', options: { hyperlink: { slide: 9 } } }]);
-  await assert.rejects(bad.write(), {
-    constructor: PptxGenJSCompatError, code: 'BUILD',
-    path: '/slides/0/objects/0/paragraphs/0/runs/0/link/slide', rustCode: 'LinkSlideNotFound',
-  });
+  for (const text of ['bad', '', 0]) {
+    const bad = new PptxGenJS();
+    bad.addSlide().addText([{ text, options: { hyperlink: { slide: 9 } } }]);
+    await assert.rejects(bad.write(), {
+      constructor: PptxGenJSCompatError, code: 'BUILD',
+      path: '/slides/0/objects/0/paragraphs/0/runs/0/link/slide', rustCode: 'LinkSlideNotFound',
+    });
+  }
 });
 
 test('option refusal is synchronous and Rust errors retain the plan path', { skip: wasmSkip }, async () => {

@@ -421,6 +421,16 @@ fn link_slide_out_of_range() {
 }
 
 #[test]
+fn link_empty_run_out_of_range() {
+    // JS keeps linked empty runs (text "" or numeric 0) in the plan so that
+    // the slide target is validated here instead of being dropped silently.
+    let mut p = plan();
+    p.pointer_mut(RUN).unwrap()["text"] = json!("");
+    p.pointer_mut(RUN).unwrap()["link"] = json!({"slide": 99});
+    reject(p, "LinkSlideNotFound", &format!("{RUN_LINK}/slide"));
+}
+
+#[test]
 fn link_shape() {
     for link in [json!({}), json!({"tooltip": "x"}), json!({"url": "https://example.com", "slide": 1})] {
         let mut p = plan();
