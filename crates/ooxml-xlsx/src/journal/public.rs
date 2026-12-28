@@ -16,9 +16,19 @@ use super::range_writes::write_value;
 use super::{Journal as Inner, JournalError};
 use crate::error::{Error, Result, TruncateRefusal};
 use crate::{
-    Border, CellIndex, CellRange, CellWrite, DefinedName, Fill, Font, RangeRead, ReadOptions, ResolvedName, SheetRef, UsedRange,
+    Alignment, Border, CellIndex, CellRange, CellWrite, DefinedName, ExcelDateTime, Fill, Font, RangeRead, ReadOptions,
+    ResolvedName, SheetRef, UsedRange,
     Workbook,
 };
+
+/// The value of [`Journal::write_date`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DateWrite {
+    /// A date, time or date-time, as a serial in the workbook's date system.
+    DateTime(ExcelDateTime),
+    /// An elapsed time in days (finite, nonnegative).
+    Elapsed(f64),
+}
 
 /// An editing session over one workbook: ops are validated on a shadow
 /// workbook, logged, and applied to the original bytes only by
@@ -567,6 +577,25 @@ impl Journal {
         }
         self.inner.end_call(entry);
         Ok(())
+    }
+
+    // ADR-0039 G-W1b, G-W6
+    /// Sets only the alignment of each cell, keeping its value and every
+    /// other style group (as `CellMut::set_alignment`). All or nothing, as one call (`truncate`
+    /// inside it is refused).
+    pub fn set_alignment(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], alignment: &Alignment) -> Result<()> {
+        self.style_cells(sheet, cells, CellCall::Alignment(alignment.clone()))
+    }
+
+    /// Writes a date, time or elapsed time with `format_code` as its number
+    /// format and no other style change (`StyleRequest::NumFormatOnly`; unlike
+    /// `CellWrite::DateTime` it does not pick a default format).
+    pub fn write_date(&mut self, sheet: SheetRef<'_>, cell: CellIndex, value: DateWrite, format_code: &str) -> Result<()> {
+        let call = match value {
+            DateWrite::DateTime(d) => CellCall::DateTimeNumFormat(d, format_code.to_owned()),
+            DateWrite::Elapsed(days) => CellCall::DurationNumFormat(days, format_code.to_owned()),
+        };
+        self.style_cells(sheet, &[cell], call)
     }
 
     // ---- private ----

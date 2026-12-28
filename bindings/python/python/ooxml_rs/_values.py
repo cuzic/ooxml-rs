@@ -7,7 +7,8 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Formula:
-    """A formula with text (no ``=``). Round-trips through reads and writes."""
+    """A formula. Reads return its text without ``=``; a write strips exactly one leading ``=``, so
+    ``Formula("=x")`` and ``Formula("x")`` write ``x`` and ``Formula("==x")`` writes ``=x``."""
 
     text: str
 
