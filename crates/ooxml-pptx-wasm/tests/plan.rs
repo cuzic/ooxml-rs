@@ -527,6 +527,23 @@ fn table_refusals() {
 }
 
 #[test]
+fn nested_duplicate_keys() {
+    // A top-level duplicate in a shape is refused while buffering the object.
+    let dup = plan().to_string().replacen("\"kind\":\"shape\"", "\"kind\":\"shape\",\"kind\":\"shape\"", 1);
+    refuse(&dup, true, "InvalidPlan", OBJ);
+    // Nested duplicates are refused from the buffered raw JSON instead
+    // of collapsing last-wins in a Value. Derived decoding raises the
+    // duplicate after the key, so the path is the enclosing object while
+    // the message names the key ("duplicate field `x`").
+    let dup = plan().to_string().replacen("\"x\":0", "\"x\":1,\"x\":0", 1);
+    refuse(&dup, true, "InvalidPlan", &format!("{OBJ}/rect"));
+    let dup = table_plan().to_string().replacen("\"x\":457200", "\"x\":1,\"x\":457200", 1);
+    refuse(&dup, true, "InvalidPlan", &format!("{TABLE}/rect"));
+    let dup = table_plan().to_string().replacen("\"w\":12700", "\"w\":1,\"w\":12700", 1);
+    refuse(&dup, true, "InvalidPlan", &format!("{TABLE}/rows/0/cells/0/borders/bottom"));
+}
+
+#[test]
 fn placeholder_validation_precedes_application() {
     let mut p = application_failure();
     let later = ph(1, json!({"idx":999}))["slides"][0].take();

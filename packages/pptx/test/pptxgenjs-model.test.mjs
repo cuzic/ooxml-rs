@@ -577,6 +577,14 @@ test('non-heading tables are refused atomically', async () => {
   invalid([[{ text: 'x' }]], { ...TABLE_OPTS, colW: [9, 9, 9] }, 'colW');
   invalid([[{ text: 'x' }]], { ...TABLE_OPTS, colW: undefined }, 'colW');
   invalid(headingRows(), { ...TABLE_OPTS, colW: [9, null] }, 'colW[1]');
+  // Sparse holes read as undefined at every index and are refused at the
+  // call, not recorded as nulls that fail at write time.
+  invalid([Array(1)], TABLE_OPTS, 'rows[0][0]');
+  const holed = [Array(2)];
+  holed[0][0] = headingRows()[0][0];
+  invalid(holed, TABLE_OPTS, 'rows[0][1]');
+  invalid([[{ text: 'x' }]], { ...TABLE_OPTS, colW: Array(1) }, 'colW[0]');
+  invalid(headingRows(), { ...TABLE_OPTS, colW: Array(2) }, 'colW[0]');
   const unsupported = (rows, opts, option) =>
     assert.throws(() => slide.addTable(rows, opts), refusal('UNSUPPORTED_OPTION', 'slide.addTable', option));
   for (const key of ['w', 'h', 'rowH', 'fill', 'fontSize', 'margin', 'color', 'valign', 'border', 'autoPage', 'objectName']) {

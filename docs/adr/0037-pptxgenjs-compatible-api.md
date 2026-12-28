@@ -1026,9 +1026,11 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   (8,229,600 + 3,044,952 for the demos' `[9, 3.33]`). A one-item `colW`
   repeats `inch2Emu` for every column with the same 75 % frame (so `[30]`
   is 27,432,000 EMU per column, not 30 EMU).
-- Plan: slide objects are buffered as raw JSON (duplicate keys refused) and
-  dispatched on `kind` (`shape`, `table`) with the object's path, so table
-  errors keep absolute JSON Pointers. A `table` object carries `rect`, `grid`
+- Plan: slide objects are buffered as raw JSON (top-level duplicate keys
+  refused while buffering, nested ones by derived decoding with the
+  enclosing path and the key named in the message) and dispatched on `kind`
+  (`shape`, `table`) with the object's path,
+  so table errors keep absolute JSON Pointers. A `table` object carries `rect`, `grid`
   (EMU per column), `rowHeights`, and `rows` of cells with `paragraphs` (the
   shape run shape), `margins` (left, top, right, bottom) and `borders` (per
   side, null or `{ w, solid }`). M2 widens validation (several rows, spans,

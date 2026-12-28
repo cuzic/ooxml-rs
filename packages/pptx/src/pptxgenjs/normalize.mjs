@@ -208,11 +208,19 @@ function tableGrid(colW, ncols) {
     throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, 'colW', colW);
   }
   check(Array.isArray(colW), tableApi, 'colW', colW);
-  colW.forEach((v, i) => {
+  // Holes read as undefined at every index, but forEach and map skip
+  // them, so each index is visited explicitly and refused here, before
+  // anything is recorded.
+  for (let i = 0; i < colW.length; i++) {
+    const v = colW[i];
     if (typeof v === 'string') throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, `colW[${i}]`, v);
     check(typeof v === 'number', tableApi, `colW[${i}]`, v);
-  });
-  if (colW.length === ncols) return { frameCx: undefined, grid: colW.map((v, i) => inch2Emu(v, `colW[${i}]`)) };
+  }
+  if (colW.length === ncols) {
+    const grid = [];
+    for (let i = 0; i < colW.length; i++) grid.push(inch2Emu(colW[i], `colW[${i}]`));
+    return { frameCx: undefined, grid };
+  }
   if (colW.length === 1 && ncols > 1) {
     // src/gen-objects.ts:891-894: one item means that width for every
     // column, each through inch2Emu (src/gen-xml.ts:195). The frame stays
@@ -324,7 +332,10 @@ export function tableObject(rows, input, size, index) {
   check(cells.length > 0, tableApi, 'rows[0]', cells);
   const o = options(tableApi, input);
   // Cells before coordinates and widths, as upstream runs STEP 2 first.
-  const normalized = cells.map((cell, i) => tableCell(cell, i));
+  // Holes read as undefined at every index, but map skips them and would
+  // record nulls, so each index is visited explicitly.
+  const normalized = [];
+  for (let i = 0; i < cells.length; i++) normalized.push(tableCell(cells[i], i));
   const { frameCx, grid } = tableGrid(o.colW, cells.length);
   return {
     kind: 'table',

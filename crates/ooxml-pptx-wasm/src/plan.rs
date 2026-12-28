@@ -4,7 +4,7 @@ use ooxml_core::{EnumType, value::first_invalid_xml_char};
 use ooxml_pptx::{ColorSpec, ColorTransform, SchemeColor, TableColor, WriteColor};
 use ooxml_schema::{dml, pml};
 use serde::{Deserialize, Deserializer, Serialize, de::{Error, MapAccess, Visitor}};
-use serde_json::{Map, Value};
+use serde_json::{Value, value::RawValue};
 use serde_path_to_error::Segment;
 
 #[derive(Debug, Serialize)]
@@ -102,11 +102,16 @@ pub struct Slide {
 }
 
 /// A slide object captured before its `kind` is known. Decoding stays in two
-/// steps so every object error keeps the absolute plan path: duplicate keys
-/// are refused while buffering (as derived decoding would), then [`Object::typed`]
-/// dispatches on `kind` with the object's own path.
+/// steps so every object error keeps the absolute plan path: top-level
+/// duplicate keys are refused while buffering (as derived decoding would),
+/// then [`Object::typed`] decodes the buffered raw JSON against the schema
+/// for the object's `kind`, so nested duplicate keys are refused with the
+/// enclosing path instead of collapsing last-wins in a `Value`.
 #[derive(Debug)]
-pub struct Object(Value);
+pub struct Object {
+    raw: String,
+    kind: Value,
+}
 
 impl<'de> Deserialize<'de> for Object {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
@@ -117,14 +122,28 @@ impl<'de> Deserialize<'de> for Object {
                 f.write_str("a slide object")
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Object, A::Error> {
-                let mut obj = Map::new();
+                let mut raw = String::from("{");
+                let mut seen = std::collections::HashSet::new();
+                let mut kind = Value::Null;
+                let mut first = true;
                 while let Some(key) = map.next_key::<String>()? {
-                    if obj.contains_key(&key) {
+                    if !seen.insert(key.clone()) {
                         return Err(A::Error::custom(format!("duplicate field `{key}`")));
                     }
-                    obj.insert(key, map.next_value()?);
+                    let value: Box<RawValue> = map.next_value()?;
+                    if !first {
+                        raw.push(',');
+                    }
+                    first = false;
+                    raw.push_str(&serde_json::to_string(&key).map_err(A::Error::custom)?);
+                    raw.push(':');
+                    raw.push_str(value.get());
+                    if key == "kind" {
+                        kind = serde_json::from_str(value.get()).map_err(A::Error::custom)?;
+                    }
                 }
-                Ok(Object(Value::Object(obj)))
+                raw.push('}');
+                Ok(Object { raw, kind })
             }
         }
         d.deserialize_map(ObjectVisitor)
@@ -137,8 +156,9 @@ pub enum TypedObject {
     Table(Table),
 }
 
-fn decode<T: serde::de::DeserializeOwned>(value: &Value, path: &str) -> Result<T> {
-    serde_path_to_error::deserialize(value.clone()).map_err(|e| decode_error(path, &e))
+fn decode_raw<T: serde::de::DeserializeOwned>(raw: &str, path: &str) -> Result<T> {
+    let mut de = serde_json::Deserializer::from_str(raw);
+    serde_path_to_error::deserialize(&mut de).map_err(|e| decode_error(path, &e))
 }
 
 fn decode_error<E: std::fmt::Display>(path: &str, e: &serde_path_to_error::Error<E>) -> BuildError {
@@ -158,12 +178,9 @@ fn decode_error<E: std::fmt::Display>(path: &str, e: &serde_path_to_error::Error
 
 impl Object {
     pub fn typed(&self, path: &str) -> Result<TypedObject> {
-        if !self.0.is_object() {
-            return Err(invalid(path, "expected an object"));
-        }
-        match self.0.get("kind").and_then(Value::as_str) {
-            Some("shape") => decode(&self.0, path).map(TypedObject::Shape),
-            Some("table") => decode(&self.0, path).map(TypedObject::Table),
+        match self.kind.as_str() {
+            Some("shape") => decode_raw(&self.raw, path).map(TypedObject::Shape),
+            Some("table") => decode_raw(&self.raw, path).map(TypedObject::Table),
             _ => Err(invalid(&format!("{path}/kind"), "expected shape or table")),
         }
     }
