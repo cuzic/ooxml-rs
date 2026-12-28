@@ -153,12 +153,57 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
       // PptxGenJS v4.0.1 src/pptxgen.ts:194-201; src/core-interfaces.ts:462-475;
       // src/gen-xml.ts:1767-1769. Falsy faces fall back to the defaults upstream,
       // which the template already carries, so only truthy faces enter the plan.
+      // The getter returns a validating view of the stored faces rather than the
+      // faces themselves: each per-property change validates synchronously
+      // (ADR-0037 §5) and a rejection leaves the stored faces unchanged.
+      const themeKeys = ['headFontFace', 'bodyFontFace'];
       let theme;
+      function checkThemeFace(key, value) {
+        if (!themeKeys.includes(key)) {
+          throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', 'pres.theme', String(key), value);
+        }
+        if (value !== undefined) check(typeof value === 'string', 'pres.theme', key, value);
+      }
+      function themeView(current) {
+        return new Proxy({}, {
+          get(target, key, receiver) {
+            if (themeKeys.includes(key)) return current[key];
+            return Reflect.get(target, key, receiver);
+          },
+          has(target, key) {
+            return key in current || key in target;
+          },
+          ownKeys() {
+            return themeKeys.filter(key => key in current);
+          },
+          getOwnPropertyDescriptor(target, key) {
+            if (!themeKeys.includes(key)) return Reflect.getOwnPropertyDescriptor(target, key);
+            if (!(key in current)) return undefined;
+            return { value: current[key], writable: true, enumerable: true, configurable: true };
+          },
+          set(target, key, value) {
+            checkThemeFace(key, value);
+            current[key] = value;
+            return true;
+          },
+          deleteProperty(target, key) {
+            checkThemeFace(key, undefined);
+            delete current[key];
+            return true;
+          },
+          defineProperty(target, key, descriptor) {
+            checkThemeFace(key, descriptor.value);
+            check('value' in descriptor, 'pres.theme', String(key), descriptor);
+            current[key] = descriptor.value;
+            return true;
+          },
+        });
+      }
       Object.defineProperty(this, 'theme', {
-        get: () => theme,
+        get: () => theme === undefined ? undefined : themeView(theme),
         set(value) {
-          const faces = options('pres.theme', value, ['headFontFace', 'bodyFontFace']);
-          for (const key of ['headFontFace', 'bodyFontFace']) {
+          const faces = options('pres.theme', value, themeKeys);
+          for (const key of themeKeys) {
             if (faces[key] !== undefined) check(typeof faces[key] === 'string', 'pres.theme', key, faces[key]);
           }
           theme = faces;

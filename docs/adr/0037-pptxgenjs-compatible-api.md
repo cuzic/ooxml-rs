@@ -1010,3 +1010,10 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   parts) where upstream stores; `pres.theme = undefined` and non-object values are
   `INVALID_VALUE` (upstream stores them and falls back to defaults); empty faces are
   omitted from the plan (upstream falls back to the same defaults the template carries).
+- `pres.theme` returns a validating view of the stored faces: later per-property
+  assignments validate synchronously (`UNSUPPORTED_OPTION` for unknown faces,
+  `INVALID_VALUE` for non-strings) and a rejection leaves the stored faces unchanged;
+  a view taken before a whole-object reassignment stays detached from the new faces.
+  The compression × outputType matrix (every output type with `compression`
+  unspecified/`true`/`false`, plus `stream()`) is verified through real Wasm by
+  reading each ZIP entry's method.

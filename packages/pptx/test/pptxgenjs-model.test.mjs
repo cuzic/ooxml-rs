@@ -534,6 +534,37 @@ test('compression applies only to default Blob and STREAM outputs', async () => 
   assert.equal(compressedFlags.at(-1), false);
 });
 
+// PptxGenJS v4.0.1 src/pptxgen.ts:194-201; ADR-0037 §5 fails closed at the assignment.
+test('theme per-property changes validate synchronously and reject atomically', async () => {
+  const { pres, plan } = fixture();
+  const input = { headFontFace: 'Arial' };
+  pres.theme = input;
+  input.headFontFace = 'Mutated';
+  assert.equal(pres.theme.headFontFace, 'Arial');
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial' });
+  pres.theme.bodyFontFace = 'Calibri';
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial', minor: 'Calibri' });
+  assert.throws(() => { pres.theme.headFont = 'xxx'; },
+    refusal('UNSUPPORTED_OPTION', 'pres.theme', 'headFont'));
+  assert.throws(() => { pres.theme.headFontFace = 0; },
+    refusal('INVALID_VALUE', 'pres.theme', 'headFontFace'));
+  assert.throws(() => { pres.theme.bodyFontFace = null; },
+    refusal('INVALID_VALUE', 'pres.theme', 'bodyFontFace'));
+  assert.throws(() => { delete pres.theme.headFont; },
+    refusal('UNSUPPORTED_OPTION', 'pres.theme', 'headFont'));
+  assert.equal(pres.theme.headFontFace, 'Arial');
+  assert.equal(pres.theme.bodyFontFace, 'Calibri');
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial', minor: 'Calibri' });
+  delete pres.theme.bodyFontFace;
+  assert.ok(!('bodyFontFace' in pres.theme));
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial' });
+  const stale = pres.theme;
+  pres.theme = { bodyFontFace: 'Verdana' };
+  stale.headFontFace = 'Stale';
+  assert.deepEqual({ ...pres.theme }, { bodyFontFace: 'Verdana' });
+  assert.deepEqual((await plan()).presentation.themeFonts, { minor: 'Verdana' });
+});
+
 // PptxGenJS v4.0.1 src/pptxgen.ts:585-593,596-631; src/core-interfaces.ts:1686-1708
 test('compression rejects non-booleans and unknown outputs atomically', async () => {
   const { pres, plan, compressedFlags } = fixture();
