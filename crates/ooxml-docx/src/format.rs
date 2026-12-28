@@ -613,7 +613,15 @@ const VAL: QName = w("val");
 
 type Attributes = Vec<(QName, String)>;
 
-fn border_attrs(b: Border) -> Attributes {
+pub(crate) fn shading_attrs(shd: Shading) -> Attributes {
+    vec![
+        (VAL, shd.pattern.as_str().into()),
+        (w("color"), shd.color.lexical()),
+        (w("fill"), shd.fill.lexical()),
+    ]
+}
+
+pub(crate) fn border_attrs(b: Border) -> Attributes {
     vec![
         (VAL, b.style.as_str().into()),
         (w("sz"), b.size.format_into(&mut NumBuffer::new()).into()),
@@ -691,6 +699,10 @@ pub(crate) struct ContainerPlan {
 }
 
 impl ContainerPlan {
+    pub(crate) fn has_nested_children(&self) -> bool {
+        self.props.iter().any(|op| op.children.as_ref().is_some_and(|c| !c.is_empty()))
+    }
+
     /// Does the plan only remove (elements or attributes)? Only then can it
     /// leave its container empty, and the empty container be removed.
     pub(crate) fn removes_only(&self) -> bool {
@@ -795,11 +807,7 @@ impl<'a> Planner<'a> {
             Prop::Keep => {}
             Prop::Clear => self.clear(Kind::Shading)?,
             Prop::Set(shd) => {
-                let attrs = vec![
-                    (VAL, shd.pattern.as_str().into()),
-                    (w("color"), shd.color.lexical()),
-                    (w("fill"), shd.fill.lexical()),
-                ];
+                let attrs = shading_attrs(*shd);
                 self.push(Kind::Shading, self.existing(Kind::Shading)?, attrs, vec![
                     w("themeColor"), w("themeTint"), w("themeShade"),
                     w("themeFill"), w("themeFillTint"), w("themeFillShade"),
@@ -1533,7 +1541,7 @@ impl Document {
         self.with_para(p, |para| {
             // Replacements start from an empty property, so only depth and
             // prefix binding can prevent inserting the planned children.
-            if plan.props.iter().any(|op| op.children.as_ref().is_some_and(|c| !c.is_empty()))
+            if plan.has_nested_children()
                 && para.path().len() + 4 > max_depth
             {
                 return Err(Error::Core(ooxml_core::Error::TooDeep { limit: max_depth, position: 0 }));

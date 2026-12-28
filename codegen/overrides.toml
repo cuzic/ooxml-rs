@@ -137,3 +137,65 @@ attribute = "serverZoom"
 type = "DmlPercent"
 reason = "XSD default 50% fits only the union type; settles ADR-0005 §5's open item"
 evidence = "ADR-0008 §6; ADR-0005 §5"
+
+[[override]]
+op = "set_content"
+on = "w:CT_TblBorders/w:tblBorders"
+slots = [
+    { names = ["w:CT_Border/w:top"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_Border/w:start"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_Border/w:left"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_Border/w:bottom"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_Border/w:end"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_Border/w:right"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_Border/w:insideH"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_Border/w:insideV"], max_each = 1, max_total = 1 },
+]
+reason = "The SDK places left before start and right before end. Use the ECMA sequence for typed insertion (ADR-0038 G3b)."
+evidence = "ECMA-376 Part 1, wml.xsd CT_TblBorders/xsd:sequence"
+
+[[override]]
+op = "set_content"
+on = "w:CT_TcBorders/w:tcBorders"
+slots = [
+    { names = ["w:CT_Border/w:top"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_Border/w:start"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_Border/w:left"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_Border/w:bottom"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_Border/w:end"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_Border/w:right"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_Border/w:insideH"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_Border/w:insideV"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_Border/w:tl2br"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_Border/w:tr2bl"], max_each = 1, max_total = 1 },
+]
+reason = "The SDK places left before start and right before end. Use the ECMA sequence for typed insertion (ADR-0038 G3b)."
+evidence = "ECMA-376 Part 1, wml.xsd CT_TcBorders/xsd:sequence"
+
+[[override]]
+op = "set_content"
+on = "w:CT_TblCellMar/w:tblCellMar"
+slots = [
+    { names = ["w:CT_TblWidth/w:top"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_TblWidth/w:start"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_TblWidth/w:left"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_TblWidth/w:bottom"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_TblWidth/w:end"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_TblWidth/w:right"], max_each = 1, max_total = 1 },
+]
+reason = "The SDK places left before start and right before end. Use the ECMA sequence for typed insertion (ADR-0038 G3b). The XSD also uses CT_TblWidth for left and right where the SDK uses CT_TblWidthDxaNil."
+evidence = "ECMA-376 Part 1, wml.xsd CT_TblCellMar/xsd:sequence"
+
+[[override]]
+op = "set_content"
+on = "w:CT_TcMar/w:tcMar"
+slots = [
+    { names = ["w:CT_TblWidth/w:top"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_TblWidth/w:start"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_TblWidth/w:left"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_TblWidth/w:bottom"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_TblWidth/w:end"], max_each = 1, max_total = 1 },
+    { names = ["w:CT_TblWidth/w:right"], max_each = 1, max_total = 1 },
+]
+reason = "The SDK places left before start and right before end. Use the ECMA sequence for typed insertion (ADR-0038 G3b)."
+evidence = "ECMA-376 Part 1, wml.xsd CT_TcMar/xsd:sequence"

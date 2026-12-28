@@ -111,10 +111,10 @@ pub use format::{
     Alignment, Color, FirstLine, FontSlots, HalfPoints, Highlight, LineSpacing, ParagraphFormat, Prop, RunFormat,
     Underline, VertAlign,
 };
-pub use structure::{HyperlinkTarget, ParagraphSpec, Place, RunPosition, SectionBreak};
+pub use structure::{BreakKind, HyperlinkTarget, NewParagraph, NewRun, RunPiece, ParagraphSpec, Place, RunPosition, SectionBreak};
 pub use images::{DrawingId, ImageSize};
 pub use styles::{StyleInfo, StyleKind, StyleSpec};
-pub use tables::{CellSpec, CellVAlign, InsertedTable, RowHeightRule, RowSpec, TableAlignment, TableLayout, TableSpec, TableWidth, Cell, CellMerge, CellRef, Row, RowTemplate, Table, TableRef};
+pub use tables::{CellBorders, CellMargins, TableBorders, CellSpec, CellVAlign, InsertedTable, RowHeightRule, RowSpec, TableAlignment, TableLayout, TableSpec, TableWidth, Cell, CellMerge, CellRef, Row, RowTemplate, Table, TableRef};
 pub use replace::{Match, OnRefused, Refusal, RefusalReason, ReplaceOptions, ReplaceReport, RunFormatting, Scope, TextOptions};
 pub use story::{
     Container, DocumentId, HeaderFooterType, ParaRef, RunRef, SectionUse, Story, StoryId, StoryIndex, StoryKind,
