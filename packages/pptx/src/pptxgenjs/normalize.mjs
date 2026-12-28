@@ -173,6 +173,184 @@ function style(o, prefix, defaults = {}) {
   };
 }
 
+// ST_TextAutonumberScheme (dml-main.xsd). src/gen-xml.ts:894 writes `style`
+// raw, so only schema-valid names reach the plan; anything else is refused.
+const schemes = 'alphaLcParenBoth alphaUcParenBoth alphaLcParenR alphaUcParenR alphaLcPeriod alphaUcPeriod arabicParenBoth arabicParenR arabicPeriod arabicPlain romanLcParenBoth romanUcParenBoth romanLcParenR romanUcParenR romanLcPeriod romanUcPeriod circleNumDbPlain circleNumWdBlackPlain circleNumWdWhitePlain arabicDbPeriod arabicDbPlain ea1ChsPeriod ea1ChsPlain ea1ChtPeriod ea1ChtPlain ea1JpnChsDbPeriod ea1JpnKorPlain ea1JpnKorPeriod arabic1Minus arabic2Minus hebrew2Minus thaiAlphaPeriod thaiAlphaParenR thaiAlphaParenBoth thaiNumPeriod thaiNumParenR thaiNumParenBoth hindiAlphaPeriod hindiNumPeriod hindiNumParenR hindiAlpha1Period'.split(' ');
+
+// src/gen-xml.ts:865-866,877-882; src/gen-objects.ts:1063. Zero is omitted
+// like upstream; other values that round to zero are refused.
+function spacingPoints(value, key) {
+  if (value === undefined) return undefined;
+  const n = typeof value === 'string' ? Number(value) : value;
+  if (n === 0) return undefined;
+  const pts = Math.round(check(Number.isFinite(n), api, key, value) * 100);
+  check(pts >= 1 && pts <= 158400, api, key, value);
+  return { points: pts };
+}
+
+// src/gen-xml.ts:867-868; src/gen-objects.ts:1064
+function spacingPercent(value, key) {
+  if (value === undefined) return undefined;
+  const n = typeof value === 'string' ? Number(value) : value;
+  if (n === 0) return undefined;
+  const pct = Math.round(check(Number.isFinite(n), api, key, value) * 100000);
+  check(pct >= 1 && pct <= 13200000, api, key, value);
+  return { percent: pct };
+}
+
+// src/gen-xml.ts:871-874. Zero renders as the default level, so it is
+// omitted like upstream, which writes no `lvl` for it.
+function indentLevel(value, key) {
+  if (value === undefined) return undefined;
+  const n = typeof value === 'string' ? (value === '' ? NaN : Number(value)) : value;
+  check(Number.isInteger(n) && n >= 0 && n <= 8, api, key, value);
+  return n === 0 ? undefined : n;
+}
+
+// src/gen-xml.ts:937-941; src/gen-utils.ts:74-80
+function tabStops(value, prefix) {
+  if (value === undefined) return undefined;
+  const key = prefix + 'tabStops';
+  check(Array.isArray(value), api, key, value);
+  check(value.length <= 32, api, key, value);
+  return value.map((stop, i) => {
+    const at = key + '[' + i + '].';
+    if (typeof stop !== 'object' || stop === null || Array.isArray(stop)) {
+      throw new PptxGenJSCompatError('INVALID_VALUE', api, key + '[' + i + ']', stop);
+    }
+    const s = options(api, stop, 'tabStop', at);
+    const pos = s.position === undefined ? 1 : s.position;
+    check(typeof pos === 'number' && Number.isFinite(pos) && pos >= 0, api, at + 'position', s.position);
+    // `stop.position || 1`: zero is the 1 in default.
+    const emu = pos === 0 ? 914400 : pos > 100 ? pos : Math.round(pos * 914400);
+    check(Number.isInteger(emu) && emu <= 2147483647, api, at + 'position', s.position);
+    const algn = s.alignment === undefined ? 'l' : s.alignment;
+    check(algn === 'l' || algn === 'ctr' || algn === 'r' || algn === 'dec', api, at + 'alignment', s.alignment);
+    return { pos: emu, algn };
+  });
+}
+
+// src/gen-xml.ts:887-935; src/core-enums.ts:16,760; src/gen-utils.ts:87-90.
+// Returns the assembly form { value, indentEmu, rawIndent }; textObject
+// strips it to the plan `value` after deriving marL/indent.
+function bullet(value, prefix) {
+  if (value === undefined) return undefined;
+  const key = prefix + 'bullet';
+  if (value === false) return { value: { none: true }, indentEmu: 0, rawIndent: undefined };
+  if (value === true) {
+    return { value: { char: { char: '•', sizePct: 100000 } }, indentEmu: 27 * 12700, rawIndent: undefined };
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new PptxGenJSCompatError('INVALID_VALUE', api, key, value);
+  }
+  const b = options(api, value, 'bullet', key + '.');
+  const n = typeof b.indent === 'string' ? Number(b.indent) : b.indent;
+  // `if (bullet.indent)`: numeric zero is the 27 pt default.
+  const indent = b.indent === undefined || b.indent === 0 ? 27
+    : check(Number.isFinite(n) && n > 0, api, key + '.indent', b.indent);
+  const indentEmu = Math.round(indent * 12700);
+  const pack = value => ({ value, indentEmu, rawIndent: b.indent });
+  if (b.type !== undefined) {
+    check(typeof b.type === 'string' && b.type.toLowerCase() === 'number', api, key + '.type', b.type);
+    check(b.characterCode === undefined, api, key + '.characterCode', b.characterCode);
+    check(b.code === undefined, api, key + '.code', b.code);
+    const style = b.style === undefined ? 'arabicPeriod' : b.style;
+    check(typeof style === 'string' && schemes.includes(style), api, key + '.style', b.style);
+    const startAt = typeof b.startAt === 'string' ? (b.startAt === '' ? NaN : Number(b.startAt)) : b.startAt;
+    check(startAt === undefined || startAt === 0 || (Number.isInteger(startAt) && startAt >= 1 && startAt <= 32767),
+      api, key + '.startAt', b.startAt);
+    // `startAt || '1'`: numeric zero is 1.
+    return pack({ autoNum: { scheme: style, startAt: startAt || 1 } });
+  }
+  check(b.style === undefined, api, key + '.style', b.style);
+  check(b.startAt === undefined, api, key + '.startAt', b.startAt);
+  check(b.characterCode === undefined || b.code === undefined, api, key + '.code', b.code);
+  const which = b.characterCode === undefined ? 'code' : 'characterCode';
+  if (b[which] !== undefined) {
+    const hex = b[which];
+    check(typeof hex === 'string' && /^[0-9A-Fa-f]{4}$/.test(hex), api, key + '.' + which, hex);
+    const cp = parseInt(hex, 16);
+    const xmlChar = cp === 0x9 || cp === 0xA || cp === 0xD
+      || (cp >= 0x20 && cp <= 0xD7FF) || (cp >= 0xE000 && cp <= 0xFFFD);
+    check(xmlChar, api, key + '.' + which, hex);
+    return pack({ char: { char: String.fromCodePoint(cp), sizePct: 100000 } });
+  }
+  return pack({ char: { char: '•', sizePct: 100000 } });
+}
+
+// src/gen-xml.ts:832-951. Run options override the shape options per key
+// (src/gen-xml.ts:1280-1284); bullet is wholesale, never merged.
+function paragraphOpts(o, prefix) {
+  return {
+    bullet: bullet(o.bullet, prefix),
+    level: indentLevel(o.indentLevel, prefix + 'indentLevel'),
+    spaceBefore: spacingPoints(o.paraSpaceBefore, prefix + 'paraSpaceBefore'),
+    spaceAfter: spacingPoints(o.paraSpaceAfter, prefix + 'paraSpaceAfter'),
+    lineSpacingPts: spacingPoints(o.lineSpacing, prefix + 'lineSpacing'),
+    lineSpacingPct: spacingPercent(o.lineSpacingMultiple, prefix + 'lineSpacingMultiple'),
+    tabStops: tabStops(o.tabStops, prefix),
+  };
+}
+
+// Adopts a joining run's paragraph options into its paragraph. A paragraph
+// holds one value per key: the first specified value wins, and a run that
+// specifies a different one is refused, because upstream would emit one
+// `a:pPr` per run there (src/gen-xml.ts:1269-1299). Unspecified runs inherit.
+function paragraphEqual(a, b) {
+  const strip = v => (v && typeof v === 'object' && 'value' in v ? [v.value, v.indentEmu] : v);
+  return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
+}
+
+function adoptParagraph(paragraph, defaults, own, raw, prefix, indents) {
+  const keys = [
+    ['bullet', 'bullet'], ['level', 'indentLevel'],
+    ['spaceBefore', 'paraSpaceBefore'], ['spaceAfter', 'paraSpaceAfter'], ['tabStops', 'tabStops'],
+  ];
+  for (const [key, opt] of keys) {
+    const specified = own[key] === undefined ? defaults[key] : own[key];
+    if (specified === undefined) continue;
+    if (paragraph[key] === undefined) {
+      paragraph[key] = specified;
+      if (key === 'bullet') {
+        indents.set(paragraph, [(own.bullet === undefined ? '' : prefix) + 'bullet.indent', specified.rawIndent]);
+      }
+    } else if (!paragraphEqual(paragraph[key], specified)) {
+      throw new PptxGenJSCompatError('INVALID_VALUE', api, prefix + opt, raw[opt]);
+    }
+  }
+  // src/gen-xml.ts:865: points win over multiples on the merged options.
+  const pts = own.lineSpacingPts === undefined ? defaults.lineSpacingPts : own.lineSpacingPts;
+  const pct = own.lineSpacingPct === undefined ? defaults.lineSpacingPct : own.lineSpacingPct;
+  const lineSpacing = pts === undefined ? pct : pts;
+  if (lineSpacing !== undefined) {
+    if (paragraph.lineSpacing === undefined) {
+      paragraph.lineSpacing = lineSpacing;
+    } else if (JSON.stringify(paragraph.lineSpacing) !== JSON.stringify(lineSpacing)) {
+      const opt = raw.lineSpacing !== undefined ? 'lineSpacing'
+        : raw.lineSpacingMultiple !== undefined ? 'lineSpacingMultiple'
+        : defaults.lineSpacingPts !== undefined ? 'lineSpacing' : 'lineSpacingMultiple';
+      throw new PptxGenJSCompatError('INVALID_VALUE', api, prefix + opt, raw[opt]);
+    }
+  }
+  const bullet = paragraph.bullet;
+  if (bullet === undefined) {
+    delete paragraph.marL;
+    delete paragraph.indent;
+  } else if (bullet.value.none) {
+    paragraph.marL = 0;
+    paragraph.indent = 0;
+  } else {
+    const level = paragraph.level === undefined ? 0 : paragraph.level;
+    const marL = bullet.indentEmu * (1 + level);
+    const [opt, val] = indents.get(paragraph);
+    check(marL <= 51206400, api, opt, val);
+    paragraph.marL = marL;
+    paragraph.indent = -bullet.indentEmu;
+  }
+}
+
+const NO_BULLET = { value: { none: true }, indentEmu: 0, rawIndent: undefined };
+
 // src/slide.ts:241-244; src/gen-xml.ts:1065,1211-1256,1279,1304
 export function textObject(text, input, size, index) {
   const o = options(api, input);
@@ -180,12 +358,14 @@ export function textObject(text, input, size, index) {
   const object = frame(api, shape, o, size, index);
   object.body = body(o);
   const defaults = style(o, '');
+  const paraDefaults = paragraphOpts(o, '');
   const alignments = { left: 'l', center: 'ctr', right: 'r', justify: 'just' };
   if (o.align !== undefined) choice(alignments, o.align, 'align');
   // src/slide.ts:242, src/gen-xml.ts:1202-1211,1065: numeric zero becomes empty.
   const scalar = typeof text === 'string' || typeof text === 'number';
   check(scalar || Array.isArray(text), api, 'text', text);
   const items = scalar ? [{ text }] : text.length ? text : [{ text: '' }];
+  const indents = new Map();
   let paragraph, previous;
   for (const [i, item] of items.entries()) {
     const path = 'text[' + i + '].';
@@ -194,10 +374,27 @@ export function textObject(text, input, size, index) {
     const prefix = path + 'options.';
     const r = options(api, opts, 'runOptions', prefix);
     const run = style(r, prefix, defaults);
+    let rPara = paragraphOpts(r, prefix);
+    // src/gen-xml.ts:1206,1279-1284 (checked against 4.0.1 output): in array text only item 0
+    // takes the shape bullet (when its own is falsy), later items write buNone under a shape
+    // bullet, and tabStops never reach array items. Strings take both on every line.
+    let itemDefaults = paraDefaults;
+    if (Array.isArray(text)) {
+      itemDefaults = { ...paraDefaults, tabStops: undefined };
+      const on = b => b && !b.value.none;
+      if (i === 0) {
+        if (!on(rPara.bullet) && on(paraDefaults.bullet)) rPara = { ...rPara, bullet: undefined };
+        else itemDefaults.bullet = undefined;
+      } else {
+        itemDefaults.bullet = rPara.bullet === undefined && on(paraDefaults.bullet) ? NO_BULLET : undefined;
+      }
+    }
     defaults.sz ??= run.sz;
     const align = r.align === undefined ? o.align : r.align;
     const token = align === undefined ? undefined : choice(alignments, align, prefix + 'align');
     if (align && previous !== r.align) paragraph = undefined;
+    // src/gen-xml.ts:1237: a run with a bullet starts a paragraph.
+    if (rPara.bullet && !rPara.bullet.value.none && paragraph) paragraph = undefined;
     previous = r.align;
     const normalized = String(raw || '').replace(/\r*\n/g, '\r\n');
     const lines = normalized.endsWith('\n') ? [normalized] : normalized.split('\r\n');
@@ -206,9 +403,13 @@ export function textObject(text, input, size, index) {
         paragraph = { align: token, runs: [] };
         object.paragraphs.push(paragraph);
       }
+      adoptParagraph(paragraph, itemDefaults, rPara, r, prefix, indents);
       if (line) paragraph.runs.push({ text: line, ...run });
       if (r.breakLine || lines.length > 1) paragraph = undefined;
     }
+  }
+  for (const p of object.paragraphs) {
+    if (p.bullet !== undefined) p.bullet = p.bullet.value;
   }
   return object;
 }

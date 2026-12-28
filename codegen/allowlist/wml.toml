@@ -11,6 +11,8 @@
 # Word Phase0 write path: append a paragraph to the body; replace run content.
 [write]
 names = [
+    "w:CT_HdrFtr/w:hdr",
+    "w:CT_HdrFtr/w:ftr",
     # Word Phase3e (ADR-0015 §7 and §10).
     "w:CT_FldChar/w:fldChar",
     "w:CT_Text/w:instrText",
@@ -126,6 +128,8 @@ names = [
     "w:CT_HdrFtrRef/w:headerReference",
     "w:CT_HdrFtrRef/w:footerReference",
     "w:CT_PageNumber/w:pgNumType",
+    "w:CT_Columns/w:cols",
+    "w:CT_Column/w:col",
     "w:CT_LineNumber/w:lnNumType",
     # Word Phase2 part 2 (ADR-0011 §7): tables.
     "w:CT_Tbl/w:tbl",
@@ -199,6 +203,8 @@ names = [
     "w:CT_OnOff/w:isLgl",
     "w:CT_LevelJustification/w:lvlJc",
     "w:CT_MultiLevelType/w:multiLevelType",
+    "w:CT_NonNegativeShort/w:defaultTabStop",
+    "w:CT_OnOff/w:evenAndOddHeaders",
     "w:CT_String253/w:basedOn",
     "w:CT_String253/w:next",
     "w:CT_OnOffOnly/w:qFormat",
@@ -208,6 +214,10 @@ names = [
     "w:CT_Styles/w:styles",
     "w:CT_Style/w:style",
     "w:CT_StyleName/w:name",
+    "w:CT_String253/w:link",
+    "w:CT_UiPriority/w:uiPriority",
+    "w:CT_OnOffOnly/w:semiHidden",
+    "w:CT_OnOffOnly/w:unhideWhenUsed",
 ]
 
 # (ADR-0011 §7 reads w:hMerge raw.)
@@ -232,8 +242,6 @@ names = [
     "w:CT_DocProtect/w:documentProtection",
     # Word Phase1 (ADR-0007 §2): story roots and note/comment containers.
     # Write paths descend through them to paragraphs and runs.
-    "w:CT_HdrFtr/w:hdr",
-    "w:CT_HdrFtr/w:ftr",
     "w:CT_Footnotes/w:footnotes",
     "w:CT_FtnEdn/w:footnote",
     "w:CT_Endnotes/w:endnotes",

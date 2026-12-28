@@ -86,6 +86,7 @@ mod replace;
 mod revisions;
 mod story;
 mod structure;
+mod settings;
 mod styles;
 mod tables;
 mod text;
@@ -112,8 +113,8 @@ pub use format::{
     Alignment, Color, FirstLine, FontSlots, HalfPoints, Highlight, LineSpacing, ParagraphFormat, Prop, RunFormat,
     Underline, VertAlign,
 };
-pub use structure::{BreakKind, HyperlinkTarget, NewParagraph, NewRun, Orientation, PageMargins, PageSize, ParagraphSpec, Place, RunPiece, RunPosition, Section, SectionBreak, SectionFormat};
-pub use images::{DrawingId, ImageSize};
+pub use structure::{BreakKind, Column, Columns, PageNumbering, HyperlinkTarget, NewParagraph, NewRun, Orientation, PageMargins, PageSize, ParagraphSpec, Place, RunPiece, RunPosition, Section, SectionBreak, SectionFormat};
+pub use images::{DrawingId, ImageOptions, ImageSize};
 pub use styles::{StyleInfo, StyleKind, StyleSpec};
 pub use tables::{CellBorders, CellMargins, TableBorders, CellSpec, CellVAlign, InsertedTable, RowHeightRule, RowSpec, TableAlignment, TableLayout, TableSpec, TableWidth, Cell, CellMerge, CellRef, Row, RowTemplate, Table, TableRef};
 pub use replace::{Match, OnRefused, Refusal, RefusalReason, ReplaceOptions, ReplaceReport, RunFormatting, Scope, TextOptions};

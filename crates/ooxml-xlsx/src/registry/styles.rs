@@ -228,6 +228,9 @@ pub(crate) enum StyleRequest {
     NumFormatOnly(NumFormat),
     /// The cell's current `xf` with another font (§5.6).
     FontOnly(Box<Font>),
+    /// As `FontOnly`, but `name`, `sz`, `condense` and `extend` are written
+    /// only when the [`crate::DeclaredFont::fields`] bit is set (ADR-0039 G-W5).
+    DeclaredFontOnly(Box<crate::DeclaredFont>),
     /// The cell's current `xf` with another fill (§5.6).
     FillOnly(Fill),
     /// The cell's current `xf` with other borders (§5.6).
@@ -299,13 +302,52 @@ pub(crate) struct XfContent {
     /// `borderId`, verbatim, sorted by name.
     pub(crate) attrs: Vec<(String, String)>,
     pub(crate) num_fmt: NumFmtRef,
-    pub(crate) font: Part<Font>,
+    pub(crate) font: Part<crate::DeclaredFont>,
     pub(crate) fill: Part<Fill>,
     pub(crate) border: Part<Border>,
     /// The `alignment` attributes, sorted by name.
     pub(crate) alignment: Option<Vec<(String, String)>>,
     /// The `protection` attributes, sorted by name.
     pub(crate) protection: Option<Vec<(String, String)>>,
+}
+
+/// A `cellXfs` entry resolved to element values, with no table index and no
+/// Base/Session distinction (see [`Workbook::xf_resolved`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ResolvedXf {
+    /// The `xf` element without its four id attributes.
+    pub(crate) xf: String,
+    /// The format code when the id has one, else the id.
+    pub(crate) num_fmt: String,
+    pub(crate) font: String,
+    pub(crate) fill: String,
+    pub(crate) border: String,
+}
+
+/// An element as a string that depends on its content only: the name,
+/// the attributes sorted, the child elements in order, and the trimmed text of
+/// a leaf. Spans, dirty flags and attribute spelling do not enter.
+fn render_content(n: &RawNode, skip_attrs: &[&str], out: &mut String) {
+    out.push_str(n.name().ns());
+    out.push('|');
+    out.push_str(n.name().local());
+    let mut attrs: Vec<_> = n
+        .attrs()
+        .iter()
+        .filter(|a| !(a.name().ns().is_empty() && skip_attrs.contains(&a.name().local())))
+        .map(|a| (a.name().ns().to_owned(), a.name().local().to_owned(), a.value().to_owned()))
+        .collect();
+    attrs.sort();
+    out.push_str(&format!("{attrs:?}["));
+    let mut leaf = true;
+    for e in n.elements() {
+        leaf = false;
+        render_content(e, &[], out);
+    }
+    if leaf {
+        out.push_str(n.text().trim());
+    }
+    out.push(']');
 }
 
 const XF_ID_ATTRS: [&str; 4] = ["numFmtId", "fontId", "fillId", "borderId"];
@@ -1434,6 +1476,7 @@ impl Styles {
             StyleRequest::Named(name) => p.named(wb, name, current)?,
             StyleRequest::NumFormatOnly(nf) => p.derive(wb, &Group::NumFormat(nf), current)?,
             StyleRequest::FontOnly(f) => p.derive(wb, &Group::Font(f), current)?,
+            StyleRequest::DeclaredFontOnly(f) => p.derive(wb, &Group::DeclaredFont(f), current)?,
             StyleRequest::FillOnly(f) => p.derive(wb, &Group::Fill(f), current)?,
             StyleRequest::BorderOnly(b) => p.derive(wb, &Group::Border(b), current)?,
             StyleRequest::AlignmentOnly(alignment) => {
@@ -1502,10 +1545,17 @@ impl Styles {
     }
 }
 
+/// The font to validate: an undeclared name is not written, so only a declared one is checked.
+fn probe_font(f: &crate::DeclaredFont) -> Font {
+    let name = if f.fields & super::read::DECLARED_FONT_NAME != 0 { f.font.name.clone() } else { "x".into() };
+    Font { name, ..f.font.clone() }
+}
+
 /// The group a preserving edit replaces.
 enum Group<'a> {
     NumFormat(&'a NumFormat),
     Font(&'a Font),
+    DeclaredFont(&'a crate::DeclaredFont),
     Fill(&'a Fill),
     Border(&'a Border),
 }
@@ -1919,6 +1969,7 @@ impl Planner {
         let probe = Format {
             font: match group {
                 Group::Font(f) => Some((*f).clone()),
+                Group::DeclaredFont(f) => Some(probe_font(f)),
                 _ => None,
             },
             fill: match group {
@@ -1972,6 +2023,7 @@ impl Planner {
         let (id_attr, apply, id) = match group {
             Group::NumFormat(nf) => ("numFmtId", "applyNumberFormat", self.num_fmt_id(wb, nf)?),
             Group::Font(f) => ("fontId", "applyFont", self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font(p, f))?),
+            Group::DeclaredFont(f) => ("fontId", "applyFont", self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font_with(p, &f.font, f.fields))?),
             Group::Fill(f) => {
                 self.ensure_reserved(wb, Which::Fills)?;
                 ("fillId", "applyFill", self.entry::<sml::Fills>(wb, Which::Fills, &|p| build_fill(p, f))?)
@@ -2009,9 +2061,9 @@ impl Planner {
         let font = match &c.font {
             Part::Base(i) => self.base_ref(Which::Fonts, *i, base.fonts)?,
             Part::Session(f) => {
-                probe(Format { font: Some(f.clone()), ..Format::default() })?;
+                probe(Format { font: Some(probe_font(f)), ..Format::default() })?;
                 self.ensure_reserved(wb, Which::Fonts)?;
-                self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font(p, f))?
+                self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font_with(p, &f.font, f.fields))?
             }
         };
         let fill = match &c.fill {
@@ -2200,7 +2252,10 @@ impl Workbook {
         let font = if font < base.fonts {
             Part::Base(font)
         } else {
-            Part::Session(super::read::font_from_node(node("fonts", font)?).ok_or_else(|| unreadable("fonts", font))?)
+            // `outline`/`shadow` cannot be written back (`build_font_with`), so such a font is not a value
+            let declared = super::read::declared_font_from_node(node("fonts", font)?)
+                .filter(|d| d.fields & (super::read::DECLARED_FONT_OUTLINE | super::read::DECLARED_FONT_SHADOW) == 0);
+            Part::Session(declared.ok_or_else(|| unreadable("fonts", font))?)
         };
         let fill = if fill < base.fills {
             Part::Base(fill)
@@ -2213,6 +2268,46 @@ impl Workbook {
             Part::Session(super::read::border_from_node(node("borders", border)?).map_err(|_| unreadable("borders", border))?)
         };
         Ok(XfContent { attrs, num_fmt, font, fill, border, alignment, protection })
+    }
+}
+
+impl Workbook {
+    /// `cellXfs[index]` resolved to element values, for comparing the style of
+    /// a cell that [`Format`] cannot express across a save (normalized reads).
+    ///
+    /// Unlike [`Workbook::xf_content`] this never refuses: the `xf`, its font,
+    /// fill and border are rendered from the elements themselves (name,
+    /// sorted attributes, child elements, leaf text), so extension content,
+    /// `mc:AlternateContent` and unmodelled markup are part of the key. The
+    /// id attributes are replaced by what they point at, and a number format
+    /// by its code, so the key survives what a save changes: dropping unused
+    /// entries and renumbering the rest (R4), and reopening the output (a
+    /// session entry becomes a Base one). A reference past a table's end
+    /// renders as `dangling`. Changes nothing.
+    pub(crate) fn xf_resolved(&mut self, index: u32) -> Result<ResolvedXf> {
+        self.styles()?;
+        let st = self.registries.styles.as_ref().expect("active");
+        let part = st.part.clone();
+        let codes = st.codes.clone();
+        let doc = self.pkg.xml_part(&part)?;
+        let entry = |local: &str, i: u32| table_node(doc.root(), local).and_then(|t| t.elements().nth(i as usize));
+        let Some(xf) = entry("cellXfs", index) else {
+            return Ok(ResolvedXf { xf: format!("dangling cellXfs[{index}]"), num_fmt: String::new(), font: String::new(), fill: String::new(), border: String::new() });
+        };
+        let id = |k: &str| xf.attrs().iter().find(|a| a.name().ns().is_empty() && a.name().local() == k).and_then(|a| a.value().trim().parse::<u32>().ok()).unwrap_or(0);
+        let render = |local: &str, i: u32| {
+            let mut out = String::new();
+            match entry(local, i) {
+                Some(n) => render_content(n, &[], &mut out),
+                None => out.push_str("dangling"),
+            }
+            out
+        };
+        let num = id("numFmtId");
+        let num_fmt = codes.get(&num).map_or_else(|| format!("id {num}"), |c| format!("code {c}"));
+        let mut text = String::new();
+        render_content(xf, &XF_ID_ATTRS, &mut text);
+        Ok(ResolvedXf { xf: text, num_fmt, font: render("fonts", id("fontId")), fill: render("fills", id("fillId")), border: render("borders", id("borderId")) })
     }
 }
 
@@ -2953,6 +3048,14 @@ fn color<C: ElementSpec>(l: &mut LensMut<'_, C>, c: &Color) -> Result<()> {
 }
 
 pub(crate) fn build_font(p: &mut LensMut<'_, sml::Fonts>, f: &Font) -> Result<()> {
+    build_font_with(p, f, u8::MAX)
+}
+
+/// `build_font` writing `name`, `sz`, `condense`, `extend` only when their
+/// `DECLARED_FONT_*` bit is in `fields` (the font's reuse key is its bytes, so a
+/// declared font never matches an entry that differs in those elements).
+fn build_font_with(p: &mut LensMut<'_, sml::Fonts>, f: &Font, fields: u8) -> Result<()> {
+    use super::read::{DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DECLARED_FONT_NAME, DECLARED_FONT_SIZE};
     let mut n = p.insert::<sml::Font>()?;
     if f.bold {
         n.insert::<sml::Bold>()?;
@@ -2963,10 +3066,10 @@ pub(crate) fn build_font(p: &mut LensMut<'_, sml::Fonts>, f: &Font) -> Result<()
     if f.strike {
         n.insert::<sml::Strike>()?;
     }
-    if f.condense {
+    if f.condense && fields & DECLARED_FONT_CONDENSE != 0 {
         n.insert::<sml::Condense>()?;
     }
-    if f.extend {
+    if f.extend && fields & DECLARED_FONT_EXTEND != 0 {
         n.insert::<sml::Extend>()?;
     }
     if let Some(u) = f.underline {
@@ -2981,11 +3084,15 @@ pub(crate) fn build_font(p: &mut LensMut<'_, sml::Fonts>, f: &Font) -> Result<()
     if let Some(v) = f.vert_align {
         n.insert::<sml::VerticalTextAlignment>()?.set_attr(QName::new("", "val"), v.as_str())?;
     }
-    n.insert::<sml::FontSize>()?.set_attr(QName::new("", "val"), &f.size.to_string())?;
+    if fields & DECLARED_FONT_SIZE != 0 {
+        n.insert::<sml::FontSize>()?.set_attr(QName::new("", "val"), &f.size.to_string())?;
+    }
     if let Some(c) = &f.color {
         color(&mut n.insert::<sml::Color>()?, c)?;
     }
-    n.insert::<sml::FontName>()?.set_attr(QName::new("", "val"), &f.name)?;
+    if fields & DECLARED_FONT_NAME != 0 {
+        n.insert::<sml::FontName>()?.set_attr(QName::new("", "val"), &f.name)?;
+    }
     if let Some(fam) = f.family {
         n.insert::<sml::FontFamilyNumbering>()?.set_attr(QName::new("", "val"), &fam.to_string())?;
     }

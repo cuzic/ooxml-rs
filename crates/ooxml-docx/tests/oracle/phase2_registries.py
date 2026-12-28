@@ -48,6 +48,13 @@ def check(directory):
 
 def check_sections(doc):
     first, second = doc.sections
+    for section, linked, title_text in [(first, False, "First"), (second, True, "Landscape")]:
+        for story, text in [(section.header, "Shared"), (section.even_page_header, "Even"),
+                            (section.footer, "Shared footer")]:
+            assert story.is_linked_to_previous is linked
+            assert story.paragraphs[0].text == text
+        assert not section.first_page_header.is_linked_to_previous
+        assert section.first_page_header.paragraphs[0].text == title_text
     for section, width, height, orientation, kind, title in [
         (first, 12240, 15840, WD_ORIENT.PORTRAIT, WD_SECTION.NEW_PAGE, False),
         (second, 16838, 11906, WD_ORIENT.LANDSCAPE, WD_SECTION.ODD_PAGE, True),

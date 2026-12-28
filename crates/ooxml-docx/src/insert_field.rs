@@ -4,7 +4,7 @@ use std::fmt::NumBuffer;
 
 use chrono::Local;
 use ooxml_core::name::XML_SPACE;
-use ooxml_core::{LensMut, NsDecl, QName, RawNode, RegistryPlan, XmlDocument};
+use ooxml_core::{ChildOf, Detached, ElementSpec, LensMut, NsDecl, QName, RawNode, RegistryPlan, XmlDocument};
 use ooxml_schema::wml::{FieldChar, FieldCode, NS_W, Paragraph, Run, RunProperties};
 
 use crate::controls::date;
@@ -102,6 +102,12 @@ fn hyperlink_switch(enabled: bool) -> &'static str {
     if enabled { r" \h" } else { "" }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FieldMode {
+    Cached(Option<u32>),
+    DirtyOnly,
+}
+
 impl Document {
     /// Inserts a complex field with a default cache of 1 for pagination.
     /// Use [Self::insert_field_with_page_cache] to supply a different value.
@@ -114,7 +120,7 @@ impl Document {
     /// Paragraphs inside block-level w:sdt or w:customXml return
     /// [Error::UnsupportedContext].
     pub fn insert_field(&mut self, at: RunPosition, f: FieldSpec) -> Result<()> {
-        self.insert_field_impl(at, f, None)
+        self.insert_field_impl(at, f, FieldMode::Cached(None))
     }
 
     /// Inserts a pagination field with the caller's cached page number or
@@ -125,24 +131,46 @@ impl Document {
         f: FieldSpec,
         cache: u32,
     ) -> Result<()> {
-        self.insert_field_impl(at, f, Some(cache))
+        self.insert_field_impl(at, f, FieldMode::Cached(Some(cache)))
+    }
+
+    /// Inserts a REF, PAGEREF, SEQ or TOC with a dirty begin marker and an
+    /// empty result without requiring or changing the updateFields setting.
+    /// Readers that skip recalculation will show an empty result.
+    ///
+    /// The usual text gates still apply to the original document. Session
+    /// gates stay unchanged because later edits cannot stale an empty result.
+    /// Reopening scans these fields like any other content-dependent field.
+    pub fn insert_dirty_field(&mut self, at: RunPosition, f: FieldSpec) -> Result<()> {
+        self.insert_field_impl(at, f, FieldMode::DirtyOnly)
     }
 
     fn insert_field_impl(
         &mut self,
         at: RunPosition,
         f: FieldSpec,
-        page_cache: Option<u32>,
+        mode: FieldMode,
     ) -> Result<()> {
         self.write_gate_for(Operation::Text)?;
-        if page_cache.is_some() && f.page_code().is_none() {
+        if matches!(mode, FieldMode::Cached(Some(_))) && f.page_code().is_none() {
             return Err(Error::InvalidValue {
                 what: "pagination field",
                 value: format!("{f:?}"),
             });
         }
         let dirty = f.dirty_code();
-        if let Some(code) = dirty
+        let page_cache = match mode {
+            FieldMode::DirtyOnly if dirty.is_none() => {
+                return Err(Error::InvalidValue {
+                    what: "dirty field",
+                    value: format!("{f:?}"),
+                });
+            }
+            FieldMode::DirtyOnly => None,
+            FieldMode::Cached(cache) => cache,
+        };
+        if mode != FieldMode::DirtyOnly
+            && let Some(code) = dirty
             && !(self.fields_opt_in && self.update_fields_on_open() == Some(true))
         {
             return Err(Error::StaleFieldRisk {
@@ -209,7 +237,10 @@ impl Document {
         }
         let (instruction, cached, refresh_property) =
             self.field_value(f, page_cache.unwrap_or(1), preceding, (p.raw(), index))?;
-        let pieces = map_text(&cached)?;
+        let pieces = match mode {
+            FieldMode::DirtyOnly => None,
+            FieldMode::Cached(_) => Some(map_text(&cached)?),
+        };
         let part = data.id.part.clone();
         let mut xml = self.pkg.parsed_part(&part).expect("parsed story").clone();
         let properties = anchor_path
@@ -219,24 +250,14 @@ impl Document {
             .map(|properties| properties.detach_as::<RunProperties>(&[]))
             .transpose()?;
         let mut p = xml.lens_mut_at::<Paragraph>(&path)?;
-        for offset in 0..5 {
-            let mut run = p.insert_at_with_ns::<Run>(index + offset, W)?;
-            if let Some(properties) = &properties {
-                run.insert_detached(properties)?;
-            }
-            match offset {
-                0 => marker(&mut run, "begin", dirty.is_some() || refresh_property)?,
-                1 => {
-                    let mut code = run.insert::<FieldCode>()?;
-                    code.set_attr(XML_SPACE, "preserve")?;
-                    code.set_text(&instruction)?;
-                }
-                2 => marker(&mut run, "separate", false)?,
-                3 => write_pieces(&mut run, &pieces)?,
-                4 => marker(&mut run, "end", false)?,
-                _ => unreachable!(),
-            }
-        }
+        insert_field_runs(
+            &mut p,
+            index,
+            properties.as_ref(),
+            &instruction,
+            dirty.is_some() || refresh_property,
+            pieces.as_deref(),
+        )?;
 
         let mut plan = RegistryPlan::new(&self.pkg);
         plan.stage_part(&self.pkg, &part, xml)?;
@@ -456,6 +477,40 @@ impl Document {
     }
 }
 
+/// Insert a complex field in any run container. Omit the result run for
+/// dirty-only fields, retaining the separator even when the result is empty.
+pub(crate) fn insert_field_runs<E: ElementSpec>(
+    parent: &mut LensMut<'_, E>,
+    index: usize,
+    properties: Option<&Detached<RunProperties>>,
+    instruction: &str,
+    dirty: bool,
+    result: Option<&[crate::text::Piece]>,
+) -> Result<()>
+where
+    Run: ChildOf<E>,
+{
+    let end = if result.is_some() { 4 } else { 3 };
+    for offset in 0..=end {
+        let mut run = parent.insert_at_with_ns::<Run>(index + offset, W)?;
+        if let Some(properties) = properties {
+            run.insert_detached(properties)?;
+        }
+        match offset {
+            0 => marker(&mut run, "begin", dirty)?,
+            1 => {
+                let mut code = run.insert::<FieldCode>()?;
+                code.set_attr(XML_SPACE, "preserve")?;
+                code.set_text(instruction)?;
+            }
+            2 => marker(&mut run, "separate", false)?,
+            3 if let Some(pieces) = result => write_pieces(&mut run, pieces)?,
+            _ => marker(&mut run, "end", false)?,
+        }
+    }
+    Ok(())
+}
+
 fn marker(run: &mut LensMut<'_, Run>, kind: &str, dirty: bool) -> Result<()> {
     let mut field_char = run.insert::<FieldChar>()?;
     field_char.set_attr(FieldChar::ATTR_W_FLD_CHAR_TYPE, kind)?;
@@ -469,6 +524,89 @@ fn marker(run: &mut LensMut<'_, Run>, kind: &str, dirty: bool) -> Result<()> {
 mod tests {
     use super::*;
     use crate::StoryIndex;
+
+    #[test]
+    fn dirty_fields_have_empty_results_and_reopen_gated() {
+        let source = crate::test_package::docx(
+            "<w:p><w:bookmarkStart w:id='1' w:name='Target'/><w:r><w:t>Text</w:t></w:r><w:bookmarkEnd w:id='1'/></w:p><w:p><w:r><w:rPr><w:b/></w:rPr></w:r></w:p>",
+            None,
+        );
+        let mut doc = Document::from_bytes(source.clone()).unwrap();
+        let at = RunPosition::EndOf(doc.paragraph(1).unwrap().para_ref());
+        let fields = [
+            (
+                FieldSpec::Ref {
+                    bookmark: "Target".into(),
+                    hyperlink: true,
+                },
+                "REF",
+                r#" REF "Target" \h "#,
+            ),
+            (
+                FieldSpec::PageRef {
+                    bookmark: "Target".into(),
+                    hyperlink: false,
+                },
+                "PAGEREF",
+                r#" PAGEREF "Target" "#,
+            ),
+            (
+                FieldSpec::Seq {
+                    identifier: "Figure".into(),
+                },
+                "SEQ",
+                r#" SEQ "Figure" "#,
+            ),
+            (
+                FieldSpec::Toc {
+                    levels: (1, 3),
+                    hyperlinks: true,
+                },
+                "TOC",
+                r#" TOC \o "1-3" \h "#,
+            ),
+        ];
+        for (spec, _, _) in &fields {
+            std::assert_matches!(doc.insert_field(at, spec.clone()), Err(Error::StaleFieldRisk { .. }));
+            assert_eq!(doc.to_bytes().unwrap(), source);
+        }
+        for (spec, _, _) in &fields {
+            doc.insert_dirty_field(at, spec.clone()).unwrap();
+            doc.write_gate().unwrap();
+        }
+        let saved = doc.to_bytes().unwrap();
+        let settings = |bytes| {
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+            std::io::read_to_string(zip.by_name("word/settings.xml").unwrap()).unwrap()
+        };
+        assert_eq!(settings(&source), settings(&saved));
+        let doc = Document::from_bytes(saved).unwrap();
+        std::assert_matches!(doc.write_gate(), Err(Error::StaleFieldRisk { .. }));
+        assert_eq!(
+            FieldScan::scan(doc.story_root_node(StoryIndex::MAIN)),
+            fields.iter().map(|(_, key, _)| *key).collect::<Vec<_>>(),
+        );
+        let paragraph = doc.paragraph(1).unwrap();
+        let runs: Vec<_> = paragraph.raw().elements().skip(1).collect();
+        assert_eq!(runs.len(), 4 * fields.len());
+        for (group, (_, _, instruction)) in runs.as_chunks::<4>().0.iter().zip(fields) {
+            for (pos, run) in group.iter().enumerate() {
+                assert!(run.is(w("r")));
+                let children: Vec<_> = run.elements().collect();
+                assert_eq!(children.len(), 2);
+                assert!(children[0].is(w("rPr")));
+                let child = children[1];
+                if pos == 1 {
+                    assert!(child.is(w("instrText")));
+                    assert_eq!(child.text(), instruction);
+                } else {
+                    assert!(child.is(w("fldChar")));
+                    assert_eq!(child.attr(w("fldCharType")), Some(["begin", "", "separate", "end"][pos]));
+                    assert_eq!(child.attr(w("dirty")), (pos == 0).then_some("true"));
+                }
+            }
+        }
+    }
 
     #[test]
     fn scanner_classifies_all_inserted_fields() {

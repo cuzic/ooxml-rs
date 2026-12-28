@@ -7,7 +7,7 @@ mod common;
 use std::assert_matches;
 
 use common::*;
-use ooxml_docx::{Document, DrawingId, Error, HyperlinkTarget, ImageSize, ParaRef, RunPosition, RunRef, StoryIndex};
+use ooxml_docx::{Document, DrawingId, Error, HyperlinkTarget, ImageOptions, ImageSize, ParaRef, RunPosition, RunRef, StoryIndex};
 
 /// A 4×2 PNG (header only: the sniffer reads IHDR and pHYs), 144 dpi.
 fn png() -> Vec<u8> {
@@ -351,5 +351,83 @@ fn equivalent_target_still_requires_matching_media_type_and_bytes() {
         assert_eq!(part(&saved, "word/media/image1.png"), original_image);
         assert_eq!(part(&saved, "word/media/image2.png"), image);
         assert!(body_of(&doc).contains(r#"r:embed="rId2""#));
+    }
+}
+
+fn bmp(width: i32, height: i32, x: i32, y: i32) -> Vec<u8> {
+    let mut bytes = vec![0; 54];
+    bytes[..2].copy_from_slice(b"BM");
+    for (offset, value) in [(14, 40), (18, width), (22, height), (38, x), (42, y)] {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn dg8_bmp_dimensions() {
+    for (height, x, y, extent) in [
+        (2, 0, 0, r#"cx="38100" cy="19050""#),
+        (-2, 5670, 3780, r#"cx="25400" cy="19050""#),
+    ] {
+        let mut doc = open("<w:p/>");
+        doc.insert_image_with(RunPosition::EndOf(p(0)), &bmp(4, height, x, y), &ImageOptions::default()).unwrap();
+        assert_eq!(doc.package().content_type("word/media/image1.bmp"), Some("image/bmp"));
+        let xml = body_of(&doc);
+        assert!(xml.contains(&format!("<wp:extent {extent}/>")), "{xml}");
+        assert!(xml.contains("<pic:spPr><a:xfrm>"));
+    }
+}
+
+#[test]
+fn dg8_transforms() {
+    for (rotation, horizontal, expected) in [
+        (i32::MIN, true, r#"rot="-2147483648" flipH="1""#),
+        (i32::MAX, false, r#"rot="2147483647" flipV="1""#),
+    ] {
+        let mut doc = open("<w:p/>");
+        let options = ImageOptions { rotation, flip_horizontal: horizontal, flip_vertical: !horizontal, ..Default::default() };
+        doc.insert_image_with(RunPosition::EndOf(p(0)), &gif(), &options).unwrap();
+        let xml = body_of(&doc);
+        assert!(xml.contains(&format!("<pic:spPr><a:xfrm {expected}>")), "{xml}");
+    }
+}
+
+#[test]
+fn dg8_refusals() {
+    let at = RunPosition::EndOf(p(0));
+    let mut doc = open("<w:p/>");
+    let options = ImageOptions::default();
+    for bytes in [bmp(0, 2, 0, 0), bmp(-1, 2, 0, 0), bmp(4, 0, 0, 0), bmp(4, 2, 0, 0)[..53].to_vec()] {
+        assert_matches!(refused(&mut doc, |d| d.insert_image_with(at, &bytes, &options)), Error::UnsupportedImage);
+    }
+    let invalid = ImageOptions { size: ImageSize::Emu { cx: 1, cy: u64::MAX }, ..Default::default() };
+    assert_matches!(refused(&mut doc, |d| d.insert_image_with(at, &gif(), &invalid)), Error::InvalidValue { .. });
+    let mut doc = open(r#"<w:p><w:fldSimple w:instr="CITATION x"><w:r><w:t>x</w:t></w:r></w:fldSimple></w:p>"#);
+    assert_matches!(refused(&mut doc, |d| d.insert_image_with(at, &gif(), &options)), Error::StaleFieldRisk { .. });
+}
+
+#[test]
+fn dg8_story_relationships() {
+    let main = document_xml("<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p/>");
+    let input = package(&main, &[
+        ("header", "header1.xml", &story_xml("hdr", "<w:p/>")),
+        ("footer", "footer1.xml", &story_xml("ftr", "<w:p/>")),
+        ("footnotes", "footnotes.xml", &story_xml("footnotes", r#"<w:footnote w:id="1"><w:p/></w:footnote>"#)),
+        ("endnotes", "endnotes.xml", &story_xml("endnotes", r#"<w:endnote w:id="1"><w:p/></w:endnote>"#)),
+    ]);
+    let mut doc = Document::from_bytes(input).unwrap();
+    let stories: Vec<_> = doc.stories().map(|s| s.index()).collect();
+    for story in stories {
+        doc.insert_image_with(RunPosition::EndOf(ParaRef::new(story, 0)), &png(), &ImageOptions::default()).unwrap();
+    }
+    doc.insert_image(RunPosition::EndOf(p(1)), &png(), ImageSize::Auto, "").unwrap();
+    let doc = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+    assert_eq!(doc.package().part_names().filter(|n| n.starts_with("word/media/")).count(), 1);
+    assert!(body_of(&doc).contains("<w:tc><w:p><w:r><w:drawing>"));
+    for name in ["document", "header1", "footer1", "footnotes", "endnotes"] {
+        let rels = read(&doc, &format!("word/_rels/{name}.xml.rels"));
+        assert_eq!(rels.matches(r#"relationships/image" Target="media/image1.png""#).count(), 1, "{name}: {rels}");
+        let xml = read(&doc, &format!("word/{name}.xml"));
+        assert_eq!(xml.matches("r:embed=").count(), if name == "document" { 2 } else { 1 }, "{name}");
     }
 }
