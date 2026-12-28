@@ -689,6 +689,10 @@ pub(crate) struct ContainerPlan {
 }
 
 impl ContainerPlan {
+    pub(crate) fn has_nested_children(&self) -> bool {
+        self.props.iter().any(|op| op.children.as_ref().is_some_and(|c| !c.is_empty()))
+    }
+
     /// Does the plan only remove (elements or attributes)? Only then can it
     /// leave its container empty, and the empty container be removed.
     pub(crate) fn removes_only(&self) -> bool {
@@ -1531,7 +1535,7 @@ impl Document {
         self.with_para(p, |para| {
             // Replacements start from an empty property, so only depth and
             // prefix binding can prevent inserting the planned children.
-            if plan.props.iter().any(|op| op.children.as_ref().is_some_and(|c| !c.is_empty()))
+            if plan.has_nested_children()
                 && para.path().len() + 4 > max_depth
             {
                 return Err(Error::Core(ooxml_core::Error::TooDeep { limit: max_depth, position: 0 }));

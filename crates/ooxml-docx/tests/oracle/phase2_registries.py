@@ -27,6 +27,12 @@ def check(directory):
 
     check_controls(Path(directory))
     check_fields(Path(directory))
+    paragraph = read(Path(directory) / "55-formatted-runs.docx").paragraphs[0]
+    assert paragraph.text == "Bold\tItalicNext"
+    first, second = paragraph.runs
+    assert first.bold and str(first.font.color.rgb) == "123456"
+    assert second.italic
+    assert second._r.xpath('./w:br/@w:type') == ["page"]
 
 
 def check_controls(directory):

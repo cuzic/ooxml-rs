@@ -21,7 +21,198 @@ use crate::names::is;
 use crate::replace::mark_run_properties;
 use crate::story::{ParaRef, RunRef, StoryIndex, StoryKind};
 use crate::styles::StyleKind;
-use crate::text::map_text;
+use crate::text::{Piece, map_text};
+use crate::format::{ContainerPlan, ParagraphFormat, RunFormat, apply_ppr, apply_rpr, plan_paragraph, plan_run};
+
+/// A break within a run (w:br).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BreakKind {
+    /// Continue on the next line.
+    Line,
+    /// Continue on the next page.
+    Page,
+    /// Continue in the next column.
+    Column,
+}
+
+/// Ordered content of a new run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RunPiece {
+    /// Nonempty text. Tabs and newlines become tab and line break elements.
+    Text(String),
+    /// An explicit tab.
+    Tab,
+    /// An explicit break.
+    Break(BreakKind),
+}
+
+/// A run to insert with optional character style and direct formatting.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewRun {
+    /// At least one piece is required.
+    pub pieces: Vec<RunPiece>,
+    /// Existing character style id.
+    pub style: Option<String>,
+    /// Direct run properties.
+    pub format: RunFormat,
+}
+
+/// A paragraph to insert, empty by default.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewParagraph {
+    /// Existing paragraph style id.
+    pub style: Option<String>,
+    /// Direct paragraph properties.
+    pub format: ParagraphFormat,
+    /// Runs in document order.
+    pub runs: Vec<NewRun>,
+}
+
+enum Content {
+    Plain(Piece),
+    TypedBreak(&'static str),
+}
+
+struct PlannedRun<'a> {
+    style: Option<&'a str>,
+    format: ContainerPlan,
+    content: Vec<Content>,
+}
+
+impl PlannedRun<'_> {
+    fn write(&self, mut run: LensMut<'_, R>) -> Result<()> {
+        if self.style.is_some() || !self.format.props.is_empty() {
+            let mut props = run.insert::<RunProperties>()?;
+            if let Some(id) = self.style {
+                props.insert::<RunStyle>()?.set_attr(w("val"), id)?;
+            }
+            for op in &self.format.props {
+                apply_rpr(&mut props, op)?;
+            }
+        }
+        for piece in &self.content {
+            match piece {
+                Content::Plain(piece) => crate::document::append_piece(&mut run, piece)?,
+                Content::TypedBreak(kind) => run.insert::<wml::Break>()?.set_attr(wml::Break::ATTR_W_TYPE, kind)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct ParagraphPlan<'a> {
+    format: ContainerPlan,
+    runs: Vec<PlannedRun<'a>>,
+}
+
+impl ParagraphPlan<'_> {
+    fn write(&self, p: &mut LensMut<'_, P>) -> Result<()> {
+        if !self.format.props.is_empty() {
+            let mut props = p.get_or_insert::<ParagraphProperties>()?;
+            for op in &self.format.props {
+                apply_ppr(&mut props, op)?;
+            }
+        }
+        for run in &self.runs {
+            run.write(p.insert::<R>()?)?;
+        }
+        Ok(())
+    }
+}
+
+impl Document {
+    fn plan_new_runs<'a>(&self, runs: &'a [NewRun]) -> Result<Vec<PlannedRun<'a>>> {
+        let mut plans = Vec::with_capacity(runs.len());
+        for run in runs {
+            if run.pieces.is_empty() {
+                return Err(Error::InvalidValue { what: "run pieces", value: String::new() });
+            }
+            if let Some(id) = &run.style {
+                self.resolve_style(id, StyleKind::Character)?;
+            }
+            let mut content = Vec::new();
+            for piece in &run.pieces {
+                match piece {
+                    RunPiece::Text(text) => {
+                        if text.is_empty() {
+                            return Err(Error::InvalidValue { what: "run text", value: String::new() });
+                        }
+                        content.extend(map_text(text)?.into_iter().map(Content::Plain));
+                    }
+                    RunPiece::Tab => content.push(Content::Plain(Piece::Tab)),
+                    RunPiece::Break(BreakKind::Line) => content.push(Content::Plain(Piece::Br)),
+                    RunPiece::Break(BreakKind::Page) => content.push(Content::TypedBreak("page")),
+                    RunPiece::Break(BreakKind::Column) => content.push(Content::TypedBreak("column")),
+                }
+            }
+            plans.push(PlannedRun { style: run.style.as_deref(), format: plan_run(None, &run.format)?, content });
+        }
+        Ok(plans)
+    }
+
+    // New containers have no existing slots or namespace overrides. Check
+    // the deepest descendant and any attribute prefix at the insertion site.
+    fn check_new_content(&self, story: StoryIndex, path: &[usize], runs: &[PlannedRun<'_>], props: Option<&ContainerPlan>) -> Result<()> {
+        let formatted = runs.iter().any(|r| r.style.is_some() || !r.format.props.is_empty());
+        for plan in props.into_iter().chain(runs.iter().map(|r| &r.format)) {
+            self.check_prefixes(story, path, None, plan)?;
+        }
+        let attributes = runs.iter().any(|r| {
+            r.style.is_some() || r.content.iter().any(|c| matches!(c, Content::TypedBreak(_)))
+        });
+        if attributes && !crate::format::wml_prefix_in_scope(self.story_root_node(story), path) {
+            return Err(ooxml_core::Error::NamespaceNotInScope(NS_W.into()).into());
+        }
+        let paragraph_depth = path.len() + 1 + usize::from(props.is_some());
+        let extra = if formatted || props.is_some_and(ContainerPlan::has_nested_children) {
+            3
+        } else if !runs.is_empty() || props.is_some_and(|p| !p.props.is_empty()) {
+            2
+        } else {
+            0
+        };
+        let limit = self.pkg.parse_options().max_depth;
+        if paragraph_depth + extra > limit {
+            return Err(ooxml_core::Error::TooDeep { limit, position: 0 }.into());
+        }
+        Ok(())
+    }
+
+    /// Inserts a formatted paragraph with the placement and structural
+    /// checks of [Self::insert_paragraph]. An empty paragraph is allowed.
+    pub fn insert_paragraph_with(&mut self, place: Place, p: &NewParagraph) -> Result<ParaRef> {
+        let spec = p.style.clone().map_or(ParagraphSpec::Plain, ParagraphSpec::Style);
+        self.insert_paragraph_inner(place, "", &spec, Some(p))
+    }
+
+    /// Inserts a nonempty sequence of runs and returns the first new run.
+    /// Page and column breaks require the structure gate, other runs the
+    /// text gate. Empty pieces or text return [Error::InvalidValue].
+    pub fn insert_runs(&mut self, at: RunPosition, runs: &[NewRun]) -> Result<RunRef> {
+        let structural = runs.iter().flat_map(|r| &r.pieces)
+            .any(|piece| matches!(piece, RunPiece::Break(BreakKind::Page | BreakKind::Column)));
+        self.write_gate_for(if structural { Operation::Structure } else { Operation::Text })?;
+        if runs.is_empty() {
+            return Err(Error::InvalidValue { what: "runs", value: String::new() });
+        }
+        let para = at.para();
+        let (path, slot, first) = self.run_insertion_point(at)?;
+        let plans = self.plan_new_runs(runs)?;
+        self.check_new_content(para.story, &path, &plans, None)?;
+        let id = &self.stories[para.story.0].id;
+        let mut p = para_lens(self.pkg.xml_part_mut(&id.part)?, id.kind, &path)?;
+        p.check_insert_by::<R>(before_slot_child(slot))?;
+        for (offset, plan) in plans.iter().enumerate() {
+            plan.write(p.insert_by::<R>(before_slot_child(slot.map(|k| k + offset)))?)?;
+        }
+        self.reindex(para.story);
+        self.bump(para);
+        Ok(RunRef::new(para, first))
+    }
+}
+
 
 const fn w(local: &'static str) -> QName {
     QName::new(NS_W, local)
@@ -304,6 +495,10 @@ impl Document {
     /// [`Error::DuplicateProperty`] and [`Error::InsideRevision`] for
     /// tracked mark conflicts.
     pub fn insert_paragraph(&mut self, place: Place, text: &str, spec: &ParagraphSpec) -> Result<ParaRef> {
+        self.insert_paragraph_inner(place, text, spec, None)
+    }
+
+    fn insert_paragraph_inner(&mut self, place: Place, text: &str, spec: &ParagraphSpec, rich: Option<&NewParagraph>) -> Result<ParaRef> {
         self.write_gate_for(Operation::Structure)?;
         let (anchor, before) = match place {
             Place::Before(p) => (p, true),
@@ -330,6 +525,15 @@ impl Document {
                 return Err(Error::Core(ooxml_core::Error::NamespaceNotInScope(NS_W.into())));
             }
         }
+        let plan = if let Some(p) = rich {
+            let inherited = |el, attr| self.inherited_ppr_attr(p.style.as_deref(), el, attr);
+            let format = plan_paragraph(None, &p.format, &inherited)?;
+            let runs = self.plan_new_runs(&p.runs)?;
+            self.check_new_content(anchor.story, &parent_path, &runs, Some(&format))?;
+            Some(ParagraphPlan { format, runs })
+        } else {
+            None
+        };
         let kind = self.stories[anchor.story.0].id.kind;
         let part = self.stories[anchor.story.0].id.part.clone();
         // Prepare both copies from the neighbour before touching the story.
@@ -352,7 +556,7 @@ impl Document {
             None
         };
         if move_section {
-            let index = self.append_moving_section(&pieces, spec, copies.as_ref())?;
+            let index = self.append_moving_section(&pieces, spec, copies.as_ref(), plan.as_ref())?;
             return Ok(ParaRef::new(StoryIndex::MAIN, index));
         }
         let copy = copies.as_ref().and_then(|copies| copies.paragraph.as_ref());
@@ -381,6 +585,9 @@ impl Document {
             let pos = if before { target } else { next_slot_sibling(l.node(), target) };
             let mut p = l.insert_at::<P>(pos)?;
             write_paragraph_properties(&mut p, spec, copy)?;
+            if let Some(plan) = &plan {
+                plan.write(&mut p)?;
+            }
             write_paragraph_text(&mut p, &pieces, run_props)?;
         });
         let new = ParaRef::new(anchor.story, if before { anchor.index } else { anchor.index + 1 });
@@ -713,6 +920,7 @@ impl Document {
         pieces: &[crate::text::Piece],
         spec: &ParagraphSpec,
         copies: Option<&ParagraphCopies>,
+        plan: Option<&ParagraphPlan<'_>>,
     ) -> Result<usize> {
         let index = &self.stories[0].index;
         let last = index.paragraphs.last().expect("A2 implies a last paragraph");
@@ -788,6 +996,9 @@ impl Document {
             let at = next_slot_sibling(body.node(), item);
             let mut p = body.insert_at::<P>(at)?;
             write_paragraph_properties(&mut p, spec, properties)?;
+            if let Some(plan) = plan {
+                plan.write(&mut p)?;
+            }
             {
                 let mut ppr = p.get_or_insert::<ParagraphProperties>()?;
                 let mut sect = ppr.insert_detached(&copy)?;
