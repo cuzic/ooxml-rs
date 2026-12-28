@@ -87,6 +87,8 @@ macro_rules! lexical_enum {
     };
 }
 
+pub(crate) use lexical_enum;
+
 lexical_enum!(
     /// `ST_Border` line styles (excluding art borders).
     BorderStyle {

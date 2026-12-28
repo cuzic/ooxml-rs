@@ -105,7 +105,7 @@ pub use error::__surface_kinds;
 pub use fields::Operation;
 pub use insert_field::FieldSpec;
 pub use notes::NoteId;
-pub use numbering::{ListTemplate, NumId};
+pub use numbering::{AbstractNumId, LevelSpec, LevelSuffix, ListTemplate, NumId, NumberFormat};
 pub use format::{
     Border, BorderStyle, Lang, ParagraphBorders, Shading, ShadingPattern, TabKind, TabLeader, TabStop,
     Alignment, Color, FirstLine, FontSlots, HalfPoints, Highlight, LineSpacing, ParagraphFormat, Prop, RunFormat,

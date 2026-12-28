@@ -1114,3 +1114,19 @@ The schema admits the full u32 input range for percentages, twips and heights.
 Empty dimensions and zero spans give `InvalidValue`. A row must cover exactly
 the grid and each continuation must match the start column and span of a restart
 or continuation immediately above it, otherwise insertion returns `InconsistentGrid`.
+
+### Post-acceptance note — ADR-0038 G6
+
+§5a gains two Structure operations. `add_abstract_numbering(&[LevelSpec])`
+returns an `AbstractNumId` and creates the numbering part if needed. It writes
+only the specified levels in ascending order, with built-in `NumberFormat`
+values (excluding custom), optional `LevelSuffix`, alignment, start, legal
+numbering and paragraph/run formatting planned against empty containers.
+Its deterministic nsid is the first unused eight-digit hexadecimal value
+starting at 1, with zero last. `create_list` retains random nsids.
+`add_numbering_instance(AbstractNumId, &[(u8, u32)])` returns a fresh `NumId`
+with start overrides in level order. A missing or ambiguous definition gives
+`InvalidNumbering`. Empty definitions, repeated or out-of-range levels (0–8),
+starts exceeding i32::MAX and numeric references outside %1–%9 give
+`InvalidValue`. Invalid XML characters give `InvalidXmlChar`. Existing format,
+registry and write gate refusals apply before committing either operation.

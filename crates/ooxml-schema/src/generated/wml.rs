@@ -953,6 +953,30 @@ impl ooxml_core::EnumType for TableLayoutValues {
         self as usize
     }
 }
+/// `w:ST_LevelSuffix` — LevelSuffixValues.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LevelSuffixValues {
+    /// `tab`
+    Tab,
+    /// `space`
+    Space,
+    /// `nothing`
+    Nothing,
+}
+impl ooxml_core::EnumType for LevelSuffixValues {
+    const VALUES: &'static [&'static str] = &["tab", "space", "nothing"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::Tab),
+            1 => Some(Self::Space),
+            2 => Some(Self::Nothing),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
 /// `w:ST_MultiLevelType` — MultiLevelValues.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MultiLevelValues {
@@ -11655,6 +11679,57 @@ impl<'a> LevelJustificationViewMut<'a> {
         self.0.remove_attr(LevelJustification::ATTR_W_VAL)
     }
 }
+/// `w:CT_LevelSuffix/w:suff` — Content Between Numbering Symbol and Paragraph Text.
+#[derive(Debug)]
+pub enum LevelSuffix {}
+impl LevelSuffix {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for LevelSuffix {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "suff");
+    const SDK_NAME: &'static str = "w:CT_LevelSuffix/w:suff";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: LevelSuffix::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <LevelSuffixValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`LevelSuffix`].
+#[derive(Clone, Debug)]
+pub struct LevelSuffixView<'a>(pub ooxml_core::Lens<'a, LevelSuffix>);
+impl<'a> LevelSuffixView<'a> {
+    /// `w:val` — Character Type Between Numbering and Text
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, LevelSuffixValues>> {
+        self.0.attr_enum(LevelSuffix::ATTR_W_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`LevelSuffix`]. Reads go through [`LevelSuffixViewMut::as_view`].
+#[derive(Debug)]
+pub struct LevelSuffixViewMut<'a>(pub ooxml_core::LensMut<'a, LevelSuffix>);
+impl<'a> LevelSuffixViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> LevelSuffixView<'_> {
+        LevelSuffixView(self.0.as_lens())
+    }
+    /// Sets `w:val` — Character Type Between Numbering and Text
+    pub fn set_val(&mut self, v: LevelSuffixValues) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(LevelSuffix::ATTR_W_VAL, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(LevelSuffix::ATTR_W_VAL)
+    }
+}
 /// `w:CT_LevelText/w:lvlText` — Numbering Level Text.
 #[derive(Debug)]
 pub enum LevelText {}
@@ -12066,10 +12141,13 @@ impl ooxml_core::ElementSpec for Level {
     );
 }
 impl ooxml_core::ChildOf<Level> for LevelJustification {}
+impl ooxml_core::ChildOf<Level> for LevelSuffix {}
 impl ooxml_core::ChildOf<Level> for LevelText {}
 impl ooxml_core::ChildOf<Level> for StartNumberingValue {}
 impl ooxml_core::ChildOf<Level> for NumberingFormat {}
+impl ooxml_core::ChildOf<Level> for IsLegalNumberingStyle {}
 impl ooxml_core::ChildOf<Level> for PreviousParagraphProperties {}
+impl ooxml_core::ChildOf<Level> for NumberingSymbolRunProperties {}
 /// Read-only view of [`Level`].
 #[derive(Clone, Debug)]
 pub struct LevelView<'a>(pub ooxml_core::Lens<'a, Level>);
@@ -12090,6 +12168,10 @@ impl<'a> LevelView<'a> {
     pub fn level_justification(&self) -> Option<LevelJustificationView<'a>> {
         self.0.child::<LevelJustification>().map(LevelJustificationView)
     }
+    /// First `w:suff` child.
+    pub fn level_suffix(&self) -> Option<LevelSuffixView<'a>> {
+        self.0.child::<LevelSuffix>().map(LevelSuffixView)
+    }
     /// First `w:lvlText` child.
     pub fn level_text(&self) -> Option<LevelTextView<'a>> {
         self.0.child::<LevelText>().map(LevelTextView)
@@ -12102,6 +12184,10 @@ impl<'a> LevelView<'a> {
     pub fn numbering_format(&self) -> Option<NumberingFormatView<'a>> {
         self.0.child::<NumberingFormat>().map(NumberingFormatView)
     }
+    /// First `w:isLgl` child.
+    pub fn is_legal_numbering_style(&self) -> Option<IsLegalNumberingStyleView<'a>> {
+        self.0.child::<IsLegalNumberingStyle>().map(IsLegalNumberingStyleView)
+    }
     /// First `w:pPr` child.
     pub fn previous_paragraph_properties(
         &self,
@@ -12109,6 +12195,14 @@ impl<'a> LevelView<'a> {
         self.0
             .child::<PreviousParagraphProperties>()
             .map(PreviousParagraphPropertiesView)
+    }
+    /// First `w:rPr` child.
+    pub fn numbering_symbol_run_properties(
+        &self,
+    ) -> Option<NumberingSymbolRunPropertiesView<'a>> {
+        self.0
+            .child::<NumberingSymbolRunProperties>()
+            .map(NumberingSymbolRunPropertiesView)
     }
     /// The underlying raw node.
     pub fn raw(&self) -> &'a ooxml_core::RawNode {
@@ -12161,6 +12255,20 @@ impl<'a> LevelViewMut<'a> {
     pub fn remove_level_justification(&mut self) -> bool {
         self.0.remove::<LevelJustification>()
     }
+    /// First `w:suff` child, mutably.
+    pub fn level_suffix_mut(&mut self) -> Option<LevelSuffixViewMut<'_>> {
+        self.0.child_mut::<LevelSuffix>().map(LevelSuffixViewMut)
+    }
+    /// Existing `w:suff` child, or a new one in schema position.
+    pub fn get_or_insert_level_suffix(
+        &mut self,
+    ) -> Result<LevelSuffixViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<LevelSuffix>().map(LevelSuffixViewMut)
+    }
+    /// Removes the first `w:suff` child.
+    pub fn remove_level_suffix(&mut self) -> bool {
+        self.0.remove::<LevelSuffix>()
+    }
     /// First `w:lvlText` child, mutably.
     pub fn level_text_mut(&mut self) -> Option<LevelTextViewMut<'_>> {
         self.0.child_mut::<LevelText>().map(LevelTextViewMut)
@@ -12205,6 +12313,22 @@ impl<'a> LevelViewMut<'a> {
     pub fn remove_numbering_format(&mut self) -> bool {
         self.0.remove::<NumberingFormat>()
     }
+    /// First `w:isLgl` child, mutably.
+    pub fn is_legal_numbering_style_mut(
+        &mut self,
+    ) -> Option<IsLegalNumberingStyleViewMut<'_>> {
+        self.0.child_mut::<IsLegalNumberingStyle>().map(IsLegalNumberingStyleViewMut)
+    }
+    /// Existing `w:isLgl` child, or a new one in schema position.
+    pub fn get_or_insert_is_legal_numbering_style(
+        &mut self,
+    ) -> Result<IsLegalNumberingStyleViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<IsLegalNumberingStyle>().map(IsLegalNumberingStyleViewMut)
+    }
+    /// Removes the first `w:isLgl` child.
+    pub fn remove_is_legal_numbering_style(&mut self) -> bool {
+        self.0.remove::<IsLegalNumberingStyle>()
+    }
     /// First `w:pPr` child, mutably.
     pub fn previous_paragraph_properties_mut(
         &mut self,
@@ -12224,6 +12348,26 @@ impl<'a> LevelViewMut<'a> {
     /// Removes the first `w:pPr` child.
     pub fn remove_previous_paragraph_properties(&mut self) -> bool {
         self.0.remove::<PreviousParagraphProperties>()
+    }
+    /// First `w:rPr` child, mutably.
+    pub fn numbering_symbol_run_properties_mut(
+        &mut self,
+    ) -> Option<NumberingSymbolRunPropertiesViewMut<'_>> {
+        self.0
+            .child_mut::<NumberingSymbolRunProperties>()
+            .map(NumberingSymbolRunPropertiesViewMut)
+    }
+    /// Existing `w:rPr` child, or a new one in schema position.
+    pub fn get_or_insert_numbering_symbol_run_properties(
+        &mut self,
+    ) -> Result<NumberingSymbolRunPropertiesViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<NumberingSymbolRunProperties>()
+            .map(NumberingSymbolRunPropertiesViewMut)
+    }
+    /// Removes the first `w:rPr` child.
+    pub fn remove_numbering_symbol_run_properties(&mut self) -> bool {
+        self.0.remove::<NumberingSymbolRunProperties>()
     }
 }
 /// `w:CT_Markup/w:commentReference` — Comment Content Reference Mark.
@@ -13740,6 +13884,68 @@ impl<'a> ItalicComplexScriptViewMut<'a> {
     /// Removes `w:val`.
     pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(ItalicComplexScript::ATTR_W_VAL)
+    }
+}
+/// `w:CT_OnOff/w:isLgl` — Display All Levels Using Arabic Numerals.
+#[derive(Debug)]
+pub enum IsLegalNumberingStyle {}
+impl IsLegalNumberingStyle {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for IsLegalNumberingStyle {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "isLgl");
+    const SDK_NAME: &'static str = "w:CT_OnOff/w:isLgl";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: IsLegalNumberingStyle::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`IsLegalNumberingStyle`].
+#[derive(Clone, Debug)]
+pub struct IsLegalNumberingStyleView<'a>(
+    pub ooxml_core::Lens<'a, IsLegalNumberingStyle>,
+);
+impl<'a> IsLegalNumberingStyleView<'a> {
+    /// `w:val` — On/Off Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                IsLegalNumberingStyle::ATTR_W_VAL,
+                "true",
+                ooxml_core::value::parse_on_off,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`IsLegalNumberingStyle`]. Reads go through [`IsLegalNumberingStyleViewMut::as_view`].
+#[derive(Debug)]
+pub struct IsLegalNumberingStyleViewMut<'a>(
+    pub ooxml_core::LensMut<'a, IsLegalNumberingStyle>,
+);
+impl<'a> IsLegalNumberingStyleViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> IsLegalNumberingStyleView<'_> {
+        IsLegalNumberingStyleView(self.0.as_lens())
+    }
+    /// Sets `w:val` — On/Off Value (default `true`)
+    pub fn set_val(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0
+            .set_attr(
+                IsLegalNumberingStyle::ATTR_W_VAL,
+                ooxml_core::value::format_bool(v),
+            )
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(IsLegalNumberingStyle::ATTR_W_VAL)
     }
 }
 /// `w:CT_OnOff/w:keepLines` — Defines the KeepLines Class.
@@ -19242,6 +19448,617 @@ impl<'a> RunPropertiesChangeViewMut<'a> {
     /// Removes the first `w:rPr` child.
     pub fn remove_previous_run_properties(&mut self) -> bool {
         self.0.remove::<PreviousRunProperties>()
+    }
+}
+/// `w:CT_RPrList/w:rPr` — Numbering Symbol Run Properties.
+#[derive(Debug)]
+pub enum NumberingSymbolRunProperties {}
+impl ooxml_core::ElementSpec for NumberingSymbolRunProperties {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "rPr");
+    const SDK_NAME: &'static str = "w:CT_RPrList/w:rPr";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "rFonts")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "b")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "bCs")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "i")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "iCs")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "caps")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "smallCaps")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "strike")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "dstrike")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "outline")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "shadow")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "emboss")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "imprint")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "noProof")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "snapToGrid")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "vanish")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "webHidden")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "color")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "spacing")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "w")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "kern")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "position")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "sz")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "szCs")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "u")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "effect")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "bdr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "shd")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "fitText")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "vertAlign")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "rtl")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "cs")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "em")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "lang")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "eastAsianLayout")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "specVanish")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for Border {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for Color {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for RunFonts {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for Kern {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for FontSize {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for FontSizeComplexScript {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for Languages {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for Bold {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for BoldComplexScript {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for Caps {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for DoubleStrike {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for Italic {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for ItalicComplexScript {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for SmallCaps {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for Strike {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for Shading {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for Spacing {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for Underline {}
+impl ooxml_core::ChildOf<NumberingSymbolRunProperties> for VerticalTextAlignment {}
+/// Read-only view of [`NumberingSymbolRunProperties`].
+#[derive(Clone, Debug)]
+pub struct NumberingSymbolRunPropertiesView<'a>(
+    pub ooxml_core::Lens<'a, NumberingSymbolRunProperties>,
+);
+impl<'a> NumberingSymbolRunPropertiesView<'a> {
+    /// First `w:bdr` child.
+    pub fn border(&self) -> Option<BorderView<'a>> {
+        self.0.child::<Border>().map(BorderView)
+    }
+    /// First `w:color` child.
+    pub fn color(&self) -> Option<ColorView<'a>> {
+        self.0.child::<Color>().map(ColorView)
+    }
+    /// First `w:rFonts` child.
+    pub fn run_fonts(&self) -> Option<RunFontsView<'a>> {
+        self.0.child::<RunFonts>().map(RunFontsView)
+    }
+    /// First `w:kern` child.
+    pub fn kern(&self) -> Option<KernView<'a>> {
+        self.0.child::<Kern>().map(KernView)
+    }
+    /// First `w:sz` child.
+    pub fn font_size(&self) -> Option<FontSizeView<'a>> {
+        self.0.child::<FontSize>().map(FontSizeView)
+    }
+    /// First `w:szCs` child.
+    pub fn font_size_complex_script(&self) -> Option<FontSizeComplexScriptView<'a>> {
+        self.0.child::<FontSizeComplexScript>().map(FontSizeComplexScriptView)
+    }
+    /// First `w:lang` child.
+    pub fn languages(&self) -> Option<LanguagesView<'a>> {
+        self.0.child::<Languages>().map(LanguagesView)
+    }
+    /// First `w:b` child.
+    pub fn bold(&self) -> Option<BoldView<'a>> {
+        self.0.child::<Bold>().map(BoldView)
+    }
+    /// First `w:bCs` child.
+    pub fn bold_complex_script(&self) -> Option<BoldComplexScriptView<'a>> {
+        self.0.child::<BoldComplexScript>().map(BoldComplexScriptView)
+    }
+    /// First `w:caps` child.
+    pub fn caps(&self) -> Option<CapsView<'a>> {
+        self.0.child::<Caps>().map(CapsView)
+    }
+    /// First `w:dstrike` child.
+    pub fn double_strike(&self) -> Option<DoubleStrikeView<'a>> {
+        self.0.child::<DoubleStrike>().map(DoubleStrikeView)
+    }
+    /// First `w:i` child.
+    pub fn italic(&self) -> Option<ItalicView<'a>> {
+        self.0.child::<Italic>().map(ItalicView)
+    }
+    /// First `w:iCs` child.
+    pub fn italic_complex_script(&self) -> Option<ItalicComplexScriptView<'a>> {
+        self.0.child::<ItalicComplexScript>().map(ItalicComplexScriptView)
+    }
+    /// First `w:smallCaps` child.
+    pub fn small_caps(&self) -> Option<SmallCapsView<'a>> {
+        self.0.child::<SmallCaps>().map(SmallCapsView)
+    }
+    /// First `w:strike` child.
+    pub fn strike(&self) -> Option<StrikeView<'a>> {
+        self.0.child::<Strike>().map(StrikeView)
+    }
+    /// First `w:shd` child.
+    pub fn shading(&self) -> Option<ShadingView<'a>> {
+        self.0.child::<Shading>().map(ShadingView)
+    }
+    /// First `w:spacing` child.
+    pub fn spacing(&self) -> Option<SpacingView<'a>> {
+        self.0.child::<Spacing>().map(SpacingView)
+    }
+    /// First `w:u` child.
+    pub fn underline(&self) -> Option<UnderlineView<'a>> {
+        self.0.child::<Underline>().map(UnderlineView)
+    }
+    /// First `w:vertAlign` child.
+    pub fn vertical_text_alignment(&self) -> Option<VerticalTextAlignmentView<'a>> {
+        self.0.child::<VerticalTextAlignment>().map(VerticalTextAlignmentView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`NumberingSymbolRunProperties`]. Reads go through [`NumberingSymbolRunPropertiesViewMut::as_view`].
+#[derive(Debug)]
+pub struct NumberingSymbolRunPropertiesViewMut<'a>(
+    pub ooxml_core::LensMut<'a, NumberingSymbolRunProperties>,
+);
+impl<'a> NumberingSymbolRunPropertiesViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> NumberingSymbolRunPropertiesView<'_> {
+        NumberingSymbolRunPropertiesView(self.0.as_lens())
+    }
+    /// First `w:bdr` child, mutably.
+    pub fn border_mut(&mut self) -> Option<BorderViewMut<'_>> {
+        self.0.child_mut::<Border>().map(BorderViewMut)
+    }
+    /// Existing `w:bdr` child, or a new one in schema position.
+    pub fn get_or_insert_border(
+        &mut self,
+    ) -> Result<BorderViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Border>().map(BorderViewMut)
+    }
+    /// Removes the first `w:bdr` child.
+    pub fn remove_border(&mut self) -> bool {
+        self.0.remove::<Border>()
+    }
+    /// First `w:color` child, mutably.
+    pub fn color_mut(&mut self) -> Option<ColorViewMut<'_>> {
+        self.0.child_mut::<Color>().map(ColorViewMut)
+    }
+    /// Existing `w:color` child, or a new one in schema position.
+    pub fn get_or_insert_color(
+        &mut self,
+    ) -> Result<ColorViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Color>().map(ColorViewMut)
+    }
+    /// Removes the first `w:color` child.
+    pub fn remove_color(&mut self) -> bool {
+        self.0.remove::<Color>()
+    }
+    /// First `w:rFonts` child, mutably.
+    pub fn run_fonts_mut(&mut self) -> Option<RunFontsViewMut<'_>> {
+        self.0.child_mut::<RunFonts>().map(RunFontsViewMut)
+    }
+    /// Existing `w:rFonts` child, or a new one in schema position.
+    pub fn get_or_insert_run_fonts(
+        &mut self,
+    ) -> Result<RunFontsViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<RunFonts>().map(RunFontsViewMut)
+    }
+    /// Removes the first `w:rFonts` child.
+    pub fn remove_run_fonts(&mut self) -> bool {
+        self.0.remove::<RunFonts>()
+    }
+    /// First `w:kern` child, mutably.
+    pub fn kern_mut(&mut self) -> Option<KernViewMut<'_>> {
+        self.0.child_mut::<Kern>().map(KernViewMut)
+    }
+    /// Existing `w:kern` child, or a new one in schema position.
+    pub fn get_or_insert_kern(&mut self) -> Result<KernViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Kern>().map(KernViewMut)
+    }
+    /// Removes the first `w:kern` child.
+    pub fn remove_kern(&mut self) -> bool {
+        self.0.remove::<Kern>()
+    }
+    /// First `w:sz` child, mutably.
+    pub fn font_size_mut(&mut self) -> Option<FontSizeViewMut<'_>> {
+        self.0.child_mut::<FontSize>().map(FontSizeViewMut)
+    }
+    /// Existing `w:sz` child, or a new one in schema position.
+    pub fn get_or_insert_font_size(
+        &mut self,
+    ) -> Result<FontSizeViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<FontSize>().map(FontSizeViewMut)
+    }
+    /// Removes the first `w:sz` child.
+    pub fn remove_font_size(&mut self) -> bool {
+        self.0.remove::<FontSize>()
+    }
+    /// First `w:szCs` child, mutably.
+    pub fn font_size_complex_script_mut(
+        &mut self,
+    ) -> Option<FontSizeComplexScriptViewMut<'_>> {
+        self.0.child_mut::<FontSizeComplexScript>().map(FontSizeComplexScriptViewMut)
+    }
+    /// Existing `w:szCs` child, or a new one in schema position.
+    pub fn get_or_insert_font_size_complex_script(
+        &mut self,
+    ) -> Result<FontSizeComplexScriptViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<FontSizeComplexScript>().map(FontSizeComplexScriptViewMut)
+    }
+    /// Removes the first `w:szCs` child.
+    pub fn remove_font_size_complex_script(&mut self) -> bool {
+        self.0.remove::<FontSizeComplexScript>()
+    }
+    /// First `w:lang` child, mutably.
+    pub fn languages_mut(&mut self) -> Option<LanguagesViewMut<'_>> {
+        self.0.child_mut::<Languages>().map(LanguagesViewMut)
+    }
+    /// Existing `w:lang` child, or a new one in schema position.
+    pub fn get_or_insert_languages(
+        &mut self,
+    ) -> Result<LanguagesViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Languages>().map(LanguagesViewMut)
+    }
+    /// Removes the first `w:lang` child.
+    pub fn remove_languages(&mut self) -> bool {
+        self.0.remove::<Languages>()
+    }
+    /// First `w:b` child, mutably.
+    pub fn bold_mut(&mut self) -> Option<BoldViewMut<'_>> {
+        self.0.child_mut::<Bold>().map(BoldViewMut)
+    }
+    /// Existing `w:b` child, or a new one in schema position.
+    pub fn get_or_insert_bold(&mut self) -> Result<BoldViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Bold>().map(BoldViewMut)
+    }
+    /// Removes the first `w:b` child.
+    pub fn remove_bold(&mut self) -> bool {
+        self.0.remove::<Bold>()
+    }
+    /// First `w:bCs` child, mutably.
+    pub fn bold_complex_script_mut(&mut self) -> Option<BoldComplexScriptViewMut<'_>> {
+        self.0.child_mut::<BoldComplexScript>().map(BoldComplexScriptViewMut)
+    }
+    /// Existing `w:bCs` child, or a new one in schema position.
+    pub fn get_or_insert_bold_complex_script(
+        &mut self,
+    ) -> Result<BoldComplexScriptViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<BoldComplexScript>().map(BoldComplexScriptViewMut)
+    }
+    /// Removes the first `w:bCs` child.
+    pub fn remove_bold_complex_script(&mut self) -> bool {
+        self.0.remove::<BoldComplexScript>()
+    }
+    /// First `w:caps` child, mutably.
+    pub fn caps_mut(&mut self) -> Option<CapsViewMut<'_>> {
+        self.0.child_mut::<Caps>().map(CapsViewMut)
+    }
+    /// Existing `w:caps` child, or a new one in schema position.
+    pub fn get_or_insert_caps(&mut self) -> Result<CapsViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Caps>().map(CapsViewMut)
+    }
+    /// Removes the first `w:caps` child.
+    pub fn remove_caps(&mut self) -> bool {
+        self.0.remove::<Caps>()
+    }
+    /// First `w:dstrike` child, mutably.
+    pub fn double_strike_mut(&mut self) -> Option<DoubleStrikeViewMut<'_>> {
+        self.0.child_mut::<DoubleStrike>().map(DoubleStrikeViewMut)
+    }
+    /// Existing `w:dstrike` child, or a new one in schema position.
+    pub fn get_or_insert_double_strike(
+        &mut self,
+    ) -> Result<DoubleStrikeViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<DoubleStrike>().map(DoubleStrikeViewMut)
+    }
+    /// Removes the first `w:dstrike` child.
+    pub fn remove_double_strike(&mut self) -> bool {
+        self.0.remove::<DoubleStrike>()
+    }
+    /// First `w:i` child, mutably.
+    pub fn italic_mut(&mut self) -> Option<ItalicViewMut<'_>> {
+        self.0.child_mut::<Italic>().map(ItalicViewMut)
+    }
+    /// Existing `w:i` child, or a new one in schema position.
+    pub fn get_or_insert_italic(
+        &mut self,
+    ) -> Result<ItalicViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Italic>().map(ItalicViewMut)
+    }
+    /// Removes the first `w:i` child.
+    pub fn remove_italic(&mut self) -> bool {
+        self.0.remove::<Italic>()
+    }
+    /// First `w:iCs` child, mutably.
+    pub fn italic_complex_script_mut(
+        &mut self,
+    ) -> Option<ItalicComplexScriptViewMut<'_>> {
+        self.0.child_mut::<ItalicComplexScript>().map(ItalicComplexScriptViewMut)
+    }
+    /// Existing `w:iCs` child, or a new one in schema position.
+    pub fn get_or_insert_italic_complex_script(
+        &mut self,
+    ) -> Result<ItalicComplexScriptViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<ItalicComplexScript>().map(ItalicComplexScriptViewMut)
+    }
+    /// Removes the first `w:iCs` child.
+    pub fn remove_italic_complex_script(&mut self) -> bool {
+        self.0.remove::<ItalicComplexScript>()
+    }
+    /// First `w:smallCaps` child, mutably.
+    pub fn small_caps_mut(&mut self) -> Option<SmallCapsViewMut<'_>> {
+        self.0.child_mut::<SmallCaps>().map(SmallCapsViewMut)
+    }
+    /// Existing `w:smallCaps` child, or a new one in schema position.
+    pub fn get_or_insert_small_caps(
+        &mut self,
+    ) -> Result<SmallCapsViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<SmallCaps>().map(SmallCapsViewMut)
+    }
+    /// Removes the first `w:smallCaps` child.
+    pub fn remove_small_caps(&mut self) -> bool {
+        self.0.remove::<SmallCaps>()
+    }
+    /// First `w:strike` child, mutably.
+    pub fn strike_mut(&mut self) -> Option<StrikeViewMut<'_>> {
+        self.0.child_mut::<Strike>().map(StrikeViewMut)
+    }
+    /// Existing `w:strike` child, or a new one in schema position.
+    pub fn get_or_insert_strike(
+        &mut self,
+    ) -> Result<StrikeViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Strike>().map(StrikeViewMut)
+    }
+    /// Removes the first `w:strike` child.
+    pub fn remove_strike(&mut self) -> bool {
+        self.0.remove::<Strike>()
+    }
+    /// First `w:shd` child, mutably.
+    pub fn shading_mut(&mut self) -> Option<ShadingViewMut<'_>> {
+        self.0.child_mut::<Shading>().map(ShadingViewMut)
+    }
+    /// Existing `w:shd` child, or a new one in schema position.
+    pub fn get_or_insert_shading(
+        &mut self,
+    ) -> Result<ShadingViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Shading>().map(ShadingViewMut)
+    }
+    /// Removes the first `w:shd` child.
+    pub fn remove_shading(&mut self) -> bool {
+        self.0.remove::<Shading>()
+    }
+    /// First `w:spacing` child, mutably.
+    pub fn spacing_mut(&mut self) -> Option<SpacingViewMut<'_>> {
+        self.0.child_mut::<Spacing>().map(SpacingViewMut)
+    }
+    /// Existing `w:spacing` child, or a new one in schema position.
+    pub fn get_or_insert_spacing(
+        &mut self,
+    ) -> Result<SpacingViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Spacing>().map(SpacingViewMut)
+    }
+    /// Removes the first `w:spacing` child.
+    pub fn remove_spacing(&mut self) -> bool {
+        self.0.remove::<Spacing>()
+    }
+    /// First `w:u` child, mutably.
+    pub fn underline_mut(&mut self) -> Option<UnderlineViewMut<'_>> {
+        self.0.child_mut::<Underline>().map(UnderlineViewMut)
+    }
+    /// Existing `w:u` child, or a new one in schema position.
+    pub fn get_or_insert_underline(
+        &mut self,
+    ) -> Result<UnderlineViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Underline>().map(UnderlineViewMut)
+    }
+    /// Removes the first `w:u` child.
+    pub fn remove_underline(&mut self) -> bool {
+        self.0.remove::<Underline>()
+    }
+    /// First `w:vertAlign` child, mutably.
+    pub fn vertical_text_alignment_mut(
+        &mut self,
+    ) -> Option<VerticalTextAlignmentViewMut<'_>> {
+        self.0.child_mut::<VerticalTextAlignment>().map(VerticalTextAlignmentViewMut)
+    }
+    /// Existing `w:vertAlign` child, or a new one in schema position.
+    pub fn get_or_insert_vertical_text_alignment(
+        &mut self,
+    ) -> Result<VerticalTextAlignmentViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<VerticalTextAlignment>().map(VerticalTextAlignmentViewMut)
+    }
+    /// Removes the first `w:vertAlign` child.
+    pub fn remove_vertical_text_alignment(&mut self) -> bool {
+        self.0.remove::<VerticalTextAlignment>()
     }
 }
 /// `w:CT_RPrOriginal/w:rPr` — Previous Run Properties.
@@ -30927,16 +31744,20 @@ const _: () = ooxml_core::schema::assert_spec::<Justification>();
 const _: () = ooxml_core::schema::assert_spec::<LanguageId>();
 const _: () = ooxml_core::schema::assert_spec::<Languages>();
 const _: () = ooxml_core::schema::assert_spec::<LevelJustification>();
+const _: () = ooxml_core::schema::assert_spec::<LevelSuffix>();
 const _: () = ooxml_core::schema::assert_spec::<LevelText>();
 const _: () = ooxml_core::schema::assert_spec::<LineNumberType>();
 const _: () = ooxml_core::schema::assert_spec::<Lock>();
 const _: () = ooxml_core::schema::assert_spec::<Nsid>();
 const _: () = ooxml_core::schema::assert_spec::<Level>();
 const _: () = ooxml_core::schema::assert_child::<Level, LevelJustification>();
+const _: () = ooxml_core::schema::assert_child::<Level, LevelSuffix>();
 const _: () = ooxml_core::schema::assert_child::<Level, LevelText>();
 const _: () = ooxml_core::schema::assert_child::<Level, StartNumberingValue>();
 const _: () = ooxml_core::schema::assert_child::<Level, NumberingFormat>();
+const _: () = ooxml_core::schema::assert_child::<Level, IsLegalNumberingStyle>();
 const _: () = ooxml_core::schema::assert_child::<Level, PreviousParagraphProperties>();
+const _: () = ooxml_core::schema::assert_child::<Level, NumberingSymbolRunProperties>();
 const _: () = ooxml_core::schema::assert_spec::<CommentReference>();
 const _: () = ooxml_core::schema::assert_spec::<BookmarkEnd>();
 const _: () = ooxml_core::schema::assert_spec::<CommentRangeEnd>();
@@ -30973,6 +31794,7 @@ const _: () = ooxml_core::schema::assert_spec::<Caps>();
 const _: () = ooxml_core::schema::assert_spec::<DoubleStrike>();
 const _: () = ooxml_core::schema::assert_spec::<Italic>();
 const _: () = ooxml_core::schema::assert_spec::<ItalicComplexScript>();
+const _: () = ooxml_core::schema::assert_spec::<IsLegalNumberingStyle>();
 const _: () = ooxml_core::schema::assert_spec::<KeepLines>();
 const _: () = ooxml_core::schema::assert_spec::<KeepNext>();
 const _: () = ooxml_core::schema::assert_spec::<PageBreakBefore>();
@@ -31289,6 +32111,62 @@ const _: () = ooxml_core::schema::assert_spec::<RunPropertiesChange>();
 const _: () = ooxml_core::schema::assert_child::<
     RunPropertiesChange,
     PreviousRunProperties,
+>();
+const _: () = ooxml_core::schema::assert_spec::<NumberingSymbolRunProperties>();
+const _: () = ooxml_core::schema::assert_child::<NumberingSymbolRunProperties, Border>();
+const _: () = ooxml_core::schema::assert_child::<NumberingSymbolRunProperties, Color>();
+const _: () = ooxml_core::schema::assert_child::<
+    NumberingSymbolRunProperties,
+    RunFonts,
+>();
+const _: () = ooxml_core::schema::assert_child::<NumberingSymbolRunProperties, Kern>();
+const _: () = ooxml_core::schema::assert_child::<
+    NumberingSymbolRunProperties,
+    FontSize,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    NumberingSymbolRunProperties,
+    FontSizeComplexScript,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    NumberingSymbolRunProperties,
+    Languages,
+>();
+const _: () = ooxml_core::schema::assert_child::<NumberingSymbolRunProperties, Bold>();
+const _: () = ooxml_core::schema::assert_child::<
+    NumberingSymbolRunProperties,
+    BoldComplexScript,
+>();
+const _: () = ooxml_core::schema::assert_child::<NumberingSymbolRunProperties, Caps>();
+const _: () = ooxml_core::schema::assert_child::<
+    NumberingSymbolRunProperties,
+    DoubleStrike,
+>();
+const _: () = ooxml_core::schema::assert_child::<NumberingSymbolRunProperties, Italic>();
+const _: () = ooxml_core::schema::assert_child::<
+    NumberingSymbolRunProperties,
+    ItalicComplexScript,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    NumberingSymbolRunProperties,
+    SmallCaps,
+>();
+const _: () = ooxml_core::schema::assert_child::<NumberingSymbolRunProperties, Strike>();
+const _: () = ooxml_core::schema::assert_child::<
+    NumberingSymbolRunProperties,
+    Shading,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    NumberingSymbolRunProperties,
+    Spacing,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    NumberingSymbolRunProperties,
+    Underline,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    NumberingSymbolRunProperties,
+    VerticalTextAlignment,
 >();
 const _: () = ooxml_core::schema::assert_spec::<PreviousRunProperties>();
 const _: () = ooxml_core::schema::assert_child::<PreviousRunProperties, Border>();
