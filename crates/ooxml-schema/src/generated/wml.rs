@@ -16263,6 +16263,57 @@ impl<'a> PrimaryStyleViewMut<'a> {
         self.0.remove_attr(PrimaryStyle::ATTR_W_VAL)
     }
 }
+/// `w:CT_OnOffOnly/w:semiHidden` — Hide Style From Main User Interface.
+#[derive(Debug)]
+pub enum SemiHidden {}
+impl SemiHidden {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for SemiHidden {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "semiHidden");
+    const SDK_NAME: &'static str = "w:CT_OnOffOnly/w:semiHidden";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: SemiHidden::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <OnOffOnlyValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`SemiHidden`].
+#[derive(Clone, Debug)]
+pub struct SemiHiddenView<'a>(pub ooxml_core::Lens<'a, SemiHidden>);
+impl<'a> SemiHiddenView<'a> {
+    /// `w:val` — val
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, OnOffOnlyValues>> {
+        self.0.attr_enum(SemiHidden::ATTR_W_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`SemiHidden`]. Reads go through [`SemiHiddenViewMut::as_view`].
+#[derive(Debug)]
+pub struct SemiHiddenViewMut<'a>(pub ooxml_core::LensMut<'a, SemiHidden>);
+impl<'a> SemiHiddenViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> SemiHiddenView<'_> {
+        SemiHiddenView(self.0.as_lens())
+    }
+    /// Sets `w:val` — val
+    pub fn set_val(&mut self, v: OnOffOnlyValues) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(SemiHidden::ATTR_W_VAL, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(SemiHidden::ATTR_W_VAL)
+    }
+}
 /// `w:CT_OnOffOnly/w:tblHeader` — Defines the TableHeader Class.
 #[derive(Debug)]
 pub enum TableHeader {}
@@ -16312,6 +16363,57 @@ impl<'a> TableHeaderViewMut<'a> {
     /// Removes `w:val`.
     pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(TableHeader::ATTR_W_VAL)
+    }
+}
+/// `w:CT_OnOffOnly/w:unhideWhenUsed` — Remove Semi-Hidden Property When Style Is Used.
+#[derive(Debug)]
+pub enum UnhideWhenUsed {}
+impl UnhideWhenUsed {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for UnhideWhenUsed {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "unhideWhenUsed");
+    const SDK_NAME: &'static str = "w:CT_OnOffOnly/w:unhideWhenUsed";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: UnhideWhenUsed::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <OnOffOnlyValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`UnhideWhenUsed`].
+#[derive(Clone, Debug)]
+pub struct UnhideWhenUsedView<'a>(pub ooxml_core::Lens<'a, UnhideWhenUsed>);
+impl<'a> UnhideWhenUsedView<'a> {
+    /// `w:val` — val
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, OnOffOnlyValues>> {
+        self.0.attr_enum(UnhideWhenUsed::ATTR_W_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`UnhideWhenUsed`]. Reads go through [`UnhideWhenUsedViewMut::as_view`].
+#[derive(Debug)]
+pub struct UnhideWhenUsedViewMut<'a>(pub ooxml_core::LensMut<'a, UnhideWhenUsed>);
+impl<'a> UnhideWhenUsedViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> UnhideWhenUsedView<'_> {
+        UnhideWhenUsedView(self.0.as_lens())
+    }
+    /// Sets `w:val` — val
+    pub fn set_val(&mut self, v: OnOffOnlyValues) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(UnhideWhenUsed::ATTR_W_VAL, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(UnhideWhenUsed::ATTR_W_VAL)
     }
 }
 /// `w:CT_P/w:p` — Defines the Paragraph Class.
@@ -29293,6 +29395,55 @@ impl<'a> BasedOnViewMut<'a> {
         self.0.remove_attr(BasedOn::ATTR_W_VAL)
     }
 }
+/// `w:CT_String253/w:link` — Linked Style Reference.
+#[derive(Debug)]
+pub enum LinkedStyle {}
+impl LinkedStyle {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for LinkedStyle {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "link");
+    const SDK_NAME: &'static str = "w:CT_String253/w:link";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: LinkedStyle::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`LinkedStyle`].
+#[derive(Clone, Debug)]
+pub struct LinkedStyleView<'a>(pub ooxml_core::Lens<'a, LinkedStyle>);
+impl<'a> LinkedStyleView<'a> {
+    /// `w:val` — val
+    pub fn val(&self) -> Option<&'a str> {
+        self.0.attr(LinkedStyle::ATTR_W_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`LinkedStyle`]. Reads go through [`LinkedStyleViewMut::as_view`].
+#[derive(Debug)]
+pub struct LinkedStyleViewMut<'a>(pub ooxml_core::LensMut<'a, LinkedStyle>);
+impl<'a> LinkedStyleViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> LinkedStyleView<'_> {
+        LinkedStyleView(self.0.as_lens())
+    }
+    /// Sets `w:val` — val
+    pub fn set_val(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(LinkedStyle::ATTR_W_VAL, v)
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(LinkedStyle::ATTR_W_VAL)
+    }
+}
 /// `w:CT_String253/w:next` — Style For Next Paragraph.
 #[derive(Debug)]
 pub enum NextParagraphStyle {}
@@ -29580,11 +29731,15 @@ impl ooxml_core::ElementSpec for Style {
     );
 }
 impl ooxml_core::ChildOf<Style> for PrimaryStyle {}
+impl ooxml_core::ChildOf<Style> for SemiHidden {}
+impl ooxml_core::ChildOf<Style> for UnhideWhenUsed {}
 impl ooxml_core::ChildOf<Style> for StyleParagraphProperties {}
 impl ooxml_core::ChildOf<Style> for StyleRunProperties {}
 impl ooxml_core::ChildOf<Style> for BasedOn {}
+impl ooxml_core::ChildOf<Style> for LinkedStyle {}
 impl ooxml_core::ChildOf<Style> for NextParagraphStyle {}
 impl ooxml_core::ChildOf<Style> for StyleName {}
+impl ooxml_core::ChildOf<Style> for UIPriority {}
 /// Read-only view of [`Style`].
 #[derive(Clone, Debug)]
 pub struct StyleView<'a>(pub ooxml_core::Lens<'a, Style>);
@@ -29609,6 +29764,14 @@ impl<'a> StyleView<'a> {
     pub fn primary_style(&self) -> Option<PrimaryStyleView<'a>> {
         self.0.child::<PrimaryStyle>().map(PrimaryStyleView)
     }
+    /// First `w:semiHidden` child.
+    pub fn semi_hidden(&self) -> Option<SemiHiddenView<'a>> {
+        self.0.child::<SemiHidden>().map(SemiHiddenView)
+    }
+    /// First `w:unhideWhenUsed` child.
+    pub fn unhide_when_used(&self) -> Option<UnhideWhenUsedView<'a>> {
+        self.0.child::<UnhideWhenUsed>().map(UnhideWhenUsedView)
+    }
     /// First `w:pPr` child.
     pub fn style_paragraph_properties(
         &self,
@@ -29623,6 +29786,10 @@ impl<'a> StyleView<'a> {
     pub fn based_on(&self) -> Option<BasedOnView<'a>> {
         self.0.child::<BasedOn>().map(BasedOnView)
     }
+    /// First `w:link` child.
+    pub fn linked_style(&self) -> Option<LinkedStyleView<'a>> {
+        self.0.child::<LinkedStyle>().map(LinkedStyleView)
+    }
     /// First `w:next` child.
     pub fn next_paragraph_style(&self) -> Option<NextParagraphStyleView<'a>> {
         self.0.child::<NextParagraphStyle>().map(NextParagraphStyleView)
@@ -29630,6 +29797,10 @@ impl<'a> StyleView<'a> {
     /// First `w:name` child.
     pub fn style_name(&self) -> Option<StyleNameView<'a>> {
         self.0.child::<StyleName>().map(StyleNameView)
+    }
+    /// First `w:uiPriority` child.
+    pub fn ui_priority(&self) -> Option<UIPriorityView<'a>> {
+        self.0.child::<UIPriority>().map(UIPriorityView)
     }
     /// The underlying raw node.
     pub fn raw(&self) -> &'a ooxml_core::RawNode {
@@ -29690,6 +29861,34 @@ impl<'a> StyleViewMut<'a> {
     pub fn remove_primary_style(&mut self) -> bool {
         self.0.remove::<PrimaryStyle>()
     }
+    /// First `w:semiHidden` child, mutably.
+    pub fn semi_hidden_mut(&mut self) -> Option<SemiHiddenViewMut<'_>> {
+        self.0.child_mut::<SemiHidden>().map(SemiHiddenViewMut)
+    }
+    /// Existing `w:semiHidden` child, or a new one in schema position.
+    pub fn get_or_insert_semi_hidden(
+        &mut self,
+    ) -> Result<SemiHiddenViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<SemiHidden>().map(SemiHiddenViewMut)
+    }
+    /// Removes the first `w:semiHidden` child.
+    pub fn remove_semi_hidden(&mut self) -> bool {
+        self.0.remove::<SemiHidden>()
+    }
+    /// First `w:unhideWhenUsed` child, mutably.
+    pub fn unhide_when_used_mut(&mut self) -> Option<UnhideWhenUsedViewMut<'_>> {
+        self.0.child_mut::<UnhideWhenUsed>().map(UnhideWhenUsedViewMut)
+    }
+    /// Existing `w:unhideWhenUsed` child, or a new one in schema position.
+    pub fn get_or_insert_unhide_when_used(
+        &mut self,
+    ) -> Result<UnhideWhenUsedViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<UnhideWhenUsed>().map(UnhideWhenUsedViewMut)
+    }
+    /// Removes the first `w:unhideWhenUsed` child.
+    pub fn remove_unhide_when_used(&mut self) -> bool {
+        self.0.remove::<UnhideWhenUsed>()
+    }
     /// First `w:pPr` child, mutably.
     pub fn style_paragraph_properties_mut(
         &mut self,
@@ -29738,6 +29937,20 @@ impl<'a> StyleViewMut<'a> {
     pub fn remove_based_on(&mut self) -> bool {
         self.0.remove::<BasedOn>()
     }
+    /// First `w:link` child, mutably.
+    pub fn linked_style_mut(&mut self) -> Option<LinkedStyleViewMut<'_>> {
+        self.0.child_mut::<LinkedStyle>().map(LinkedStyleViewMut)
+    }
+    /// Existing `w:link` child, or a new one in schema position.
+    pub fn get_or_insert_linked_style(
+        &mut self,
+    ) -> Result<LinkedStyleViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<LinkedStyle>().map(LinkedStyleViewMut)
+    }
+    /// Removes the first `w:link` child.
+    pub fn remove_linked_style(&mut self) -> bool {
+        self.0.remove::<LinkedStyle>()
+    }
     /// First `w:next` child, mutably.
     pub fn next_paragraph_style_mut(&mut self) -> Option<NextParagraphStyleViewMut<'_>> {
         self.0.child_mut::<NextParagraphStyle>().map(NextParagraphStyleViewMut)
@@ -29765,6 +29978,20 @@ impl<'a> StyleViewMut<'a> {
     /// Removes the first `w:name` child.
     pub fn remove_style_name(&mut self) -> bool {
         self.0.remove::<StyleName>()
+    }
+    /// First `w:uiPriority` child, mutably.
+    pub fn ui_priority_mut(&mut self) -> Option<UIPriorityViewMut<'_>> {
+        self.0.child_mut::<UIPriority>().map(UIPriorityViewMut)
+    }
+    /// Existing `w:uiPriority` child, or a new one in schema position.
+    pub fn get_or_insert_ui_priority(
+        &mut self,
+    ) -> Result<UIPriorityViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<UIPriority>().map(UIPriorityViewMut)
+    }
+    /// Removes the first `w:uiPriority` child.
+    pub fn remove_ui_priority(&mut self) -> bool {
+        self.0.remove::<UIPriority>()
     }
 }
 /// `w:CT_StyleName/w:name` — Primary Style Name.
@@ -34026,6 +34253,55 @@ impl<'a> InsertedViewMut<'a> {
         self.0.remove_attr(Inserted::ATTR_W_ID)
     }
 }
+/// `w:CT_UiPriority/w:uiPriority` — Optional User Interface Sorting Order.
+#[derive(Debug)]
+pub enum UIPriority {}
+impl UIPriority {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for UIPriority {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "uiPriority");
+    const SDK_NAME: &'static str = "w:CT_UiPriority/w:uiPriority";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: UIPriority::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Int32,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`UIPriority`].
+#[derive(Clone, Debug)]
+pub struct UIPriorityView<'a>(pub ooxml_core::Lens<'a, UIPriority>);
+impl<'a> UIPriorityView<'a> {
+    /// `w:val` — val
+    pub fn val(&self) -> Result<Option<i32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(UIPriority::ATTR_W_VAL, ooxml_core::value::parse_i32)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`UIPriority`]. Reads go through [`UIPriorityViewMut::as_view`].
+#[derive(Debug)]
+pub struct UIPriorityViewMut<'a>(pub ooxml_core::LensMut<'a, UIPriority>);
+impl<'a> UIPriorityViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> UIPriorityView<'_> {
+        UIPriorityView(self.0.as_lens())
+    }
+    /// Sets `w:val` — val
+    pub fn set_val(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(UIPriority::ATTR_W_VAL, s))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(UIPriority::ATTR_W_VAL)
+    }
+}
 /// `w:CT_Underline/w:u` — Defines the Underline Class.
 #[derive(Debug)]
 pub enum Underline {}
@@ -35094,7 +35370,9 @@ const _: () = ooxml_core::schema::assert_spec::<UpdateFieldsOnOpen>();
 const _: () = ooxml_core::schema::assert_spec::<WidowControl>();
 const _: () = ooxml_core::schema::assert_spec::<CantSplit>();
 const _: () = ooxml_core::schema::assert_spec::<PrimaryStyle>();
+const _: () = ooxml_core::schema::assert_spec::<SemiHidden>();
 const _: () = ooxml_core::schema::assert_spec::<TableHeader>();
+const _: () = ooxml_core::schema::assert_spec::<UnhideWhenUsed>();
 const _: () = ooxml_core::schema::assert_spec::<Paragraph>();
 const _: () = ooxml_core::schema::assert_child::<Paragraph, BookmarkStart>();
 const _: () = ooxml_core::schema::assert_child::<Paragraph, Hyperlink>();
@@ -35695,15 +35973,20 @@ const _: () = ooxml_core::schema::assert_spec::<DateFormat>();
 const _: () = ooxml_core::schema::assert_spec::<ParagraphStyleId>();
 const _: () = ooxml_core::schema::assert_spec::<Tag>();
 const _: () = ooxml_core::schema::assert_spec::<BasedOn>();
+const _: () = ooxml_core::schema::assert_spec::<LinkedStyle>();
 const _: () = ooxml_core::schema::assert_spec::<NextParagraphStyle>();
 const _: () = ooxml_core::schema::assert_spec::<RunStyle>();
 const _: () = ooxml_core::schema::assert_spec::<Style>();
 const _: () = ooxml_core::schema::assert_child::<Style, PrimaryStyle>();
+const _: () = ooxml_core::schema::assert_child::<Style, SemiHidden>();
+const _: () = ooxml_core::schema::assert_child::<Style, UnhideWhenUsed>();
 const _: () = ooxml_core::schema::assert_child::<Style, StyleParagraphProperties>();
 const _: () = ooxml_core::schema::assert_child::<Style, StyleRunProperties>();
 const _: () = ooxml_core::schema::assert_child::<Style, BasedOn>();
+const _: () = ooxml_core::schema::assert_child::<Style, LinkedStyle>();
 const _: () = ooxml_core::schema::assert_child::<Style, NextParagraphStyle>();
 const _: () = ooxml_core::schema::assert_child::<Style, StyleName>();
+const _: () = ooxml_core::schema::assert_child::<Style, UIPriority>();
 const _: () = ooxml_core::schema::assert_spec::<StyleName>();
 const _: () = ooxml_core::schema::assert_spec::<Styles>();
 const _: () = ooxml_core::schema::assert_child::<Styles, Style>();
@@ -35848,6 +36131,7 @@ const _: () = ooxml_core::schema::assert_child::<TableRowProperties, Deleted>();
 const _: () = ooxml_core::schema::assert_child::<TableRowProperties, Inserted>();
 const _: () = ooxml_core::schema::assert_spec::<Deleted>();
 const _: () = ooxml_core::schema::assert_spec::<Inserted>();
+const _: () = ooxml_core::schema::assert_spec::<UIPriority>();
 const _: () = ooxml_core::schema::assert_spec::<Underline>();
 const _: () = ooxml_core::schema::assert_spec::<VerticalMerge>();
 const _: () = ooxml_core::schema::assert_spec::<VerticalTextAlignment>();

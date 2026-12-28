@@ -653,6 +653,19 @@ appends a `w:style` to `styles.xml`:
   template. The template is not specified here; the owner question goes together with
   `Document::new()`.
 
+#### Post-acceptance note — built-in styles and more style options（ADR-0038 G7, part 1）
+
+`Document::add_builtin_style` omits `customStyle` and accepts names from the fixed English
+list in `styles.rs` or the base’s latent exceptions, ignoring case. Other names return
+`InvalidValue` for "built-in style name". Custom styles still reject latent names. Both
+methods require a styles part and retain W1/W3, name uniqueness and id reservation checks.
+Callers resolve names with `style_ids_by_name` and pass ids. The optional `link` must
+resolve to the opposite kind (paragraph ↔ character), or returns `UnknownStyle` or
+`StyleTypeMismatch` for missing or wrong-kind ids. `StyleSpec` also takes `ui_priority`,
+`semi_hidden`, `unhide_when_used` and `quick_format`. Absent options are omitted. Boolean
+true writes an empty element and false writes `w:val="false"`. Use `quick_format: Some(true)`
+to preserve the former unconditional `qFormat`.
+
 ### 9. Run splitting and paragraph insertion (the primitives the features share)
 
 #### 9.1 New paragraphs

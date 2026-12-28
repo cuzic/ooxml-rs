@@ -611,6 +611,11 @@ fn phase2_part3(out: &Path, cases: &mut Vec<Case>) -> Result<(), Box<dyn std::er
         id: None,
         based_on: None,
         next: None,
+        link: None,
+        ui_priority: None,
+        semi_hidden: None,
+        unhide_when_used: None,
+        quick_format: Some(true),
         run: RunFormat { bold: Prop::Set(true), ..RunFormat::default() },
         paragraph: Default::default(),
     })?;
