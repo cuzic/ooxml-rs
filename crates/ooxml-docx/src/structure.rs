@@ -1131,3 +1131,38 @@ pub(crate) fn para_lens<'a>(xml: &'a mut XmlDocument, kind: StoryKind, path: &[u
     on_container!(c, l => l.into_child_at::<P>(item[0]).ok_or(Error::NoSuchParagraph(0)))
 }
 
+
+#[test]
+fn rich_depth_boundary() {
+    use ooxml_core::{Error as CoreError, Package};
+    use std::assert_matches;
+
+    let input = crate::test_package::docx("<w:p/>", None);
+    let mut run = NewRun::default();
+    run.format.bold = crate::Prop::Set(true);
+    run.pieces.push(RunPiece::Text("bold".into()));
+    let spec = NewParagraph { runs: vec![run], ..Default::default() };
+    let anchor = ParaRef::new(StoryIndex::MAIN, 0);
+    let at = RunPosition::EndOf(anchor);
+    let place = Place::Before(anchor);
+
+    // document/body/p/r/rPr/b reaches depth 6, while document/body/p/r/t only needs 5.
+    for max_depth in [6, 5] {
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        let mut options = doc.pkg.parse_options();
+        options.max_depth = max_depth;
+        doc.pkg = Package::from_bytes_with(input.clone(), options).unwrap();
+        doc.pkg.xml_part("word/document.xml").unwrap();
+        doc.pkg.xml_part("word/settings.xml").unwrap();
+        if max_depth == 6 {
+            doc.insert_runs(at, &spec.runs).unwrap();
+            doc.insert_paragraph_with(place, &spec).unwrap();
+            Package::from_bytes_with(doc.to_bytes().unwrap(), options).unwrap().xml_part("word/document.xml").unwrap();
+        } else {
+            assert_matches!(doc.insert_runs(at, &spec.runs), Err(Error::Core(CoreError::TooDeep { .. })));
+            assert!(doc.to_bytes().unwrap() == input, "insert_runs changed the input");
+            assert_matches!(doc.insert_paragraph_with(place, &spec), Err(Error::Core(CoreError::TooDeep { .. })));
+            assert!(doc.to_bytes().unwrap() == input, "insert_paragraph_with changed the input");
+        }
+    }
+}
