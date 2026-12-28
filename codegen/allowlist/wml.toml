@@ -203,6 +203,8 @@ names = [
     "w:CT_OnOff/w:isLgl",
     "w:CT_LevelJustification/w:lvlJc",
     "w:CT_MultiLevelType/w:multiLevelType",
+    "w:CT_NonNegativeShort/w:defaultTabStop",
+    "w:CT_OnOff/w:evenAndOddHeaders",
     "w:CT_String253/w:basedOn",
     "w:CT_String253/w:next",
     "w:CT_OnOffOnly/w:qFormat",

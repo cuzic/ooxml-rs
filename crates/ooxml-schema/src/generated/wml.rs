@@ -14636,6 +14636,58 @@ impl<'a> NumberingLevelReferenceViewMut<'a> {
         self.0.remove_attr(NumberingLevelReference::ATTR_W_VAL)
     }
 }
+/// `w:CT_NonNegativeShort/w:defaultTabStop` — Distance Between Automatic Tab Stops.
+#[derive(Debug)]
+pub enum DefaultTabStop {}
+impl DefaultTabStop {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for DefaultTabStop {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "defaultTabStop");
+    const SDK_NAME: &'static str = "w:CT_NonNegativeShort/w:defaultTabStop";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: DefaultTabStop::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Int16,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`DefaultTabStop`].
+#[derive(Clone, Debug)]
+pub struct DefaultTabStopView<'a>(pub ooxml_core::Lens<'a, DefaultTabStop>);
+impl<'a> DefaultTabStopView<'a> {
+    /// `w:val` — val
+    pub fn val(&self) -> Result<Option<i16>, ooxml_core::AttrError> {
+        self.0.attr_parsed(DefaultTabStop::ATTR_W_VAL, ooxml_core::value::parse_i16)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`DefaultTabStop`]. Reads go through [`DefaultTabStopViewMut::as_view`].
+#[derive(Debug)]
+pub struct DefaultTabStopViewMut<'a>(pub ooxml_core::LensMut<'a, DefaultTabStop>);
+impl<'a> DefaultTabStopViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> DefaultTabStopView<'_> {
+        DefaultTabStopView(self.0.as_lens())
+    }
+    /// Sets `w:val` — val
+    pub fn set_val(&mut self, v: i16) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i16(
+            v,
+            |s| self.0.set_attr(DefaultTabStop::ATTR_W_VAL, s),
+        )
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(DefaultTabStop::ATTR_W_VAL)
+    }
+}
 /// `w:CT_Num/w:num` — Numbering Definition Instance.
 #[derive(Debug)]
 pub enum NumberingInstance {}
@@ -15485,6 +15537,60 @@ impl<'a> DoubleStrikeViewMut<'a> {
     /// Removes `w:val`.
     pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(DoubleStrike::ATTR_W_VAL)
+    }
+}
+/// `w:CT_OnOff/w:evenAndOddHeaders` — Different Even/Odd Page Headers and Footers.
+#[derive(Debug)]
+pub enum EvenAndOddHeaders {}
+impl EvenAndOddHeaders {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for EvenAndOddHeaders {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "evenAndOddHeaders");
+    const SDK_NAME: &'static str = "w:CT_OnOff/w:evenAndOddHeaders";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: EvenAndOddHeaders::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`EvenAndOddHeaders`].
+#[derive(Clone, Debug)]
+pub struct EvenAndOddHeadersView<'a>(pub ooxml_core::Lens<'a, EvenAndOddHeaders>);
+impl<'a> EvenAndOddHeadersView<'a> {
+    /// `w:val` — On/Off Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                EvenAndOddHeaders::ATTR_W_VAL,
+                "true",
+                ooxml_core::value::parse_on_off,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`EvenAndOddHeaders`]. Reads go through [`EvenAndOddHeadersViewMut::as_view`].
+#[derive(Debug)]
+pub struct EvenAndOddHeadersViewMut<'a>(pub ooxml_core::LensMut<'a, EvenAndOddHeaders>);
+impl<'a> EvenAndOddHeadersViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> EvenAndOddHeadersView<'_> {
+        EvenAndOddHeadersView(self.0.as_lens())
+    }
+    /// Sets `w:val` — On/Off Value (default `true`)
+    pub fn set_val(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(EvenAndOddHeaders::ATTR_W_VAL, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(EvenAndOddHeaders::ATTR_W_VAL)
     }
 }
 /// `w:CT_OnOff/w:i` — Defines the Italic Class.
@@ -28392,6 +28498,8 @@ impl ooxml_core::ElementSpec for Settings {
 impl ooxml_core::ChildOf<Settings> for DocumentProtection {}
 impl ooxml_core::ChildOf<Settings> for EndnoteDocumentWideProperties {}
 impl ooxml_core::ChildOf<Settings> for FootnoteDocumentWideProperties {}
+impl ooxml_core::ChildOf<Settings> for DefaultTabStop {}
+impl ooxml_core::ChildOf<Settings> for EvenAndOddHeaders {}
 impl ooxml_core::ChildOf<Settings> for TrackRevisions {}
 impl ooxml_core::ChildOf<Settings> for UpdateFieldsOnOpen {}
 /// Read-only view of [`Settings`].
@@ -28417,6 +28525,14 @@ impl<'a> SettingsView<'a> {
         self.0
             .child::<FootnoteDocumentWideProperties>()
             .map(FootnoteDocumentWidePropertiesView)
+    }
+    /// First `w:defaultTabStop` child.
+    pub fn default_tab_stop(&self) -> Option<DefaultTabStopView<'a>> {
+        self.0.child::<DefaultTabStop>().map(DefaultTabStopView)
+    }
+    /// First `w:evenAndOddHeaders` child.
+    pub fn even_and_odd_headers(&self) -> Option<EvenAndOddHeadersView<'a>> {
+        self.0.child::<EvenAndOddHeaders>().map(EvenAndOddHeadersView)
     }
     /// First `w:trackRevisions` child.
     pub fn track_revisions(&self) -> Option<TrackRevisionsView<'a>> {
@@ -35330,6 +35446,7 @@ const _: () = ooxml_core::schema::assert_spec::<AbstractNumId>();
 const _: () = ooxml_core::schema::assert_spec::<NumberingId>();
 const _: () = ooxml_core::schema::assert_spec::<StartNumberingValue>();
 const _: () = ooxml_core::schema::assert_spec::<NumberingLevelReference>();
+const _: () = ooxml_core::schema::assert_spec::<DefaultTabStop>();
 const _: () = ooxml_core::schema::assert_spec::<NumberingInstance>();
 const _: () = ooxml_core::schema::assert_child::<NumberingInstance, AbstractNumId>();
 const _: () = ooxml_core::schema::assert_child::<NumberingInstance, LevelOverride>();
@@ -35355,6 +35472,7 @@ const _: () = ooxml_core::schema::assert_spec::<BoldComplexScript>();
 const _: () = ooxml_core::schema::assert_spec::<BiDi>();
 const _: () = ooxml_core::schema::assert_spec::<Caps>();
 const _: () = ooxml_core::schema::assert_spec::<DoubleStrike>();
+const _: () = ooxml_core::schema::assert_spec::<EvenAndOddHeaders>();
 const _: () = ooxml_core::schema::assert_spec::<Italic>();
 const _: () = ooxml_core::schema::assert_spec::<ItalicComplexScript>();
 const _: () = ooxml_core::schema::assert_spec::<IsLegalNumberingStyle>();
@@ -35950,6 +36068,8 @@ const _: () = ooxml_core::schema::assert_child::<
     Settings,
     FootnoteDocumentWideProperties,
 >();
+const _: () = ooxml_core::schema::assert_child::<Settings, DefaultTabStop>();
+const _: () = ooxml_core::schema::assert_child::<Settings, EvenAndOddHeaders>();
 const _: () = ooxml_core::schema::assert_child::<Settings, TrackRevisions>();
 const _: () = ooxml_core::schema::assert_child::<Settings, UpdateFieldsOnOpen>();
 const _: () = ooxml_core::schema::assert_spec::<Shading>();

@@ -1490,3 +1490,18 @@ The rule against using `fldChar/@w:dirty` in §6.3 and Alternative 7 has a
 narrow exception for `Document::insert_dirty_field`. It marks a newly inserted
 field with an empty result. Existing fields remain subject to W2 as described
 in the ADR-0015 dirty-only insertion note.
+
+### Post-acceptance note — settings writes（ADR-0038 G11）
+
+`Document::set_even_and_odd_headers` and `set_default_tab_stop` share the §6.3
+opt-in writer. They require one settings part and reject duplicate target
+elements. Insertion checks schema order and namespace scope before changing
+the tree. Equivalent values retain their original spelling. Both setters
+use the Format gate (W1, W2, W3) because pagination can change. The §6.3
+opt-in itself still checks only W1 and W3 and writes explicit true.
+
+`even_and_odd_headers` reads an empty flag as true. The setter omits
+`w:val` for true and writes `false` for false, then refreshes section
+visibility for headers and footers. `default_tab_stop` reads twips and
+the setter writes decimal values across the full u32 range. Absent
+settings return `None` without synthesizing defaults.

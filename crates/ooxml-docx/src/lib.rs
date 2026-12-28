@@ -86,6 +86,7 @@ mod replace;
 mod revisions;
 mod story;
 mod structure;
+mod settings;
 mod styles;
 mod tables;
 mod text;
