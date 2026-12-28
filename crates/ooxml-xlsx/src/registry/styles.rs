@@ -228,6 +228,9 @@ pub(crate) enum StyleRequest {
     NumFormatOnly(NumFormat),
     /// The cell's current `xf` with another font (§5.6).
     FontOnly(Box<Font>),
+    /// As `FontOnly`, but `name`, `sz`, `condense` and `extend` are written
+    /// only when the [`crate::DeclaredFont::fields`] bit is set (ADR-0039 G-W5).
+    DeclaredFontOnly(Box<crate::DeclaredFont>),
     /// The cell's current `xf` with another fill (§5.6).
     FillOnly(Fill),
     /// The cell's current `xf` with other borders (§5.6).
@@ -1431,6 +1434,7 @@ impl Styles {
             StyleRequest::Named(name) => p.named(wb, name, current)?,
             StyleRequest::NumFormatOnly(nf) => p.derive(wb, &Group::NumFormat(nf), current)?,
             StyleRequest::FontOnly(f) => p.derive(wb, &Group::Font(f), current)?,
+            StyleRequest::DeclaredFontOnly(f) => p.derive(wb, &Group::DeclaredFont(f), current)?,
             StyleRequest::FillOnly(f) => p.derive(wb, &Group::Fill(f), current)?,
             StyleRequest::BorderOnly(b) => p.derive(wb, &Group::Border(b), current)?,
             StyleRequest::AlignmentOnly(alignment) => {
@@ -1503,6 +1507,7 @@ impl Styles {
 enum Group<'a> {
     NumFormat(&'a NumFormat),
     Font(&'a Font),
+    DeclaredFont(&'a crate::DeclaredFont),
     Fill(&'a Fill),
     Border(&'a Border),
 }
@@ -1916,6 +1921,11 @@ impl Planner {
         let probe = Format {
             font: match group {
                 Group::Font(f) => Some((*f).clone()),
+                // an undeclared name is not written, so only a declared one is validated
+                Group::DeclaredFont(f) => Some(Font {
+                    name: if f.fields & super::read::DECLARED_FONT_NAME != 0 { f.font.name.clone() } else { "x".into() },
+                    ..f.font.clone()
+                }),
                 _ => None,
             },
             fill: match group {
@@ -1969,6 +1979,7 @@ impl Planner {
         let (id_attr, apply, id) = match group {
             Group::NumFormat(nf) => ("numFmtId", "applyNumberFormat", self.num_fmt_id(wb, nf)?),
             Group::Font(f) => ("fontId", "applyFont", self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font(p, f))?),
+            Group::DeclaredFont(f) => ("fontId", "applyFont", self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font_with(p, &f.font, f.fields))?),
             Group::Fill(f) => {
                 self.ensure_reserved(wb, Which::Fills)?;
                 ("fillId", "applyFill", self.entry::<sml::Fills>(wb, Which::Fills, &|p| build_fill(p, f))?)
@@ -2950,6 +2961,14 @@ fn color<C: ElementSpec>(l: &mut LensMut<'_, C>, c: &Color) -> Result<()> {
 }
 
 pub(crate) fn build_font(p: &mut LensMut<'_, sml::Fonts>, f: &Font) -> Result<()> {
+    build_font_with(p, f, u8::MAX)
+}
+
+/// `build_font` writing `name`, `sz`, `condense`, `extend` only when their
+/// `DECLARED_FONT_*` bit is in `fields` (the font's reuse key is its bytes, so a
+/// declared font never matches an entry that differs in those elements).
+fn build_font_with(p: &mut LensMut<'_, sml::Fonts>, f: &Font, fields: u8) -> Result<()> {
+    use super::read::{DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DECLARED_FONT_NAME, DECLARED_FONT_SIZE};
     let mut n = p.insert::<sml::Font>()?;
     if f.bold {
         n.insert::<sml::Bold>()?;
@@ -2960,10 +2979,10 @@ pub(crate) fn build_font(p: &mut LensMut<'_, sml::Fonts>, f: &Font) -> Result<()
     if f.strike {
         n.insert::<sml::Strike>()?;
     }
-    if f.condense {
+    if f.condense && fields & DECLARED_FONT_CONDENSE != 0 {
         n.insert::<sml::Condense>()?;
     }
-    if f.extend {
+    if f.extend && fields & DECLARED_FONT_EXTEND != 0 {
         n.insert::<sml::Extend>()?;
     }
     if let Some(u) = f.underline {
@@ -2978,11 +2997,15 @@ pub(crate) fn build_font(p: &mut LensMut<'_, sml::Fonts>, f: &Font) -> Result<()
     if let Some(v) = f.vert_align {
         n.insert::<sml::VerticalTextAlignment>()?.set_attr(QName::new("", "val"), v.as_str())?;
     }
-    n.insert::<sml::FontSize>()?.set_attr(QName::new("", "val"), &f.size.to_string())?;
+    if fields & DECLARED_FONT_SIZE != 0 {
+        n.insert::<sml::FontSize>()?.set_attr(QName::new("", "val"), &f.size.to_string())?;
+    }
     if let Some(c) = &f.color {
         color(&mut n.insert::<sml::Color>()?, c)?;
     }
-    n.insert::<sml::FontName>()?.set_attr(QName::new("", "val"), &f.name)?;
+    if fields & DECLARED_FONT_NAME != 0 {
+        n.insert::<sml::FontName>()?.set_attr(QName::new("", "val"), &f.name)?;
+    }
     if let Some(fam) = f.family {
         n.insert::<sml::FontFamilyNumbering>()?.set_attr(QName::new("", "val"), &fam.to_string())?;
     }

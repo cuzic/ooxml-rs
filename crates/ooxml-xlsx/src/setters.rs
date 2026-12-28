@@ -554,6 +554,13 @@ impl CellMut<'_, '_> {
         self.edit(CellOp::StyleOnly, Some(StyleRequest::FontOnly(Box::new(font.clone()))))
     }
 
+    /// As [`Self::set_font`] for a font with declared fields only: `name`,
+    /// `sz`, `condense` and `extend` are written only when their
+    /// [`crate::DeclaredFont::fields`] bit is set (`outline`/`shadow` bits are not written).
+    pub fn set_declared_font(self, font: &crate::DeclaredFont) -> Result<()> {
+        self.edit(CellOp::StyleOnly, Some(StyleRequest::DeclaredFontOnly(Box::new(font.clone()))))
+    }
+
     /// Changes only the fill; see [`Self::set_font`].
     pub fn set_fill(self, fill: &Fill) -> Result<()> {
         self.edit(CellOp::StyleOnly, Some(StyleRequest::FillOnly(fill.clone())))

@@ -466,6 +466,8 @@ pub(crate) enum CellCall {
     Format(Format),
     NumFormat(String),
     Font(Font),
+    /// `CellMut::set_declared_font` (ADR-0039 G-W5).
+    DeclaredFont(crate::DeclaredFont),
     Fill(Fill),
     Border(Border),
     /// ADR-0039 G-W1b: `CellMut::set_alignment`.
@@ -675,7 +677,7 @@ pub(crate) fn fields(call: &CellCall) -> &'static [Field] {
         | DateTimeWithFormat(..) => &CONTENT_AND_STYLE,
         Format(_) | StyleIndex(_) | StyleXf(..) | NamedStyle(_) => &ALL_STYLE,
         NumFormat(_) => &NUM,
-        Font(_) => &FONT,
+        Font(_) | DeclaredFont(_) => &FONT,
         Fill(_) => &FILL,
         Border(_) => &BORDER,
         Alignment(_) => &ALIGNMENT,
@@ -811,6 +813,7 @@ pub(crate) fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Re
             CellOp::StyleOnly,
             style(StyleRequest::FontOnly(Box::new(f.clone()))),
         ),
+        DeclaredFont(f) => (CellOp::StyleOnly, style(StyleRequest::DeclaredFontOnly(Box::new(f.clone())))),
         Fill(f) => (CellOp::StyleOnly, style(StyleRequest::FillOnly(f.clone()))),
         Border(b) => (
             CellOp::StyleOnly,
@@ -963,6 +966,7 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 CellCall::Format(f) => c.set_format(f),
                 CellCall::NumFormat(code) => c.set_num_format(code),
                 CellCall::Font(f) => c.set_font(f),
+                CellCall::DeclaredFont(f) => c.set_declared_font(f),
                 CellCall::Fill(f) => c.set_fill(f),
                 CellCall::Border(b) => c.set_border(b),
                 CellCall::Alignment(a) => c.set_alignment(a.clone()),
