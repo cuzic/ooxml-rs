@@ -1834,20 +1834,31 @@ fn the_structural_generator_accepts_and_refuses_structural_ops() {
 }
 
 /// #761: `B2`'s thread was removed (the removal logged), and later a delete of `B2`'s row or
-/// column on sheet 0 was accepted, with no structural op at `B2` before the removal (so the
-/// thread was still there). Inserts and deletes that keep `B2` pass with the thread too.
+/// column was accepted on the sheet the removal named (by the Journal's sheet id, so a copy or
+/// move that changes which sheet is first is followed), with no structural op at `B2` on the
+/// first sheet before the removal (so the thread was still there). Inserts and deletes that keep
+/// `B2` pass with the thread too.
 fn removes_b2s_thread_then_deletes_b2(p: &Pair) -> bool {
     use crate::journal::op::Op;
-    let logged = p.j.log().iter().any(|l| matches!(l.op, Op::Barrier { call: BarrierCall::RemoveCommentThread, .. }));
-    let first = p.applied.iter().position(|op| {
-        op.sheet == 0 && matches!(&op.kind, OpKind::Barrier { range: Some(r), call: BarrierCall::RemoveCommentThread } if r == "B2")
-    });
-    let at_b2 = |o: &StructOp| o.sheet == 0 && o.at <= 1;
-    let deletes_b2 = |o: &StructOp| at_b2(o) && !o.insert && o.at + o.count > 1;
-    logged
-        && first.is_some_and(|i| {
-            p.struct_log.iter().all(|(n, o)| *n > i || !at_b2(o)) && p.struct_log.iter().any(|(n, o)| *n > i && deletes_b2(o))
-        })
+    // the structural ops both sides accepted, in the order the Journal logged them
+    let mut accepted = p.struct_log.iter().map(|(_, o)| o);
+    let mut thread = None;
+    for l in p.j.log() {
+        match &l.op {
+            Op::Barrier { sheet: Some(s), call: BarrierCall::RemoveCommentThread, .. } if thread.is_none() => thread = Some(*s),
+            Op::Structural { sheet, .. } => {
+                let Some(o) = accepted.next() else { return false };
+                let at_b2 = o.at <= 1;
+                match thread {
+                    None if o.sheet == 0 && at_b2 => return false,
+                    Some(t) if *sheet == t && at_b2 && !o.insert && o.at + o.count > 1 => return true,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// #761 (PR #757 round 1 m3): on the Thread fixture `B2`'s thread is removed and then a delete
@@ -1876,6 +1887,13 @@ fn a_delete_of_b2_after_its_thread_is_removed() {
             assert_eq!(super::held_to_p(), before, "held to P only: {case:?}");
         }
     }
+    // PR #777 round 2 m1: a copy of `Sheet2` put first, then a delete of column B on the first
+    // sheet (the copy, with no thread): accepted, but not on the sheet whose thread was removed
+    let first_copy = GenOp::SheetOp(SheetG { kind: 8, which: 1, name: 0 });
+    let case = Case { fx: Fx::Thread, ops: vec![thread, first_copy, s(false, 1, 1)], fault: None };
+    let p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
+    assert_eq!(p.struct_log.len(), 1, "the delete on the copy is accepted");
+    assert!(!removes_b2s_thread_then_deletes_b2(&p), "a delete on another sheet is not the path");
 }
 
 /// #761: the structural generator reaches the path above (on the deterministic seed, 10 of
