@@ -85,17 +85,66 @@ def test_active_sheet_fails_closed_until_native_support():
 
 @pytest.mark.skipif(not hasattr(R.Workbook.new(), "set_active_sheet"), reason="G-R6/G-W7 not in this build")
 def test_active_index_survives_sheet_ops_as_upstream():
+    # the names and signatures of the native methods are a guess until that PR is on main (review m4)
     wb = Workbook()
     wb.create_sheet("S", 0)
-    assert wb.active is wb.worksheets[0] and wb.active.title == "S"
+    assert wb.active.title == "S"
     wb.move_sheet("S", 1)
     wb.copy_worksheet(wb["Sheet"])
-    assert wb.active is wb.worksheets[0]
+    assert wb.active.title == "Sheet"  # upstream never changes the index
     wb.active = 1
     wb.remove(wb.worksheets[0])
-    assert wb.active is wb.worksheets[1] or wb.active is wb.worksheets[0]
-    wb2 = load_workbook(io.BytesIO(_save(wb)))
-    assert wb2.active.title == wb.active.title
+    assert wb.active.title == "Sheet Copy"
+    assert load_workbook(io.BytesIO(_save(wb))).active.title == "Sheet Copy"
+
+
+def test_move_sheet_matches_upstream_over_many_offsets():
+    openpyxl = pytest.importorskip("openpyxl")
+    for target in ("Sheet", "B", "C"):
+        for off in range(-6, 7):
+            up, ours = openpyxl.Workbook(), Workbook()
+            for w in (up, ours):
+                w.create_sheet("B")
+                w.create_sheet("C")
+                w.move_sheet(target, off)
+            assert ours.sheetnames == up.sheetnames, (target, off)
+
+
+def test_foreign_worksheets_are_refused_unchanged():
+    a, b = Workbook(), Workbook()
+    a.active["A1"] = "from a"
+    b.active["A1"] = "from b"
+    before = _bytes(b)
+    for call in (b.remove, b.copy_worksheet, b.index, b.move_sheet):
+        with pytest.raises(ValueError):
+            call(a["Sheet"])
+        assert _bytes(b) == before
+    assert b.sheetnames == ["Sheet"] and b["Sheet"]["A1"].value == "from b"
+
+
+def test_append_is_all_or_nothing():
+    for bad in (dt.date(1800, 1, 1), dt.timedelta(hours=-1)):
+        wb = Workbook()
+        ws = wb.active
+        ws["A1"] = "keep"
+        before = _bytes(wb)
+        with pytest.raises(Exception):
+            ws.append([1, 2, bad])
+        assert _bytes(wb) == before
+        assert ws.max_row == 1
+        ws.append(["next"])  # _current_row did not move either
+        assert ws["A2"].value == "next"
+
+
+def test_data_only_save_is_refused_and_session_formulas_read_as_the_native_does():
+    wb = Workbook()
+    wb.active["A1"] = "=1+1"
+    do = load_workbook(io.BytesIO(_save(wb)), data_only=True)
+    before = _bytes(do)
+    sink = io.BytesIO()
+    with pytest.raises(UnsupportedFeatureError, match="data_only"):
+        do.save(sink)
+    assert sink.getvalue() == b"" and _bytes(do) == before
 
 
 def test_formula_keeps_one_equals_stripped_and_double_equals_is_refused_unchanged():

@@ -1,67 +1,198 @@
-# case, glob over the diff path (formulas|<sheet>|cells|<cell>|<field>, formulas|active, record|<i>|<label>),
-# reason, upstream file:line (ADR-0039 section 10). A difference without an entry is a `fail`.
+# One entry per case: `expect` pins the exact compat value of every known difference (path -> value; a path with
+# no compat value is listed as "<absent>"). A different value, or a path not listed, is a `fail`. Generated once with
+# `harness.py --dump-diffs`, then reviewed; add reasons, never globs. ADR-0039 section 10.
+
 [[difference]]
 case = "c01_value_types"
-path = "*|A6|*"
-reason = "cell.value = '' is an empty shared string in ooxml-rs; upstream does not write it and reads back None (S1 c01)"
+reason = "cell.value = '' is an empty shared string in ooxml-rs; upstream does not write it and reads back None"
 upstream = "cell/_writer.py (an empty string cell is not written)"
 
-[[difference]]
-case = "c12_structure_formulas"
-path = "*"
-reason = "references are rewritten on insert/delete (owner decision 4); upstream leaves them stale"
-upstream = "worksheet/worksheet.py L689-760"
-
-[[difference]]
-case = "c23_structure_fixture"
-path = "*"
-reason = "references are rewritten and row heights move with their rows (owner decision 4; S1 c23)"
-upstream = "worksheet/worksheet.py L689-760"
-
-[[difference]]
-case = "c30_time_precision"
-path = "*|A?|v"
-reason = "datetime/time with microseconds are rounded to milliseconds by the Rust date type"
-upstream = "utils/datetime.py to_excel"
-
-[[difference]]
-case = "c32_big_int"
-path = "*|A1|*"
-reason = "int beyond 2**53 is stored as f64 by the binding's number type"
-upstream = "cell/cell.py L176-203"
+[difference.expect]
+"formulas|Sheet|cells|A6|dt" = "s"
+"formulas|Sheet|cells|A6|nf" = "General"
+"formulas|Sheet|cells|A6|v" = ""
+"cached|Sheet|cells|A6|dt" = "s"
+"cached|Sheet|cells|A6|nf" = "General"
+"cached|Sheet|cells|A6|v" = ""
 
 [[difference]]
 case = "c02_equals_strings"
-path = "*A4*"
-reason = "'==x' is refused (InvalidInputError): the native formula parser rejects the text '=x'; upstream stores it"
+reason = "'==x' is refused (InvalidInputError): the native formula parser rejects the formula text '=x'; upstream stores it"
 upstream = "cell/cell.py L197-199"
+
+[difference.expect]
+"record|0|A4 write" = "InvalidInputError"
+"formulas|Sheet|cells|A4|dt" = "<absent>"
+"formulas|Sheet|cells|A4|nf" = "<absent>"
+"formulas|Sheet|cells|A4|v" = "<absent>"
+
+[[difference]]
+case = "c12_structure_formulas"
+reason = "references are rewritten on insert/delete (owner decision 4); upstream leaves them stale"
+upstream = "worksheet/worksheet.py L689-760"
+
+[difference.expect]
+"record|0|D1" = "=SUM(A1:A6)"
+"record|1|other" = "=Data!A4"
+"formulas|Data|cells|A1|v" = "=#REF!*2"
+"formulas|Data|cells|A3|v" = "=#REF!*2"
+"formulas|Data|cells|A4|v" = "=#REF!*2"
+"formulas|Data|cells|A5|v" = "=#REF!*2"
+"formulas|Data|cells|A6|v" = "=#REF!*2"
+"formulas|Data|cells|C1|v" = "=SUM(A1:A6)"
+"formulas|Other|cells|A1|v" = "=Data!A4"
+"formulas|Other|cells|A2|v" = "=SUM(Data!#REF!)"
 
 [[difference]]
 case = "c13_sheet_rename_refs"
-path = "*"
 reason = "ws.title = new rewrites other sheets' formulas (owner decision 4); upstream keeps the old name"
 upstream = "workbook/child.py title setter"
 
+[difference.expect]
+"record|1|other" = "=Renamed!B3"
+"formulas|Other|cells|A1|v" = "=Renamed!B3"
+"formulas|Other|cells|A2|v" = "=SUM(Renamed!A1:A5)"
+
 [[difference]]
 case = "c16_create_sheet_naming"
-path = "*|active"
-reason = "until G-W7 is in the layer's native build the saved activeTab follows the moved sheet; upstream keeps the index"
+reason = "until G-W7 is usable the saved activeTab follows the moved sheet; upstream keeps the index"
 upstream = "workbook/workbook.py _active_sheet_index"
+
+[difference.expect]
+"formulas|active" = "Sheet"
+"cached|active" = "Sheet"
+
+[[difference]]
+case = "c20_iter_rows_values"
+reason = "a float with an integral value reads back as int: the file does not keep the type"
+upstream = "cell/cell.py L176-203"
+
+[difference.expect]
+"record|0|vals" = [[1, 2, "s1", 0.25], [2, 4, "s2", 0.5], [3, 6, "s3", 0.75], [4, 8, "s4", 1], [5, 10, "s5", 1.25], [6, 12, "s6", 1.5]]
+
+[[difference]]
+case = "c23_structure_fixture"
+reason = "references are rewritten and row heights move with their rows (owner decision 4)"
+upstream = "worksheet/worksheet.py L689-760"
+
+[difference.expect]
+"record|3|row" = ["=SUM(COUNTIFS(A2:E2, {\"bar\",\"baz\"}))", { "$null" = true }, "=SUM(COUNTIFS(A2:E2, {\"bar\",\"baz\"}))", { "$null" = true }]
+"record|4|row" = ["=SUM(COUNTIFS(A2:E2, {\"foo\",\"bar\"}))", { "$null" = true }, "=SUM(COUNTIFS(A2:E2, {\"foo\",\"bar\"}))", { "$null" = true }]
+"formulas|Sheet1|cells|A4|v" = "=SUM(COUNTIFS(A2:E2, {\"bar\",\"baz\"}))"
+"formulas|Sheet1|cells|A5|v" = "=SUM(COUNTIFS(A2:E2, {\"foo\",\"bar\"}))"
+"formulas|Sheet1|cells|C4|v" = "=SUM(COUNTIFS(A2:E2, {\"bar\",\"baz\"}))"
+"formulas|Sheet1|cells|C5|v" = "=SUM(COUNTIFS(A2:E2, {\"foo\",\"bar\"}))"
+"formulas|Sheet1|heights|1" = "<absent>"
+"formulas|Sheet1|heights|2" = 12.8
+"formulas|Sheet1|heights|3" = "<absent>"
+"formulas|Sheet1|heights|5" = 12.8
 
 [[difference]]
 case = "c25_dates_matrix"
-path = "record|*|v??"
 reason = "a date read back is typed by the cell's number format (ADR-0023 section 11.4), not by the Python type that was written"
 upstream = "cell/cell.py L176-203"
 
+[difference.expect]
+"record|10|v21" = { "$datetime" = "2024-03-05T00:00:00" }
+"record|13|v22" = { "$timedelta" = 3918758400.0 }
+"record|16|v23" = { "$datetime" = "2024-03-05T00:00:00" }
+"record|22|v32" = { "$datetime" = "1899-12-31T13:45:10" }
+"record|31|v42" = { "$datetime" = "1900-01-01T06:05:00" }
+
+[[difference]]
+case = "c30_time_precision"
+reason = "datetime/time with microseconds are rounded to milliseconds by the Rust date type"
+upstream = "utils/datetime.py to_excel"
+
+[difference.expect]
+"formulas|Sheet|cells|A1|v" = { "$datetime" = "2024-01-01T12:00:00.002000" }
+"cached|Sheet|cells|A1|v" = { "$datetime" = "2024-01-01T12:00:00.002000" }
+
 [[difference]]
 case = "c31_date_before_1899"
-path = "*"
 reason = "dates before 1899-12-31 are refused (InvalidInputError, date out of range); upstream writes them"
 upstream = "utils/datetime.py to_excel"
 
+[difference.expect]
+"record|0|write" = "InvalidInputError"
+"formulas|Sheet|cells|A1|dt" = "<absent>"
+"formulas|Sheet|cells|A1|nf" = "<absent>"
+"formulas|Sheet|cells|A1|v" = "<absent>"
+"cached|Sheet|cells|A1|dt" = "<absent>"
+"cached|Sheet|cells|A1|nf" = "<absent>"
+"cached|Sheet|cells|A1|v" = "<absent>"
+
 [[difference]]
 case = "c33_negative_timedelta"
-path = "*"
 reason = "a negative timedelta is refused (ValueError); upstream writes it"
 upstream = "utils/datetime.py to_excel"
+
+[difference.expect]
+"record|0|write" = "ValueError"
+"formulas|Sheet|cells|A1|dt" = "<absent>"
+"formulas|Sheet|cells|A1|nf" = "<absent>"
+"formulas|Sheet|cells|A1|v" = "<absent>"
+"cached|Sheet|cells|A1|dt" = "<absent>"
+"cached|Sheet|cells|A1|nf" = "<absent>"
+"cached|Sheet|cells|A1|v" = "<absent>"
+
+[[difference]]
+case = "c34_data_only_session_formula"
+reason = "data_only reads the native cached value; a formula written in the session has none (upstream: data_only is a load-time conversion)"
+upstream = "reader/excel.py data_only"
+
+[difference.expect]
+"record|0|Z1 value" = { "$null" = true }
+"record|1|Z1 type" = "n"
+
+[[difference]]
+case = "c36_float_integral"
+reason = "a float with an integral value reads back as int: the file does not keep the type"
+upstream = "cell/cell.py L176-203"
+
+[difference.expect]
+"record|0|A1" = 2
+
+[[difference]]
+case = "c38_foreign_worksheet"
+reason = "upstream leaves an empty 'Sheet Copy' behind before raising; ooxml-rs refuses without any change"
+upstream = "workbook/workbook.py L397-410"
+
+[difference.expect]
+"formulas|Sheet Copy|freeze" = "<absent>"
+"formulas|Sheet Copy|merges" = "<absent>"
+"formulas|sheets" = ["Sheet"]
+"cached|Sheet Copy|freeze" = "<absent>"
+"cached|Sheet Copy|merges" = "<absent>"
+"cached|sheets" = ["Sheet"]
+
+[[difference]]
+case = "c39_append_refused_date"
+reason = "a refused date rolls the whole appended row back (all-or-nothing); upstream writes dates before 1899"
+upstream = "worksheet/worksheet.py L641-686"
+
+[difference.expect]
+"record|0|append" = "refused"
+"record|1|max_row" = 2
+"formulas|Sheet|cells|A2|dt" = "s"
+"formulas|Sheet|cells|A2|v" = "next"
+"formulas|Sheet|cells|A3|dt" = "<absent>"
+"formulas|Sheet|cells|A3|nf" = "<absent>"
+"formulas|Sheet|cells|A3|v" = "<absent>"
+"formulas|Sheet|cells|B2|dt" = "<absent>"
+"formulas|Sheet|cells|B2|nf" = "<absent>"
+"formulas|Sheet|cells|B2|v" = "<absent>"
+"formulas|Sheet|cells|C2|dt" = "<absent>"
+"formulas|Sheet|cells|C2|nf" = "<absent>"
+"formulas|Sheet|cells|C2|v" = "<absent>"
+"cached|Sheet|cells|A2|dt" = "s"
+"cached|Sheet|cells|A2|v" = "next"
+"cached|Sheet|cells|A3|dt" = "<absent>"
+"cached|Sheet|cells|A3|nf" = "<absent>"
+"cached|Sheet|cells|A3|v" = "<absent>"
+"cached|Sheet|cells|B2|dt" = "<absent>"
+"cached|Sheet|cells|B2|nf" = "<absent>"
+"cached|Sheet|cells|B2|v" = "<absent>"
+"cached|Sheet|cells|C2|dt" = "<absent>"
+"cached|Sheet|cells|C2|nf" = "<absent>"
+"cached|Sheet|cells|C2|v" = "<absent>"

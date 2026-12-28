@@ -11,6 +11,7 @@ FIXDIR = os.environ["FIXDIR"]
 
 
 FIXTURE = "poi/70005-countifs.xlsx"
+TOUCHED_SHEETS = ["Sheet1"]
 p = os.path.join(FIXDIR, FIXTURE)
 wf = openpyxl.load_workbook(p)
 wv = openpyxl.load_workbook(p, data_only=True)

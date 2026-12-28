@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 try:
@@ -64,17 +65,18 @@ def readback(py, xlsx, work):
     return json.loads(j.read_text())
 
 
-def same(a, b):
+def same(a, b, strict=False):
+    """Equality of JSON values; strict (the record logs) also tells `2` from `2.0`."""
     if isinstance(a, bool) != isinstance(b, bool):
         return False
     if isinstance(a, (int, float)) and isinstance(b, (int, float)):
-        return a == b
+        return a == b and (not strict or type(a) is type(b))
     if type(a) is not type(b):
         return False
     if isinstance(a, dict):
-        return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+        return a.keys() == b.keys() and all(same(a[k], b[k], strict) for k in a)
     if isinstance(a, list):
-        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+        return len(a) == len(b) and all(same(x, y, strict) for x, y in zip(a, b))
     return a == b
 
 
@@ -110,22 +112,53 @@ def diff(up, co, meta_, cached_input):
     return diffs
 
 
+def decode(v):
+    """TOML has no null: `{ "$null" = true }` stands for None; `"<absent>"` is kept as is."""
+    if v == {"$null": True}:
+        return None
+    return [decode(x) for x in v] if isinstance(v, list) else v
+
+
+def covered(case, path, compat, known):
+    """A diff is known when an entry of the case matches its path and, if the entry pins values (`expect`),
+    the compat value is exactly the pinned one: a changed behaviour is a `fail` again."""
+    for k in known:
+        if k["case"] != case:
+            continue
+        if "expect" in k:
+            if path in k["expect"] and same(decode(k["expect"][path]), compat, True):
+                return True
+        elif fnmatch.fnmatchcase(path, k["path"]):
+            return True
+    return False
+
+
 def classify(case, diffs, known):
-    covered = lambda path: any(k["case"] == case and fnmatch.fnmatchcase(path, k["path"]) for k in known)
-    rest = [d for d in diffs if not covered(d[0])]
-    return rest
+    return [d for d in diffs if not covered(case, d[0], d[2], known)]
 
 
-LOCAL_PARTS = ("xl/worksheets/", "docProps/")
 LOCAL_FILES = {"xl/workbook.xml", "xl/styles.xml", "xl/sharedStrings.xml", "xl/_rels/workbook.xml.rels",
-               "[Content_Types].xml", "xl/calcChain.xml"}
+               "[Content_Types].xml", "xl/calcChain.xml", "docProps/app.xml"}
+NS_MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+NS_REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 
 
-def locality(fixture, out):
-    """Coarse ADR-0001 check (section 9): parts a case may not touch must be byte-identical to the input."""
+def sheet_parts(z):
+    """sheet name -> part name, from the (repository-owned) fixture's workbook.xml and its rels."""
+    wbx = ET.fromstring(z.read("xl/workbook.xml"))
+    rels = {r.get("Id"): r.get("Target") for r in ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))}
+    return {s.get("name"): "xl/" + rels[s.get(NS_REL + "id")].lstrip("/").removeprefix("xl/")
+            for s in wbx.iter(NS_MAIN + "sheet")}
+
+
+def locality(fixture, out, touched):
+    """ADR-0001 check (section 9): every part the case did not declare touched is byte-identical to the input.
+    Workbook-level parts (workbook.xml, styles, shared strings, ...) may change; worksheet parts of sheets not in
+    TOUCHED_SHEETS may not."""
     with zipfile.ZipFile(fixture) as a, zipfile.ZipFile(out) as b:
         pa, pb = {n: a.read(n) for n in a.namelist()}, {n: b.read(n) for n in b.namelist()}
-    bad = [n for n in sorted(pa) if n not in LOCAL_FILES and not n.startswith(LOCAL_PARTS) and pb.get(n) != pa[n]]
+        free = {part for name, part in sheet_parts(a).items() if name in touched}
+    bad = [n for n in sorted(pa) if n not in LOCAL_FILES and n not in free and pb.get(n) != pa[n]]
     return [(f"locality|{n}", "identical", "changed or missing") for n in bad]
 
 
@@ -166,6 +199,7 @@ def main():
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("-v", action="store_true")
+    ap.add_argument("--dump-diffs", help="write every diff of every case to this JSON file (to author known-differences)")
     ap.add_argument("cases", nargs="*")
     a = ap.parse_args()
     work = Path(a.work or tempfile.mkdtemp(prefix="opx-compat-"))
@@ -179,6 +213,7 @@ def main():
     if a.cases:
         cases = [c for c in cases if c.stem in a.cases]
     rows = []
+    alldiffs = {}
     for case in cases:
         m = meta(case)
         us, uout, ulog, uerr = run_case(a.py, "real", case, work, inputs)
@@ -200,7 +235,7 @@ def main():
             continue
         diffs = []
         for i, (x, y) in enumerate(zip(ulog, clog)):
-            if not same(x, y):
+            if not same(x, y, True):
                 diffs.append((f"record|{i}|{x[0]}", x[1], y[1]))
         if len(ulog) != len(clog):
             diffs.append(("record|length", len(ulog), len(clog)))
@@ -211,9 +246,10 @@ def main():
         cached_input = {}
         if m.get("FIXTURE"):
             cached_input = readback(a.py, FIXDIR / m["FIXTURE"], work)["cached"]
-            diffs += locality(FIXDIR / m["FIXTURE"], cout)
+            diffs += locality(FIXDIR / m["FIXTURE"], cout, m.get("TOUCHED_SHEETS", []))
         diffs += diff(up, co, m, cached_input)
         rest = classify(case.stem, diffs, known)
+        alldiffs[case.stem] = diffs
         if not diffs:
             rows.append((case.stem, "pass", ""))
         elif not rest:
@@ -232,6 +268,8 @@ def main():
     tally = {s: sum(1 for r in rows if r[1] == s) for s in ("pass", "known", "unsupported", "fail")}
     print("\n" + ", ".join(f"{k}={v}" for k, v in tally.items()) + f" (total {len(rows)})")
     code = 1 if tally["fail"] else 0
+    if a.dump_diffs:
+        Path(a.dump_diffs).write_text(json.dumps(alldiffs))
     if a.cases:
         return code  # the scoreboard covers the whole corpus
     board = scoreboard(a.py, rows)

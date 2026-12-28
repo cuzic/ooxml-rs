@@ -59,7 +59,7 @@ def _bind(value):
     if isinstance(value, str):
         value = value[:32767]
         if _ILLEGAL.search(value):
-            raise IllegalCharacterError(f"{value!r} cannot be used in worksheets.")
+            raise IllegalCharacterError(f"{value} cannot be used in worksheets.")
         if len(value) > 1 and value.startswith("="):
             return Formula(value)  # the native Formula strips exactly one '=' (post-acceptance note)
         if value in ERROR_CODES:
@@ -208,8 +208,9 @@ class Cell:
 
     @property
     def is_date(self):  # cell/cell.py L250
-        dt = self.data_type
-        return dt == "d" or (dt == "n" and is_date_format(self.number_format))
+        with self._ws._wb._state_lock:
+            dt = self.data_type
+            return dt == "d" or (dt == "n" and is_date_format(self.number_format))
 
 
 @_guarded
@@ -374,18 +375,19 @@ class Worksheet:
             else:
                 raise TypeError(f"Value must be a list, tuple, range or generator, or a dict. Supplied value is {type(iterable)}")
             bound = [(c, _bind(v)) for c, v in items]  # refuse before any write
-            if bound:
-                self._touch(row, min(c for c, _ in bound), row, max(c for c, _ in bound))
             try:
-                plain = [((row, c), v) for c, v in bound if not isinstance(v, _TIME_TYPES)]
-                if plain:
-                    wb._native.write_cells(self._name, plain)
-                for c, v in bound:
-                    if isinstance(v, _TIME_TYPES):
-                        wb._write(self._name, row, c, v)
+                with wb._native.transaction():  # all-or-nothing: a refused date rolls the whole row back
+                    plain = [((row, c), v) for c, v in bound if not isinstance(v, _TIME_TYPES)]
+                    if plain:
+                        wb._native.write_cells(self._name, plain)
+                    for c, v in bound:
+                        if isinstance(v, _TIME_TYPES):
+                            wb._write(self._name, row, c, v)
             finally:
                 for c, _ in bound:
                     self._cache.pop((row, c), None)
+            if bound:  # after success only, so a refusal moves neither max_row nor _current_row
+                self._touch(row, min(c for c, _ in bound), row, max(c for c, _ in bound))
             object.__setattr__(self, "_current_row", row)
 
     def iter_rows(self, min_row=None, max_row=None, min_col=None, max_col=None, values_only=False):
@@ -525,7 +527,7 @@ class Workbook:
                 if isinstance(value, int):
                     value = self._native.sheet_names()[value]
                 elif isinstance(value, Worksheet):
-                    value._check()
+                    self._own(value)
                     value = value._name
                 else:
                     raise TypeError("Value must be either a worksheet or an integer")
@@ -609,9 +611,15 @@ class Workbook:
     def __delitem__(self, key):
         self.remove(self[key])
 
+    def _own(self, worksheet, message=None):
+        """Upstream raises ValueError for a worksheet of another workbook; never act on a same-named sheet."""
+        if not isinstance(worksheet, Worksheet) or worksheet._wb is not self:
+            raise ValueError(message or f"{worksheet!r} is not in list")
+        worksheet._check()
+
     def index(self, worksheet):
         with self._state_lock:
-            worksheet._check()
+            self._own(worksheet)
             return self._native.sheet_names().index(worksheet._name)
 
     def create_sheet(self, title=None, index=None):
@@ -628,7 +636,7 @@ class Workbook:
 
     def remove(self, worksheet):
         with self._state_lock:
-            worksheet._check()
+            self._own(worksheet)
             self._native.delete_sheet(worksheet._name)
             self._restore_active()
             object.__setattr__(worksheet, "_dead", True)
@@ -638,8 +646,8 @@ class Workbook:
     def copy_worksheet(self, from_worksheet):
         with self._state_lock:
             if self._read_only:
-                raise ReadOnlyWorkbookException("Cannot copy worksheets in a read-only workbook")
-            from_worksheet._check()
+                raise ValueError("Cannot copy worksheets in read-only or write-only mode")
+            self._own(from_worksheet, "Cannot copy between worksheets from different workbooks")
             new = _avoid_duplicate_name(self._native.sheet_names(), f"{from_worksheet._name} Copy")
             self._native.copy_sheet(from_worksheet._name, new)
             self._restore_active()
@@ -650,15 +658,19 @@ class Workbook:
         with self._state_lock:
             if not isinstance(sheet, Worksheet):
                 sheet = self[sheet]
-            sheet._check()
+            self._own(sheet)
             names = self._native.sheet_names()
-            self._native.move_sheet(sheet._name, (names.index(sheet._name) + offset) % len(names))
+            # upstream: del, then list.insert(idx + offset) on the n-1 remaining sheets (clamped, negatives from the end)
+            m, p = len(names) - 1, names.index(sheet._name) + offset
+            self._native.move_sheet(sheet._name, max(0, p + m) if p < 0 else min(p, m))
             self._restore_active()
             self._clear_all()
 
     def save(self, filename):
         if self._read_only:
             raise TypeError("Workbook is read-only")
+        if self._data_only:  # upstream turns formulas into values on save; ooxml-rs keeps them (ADR-0001)
+            raise unsupported("saving a data_only workbook (formulas -> values)")
         with self._state_lock:
             if hasattr(filename, "write"):
                 filename.write(self._native.to_bytes())
