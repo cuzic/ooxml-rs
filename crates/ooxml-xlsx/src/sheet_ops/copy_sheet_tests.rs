@@ -1,7 +1,7 @@
 //! ADR-0031 §8 (unit C2): `copy_sheet`'s fast paths against the old ones, and their mutants.
 
 use crate::mutant_hooks::{Guard, Hook};
-use crate::sheet_ops::copy_sheet::{FULL_WALK, REUSE_TREE_OFF, REUSED_TREES, VERIFY_FAST_WALK, unedited_tree};
+use crate::sheet_ops::copy_sheet::{FULL_WALK, REUSE_TREE_OFF, REUSED_TREES, VERIFY_COPY_INDEX, VERIFY_FAST_WALK, unedited_tree};
 use crate::workbook::{CENSUS_FROM_ORIGINAL, CENSUS_FROM_TREE, CENSUS_TREE_OFF};
 use crate::{CellRange, SheetRef, Table, Workbook};
 
@@ -184,7 +184,9 @@ fn a_copy_of_an_edited_source_carries_the_edit() {
 #[test]
 fn mutant_copy_reusing_an_edited_tree_is_killed() {
     let _m = Guard::set(Hook::CopyReusesEditedTree);
-    assert_ne!(copy_of_edited_source(), Some(crate::CellValue::Number(42.0)));
+    // the old text's tree also differs from the source's row index (`VERIFY_COPY_INDEX` panics)
+    let result = std::panic::catch_unwind(copy_of_edited_source);
+    assert!(!result.is_ok_and(|v| v == Some(crate::CellValue::Number(42.0))));
 }
 
 /// `CopyReusesCleanTree` (only the dirty check): a detached tree passes.
@@ -386,4 +388,59 @@ fn mutant_census_tree_dropping_text_is_killed() {
     let _m = Guard::set(Hook::CensusTreeDropsText);
     let r = std::panic::catch_unwind(|| Workbook::from_bytes(book()).unwrap().copy_sheet(SheetRef::Name("Sheet1"), "Copy", 2).map(drop));
     assert!(r.is_err(), "the walk without text is not the text scan");
+}
+
+/// #656 U6a: `Sheet1` with indented rows, an empty `A1` between whitespace, a formula and a cache;
+/// `Sheet2` reads it.
+fn indented_book() -> Vec<u8> {
+    let mut wb = Workbook::new().unwrap();
+    wb.add_sheet("Sheet2", 1).unwrap();
+    wb.worksheet_by_name("Sheet2").unwrap().cell_mut(0, 0).unwrap().set_formula("Sheet1!C1+1").unwrap();
+    let mut pkg = ooxml_core::Package::from_bytes(wb.to_bytes().unwrap()).unwrap();
+    let part = "xl/worksheets/sheet1.xml";
+    let text = String::from_utf8(pkg.read_part(part).unwrap()).unwrap();
+    let (start, end) = (text.find("<sheetData").unwrap(), text.find("</sheetData>").map(|i| i + 12).or_else(|| text.find("<sheetData/>").map(|i| i + 12)).unwrap());
+    let rows = concat!(
+        "<sheetData>\n  <row r=\"1\">\n    <c r=\"A1\"/>\n    <c r=\"B1\"><v>1</v></c>\n    <c r=\"C1\"><f>B1*2</f><v>2</v></c>\n  </row>\n",
+        "  <row r=\"2\">\n    <c r=\"A2\"><v>3</v></c>\n  </row>\n</sheetData>",
+    );
+    pkg.set_part(part, format!("{}{rows}{}", &text[..start], &text[end..]).into_bytes()).unwrap();
+    pkg.to_bytes().unwrap()
+}
+
+/// The row indexes built while an edited `Sheet1` is copied; `prune` removes `A1` first, which
+/// leaves two adjacent text items in its row (a reparse merges them).
+fn index_builds_of_a_copy(prune: bool) -> u32 {
+    use crate::read_counts::{Read, get};
+    let mut wb = Workbook::from_bytes(indented_book()).unwrap();
+    let mut ws = wb.worksheet_by_name("Sheet1").unwrap();
+    // a cell no formula reads (a write to `B1` would strip `C1`'s cache, the copy's only strip)
+    ws.cell_mut(1, 0).unwrap().set_number(4.0).unwrap();
+    if prune {
+        ws.prune_empty_cells(&[crate::CellIndex { row: 0, col: 0 }]).unwrap();
+    }
+    let before = get()[Read::Index as usize];
+    wb.copy_sheet(SheetRef::Name("Sheet1"), "Copy", 1).unwrap();
+    let builds = get()[Read::Index as usize] - before;
+    let mut out = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
+    let copy = out.worksheet_by_name("Copy").unwrap();
+    assert_eq!(copy.cell(1, 0).unwrap().and_then(|c| c.value().ok()), Some(crate::CellValue::Number(4.0)));
+    builds
+}
+
+/// #656 U6a: the copy's row index is the source's (compared with a fresh build, `VERIFY_COPY_INDEX`),
+/// and built when the source's tree would not reparse alike.
+#[test]
+fn the_copy_takes_the_sources_row_index() {
+    index_builds_of_a_copy(false);
+    index_builds_of_a_copy(true);
+    // the comparisons build indexes of their own
+    let verify = |on: bool| {
+        VERIFY_COPY_INDEX.set(on);
+        crate::workbook::VERIFY_NARROW.with(|c| c.set(on));
+    };
+    verify(false);
+    let (taken, built) = (index_builds_of_a_copy(false), index_builds_of_a_copy(true));
+    verify(true);
+    assert_eq!(built, taken + 1, "the copy's index is taken, not built");
 }

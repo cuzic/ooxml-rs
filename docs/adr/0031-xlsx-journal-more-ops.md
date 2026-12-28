@@ -1345,6 +1345,17 @@ task specs, review and merge as for every PR.
     `journal/tests/read_counts.rs` pins the sequential string and style writes right after a copy
     at no read (the mutant `STRUCTURAL_DROPS_REGISTRIES` reads the sheets again), and the Journal
     `copy` sequence's save reads less (see the PR).
+  - *#656 U6a: the copy's row index is the source's (no new `ooxml-core` API).* After the fork's
+    narrowed rebuild, `copy_sheet` inserts a clone of the source's row index (when the fork has
+    one) as the copy's, so `invalidate`'s `plan_strip` no longer builds it with `ensure_index`. The
+    copy's tree is a parse of the source's current text with only attribute values and formula text
+    patched, so its `sheetData` and rows hold their items where the source tree does, except where
+    an edit or a rebase left an empty or two adjacent text items (a reparse drops or merges them):
+    `copy_index` checks the source's `sheetData` and rows for that and then leaves the index to
+    `ensure_index`. No output byte, refusal or public API changes. `VERIFY_COPY_INDEX` (on in
+    tests, off in the measurements) compares the taken index with a fresh `SheetIndex::build` of the
+    copy's tree and panics on a difference; `copy_sheet_tests` pins the path (no index build in the
+    copy of an edited source, one after `prune_empty_cells` left adjacent text items).
 
 ## Open questions for the owner (decided 2026-12-17)
 
