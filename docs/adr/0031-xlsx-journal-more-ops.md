@@ -445,7 +445,8 @@ must take the source's pending Commit work with it:
     `style_seq`, or a sensitive-at-append style write while its style differs, the net rule of
     J1g); else `None`.
   - `base_formula = false` and `base_s = None` ("missing in the Base"), since the copy has no
-    Base.
+    Base. (Post-acceptance, #778: `base_formula` is the source cell's base formula-ness: its carried
+    mark's `base_formula`, else its tracked `base_p`.)
 
   (A source cell the session removed has no copy cell, and a missing cell on a sheet without a
   Base is no difference.) Then C5 grows the copy's `dimension` and C7 canonicalizes those cells at the
@@ -1357,6 +1358,33 @@ task specs, review and merge as for every PR.
     copy's tree and panics on a difference; `copy_sheet_tests` pins the path (no index build in the
     copy of an edited source, one after `prune_empty_cells` left adjacent text items), and the read
     pin of the Journal `copy` sequence's `copy_sheet` drops the copy's index build (`index` 1 → 0).
+- **#778 — an inherited mark's `base_formula` is the source cell's base one
+  (`fix/xlsx-778-fullcalc`, PR #783).** §6.2 gave every inherited mark `base_formula = false`
+  ("missing in the Base"), so a copied formula cell counted as a formula the session added:
+  Commit's live-cell test (a content mark, `commit.rs`) and the dying-cell test of a row or column
+  delete and of `delete_sheet` (`formula_changed_among`) set `fullCalcOnLoad` where the
+  sequential side does not (a formula written over a Base formula, then the copy; a style-only
+  change, the copy, then the copy's cell deleted). R3 judges the session net, and the net base of
+  a copy cell is its source cell's base, not the source's state at the copy: `copy_inputs` takes
+  the source mark's base formula-ness as `formula_changed_among` reads it (the carried mark's
+  `base_formula`, else the tracked `base_p`), and `copy_marks` gives it to the copy's mark
+  (a copy of a copy passes it on); `base_s = None` stays. The copy's own record
+  (`removes_calc_chain`) is decided at the copy, though: a content-marked source cell whose
+  formula-ness at the copy differs from its base one is a sticky formula-set change
+  (`dead_fx_changed`, set once the copy succeeds; PR #783 round 3 M1), or a formula later written
+  on the copy's cell would be neither in the copy's record nor a change against its base (the
+  Journal kept calcChain without the cell and set no flag). So the Journal flags only when a write
+  on the source or on the copy changed a cell's formula-ness, against its base or as the copy saw
+  it, which the sequential side flags too (at that write):
+  a formula written on an empty source cell, the copy, then the source cell written back to no
+  formula leaves the copy's formula an added one, and both sides flag (PR #783 round 2 M1).
+  `formula_changed_among` also skips a cell with no content mark (no tracked or carried
+  `content_seq`), as Commit does: such a cell has its base formula-ness. A number written over
+  the copy's formula now sets the flag on both sides (on main the Journal missed it); a formula,
+  number, formula round trip on the copy sets the sequential flag (sticky) and not the Journal's
+  (oracle 1's allowed direction). Pins: `oracle1::full_calc_after_a_copy`,
+  `structural::a_dead_cells_formula_change_is_kept` (a carried content mark under a style-only
+  tracked entry).
 
 ## Open questions for the owner (decided 2026-12-17)
 

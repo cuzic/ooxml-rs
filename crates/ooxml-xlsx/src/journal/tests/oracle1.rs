@@ -2855,3 +2855,138 @@ fn a_sheet_added_where_a_copy_was_deleted_takes_a_fresh_id() {
         drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
     }
 }
+
+/// Issue #778 and PR #783 round 1 M1: a copy's inherited marks and `fullCalcOnLoad`. Sheet 1
+/// is the copy "Cp" once Sheet2 (`A1 = Sheet1!A1+1`) is copied to position 1, so the ops after
+/// the copy act on the copy. Each case states both sides' flags.
+mod full_calc_after_a_copy {
+    use super::*;
+
+    fn flags(ops: Vec<GenOp>) -> (bool, bool) {
+        let case = Case { fx: Fx::Oracle("A1:C5"), ops, fault: None };
+        let out = drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
+        let journal = out.journal.expect("the Journal saves");
+        (Doc::of(&out.seq).full_calc_on_load(), Doc::of(&journal).full_calc_on_load())
+    }
+
+    fn a1(v: Lit) -> GenOp {
+        GenOp::Content(Where::Sheet2(0, 0), Value::Lit(v))
+    }
+
+    fn style() -> GenOp {
+        GenOp::Style(Where::Sheet2(0, 0), StyleK::Font(false))
+    }
+
+    fn copy() -> GenOp {
+        GenOp::SheetOp(SheetG { kind: 8, which: 127, name: 202 })
+    }
+
+    fn delete_col_a() -> GenOp {
+        GenOp::Structural(SGen { sheet2: true, row: false, insert: false, at: 0, count: 1 })
+    }
+
+    /// #778 (PR #774's CI): a style-only mark on the copied formula `Cp!A1`, then the cell dies.
+    #[test]
+    fn a_style_a_copy_and_a_column_delete_778() {
+        assert_eq!(flags(vec![style(), copy(), delete_col_a()]), (false, false));
+    }
+
+    /// M1: a formula written over the Base formula, then the copy: formula-ness unchanged.
+    #[test]
+    fn a_formula_then_a_copy() {
+        assert_eq!(flags(vec![a1(Lit::Formula("1+1")), copy()]), (false, false));
+        assert_eq!(flags(vec![a1(Lit::Formula("1+1")), copy(), delete_col_a()]), (false, false));
+    }
+
+    /// M1: a formula written on the copy's formula cell (which carries a style mark).
+    #[test]
+    fn a_style_a_copy_then_a_formula_on_the_copy() {
+        assert_eq!(flags(vec![style(), copy(), a1(Lit::Formula("1+1"))]), (false, false));
+        assert_eq!(flags(vec![style(), copy(), a1(Lit::Formula("1+1")), delete_col_a()]), (false, false));
+    }
+
+    /// No false negative: the copy's inherited formula written over with a number is a
+    /// formula-set change on both sides, alive or deleted.
+    #[test]
+    fn a_number_over_the_copys_formula_still_flags() {
+        assert_eq!(flags(vec![a1(Lit::Formula("1+1")), copy(), a1(Lit::Number(1.0))]), (true, true));
+        assert_eq!(flags(vec![a1(Lit::Formula("1+1")), copy(), a1(Lit::Number(1.0)), delete_col_a()]), (true, true));
+    }
+
+    /// PR #783 round 2 M1: a formula on the empty `Sheet2!B1`, Sheet2 copied to the end (sheet 1
+    /// stays the source), then the source cell is no formula again. Net, the copy's `B1` is a
+    /// formula the session added: the copy's base is the source cell's base, not its state at the
+    /// copy.
+    #[test]
+    fn a_formula_copied_then_taken_off_the_source() {
+        let b1 = |v| GenOp::Content(Where::Sheet2(0, 1), Value::Lit(v));
+        let copy_to_end = GenOp::SheetOp(SheetG { kind: 8, which: 127, name: 2 });
+        for last in [Lit::Number(3.0), Lit::ClearValue, Lit::RemoveFormula] {
+            let ops = vec![b1(Lit::Formula("1+1")), copy_to_end.clone(), b1(last.clone())];
+            assert_eq!(flags(ops), (true, true), "{last:?}");
+        }
+    }
+
+    /// `(sequential flag, Journal flag, Journal output has a calcChain)` of `ops` on the Oracle
+    /// fixture, through `finish_live` (`Where` cannot name a third sheet).
+    fn flags_of(ops: Vec<OpInput>) -> (bool, bool, bool) {
+        let mut p = Pair::new(&oracle_workbook("A1:C5"));
+        for op in ops {
+            let _ = p.step(op);
+        }
+        let out = p.finish_live();
+        let journal = out.journal.expect("the Journal saves");
+        let chain = zip::ZipArchive::new(std::io::Cursor::new(&journal))
+            .expect("a zip")
+            .by_name("xl/calcChain.xml")
+            .is_ok();
+        (Doc::of(&out.seq).full_calc_on_load(), Doc::of(&journal).full_calc_on_load(), chain)
+    }
+
+    /// PR #783 round 3 M1: the Base formula `Sheet2!A1` made a number, Sheet2 copied to the end
+    /// as Cp (no formula at the copy, so the copy keeps calcChain), then a formula on Cp!A1 and
+    /// the source cell written (back to a formula, or cleared), in both orders. Cp!A1's base is
+    /// the source's (a formula), its state at the copy is not: a sticky formula-set change.
+    #[test]
+    fn the_source_off_a_formula_at_the_copy_then_formulas_on_both() {
+        use crate::journal::op::CellCall;
+        let s2 = |call| cell(1, "A1", call);
+        let cp = cell(2, "A1", CellCall::Formula("1+1".into()));
+        for third in [CellCall::Formula("1+1".into()), CellCall::ClearValue, CellCall::RemoveFormula] {
+            for swapped in [false, true] {
+                let mut ops = vec![s2(CellCall::Number(3.0)), super::super::copy::copy(1, "Cp", 2)];
+                if swapped {
+                    ops.extend([cp.clone(), s2(third.clone())]);
+                } else {
+                    ops.extend([s2(third.clone()), cp.clone()]);
+                }
+                assert_eq!(flags_of(ops), (true, true, false), "{third:?} swapped={swapped}");
+            }
+        }
+    }
+
+    /// Round 3: a Clear, a `RemoveFormula` or a style-only write on the source before the copy,
+    /// then a formula or a number on the copy: never a flag the sequential side sets and the
+    /// Journal misses.
+    #[test]
+    fn other_writes_before_the_copy_never_drop_the_flag() {
+        use crate::journal::op::CellCall;
+        let before = [CellCall::ClearValue, CellCall::RemoveFormula, CellCall::Font(bold())];
+        let after = [CellCall::Formula("1+1".into()), CellCall::Number(2.0), CellCall::ClearValue];
+        for b in &before {
+            for a in &after {
+                let ops = vec![cell(1, "A1", b.clone()), super::super::copy::copy(1, "Cp", 2), cell(2, "A1", a.clone())];
+                let (seq, journal, _) = flags_of(ops);
+                assert!(!seq || journal, "{b:?} then {a:?}: the sequential side flags and the Journal does not");
+            }
+        }
+    }
+
+    /// Formula, number, formula on the copy: the sequential flag is sticky, the Journal's net
+    /// (it may flag less, oracle 1's direction).
+    #[test]
+    fn a_round_trip_on_the_copy() {
+        let ops = vec![a1(Lit::Formula("1+1")), copy(), a1(Lit::Number(1.0)), a1(Lit::Formula("1+1"))];
+        assert_eq!(flags(ops), (true, false));
+    }
+}

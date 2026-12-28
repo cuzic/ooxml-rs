@@ -368,6 +368,7 @@ impl Journal {
             });
             calc.get_or_insert_default().strips.extend(mapped);
             self.copy_marks(*position, &inputs.marks, seq);
+            self.dead_fx_changed |= inputs.fx_changed;
         }
         if let Some(c) = calc {
             self.calcs.insert(seq, c);
