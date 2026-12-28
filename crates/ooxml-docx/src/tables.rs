@@ -1492,6 +1492,12 @@ pub struct CellSpec {
     pub v_align: Option<CellVAlign>,
 }
 
+impl CellSpec {
+    fn has_properties(&self) -> bool {
+        self.width.is_some() || self.span > 1 || self.v_merge.is_some() || self.v_align.is_some()
+    }
+}
+
 impl Default for CellSpec {
     fn default() -> Self {
         Self { width: None, span: 1, v_merge: None, v_align: None }
@@ -1583,21 +1589,23 @@ impl TableSpec {
             }
             for cell in &row.cells {
                 let mut tc = tr.insert::<TableCell>()?;
-                let mut pr = tc.insert::<TableCellProperties>()?;
-                if let Some(width) = cell.width {
-                    width.write(pr.insert::<TableCellWidth>()?)?;
-                }
-                if cell.span > 1 {
-                    pr.insert::<GridSpan>()?.set_attr(VAL, cell.span.format_into(&mut buf))?;
-                }
-                if let Some(merge) = cell.v_merge {
-                    let mut m = pr.insert::<VerticalMerge>()?;
-                    if merge == CellMerge::Restart {
-                        m.set_attr(VAL, "restart")?;
+                if cell.has_properties() {
+                    let mut pr = tc.insert::<TableCellProperties>()?;
+                    if let Some(width) = cell.width {
+                        width.write(pr.insert::<TableCellWidth>()?)?;
                     }
-                }
-                if let Some(align) = cell.v_align {
-                    pr.insert::<wml::TableCellVerticalAlignment>()?.set_attr(VAL, align.token())?;
+                    if cell.span > 1 {
+                        pr.insert::<GridSpan>()?.set_attr(VAL, cell.span.format_into(&mut buf))?;
+                    }
+                    if let Some(merge) = cell.v_merge {
+                        let mut m = pr.insert::<VerticalMerge>()?;
+                        if merge == CellMerge::Restart {
+                            m.set_attr(VAL, "restart")?;
+                        }
+                    }
+                    if let Some(align) = cell.v_align {
+                        pr.insert::<wml::TableCellVerticalAlignment>()?.set_attr(VAL, align.token())?;
+                    }
                 }
                 tc.insert::<P>()?;
             }
@@ -1608,6 +1616,7 @@ impl TableSpec {
 
 impl Document {
     /// Inserts a table beside a paragraph under the structure gate.
+    /// Outside `w:body`, a table at the end of its container is followed by an empty paragraph.
     /// Refuses unsupported neighbours, placement after the final section
     /// break, empty dimensions, zero spans and inconsistent grids or merges.
     pub fn insert_table(&mut self, place: Place, spec: &TableSpec) -> Result<InsertedTable> {
@@ -1627,15 +1636,15 @@ impl Document {
         }
         spec.validate()?;
         let root = self.story_root_node(story);
-        let pos = if after { next_slot_sibling(node_at(root, &path), item) } else { item };
+        let container = node_at(root, &path);
+        let pos = if after { next_slot_sibling(container, item) } else { item };
+        let trailing_p = !container.is(w("body")) && pos == container.children().len();
         // All descendants use the same namespace. The deepest possible
         // element is tbl/tr/tc/tcPr/<property>, otherwise tbl/tr/tc/p.
         if !crate::format::wml_prefix_in_scope(root, &path) {
             return Err(Error::Core(ooxml_core::Error::NamespaceNotInScope(NS_W.into())));
         }
-        let has_property = spec.rows.iter().flat_map(|r| &r.cells).any(|c| {
-            c.width.is_some() || c.span > 1 || c.v_merge.is_some() || c.v_align.is_some()
-        });
+        let has_property = spec.rows.iter().flat_map(|r| &r.cells).any(CellSpec::has_properties);
         let limit = self.pkg.parse_options().max_depth;
         if path.len() + 5 + usize::from(has_property) > limit {
             return Err(Error::Core(ooxml_core::Error::TooDeep { limit, position: 0 }));
@@ -1644,7 +1653,13 @@ impl Document {
         let c = container_at(xml, data.id.kind, &path)?.ok_or(Error::NoSuchParagraph(anchor.index))?;
         on_container!(c, mut parent => {
             parent.check_insert_at::<wml::Table>(pos)?;
+            if trailing_p {
+                parent.check_insert_at::<P>(pos)?;
+            }
             spec.write(parent.insert_at::<wml::Table>(pos)?)?;
+            if trailing_p {
+                parent.insert_at::<P>(pos + 1)?;
+            }
         });
         path.push(pos);
         let index = self.table_paths(story).iter().position(|p| *p == path).expect("inserted table");

@@ -665,7 +665,9 @@ const MAIN: StoryIndex = StoryIndex::MAIN;
 
 #[test]
 fn create_table_local_and_editable() {
-    let mut d = open("<w:p/><!--keep--><w:sectPr/>");
+    let before = document_xml("<w:p/><!--keep--><w:sectPr/>");
+    let pos = before.find("<w:sectPr/>").unwrap();
+    let mut d = Document::from_bytes(package(&before, &[])).unwrap();
     let mut spec = rectangle(2, 3);
     spec.layout = Some(TableLayout::Fixed);
     spec.width = Some(TableWidth::Pct(5000));
@@ -678,6 +680,12 @@ fn create_table_local_and_editable() {
     let inserted = d.insert_table(Place::After(ParaRef::new(MAIN, 0)), &spec).unwrap();
     assert_eq!(inserted.table, t0());
     assert_eq!(inserted.cells[1][2], ParaRef::new(MAIN, 6));
+    let saved = d.to_bytes().unwrap();
+    let after = String::from_utf8(part(&saved, "word/document.xml")).unwrap();
+    // diff_range would include the shared "<w:" prefix in the unchanged bytes.
+    let added = after.strip_prefix(&before[..pos]).unwrap().strip_suffix(&before[pos..]).unwrap();
+    assert!(added.starts_with("<w:tbl>") && added.ends_with("</w:tbl>"));
+    assert_eq!(added.matches("<w:tc><w:p/></w:tc>").count(), 5);
     let xml = body_of(&d);
     assert!(xml.starts_with("<w:p/><!--keep--><w:tbl>") && xml.ends_with("</w:tbl><w:sectPr/>"), "{xml}");
     for expected in [r#"<w:tblW w:type="pct" w:w="5000"/>"#, r#"<w:jc w:val="center"/>"#,
@@ -686,7 +694,7 @@ fn create_table_local_and_editable() {
         assert!(xml.contains(expected), "{xml}");
     }
     assert_eq!(xml.matches("<w:trPr>").count(), 1);
-    let mut d = Document::from_bytes(d.to_bytes().unwrap()).unwrap();
+    let mut d = Document::from_bytes(saved).unwrap();
     assert_eq!(d.table_row_count(t0()), Some(2));
     assert_eq!(d.table_grid_columns(t0()), Some(3));
     d.insert_rows(t0(), 2, 1, RowTemplate::Above).unwrap();
@@ -723,6 +731,31 @@ fn create_table_spans_heights_and_nesting() {
         assert_eq!(c.grid_span(), 2);
         assert_eq!(c.vertical_merge(), spec.rows[i].cells[0].v_merge);
     }
+}
+
+#[test]
+fn create_table_trailing_paragraph() {
+    let place = Place::After(ParaRef::new(MAIN, 0));
+    let spec = rectangle(1, 1);
+    // The final paragraph is either newly inserted or the existing second one.
+    for content in ["<w:p/>", "<w:p/><w:p/>"] {
+        let mut d = open(&format!("<w:tbl><w:tr><w:tc>{content}</w:tc></w:tr></w:tbl>"));
+        d.insert_table(place, &spec).unwrap();
+        let xml = body_of(&d);
+        assert!(xml.contains("</w:tbl><w:p/></w:tc>"), "{xml}");
+    }
+    let mut d = open("<w:p/>");
+    d.insert_table(place, &spec).unwrap();
+    assert!(body_of(&d).ends_with("</w:tbl>"));
+
+    let header = story_xml("hdr", "<w:p/>");
+    let mut d = Document::from_bytes(package(&document_xml("<w:p/>"), &[
+        ("header", "header1.xml", &header),
+    ])).unwrap();
+    let story = d.stories().nth(1).unwrap().index();
+    d.insert_table(Place::After(ParaRef::new(story, 0)), &spec).unwrap();
+    let xml = String::from_utf8(part(&d.to_bytes().unwrap(), "word/header1.xml")).unwrap();
+    assert!(xml.contains("</w:tbl><w:p/></w:hdr>"), "{xml}");
 }
 
 #[test]
@@ -773,6 +806,20 @@ fn create_table_refusals_are_atomic() {
     shifted.rows[0].cells[1].v_merge = Some(CellMerge::Restart);
     shifted.rows[1].cells[0].v_merge = Some(CellMerge::Continue);
     check(&shifted);
+    // Grid column 2 moves from the second physical cell to the third.
+    let mut split = rectangle(2, 3);
+    split.rows[0].cells.pop();
+    split.rows[0].cells[0].span = 2;
+    split.rows[0].cells[1].v_merge = Some(CellMerge::Restart);
+    split.rows[1].cells[2].v_merge = Some(CellMerge::Continue);
+    d.insert_table(place, &split).unwrap();
+    split.rows[1].cells[2].v_merge = None;
+    split.rows[1].cells[1].v_merge = Some(CellMerge::Continue);
+    check(&split);
+    let mut gap = rectangle(3, 1);
+    gap.rows[0].cells[0].v_merge = Some(CellMerge::Restart);
+    gap.rows[2].cells[0].v_merge = Some(CellMerge::Continue);
+    check(&gap);
     let mut first = rectangle(1, 1);
     first.rows[0].cells[0].v_merge = Some(CellMerge::Continue);
     check(&first);
