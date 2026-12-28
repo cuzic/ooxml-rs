@@ -51,8 +51,7 @@
       "protect": [
         ".github/**",
         "tools/**",
-        "packages/*/test/ci-*.sh",
-        "crates/*/tests/**"
+        "packages/*/test/ci-*.sh"
       ],
       "allowed_paths": [],
       "review": "codex",
@@ -77,8 +76,7 @@
       "protect": [
         ".github/**",
         "tools/**",
-        "packages/*/test/ci-*.sh",
-        "crates/*/tests/**"
+        "packages/*/test/ci-*.sh"
       ],
       "allowed_paths": [],
       "review": "codex",
@@ -103,8 +101,7 @@
       "protect": [
         ".github/**",
         "tools/**",
-        "packages/*/test/ci-*.sh",
-        "crates/*/tests/**"
+        "packages/*/test/ci-*.sh"
       ],
       "allowed_paths": [],
       "review": "codex",
@@ -130,10 +127,8 @@
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -200,10 +195,8 @@
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -274,10 +267,8 @@
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -343,10 +334,8 @@
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -414,10 +403,8 @@
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -484,10 +471,8 @@
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -557,10 +542,8 @@
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -692,10 +675,8 @@
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -754,10 +735,8 @@
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -819,10 +798,8 @@
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -890,10 +867,8 @@
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -954,7 +929,6 @@
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
         "packages/pptx/test/make-fixture.py"
@@ -1018,10 +992,8 @@
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -1091,10 +1063,8 @@
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -1156,10 +1126,8 @@
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -1350,10 +1318,8 @@
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
