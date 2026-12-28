@@ -98,6 +98,7 @@ enum StyleK {
     Font(bool),
     Fill(bool),
     Border,
+    Align(bool),
     NumFmt(bool),
     Format,
     Index(u32),
@@ -524,6 +525,7 @@ fn style_s() -> impl Strategy<Value = StyleK> {
         any::<bool>().prop_map(StyleK::Font),
         any::<bool>().prop_map(StyleK::Fill),
         Just(StyleK::Border),
+        any::<bool>().prop_map(StyleK::Align),
         any::<bool>().prop_map(StyleK::NumFmt),
         Just(StyleK::Format),
         prop::sample::select(vec![0u32, 1, 2, 3, 99]).prop_map(StyleK::Index),
@@ -612,7 +614,7 @@ fn keyed_op_s() -> impl Strategy<Value = GenOp> {
         4 => prop::collection::vec((where_s(), wval_all_s()), 1..=3).prop_map(GenOp::Groups),
         4 => (0u8..4, any::<bool>()).prop_map(|(kind, write)| GenOp::Block { kind, write }),
         26 => (where_s(), style_s()).prop_map(|(w, s)| GenOp::Style(w, s)),
-        12 => (where_s(), 0u8..4).prop_map(|(w, k)| GenOp::TwoHalf(w, k)),
+        12 => (where_s(), 0u8..6).prop_map(|(w, k)| GenOp::TwoHalf(w, k)),
         7 => (0u8..5).prop_map(GenOp::Bait),
         7 => Just(GenOp::SharedBait),
         8 => rc_s().prop_map(GenOp::RowCol),
@@ -1118,6 +1120,11 @@ impl Resolver {
                     StyleK::Font(b) => CellCall::Font(if *b { bold() } else { italic() }),
                     StyleK::Fill(b) => CellCall::Fill(if *b { red() } else { blue() }),
                     StyleK::Border => CellCall::Border(thin()),
+                    StyleK::Align(b) => CellCall::Alignment(crate::Alignment {
+                        horizontal: Some(if *b { "center" } else { "right" }.into()),
+                        wrap: *b,
+                        ..crate::Alignment::default()
+                    }),
                     StyleK::NumFmt(b) => {
                         CellCall::NumFormat(if *b { "0.00" } else { "0.000" }.into())
                     }
@@ -1139,7 +1146,9 @@ impl Resolver {
                     0 => CellCall::NumberWithFormat(5.0, full_format()),
                     1 => CellCall::StringWithFormat("s".into(), Format::new().set_italic()),
                     2 => CellCall::FormulaWithFormat("A1*2".into(), full_format()),
-                    _ => CellCall::DateTimeWithFormat(date(), Format::date()),
+                    3 => CellCall::DateTimeWithFormat(date(), Format::date()),
+                    4 => CellCall::DateTimeNumFormat(date(), "yyyy\\-mm\\-dd".into()),
+                    _ => CellCall::DurationNumFormat(1.5, "[h]:mm".into()),
                 };
                 OpInput {
                     sheet: p.0,
@@ -1411,12 +1420,15 @@ fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
             | CellCall::NumberWithFormat(..)
             | CellCall::StringWithFormat(..)
             | CellCall::FormulaWithFormat(..)
+            | CellCall::DateTimeNumFormat(..)
+            | CellCall::DurationNumFormat(..)
             | CellCall::DateTimeWithFormat(..) => tally.skip_twohalf += 1,
             CellCall::Format(_)
             | CellCall::NumFormat(_)
             | CellCall::Font(_)
             | CellCall::Fill(_)
             | CellCall::Border(_)
+            | CellCall::Alignment(_)
             | CellCall::StyleIndex(_)
             | CellCall::StyleXf(..)
             | CellCall::NamedStyle(_) => tally.skip_style += 1,
@@ -1975,7 +1987,7 @@ fn the_structural_generator_draws_copies() {
     let is_copy = |op: &GenOp| matches!(op, GenOp::SheetOp(g) if g.kind % 10 >= 8);
     let (mut drawn, mut logged, mut of_session, mut with_guids, mut pending, mut marks) = (0, 0, 0, 0, 0, 0);
     let copies = || crate::journal::copy::COPIES.with(std::cell::Cell::get);
-    for _ in 0..256 {
+    for _ in 0..384 {
         let case = structural_case_s().new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|op| is_copy(op)).count();
         // the live appends only: `finish` and the rebuild replay the same copies (m4)

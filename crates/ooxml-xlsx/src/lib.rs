@@ -121,7 +121,7 @@ mod tables;
 pub use tables::{Col, ColumnTotal, Table, TableStyle, Total};
 
 pub use error::{Error, Result, TruncateRefusal};
-pub use journal::public::Journal;
+pub use journal::public::{DateWrite, Journal};
 #[doc(hidden)]
 pub use error::__surface_kinds;
 pub use read_range::{

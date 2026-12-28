@@ -468,6 +468,12 @@ pub(crate) enum CellCall {
     Font(Font),
     Fill(Fill),
     Border(Border),
+    /// ADR-0039 G-W1b: `CellMut::set_alignment`.
+    Alignment(crate::Alignment),
+    /// ADR-0039 G-W6: a date/time serial with a number format only.
+    DateTimeNumFormat(ExcelDateTime, String),
+    /// ADR-0039 G-W6: an elapsed time (days) with a number format only.
+    DurationNumFormat(f64, String),
     StyleIndex(u32),
     /// A session `xf` by content, with the Base counts it was captured
     /// against. Never given by a caller: `append` turns `StyleIndex(i)` for a
@@ -653,6 +659,7 @@ const NUM: [Field; 1] = [Field::Style(StyleGroup::NumFmt)];
 const FONT: [Field; 1] = [Field::Style(StyleGroup::Font)];
 const FILL: [Field; 1] = [Field::Style(StyleGroup::Fill)];
 const BORDER: [Field; 1] = [Field::Style(StyleGroup::Border)];
+const ALIGNMENT: [Field; 1] = [Field::Style(StyleGroup::Alignment)];
 
 /// The fields a call writes (§4.3; `*_with_format` and the full style calls
 /// write every style group, decision A5).
@@ -661,7 +668,7 @@ pub(crate) fn fields(call: &CellCall) -> &'static [Field] {
     match call {
         Number(_) | String(_) | StringInline(_) | RichString(_) | Bool(_) | Error(_)
         | IsoDate(_) | Formula(_) | RemoveFormula | ClearValue | DynamicFormula(_) => &CONTENT,
-        DateTime(_) | DateTimeKind(..) | Duration(_) => &DATE,
+        DateTime(_) | DateTimeKind(..) | Duration(_) | DateTimeNumFormat(..) | DurationNumFormat(..) => &DATE,
         NumberWithFormat(..)
         | StringWithFormat(..)
         | FormulaWithFormat(..)
@@ -671,6 +678,7 @@ pub(crate) fn fields(call: &CellCall) -> &'static [Field] {
         Font(_) => &FONT,
         Fill(_) => &FILL,
         Border(_) => &BORDER,
+        Alignment(_) => &ALIGNMENT,
     }
 }
 
@@ -739,6 +747,9 @@ pub(crate) fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Re
         string: None,
         style: Some(style),
     };
+    let num_format_only = |code: &str| {
+        style(StyleRequest::NumFormatOnly(crate::registry::format::NumFormat::Code(code.to_owned())))
+    };
     let format = |f: &crate::Format| style(StyleRequest::Format(Box::new(f.clone())));
     Ok(match call {
         Number(v) => {
@@ -805,6 +816,17 @@ pub(crate) fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Re
             CellOp::StyleOnly,
             style(StyleRequest::BorderOnly(Box::new(b.clone()))),
         ),
+        Alignment(a) => (CellOp::StyleOnly, style(StyleRequest::AlignmentOnly(a.clone()))),
+        DateTimeNumFormat(d, code) => {
+            let serial = d.serial(wb.date1904()?).ok_or(crate::error::Error::DateOutOfRange)?;
+            (CellOp::Number(format_number(serial)), num_format_only(code))
+        }
+        DurationNumFormat(days, code) => {
+            if !days.is_finite() || *days < 0.0 {
+                return Err(crate::error::Error::invalid_argument(Some(at.to_string()), "duration must be finite and nonnegative".into()));
+            }
+            (CellOp::Number(format_number(*days)), num_format_only(code))
+        }
         StyleIndex(i) => (CellOp::StyleOnly, style(StyleRequest::Index(*i))),
         StyleXf(x, base) => (CellOp::StyleOnly, style(StyleRequest::Xf(x.clone(), *base))),
         NamedStyle(n) => (CellOp::StyleOnly, style(StyleRequest::Named(n.clone()))),
@@ -943,6 +965,9 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 CellCall::Font(f) => c.set_font(f),
                 CellCall::Fill(f) => c.set_fill(f),
                 CellCall::Border(b) => c.set_border(b),
+                CellCall::Alignment(a) => c.set_alignment(a.clone()),
+                CellCall::DateTimeNumFormat(d, code) => c.set_datetime_num_format(*d, code),
+                CellCall::DurationNumFormat(days, code) => c.set_duration_num_format(*days, code),
                 CellCall::StyleIndex(i) => c.set_style_index(*i),
                 CellCall::StyleXf(..) => unreachable!("handled above"),
                 CellCall::NamedStyle(n) => c.set_named_style(n),

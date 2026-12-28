@@ -9,14 +9,23 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::ids::{Axis, StepKind};
-use super::op::{Api, BarrierCall, DeleteMode, NameCall, NameEdit, OpInput, OpKind, SheetCall, TableCall};
+use super::op::{Api, BarrierCall, CellCall, DeleteMode, NameCall, NameEdit, OpInput, OpKind, SheetCall, TableCall};
 use super::range_writes::write_value;
 use super::{Journal as Inner, JournalError};
 use crate::error::{Error, Result, TruncateRefusal};
 use crate::{
-    CellIndex, CellRange, CellWrite, DefinedName, RangeRead, ReadOptions, ResolvedName, SheetRef, UsedRange,
+    Alignment, CellIndex, CellRange, CellWrite, DefinedName, ExcelDateTime, RangeRead, ReadOptions, ResolvedName, SheetRef, UsedRange,
     Workbook,
 };
+
+/// The value of [`Journal::write_date`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DateWrite {
+    /// A date, time or date-time, as a serial in the workbook's date system.
+    DateTime(ExcelDateTime),
+    /// An elapsed time in days (finite, nonnegative).
+    Elapsed(f64),
+}
 
 /// An editing session over one workbook: ops are validated on a shadow
 /// workbook, logged, and applied to the original bytes only by
@@ -431,7 +440,40 @@ impl Journal {
         self.append(0, OpKind::Table(TableCall::RenameColumn { table: table.into(), old: old.into(), new: new.into() }))
     }
 
+    // ADR-0039 G-W1b, G-W6
+    /// Sets only the alignment of each cell, keeping its value and every
+    /// other style group (as `CellMut::set_alignment`). All or nothing: on
+    /// `Err` no cell changed.
+    pub fn set_alignment(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], alignment: &Alignment) -> Result<()> {
+        self.each_cell(sheet, cells, |_| CellCall::Alignment(alignment.clone()))
+    }
+
+    /// Writes a date, time or elapsed time with `format_code` as its number
+    /// format and no other style change (`StyleRequest::NumFormatOnly`; unlike
+    /// `CellWrite::DateTime` it does not pick a default format).
+    pub fn write_date(&mut self, sheet: SheetRef<'_>, cell: CellIndex, value: DateWrite, format_code: &str) -> Result<()> {
+        self.each_cell(sheet, &[cell], |_| match value {
+            DateWrite::DateTime(d) => CellCall::DateTimeNumFormat(d, format_code.to_owned()),
+            DateWrite::Elapsed(days) => CellCall::DurationNumFormat(days, format_code.to_owned()),
+        })
+    }
+
     // ---- private ----
+
+    /// One `Cell` op per cell; undone as a whole on the first refusal.
+    fn each_cell(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], call: impl Fn(CellIndex) -> CellCall) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        let entry = self.current_seq();
+        for at in cells {
+            if let Err(e) = self.append(sheet, OpKind::Cell { at: *at, call: call(*at) }) {
+                if self.current_seq() != entry {
+                    self.truncate(entry)?;
+                }
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
 
     fn structural(&mut self, sheet: SheetRef<'_>, axis: Axis, kind: StepKind, at: u32, count: u32) -> Result<()> {
         let sheet = self.resolve(sheet)?;

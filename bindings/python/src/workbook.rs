@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use ooxml_xlsx::{
-    CellIndex, CellRange, DateRead, Error, FormulaRead, Journal, ReadOptions, ResolvedName, UsedRange,
+    Alignment, CellIndex, CellRange, DateRead, DateWrite, Error, FormulaRead, Journal, ReadOptions, ResolvedName, UsedRange,
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -17,8 +17,8 @@ use pyo3::types::{PyBytes, PyList, PyTuple};
 use crate::errors::{CrateError, convert, convert_binding_at};
 use crate::handles::{self, Handle, TxnOps, run, run_commit, run_labeled};
 use crate::xlsx_map::{
-    FormulaMode, ReadFailure, RefArg, SheetArg, Types, cell_arg, cell_writes_arg, column_arg, count_arg, defined_name, header_text,
-    list_of, read_rows, row_arg, rows_arg, used_mode, writes_of,
+    FormulaMode, ReadFailure, RefArg, SheetArg, Types, Val, cell_arg, cell_writes_arg, column_arg, count_arg, defined_name, header_text,
+    list_of, read_rows, row_arg, rows_arg, used_mode, value_arg, writes_of,
 };
 
 /// An open workbook: a Journal session (edits are logged and applied at
@@ -491,6 +491,47 @@ impl Workbook {
         run(py, &self.handle, None, None, |j| {
             Ok::<_, Error>(j.edit_refusal().map(|e| (e.crate_name(), e.error_kind())))
         })
+    }
+
+    // ADR-0039 G-W1b
+    /// Sets only the alignment of each cell (all or nothing); the other style
+    /// groups and the value are kept. An omitted option is the default.
+    #[pyo3(signature = (sheet, cells, *, horizontal=None, vertical=None, wrap_text=None, shrink_to_fit=None, indent=None, text_rotation=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn set_alignment(
+        &self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cells: &Bound<'_, PyAny>, horizontal: Option<String>, vertical: Option<String>,
+        wrap_text: Option<bool>, shrink_to_fit: Option<bool>, indent: Option<u8>, text_rotation: Option<u16>,
+    ) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let cells = cells.try_iter()?.map(|c| cell_arg(py, &c?)).collect::<PyResult<Vec<_>>>()?;
+        let alignment = Alignment {
+            horizontal,
+            vertical,
+            rotation: text_rotation,
+            wrap: wrap_text.unwrap_or(false),
+            indent,
+            shrink: shrink_to_fit.unwrap_or(false),
+            reading_order: None,
+        };
+        self.on_sheet(py, &sheet, |j| j.set_alignment(sheet.as_ref(), &cells, &alignment))
+    }
+
+    // ADR-0039 G-W6
+    /// Writes a `datetime`, `date`, `time` or `timedelta` with `number_format`
+    /// as the cell's number format; no other style group changes.
+    fn write_date(
+        &self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>,
+        number_format: &str,
+    ) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        let types = Types::new(py)?;
+        let date = match value_arg(&types, value)? {
+            Some(Val::DateTime(d, _)) => DateWrite::DateTime(d),
+            Some(Val::Duration(days)) => DateWrite::Elapsed(days),
+            _ => return Err(PyTypeError::new_err("a date value is a datetime, date, time or timedelta")),
+        };
+        self.on_sheet(py, &sheet, |j| j.write_date(sheet.as_ref(), at, date, number_format))
     }
 }
 

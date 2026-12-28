@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from collections.abc import Iterable
 from typing import Any, Literal, overload
@@ -77,6 +78,22 @@ class Workbook:
     def copy_sheet(self, sheet: _Sheet, new_name: str, position: int | None = ...) -> None: ...
     def set_deflate_level(self, level: int) -> None: ...
     def edit_refusal(self) -> tuple[str, str] | None: ...
+    # ADR-0039 G-W1b, G-W6
+    def set_alignment(
+        self,
+        sheet: _Sheet,
+        cells: Iterable[_Cell],
+        *,
+        horizontal: str | None = ...,
+        vertical: str | None = ...,
+        wrap_text: bool | None = ...,
+        shrink_to_fit: bool | None = ...,
+        indent: int | None = ...,
+        text_rotation: int | None = ...,
+    ) -> None: ...
+    def write_date(
+        self, sheet: _Sheet, row: int, column: _Column, value: datetime | date | time | timedelta, number_format: str
+    ) -> None: ...
 
 class Document:
     @staticmethod
