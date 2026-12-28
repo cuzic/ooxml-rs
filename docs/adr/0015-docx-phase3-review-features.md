@@ -416,6 +416,16 @@ impl Document {
 - **Not in Phase3:** custom marks (`w:customMarkFollows`), changing note numbering properties,
   and converting between footnotes and endnotes.
 
+#### Post-acceptance note — notes with formatted paragraphs（ADR-0038 G9）
+
+`Document::add_footnote_blocks` and `Document::add_endnote_blocks` take a `RunPosition` and
+`&[NewParagraph]` and return `Result<NoteId>`. They validate all styles, properties and runs
+before creating parts. An empty slice returns `InvalidValue` with `what: "note content"`
+because CT_FtnEdn requires a block. The first paragraph starts with the reference run after
+any properties. Caller formatting, tabs and breaks follow the rules of `insert_paragraph_with`.
+Only the string APIs supply the note text style and leading space. Both forms share the
+body anchor checks, id allocation and atomic registry transaction described above.
+
 ### 5. Tracked changes (generation)
 
 #### 5.1 Mode

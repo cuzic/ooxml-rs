@@ -163,6 +163,16 @@ fn note_anchors_are_limited_to_the_document_body() {
             .para_ref();
         let at = RunPosition::EndOf(para);
         assert_matches!(
+            doc.add_footnote_blocks(at, &[Default::default()]),
+            Err(Error::UnsupportedContext { .. })
+        );
+        assert_eq!(doc.to_bytes().unwrap(), input, "{kind:?}");
+        assert_matches!(
+            doc.add_endnote_blocks(at, &[Default::default()]),
+            Err(Error::UnsupportedContext { .. })
+        );
+        assert_eq!(doc.to_bytes().unwrap(), input, "{kind:?}");
+        assert_matches!(
             doc.add_footnote(at, vec!["foot".into()]),
             Err(Error::UnsupportedContext { .. })
         );
@@ -1159,4 +1169,105 @@ fn creating_a_companion_matches_numeric_separator_ids_in_settings() {
             assert!(Document::from_bytes(saved).is_ok());
         }
     }
+}
+
+#[test]
+fn formatted_notes_and_story_links() {
+    use ooxml_docx::{Alignment, BreakKind, HyperlinkTarget, NewParagraph, NewRun, Prop, RunPiece};
+
+    let styles = story_xml("styles", r#"<w:style w:type="paragraph" w:styleId="P"/>"#);
+    let input = package(&document("<w:p/>"), &[("styles", "styles.xml", &styles)]);
+    let mut run = NewRun::default();
+    run.format.bold = Prop::Set(true);
+    run.pieces = vec![RunPiece::Text("abc".into()), RunPiece::Tab, RunPiece::Break(BreakKind::Line)];
+    let mut blocks = [
+        NewParagraph { style: Some("P".into()), runs: vec![run], ..Default::default() },
+        NewParagraph::default(),
+    ];
+    blocks[1].format.alignment = Prop::Set(Alignment::Center);
+
+    for (kind, name, style) in [
+        (StoryKind::Footnotes, "footnote", "Footnote"),
+        (StoryKind::Endnotes, "endnote", "Endnote"),
+    ] {
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        let at = RunPosition::EndOf(doc.paragraph(0).unwrap().para_ref());
+        let id = if kind == StoryKind::Footnotes {
+            doc.add_footnote_blocks(at, &blocks)
+        } else {
+            doc.add_endnote_blocks(at, &blocks)
+        };
+        assert_eq!(id.unwrap(), NoteId(1));
+        let bytes = doc.to_bytes().unwrap();
+        let xml = String::from_utf8(part(&bytes, &format!("word/{name}s.xml"))).unwrap();
+        for (ty, id) in [("separator", -1), ("continuationSeparator", 0)] {
+            assert!(xml.contains(&format!(r#"<w:{name} w:type="{ty}" w:id="{id}">"#)));
+        }
+        let mark = format!(r#"<w:r><w:rPr><w:rStyle w:val="{style}Reference"/></w:rPr><w:{name}Ref/></w:r>"#);
+        assert!(xml.contains(&format!(r#"<w:p><w:pPr><w:pStyle w:val="P"/></w:pPr>{mark}<w:r><w:rPr><w:b"#)), "{xml}");
+        assert_eq!(xml.matches(&mark).count(), 1);
+        assert!(xml.contains(r#"<w:t>abc</w:t><w:tab/><w:br/></w:r></w:p><w:p><w:pPr><w:jc w:val="center"/></w:pPr></w:p>"#), "{xml}");
+        assert!(String::from_utf8(part(&bytes, "[Content_Types].xml")).unwrap()
+            .contains(&format!("wordprocessingml.{name}s+xml")));
+        assert!(String::from_utf8(part(&bytes, "word/_rels/document.xml.rels")).unwrap()
+            .contains(&format!("relationships/{name}s")));
+        let mut doc = Document::from_bytes(bytes).unwrap();
+        let para = doc.stories().find(|s| s.id().kind() == kind).unwrap()
+            .paragraphs().last().unwrap().para_ref();
+        let url = "https://example.org/note";
+        doc.insert_hyperlink(RunPosition::EndOf(para), "link", &HyperlinkTarget::External(url.into())).unwrap();
+        let bytes = doc.to_bytes().unwrap();
+        assert!(String::from_utf8(part(&bytes, &format!("word/_rels/{name}s.xml.rels"))).unwrap().contains(url));
+        assert!(!String::from_utf8(part(&bytes, "word/_rels/document.xml.rels")).unwrap().contains(url));
+
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        if kind == StoryKind::Footnotes {
+            doc.add_footnote(at, vec!["abc".into()]).unwrap();
+        } else {
+            doc.add_endnote(at, vec!["abc".into()]).unwrap();
+        }
+        let bytes = doc.to_bytes().unwrap();
+        let xml = String::from_utf8(part(&bytes, &format!("word/{name}s.xml"))).unwrap();
+        assert!(xml.contains(&format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}Text"/></w:pPr>{mark}<w:r><w:t xml:space="preserve"> abc</w:t></w:r></w:p>"#)), "{xml}");
+    }
+}
+
+#[test]
+fn formatted_note_refusals_are_atomic() {
+    use ooxml_docx::NewParagraph;
+    let valid = NewParagraph::default();
+    let missing = NewParagraph { style: Some("Missing".into()), ..Default::default() };
+    for add in [Document::add_footnote_blocks, Document::add_endnote_blocks] {
+        let input = package(&document("<w:p/>"), &[]);
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        let at = RunPosition::EndOf(doc.paragraph(0).unwrap().para_ref());
+        assert_matches!(add(&mut doc, at, &[]), Err(Error::InvalidValue { what: "note content", .. }));
+        assert_eq!(doc.to_bytes().unwrap(), input);
+        let invalid = NewParagraph { runs: vec![Default::default()], ..Default::default() };
+        assert_matches!(add(&mut doc, at, &[valid.clone(), invalid]), Err(Error::InvalidValue { what: "run pieces", .. }));
+        assert_eq!(doc.to_bytes().unwrap(), input);
+        assert_matches!(add(&mut doc, at, &[valid.clone(), missing.clone()]), Err(Error::UnknownStyle { .. }));
+        assert_eq!(doc.to_bytes().unwrap(), input);
+
+        let input = package(&document(r#"<w:p/><w:p><w:fldSimple w:instr="SEQ Example"/></w:p>"#), &[]);
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        assert_matches!(add(&mut doc, at, std::slice::from_ref(&valid)), Err(Error::StaleFieldRisk { .. }));
+        assert_eq!(doc.to_bytes().unwrap(), input);
+    }
+}
+
+#[test]
+fn note_mark_follows_direct_properties_without_a_style() {
+    use ooxml_docx::{Alignment, NewParagraph, Prop};
+    let mut doc = Document::from_bytes(package(&document("<w:p/>"), &[])).unwrap();
+    let at = RunPosition::EndOf(doc.paragraph(0).unwrap().para_ref());
+    let mut block = NewParagraph::default();
+    block.format.alignment = Prop::Set(Alignment::Center);
+    doc.add_footnote_blocks(at, &[block]).unwrap();
+    doc.add_endnote_blocks(at, &[NewParagraph::default()]).unwrap();
+    let bytes = doc.to_bytes().unwrap();
+    let foot = String::from_utf8(part(&bytes, "word/footnotes.xml")).unwrap();
+    let end = String::from_utf8(part(&bytes, "word/endnotes.xml")).unwrap();
+    assert!(foot.contains(r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/>"#), "{foot}");
+    assert!(end.contains(r#"<w:p><w:r><w:rPr><w:rStyle w:val="EndnoteReference"/>"#), "{end}");
 }
