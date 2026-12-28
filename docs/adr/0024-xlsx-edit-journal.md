@@ -1591,6 +1591,14 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `rename_spelling::tests::a_node_that_cannot_be_written_back_is_skipped_alone` (a skipped node
   leaves the others restored, PR #718 m3). Hand mutants (removing the restore, the preference
   write-back, the own-dirty mark, or the per-node check) each fail one of them.
+- **Multi-op public calls record their extent (PR #746 M1, 2026-12-28).** A public call that logs
+  several ops (the ADR-0039 G-W1 style batches over a cell list) records its first and last seq
+  (`Journal::begin_call` / `end_call`, `pub(crate)`; nothing is recorded for a call that was rolled
+  back or logged one op). `call_end(seq)` is the end of the call holding `seq`, so `truncate` inside
+  one is refused with `TruncateInsideCall` (§10.3) and changes nothing; the commit mark and the end
+  of a call stay accepted, `truncate` drops the records past its cut, and a call below the commit
+  mark no longer matters. The ledger's "not applicable" item for `TruncateInsideCall` is now a real
+  check (`truncate_inside_a_multi_op_call_is_refused`).
 
 ## Context
 

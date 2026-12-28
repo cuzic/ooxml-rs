@@ -1,0 +1,54 @@
+images/UPPERCASE.PNG: generated PNG 301x167
+images/cc_copyremix.gif: generated GIF 351x359
+images/cc_dj.gif: generated GIF 208x166
+images/cc_license_comp.png: generated PNG 800x473
+images/cc_logo.jpg: generated JPEG 960x720
+images/chicago_bean_bohne.jpg: generated JPEG 256x192
+images/fediverse_actpub.png: generated PNG 1114x1200
+images/fediverse_tree.jpg: generated JPEG 1000x1001
+images/krita_square.jpg: generated JPEG 500x500
+images/lock-green.svg: generated SVG, same width/height/viewBox as upstream
+images/nyc-subway.png: generated PNG 900x600
+images/peace4.png: generated PNG 400x400
+images/pixelfed_icon.svg: generated SVG, same width/height/viewBox as upstream
+images/png-gradient-hex.png: generated PNG 812x621
+images/starlabs_bkgd.jpg: generated JPEG 1920x1080
+images/starlabs_logo.png: generated PNG 600x270
+images/sydney_harbour_bridge_night.jpg: generated JPEG 1920x479
+images/title_bkgd_alt.jpg: generated JPEG 1200x600 (size of demos/common/images/title_bkgd_alt.jpg)
+images/tokyo-subway-route-map.jpg: generated JPEG 400x279
+images/trippy.gif: generated GIF 500x500 (2 frames; upstream is animated)
+images/video-mp4-thumb.png: generated PNG 518x387
+images/wiki-example.jpg: generated JPEG 275x297
+media.mjs BKGD_STARLABS: generated JPEG 1920x1080
+media.mjs CHECKMARK_GRN: generated PNG 64x64
+media.mjs COVER_AUDIO: generated PNG 937x937
+media.mjs COVER_AUDIO_ROUND: generated PNG 512x512
+media.mjs COVER_VIDEO_16X9: generated PNG 1280x720
+media.mjs COVER_VIDEO_MP4: generated JPEG 518x387
+media.mjs COVER_YOUTUBE: generated PNG 1280x720
+media.mjs FEDIVERSE_ACTIVITY_PUB: generated PNG 1114x1200
+media.mjs FEDIVERSE_TREE: generated JPEG 1000x1001
+media.mjs HYPERLINK_SVG: generated JPEG 100x110
+media.mjs KRITA_SPLASHSCREEN: generated JPEG 2276x1280
+media.mjs LOGO_STARLABS: generated PNG 600x270
+media.mjs PNG_GREENCIRCLE_CHECK: generated PNG 32x32
+media.mjs STARLABS_LOGO_SM: generated PNG 120x54
+media.mjs SVG_BASE64: generated SVG, same width/height/viewBox
+media.mjs SVG_CHECK_CIRCLE: generated SVG, same width/height/viewBox
+media.mjs SVG_CHECK_CIRCLE_FILL: generated SVG, same width/height/viewBox
+media.mjs SVG_INFO_CIRCLE: generated SVG, same width/height/viewBox
+media.mjs SVG_INFO_CIRCLE_FILL: generated SVG, same width/height/viewBox
+media.mjs SVG_MASTODON_LOGO: generated SVG, same width/height/viewBox
+media.mjs SVG_MASTODON_LOGO_BASE64: generated SVG, same width/height/viewBox
+media.mjs SVG_PIXELFED_BASE64: generated SVG, same width/height/viewBox
+media.mjs UNITE_PNG: generated PNG 331x291
+media/earth-big.mp4: generated 1 s test pattern 320x180
+media/sample.aif: generated 1 s tone
+media/sample.avi: generated 1 s test pattern 320x180
+media/sample.m4v: generated 1 s test pattern 320x180
+media/sample.mov: generated 1 s test pattern 320x180
+media/sample.mp3: generated 1 s tone
+media/sample.mp4: generated 1 s test pattern 320x180
+media/sample.mpg: generated 1 s test pattern 320x180
+media/sample.wav: generated 1 s tone

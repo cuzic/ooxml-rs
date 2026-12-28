@@ -178,11 +178,10 @@ fn below_the_commit_mark_is_refused_and_changes_nothing() {
     }
 }
 
-/// `TruncateInsideCall` cannot arise until a call logs several ops (a flush,
-/// §11): every call is one op, so every `seq` is a boundary. Ledgered N/A;
-/// what is checked is that `call_end` names a live boundary and nothing else.
+/// A call of one op ends where it is, so every `seq` is a boundary; `call_end` names a live
+/// boundary and nothing else. Multi-op calls: `truncate_inside_a_multi_op_call_is_refused`.
 #[test]
-fn every_seq_is_a_call_boundary_until_a_flush_exists() {
+fn every_seq_of_single_op_calls_is_a_call_boundary() {
     let mut j = open(&oracle());
     put(&mut j, num("A1", 1.0));
     put(&mut j, num("A2", 1.0));
@@ -190,6 +189,54 @@ fn every_seq_is_a_call_boundary_until_a_flush_exists() {
     j.save().unwrap();
     put(&mut j, num("A3", 1.0));
     assert_eq!((0..=4).map(|s| j.call_end(s)).collect::<Vec<_>>(), [None, None, Some(2), Some(3), None]);
+}
+
+/// ADR-0024 §10.3: a call that logged several ops (`begin_call`/`end_call`) is cut whole or not at all.
+#[test]
+fn truncate_inside_a_multi_op_call_is_refused() {
+    let mut j = open(&oracle());
+    put(&mut j, num("A1", 1.0)); // seq 1
+    let entry = j.begin_call();
+    for (i, a1) in ["B1", "B2", "B3"].into_iter().enumerate() {
+        put(&mut j, num(a1, i as f64)); // seqs 2..=4
+    }
+    j.end_call(entry);
+    put(&mut j, num("A9", 1.0)); // seq 5
+    assert_eq!((1..=5).map(|s| j.call_end(s)).collect::<Vec<_>>(), [Some(1), Some(4), Some(4), Some(4), Some(5)]);
+    let before = frozen(&mut j);
+    for inside in [2, 3] {
+        assert_matches!(j.truncate(inside), Err(JournalError::TruncateInsideCall { seq, call_end: 4 }) if seq == inside);
+        assert_eq!(frozen(&mut j), before, "a refused cut changes nothing");
+        assert_eq!(j.current_seq(), 5);
+    }
+    j.truncate(4).unwrap(); // the call's end
+    assert_eq!(j.current_seq(), 4);
+    j.truncate(1).unwrap(); // the seq before the call
+    assert_eq!(j.call_end(2), None, "the cut dropped the record");
+    // seqs 2 and 3 again: the old record {2: 4} must be gone, or the cut at 2 is "inside" it (m2)
+    put(&mut j, num("C1", 1.0));
+    put(&mut j, num("C2", 1.0));
+    j.truncate(2).unwrap();
+    assert_eq!(j.current_seq(), 2);
+}
+
+/// After a commit the call below the mark no longer matters; a call above it still does.
+#[test]
+fn a_multi_op_call_below_the_commit_mark_is_settled() {
+    let mut j = open(&oracle());
+    let entry = j.begin_call();
+    put(&mut j, num("B1", 1.0));
+    put(&mut j, num("B2", 1.0));
+    j.end_call(entry);
+    j.save().unwrap();
+    let mark = j.commit_mark();
+    assert_eq!(j.call_end(mark), Some(mark));
+    let entry = j.begin_call();
+    put(&mut j, num("C1", 1.0));
+    put(&mut j, num("C2", 1.0));
+    j.end_call(entry);
+    assert_matches!(j.truncate(mark + 1), Err(JournalError::TruncateInsideCall { .. }));
+    j.truncate(mark).unwrap();
 }
 
 pub(super) fn insert_row() -> StructOp {

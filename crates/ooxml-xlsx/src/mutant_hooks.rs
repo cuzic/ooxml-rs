@@ -87,6 +87,8 @@ pub(crate) enum Hook {
     CopyWalkSkipsTables,
     /// ADR-0031 §8 item 3 (C2): the tree's `t="s"` count stops at the rows.
     TreeCountRowsOnly,
+    /// #656 U2 (#729): the style registry's tree walk (`scan_tree`) does not read `row/@s`.
+    TreeScanIgnoresRowS,
     /// ADR-0031 §8 item 4 (C2): the copy's narrowed rebuild keeps the old index of the sheets
     /// past the copy.
     CopyNarrowUnshifted,
