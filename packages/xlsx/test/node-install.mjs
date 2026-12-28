@@ -7723,7 +7723,7 @@ try {
     for await (const row of worksheet) rows.push(row.getCell(1).value);
     break;
   }
-  assert.deepEqual(rows, [1, { formula: 'A1*2' }, { formula: 'A1>0' }, { formula: '"x"', result: '' }, null]);
+  assert.deepEqual(rows, [1, { formula: 'A1*2' }, { formula: 'A1>0' }, { formula: '"x"' }, null]);
 }
 } finally {
   fs.rmSync(directory, { recursive: true });

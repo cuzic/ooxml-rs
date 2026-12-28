@@ -458,8 +458,8 @@ class WorksheetReadRow {
     Object.assign(this, this.style);
     for (let index = 6; index < row.length; index += 6) {
       const [column, kind, style, rawText, formula, shared] = row.slice(index, index + 6);
-      // An empty cached <v/> (openpyxl formula cells) is no value, except for strings.
-      const text = rawText === '' && kind !== 'str' && kind !== 'inlineStr' ? undefined : rawText;
+      // An empty cached <v/> (openpyxl formula cells) is no value, except for inline strings.
+      const text = rawText === '' && kind !== 'inlineStr' ? undefined : rawText;
       const address = encode_col(column - 1) + this.number;
       // ExcelJS reads a cell with format 0 as unstyled.
       const cellStyle = style ? { ...context.styles?.[style] } : {};
