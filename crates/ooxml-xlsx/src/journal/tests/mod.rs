@@ -42,6 +42,7 @@ mod bisim;
 mod rebase;
 pub(crate) mod structural;
 mod view;
+mod cell_styles;
 pub(super) mod truncate;
 mod fast;
 mod allowed;
