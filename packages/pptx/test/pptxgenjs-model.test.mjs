@@ -523,6 +523,33 @@ test('border pt strings become 1 pt and numbers stay', async () => {
   assert.deepEqual(await borders({}), { w: 12700, solid: { rgb: '666666' } });
 });
 
+// Upstream keeps each cell's edges independent (src/gen-xml.ts:344-362),
+// but ooxml-pptx set_border couples both sides (ADR-0013 §3), so differing
+// shared edges are refused per §5 fail-closed; equal sides are accepted.
+test('shared vertical edges must match', async () => {
+  const { pres, plan } = fixture();
+  pres.layout = 'LAYOUT_WIDE';
+  const slide = pres.addSlide().addTable(headingRows(), TABLE_OPTS);
+  const before = await plan();
+  const rows = (right, left) => [[
+    { text: 'a', options: { border: [null, right, null, null] } },
+    { text: 'b', options: { border: [null, null, null, left] } },
+  ]];
+  const line = { w: 12700, solid: { rgb: 'FF0000' } };
+  const equal = await table(rows({ pt: 1, color: 'FF0000' }, { pt: 1, color: 'FF0000' }));
+  assert.deepEqual(equal.rows[0].cells[0].borders.right, line);
+  assert.deepEqual(equal.rows[0].cells[1].borders.left, line);
+  const red = { pt: 1, color: 'FF0000' };
+  const green = { pt: 2, color: '00FF00' };
+  assert.throws(() => slide.addTable(rows(red, green), TABLE_OPTS),
+    refusal('INVALID_VALUE', 'slide.addTable', 'rows[0][1].options.border[3]'));
+  assert.throws(() => slide.addTable(rows(red, null), TABLE_OPTS),
+    refusal('INVALID_VALUE', 'slide.addTable', 'rows[0][1].options.border[3]'));
+  assert.throws(() => slide.addTable(rows(null, green), TABLE_OPTS),
+    refusal('INVALID_VALUE', 'slide.addTable', 'rows[0][1].options.border[3]'));
+  assert.deepEqual(await plan(), before);
+});
+
 // src/gen-xml.ts:320-329; src/core-enums.ts:19
 test('cell margins default and switch at 1', async () => {
   const margins = async options => (await table([[{

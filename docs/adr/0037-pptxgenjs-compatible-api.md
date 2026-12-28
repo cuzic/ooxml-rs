@@ -1019,8 +1019,9 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   run-array or numeric text, scalar `colW`, `justify`, margin arrays,
   non-4-item or object-form borders, border items with `type`) with
   `UNSUPPORTED_OPTION` or `UNSUPPORTED_API`; malformed values (empty rows,
-  `colW` length mismatch, bad colors, negative `pt`, out-of-range numbers)
-  with `INVALID_VALUE`. `colW` is required in M1; `x`/`y` default to 457,200
+  `colW` length mismatch, bad colors, negative `pt`, out-of-range numbers,
+  differing shared vertical borders) with `INVALID_VALUE`. `colW` is required
+  in M1; `x`/`y` default to 457,200
   EMU. The frame is 75 % of the captured width by 914,400 EMU (9,144,000 ×
   914,400 on `LAYOUT_WIDE`); the grid is `inch2Emu(colW[i])` per column
   (8,229,600 + 3,044,952 for the demos' `[9, 3.33]`). A one-item `colW`
@@ -1036,8 +1037,9 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   side, null or `{ w, solid }`). M2 widens validation (several rows, spans,
   fills) without changing this format. Rust refuses `rows` of length ≠ 1
   with `UnsupportedInUnit`, structural mismatches (grid/cell counts, empty
-  rows) with `InvalidPlan`, and out-of-range widths/heights with
-  `ValueOutOfRange`; table border colors take no alpha. Application goes
+  rows, differing shared edges) with `InvalidPlan`, and out-of-range
+  widths/heights with `ValueOutOfRange`; table border colors take no alpha.
+  Application goes
   through `add_table`, `table_mut` (`set_column_width`, `set_row_height`,
   `set_margin`, `set_border`), `table_cell_mut` and `set_rect` (the frame is
   restored after the size edits move it to the grid total). New refusal
@@ -1045,6 +1047,12 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
 - Known differences: the border `pt` substitution (a non-numeric `pt` becomes
   1 pt, `src/gen-objects.ts:810`) is the §5 exception this ADR allows; a
   `colW` length mismatch is refused while upstream warns and drops `colW`;
-  a shared edge between adjacent cells is coupled by `set_border` (resolved
-  once: an explicit line wins over none, and of two explicit lines the later
-  cell wins) while upstream keeps each cell's edges independent.
+  a shared edge whose two sides differ is refused (JS `INVALID_VALUE` at the
+  call, Rust `InvalidPlan` at the later cell's `borders/left`) while upstream
+  keeps each cell's edges independent (`src/gen-xml.ts:344-362`): `set_border`
+  couples both sides (ADR-0013 §3) and only equal sides (both none, as in the
+  demos, or the same line) share one coupled write.
+- Open question: `ooxml-pptx` has no public API that writes the two sides of a
+  shared table edge independently. Until one exists, heading tables whose
+  adjacent cells specify differing vertical borders cannot be built; the M1
+  refusal above stands in for that API.

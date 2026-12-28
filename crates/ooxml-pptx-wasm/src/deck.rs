@@ -237,6 +237,27 @@ impl Shape {
     }
 }
 
+/// Two sides of one shared table edge hold the same line: both none, or
+/// the same width and colour. `set_border` couples both sides (ADR-0013
+/// §3) while upstream keeps each cell's edges independent, so a plan whose
+/// shared edges differ is refused rather than resolved by dropping a value.
+fn same_border(a: &Option<BorderLine>, b: &Option<BorderLine>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => {
+            x.w.0 == y.w.0
+                && match (&x.solid.rgb, &y.solid.rgb, x.solid.scheme, y.solid.scheme) {
+                    (Some(r), Some(s), None, None) => r.eq_ignore_ascii_case(s),
+                    (None, None, Some(p), Some(q)) => p.0 == q.0,
+                    _ => false,
+                }
+                && x.solid.alpha.is_none()
+                && y.solid.alpha.is_none()
+        }
+        _ => false,
+    }
+}
+
 /// Paragraph and run writes shared by shapes and table cells.
 fn write_paragraphs(body: &mut TextBodyMut<'_>, paragraphs: &[Paragraph], path: &str) -> Result<()> {
     for (i, para) in paragraphs.iter().enumerate() {
@@ -298,6 +319,15 @@ impl Table {
                 }
             }
         }
+        for c in 0..cells.len().saturating_sub(1) {
+            let next = c + 1;
+            if !same_border(&cells[c].borders.right, &cells[next].borders.left) {
+                return Err(invalid(
+                    &format!("{path}/rows/0/cells/{next}/borders/left"),
+                    "shared edge differs from neighbour cell",
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -326,9 +356,9 @@ impl Table {
             }
             // Top, bottom and the outer vertical edges are unshared in a
             // one-row table, so they are written per cell. Each shared
-            // vertical edge is resolved once below: set_border couples both
-            // sides (ADR-0013 §3), so writing it from both cells would let a
-            // default none erase the neighbour's explicit line.
+            // vertical edge is written once below: set_border couples both
+            // sides (ADR-0013 §3), so writing it from both cells would write
+            // the same line twice.
             let mut edges = vec![("top", Edge::Top, &cell.borders.top),
                 ("bottom", Edge::Bottom, &cell.borders.bottom)];
             if c == 0 {
@@ -346,21 +376,12 @@ impl Table {
                 table.set_border(0, c, edge, &line).at(&bp)?;
             }
         }
-        // A shared edge keeps each cell's plan value in the plan, as upstream
-        // does, but the coupled write holds one line: an explicit line wins
-        // over none, and of two explicit lines the later cell wins (known
-        // difference; see the M1 unit 11 note).
+        // Validation refused differing shared edges, so both sides hold the
+        // same line and one coupled write covers the edge (see the M1 unit 11
+        // note for the missing independent-edge API).
         for c in 0..ncells.saturating_sub(1) {
-            let next = c + 1;
-            let cells = &self.rows[0].cells;
-            let (from, name) = if cells[next].borders.left.is_some() {
-                (next, "left")
-            } else {
-                (c, "right")
-            };
-            let bp = format!("{path}/rows/0/cells/{from}/borders/{name}");
-            let chosen = if from == next { &cells[next].borders.left } else { &cells[c].borders.right };
-            let line = match chosen {
+            let bp = format!("{path}/rows/0/cells/{c}/borders/right");
+            let line = match &self.rows[0].cells[c].borders.right {
                 None => TableLine::None,
                 Some(l) => l.line(&bp)?,
             };

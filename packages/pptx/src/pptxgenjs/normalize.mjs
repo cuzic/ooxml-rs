@@ -316,6 +316,19 @@ function tableCell(cell, i) {
   return { paragraphs, margins: cellMargins(o.margin, prefix), borders: cellBorder(o.border, prefix) };
 }
 
+// Upstream writes each cell's edges independently
+// (src/gen-xml.ts:344-362), but ooxml-pptx `set_border` couples both sides
+// of a shared edge (ADR-0013 §3) and no public API writes them
+// independently. Differing shared edges are refused per §5 fail-closed (an
+// Open question asks for that API); equal sides share one coupled write.
+function sameBorder(a, b) {
+  if (a === null || b === null) return a === b;
+  if (a.w !== b.w) return false;
+  const [x, y] = [a.solid, b.solid];
+  if (x.rgb !== undefined || y.rgb !== undefined) return x.rgb === y.rgb;
+  return x.scheme === y.scheme;
+}
+
 // src/slide.ts:231-234; src/gen-objects.ts:731-770 (addTableDefinition).
 // M1 accepts only the one-row heading-table form; anything else is refused
 // without recording anything.
@@ -336,6 +349,13 @@ export function tableObject(rows, input, size, index) {
   // record nulls, so each index is visited explicitly.
   const normalized = [];
   for (let i = 0; i < cells.length; i++) normalized.push(tableCell(cells[i], i));
+  for (let c = 0; c + 1 < normalized.length; c++) {
+    const next = c + 1;
+    if (!sameBorder(normalized[c].borders.right, normalized[next].borders.left)) {
+      const original = cells[next]?.options?.border?.[3] ?? normalized[next].borders.left;
+      throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, `rows[0][${next}].options.border[3]`, original);
+    }
+  }
   const { frameCx, grid } = tableGrid(o.colW, cells.length);
   return {
     kind: 'table',
