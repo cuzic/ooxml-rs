@@ -19,6 +19,7 @@ import ooxml_rs
 from ooxml_rs import CLEAR, CellError, Formula, OoxmlError, RefusedError
 
 from .exceptions import unsupported
+from .styles.fonts import Font
 from .utils.cell import column_index_from_string, get_column_letter, range_boundaries
 from .utils.exceptions import IllegalCharacterError, ReadOnlyWorkbookException
 
@@ -139,6 +140,9 @@ class Cell:
         elif name == "number_format":
             with self._ws._wb._state_lock:
                 self._set_number_format(value)
+        elif name == "font":
+            with self._ws._wb._state_lock:
+                self._set_font(value)
         else:
             raise unsupported(f"Cell.{name} (assignment)")
 
@@ -164,6 +168,7 @@ class Cell:
         self._guard(write=True)
         ws, wb, r, c = self._ws, self._ws._wb, self._row, self._col
         v = _bind(value)
+        wb._check_formula(v)
         try:
             wb._write(ws._name, r, c, v)
         finally:
@@ -176,6 +181,17 @@ class Cell:
             ws._wb._native.set_number_format(ws._name, [(self._row, self._col)], code)
         finally:
             ws._cache.pop((self._row, self._col), None)  # a style write drops the cell's prefetch
+
+    def _set_font(self, font):
+        self._guard(write=True)
+        if not isinstance(font, Font):
+            raise unsupported("Cell.font of a value that is not styles.Font")
+        kw = font._native_fields()  # refuses before any write
+        ws = self._ws
+        try:
+            ws._wb._native.set_declared_font(ws._name, [(self._row, self._col)], **kw)
+        finally:
+            ws._cache.pop((self._row, self._col), None)
 
     @property
     def value(self):
@@ -375,6 +391,8 @@ class Worksheet:
             else:
                 raise TypeError(f"Value must be a list, tuple, range or generator, or a dict. Supplied value is {type(iterable)}")
             bound = [(c, _bind(v)) for c, v in items]  # refuse before any write
+            for _, v in bound:
+                wb._check_formula(v)
             try:
                 with wb._native.transaction():  # all-or-nothing: a refused date rolls the whole row back
                     plain = [((row, c), v) for c, v in bound if not isinstance(v, _TIME_TYPES)]
@@ -514,10 +532,22 @@ class Workbook:
             a = self._native.active_sheet()
             s(self, "_idx", self._native.sheet_names().index(a) if isinstance(a, str) else a)
 
+    def _check_formula(self, v):
+        if self._data_only and isinstance(v, Formula):  # §10: the native read of it would give no value
+            raise unsupported("writing a formula to a data_only workbook")
+
+    def _write_active(self, idx):
+        """G-W7 refuses a hidden sheet (nothing changed); upstream accepts the index, so the write-back is skipped."""
+        try:
+            self._native.set_active_sheet(idx)
+        except OoxmlError as e:
+            if e.kind != "InvalidSetting":
+                raise
+
     def _restore_active(self):
         """Native sheet ops move activeTab with the sheet; upstream never changes the index (caller holds the lock)."""
         if self._idx is not None and 0 <= self._idx < len(self._native.sheet_names()):
-            self._native.set_active_sheet(self._idx)
+            self._write_active(self._idx)
 
     def __setattr__(self, name, value):
         if name == "active":
@@ -532,7 +562,7 @@ class Workbook:
                 else:
                     raise TypeError("Value must be either a worksheet or an integer")
                 value = self._native.sheet_names().index(value)
-                self._native.set_active_sheet(value)
+                self._write_active(value)
                 object.__setattr__(self, "_idx", value)
         else:
             raise unsupported(f"Workbook.{name} (assignment)")

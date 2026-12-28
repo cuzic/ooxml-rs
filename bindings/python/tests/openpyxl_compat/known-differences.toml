@@ -54,15 +54,6 @@ upstream = "workbook/child.py title setter"
 "formulas|Other|cells|A2|v" = "=SUM(Renamed!A1:A5)"
 
 [[difference]]
-case = "c16_create_sheet_naming"
-reason = "until G-W7 is usable the saved activeTab follows the moved sheet; upstream keeps the index"
-upstream = "workbook/workbook.py _active_sheet_index"
-
-[difference.expect]
-"formulas|active" = "Sheet"
-"cached|active" = "Sheet"
-
-[[difference]]
 case = "c20_iter_rows_values"
 reason = "a float with an integral value reads back as int: the file does not keep the type"
 upstream = "cell/cell.py L176-203"
@@ -137,15 +128,6 @@ upstream = "utils/datetime.py to_excel"
 "cached|Sheet|cells|A1|v" = "<absent>"
 
 [[difference]]
-case = "c34_data_only_session_formula"
-reason = "data_only reads the native cached value; a formula written in the session has none (upstream: data_only is a load-time conversion)"
-upstream = "reader/excel.py data_only"
-
-[difference.expect]
-"record|0|Z1 value" = { "$null" = true }
-"record|1|Z1 type" = "n"
-
-[[difference]]
 case = "c36_float_integral"
 reason = "a float with an integral value reads back as int: the file does not keep the type"
 upstream = "cell/cell.py L176-203"
@@ -172,7 +154,7 @@ reason = "a refused date rolls the whole appended row back (all-or-nothing); ups
 upstream = "worksheet/worksheet.py L641-686"
 
 [difference.expect]
-"record|0|append" = "refused"
+"record|0|append" = "InvalidInputError"
 "record|1|max_row" = 2
 "formulas|Sheet|cells|A2|dt" = "s"
 "formulas|Sheet|cells|A2|v" = "next"

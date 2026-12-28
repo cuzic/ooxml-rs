@@ -31,6 +31,10 @@ def dump(path, data_only):
             if cell.value is None:
                 continue
             cells[cell.coordinate] = {"v": norm(cell.value), "dt": cell.data_type, "nf": cell.number_format}
+            if cell.has_style and cell._style.fontId and cell.font.scheme is None:  # scripted fonts (no scheme), not the fixtures' own
+                f = cell.font
+                cells[cell.coordinate]["font"] = [f.name, f.sz, f.b, f.i, f.u, f.strike, f.color and (f.color.rgb if isinstance(f.color.rgb, str) else f"theme{f.color.theme}"),
+                                                  f.family, f.scheme, f.vertAlign, f.charset]
         out[ws.title] = {
             "cells": cells,
             "merges": sorted(str(m) for m in ws.merged_cells.ranges),
