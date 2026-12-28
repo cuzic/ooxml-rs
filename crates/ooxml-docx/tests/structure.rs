@@ -1131,6 +1131,36 @@ fn section_format_columns_and_restart() {
 }
 
 #[test]
+fn section_format_equal_columns_attribute_changes() {
+    // M1: equal-width cols have no w:col children, so only the attribute comparison sees these changes.
+    let mut doc = open("<w:p/><w:sectPr/>");
+    let set = |doc: &mut Document, columns| {
+        doc.format_section(0, &SectionFormat { columns: Prop::Set(columns), ..Default::default() }).unwrap();
+        body_of(doc)
+    };
+    assert!(set(&mut doc, equal_columns()).contains(r#"<w:cols w:num="2" w:space="720" w:sep="1" w:equalWidth="1"/>"#));
+    for (columns, want) in [
+        (Columns { count: 3, ..equal_columns() }, r#"<w:cols w:num="3" w:space="720" w:sep="1" w:equalWidth="1"/>"#),
+        (Columns { count: 3, separator: false, ..equal_columns() }, r#"<w:cols w:num="3" w:space="720" w:equalWidth="1"/>"#),
+        (Columns { count: 3, separator: false, space: Some(360), ..equal_columns() }, r#"<w:cols w:num="3" w:space="360" w:equalWidth="1"/>"#),
+    ] {
+        let xml = set(&mut doc, columns);
+        assert!(xml.contains(want), "{xml}");
+        assert_eq!(xml.matches("<w:cols").count(), 1);
+    }
+}
+
+#[test]
+fn section_format_same_start_with_whitespace_is_noop() {
+    // m1: an existing w:start=" 9" already means 9, so Set(9) leaves the bytes alone.
+    let mut doc = open(r#"<w:p/><w:sectPr><w:pgNumType w:start=" 9"/></w:sectPr>"#);
+    let before = doc.to_bytes().unwrap();
+    let f = SectionFormat { page_numbering: PageNumbering { start: Prop::Set(9), format: Prop::Keep }, ..Default::default() };
+    doc.format_section(0, &f).unwrap();
+    assert_eq!(doc.to_bytes().unwrap(), before);
+}
+
+#[test]
 fn section_format_number_attributes() {
     use Prop::{Clear, Keep, Set};
     for extra in ["", r#" w:chapStyle="3""#] {
