@@ -43,7 +43,7 @@ impl Journal {
         // the mutant takes the position for one in the Base's sheet order: the id of the
         // sheet that was at that position when the Journal opened
         #[cfg(test)]
-        let base_order = (self.sheet_mutant == Some(SheetMutant::NameScopeByIndex)).then(|| {
+        let base_order = (self.sheet_mutant() == Some(SheetMutant::NameScopeByIndex)).then(|| {
             super::sheet_ids(&mut crate::Workbook::from_bytes(self.base.0.to_vec()).expect("the Base opens")).expect("Base ids")
         });
         let id = |i: usize| {
@@ -68,12 +68,12 @@ impl Journal {
             }
         };
         #[cfg(test)]
-        let calc = calc.filter(|_| self.sheet_mutant != Some(SheetMutant::NameCalcDropped));
+        let calc = calc.filter(|_| self.sheet_mutant() != Some(SheetMutant::NameCalcDropped));
         if let Some(c) = calc {
             self.calcs.insert(seq, c);
         }
         #[cfg(test)]
-        let no_epoch = self.sheet_mutant == Some(SheetMutant::NameNoEpoch);
+        let no_epoch = self.sheet_mutant() == Some(SheetMutant::NameNoEpoch);
         #[cfg(not(test))]
         let no_epoch = false;
         if !no_epoch {

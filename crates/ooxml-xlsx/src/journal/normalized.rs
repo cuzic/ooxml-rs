@@ -53,6 +53,16 @@ pub(crate) enum NormMutant {
     NoStructural,
 }
 
+#[cfg(test)]
+crate::mutant_env::named_mutant!(NormMutant, "normalized.rs", [
+    IgnoreStrip,
+    DropRestoredCache,
+    NoStyleSeeds,
+    NoSettle,
+    OldCacheKey,
+    NoStructural,
+]);
+
 /// `calc_inputs()` as of a log length and commit mark.
 pub(super) struct CalcCache {
     generation: u64,
@@ -63,7 +73,7 @@ impl Journal {
     #[cfg(test)]
     fn cache_generation(&self) -> u64 {
         // the old key `(log length, mark)`: blind to truncation and replay
-        if self.norm_mutant == Some(NormMutant::OldCacheKey) {
+        if self.norm_mutant() == Some(NormMutant::OldCacheKey) {
             return self.log.len() as u64 * 1_000_003 + self.commit_mark;
         }
         self.generation
@@ -98,7 +108,7 @@ impl Journal {
         at: CellIndex,
     ) -> std::result::Result<NormalizedCell, JournalError> {
         #[cfg(test)]
-        let enter = self.norm_mutant != Some(NormMutant::NoSettle);
+        let enter = self.norm_mutant() != Some(NormMutant::NoSettle);
         #[cfg(not(test))]
         let enter = true;
         if enter {
@@ -145,7 +155,7 @@ impl Journal {
     /// Whether the save would strip this cell's cache.
     fn strips(&mut self, sheet: usize, at: CellIndex, content: &PContent) -> Result<bool> {
         #[cfg(test)]
-        match self.norm_mutant {
+        match self.norm_mutant() {
             Some(NormMutant::IgnoreStrip) => return Ok(false),
             Some(NormMutant::DropRestoredCache) if content.is_formula() => {
                 let restored = self
@@ -160,7 +170,7 @@ impl Journal {
         }
         let _ = content;
         #[cfg(test)]
-        let no_style = self.norm_mutant == Some(NormMutant::NoStyleSeeds);
+        let no_style = self.norm_mutant() == Some(NormMutant::NoStyleSeeds);
         #[cfg(not(test))]
         let no_style = false;
         self.refresh_inputs()?;
@@ -174,7 +184,7 @@ impl Journal {
             &inputs.cached,
         );
         #[cfg(test)]
-        let no_structural = self.norm_mutant == Some(NormMutant::NoStructural);
+        let no_structural = self.norm_mutant() == Some(NormMutant::NoStructural);
         #[cfg(not(test))]
         let no_structural = false;
         let inputs = if no_structural {

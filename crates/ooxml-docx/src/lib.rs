@@ -69,6 +69,7 @@ mod body;
 mod bookmarks;
 mod comments;
 mod controls;
+mod doc_props;
 mod document;
 mod effective;
 mod error;
@@ -111,7 +112,7 @@ pub use format::{
     Alignment, Color, FirstLine, FontSlots, HalfPoints, Highlight, LineSpacing, ParagraphFormat, Prop, RunFormat,
     Underline, VertAlign,
 };
-pub use structure::{BreakKind, HyperlinkTarget, NewParagraph, NewRun, RunPiece, ParagraphSpec, Place, RunPosition, SectionBreak};
+pub use structure::{BreakKind, HyperlinkTarget, NewParagraph, NewRun, Orientation, PageMargins, PageSize, ParagraphSpec, Place, RunPiece, RunPosition, Section, SectionBreak, SectionFormat};
 pub use images::{DrawingId, ImageOptions, ImageSize};
 pub use styles::{StyleInfo, StyleKind, StyleSpec};
 pub use tables::{CellBorders, CellMargins, TableBorders, CellSpec, CellVAlign, InsertedTable, RowHeightRule, RowSpec, TableAlignment, TableLayout, TableSpec, TableWidth, Cell, CellMerge, CellRef, Row, RowTemplate, Table, TableRef};
