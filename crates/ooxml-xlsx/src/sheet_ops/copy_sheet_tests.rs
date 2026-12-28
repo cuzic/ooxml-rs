@@ -184,9 +184,11 @@ fn a_copy_of_an_edited_source_carries_the_edit() {
 #[test]
 fn mutant_copy_reusing_an_edited_tree_is_killed() {
     let _m = Guard::set(Hook::CopyReusesEditedTree);
-    // the old text's tree also differs from the source's row index (`VERIFY_COPY_INDEX` panics)
-    let result = std::panic::catch_unwind(copy_of_edited_source);
-    assert!(!result.is_ok_and(|v| v == Some(crate::CellValue::Number(42.0))));
+    // the old text's tree also differs from the source's row index: off, so the value kills it
+    VERIFY_COPY_INDEX.set(false);
+    let value = copy_of_edited_source();
+    VERIFY_COPY_INDEX.set(true);
+    assert_ne!(value, Some(crate::CellValue::Number(42.0)));
 }
 
 /// `CopyReusesCleanTree` (only the dirty check): a detached tree passes.
