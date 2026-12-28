@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,24 +8,27 @@ import { fileURLToPath } from 'node:url';
 
 const reader = fileURLToPath(new URL('./pptxgenjs-readback.py', import.meta.url));
 
-// The Node entry needs packages/pptx/wasm/*, which only exists after
-// `bash packages/pptx/build.sh` (CI's pptx-node job builds it in ci-node.sh
-// and runs this file for real). A static import would fail the whole file
-// at load without that build, so import lazily and skip instead; anything
-// else that breaks the import still fails.
-const wasmDir = fileURLToPath(new URL('../wasm/', import.meta.url));
-const wasmMissing = ['ooxml_pptx_wasm.js', 'ooxml_pptx_wasm_bg.wasm']
-  .filter(file => !existsSync(join(wasmDir, file)));
-const wasmSkip = wasmMissing.length === 0 ? false
-  : `${wasmMissing.join(', ')} is not built (bash packages/pptx/build.sh)`;
-let PptxGenJS, PptxGenJSCompatError;
-if (!wasmSkip) {
+// The Node entry needs packages/pptx/wasm/*, built by `bash packages/pptx/build.sh`.
+// CI's pptx-node job builds it and installs this package into a scratch directory,
+// so the tests below must run for real there: detect the build by importing the real
+// entry (a ../wasm/ path check would point at the scratch dir's parent and wrongly
+// skip). Without the build, skip instead; anything else that breaks the import
+// still fails. Under GitHub Actions a missing dependency is a failure, not a skip.
+const noSkip = Boolean(process.env.GITHUB_ACTIONS);
+let PptxGenJS, PptxGenJSCompatError, wasmSkip = false;
+try {
   ({ default: PptxGenJS, PptxGenJSCompatError } = await import('@ooxml-rs/pptx/pptxgenjs'));
+} catch (error) {
+  const missingFile = error?.code === 'ERR_MODULE_NOT_FOUND' || error?.code === 'ENOENT';
+  const missingWasm = missingFile && String(error.url ?? error.message).includes('ooxml_pptx_wasm');
+  if (!missingWasm || noSkip) throw error;
+  wasmSkip = `wasm is not built (bash packages/pptx/build.sh): ${error.message}`;
 }
 
 // The readback script needs python3, and its default mode needs python-pptx
 // (CI's pptx-node job installs it into a venv on PATH).
 function missingPython() {
+  if (noSkip) return false;
   try {
     execFileSync('python3', ['--version'], { stdio: 'ignore' });
   } catch {
@@ -35,6 +37,7 @@ function missingPython() {
   return false;
 }
 function missingPptxModule() {
+  if (noSkip) return false;
   try {
     execFileSync('python3', ['-I', '-c', 'import pptx'], { stdio: 'ignore' });
   } catch {
