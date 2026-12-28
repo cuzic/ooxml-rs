@@ -11348,6 +11348,229 @@ impl<'a> FooterView<'a> {
         self.0.raw()
     }
 }
+/// Mutable view of [`Footer`]. Reads go through [`FooterViewMut::as_view`].
+#[derive(Debug)]
+pub struct FooterViewMut<'a>(pub ooxml_core::LensMut<'a, Footer>);
+impl<'a> FooterViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> FooterView<'_> {
+        FooterView(self.0.as_lens())
+    }
+    /// First `w:bookmarkStart` child matching `pred`, mutably.
+    pub fn bookmark_start_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<BookmarkStartViewMut<'_>> {
+        self.0.child_mut_by::<BookmarkStart>(pred).map(BookmarkStartViewMut)
+    }
+    /// Inserts a `w:bookmarkStart` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_bookmark_start_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<BookmarkStartViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<BookmarkStart>(before).map(BookmarkStartViewMut)
+    }
+    /// Appends a `w:bookmarkStart` at the end of its slot.
+    pub fn insert_bookmark_start(
+        &mut self,
+    ) -> Result<BookmarkStartViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<BookmarkStart>().map(BookmarkStartViewMut)
+    }
+    /// Removes the first `w:bookmarkStart` child.
+    pub fn remove_bookmark_start(&mut self) -> bool {
+        self.0.remove::<BookmarkStart>()
+    }
+    /// First `w:bookmarkEnd` child matching `pred`, mutably.
+    pub fn bookmark_end_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<BookmarkEndViewMut<'_>> {
+        self.0.child_mut_by::<BookmarkEnd>(pred).map(BookmarkEndViewMut)
+    }
+    /// Inserts a `w:bookmarkEnd` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_bookmark_end_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<BookmarkEndViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<BookmarkEnd>(before).map(BookmarkEndViewMut)
+    }
+    /// Appends a `w:bookmarkEnd` at the end of its slot.
+    pub fn insert_bookmark_end(
+        &mut self,
+    ) -> Result<BookmarkEndViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<BookmarkEnd>().map(BookmarkEndViewMut)
+    }
+    /// Removes the first `w:bookmarkEnd` child.
+    pub fn remove_bookmark_end(&mut self) -> bool {
+        self.0.remove::<BookmarkEnd>()
+    }
+    /// First `w:commentRangeEnd` child matching `pred`, mutably.
+    pub fn comment_range_end_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<CommentRangeEndViewMut<'_>> {
+        self.0.child_mut_by::<CommentRangeEnd>(pred).map(CommentRangeEndViewMut)
+    }
+    /// Inserts a `w:commentRangeEnd` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_comment_range_end_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<CommentRangeEndViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<CommentRangeEnd>(before).map(CommentRangeEndViewMut)
+    }
+    /// Appends a `w:commentRangeEnd` at the end of its slot.
+    pub fn insert_comment_range_end(
+        &mut self,
+    ) -> Result<CommentRangeEndViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<CommentRangeEnd>().map(CommentRangeEndViewMut)
+    }
+    /// Removes the first `w:commentRangeEnd` child.
+    pub fn remove_comment_range_end(&mut self) -> bool {
+        self.0.remove::<CommentRangeEnd>()
+    }
+    /// First `w:commentRangeStart` child matching `pred`, mutably.
+    pub fn comment_range_start_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<CommentRangeStartViewMut<'_>> {
+        self.0.child_mut_by::<CommentRangeStart>(pred).map(CommentRangeStartViewMut)
+    }
+    /// Inserts a `w:commentRangeStart` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_comment_range_start_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<CommentRangeStartViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<CommentRangeStart>(before).map(CommentRangeStartViewMut)
+    }
+    /// Appends a `w:commentRangeStart` at the end of its slot.
+    pub fn insert_comment_range_start(
+        &mut self,
+    ) -> Result<CommentRangeStartViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<CommentRangeStart>().map(CommentRangeStartViewMut)
+    }
+    /// Removes the first `w:commentRangeStart` child.
+    pub fn remove_comment_range_start(&mut self) -> bool {
+        self.0.remove::<CommentRangeStart>()
+    }
+    /// First `w:p` child matching `pred`, mutably.
+    pub fn paragraph_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<ParagraphViewMut<'_>> {
+        self.0.child_mut_by::<Paragraph>(pred).map(ParagraphViewMut)
+    }
+    /// Inserts a `w:p` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_paragraph_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<ParagraphViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<Paragraph>(before).map(ParagraphViewMut)
+    }
+    /// Appends a `w:p` at the end of its slot.
+    pub fn insert_paragraph(
+        &mut self,
+    ) -> Result<ParagraphViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<Paragraph>().map(ParagraphViewMut)
+    }
+    /// Removes the first `w:p` child.
+    pub fn remove_paragraph(&mut self) -> bool {
+        self.0.remove::<Paragraph>()
+    }
+    /// First `w:del` child matching `pred`, mutably.
+    pub fn deleted_run_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<DeletedRunViewMut<'_>> {
+        self.0.child_mut_by::<DeletedRun>(pred).map(DeletedRunViewMut)
+    }
+    /// Inserts a `w:del` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_deleted_run_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<DeletedRunViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<DeletedRun>(before).map(DeletedRunViewMut)
+    }
+    /// Appends a `w:del` at the end of its slot.
+    pub fn insert_deleted_run(
+        &mut self,
+    ) -> Result<DeletedRunViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<DeletedRun>().map(DeletedRunViewMut)
+    }
+    /// Removes the first `w:del` child.
+    pub fn remove_deleted_run(&mut self) -> bool {
+        self.0.remove::<DeletedRun>()
+    }
+    /// First `w:ins` child matching `pred`, mutably.
+    pub fn inserted_run_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<InsertedRunViewMut<'_>> {
+        self.0.child_mut_by::<InsertedRun>(pred).map(InsertedRunViewMut)
+    }
+    /// Inserts a `w:ins` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_inserted_run_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<InsertedRunViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<InsertedRun>(before).map(InsertedRunViewMut)
+    }
+    /// Appends a `w:ins` at the end of its slot.
+    pub fn insert_inserted_run(
+        &mut self,
+    ) -> Result<InsertedRunViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<InsertedRun>().map(InsertedRunViewMut)
+    }
+    /// Removes the first `w:ins` child.
+    pub fn remove_inserted_run(&mut self) -> bool {
+        self.0.remove::<InsertedRun>()
+    }
+    /// First `w:sdt` child matching `pred`, mutably.
+    pub fn sdt_block_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<SdtBlockViewMut<'_>> {
+        self.0.child_mut_by::<SdtBlock>(pred).map(SdtBlockViewMut)
+    }
+    /// Inserts a `w:sdt` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_sdt_block_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<SdtBlockViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<SdtBlock>(before).map(SdtBlockViewMut)
+    }
+    /// Appends a `w:sdt` at the end of its slot.
+    pub fn insert_sdt_block(
+        &mut self,
+    ) -> Result<SdtBlockViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<SdtBlock>().map(SdtBlockViewMut)
+    }
+    /// Removes the first `w:sdt` child.
+    pub fn remove_sdt_block(&mut self) -> bool {
+        self.0.remove::<SdtBlock>()
+    }
+    /// First `w:tbl` child matching `pred`, mutably.
+    pub fn table_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<TableViewMut<'_>> {
+        self.0.child_mut_by::<Table>(pred).map(TableViewMut)
+    }
+    /// Inserts a `w:tbl` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_table_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<TableViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<Table>(before).map(TableViewMut)
+    }
+    /// Appends a `w:tbl` at the end of its slot.
+    pub fn insert_table(&mut self) -> Result<TableViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<Table>().map(TableViewMut)
+    }
+    /// Removes the first `w:tbl` child.
+    pub fn remove_table(&mut self) -> bool {
+        self.0.remove::<Table>()
+    }
+}
 /// `w:CT_HdrFtr/w:hdr` — Header.
 #[derive(Debug)]
 pub enum Header {}
@@ -11468,6 +11691,229 @@ impl<'a> HeaderView<'a> {
     /// The underlying raw node.
     pub fn raw(&self) -> &'a ooxml_core::RawNode {
         self.0.raw()
+    }
+}
+/// Mutable view of [`Header`]. Reads go through [`HeaderViewMut::as_view`].
+#[derive(Debug)]
+pub struct HeaderViewMut<'a>(pub ooxml_core::LensMut<'a, Header>);
+impl<'a> HeaderViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> HeaderView<'_> {
+        HeaderView(self.0.as_lens())
+    }
+    /// First `w:bookmarkStart` child matching `pred`, mutably.
+    pub fn bookmark_start_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<BookmarkStartViewMut<'_>> {
+        self.0.child_mut_by::<BookmarkStart>(pred).map(BookmarkStartViewMut)
+    }
+    /// Inserts a `w:bookmarkStart` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_bookmark_start_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<BookmarkStartViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<BookmarkStart>(before).map(BookmarkStartViewMut)
+    }
+    /// Appends a `w:bookmarkStart` at the end of its slot.
+    pub fn insert_bookmark_start(
+        &mut self,
+    ) -> Result<BookmarkStartViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<BookmarkStart>().map(BookmarkStartViewMut)
+    }
+    /// Removes the first `w:bookmarkStart` child.
+    pub fn remove_bookmark_start(&mut self) -> bool {
+        self.0.remove::<BookmarkStart>()
+    }
+    /// First `w:bookmarkEnd` child matching `pred`, mutably.
+    pub fn bookmark_end_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<BookmarkEndViewMut<'_>> {
+        self.0.child_mut_by::<BookmarkEnd>(pred).map(BookmarkEndViewMut)
+    }
+    /// Inserts a `w:bookmarkEnd` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_bookmark_end_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<BookmarkEndViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<BookmarkEnd>(before).map(BookmarkEndViewMut)
+    }
+    /// Appends a `w:bookmarkEnd` at the end of its slot.
+    pub fn insert_bookmark_end(
+        &mut self,
+    ) -> Result<BookmarkEndViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<BookmarkEnd>().map(BookmarkEndViewMut)
+    }
+    /// Removes the first `w:bookmarkEnd` child.
+    pub fn remove_bookmark_end(&mut self) -> bool {
+        self.0.remove::<BookmarkEnd>()
+    }
+    /// First `w:commentRangeEnd` child matching `pred`, mutably.
+    pub fn comment_range_end_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<CommentRangeEndViewMut<'_>> {
+        self.0.child_mut_by::<CommentRangeEnd>(pred).map(CommentRangeEndViewMut)
+    }
+    /// Inserts a `w:commentRangeEnd` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_comment_range_end_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<CommentRangeEndViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<CommentRangeEnd>(before).map(CommentRangeEndViewMut)
+    }
+    /// Appends a `w:commentRangeEnd` at the end of its slot.
+    pub fn insert_comment_range_end(
+        &mut self,
+    ) -> Result<CommentRangeEndViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<CommentRangeEnd>().map(CommentRangeEndViewMut)
+    }
+    /// Removes the first `w:commentRangeEnd` child.
+    pub fn remove_comment_range_end(&mut self) -> bool {
+        self.0.remove::<CommentRangeEnd>()
+    }
+    /// First `w:commentRangeStart` child matching `pred`, mutably.
+    pub fn comment_range_start_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<CommentRangeStartViewMut<'_>> {
+        self.0.child_mut_by::<CommentRangeStart>(pred).map(CommentRangeStartViewMut)
+    }
+    /// Inserts a `w:commentRangeStart` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_comment_range_start_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<CommentRangeStartViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<CommentRangeStart>(before).map(CommentRangeStartViewMut)
+    }
+    /// Appends a `w:commentRangeStart` at the end of its slot.
+    pub fn insert_comment_range_start(
+        &mut self,
+    ) -> Result<CommentRangeStartViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<CommentRangeStart>().map(CommentRangeStartViewMut)
+    }
+    /// Removes the first `w:commentRangeStart` child.
+    pub fn remove_comment_range_start(&mut self) -> bool {
+        self.0.remove::<CommentRangeStart>()
+    }
+    /// First `w:p` child matching `pred`, mutably.
+    pub fn paragraph_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<ParagraphViewMut<'_>> {
+        self.0.child_mut_by::<Paragraph>(pred).map(ParagraphViewMut)
+    }
+    /// Inserts a `w:p` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_paragraph_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<ParagraphViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<Paragraph>(before).map(ParagraphViewMut)
+    }
+    /// Appends a `w:p` at the end of its slot.
+    pub fn insert_paragraph(
+        &mut self,
+    ) -> Result<ParagraphViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<Paragraph>().map(ParagraphViewMut)
+    }
+    /// Removes the first `w:p` child.
+    pub fn remove_paragraph(&mut self) -> bool {
+        self.0.remove::<Paragraph>()
+    }
+    /// First `w:del` child matching `pred`, mutably.
+    pub fn deleted_run_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<DeletedRunViewMut<'_>> {
+        self.0.child_mut_by::<DeletedRun>(pred).map(DeletedRunViewMut)
+    }
+    /// Inserts a `w:del` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_deleted_run_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<DeletedRunViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<DeletedRun>(before).map(DeletedRunViewMut)
+    }
+    /// Appends a `w:del` at the end of its slot.
+    pub fn insert_deleted_run(
+        &mut self,
+    ) -> Result<DeletedRunViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<DeletedRun>().map(DeletedRunViewMut)
+    }
+    /// Removes the first `w:del` child.
+    pub fn remove_deleted_run(&mut self) -> bool {
+        self.0.remove::<DeletedRun>()
+    }
+    /// First `w:ins` child matching `pred`, mutably.
+    pub fn inserted_run_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<InsertedRunViewMut<'_>> {
+        self.0.child_mut_by::<InsertedRun>(pred).map(InsertedRunViewMut)
+    }
+    /// Inserts a `w:ins` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_inserted_run_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<InsertedRunViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<InsertedRun>(before).map(InsertedRunViewMut)
+    }
+    /// Appends a `w:ins` at the end of its slot.
+    pub fn insert_inserted_run(
+        &mut self,
+    ) -> Result<InsertedRunViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<InsertedRun>().map(InsertedRunViewMut)
+    }
+    /// Removes the first `w:ins` child.
+    pub fn remove_inserted_run(&mut self) -> bool {
+        self.0.remove::<InsertedRun>()
+    }
+    /// First `w:sdt` child matching `pred`, mutably.
+    pub fn sdt_block_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<SdtBlockViewMut<'_>> {
+        self.0.child_mut_by::<SdtBlock>(pred).map(SdtBlockViewMut)
+    }
+    /// Inserts a `w:sdt` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_sdt_block_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<SdtBlockViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<SdtBlock>(before).map(SdtBlockViewMut)
+    }
+    /// Appends a `w:sdt` at the end of its slot.
+    pub fn insert_sdt_block(
+        &mut self,
+    ) -> Result<SdtBlockViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<SdtBlock>().map(SdtBlockViewMut)
+    }
+    /// Removes the first `w:sdt` child.
+    pub fn remove_sdt_block(&mut self) -> bool {
+        self.0.remove::<SdtBlock>()
+    }
+    /// First `w:tbl` child matching `pred`, mutably.
+    pub fn table_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<TableViewMut<'_>> {
+        self.0.child_mut_by::<Table>(pred).map(TableViewMut)
+    }
+    /// Inserts a `w:tbl` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_table_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<TableViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<Table>(before).map(TableViewMut)
+    }
+    /// Appends a `w:tbl` at the end of its slot.
+    pub fn insert_table(&mut self) -> Result<TableViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<Table>().map(TableViewMut)
+    }
+    /// Removes the first `w:tbl` child.
+    pub fn remove_table(&mut self) -> bool {
+        self.0.remove::<Table>()
     }
 }
 /// `w:CT_HdrFtrRef/w:footerReference` — Footer Reference.

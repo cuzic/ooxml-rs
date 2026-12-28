@@ -1219,3 +1219,21 @@ for equal columns, a count mismatch or more than 45 explicit children
 start and `NumberFormat` independently, including after a section split.
 Starts above i32::MAX give `InvalidValue`. Clearing the last attribute removes
 `w:pgNumType` only when no other content except layout whitespace remains.
+
+### ADR-0038 G5 — creating section headers and footers
+
+`Document::add_header(section, kind)` and `add_footer` use the §10 structure gate
+and the explicit section numbering of `format_section`. Following §§1–2, stage a
+fresh WML part (one empty paragraph), its content type and main relationship,
+and the edited main tree in one registry plan. Try `word/header.xml` or
+`word/footer.xml` first and use numbered names on collision. Return the appended
+`StoryIndex` and recompute section uses, including inheritance until the next
+direct reference of that kind (ECMA-376 Part 1 §17.10.5). Replace only the id
+of a matching direct reference and retain the old part and relationship even
+if unused. When the section ends in a paragraph, a successful addition or
+replacement advances only that paragraph’s generation. Refusals leave all
+generations unchanged. First and even references do not enable titlePg or evenAndOddHeaders.
+
+Section lookup errors, sectPrChange, duplicate matching references, an unknown
+old relationship id, a new id already used in any main-part relationships
+attribute, Layer 2 errors and registry refusals leave the package unchanged.
