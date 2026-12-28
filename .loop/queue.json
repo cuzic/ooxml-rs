@@ -123,7 +123,7 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
@@ -191,7 +191,7 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
@@ -263,7 +263,7 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
@@ -330,7 +330,7 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
@@ -399,7 +399,7 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
@@ -467,7 +467,7 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
@@ -538,7 +538,7 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
@@ -671,7 +671,7 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
@@ -731,7 +731,7 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
@@ -794,7 +794,7 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
@@ -863,7 +863,7 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
@@ -925,7 +925,7 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
@@ -988,7 +988,7 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
@@ -1059,7 +1059,7 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
@@ -1122,7 +1122,7 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
@@ -1314,7 +1314,7 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
