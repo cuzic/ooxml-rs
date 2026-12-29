@@ -12,6 +12,7 @@ cd "$scratch_dir"
 cp "$test_dir/browser-project/package.json" "$test_dir/browser-project/package-lock.json" .
 npm ci --ignore-scripts
 
+npm --prefix "$package_dir" ci
 bash "$package_dir/build.sh"
 tarball=$(npm pack "$package_dir" --quiet)
 npm install --offline --ignore-scripts --no-save "./$tarball"
@@ -21,7 +22,7 @@ node "$test_dir/browser/build.mjs"
 # On hosts where Playwright cannot install browsers (e.g. Ubuntu 26.04 for
 # Playwright 1.58.2), fall back to cached executables: CHROMIUM_PATH and
 # FIREFOX_PATH when set, else the newest entries in the browser cache.
-if [[ -z ${CHROMIUM_PATH:-} || -z ${FIREFOX_PATH:-} ]] && ! npx playwright install chromium firefox; then
+if [[ -z ${CHROMIUM_PATH:-} || -z ${FIREFOX_PATH:-} ]] && ! npx playwright install --with-deps chromium firefox; then
   echo "warning: Playwright install failed; trying cached browser executables" >&2
   browsers_dir="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
   if [[ -z ${CHROMIUM_PATH:-} ]]; then
