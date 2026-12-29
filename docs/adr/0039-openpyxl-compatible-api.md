@@ -554,6 +554,9 @@ fields; a difference without an entry is a harness `fail`.
 | `cell.value = "==x"` | formula text `=x` | refused (`InvalidInputError`) | the native formula check; nothing written |
 | Date read back after a write | the Python type written (`time`, `date`, …) in the session | typed by the cell's number format | the file keeps only the serial and the format |
 | Integral `float` read back (`2.0`) | `2.0` in the session | `2` | the file keeps no number type |
+| A new cell in a column that has a style (`<col style>`) | style 0 | the column's style, as Excel gives it | the native cell write (c40) |
+| Solid `PatternFill` without `bgColor`; a `Side` without a colour | no `bgColor`; no `color` | `bgColor indexed="64"`; `color auto="1"` (Excel's own forms, same look) | the native fill and border writers (c41, c42, c44) |
+| `cell.border = Border()` (no sides) | a new `xf` with an empty border | the cell keeps style 0 (same look) | the native border write finds the default border (c42) |
 | `wb.save` after `load_workbook(data_only=True)` | formulas replaced by cached values | `UnsupportedFeatureError` | M1 does not turn formulas into values |
 | Formula written after `load_workbook(data_only=True)` | written; reads back as `"=text"` | `UnsupportedFeatureError`, nothing changed | the native read would return no value (§ 6) |
 | Saved `activeTab` after `move_sheet`/`create_sheet` before G-W7 lands | the index unchanged | follows the moved sheet (native sheet operations) | goes away with G-W7 (S1 c16) |
