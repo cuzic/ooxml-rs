@@ -27,3 +27,9 @@ const blob: Promise<Blob> = deck.write();
 const name: Promise<string> = deck.writeFile({ fileName: "Example" });
 const stream: Promise<Uint8Array> = deck.stream();
 void new PptxGenJSCompatError("BUILD", "pres.write");
+
+import PptxGenJSBundle from "@ooxml-rs/pptx/pptxgenjs/bundle";
+
+const bundled = new PptxGenJSBundle();
+bundled.addSlide().addText("Bundled");
+void bundled.write({ outputType: "uint8array" });

@@ -970,7 +970,7 @@ the open questions with the recommended options:
    master's `type="blank"` layout; none or several is refused.
 3. **Q3 Entry.** `@ooxml-rs/pptx/pptxgenjs`, plus a single-file build with the Wasm inlined
    (like `./bundle`; it has its own Wasm instance, §6). Its export name is fixed in the
-   implementation PR and recorded here.
+   implementation PR and recorded here: `./pptxgenjs/bundle` (M1 unit 16).
 4. **Q4 Publication.** Publishing to npm is decided separately, as for `@ooxml-rs/xlsx`.
 5. **Q5 Node.** Supported: `node` export condition, `writeFile` with `node:fs`, `nodebuffer`
    output, image paths from the file system and `https`.
@@ -1071,6 +1071,81 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   The compression × outputType matrix (every output type with `compression`
   unspecified/`true`/`false`, plus `stream()`) is verified through real Wasm by
   reading each ZIP entry's method.
+
+### M1 unit 17 (blank-deck theme and body sizes)
+
+- Blank builds (`base: null`) restyle master 0 to PptxGenJS 4.0.1 before the
+  plan is applied: the theme colour scheme takes the `src/gen-xml.ts:1770`
+  values (dk2 `44546A`, lt2 `E7E6E6`, accent1 `4472C4`, accent2 `ED7D31`,
+  accent3 `A5A5A5`, accent4 `FFC000`, accent5 `5B9BD5`, accent6 `70AD47`,
+  hlink `0563C1`, folHlink `954F72`) through the existing
+  `master_theme_mut(0)` → `set_color`, and the master body style takes the
+  `src/gen-xml.ts:1639-1649` sizes (lvl1 3200, lvl2 2800, lvl3 2400, lvl4–9
+  2000) through the new `Presentation::set_master_text_size` (ADR-0012
+  note). There is no plan field and no JS change: the restyle is part of
+  blank-deck creation.
+- Left unwritten because they already equal PptxGenJS's: dk1 (sysClr
+  `windowText`/`000000`), lt1 (sysClr `window`/`FFFFFF`), title lvl1 (4400)
+  and other lvl1 (1800).
+- Loaded decks are never restyled: `load` → `write` with a plan that adds
+  nothing still returns bytes identical to the base, and added slides leave
+  the base's theme and master parts byte-identical (§4 locality).
+- This resolves the §8 S1b note's "Inherited styles" candidate for blank
+  decks: output that inherits a scheme colour or the body size now renders
+  the same as PptxGenJS's. Known differences remaining for the harness's
+  known-differences list: non-size body-style properties (bullet glyphs,
+  indents, spacing) still follow the template, as do the title/other
+  styles' non-size properties; per the owner decision of 2026-12-28 only
+  rendering-visible differences are matched.
+
+### M1 unit 16 (single-file entry and installed-tarball checks)
+
+- **Export name (Q3 note 3, fixed).** `./pptxgenjs/bundle` serves
+  `dist/pptxgenjs.bundle.js` (types `dist/pptxgenjs.bundle.d.ts`), built by
+  `packages/pptx/test/build-pptxgenjs-bundle.mjs` via `build.sh`: the `./pptxgenjs` entry with the
+  full shared Wasm inlined as base64, esbuild ESM, minified, the same shape as
+  `./bundle`. It initializes its own Wasm instance from the inlined bytes and
+  shares nothing with `./template` or `./pptxgenjs` (§6). No pptxgenjs-only
+  Wasm build was added: it would drop only the template-side code (small next
+  to the shared ooxml-pptx base) while adding a third Wasm build; revisit if
+  the budget tightens.
+- **Size budget.** Before the merge of main the bundle measured 4,736,846 bytes raw / 1,101,112
+  gzip (`gzip -nc`). After merging main (units 4, 7 and 17 add Rust code) CI measured
+  5,664,901 bytes raw;
+  budget 6,450,000 bytes raw (+13.9 %), the same thinking as `./bundle`
+  (3,000,000 over the measured 2,633,466). This build's `./bundle` is
+  2,635,686 bytes and the shared Wasm 3,540,883 raw. `test/dist.test.mjs`
+  enforces the budget.
+- **Installed-tarball checks (criterion 8).** Node: `test/dist.test.mjs` (run
+  by `test/ci-node.sh` against the packed tarball) covers native ESM import of
+  both entries with export-shape parity and an interleaved write, a missing
+  Wasm asset rejecting the node import with ENOENT while the single-file copy
+  in the same tree still works, and the standalone bundle working with `fetch`
+  deleted while carrying none of the template-JS markers the template bundle
+  has; `test/pptxgenjs-model.test.mjs` adds the esbuild 0.28.1 bundling of
+  `./pptxgenjs` (self-reference, node condition) whose metafile must exclude
+  `./template` JS (`src/api.js`, `src/prompt.js`, `src/template*.js`) before
+  the bundle runs a round trip in Node. Browsers (`test/ci-browser.sh`,
+  Chromium 161.0.8219.4 and Firefox 162.0.1, Playwright 1.58.2 client):
+  native ESM, the esbuild bundle and the single-file bundle each write the
+  same ~22 KB deck (22,093 bytes in the final run, 22,095 in an earlier run;
+  the exact size varies slightly with the wall-clock `created`); a 404'd Wasm
+  asset rejects the entry
+  import; the single-file page
+  makes zero `.wasm` requests; the browser bundling step re-checks the
+  metafile exclusion. On hosts where Playwright cannot install browsers
+  (Ubuntu 26.04), `test/ci-browser.sh` falls back to cached executables
+  (`CHROMIUM_PATH`/`FIREFOX_PATH` when set, else the newest cache entries),
+  as in S1b.
+- **Criterion 11.** No new check: `no_clock` (unit 1) still guards
+  `SystemTime::now()`/`NewOptions::default`, the plan tests assert the
+  output's `dcterms:created`/`modified` equal the plan's `created`, the e2e
+  window check runs the blank-deck build in the pptx-node job, and the new
+  browser pages run blank-deck builds in Chromium and Firefox.
+- No plan change, no new refusal code, no new known difference. Mutations for
+  each new check are listed in the PR body. CI wiring (a `pptx-browser` job on
+  ubuntu-24.04 running `test/ci-browser.sh`) is proposed in the PR body;
+  `.github` is untouched.
 
 ### M1 unit 5 (sections)
 
