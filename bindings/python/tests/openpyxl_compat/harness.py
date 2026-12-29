@@ -8,7 +8,6 @@ when it differs. Exit status 1 when any case is `fail`.
 """
 import argparse
 import ast
-import fnmatch
 import json
 import os
 import subprocess
@@ -119,16 +118,15 @@ def decode(v):
     return [decode(x) for x in v] if isinstance(v, list) else v
 
 
+USED = set()  # (case, path) pairs of `expect` that matched a diff, for the stale-entry warning
+
+
 def covered(case, path, compat, known):
-    """A diff is known when an entry of the case matches its path and, if the entry pins values (`expect`),
-    the compat value is exactly the pinned one: a changed behaviour is a `fail` again."""
+    """A diff is known when an entry of the case pins its path and the compat value is exactly the pinned one:
+    a changed behaviour is a `fail` again."""
     for k in known:
-        if k["case"] != case:
-            continue
-        if "expect" in k:
-            if path in k["expect"] and same(decode(k["expect"][path]), compat, True):
-                return True
-        elif fnmatch.fnmatchcase(path, k["path"]):
+        if k["case"] == case and path in k["expect"] and same(decode(k["expect"][path]), compat, True):
+            USED.add((case, path))
             return True
     return False
 
@@ -209,6 +207,10 @@ def main():
     r = sh(a.py, HERE / "gen_inputs.py", inputs)
     assert r.returncode == 0, r.stderr
     known = tomllib.loads((HERE / "known-differences.toml").read_text()).get("difference", [])
+    for k in known:  # no glob entries: every known difference pins its values
+        if "expect" not in k:
+            sys.exit(f"known-differences.toml: entry of {k.get('case')!r} has no `expect` (globs are not allowed)")
+    classified = set()
     cases = sorted((HERE / "corpus" / "own").glob("*.py"))
     if a.cases:
         cases = [c for c in cases if c.stem in a.cases]
@@ -249,6 +251,7 @@ def main():
             diffs += locality(FIXDIR / m["FIXTURE"], cout, m.get("TOUCHED_SHEETS", []))
         diffs += diff(up, co, m, cached_input)
         rest = classify(case.stem, diffs, known)
+        classified.add(case.stem)
         alldiffs[case.stem] = diffs
         if not diffs:
             rows.append((case.stem, "pass", ""))
@@ -268,6 +271,12 @@ def main():
     tally = {s: sum(1 for r in rows if r[1] == s) for s in ("pass", "known", "unsupported", "fail")}
     print("\n" + ", ".join(f"{k}={v}" for k, v in tally.items()) + f" (total {len(rows)})")
     code = 1 if tally["fail"] else 0
+    if not a.cases:  # n2: a pinned path that no diff used is stale (compat now matches upstream there)
+        for k in known:
+            if k["case"] in classified:
+                for path in k["expect"]:
+                    if (k["case"], path) not in USED:
+                        print(f"warning: known-differences.toml: {k['case']}: unused path {path!r}", file=sys.stderr)
     if a.dump_diffs:
         Path(a.dump_diffs).write_text(json.dumps(alldiffs))
     if a.cases:

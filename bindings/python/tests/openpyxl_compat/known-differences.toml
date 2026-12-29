@@ -54,15 +54,6 @@ upstream = "workbook/child.py title setter"
 "formulas|Other|cells|A2|v" = "=SUM(Renamed!A1:A5)"
 
 [[difference]]
-case = "c16_create_sheet_naming"
-reason = "until G-W7 is usable the saved activeTab follows the moved sheet; upstream keeps the index"
-upstream = "workbook/workbook.py _active_sheet_index"
-
-[difference.expect]
-"formulas|active" = "Sheet"
-"cached|active" = "Sheet"
-
-[[difference]]
 case = "c20_iter_rows_values"
 reason = "a float with an integral value reads back as int: the file does not keep the type"
 upstream = "cell/cell.py L176-203"
@@ -121,6 +112,14 @@ upstream = "utils/datetime.py to_excel"
 "cached|Sheet|cells|A1|dt" = "<absent>"
 "cached|Sheet|cells|A1|nf" = "<absent>"
 "cached|Sheet|cells|A1|v" = "<absent>"
+"formulas|Sheet|cells|A1|align" = "<absent>"
+"formulas|Sheet|cells|A1|border" = "<absent>"
+"formulas|Sheet|cells|A1|fill" = "<absent>"
+"formulas|Sheet|cells|A1|font" = "<absent>"
+"cached|Sheet|cells|A1|align" = "<absent>"
+"cached|Sheet|cells|A1|border" = "<absent>"
+"cached|Sheet|cells|A1|fill" = "<absent>"
+"cached|Sheet|cells|A1|font" = "<absent>"
 
 [[difference]]
 case = "c33_negative_timedelta"
@@ -135,15 +134,14 @@ upstream = "utils/datetime.py to_excel"
 "cached|Sheet|cells|A1|dt" = "<absent>"
 "cached|Sheet|cells|A1|nf" = "<absent>"
 "cached|Sheet|cells|A1|v" = "<absent>"
-
-[[difference]]
-case = "c34_data_only_session_formula"
-reason = "data_only reads the native cached value; a formula written in the session has none (upstream: data_only is a load-time conversion)"
-upstream = "reader/excel.py data_only"
-
-[difference.expect]
-"record|0|Z1 value" = { "$null" = true }
-"record|1|Z1 type" = "n"
+"formulas|Sheet|cells|A1|align" = "<absent>"
+"formulas|Sheet|cells|A1|border" = "<absent>"
+"formulas|Sheet|cells|A1|fill" = "<absent>"
+"formulas|Sheet|cells|A1|font" = "<absent>"
+"cached|Sheet|cells|A1|align" = "<absent>"
+"cached|Sheet|cells|A1|border" = "<absent>"
+"cached|Sheet|cells|A1|fill" = "<absent>"
+"cached|Sheet|cells|A1|font" = "<absent>"
 
 [[difference]]
 case = "c36_float_integral"
@@ -172,7 +170,7 @@ reason = "a refused date rolls the whole appended row back (all-or-nothing); ups
 upstream = "worksheet/worksheet.py L641-686"
 
 [difference.expect]
-"record|0|append" = "refused"
+"record|0|append" = "InvalidInputError"
 "record|1|max_row" = 2
 "formulas|Sheet|cells|A2|dt" = "s"
 "formulas|Sheet|cells|A2|v" = "next"
@@ -196,3 +194,75 @@ upstream = "worksheet/worksheet.py L641-686"
 "cached|Sheet|cells|C2|dt" = "<absent>"
 "cached|Sheet|cells|C2|nf" = "<absent>"
 "cached|Sheet|cells|C2|v" = "<absent>"
+"formulas|Sheet|cells|C2|align" = "<absent>"
+"formulas|Sheet|cells|C2|border" = "<absent>"
+"formulas|Sheet|cells|C2|fill" = "<absent>"
+"formulas|Sheet|cells|C2|font" = "<absent>"
+"cached|Sheet|cells|C2|align" = "<absent>"
+"cached|Sheet|cells|C2|border" = "<absent>"
+"cached|Sheet|cells|C2|fill" = "<absent>"
+"cached|Sheet|cells|C2|font" = "<absent>"
+
+[[difference]]
+case = "c40_two_sheet_locality"
+reason = "a new cell of a column that has a style gets that column's style (as Excel does); upstream gives it no style"
+upstream = "cell/_writer.py (a cell created by ws[...] has style 0, the <col style> is not applied)"
+
+[difference.expect]
+"formulas|Node Master|cells|AA1|align" = ["left", { "$null" = true }, 0, true, false, 0.0]
+"formulas|Node Master|cells|AA1|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"formulas|Node Master|cells|AA1|fill" = { "$null" = true }
+"formulas|Node Master|cells|AA1|font" = ["Calibri", 10.0, false, false, { "$null" = true }, { "$null" = true }, "theme:1", 2.0, "minor", { "$null" = true }, { "$null" = true }]
+"formulas|Node Master|cells|AA2|align" = ["left", { "$null" = true }, 0, false, false, 0.0]
+"formulas|Node Master|cells|AA2|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"formulas|Node Master|cells|AA2|fill" = { "$null" = true }
+"formulas|Node Master|cells|AA2|font" = ["Calibri", 10.0, false, false, { "$null" = true }, { "$null" = true }, "theme:1", 2.0, "minor", { "$null" = true }, { "$null" = true }]
+"cached|Node Master|cells|AA1|align" = ["left", { "$null" = true }, 0, true, false, 0.0]
+"cached|Node Master|cells|AA1|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"cached|Node Master|cells|AA1|fill" = { "$null" = true }
+"cached|Node Master|cells|AA1|font" = ["Calibri", 10.0, false, false, { "$null" = true }, { "$null" = true }, "theme:1", 2.0, "minor", { "$null" = true }, { "$null" = true }]
+"cached|Node Master|cells|AA2|align" = ["left", { "$null" = true }, 0, false, false, 0.0]
+"cached|Node Master|cells|AA2|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"cached|Node Master|cells|AA2|fill" = { "$null" = true }
+"cached|Node Master|cells|AA2|font" = ["Calibri", 10.0, false, false, { "$null" = true }, { "$null" = true }, "theme:1", 2.0, "minor", { "$null" = true }, { "$null" = true }]
+
+[[difference]]
+case = "c41_fill_assignment"
+reason = "a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes no bgColor"
+upstream = "styles/fills.py PatternFill.to_tree (a default Color is omitted)"
+
+[difference.expect]
+"formulas|Sheet|cells|A1|fill" = ["solid", "rgb:00FFFF00", "indexed:64"]
+"cached|Sheet|cells|A1|fill" = ["solid", "rgb:00FFFF00", "indexed:64"]
+
+[[difference]]
+case = "c42_border_assignment"
+reason = "a border side without a colour is written with color auto=1 (upstream: no colour); Border() with no sides is the default border, so the cell keeps style 0 (upstream writes a new xf, same look)"
+upstream = "styles/borders.py Side.to_tree (a None colour is omitted)"
+
+[difference.expect]
+"formulas|Sheet|cells|A1|border" = [["thin", "auto:True"], ["thin", "auto:True"], ["thin", "auto:True"], ["thin", "auto:True"], { "$null" = true }, false, false]
+"formulas|Sheet|cells|A3|border" = [{ "$null" = true }, { "$null" = true }, ["thick", "rgb:0000FF00"], { "$null" = true }, ["hair", "auto:True"], false, true]
+"formulas|Sheet|cells|A4|border" = [{ "$null" = true }, ["medium", "auto:True"], { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"formulas|Sheet|cells|A5|align" = "<absent>"
+"formulas|Sheet|cells|A5|border" = "<absent>"
+"formulas|Sheet|cells|A5|fill" = "<absent>"
+"formulas|Sheet|cells|A5|font" = "<absent>"
+"cached|Sheet|cells|A1|border" = [["thin", "auto:True"], ["thin", "auto:True"], ["thin", "auto:True"], ["thin", "auto:True"], { "$null" = true }, false, false]
+"cached|Sheet|cells|A3|border" = [{ "$null" = true }, { "$null" = true }, ["thick", "rgb:0000FF00"], { "$null" = true }, ["hair", "auto:True"], false, true]
+"cached|Sheet|cells|A4|border" = [{ "$null" = true }, ["medium", "auto:True"], { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"cached|Sheet|cells|A5|align" = "<absent>"
+"cached|Sheet|cells|A5|border" = "<absent>"
+"cached|Sheet|cells|A5|fill" = "<absent>"
+"cached|Sheet|cells|A5|font" = "<absent>"
+
+[[difference]]
+case = "c44_style_groups_together"
+reason = "a border side without a colour is written with color auto=1; the solid fill gets bgColor indexed=64; upstream writes neither"
+upstream = "styles/borders.py, styles/fills.py to_tree"
+
+[difference.expect]
+"formulas|Sheet|cells|A1|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, ["medium", "auto:True"], { "$null" = true }, false, false]
+"formulas|Sheet|cells|A1|fill" = ["solid", "rgb:00FFFF00", "indexed:64"]
+"cached|Sheet|cells|A1|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, ["medium", "auto:True"], { "$null" = true }, false, false]
+"cached|Sheet|cells|A1|fill" = ["solid", "rgb:00FFFF00", "indexed:64"]

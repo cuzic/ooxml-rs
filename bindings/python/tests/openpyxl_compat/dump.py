@@ -31,6 +31,14 @@ def dump(path, data_only):
             if cell.value is None:
                 continue
             cells[cell.coordinate] = {"v": norm(cell.value), "dt": cell.data_type, "nf": cell.number_format}
+            if cell.has_style:  # every group of every valued cell: fixtures' own styles are equal on both sides unless an edit changes them
+                f, fl, bd, al = cell.font, cell.fill, cell.border, cell.alignment
+                col = lambda c: c and f"{c.type}:{getattr(c, c.type)}"  # noqa: E731
+                side = lambda s: s and s.style and [s.style, col(s.color)]  # noqa: E731
+                cells[cell.coordinate]["font"] = [f.name, f.sz, f.b, f.i, f.u, f.strike, col(f.color), f.family, f.scheme, f.vertAlign, f.charset]
+                cells[cell.coordinate]["fill"] = ([fl.fill_type, col(fl.fgColor), col(fl.bgColor)] if fl.fill_type else None) if hasattr(fl, "fill_type") else "gradient"
+                cells[cell.coordinate]["border"] = [side(bd.left), side(bd.right), side(bd.top), side(bd.bottom), side(bd.diagonal), bd.diagonalUp, bd.diagonalDown]
+                cells[cell.coordinate]["align"] = [al.horizontal, al.vertical, al.text_rotation, bool(al.wrap_text), bool(al.shrink_to_fit), al.indent]  # upstream writes a False as no attribute, the native keeps the file's
         out[ws.title] = {
             "cells": cells,
             "merges": sorted(str(m) for m in ws.merged_cells.ranges),
