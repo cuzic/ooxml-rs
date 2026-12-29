@@ -17,6 +17,8 @@ def norm(v):
         return {"$" + type(v).__name__: v.isoformat()}
     if isinstance(v, dt.timedelta):
         return {"$timedelta": v.total_seconds()}
+    if type(v).__name__ == "ArrayFormula":  # ADR-0039 A-read: the default repr holds an address
+        return {"$ArrayFormula": [v.ref, v.text]}
     return {"$repr": repr(v)}
 
 

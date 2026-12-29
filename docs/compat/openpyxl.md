@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=51, known=32, unsupported=0, fail=0 (total 83)
+pass=54, known=32, unsupported=0, fail=0 (total 86)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -68,6 +68,9 @@ pass=51, known=32, unsupported=0, fail=0 (total 83)
 | c57_page_setup_fixture | pass |  |
 | c58_style_copy_fixture_theme | pass |  |
 | c59_style_assign_then_mutate | known | a style value changed after `cell.font = ft` reaches the cell upstream (it holds the same object); ooxml-rs writes at assignment, so the cell keeps the value as |
+| c66_array_read_anchor | pass |  |
+| c67_array_read_members | pass |  |
+| c68_array_read_data_only | pass |  |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |

@@ -5,7 +5,7 @@
 //! converted from owned Rust values last.
 
 use ooxml_xlsx::{
-    CellIndex, CellRange, CellWrite, DateKind, DefinedName, Error, ExcelDateTime, FormulaText, MAX_COLS, MAX_ROWS,
+    CellIndex, CellRange, CellWrite, DateKind, DefinedName, Error, ExcelDateTime, FormulaRole, FormulaText, MAX_COLS, MAX_ROWS,
     NameScope, RangeRead, ReadValue, SheetRef, UsedRange,
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
@@ -485,6 +485,8 @@ pub enum FormulaMode {
     Value,
     Formula,
     Both,
+    // ADR-0039 A-read: `Formula`, but an array or data-table anchor is a tuple `("array", ref, text)` / `("datatable", ref)`
+    FormulaArray,
 }
 
 impl FormulaMode {
@@ -493,6 +495,7 @@ impl FormulaMode {
             "value" => Ok(Self::Value),
             "formula" => Ok(Self::Formula),
             "both" => Ok(Self::Both),
+            "formula_array" => Ok(Self::FormulaArray),
             other => Err(PyValueError::new_err(format!("formulas must be \"value\", \"formula\" or \"both\", not {other:?}"))),
         }
     }
@@ -518,7 +521,7 @@ pub fn read_rows<'py>(
                 FormulaText::None => None,
                 FormulaText::Text(text) => Some(types.formula.call1((text.as_str(),))?),
                 FormulaText::Unavailable(reason) => {
-                    if mode == FormulaMode::Formula {
+                    if matches!(mode, FormulaMode::Formula | FormulaMode::FormulaArray) {
                         let at = CellIndex { row: read.range.first.row + r as u32, col: read.range.first.col + c as u32 };
                         return Err(ReadFailure::Unavailable(FormulaUnavailable { cell: at.to_string(), reason }));
                     }
@@ -528,6 +531,16 @@ pub fn read_rows<'py>(
             row.push(match mode {
                 FormulaMode::Value => value,
                 FormulaMode::Formula => formula.unwrap_or(value),
+                // ADR-0039 A-read
+                FormulaMode::FormulaArray => match (cell.role.formula, &cell.formula) {
+                    (Some(FormulaRole::ArrayAnchor { data_table: true, range, .. }), _) => {
+                        PyTuple::new(py, ["datatable".to_owned(), range.to_string()])?.into_any()
+                    }
+                    (Some(FormulaRole::ArrayAnchor { range, .. }), FormulaText::Text(text)) => {
+                        PyTuple::new(py, ["array".to_owned(), range.to_string(), text.clone()])?.into_any()
+                    }
+                    _ => formula.unwrap_or(value),
+                },
                 FormulaMode::Both => PyTuple::new(py, [value, formula.unwrap_or_else(|| py.None().into_bound(py))])?.into_any(),
             });
         }
