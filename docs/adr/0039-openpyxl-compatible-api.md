@@ -606,36 +606,37 @@ characters raise `IllegalCharacterError` (§ 3).
 | Milestone | Scope | Done when |
 | --- | --- | --- |
 | **M1** | § 1–§ 10: values, formulas, dates, number formats, font/fill/border/alignment, merges, widths/heights, freeze panes, sheet operations, structural edits | every M1 corpus case is pass or pass (known difference) on the scoreboard, and the tracking issue is closed |
-| **M2** (§ "M2 scope", owner 2026-12-29) | style reads (the M1 gap), the M1 corpus's fail-closed features that the Rust crate can already write: `FORMULAE`/`Tokenizer`/`Translator`, `Color` objects, cell `Protection`, `GradientFill`, row/column styles, `NamedStyle`, page setup, `ArrayFormula`; #824 | every M2 unit merged with its corpus cases; the scoreboard's known count reduced as listed; tracking issue closed |
+| **M2** (§ "M2 scope", owner 2026-12-29) | style reads (the M1 gap), the M1 corpus's fail-closed features (most need Journal and binding exposure of existing Rust readers/writers): `FORMULAE`/`Tokenizer`/`Translator`, `Color` objects, cell `Protection`, `GradientFill`, row/column styles, `NamedStyle`, page setup, `ArrayFormula`; #824 | every M2 unit merged with its corpus cases; the scoreboard's known count reduced as listed; tracking issue closed |
 | M3 (later ADR revision) | defined names, hyperlinks, comments, data validation, conditional formatting, images, `rich_text`; `move_range` (ADR-0024 P6) | — |
 | M4 (later) | charts, pivots, `write_only` streaming | — |
 
 ### M2 scope (owner 2026-12-29)
 
 The owner asked for M2 to be ranked by how many of the 37 known differences on the M1 scoreboard
-(`docs/compat/openpyxl.md`, after #829) each unit removes. 21 of the 37 are differences by design
-(owner decision 4, the native date range and types, Excel's own forms, all-or-nothing writes,
-atomic save) and stay. The other 16 are fail-closed refusals; each case stops at its **first**
+(`docs/compat/openpyxl.md`, after #829) each unit removes. 21 of the 37 are differences by design or native limits
+(owner decision 4, the native date range and types and formula parser, Excel's own forms,
+all-or-nothing writes, atomic save) and stay. The other 16 are fail-closed refusals; each case stops at its **first**
 unsupported access, so a unit removes a case only if the case passes after it (a later line may hit
 another gap, noted per case).
 
 | Order | Unit | Cases it targets | Rust needed | Notes |
 | --- | --- | --- | --- | --- |
-| 1 | **S-R style reads**: `cell.font`, `.fill`, `.border`, `.alignment` read through G-R1 `cell_styles` (already exposed); colours read as `Color` with `.theme`/`.tint`/`.indexed`/`.auto` too; a `"not_expressible"` group raises `UnsupportedFeatureError` | none directly (no M1 case reads a style), but u11/u14/u15/u18 read styles after their first gap | none | **An M1 gap**: § 4 specified the reads (G-R1) but C2 wired only the writes, and the corpus did not read a style, so the M1 bar did not catch it. First because real scripts read styles (`copy(cell.font)`). Own corpus cases for each group, a theme colour and a named-style cell (`xfId ≠ 0`). |
+| 1 | **S-R style reads**: `cell.font`, `.fill`, `.border`, `.alignment` read through G-R1 `cell_styles` (already exposed); colours read as `Color` with `.theme`/`.tint`/`.indexed`/`.auto` too; a `"not_expressible"` group raises `UnsupportedFeatureError` | none (no M1 corpus case reads a style) | none | **An M1 gap**: § 4 specified the reads (G-R1) but C2 wired only the writes, and the corpus did not read a style, so the M1 bar did not catch it. First because real scripts read styles (`copy(cell.font)`). Own corpus cases for each group, a theme colour and a named-style cell (`xfId ≠ 0`). |
 | 2 | **F formula utilities**: `openpyxl.utils.FORMULAE`, `openpyxl.formula.Tokenizer`, `openpyxl.formula.translate.Translator` | u08, u22, u23 (3) | none | Pure functions over strings in upstream (`utils/formulas.py`, `formula/tokenizer.py`, `formula/translate.py`), vendored from 3.1.5 with the MIT notice (as the corpus, § 9). No workbook state, so no ooxml-rs semantics to decide. |
-| 3 | **C `Color` objects**: `Color(rgb=…)` given anywhere a colour is accepted; `Color(theme=…, tint=…)`, `Color(indexed=…)` | u12, u24 (2) | theme/indexed writes: check `set_font`/`set_fill`/`set_border` colour arguments; add the colour forms G-R1 already reads if missing | rgb is python-only. |
-| 4 | **P cell `Protection`** (`locked`, `hidden`) read and write | u11 (1) | a G-W setter for the `xf` protection group (read exists: `registry/read.rs` `protection_from_node`) | |
+| 3 | **C `Color` objects**: `Color(rgb=…)` given anywhere a colour is accepted; `Color(theme=…, tint=…)`, `Color(indexed=…)` | u24 (1) | theme/indexed **writes**: the binding's `color_arg` takes rgb strings only, so the binding (and the Journal setters, if they lack the forms G-R1 reads) need the theme/indexed/auto forms | constructing the values (all u24 needs) is python-only. |
+| 3b | **V style values as upstream objects**: `copy(Font(...))`, `font.copy(...)` and attribute assignment on a style value that is not attached to a cell (upstream's plain style objects are mutable; only the cell's proxy is immutable) | u12 (1, with 3) | none | changes § 4's "immutable value classes": a value becomes a snapshot when assigned to a cell, so a later change to it does not reach the cell (as upstream, which copies on assignment). |
+| 4 | **P cell `Protection`** (`locked`, `hidden`) read and write | u11 (0: stays known) | a G-W setter for the `xf` protection group (read exists: `registry/read.rs` `protection_from_node`) | u11 then stops at further refusals: `Font(bold=False, …)` (native writes no `val="0"`), `Border(diagonal_direction=…, vertical=…, horizontal=…)`, a colour-only `Side` and `PatternFill`. Each needs its own native form; listed here, not scheduled. |
 | 5 | **G `GradientFill`** | u15 (1) | gradient write in `set_fill` (read exists: `gradient_from_node`) | |
-| 6 | **D row/column styles**: `column_dimensions[c].font`/`.fill`…, `row_dimensions[r].font`… | u14 (1) | `<col style>`/`<row s customFormat>` setters | depends on 1 (reads) and the style writers. |
+| 6 | **D row/column styles**: `column_dimensions[c].font`/`.fill`…, `row_dimensions[r].font`… | u14 (1) | `<col style>`/`<row s customFormat>` setters (`layout.rs` has style-index setters; Journal and binding exposure needed) | uses the style writers. |
 | 7 | **N `NamedStyle`**: `wb.add_named_style`, `cell.style = "name"`, built-in names | u18 (1) | `cellStyleXfs`/`cellStyles` writes | the largest unit; split into its own ADR note before implementation if the Journal needs a new op. |
-| 8 | **L page setup**: `ws.page_setup.orientation`, `ws.ORIENTATION_*`, `paperSize`, `fitTo*` | u17 (1) | Journal exposure of `layout.rs` `page_setup`/`set_page_setup` | |
-| 9 | **A `ArrayFormula`** read and write | u09 (1) | check the Journal's array-formula write | § 3 refuses array formulas today. |
+| 8 | **L page setup**: `ws.page_setup.orientation`, `ws.ORIENTATION_*`, `paperSize`, `fitTo*` | u17 (1) | Journal and binding exposure of `layout.rs` `page_setup`/`set_page_setup` | |
+| 9 | **A `ArrayFormula`** read and write | u09 (1) | an array-formula write in the Journal and binding (none today) | § 3 refuses array formulas today. |
 | 10 | **#824** (unfreeze without a pane; n1) | none | none | small; any time. |
 
 Not in M2: `move_range` (u20; ADR-0024 P6, M3), the `data_only` save and formula write (c34, c35;
 § 10), `Workbook.template` (u04) and `iso_dates` (u10) (content type and ISO date cells; no demand
 seen), and #818 (deferred by the owner). If every unit lands and each targeted case then passes,
-the known count falls from 37 to 26 (11 cases); a case that hits a further gap after its target
+the known count falls from 37 to 27 (10 cases; u11 stays, see unit 4); a case that hits a further gap after its target
 is reported in the unit's PR and stays known until that gap is closed.
 
 Each unit follows the M1 pattern: Rust exposure (if any) in `journal/public.rs` + `workbook.rs` +
