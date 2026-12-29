@@ -267,3 +267,53 @@ fn no_wall_clock_in_the_sources() {
         assert!(!text.contains(concat!("Utc", "::now")) && !text.contains(concat!("Local", "::now")), "{path:?} reads the clock");
     }
 }
+
+#[test]
+fn schema_accepts_null_base_and_requires_the_key() {
+    let schema: Value = serde_json::from_str(include_str!("../plan.schema.json")).unwrap();
+    assert!(schema["required"].as_array().unwrap().contains(&json!("base")));
+    let kinds = schema["properties"]["base"]["anyOf"].to_string();
+    assert!(kinds.contains(r#""type":"null""#), "{kinds}");
+}
+
+#[test]
+fn later_unit_payloads_are_unsupported_not_malformed() {
+    let mut p = empty();
+    p["nums"] = json!([]);
+    refused(&p, "UnsupportedInUnit", "/nums");
+    let mut p = empty();
+    p["footnotes"] = json!([]);
+    refused(&p, "UnsupportedInUnit", "/footnotes");
+    refused(
+        &with_blocks(json!([{"kind":"table","rows":[{"cells":[]}]}])),
+        "UnsupportedInUnit",
+        "/sections/0/blocks/0/kind",
+    );
+}
+
+#[test]
+fn section_settings_on_a_multi_section_base_are_refused_without_change() {
+    use std::io::Write;
+    let mut src = zip::ZipArchive::new(std::io::Cursor::new(BLANK)).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..src.len() {
+        let mut f = src.by_index(i).unwrap();
+        let name = f.name().unwrap().into_owned();
+        let mut data = Vec::new();
+        f.read_to_end(&mut data).unwrap();
+        if name == "word/document.xml" {
+            let xml = String::from_utf8(data).unwrap();
+            let at = xml.find("<w:body>").unwrap() + "<w:body>".len();
+            data = format!("{}<w:p><w:pPr><w:sectPr/></w:pPr></w:p>{}", &xml[..at], &xml[at..]).into_bytes();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        out.write_all(&data).unwrap();
+    }
+    let base = out.finish().unwrap().into_inner();
+    let sha = inspect(&base).unwrap().sha256;
+    let mut plan = json!({"version":1,"base":{"sha256":sha},"created":CREATED,"sections":[{"titlePage":true,"blocks":[]}]});
+    let e = build(Some(&base), &plan.to_string()).unwrap_err();
+    assert_eq!((e.code, e.path.as_str()), ("UnsupportedInUnit", "/sections/0"));
+    plan["sections"][0] = json!({"blocks":[]});
+    assert!(build(Some(&base), &plan.to_string()).is_ok());
+}

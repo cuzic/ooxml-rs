@@ -107,12 +107,17 @@ pub enum LineRule {
 pub struct Plan {
     pub version: i64,
     /// `null` for the blank base; the key itself is required.
-    #[cfg_attr(test, schemars(required))]
+    #[cfg_attr(test, schemars(required, schema_with = "nullable_base"))]
     pub base: Option<Base>,
     pub created: String,
     #[serde(default)]
     pub props: Props,
     pub sections: Vec<Section>,
+}
+
+#[cfg(test)]
+fn nullable_base(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({ "anyOf": [g.subschema_for::<Base>(), { "type": "null" }] })
 }
 
 #[derive(Deserialize)]
@@ -367,6 +372,26 @@ const STRING_FIELDS: &[&str] = &["jc", "orient", "type", "u", "highlight", "line
 /// The only arrays of the wire format; derived struct decoders would otherwise take positional ones.
 const ARRAY_FIELDS: &[&str] = &["sections", "blocks", "inlines"];
 
+/// Later-unit fields and kinds anywhere in the plan, before any shape check
+/// (a `nums: []` is unsupported, not a misplaced array).
+fn check_unsupported(value: &Value, path: &str) -> Result<()> {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::String(kind)) = map.get("kind")
+                && LATER_KINDS.contains(&kind.as_str())
+            {
+                return Err(error("UnsupportedInUnit", &pointer(path, "kind"), format!("kind {kind:?} is not supported in this unit")));
+            }
+            if let Some(key) = map.keys().find(|k| LATER_FIELDS.contains(&k.as_str())) {
+                return Err(error("UnsupportedInUnit", &pointer(path, key), "not supported in this unit"));
+            }
+            map.iter().try_for_each(|(k, v)| check_unsupported(v, &pointer(path, k)))
+        }
+        Value::Array(items) => items.iter().enumerate().try_for_each(|(i, v)| check_unsupported(v, &format!("{path}/{i}"))),
+        _ => Ok(()),
+    }
+}
+
 fn check_json(value: &Value, path: &str) -> Result<()> {
     let last = path.rsplit('/').next().unwrap_or("");
     match value {
@@ -426,6 +451,7 @@ pub fn parse(text: &str) -> Result<Plan> {
     }
     let json: Option<Value> = serde_json::from_str(text).ok();
     if let Some(value) = &json {
+        check_unsupported(value, "")?;
         check_json(value, "")?;
         if let Some(version) = value.get("version")
             && version.as_i64() != Some(1)

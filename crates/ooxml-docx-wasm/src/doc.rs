@@ -216,6 +216,12 @@ pub fn build(base: Option<&[u8]>, plan_text: &str) -> Result<Vec<u8>> {
     }
     let prepared = prepare(&plan)?;
     let mut doc = at(Document::from_bytes(Arc::<[u8]>::from(base.unwrap_or(BLANK))), "/base")?;
+    // shortcut: section settings reach only a one-section base (format_section(0) would rewrite
+    // the first of several); lift when the unit that adds sections lands.
+    let section = &plan.sections[0];
+    if doc.section_count() > 1 && (section.page.is_some() || section.kind.is_some() || section.title_page.is_some()) {
+        return Err(error("UnsupportedInUnit", "/sections/0", "section settings on a base with several sections"));
+    }
 
     let assigned = plan.props.assigned();
     for (key, value) in &assigned {

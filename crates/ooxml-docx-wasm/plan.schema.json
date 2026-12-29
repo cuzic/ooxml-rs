@@ -5,15 +5,13 @@
   "properties": {
     "base": {
       "description": "`null` for the blank base; the key itself is required.",
-      "type": "object",
-      "properties": {
-        "sha256": {
-          "type": "string"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Base"
+        },
+        {
+          "type": "null"
         }
-      },
-      "additionalProperties": false,
-      "required": [
-        "sha256"
       ]
     },
     "created": {
@@ -41,6 +39,18 @@
     "sections"
   ],
   "$defs": {
+    "Base": {
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sha256"
+      ]
+    },
     "Block": {
       "oneOf": [
         {
