@@ -202,7 +202,7 @@ fn l1_8(i: usize) -> (&'static str, Vec<GenOp>) {
         1 => ("number", vec![num(w(0, 0), 6.0)]),
         2 => ("formula_font", vec![lit(w(2, 0), Lit::Formula("A1+1")), GenOp::Style(w(1, 0), StyleK::Font(true))]),
         3 => ("string", vec![lit(w(1, 1), Lit::Str("new"))]),
-        4 => ("row_delete", vec![GenOp::Structural(SGen { sheet2: false, row: true, insert: false, at: 3, count: 1 })]),
+        4 => ("row_delete", vec![GenOp::Structural(SGen { sheet: 0, row: true, insert: false, at: 3, count: 1 })]),
         5 => ("sheet_add_delete", vec![add(), GenOp::SheetOp(SheetG { kind: 4, which: 0, name: 0 })]),
         _ => ("dynamic", vec![lit(w(5, 0), Lit::Dynamic("_xlfn.SEQUENCE(3)"))]),
     }
@@ -213,7 +213,7 @@ fn l2_8(i: usize) -> (&'static str, Vec<GenOp>, [u32; 6]) {
         0 => ("write_back", vec![num(w(0, 0), 7.0), num(w(0, 0), 6.0)], [2, 0, 0, 0, 0, 0]),
         // a member of the array of `Fx::Group`: refused (`ArrayResultCell`, ADR-0003)
         1 => ("refused", vec![num(w(2, 6), 1.0)], [0, 1, 0, 0, 0, 0]),
-        2 => ("row_insert", vec![GenOp::Structural(SGen { sheet2: false, row: true, insert: true, at: 1, count: 1 })], [0, 0, 1, 0, 0, 0]),
+        2 => ("row_insert", vec![GenOp::Structural(SGen { sheet: 0, row: true, insert: true, at: 1, count: 1 })], [0, 0, 1, 0, 0, 0]),
         3 => ("style", vec![GenOp::Style(w(1, 0), StyleK::Fill(true))], [1, 0, 0, 0, 0, 0]),
         4 => ("sheet_rename", vec![GenOp::SheetOp(SheetG { kind: 6, which: 0, name: 1 })], [1, 0, 0, 1, 0, 0]),
         _ => ("formula", vec![lit(w(2, 2), Lit::Formula("A1+A2"))], [1, 0, 0, 0, 0, 0]),
@@ -448,7 +448,7 @@ fn rows9() -> Vec<Row9> {
     rows.push(Row9 { name: "dt9/restore".into(), fx: O, ops: vec![num(w(0, 2), 5.0), lit(w(0, 2), Lit::Formula("A1*2"))], reads: vec![(0, 0, 2, Number(2.0))], step: 0, panic: false });
     // a row inserted above everything: the value follows its id (A1 -> A2, ADR-0024 §4), `ROW()`
     // depends on the position and loses its cache (J2b structural strips)
-    let ins = GenOp::Structural(SGen { sheet2: false, row: true, insert: true, at: 0, count: 1 });
+    let ins = GenOp::Structural(SGen { sheet: 0, row: true, insert: true, at: 0, count: 1 });
     rows.push(Row9 { name: "dt9/structural".into(), fx: Fx::Position, ops: vec![ins], reads: vec![(0, 1, 0, Number(1.0)), (0, 1, 1, Empty)], step: 4, panic: false });
     rows
 }

@@ -70,8 +70,10 @@ enum Where {
     Hot(usize),
     Grid(u32, u32),
     Sheet2(u32, u32),
-    /// The third sheet: the copy [`copy_writes_s`] places there (#817).
-    Sheet3(u32, u32),
+    /// The sheet at a position: [`copy_writes_s`]'s source (#826).
+    Sheet(usize, u32, u32),
+    /// The sheet at a position: [`copy_writes_s`]'s copy (#817, #826).
+    Copy(usize, u32, u32),
     Earlier(usize),
 }
 
@@ -294,6 +296,11 @@ const SHEET_NAMES: [&str; 5] = ["Extra", "Renamed", "A B", "Sheet2", "Extra2"];
 /// The names a copy takes (ADR-0031 C1): fresh ones, and a taken one (refused).
 const COPY_NAMES: [&str; 4] = ["Cp", "Cq", "Cr", "sheet1"];
 
+/// The kind of [`copy_writes_s`]'s copy (a copy, `% 10 == 8`), which takes the name "Cb" that no
+/// other copy takes, so an earlier copy never makes it refused (PR #831 m1). `sheet_g_s` never
+/// draws it (it draws 238 for it, the same call).
+const BLOCK_COPY: u8 = 248;
+
 impl SheetG {
     /// The call against the Journal's sheets now (`None`: nothing to do). Only a sheet the
     /// session made (an add or a copy: a `New` id) is deleted.
@@ -307,7 +314,7 @@ impl SheetG {
             // refused) to any position (ADR-0031 C1)
             8 | 9 => SheetCall::Copy {
                 source: usize::from(self.which) % n,
-                new_name: COPY_NAMES[usize::from(self.name / 5) % COPY_NAMES.len()].to_owned(),
+                new_name: if self.kind == BLOCK_COPY { "Cb" } else { COPY_NAMES[usize::from(self.name / 5) % COPY_NAMES.len()] }.to_owned(),
                 position: usize::from(self.name) % (n + 1),
             },
             0..=2 => SheetCall::Add { name, position: n, id: None },
@@ -333,7 +340,8 @@ impl SheetG {
 }
 
 fn sheet_g_s() -> impl Strategy<Value = SheetG> {
-    (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(kind, which, name)| SheetG { kind, which, name })
+    (any::<u8>(), any::<u8>(), any::<u8>())
+        .prop_map(|(kind, which, name)| SheetG { kind: if kind == BLOCK_COPY { kind - 10 } else { kind }, which, name })
 }
 
 /// What a coverage test draws more often than the oracles do (#791): its arm of the structural
@@ -369,7 +377,8 @@ fn struct_or_sheet_s(focus: Option<Focus>) -> impl Strategy<Value = GenOp> {
 /// One structural op, drawn small and biased to the fixtures' boundaries.
 #[derive(Clone, Debug)]
 struct SGen {
-    sheet2: bool,
+    /// The sheet's position: 0 or 1, or `copy_writes_s`'s copy (#826).
+    sheet: usize,
     row: bool,
     insert: bool,
     at: u32,
@@ -379,7 +388,7 @@ struct SGen {
 impl SGen {
     fn op(&self) -> StructOp {
         StructOp {
-            sheet: usize::from(self.sheet2),
+            sheet: self.sheet,
             axis: if self.row { Axis::Row } else { Axis::Col },
             insert: self.insert,
             at: self.at,
@@ -390,7 +399,7 @@ impl SGen {
 
 fn sgen_s() -> impl Strategy<Value = SGen> {
     (any::<bool>(), any::<bool>(), any::<bool>(), 0u32..10, 1u32..=3).prop_map(
-        |(sheet2, row, insert, at, count)| SGen { sheet2: sheet2 && at % 3 == 0, row, insert, at, count },
+        |(sheet2, row, insert, at, count)| SGen { sheet: usize::from(sheet2 && at % 3 == 0), row, insert, at, count },
     )
 }
 
@@ -824,16 +833,20 @@ pub(super) fn focused_case_s(focus: Option<Focus>) -> impl Strategy<Value = Case
         // fixture's other ops (copies with GUIDs among them) stay common
         let insert = prop_oneof![3 => Just(false), 1 => Just(true)];
         let across = (any::<bool>(), insert, 0u32..2, 1u32..=3)
-            .prop_map(|(row, insert, at, count)| GenOp::Structural(SGen { sheet2: false, row, insert, at, count }));
+            .prop_map(|(row, insert, at, count)| GenOp::Structural(SGen { sheet: 0, row, insert, at, count }));
         let b2 = prop_oneof![2 => op(), 1 => Just(GenOp::Barrier(BGen::Thread(THREAD_B2))), 1 => across].boxed();
         any::<bool>().prop_flat_map(move |at_b2| case(if at_b2 { b2.clone() } else { op().boxed() })).boxed()
     })
 }
 
 /// #817 (PR #783's probes): a write on `Sheet2!A1` (a Base formula on every fixture) or `B1`
-/// (empty), `Sheet2` copied to the third position as `Cp`, then writes on the same cell of the
-/// copy and of the source, in either order, so a copy's base formula-ness and the source's at the
+/// (empty), `Sheet2` copied to the third position as `Cb` (a name no other copy takes, so the
+/// copy is not refused in a longer case, PR #831 m1), then writes on the same cell of the copy
+/// and of the source, in either order, so a copy's base formula-ness and the source's at the
 /// copy can differ. Formulas are drawn more often after the copy (round 3 M1 needs two).
+/// #826: a quarter of the blocks copy `Sheet1` instead, a quarter place `Cb` first or second
+/// (the writes follow both: `Where` holds their positions), and half end with a row or column
+/// insert or delete on `Cb`.
 fn copy_writes_s() -> impl Strategy<Value = Vec<GenOp>> {
     let lit = |formula: u32| {
         prop_oneof![
@@ -843,18 +856,24 @@ fn copy_writes_s() -> impl Strategy<Value = Vec<GenOp>> {
             1 => Just(Lit::RemoveFormula),
         ]
     };
-    (0u32..2, prop::option::weighted(0.8, lit(1)), lit(3), prop::option::weighted(0.75, lit(3)), any::<bool>()).prop_map(
-        |(c, before, on_copy, on_source, swapped)| {
+    let source = prop_oneof![3 => Just(1usize), 1 => Just(0)];
+    let position = prop_oneof![3 => Just(2usize), 1 => 0usize..2];
+    let structural = prop::option::weighted(0.5, (any::<bool>(), any::<bool>(), 0u32..2, 1u32..=2));
+    let writes = (0u32..2, prop::option::weighted(0.8, lit(1)), lit(3), prop::option::weighted(0.75, lit(3)), any::<bool>());
+    (writes, source, position, structural).prop_map(
+        |((c, before, on_copy, on_source, swapped), source, position, structural)| {
             let w = |w, l| GenOp::Content(w, Value::Lit(l));
-            let mut ops: Vec<GenOp> = before.map(|l| w(Where::Sheet2(0, c), l)).into_iter().collect();
-            // source 1, name 2: "Cp" at position 2 (on two sheets or more)
-            ops.push(GenOp::SheetOp(SheetG { kind: 8, which: 1, name: 2 }));
-            let mut after = vec![w(Where::Sheet3(0, c), on_copy)];
-            after.extend(on_source.map(|l| w(Where::Sheet2(0, c), l)));
+            let mut ops: Vec<GenOp> = before.map(|l| w(Where::Sheet(source, 0, c), l)).into_iter().collect();
+            // `which` the source, `name` 0..=2: "Cb" at that position (on two sheets or more)
+            ops.push(GenOp::SheetOp(SheetG { kind: BLOCK_COPY, which: source as u8, name: position as u8 }));
+            let source = source + usize::from(position <= source);
+            let mut after = vec![w(Where::Copy(position, 0, c), on_copy)];
+            after.extend(on_source.map(|l| w(Where::Sheet(source, 0, c), l)));
             if swapped {
                 after.reverse();
             }
             ops.extend(after);
+            ops.extend(structural.map(|(row, insert, at, count)| GenOp::Structural(SGen { sheet: position, row, insert, at, count })));
             ops
         },
     )
@@ -1120,7 +1139,7 @@ impl Resolver {
             }
             Where::Grid(r, c) => (0, CellIndex { row: *r, col: *c }),
             Where::Sheet2(r, c) => (1, CellIndex { row: *r, col: *c }),
-            Where::Sheet3(r, c) => (2, CellIndex { row: *r, col: *c }),
+            Where::Sheet(s, r, c) | Where::Copy(s, r, c) => (*s, CellIndex { row: *r, col: *c }),
             Where::Earlier(i) if !self.targets.is_empty() => self.targets[i % self.targets.len()],
             Where::Earlier(_) => (0, at(self.fx.hot()[0])),
         };
@@ -1372,7 +1391,7 @@ impl Resolver {
     /// A position on `Sheet1` (`write_cells` is one sheet's call).
     fn place_on_sheet1(&mut self, w: &Where) -> (usize, CellIndex) {
         let w = match w {
-            Where::Sheet2(r, c) | Where::Sheet3(r, c) => Where::Grid(*r, *c),
+            Where::Sheet2(r, c) | Where::Sheet(_, r, c) | Where::Copy(_, r, c) => Where::Grid(*r, *c),
             w => w.clone(),
         };
         let p = self.place(&w);
@@ -1929,8 +1948,10 @@ fn the_oracles_generators_draw_every_arm() {
         let thread = matches!(case.fx, Fx::Thread);
         for op in &case.ops {
             let arm = match op {
+                // only `copy_writes_s` draws sheet 2: its copy at the third position (#826)
+                GenOp::Structural(s) if s.sheet == 2 => "structural on the copy",
                 GenOp::Structural(_) => "structural",
-                GenOp::Content(Where::Sheet3(..), _) => "copy writes",
+                GenOp::Content(Where::Copy(..), _) => "copy writes",
                 GenOp::SheetOp(g) if g.kind % 10 >= 8 => "copy",
                 GenOp::Names(_) => "name",
                 GenOp::Barrier(BGen::TabColor { .. }) => "tab colour",
@@ -1951,6 +1972,7 @@ fn the_oracles_generators_draw_every_arm() {
         ("table rename", 35),
         ("column rename", 35),
         ("copy writes", 55),
+        ("structural on the copy", 20),
         ("B2's thread", 20),
     ] {
         let got = n.get(arm).copied().unwrap_or(0);
@@ -2028,7 +2050,7 @@ fn removes_b2s_thread_then_deletes_b2(p: &Pair) -> bool {
 /// removal the same delete is refused. The cases without a copy are held to every predicate.
 #[test]
 fn a_delete_of_b2_after_its_thread_is_removed() {
-    let s = |row, at, count| GenOp::Structural(SGen { sheet2: false, row, insert: false, at, count });
+    let s = |row, at, count| GenOp::Structural(SGen { sheet: 0, row, insert: false, at, count });
     let thread = GenOp::Barrier(BGen::Thread(THREAD_B2));
     let copy = GenOp::SheetOp(SheetG { kind: 8, which: 0, name: 5 });
     for (ops, held) in [
@@ -2321,34 +2343,45 @@ fn the_structural_generator_draws_copies() {
     assert!(marks >= 10, "copies with inherited marks {marks}");
 }
 
-/// #817: `copy_writes_s` alone on each fixture copies `Sheet2` to the third position as `Cp`,
-/// its writes are accepted, and the copy's writes are logged on `Cp` (PR #825 M1: a copy placed
-/// elsewhere, or `Where::Sheet3` resolved to another sheet, would write the source only).
+/// #817: `copy_writes_s` alone on each fixture copies the source to its position as `Cb`, its
+/// writes are accepted, and the copy's writes are logged on `Cb` (PR #825 M1: a copy placed
+/// elsewhere, or `Where::Copy` resolved to another sheet, would write the source only). #826: the
+/// blocks that copy `Sheet1` or place `Cb` first or second write `Cb` too, and the row and column
+/// ops on `Cb` are logged on it.
 #[test]
 fn the_copy_writes_land_on_the_copy() {
     use crate::journal::op::{Op, SheetLogged};
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
-    let mut on_copy = 0;
+    let (mut on_copy, mut sheet1, mut placed, mut on_placed, mut structural) = (0, 0, 0, 0, 0);
     for fx in [Fx::Oracle("A1:C5"), Fx::Position, Fx::Group, Fx::Thread] {
-        for _ in 0..6 {
+        for _ in 0..10 {
             let ops = copy_writes_s().new_tree(&mut runner).unwrap().current();
+            let Some(GenOp::SheetOp(g)) = ops.iter().find(|o| matches!(o, GenOp::SheetOp(_))) else { unreachable!() };
+            let position = usize::from(g.name);
+            let structs = ops.iter().filter(|o| matches!(o, GenOp::Structural(_))).count();
             let mut tally = Tally::default();
             let mut p = drive(&Case { fx, ops: ops.clone(), fault: None }, &mut tally, &mut FaultQueue::new());
             let copied = p.j.log().iter().any(|l| matches!(&l.op, Op::Sheet { call: SheetLogged::Copy { .. }, .. }));
-            assert!(copied && tally.refused == 0 && tally.ok == ops.len() as u32 - 1, "{fx:?} {ops:?}");
-            assert_eq!(p.j.shadow().sheet_names().nth(2), Some("Cp"), "{fx:?} {ops:?}");
-            let cp = p.j.sheet_id(2);
+            assert!(copied && tally.refused == 0 && tally.ok as usize == ops.len() - 1 - structs, "{fx:?} {ops:?}");
+            assert_eq!(p.j.shadow().sheet_names().nth(position), Some("Cb"), "{fx:?} {ops:?}");
+            let cp = p.j.sheet_id(position);
             // a write that changes nothing is not logged (R1), so at most the one write per block
             let n = p.j.log().iter().filter(|l| matches!(&l.op, Op::Cell { sheet, .. } if *sheet == cp)).count();
-            assert!(n <= 1, "{fx:?} {ops:?}: {n} writes on Cp");
+            assert!(n <= 1, "{fx:?} {ops:?}: {n} writes on Cb");
             on_copy += n;
+            sheet1 += usize::from(g.which == 0);
+            placed += usize::from(position != 2);
+            on_placed += if position != 2 { n } else { 0 };
+            structural += p.j.log().iter().filter(|l| matches!(&l.op, Op::Structural { sheet, .. } if *sheet == cp)).count();
             p.finish();
         }
     }
-    println!("writes logged on Cp in {on_copy} of 24 blocks");
-    assert!(on_copy >= 18, "writes logged on Cp in {on_copy} of 24 blocks");
+    println!("writes logged on Cb in {on_copy} of 40 blocks ({on_placed} of the {placed} placing Cb first or second), {sheet1} copies of Sheet1, row/column ops on Cb {structural}");
+    assert!(on_copy >= 30, "writes logged on Cb in {on_copy} of 40 blocks");
+    assert!(sheet1 >= 3 && placed >= 3 && on_placed >= 3, "{sheet1} copies of Sheet1, {on_placed} writes on Cb in {placed} blocks placing it first or second");
+    assert!(structural >= 7, "row/column ops logged on Cb {structural}");
 }
 
 /// ADR-0031 R: the structural generator draws table renames; a floor of them is logged (table
@@ -2885,7 +2918,7 @@ mod dimension_after_sheet_ops {
             fx: Fx::Position,
             ops: vec![
                 sg(144, 0, 24),
-                GenOp::Structural(SGen { sheet2: false, row: false, insert: true, at: 0, count: 2 }),
+                GenOp::Structural(SGen { sheet: 0, row: false, insert: true, at: 0, count: 2 }),
                 GenOp::Barrier(BGen::Link { r: 0, kind: 0, text: 1 }),
             ],
             fault: None,
@@ -2899,7 +2932,7 @@ mod dimension_after_sheet_ops {
             fx: Fx::Oracle("A1:C5"),
             ops: vec![
                 sg(0, 0, 24),
-                GenOp::Structural(SGen { sheet2: false, row: true, insert: true, at: 7, count: 3 }),
+                GenOp::Structural(SGen { sheet: 0, row: true, insert: true, at: 7, count: 3 }),
                 GenOp::Barrier(BGen::Link { r: 4, kind: 0, text: 1 }),
             ],
             fault: None,
@@ -2914,7 +2947,7 @@ mod dimension_after_sheet_ops {
             fx: Fx::Oracle("A1:C5"),
             ops: vec![
                 sg(16, 0, 104),
-                GenOp::Structural(SGen { sheet2: false, row: false, insert: true, at: 1, count: 1 }),
+                GenOp::Structural(SGen { sheet: 0, row: false, insert: true, at: 1, count: 1 }),
                 GenOp::Barrier(BGen::Link { r: 8, kind: 0, text: 1 }),
             ],
             fault: None,
@@ -3016,7 +3049,7 @@ proptest! {
 /// demanded every target of the table (a superset) be inside the dimension.
 #[test]
 fn a_table_after_a_column_insert_is_inside_the_dimension() {
-    let case = Case { fx: Fx::Oracle("A1:C5"), ops: vec![GenOp::Structural(SGen { sheet2: false, row: false, insert: true, at: 3, count: 3 }), GenOp::Barrier(BGen::Table { kind: 0, r: 0 })], fault: None };
+    let case = Case { fx: Fx::Oracle("A1:C5"), ops: vec![GenOp::Structural(SGen { sheet: 0, row: false, insert: true, at: 3, count: 3 }), GenOp::Barrier(BGen::Table { kind: 0, r: 0 })], fault: None };
     drive(&case, &mut Tally::default(), &mut FaultQueue::new()).finish_live();
 }
 
@@ -3034,7 +3067,7 @@ fn a_sheet_added_where_a_copy_was_deleted_takes_a_fresh_id() {
         fx,
         ops: vec![
             sheet(8, which, name),
-            GenOp::Structural(SGen { sheet2: false, row: false, insert: false, at, count: 1 }),
+            GenOp::Structural(SGen { sheet: 0, row: false, insert: false, at, count: 1 }),
             sheet(del, 0, 0),
             sheet(add, 0, 4),
         ],
@@ -3073,7 +3106,7 @@ mod full_calc_after_a_copy {
     }
 
     fn delete_col_a() -> GenOp {
-        GenOp::Structural(SGen { sheet2: true, row: false, insert: false, at: 0, count: 1 })
+        GenOp::Structural(SGen { sheet: 1, row: false, insert: false, at: 0, count: 1 })
     }
 
     /// #778 (PR #774's CI): a style-only mark on the copied formula `Cp!A1`, then the cell dies.

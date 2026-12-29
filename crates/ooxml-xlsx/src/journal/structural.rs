@@ -290,7 +290,14 @@ impl Journal {
             };
             let k = *k;
             // as Commit reads a live cell: only a content mark can change formula-ness. A copy's
-            // style-only mark has `base_formula = false` over a copied formula (#778)
+            // style-only mark had `base_formula = false` over a copied formula (#778). Since #783
+            // the skip changes no result (#826): without a content mark the cell's content is P-equal
+            // to its snapshot's (`write_back` clears `content_seq` then); a carried `content_seq` is
+            // kept when `close_epoch` carries the mark, so a later epoch's snapshot of a cell without
+            // one has its Base formula-ness; and a copy cell without one holds its source's unmarked
+            // content, whose formula-ness is the `base_formula` it takes.
+            // An exhaustive probe (18,144 cases: writes, copies, epoch closes, row/column and sheet
+            // deletes) found no cell where it matters; the skip stays, as Commit's seeds read it so
             let (c, t) = (self.carried.get(&k), self.tracked.get(&k));
             if t.and_then(|t| t.content_seq).or(c.and_then(|c| c.content_seq)).is_none() {
                 continue;

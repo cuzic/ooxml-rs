@@ -1379,6 +1379,8 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     // flag, ADR §7.1 R3 "dead ids included")
     // (a Base's copies count on both sides: a copy's formulas are no change of the set, ADR-0031
     // C1, and a Base then meets this clause against itself, so it is not waived, #792)
+    // limit (#826): the Journal's side takes its own `dead_formula_changed` as given, so a Journal
+    // that raises it without cause is not seen here; only a missed flag is
     let live_base: BTreeSet<Cell> = base.formula_cells(true).into_iter().filter(|c| out.pos(*c).is_some()).collect();
     let set_changed = (rec.side == Who::Sequential && rec.formula_set_changed)
         || (rec.side == Who::Journal && rec.dead_formula_changed)
