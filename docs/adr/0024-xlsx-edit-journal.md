@@ -1599,6 +1599,83 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   of a call stay accepted, `truncate` drops the records past its cut, and a call below the commit
   mark no longer matters. The ledger's "not applicable" item for `TruncateInsideCall` is now a real
   check (`truncate_inside_a_multi_op_call_is_refused`).
+- **Three ops for ADR-0039 M2: row/column style, named-style add, static array write (2026-12-29).**
+  ADR-0039 § "M2 scope" units 6 (D), 7 (N) and 9 (A-write) each need an op the Journal does not
+  have; a thin `journal/public.rs` method over existing ops is not enough (the unit D and N
+  investigations, and §4.1's tables). Each follows the existing pattern: a **Part A sequential
+  method first** (so the Journal's shadow applies it, replay re-runs it, and Test oracle 1 (i)
+  compares the two sides with the refusal-equivalence rule), then the Journal op that logs it by
+  id, then the public method and the binding. Session `xf` and `cellStyleXfs` indices are never
+  taken or returned by a public call (F12). Every refusal is `Err` ⇒ byte-identical. The op
+  generator of oracle 1 draws each new op (run with `OOXML_FULL_ORACLES=1`), and each op gets a
+  hand mutant.
+  (a) *Row and column style (D).* Part A: `Worksheet::set_row_style(row, &RowStyle)` and
+  `set_column_style(first, last, &RowStyle)`, where `RowStyle` is one style-only patch, the same
+  groups a cell patch takes (number format, `Font` or `DeclaredFont`, `Fill`, `Border`,
+  `Alignment`, `Protection`); no named style, no index. The patch is planned as a `StyleRequest`
+  against the line's current `xf` (a row's `s` when `customFormat` is set, else 0; each column
+  of `first..=last` its own `style`, so a range over columns with different styles yields
+  different `xf`s and `<col>` splits as `set_column_style_index` already splits it), then written
+  with the existing index setters (row: `s` and `customFormat="1"`). Existing cells are **not**
+  restyled (upstream openpyxl writes only the dimension; Excel's own column format does restyle
+  them, which is a different call this note does not add); a cell created later takes the
+  row/column default by the existing rule (post-acceptance note on missing-cell styles above:
+  row before column). Journal: `RowCall::Style(Box<RowStyle>)` and `ColCall::Style(..)`, logged
+  with the patch by content, applied through the Part A method in the live shadow and in replay;
+  keys `RowProp::Style(StyleGroup)` / `ColProp::Style(StyleGroup)`, one per group the patch
+  sets (as §4.3 keys a cell patch). Like the other row and column ops, no cell is a target, so R2
+  restores nothing and R1 judges them as it judges `set_row_height`; R3 takes no seed from them
+  (the sequential method strips nothing; a style-only change of a cell is a seed only for a
+  style-sensitive workbook, and a line style changes no cell's `s`). Reads: `row_style(row)` and
+  `column_style(col)` return the resolved groups as `cell_styles` does (View, by content), or
+  `None` when the line has no style; never the index.
+  (b) *Named-style add (N).* Part A: `Workbook::add_named_style(&NamedStyleSpec)` with a name, an
+  optional `builtinId`, and the groups of (a) plus the `apply*` flags. It appends one `xf` to
+  `cellStyleXfs` (its font, fill, border and number format interned as a cell patch interns them)
+  and one `cellStyle name xfId [builtinId]` to `cellStyles`, and updates both counts; nothing
+  else in `styles.xml` moves. Refusals: an empty name, a name equal under the registry's case
+  folding (`Planner::named`) to an existing `cellStyle` (upstream: `ValueError`, "Style … exists
+  already"), and a `cellStyleXfs` or `cellStyles` table the registry cannot append to (in
+  `mc:AlternateContent` or with extension content: `NotExpressible`). Applying it to cells is the
+  existing `set_named_style(name)` (`CellCall::NamedStyle`), whose lookup must see the session's
+  added entries. Journal: a workbook-scoped **barrier** op `BarrierCall::AddNamedStyle(spec)`, as
+  `add_differential_format` is (ordered, never folded, keyed by `seq`); undo and truncation drop
+  it by replaying the log without it, like any barrier op, and a later `set_named_style` of that
+  name then refuses on replay with `NoSuchStyle` as it would sequentially (the log order keeps an
+  add before its uses, so this happens only when a truncation cuts the add and keeps nothing
+  after it). The added entries are tail appends that a session never compacts or reorders (as
+  `dxfs`, §7.3 note on Base-node return: such an append vetoes the styles part's return to its
+  Base node), so an `xf` that names a session `cellStyleXfs` entry by `xfId` holds the same index
+  in the live shadow and in every replay; the content form of a session `xf` (P2,
+  `CellCall::StyleXf`) carries the Base's `cellStyleXfs` count among its `BaseStyleCounts`, so a
+  capture against another count is refused as for fonts. Reads: `cell_style_name(cell)` (the
+  `cellStyle` name of the cell's `xfId`, `"Normal"` style for `xfId` 0 when the file names it so;
+  `None` when no `cellStyle` points at it) and `named_style_names()`. Built-in styles (`"Good"`,
+  `"Percent"`, …): their definitions are upstream data (`openpyxl/styles/builtins.py`, MIT), so
+  the ADR-0039 Python layer holds them and calls `add_named_style` with the `builtinId` on first
+  use, as upstream does; Rust has no built-in table.
+  (c) *Static array write (A-write).* Part A already has it: `CellMut::set_array_formula(text,
+  range, dynamic = false)` (anchor must be the range's first cell; refused over a merge, another
+  array or spill, a formula inside the range, a shared master; `ArrayResultCell`, `MergedCell`,
+  `SharedFormulaMaster`). The Journal logs `CellCall::ArrayFormula { text, rows, cols }`: a keyed
+  cell op on the **anchor id** with the range's extent **relative to the anchor**, not by corner
+  ids. Every op replays in the coordinates of the epoch it was logged in (§3.2), where the
+  relative extent is exactly the logged range; what a later structural op does to the array
+  (shift, grow, `ArrayFormulaSplit`) is the shadow's ADR-0018 work on the result, as for a Base
+  array, and no later op names this range, so corner ids (§5.4, for barrier ranges that later
+  reads resolve) add nothing. Targets: the anchor **and every cell of the range** (each one's
+  census role changes); each is snapshotted at its first touch (C2) and enters the changed set
+  (§4.4). R1: never a no-op (condition (b), an array cell). R2: restores none of them (array
+  members and anchors are outside R2, §7.1). Keys: `Content` of the anchor only (the result
+  cells' content is the array's; a later write to a result cell is refused by validation, not
+  folded). R3: the anchor is a content-changed seed; the strip test already covers result
+  cells of an array anchor in the strip set. The Journal supplies no cache (J1a (a)), so the
+  `with_result` form stays `Unsupported`; constants already in the result cells stay as the
+  sequential call leaves them (they become the array's cached results until Excel recalculates;
+  ADR-0039 § 10 lists it). Dynamic arrays keep their own `DynamicFormula` path.
+  Order of work: the ADR-0039 M2 units D, N and A-write each land their Part A method, Journal
+  op, oracle 1 generator entry, public method and binding in one PR, D and N in parallel and
+  A-write after either (they share `op.rs`).
 
 ## Context
 
