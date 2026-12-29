@@ -20,6 +20,7 @@ from ooxml_rs import CLEAR, CellError, Formula, OoxmlError, RefusedError
 
 from .exceptions import unsupported
 from .styles import Alignment, Border, Font, PatternFill
+from .styles._read import build as _read_style
 from .utils.cell import column_index_from_string, coordinate_to_tuple, get_column_letter, range_boundaries
 from .worksheet.cell_range import CellRange, MultiCellRange
 from .worksheet.dimensions import ColumnDimensions, RowDimensions
@@ -212,6 +213,19 @@ class Cell:
         with self._ws._wb._state_lock:
             self._guard()
             return self._ws._wb._number_format(self._ws._name, self._row, self._col)
+
+    def _style(self, group):
+        with self._ws._wb._state_lock:
+            self._guard()
+            native, name = self._ws._wb._native, self._ws._name
+            (row,) = native.cell_styles(name, ((self._row, self._col), (self._row, self._col)))
+            # a cell with no stored element reads as upstream's default xf, cellXfs[0]
+            return _read_style(group, row[0] or native.default_cell_style(name))
+
+    font = property(lambda s: s._style("font"))
+    fill = property(lambda s: s._style("fill"))
+    border = property(lambda s: s._style("border"))
+    alignment = property(lambda s: s._style("alignment"))
 
     @property
     def data_type(self):

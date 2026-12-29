@@ -271,7 +271,7 @@ UNSUPPORTED = {
         "auto_filter", "print_area", "sheet_properties", "page_setup", "protection", "sheet_view", "add_table",
         "sheet_state", "sheet_format", "print_title_rows", "print_title_cols", "tables", "page_margins",
     ],
-    "Cell": ["font", "fill", "border", "alignment", "protection", "style", "hyperlink", "comment", "offset", "has_style"],
+    "Cell": ["protection", "style", "hyperlink", "comment", "offset", "has_style"],
 }
 
 

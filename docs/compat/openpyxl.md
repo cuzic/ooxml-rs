@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=44, known=33, unsupported=0, fail=0 (total 77)
+pass=48, known=33, unsupported=0, fail=0 (total 81)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -61,7 +61,11 @@ pass=44, known=33, unsupported=0, fail=0 (total 77)
 | c50_freeze_panes | pass |  |
 | c51_freeze_fixture | pass |  |
 | c52_unmerge_fixture | pass |  |
-| c53_page_setup_fixture | pass |  |
+| c53_style_reads_fixture_theme | pass |  |
+| c54_style_reads_fixture_align | pass |  |
+| c55_style_reads_written | pass |  |
+| c56_style_reads_in_session | pass |  |
+| c57_page_setup_fixture | pass |  |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
@@ -93,5 +97,5 @@ pass=44, known=33, unsupported=0, fail=0 (total 77)
 | --- | --- |
 | Workbook | `active`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `index`, `move_sheet`, `read_only`, `remove`, `save`, `sheetnames`, `worksheets` |
 | Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `append`, `cell`, `column_dimensions`, `columns`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
-| Cell | `col_idx`, `column`, `column_letter`, `coordinate`, `data_type`, `is_date`, `number_format`, `parent`, `row`, `value` |
+| Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `coordinate`, `data_type`, `fill`, `font`, `is_date`, `number_format`, `parent`, `row`, `value` |
 | module | `load_workbook` |
