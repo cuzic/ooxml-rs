@@ -165,6 +165,9 @@ impl Document {
                 _ => return Err(Error::AmbiguousStyle { id: name }),
             }
         };
+        if id.is_empty() {
+            return Err(Error::InvalidValue { what: "style id", value: String::new() });
+        }
         self.resolve_style(id, StyleKind::Paragraph)?;
         Ok(id)
     }

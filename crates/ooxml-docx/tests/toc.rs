@@ -168,6 +168,15 @@ fn gates_and_context() {
 }
 
 #[test]
+fn rejects_missing_or_empty_toc_style_id() {
+    let s = spec(TocContent::Cached(vec![TocEntry { level: 2, ..entry() }]));
+    for attr in ["", " w:styleId=''"] {
+        let style = format!("<w:style w:type='paragraph'{attr}><w:name w:val='toc 2'/></w:style>");
+        assert_matches!(refuse(source(&style), &s), Error::InvalidValue { what: "style id", .. });
+    }
+}
+
+#[test]
 fn invalid_arguments() {
     let empty = spec(TocContent::Empty);
     let invalid = |s: &TocSpec| assert_matches!(refuse(source(""), s), Error::InvalidValue { .. });

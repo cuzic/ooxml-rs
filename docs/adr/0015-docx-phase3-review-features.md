@@ -721,6 +721,7 @@ page number. A single entry gets a separate end paragraph. Titles must be
 XML text. Anchors follow ADR-0011 bookmark syntax without a target lookup.
 The first matching switch style supplies the paragraph style ID. Otherwise
 the name `toc N` must resolve uniquely (`UnknownStyle` or `AmbiguousStyle`).
+A matching style with a missing or empty `w:styleId` is rejected with `InvalidValue`.
 Paragraph IDs must resolve to paragraph styles. Linked runs omit the upstream
 `IndexLink` reference when that ID is absent.
 
