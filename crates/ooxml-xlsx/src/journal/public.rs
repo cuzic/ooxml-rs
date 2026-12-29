@@ -767,10 +767,12 @@ mod tests {
         use crate::workbook::ApplyStep;
         use std::panic::{AssertUnwindSafe, catch_unwind};
         let at = |row, col| CellIndex { row, col };
-        let mut j = Journal::new().unwrap();
+        // one Base for both: `Workbook::new` stamps docProps/core.xml with the wall clock (#822)
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let mut j = Journal::from_bytes(base.clone()).unwrap();
         j.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
         let seq = j.current_seq();
-        let mut twin = Journal::new().unwrap();
+        let mut twin = Journal::from_bytes(base).unwrap();
         twin.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
         let before = twin.to_bytes().unwrap();
         let r = catch_unwind(AssertUnwindSafe(|| {

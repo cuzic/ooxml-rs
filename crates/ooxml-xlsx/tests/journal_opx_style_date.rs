@@ -10,9 +10,10 @@ fn sheet1<'a>() -> SheetRef<'a> {
     SheetRef::Name("Sheet1")
 }
 
-/// A1 bold with a number format; B1 plain.
+/// A1 bold with a number format; B1 plain. Created at a fixed time: `Workbook::new` stamps
+/// docProps/core.xml with the wall clock, so two calls straddling a second differ (#822).
 fn base() -> Vec<u8> {
-    let mut wb = Workbook::new().unwrap();
+    let mut wb = Workbook::new_at(std::time::UNIX_EPOCH).unwrap();
     wb.write_cells(sheet1(), &[(at(0, 0), CellWrite::Number(1.0)), (at(0, 1), CellWrite::Number(2.0))]).unwrap();
     let mut ws = wb.worksheet_by_index(0).unwrap();
     ws.cell_mut(0, 0).unwrap().set_format(&ooxml_xlsx::Format::new().set_bold().set_num_format("0.00")).unwrap();
