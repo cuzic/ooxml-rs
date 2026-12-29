@@ -9,13 +9,15 @@ import { createPptxGenJS, PptxGenJSCompatError } from '../src/pptxgenjs/index.mj
 
 // plan.rs v1. Every object key is checked on the JSON actually crossing the boundary.
 const color = { rgb: true, scheme: true, alpha: true };
-const run = { text: true, sz: true, b: true, i: true, u: true, font: true, color };
+const link = { url: true, slide: true, tooltip: true };
+const run = { text: true, sz: true, b: true, i: true, u: true, font: true, color, link };
 const shadowBody = { blur: true, distance: true, direction: true, color: { rgb: true }, alpha: true };
 const shape = {
   kind: true, name: true, rect: { x: true, y: true, cx: true, cy: true },
   rot: true, flipH: true, flipV: true,
   geometry: { preset: true, adj: [[true]] }, textBox: true, placeholder: { type: true, idx: true },
   fill: { none: true, solid: color }, line: { w: true, solid: color, dash: true, head: true, tail: true },
+  link,
   shadow: { outer: shadowBody, inner: shadowBody },
   body: { anchor: true, insets: [true], wrap: true, autofit: true },
   paragraphs: [{
@@ -1361,4 +1363,92 @@ test('esbuild bundle of ./pptxgenjs excludes ./template JS and round-trips', asy
   await copyFile(join(packageDir, 'wasm', 'ooxml_pptx_wasm_bg.wasm'), join(project, 'wasm', 'ooxml_pptx_wasm_bg.wasm'));
   const { length } = await import(pathToFileURL(join(project, 'dist', 'bundle.mjs')));
   assert.ok(length > 0);
+});
+
+// src/gen-objects.ts:714-715,1211-1228; src/gen-xml.ts:414-419
+test('shape hyperlinks keep url or slide with tooltip', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.addShape('rect', { hyperlink: { url: 'https://example.com/a?b=c&d', tooltip: 'Visit' } });
+  slide.addShape('ellipse', { hyperlink: { slide: 2 } });
+  const [url, jump] = (await plan()).slides[0].objects;
+  assert.deepEqual(url.link, { url: 'https://example.com/a?b=c&d', tooltip: 'Visit' });
+  assert.deepEqual(jump.link, { slide: 2 });
+  assert.ok(!Object.hasOwn(jump.link, 'tooltip'));
+});
+
+// src/gen-objects.ts:1211-1228; src/gen-xml.ts:975-977,1003-1022
+test('run hyperlinks default to single underline', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addText([
+    { text: 'Docs', options: { hyperlink: { url: 'https://example.com/docs', tooltip: 'Read' } } },
+    { text: 'Next', options: { hyperlink: { slide: 2 } } },
+    { text: 'Styled', options: { hyperlink: { url: 'https://example.com' }, underline: { style: 'dbl' }, color: 'EE40EE' } },
+    { text: 'Flat', options: { hyperlink: { url: 'https://example.com' }, underline: false } },
+  ]);
+  const runs = (await plan()).slides[0].objects[0].paragraphs[0].runs;
+  assert.deepEqual(runs.map(r => [r.text, r.link, r.u]), [
+    ['Docs', { url: 'https://example.com/docs', tooltip: 'Read' }, 'sng'],
+    ['Next', { slide: 2 }, 'sng'],
+    ['Styled', { url: 'https://example.com' }, 'dbl'],
+    ['Flat', { url: 'https://example.com' }, 'sng'],
+  ]);
+  assert.deepEqual(runs[2].color, { rgb: 'EE40EE' });
+});
+
+// src/gen-xml.ts:414-419. Runs do not inherit the shape link (known
+// difference: upstream's scalar form links the run too, its array form
+// writes a corrupt rIdundefined).
+test('top-level addText hyperlink is a shape link only', async () => {
+  const obj = await text({ hyperlink: { slide: 1, tooltip: 'Top' } }, 'Title');
+  assert.deepEqual(obj.link, { slide: 1, tooltip: 'Top' });
+  assert.ok(!Object.hasOwn(obj.paragraphs[0].runs[0], 'link'));
+  assert.ok(!Object.hasOwn(obj.paragraphs[0].runs[0], 'u'));
+});
+
+// src/slide.ts:242; src/gen-xml.ts:1065,1211-1222. Empty text and numeric
+// zero are dropped, but a linked empty run is kept so Rust validates the
+// target (LinkSlideNotFound for an out-of-range slide).
+test('linked empty runs are kept for Rust validation', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addText([
+    { text: '', options: { hyperlink: { slide: 99 } } },
+    { text: 0, options: { hyperlink: { url: 'https://example.com/zero' } } },
+    { text: '' },
+    { text: 0 },
+  ]);
+  const runs = (await plan()).slides[0].objects[0].paragraphs[0].runs;
+  assert.deepEqual(runs.map(r => [r.text, r.link, r.u]), [
+    ['', { slide: 99 }, 'sng'],
+    ['', { url: 'https://example.com/zero' }, 'sng'],
+  ]);
+});
+
+// src/gen-objects.ts:507,1212-1216; src/gen-xml.ts:1004-1005
+test('hyperlink refusals record nothing', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  const before = await plan();
+  const cases = [
+    ['https://example.com', 'INVALID_VALUE', 'hyperlink.'],
+    [null, 'INVALID_VALUE', 'hyperlink.'],
+    [[], 'INVALID_VALUE', 'hyperlink.'],
+    [{}, 'INVALID_VALUE', 'hyperlink'],
+    [{ tooltip: 'x' }, 'INVALID_VALUE', 'hyperlink'],
+    [{ url: 'https://example.com', slide: 1 }, 'INVALID_VALUE', 'hyperlink'],
+    [{ url: '' }, 'INVALID_VALUE', 'hyperlink.url'],
+    [{ url: 7 }, 'INVALID_VALUE', 'hyperlink.url'],
+    [{ slide: 0 }, 'INVALID_VALUE', 'hyperlink.slide'],
+    [{ slide: -1 }, 'INVALID_VALUE', 'hyperlink.slide'],
+    [{ slide: 1.5 }, 'INVALID_VALUE', 'hyperlink.slide'],
+    [{ slide: '2' }, 'INVALID_VALUE', 'hyperlink.slide'],
+    [{ url: 'https://example.com', tooltip: 7 }, 'INVALID_VALUE', 'hyperlink.tooltip'],
+    [{ url: 'https://example.com', target: '_blank' }, 'UNSUPPORTED_OPTION', 'hyperlink.target'],
+  ];
+  for (const [hyperlink, code, option] of cases) {
+    assert.throws(() => slide.addShape('rect', { hyperlink }), refusal(code, 'slide.addShape', option));
+    assert.throws(() => slide.addText([{ text: 'bad', options: { hyperlink } }]),
+      refusal(code, 'slide.addText', option.replace('hyperlink', 'text[0].options.hyperlink')));
+  }
+  assert.deepEqual(await plan(), before);
 });

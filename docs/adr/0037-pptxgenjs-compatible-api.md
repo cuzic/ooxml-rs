@@ -1288,3 +1288,34 @@ the shadow colour (ours does, and refuses out-of-range angles and opacities on a
 three paths); upstream's shape/text `a:innerShdw` is opened and closed with
 `</a:outerShdw>` (`gen-xml.ts:528,531`, broken XML), ours writes a correct
 `a:innerShdw`.
+
+### M1 unit 9 (hyperlinks)
+
+- Plan: `shape.link` and `run.link`, each `{ url, tooltip }` or `{ slide, tooltip }`.
+  `slide` is the 1-based position in the final deck (existing slides plus plan
+  slides). Run links keep the run's own colour (`ahyp:hlinkClr val="tx"`, as
+  upstream writes when the run has a colour, `src/gen-xml.ts:1014-1020`); shape
+  links write no colour extension (upstream `src/gen-xml.ts:414-419`).
+- JS accepts `hyperlink` in `slide.addShape` options, top-level `slide.addText`
+  options (as the shape's click action) and run options. A linked run without
+  an underline gets `u="sng"`, even for explicit `underline: false`
+  (upstream `src/gen-xml.ts:975-977`). Empty text and numeric zero are dropped
+  as upstream does, except a linked empty run is kept so Rust validates the
+  target (fail closed: otherwise an out-of-range slide would escape
+  `LinkSlideNotFound`).
+- Rust checks the slide range and the url/slide exclusivity before applying
+  anything: exactly one of `url` and `slide` (`InvalidPlan`), and
+  `1 ≤ slide ≤ final slide count` (`LinkSlideNotFound` at `…/link/slide`,
+  ADR §2). URL and tooltip validity is checked when the link is written
+  (`UnsafeLinkScheme`, `InvalidLinkUrl`, `InvalidXmlChar`, reusing the link
+  writer's refusals); `build` is all-or-nothing, so either failure returns no
+  output. All slides are created before any object is applied, so forward
+  references resolve.
+  Links are allowed on cloned placeholders.
+- Known differences from PptxGenJS 4.0.1: a top-level `addText` hyperlink is a
+  shape link only and runs do not inherit it (upstream's scalar form links the
+  run too, its array form writes a corrupt `rIdundefined`); a non-object
+  hyperlink, an empty `url`, and `url` together with `slide` are refused at the
+  call (upstream ignores the first and writes a slide-typed relationship for
+  the URL in the last case, `src/gen-objects.ts:1221-1226`); an absent tooltip
+  writes no `tooltip` attribute (upstream writes `tooltip=""`).

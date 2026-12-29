@@ -484,6 +484,133 @@ fn validation_precedes_application() {
     reject(p, "LayoutMismatch", "/slides/1/layout/existing/layout");
 }
 
+const LINK: &str = "/slides/0/objects/0/link";
+const RUN_LINK: &str = "/slides/0/objects/0/paragraphs/0/runs/0/link";
+
+#[test]
+fn links() {
+    let mut first = slide(&INFO, 6, json!([]));
+    let mut url_shape = shape();
+    url_shape["paragraphs"] = json!([]);
+    url_shape["link"] = json!({"url": "https://example.com/docs", "tooltip": "Read the docs"});
+    let mut jump_shape = shape();
+    jump_shape["paragraphs"] = json!([]);
+    jump_shape["link"] = json!({"slide": 2});
+    let mut runs = shape();
+    runs["paragraphs"] = json!([{"runs": [{"text": "Docs", "link": {"url": "https://example.com/run"}},
+        {"text": "Next", "link": {"slide": 2, "tooltip": "Go"}}]}]);
+    first["objects"] = json!([url_shape, jump_shape, runs]);
+    let mut p = empty();
+    p["slides"] = json!([first, slide(&INFO, 6, json!([shape()]))]);
+    let pres = Presentation::from_bytes(build(None, &p.to_string(), None).unwrap()).unwrap();
+    let xml = String::from_utf8(pres.package().read_part("ppt/slides/slide1.xml").unwrap()).unwrap();
+    assert_eq!(xml.matches("<a:hlinkClick").count(), 4, "{xml}");
+    assert!(xml.contains("tooltip=\"Read the docs\""), "{xml}");
+    assert!(xml.contains("tooltip=\"Go\""), "{xml}");
+    assert_eq!(xml.matches("ppaction://hlinksldjump").count(), 2, "{xml}");
+    // Only run links keep the run color (ahyp:hlinkClr val="tx").
+    assert_eq!(xml.matches("hlinkClr").count(), 2, "{xml}");
+    let rels = String::from_utf8(pres.package().read_part("ppt/slides/_rels/slide1.xml.rels").unwrap()).unwrap();
+    assert!(rels.contains("relationships/hyperlink\" Target=\"https://example.com/docs\" TargetMode=\"External\""), "{rels}");
+    assert!(rels.contains("relationships/hyperlink\" Target=\"https://example.com/run\" TargetMode=\"External\""), "{rels}");
+    assert!(rels.contains("relationships/slide\" Target=\"slide2.xml\""), "{rels}");
+    let xml2 = String::from_utf8(pres.package().read_part("ppt/slides/slide2.xml").unwrap()).unwrap();
+    assert!(!xml2.contains("hlinkClick"), "{xml2}");
+}
+
+#[test]
+fn link_slide_out_of_range() {
+    for n in [0, -1, 2, 99] {
+        let mut p = plan();
+        p.pointer_mut(OBJ).unwrap()["link"] = json!({"slide": n});
+        reject(p, "LinkSlideNotFound", &format!("{LINK}/slide"));
+        let mut p = plan();
+        p.pointer_mut(RUN).unwrap()["link"] = json!({"slide": n});
+        reject(p, "LinkSlideNotFound", &format!("{RUN_LINK}/slide"));
+    }
+}
+
+#[test]
+fn link_empty_run_out_of_range() {
+    // JS keeps linked empty runs (text "" or numeric 0) in the plan so that
+    // the slide target is validated here instead of being dropped silently.
+    let mut p = plan();
+    p.pointer_mut(RUN).unwrap()["text"] = json!("");
+    p.pointer_mut(RUN).unwrap()["link"] = json!({"slide": 99});
+    reject(p, "LinkSlideNotFound", &format!("{RUN_LINK}/slide"));
+}
+
+#[test]
+fn link_shape() {
+    for link in [json!({}), json!({"tooltip": "x"}), json!({"url": "https://example.com", "slide": 1})] {
+        let mut p = plan();
+        p.pointer_mut(OBJ).unwrap()["link"] = link.clone();
+        reject(p, "InvalidPlan", LINK);
+        let mut p = plan();
+        p.pointer_mut(RUN).unwrap()["link"] = link;
+        reject(p, "InvalidPlan", RUN_LINK);
+    }
+    for slide in [json!(1.5), json!("2")] {
+        let mut p = plan();
+        p.pointer_mut(OBJ).unwrap()["link"] = json!({"slide": slide});
+        reject(p, "InvalidPlan", &format!("{LINK}/slide"));
+    }
+    let mut p = plan();
+    p.pointer_mut(OBJ).unwrap()["link"] = json!({"url": "https://example.com", "target": "_blank"});
+    reject(p, "InvalidPlan", &format!("{LINK}/target"));
+}
+
+#[test]
+fn link_url_rejected() {
+    for (url, code) in [("javascript:alert(1)", "UnsafeLinkScheme"), ("javaScript:alert(1)", "UnsafeLinkScheme"),
+        ("https://exa mple.com", "InvalidLinkUrl"), ("", "InvalidLinkUrl")] {
+        let mut p = plan();
+        p.pointer_mut(OBJ).unwrap()["link"] = json!({"url": url});
+        reject(p, code, LINK);
+        let mut p = plan();
+        p.pointer_mut(RUN).unwrap()["link"] = json!({"url": url});
+        reject(p, code, RUN_LINK);
+    }
+}
+
+#[test]
+fn link_slide_on_loaded_deck() {
+    let mut b = empty();
+    b["slides"] = json!([slide(&INFO, 6, json!([]))]);
+    let base = build(None, &b.to_string(), None).unwrap();
+    let info = json!(inspect(&base).unwrap());
+    let mut obj = shape();
+    obj["link"] = json!({"slide": 1});
+    obj["paragraphs"] = json!([{"runs": [{"text": "Self", "link": {"slide": 2}}]}]);
+    let mut p = empty();
+    p["base"] = json!({"sha256": info["sha256"]});
+    p["slides"] = json!([slide(&info, 6, json!([obj]))]);
+    let pres = Presentation::from_bytes(build(Some(&base), &p.to_string(), None).unwrap()).unwrap();
+    let xml = String::from_utf8(pres.package().read_part("ppt/slides/slide2.xml").unwrap()).unwrap();
+    assert_eq!(xml.matches("<a:hlinkClick").count(), 2, "{xml}");
+    let rels = String::from_utf8(pres.package().read_part("ppt/slides/_rels/slide2.xml.rels").unwrap()).unwrap();
+    assert!(rels.contains("Target=\"slide1.xml\""), "{rels}");
+    assert!(rels.contains("Target=\"slide2.xml\""), "{rels}");
+    let mut bad = p.clone();
+    *bad.pointer_mut("/slides/0/objects/0/paragraphs/0/runs/0/link/slide").unwrap() = json!(3);
+    let before = base.clone();
+    let err = build(Some(&base), &bad.to_string(), None).expect_err("unexpected success");
+    assert_eq!((err.code, err.path.as_str()),
+        ("LinkSlideNotFound", "/slides/0/objects/0/paragraphs/0/runs/0/link/slide"));
+    assert_eq!(base, before);
+}
+
+#[test]
+fn link_on_placeholder() {
+    let mut p = ph(1, json!({"type": "title"}));
+    let obj = p.pointer_mut(OBJ).unwrap();
+    obj["link"] = json!({"url": "https://example.com/ph"});
+    obj["paragraphs"] = json!([{"runs": [{"text": "A title", "link": {"slide": 1}}]}]);
+    let pres = Presentation::from_bytes(build(Some(&BASE), &p.to_string(), None).unwrap()).unwrap();
+    let xml = String::from_utf8(pres.package().read_part("ppt/slides/slide1.xml").unwrap()).unwrap();
+    assert_eq!(xml.matches("<a:hlinkClick").count(), 2, "{xml}");
+}
+
 #[test]
 fn placeholder_validation_precedes_application() {
     let mut p = application_failure();

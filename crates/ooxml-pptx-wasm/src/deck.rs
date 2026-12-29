@@ -1,10 +1,12 @@
 use crate::plan::*;
 use ooxml_core::EnumType;
 use ooxml_pptx::{
-    AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineEnd, LineSpec, NewOptions,
-    Presentation, Rect, RunFill, RunFormat, ShadowKind, ShadowSpec, ShapeFill, ShapeRef,
-    SlideBackground, SlideMut, TabStop, TextStyleKind, ThemeColor, ThemeColorSlot,
+    AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineEnd, LineSpec, LinkEvent,
+    LinkSpec, LinkTarget, NewOptions, Presentation, Rect, RunFill, RunFormat, ShadowKind, ShadowSpec,
+    ShapeFill, ShapeRef, SlideBackground, SlideMut, TabStop, TextStyleKind, ThemeColor,
+    ThemeColorSlot,
 };
+use std::collections::HashMap;
 use ooxml_schema::pml::PlaceholderShape;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -125,8 +127,31 @@ impl Placeholder {
     }
 }
 
+impl Link {
+    fn check(&self, total: usize, path: &str) -> Result<()> {
+        if self.url.is_some() == self.slide.is_some() {
+            return Err(invalid(path, "expected exactly one of url and slide"));
+        }
+        if let Some(n) = self.slide
+            && !(1..=total as i64).contains(&n) {
+            return Err(error("LinkSlideNotFound", &format!("{path}/slide"), format!("slide {n} outside 1..={total}")));
+        }
+        Ok(())
+    }
+
+    fn spec(&self, targets: &HashMap<i64, LinkTarget>, path: &str, text_color: bool) -> Result<LinkSpec> {
+        let target = match (&self.url, self.slide) {
+            (Some(url), None) => LinkTarget::Url(url.clone()),
+            (None, Some(n)) => targets.get(&n).cloned()
+                .ok_or_else(|| error("LinkSlideNotFound", &format!("{path}/slide"), "slide target missing"))?,
+            _ => return Err(invalid(path, "expected exactly one of url and slide")),
+        };
+        Ok(LinkSpec { target, tooltip: self.tooltip.clone(), highlight_click: false, text_color })
+    }
+}
+
 impl Shape {
-    fn validate(&self, layout: &LayoutInfo, used: &mut [bool], path: &str) -> Result<()> {
+    fn validate(&self, layout: &LayoutInfo, used: &mut [bool], total: usize, path: &str) -> Result<()> {
         if self.kind != "shape" {
             return Err(invalid(&format!("{path}/kind"), "expected shape"));
         }
@@ -175,6 +200,9 @@ impl Shape {
         if let Some(line) = &self.line {
             line.solid.spec(&format!("{path}/line/solid"))?;
         }
+        if let Some(link) = &self.link {
+            link.check(total, &format!("{path}/link"))?;
+        }
         if let Some(adj) = self.geometry.as_ref().and_then(|g| g.adj.as_ref()) {
             for (i, (name, _)) in adj.iter().enumerate() {
                 if adj[..i].iter().any(|(n, _)| n == name) {
@@ -214,12 +242,33 @@ impl Shape {
                 if let Some(c) = &run.color {
                     c.spec(&format!("{p}/runs/{j}/color"))?;
                 }
+                if let Some(link) = &run.link {
+                    link.check(total, &format!("{path}/paragraphs/{i}/runs/{j}/link"))?;
+                }
             }
         }
         Ok(())
     }
 
-    fn apply(&self, slide: &mut SlideMut<'_>, path: &str) -> Result<()> {
+    fn resolve_targets(&self, pres: &mut Presentation, targets: &mut HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
+        let mut one = |link: Option<&Link>, p: &str| -> Result<()> {
+            if let Some(n) = link.and_then(|l| l.slide)
+                && !targets.contains_key(&n) {
+                let id = pres.slide((n - 1) as usize).at(&format!("{p}/slide"))?.info().slide_id;
+                targets.insert(n, pres.slide_link_target(id));
+            }
+            Ok(())
+        };
+        one(self.link.as_ref(), &format!("{path}/link"))?;
+        for (i, para) in self.paragraphs.iter().enumerate() {
+            for (j, run) in para.runs.iter().enumerate() {
+                one(run.link.as_ref(), &format!("{path}/paragraphs/{i}/runs/{j}/link"))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn apply(&self, slide: &mut SlideMut<'_>, targets: &HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
         let mut shape = if let Some(ph) = &self.placeholder {
             let p = format!("{path}/placeholder");
             let mut found = None;
@@ -275,6 +324,11 @@ impl Shape {
                 dash: line.dash.map(|v| v.0), head: end(line.head), tail: end(line.tail),
                 ..LineSpec::default()
             })).at(&format!("{path}/line"))?;
+        }
+        if let Some(link) = &self.link {
+            let p = format!("{path}/link");
+            let spec = link.spec(targets, &p, false)?;
+            shape.set_action(LinkEvent::Click, Some(&spec)).at(&p)?;
         }
         if let Some(shadow) = &self.shadow {
             let (kind, body) = match shadow {
@@ -357,6 +411,11 @@ impl Shape {
                     fill: color.map(|c| Set(RunFill::Solid(c))),
                     ..RunFormat::default()
                 }).at(&r)?;
+                if let Some(link) = &run.link {
+                    let p = format!("{r}/link");
+                    let spec = link.spec(targets, &p, true)?;
+                    out.run_mut(j).at(&r)?.set_link(LinkEvent::Click, Some(&spec)).at(&p)?;
+                }
             }
         }
         Ok(())
@@ -391,7 +450,7 @@ fn section_of(plan: &Plan, slide: &Slide, index: usize) -> Result<Option<usize>>
     }
 }
 
-fn resolve<'a>(info: &'a DeckInfo, slide: &Slide, path: &str) -> Result<&'a LayoutRef> {
+fn resolve<'a>(info: &'a DeckInfo, total: usize, slide: &Slide, path: &str) -> Result<&'a LayoutRef> {
     let e = &slide.layout.existing;
     let mismatch = |field: &str| error("LayoutMismatch", &format!("{path}/layout/existing/{field}"), "layout reference differs from deck");
     let master = info.masters.get(e.master).ok_or_else(|| mismatch("master"))?;
@@ -408,7 +467,7 @@ fn resolve<'a>(info: &'a DeckInfo, slide: &Slide, path: &str) -> Result<&'a Layo
     // Different selectors can identify the same layout placeholder.
     let mut used = vec![false; layout.placeholders.len()];
     for (i, obj) in slide.objects.iter().enumerate() {
-        obj.validate(layout, &mut used, &format!("{path}/objects/{i}"))?;
+        obj.validate(layout, &mut used, total, &format!("{path}/objects/{i}"))?;
     }
     Ok(&layout.layout)
 }
@@ -514,6 +573,7 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
     if base.is_some() && slide_size.is_some_and(|size| size != (info.slide_size.cx, info.slide_size.cy)) {
         return Err(error("PresentationSizeOnLoad", "/presentation/slideSize", "loaded deck size cannot change"));
     }
+    let total = info.slide_count + plan.slides.len();
     if base.is_some() && plan.presentation.theme_fonts.is_some() {
         return Err(error("ThemeOnLoad", "/presentation/themeFonts", "loaded deck theme cannot change"));
     }
@@ -550,7 +610,7 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
             }
         }
     }
-    let layouts = plan.slides.iter().enumerate().map(|(i, s)| resolve(&info, s, &format!("/slides/{i}")))
+    let layouts = plan.slides.iter().enumerate().map(|(i, s)| resolve(&info, total, s, &format!("/slides/{i}")))
         .collect::<Result<Vec<_>>>()?;
 
     let props = plan.presentation.props;
@@ -587,10 +647,21 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
             return Ok(bytes.to_vec());
         }
     }
+    // Every slide exists before any object is applied so that slide links,
+    // including forward references, resolve against the final deck.
     for (i, (slide, layout)) in plan.slides.iter().zip(layouts).enumerate() {
         let p = format!("/slides/{i}");
-        let index = pres.slide_count();
         pres.add_slide(layout, None).at(&p)?.set_hidden(slide.hidden).at(&format!("{p}/hidden"))?;
+    }
+    let mut targets = HashMap::new();
+    for (i, slide) in plan.slides.iter().enumerate() {
+        for (j, obj) in slide.objects.iter().enumerate() {
+            obj.resolve_targets(&mut pres, &mut targets, &format!("/slides/{i}/objects/{j}"))?;
+        }
+    }
+    for (i, slide) in plan.slides.iter().enumerate() {
+        let p = format!("/slides/{i}");
+        let index = info.slide_count + i;
         if let Some(notes) = &slide.notes {
             let n = format!("{p}/notes");
             pres.notes_mut_or_create(index).at(&n)?.body_mut().at(&n)?.set_text(notes).at(&n)?;
@@ -601,7 +672,7 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
             out.set_background(Some(SlideBackground::Solid(c.spec(&b)?))).at(&b)?;
         }
         for (j, obj) in slide.objects.iter().enumerate() {
-            obj.apply(&mut out, &format!("{p}/objects/{j}"))?;
+            obj.apply(&mut out, &targets, &format!("{p}/objects/{j}"))?;
         }
         // Upstream writes the slide number after every object (gen-xml.ts:698).
         if let Some(sn) = &slide.slide_number {

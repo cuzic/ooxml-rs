@@ -1,4 +1,4 @@
-const frame = ['x', 'y', 'w', 'h', 'objectName', 'fill', 'line', 'rectRadius', 'rotate', 'flipH', 'flipV', 'shadow'];
+const frame = ['x', 'y', 'w', 'h', 'objectName', 'fill', 'line', 'rectRadius', 'rotate', 'flipH', 'flipV', 'shadow', 'hyperlink'];
 const style = ['fontSize', 'fontFace', 'bold', 'italic', 'underline', 'color', 'transparency', 'align'];
 const paragraph = ['bullet', 'paraSpaceBefore', 'paraSpaceAfter', 'lineSpacing', 'lineSpacingMultiple', 'tabStops', 'indentLevel'];
 
@@ -12,7 +12,8 @@ export const contracts = {
   'slide.addShape': frame,
   'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap', ...paragraph],
   run: ['text', 'options'],
-  runOptions: [...style, 'breakLine', ...paragraph],
+  runOptions: [...style, 'breakLine', ...paragraph, 'hyperlink'],
+  hyperlink: ['url', 'slide', 'tooltip'],
   underline: ['style'],
   fill: ['color', 'transparency'],
   line: ['color', 'width', 'dashType', 'beginArrowType', 'endArrowType'],

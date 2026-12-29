@@ -193,6 +193,7 @@ pub struct Shape {
     pub placeholder: Option<Placeholder>,
     pub fill: Option<Fill>,
     pub line: Option<Line>,
+    pub link: Option<Link>,
     pub shadow: Option<Shadow>,
     #[serde(default)]
     pub body: Body,
@@ -274,6 +275,14 @@ fn hex_color(path: &str, s: &str) -> Result<WriteColor> {
     }
     let [_, r, g, b] = u32::from_str_radix(s, 16).unwrap().to_be_bytes();
     Ok(WriteColor::Rgb([r, g, b]))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Link {
+    pub url: Option<String>,
+    pub slide: Option<i64>,
+    pub tooltip: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -410,6 +419,7 @@ pub struct Run {
     pub u: Option<Token<dml::TextUnderlineValues>>,
     pub color: Option<Color>,
     pub font: Option<String>,
+    pub link: Option<Link>,
 }
 
 fn pointer(path: &str, key: &str) -> String {
