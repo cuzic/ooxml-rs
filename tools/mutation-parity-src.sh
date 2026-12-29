@@ -48,24 +48,29 @@ if [ -s "$tsv" ] && [ "$(head -1 "$tsv")" != "$stamp" ] && [ -z "${MP_FORCE:-}" 
   echo "$tsv is from another commit ($(head -1 "$tsv")); delete it or set MP_FORCE=1" >&2; exit 1
 fi
 [ -s "$tsv" ] || echo "$stamp" >"$tsv"
-reset_tree() { git -C "$tree" checkout -q -- crates && git -C "$tree" clean -fdq -- crates; }
+# the whole tree: a proptest failure under a mutant persists its seed (some tests write relative to the cwd)
+reset_tree() { git -C "$tree" checkout -q -- . && git -C "$tree" clean -fdq; }
 load() { cut -d' ' -f1 /proc/loadavg; }
 
-# One test run: prints "<killed|survived|timeout> <seconds> <load at start>/<load at end>".
+# One test run: prints "<killed|survived|timeout> <seconds> <load at start>/<load at end> <failed tests|->".
+# It runs from the crate directory, as `cargo test` does (the committed proptest-regressions replay),
+# with PROPTEST_RNG_SEED fixed: the mutant and the baseline draw the same cases, so a failure is the mutant's.
 run() {
   local mode="$1" limit="$2" l0 t0 rc
   local -a env=(env -u OOXML_FULL_ORACLES -u OOXML_J0_CASES -u OOXML_J1_CASES -u OOXML_J2_CASES
-                -u OOXML_J2B_CASES -u OOXML_J3_CASES -u OOXML_J3C_CASES -u OOXML_MUTANT)
+                -u OOXML_J2B_CASES -u OOXML_J3_CASES -u OOXML_J3C_CASES -u OOXML_MUTANT
+                PROPTEST_RNG_SEED="${MP_PROPTEST_SEED:-753}")
   [ "$mode" = full ] && env+=(OOXML_FULL_ORACLES=1)
   # the timer starts under the lock: the wait for heavy.sh is not run time
   rc=0
   tools/heavy.sh bash -c 'l0=$(cut -d" " -f1 /proc/loadavg); t0=$SECONDS
     cd "$1" && shift; "$@" >"$OUT" 2>&1; rc=$?
-    echo "$rc $((SECONDS - t0)) $l0/$(cut -d" " -f1 /proc/loadavg)"' _ "$tree" \
+    echo "$rc $((SECONDS - t0)) $l0/$(cut -d" " -f1 /proc/loadavg)"' _ "$tree/crates/ooxml-xlsx" \
     "${env[@]}" timeout -k 10 "$limit" "$bin" --test-threads="${MP_THREADS:-8}" >"$work/run.out" || rc=$?
   read -r rc s l <"$work/run.out"
   case "$rc" in 0) r=survived ;; 124|137) r=timeout ;; *) r=killed ;; esac
-  echo "$r $s $l"
+  f=$(sed -n 's/^test \(.*\) \.\.\. FAILED$/\1/p' "$OUT" | head -3 | paste -sd,)
+  echo "$r $s $l ${f:--}"
 }
 export OUT="$work/last-test.log"
 
@@ -84,22 +89,24 @@ PY
   fi
   t0=$SECONDS
   if ! (cd "$tree" && tools/heavy.sh cargo test -p ooxml-xlsx --all-features --lib --no-run) >"$work/build.log" 2>&1; then
-    printf '%s\tunviable\t%s\t-\t-\t-\t-\t-\t-\n' "$m" "$((SECONDS - t0))" >>"$tsv"; echo "$m: unviable"; continue
+    printf '%s\tunviable\t%s\t-\t-\t-\t-\t-\t-\t-\t-\n' "$m" "$((SECONDS - t0))" >>"$tsv"; echo "$m: unviable"; continue
   fi
   bs=$((SECONDS - t0))
   bin=$(sed -n 's/.*Executable unittests src\/lib.rs (\(.*\))/\1/p' "$work/build.log" | tail -1)
   case "$bin" in /*) ;; *) bin="$tree/$bin" ;; esac
   [ -x "$bin" ] || { echo "test binary not found" >&2; exit 1; }
-  read -r pr ps pl < <(run pr "$pr_limit")
+  read -r pr ps pl pt < <(run pr "$pr_limit")
   if [ -z "$m" ]; then
     [ "$pr" = survived ] || { echo "baseline does not pass: $pr (see $OUT)" >&2; exit 1; }
-    read -r fr fs fl < <(run full "$full_limit")
+    read -r fr fs fl ft < <(run full "$full_limit")
     [ "$fr" = survived ] || { echo "FULL baseline does not pass: $fr (see $OUT)" >&2; exit 1; }
-    printf '#baseline\tok\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$bs" "$pr" "$ps" "$pl" "$fr" "$fs" "$fl" >>"$tsv"
+    printf '#baseline\tok\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t-\t-\n' "$bs" "$pr" "$ps" "$pl" "$fr" "$fs" "$fl" >>"$tsv"
     echo "baseline: build ${bs}s, PR ${ps}s, FULL ${fs}s"; continue
   fi
-  if [ "$pr" = survived ]; then read -r fr fs fl < <(run full "$full_limit"); else fr=- fs=- fl=-; fi
-  printf '%s\tok\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$m" "$bs" "$pr" "$ps" "$pl" "$fr" "$fs" "$fl" >>"$tsv"
+  if [ "$pr" = survived ]; then read -r fr fs fl ft < <(run full "$full_limit"); else fr=- fs=- fl=- ft=-; fi
+  printf '%s\tok\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$m" "$bs" "$pr" "$ps" "$pl" "$fr" "$fs" "$fl" "$pt" "$ft" >>"$tsv"
   echo "$(grep -vc '^#' "$tsv")/${#todo[@]} $m: build ${bs}s pr=$pr(${ps}s) full=$fr(${fs}s) load=$pl"
 done
 reset_tree
+python3 -I tools/mutation-parity-src-report.py "$tsv" "$out" "$(cargo mutants --version | cut -d' ' -f2)" \
+  "$(python3 -I -c 'import json, sys; print(len(json.load(open(sys.argv[1]))))' "$work/all.json")" "$(uptime)"
