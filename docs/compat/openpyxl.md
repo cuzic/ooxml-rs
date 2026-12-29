@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=49, known=32, unsupported=0, fail=0 (total 81)
+pass=51, known=32, unsupported=0, fail=0 (total 83)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -65,7 +65,9 @@ pass=49, known=32, unsupported=0, fail=0 (total 81)
 | c54_style_reads_fixture_align | pass |  |
 | c55_style_reads_written | pass |  |
 | c56_style_reads_in_session | pass |  |
-| c57_style_copy_fixture_theme | pass |  |
+| c57_page_setup_fixture | pass |  |
+| c58_style_copy_fixture_theme | pass |  |
+| c59_style_assign_then_mutate | known | a style value changed after `cell.font = ft` reaches the cell upstream (it holds the same object); ooxml-rs writes at assignment, so the cell keeps the value as |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
@@ -82,7 +84,7 @@ pass=49, known=32, unsupported=0, fail=0 (total 81)
 | u14_styles_apply_rows_columns | known | compat raises UnsupportedFeatureError: ColumnDimension.font (ADR section 10) |
 | u15_styles_merged | known | compat raises UnsupportedFeatureError: GradientFill (ADR section 10) |
 | u16_styles_number_formats | pass |  |
-| u17_styles_page_setup | known | compat raises UnsupportedFeatureError: ORIENTATION_LANDSCAPE (ADR section 10) |
+| u17_styles_page_setup | pass |  |
 | u18_styles_named_style | known | compat raises UnsupportedFeatureError: NamedStyle (ADR section 10) |
 | u19_editing_insert_delete | pass |  |
 | u20_editing_move_range | known | compat raises UnsupportedFeatureError: move_range (ADR section 10) |
@@ -96,6 +98,6 @@ pass=49, known=32, unsupported=0, fail=0 (total 81)
 | class | attributes |
 | --- | --- |
 | Workbook | `active`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `index`, `move_sheet`, `read_only`, `remove`, `save`, `sheetnames`, `worksheets` |
-| Worksheet | `append`, `cell`, `column_dimensions`, `columns`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
+| Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `append`, `cell`, `column_dimensions`, `columns`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
 | Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `coordinate`, `data_type`, `fill`, `font`, `is_date`, `number_format`, `parent`, `row`, `value` |
 | module | `load_workbook` |

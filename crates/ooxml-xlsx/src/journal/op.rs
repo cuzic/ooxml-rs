@@ -295,6 +295,8 @@ pub(crate) enum BarrierCall {
     ProtectWorkbook(WorkbookProtection),
     /// Workbook-scoped.
     UnprotectWorkbook,
+    /// ADR-0039 M2 L: `set_page_setup` of the op's sheet.
+    PageSetup(crate::PageSetup),
     /// A call the Journal does not take (J1c2): `append` refuses it with
     /// [`super::JournalError::Unsupported`] before anything is touched. It is
     /// never logged. The name is one of [`UNSUPPORTED`].
@@ -1041,6 +1043,7 @@ fn apply_barrier(
         }
         BarrierCall::ShowGridlines(b) => return ws.set_show_gridlines(*b),
         BarrierCall::RightToLeft(b) => return ws.set_right_to_left(*b),
+        BarrierCall::PageSetup(p) => return ws.set_page_setup(p), // ADR-0039 M2 L
         BarrierCall::ProtectSheet(p) => return ws.protect_sheet(p),
         BarrierCall::UnprotectSheet => return ws.unprotect_sheet().map(drop),
         _ => {}

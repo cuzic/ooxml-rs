@@ -679,6 +679,21 @@ impl Journal {
     }
 }
 
+// ADR-0039 M2 L
+impl Journal {
+    /// As `Worksheet::page_setup`.
+    pub fn page_setup(&mut self, sheet: SheetRef<'_>) -> Result<crate::PageSetup> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.page_setup()))
+    }
+
+    /// As `Worksheet::set_page_setup`: only the `Some` fields are written (`scale` outside 10-400 is refused).
+    pub fn set_page_setup(&mut self, sheet: SheetRef<'_>, setup: &crate::PageSetup) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::PageSetup(setup.clone()) })
+    }
+}
+
 // ADR-0039 M2 S-R
 impl Journal {
     /// The style of `cellXfs[0]` per group, as `cell_styles` reads a cell: what a
@@ -1099,5 +1114,33 @@ mod tests {
         assert!(j.set_active_sheet(SheetRef::Index(2)).is_err());
         assert_eq!(j.to_bytes().unwrap(), before);
         assert_eq!(j.current_seq(), 0, "nothing logged");
+    }
+
+    // ADR-0039 M2 L
+    #[test]
+    fn page_setup_reads_and_writes_through_the_journal() {
+        use crate::{Orientation, PageSetup};
+        let mut j = three_sheets();
+        assert_eq!(j.page_setup(SheetRef::Index(0)).unwrap().orientation, None);
+        let setup = PageSetup { orientation: Some(Orientation::Landscape), paper_size: Some(3), fit_to_width: Some(1), fit_to_height: Some(0), ..Default::default() };
+        j.set_page_setup(SheetRef::Name("B"), &setup).unwrap();
+        // a second write keeps what the first set
+        j.set_page_setup(SheetRef::Name("B"), &PageSetup { scale: Some(50), ..Default::default() }).unwrap();
+        let got = j.page_setup(SheetRef::Index(1)).unwrap();
+        assert_eq!((got.orientation, got.paper_size, got.fit_to_width, got.fit_to_height, got.scale), (Some(Orientation::Landscape), Some(3), Some(1), Some(0), Some(50)));
+        assert_eq!(j.page_setup(SheetRef::Index(0)).unwrap().paper_size, None, "other sheets are untouched");
+        let mut again = Journal::from_bytes(j.to_bytes().unwrap()).unwrap();
+        assert_eq!(again.page_setup(SheetRef::Index(1)).unwrap().paper_size, Some(3));
+    }
+
+    /// A refusal (scale outside 10-400) leaves the bytes and the log as they were.
+    #[test]
+    fn page_setup_refusal_is_byte_identical() {
+        let mut j = three_sheets();
+        let (before, seq) = (j.to_bytes().unwrap(), j.current_seq());
+        let bad = crate::PageSetup { scale: Some(5), ..Default::default() };
+        assert!(matches!(j.set_page_setup(SheetRef::Index(0), &bad), Err(Error::InvalidSetting { .. })));
+        assert_eq!(j.to_bytes().unwrap(), before);
+        assert_eq!(j.current_seq(), seq, "nothing logged");
     }
 }
