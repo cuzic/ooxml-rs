@@ -4788,3 +4788,14 @@ PR #779 (ADR-0039 G-W5, declared-only fonts): normalized reads of an `xf` that `
 resolved content, never by index. A session index is renumbered by a save, and reopening the output turns the entry into a
 Base one, so neither kind of index is stable. The key is the `xf`, its number format code, font, fill and border rendered
 from their elements (`Workbook::xf_resolved`), plus the `reasons`; expressible formats are unchanged.
+
+- **A range read that holds no formula cache rebuilds no calc inputs (#745, 2026-12-28).** `Journal::read_range` used to
+  call `refresh_inputs` first, and every write bumps `generation`, so each read after a write rebuilt `calc_inputs`
+  (one snapshot and state read per tracked cell, plus a walk of the log for the structural records): O(session-written
+  cells) per read, quadratic for an alternating write/read loop. Only a formula cell that holds a cache asks the
+  strip mask (`read_range_with_cache_mask` calls it per deferred candidate), so the read now runs a first pass whose
+  mask stops at the first ask; if it never asks, that pass is the result (no cell can be stripped), and otherwise the
+  inputs are built and the read runs as before. No semantics change: a range with a formula cache in it is read as
+  it was (and still costs one rebuild per generation; making that incremental needs per-key invalidation hooks on every
+  shadow mutator and is left open in #745). Test `a_read_after_a_write_rebuilds_no_calc_inputs_unless_a_cache_is_in_range`
+  counts rebuilds; mutant `NormMutant::ReadAlwaysInputs` is killed by it.
