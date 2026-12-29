@@ -47,6 +47,8 @@ def norm(v):
         return [norm(x) for x in v]
     if isinstance(v, dict):
         return {str(k): norm(x) for k, x in v.items()}
+    if type(v).__name__ == "ArrayFormula":  # ADR-0039 A-read: the default repr holds an address
+        return {"$ArrayFormula": [v.ref, v.text]}
     return {"$repr": repr(v)}
 
 

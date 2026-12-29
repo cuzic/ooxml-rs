@@ -5,7 +5,6 @@ import os
 
 OUT = os.environ["OUT"]
 FIXDIR = os.environ["FIXDIR"]
-KNOWN_UNSUPPORTED = "GradientFill"  # ADR-0039 C2: GradientFill is refused
 
 from openpyxl.styles import Border, Side, PatternFill, Font, GradientFill, Alignment
 from openpyxl import Workbook

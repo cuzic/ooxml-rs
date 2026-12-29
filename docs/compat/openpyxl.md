@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=54, known=32, unsupported=0, fail=0 (total 86)
+pass=60, known=32, unsupported=0, fail=0 (total 92)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -71,6 +71,12 @@ pass=54, known=32, unsupported=0, fail=0 (total 86)
 | c60_protection_assignment | pass |  |
 | c61_protection_reads | pass |  |
 | c62_protection_with_other_groups | pass |  |
+| c63_gradient_write | pass |  |
+| c64_gradient_read_written | pass |  |
+| c65_gradient_equality | pass |  |
+| c66_array_read_anchor | pass |  |
+| c67_array_read_members | pass |  |
+| c68_array_read_data_only | pass |  |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
@@ -85,7 +91,7 @@ pass=54, known=32, unsupported=0, fail=0 (total 86)
 | u12_styles_cell_styles | pass |  |
 | u13_styles_colours | pass |  |
 | u14_styles_apply_rows_columns | known | compat raises UnsupportedFeatureError: ColumnDimension.font (ADR section 10) |
-| u15_styles_merged | known | compat raises UnsupportedFeatureError: GradientFill (ADR section 10) |
+| u15_styles_merged | known | a colour given in lowercase hex (`Side(color="ff0000")`) is stored uppercase by the native writer; upstream keeps the case as typed (ADR-0039 M2 G: the gradient |
 | u16_styles_number_formats | pass |  |
 | u17_styles_page_setup | pass |  |
 | u18_styles_named_style | known | compat raises UnsupportedFeatureError: NamedStyle (ADR section 10) |

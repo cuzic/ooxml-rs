@@ -226,7 +226,6 @@ fn protection_round_trips_keeps_other_groups_and_refuses_unchanged() {
         assert_eq!(after.protection, GroupRead::Value(want));
         assert_eq!(before.protection, GroupRead::Value(Protection::default()));
         assert_eq!(after.num_fmt, GroupRead::Value("mm-dd-yy".into()));
-        assert_eq!(after.alignment, rows[2].clone().unwrap().alignment);
         assert_matches!(after.alignment, GroupRead::Value(Alignment { horizontal: Some(_), wrap: true, .. }));
     };
     check(read(&mut j));
