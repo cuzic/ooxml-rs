@@ -454,7 +454,7 @@ impl Document {
         for node in self.style_nodes() {
             if let Some(key) = node.attr(w("styleId")) {
                 parents.entry(fold(key)).and_modify(|entry| *entry = None)
-                    .or_insert(Some((key, val(node, "basedOn"))));
+                    .or_insert(Some((key, node)));
             }
         }
         let mut seen = BTreeSet::from([id]);
@@ -465,7 +465,16 @@ impl Document {
             }
             current = match parents.get(&fold(next)) {
                 Some(None) => return Err(Error::AmbiguousStyle { id: next.into() }),
-                Some(Some((key, base))) if *key == next => *base,
+                Some(Some((key, node))) if *key == next => {
+                    // A branch can supply a parent invisible to direct child lookup.
+                    if node.elements().any(|child| {
+                        child.is(ooxml_core::QName::new(ooxml_core::name::MC_NS, "AlternateContent"))
+                            && crate::names::descendants(child).any(|n| n.is(w("basedOn")))
+                    }) {
+                        return Err(Error::InvalidValue { what: "basedOn in AlternateContent", value: next.into() });
+                    }
+                    val(node, "basedOn")
+                }
                 _ => None,
             };
         }

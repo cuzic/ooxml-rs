@@ -1274,6 +1274,24 @@ fn replace_style_ambiguous_ancestor() {
 }
 
 #[test]
+fn replace_style_alternate_ancestor() {
+    let styles = story_xml("styles", concat!(
+        "<w:style w:styleId='A'/><w:style w:styleId='B'>",
+        "<mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'>",
+        "<mc:Choice Requires='w'><w:basedOn w:val='A'/></mc:Choice>",
+        "<mc:Fallback><w:basedOn w:val='A'/></mc:Fallback>",
+        "</mc:AlternateContent></w:style>",
+        "<w:style w:styleId='C'><w:basedOn w:val='B'/></w:style>",
+    ));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    for parent in ["B", "C"] {
+        let spec = StyleSpec { based_on: Some(parent), ..style("New") };
+        assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &spec)), Error::InvalidValue { .. });
+    }
+    doc.replace_style("A", &style("New")).unwrap();
+}
+
+#[test]
 fn replace_style_alternate_content() {
     let styles = story_xml("styles", concat!(
         "<w:style w:styleId='A'><w:name w:val='Old'/>",
