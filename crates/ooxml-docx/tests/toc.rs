@@ -255,3 +255,144 @@ fn footnote_has_the_same_parent_depth_as_body() {
     assert_matches!(result, Err(Error::UnsupportedContext { .. }));
     assert_eq!(doc.to_bytes().unwrap(), bytes);
 }
+
+fn headings(body: &str) -> Vec<u8> {
+    let styles = format!("{STYLE}<w:style w:styleId='目次2'><w:name w:val='toc 2'/></w:style>
+        <w:style w:styleId='見出し1'><w:name w:val='heading 1'/></w:style>
+        <w:style w:styleId='Derived'><w:name w:val='Chapter'/><w:basedOn w:val='Base'/></w:style>
+        <w:style w:styleId='Base'><w:pPr><w:outlineLvl w:val='1'/></w:pPr></w:style>");
+    common::package(&common::document_xml(&format!("<w:p/>{body}")),
+        &[("styles", "styles.xml", &common::story_xml("styles", &styles))])
+}
+
+fn heading(id: &str, text: &str) -> String {
+    format!("<w:p><w:pPr><w:pStyle w:val='{id}'/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>")
+}
+
+fn fill(bytes: Vec<u8>, s: &TocSpec) -> String {
+    let mut doc = Document::from_bytes(bytes).unwrap();
+    doc.insert_table_of_contents(Place::After(doc.paragraph(0).unwrap().para_ref()), s).unwrap();
+    String::from_utf8(common::part(&doc.to_bytes().unwrap(), MAIN)).unwrap()
+}
+
+#[test]
+fn heading_links_and_locality() {
+    // heading-entries.spec.ts:86-160,185-202,532-634
+    let original = heading("見出し1", "題名");
+    let other = "<w:p><w:bookmarkStart w:id='42' w:name='_Toc1'/><w:bookmarkEnd w:id='42'/></w:p>";
+    let bytes = headings(&format!("{other}<w:tbl><w:tr><w:tc><w:customXml><w:sdt><w:sdtContent>{original}</w:sdtContent></w:sdt></w:customXml></w:tc></w:tr></w:tbl>
+        <w:sectPr><w:pgSz w:w='16000' w:h='12000' w:orient='landscape'/><w:pgMar w:left='1000' w:right='900' w:gutter='100'/><w:cols w:num='2' w:space='800'/></w:sectPr>"));
+    let mut doc = Document::from_bytes(bytes.clone()).unwrap();
+    let mut s = spec(TocContent::FromHeadings);
+    s.switches.hyperlink = true;
+    let anchor = doc.paragraph(0).unwrap().para_ref();
+    for _ in 0..2 {
+        doc.insert_table_of_contents(Place::After(anchor), &s).unwrap();
+    }
+    let saved = doc.to_bytes().unwrap();
+    let others = |data: &[u8]| common::entries(data).into_iter().filter(|e| e.0 != MAIN).collect::<Vec<_>>();
+    assert_eq!(others(&bytes), others(&saved));
+    let mut reopened = Document::from_bytes(saved).unwrap();
+    assert_matches!(reopened.remove_bookmark("_Toc2"), Err(Error::BookmarkReferenced { .. }));
+    let xml = String::from_utf8(common::part(&reopened.to_bytes().unwrap(), MAIN)).unwrap();
+    assert!(xml.contains(other));
+    let tree = roxmltree::Document::parse(&xml).unwrap();
+    let mark = tree.descendants().find(|n| n.has_tag_name("bookmarkStart") && xml[n.range()].contains("_Toc2")).unwrap();
+    let p = mark.parent().unwrap();
+    let end = p.last_element_child().unwrap();
+    assert!(end.has_tag_name("bookmarkEnd"));
+    assert!(xml[mark.range()].contains("w:id=\"43\""));
+    assert_eq!(xml[p.range()].replace(&xml[mark.range()], "").replace(&xml[end.range()], ""), original);
+    assert_eq!(xml.matches("bookmarkStart").count(), 2);
+    for fragment in ["w:anchor=\"_Toc2\"", "w:history=\"1\"", "w:pos=\"6600\"", "w:val=\"Local\"", "PAGEREF _Toc2 \\h"] {
+        assert_eq!(xml.matches(fragment).count(), 2, "{fragment}");
+    }
+    assert_eq!(tree.descendants().filter(|n| n.has_tag_name("instrText")
+        && ooxml_docx::fields::field_key(n.text().unwrap()) == "PAGEREF").count(), 2);
+}
+
+#[test]
+fn heading_selection() {
+    // heading-entries.spec.ts:161-184,203-360,470-513
+    let bytes = headings(&format!("{}<w:p><w:bookmarkStart w:id='3' w:name='Scope'/></w:p>{}{}{}<w:p><w:bookmarkEnd w:id='3'/></w:p>{}",
+        heading("Heading1", "Outside"), heading("Heading2", "Second"), heading("Derived", "Inherited"),
+        heading("Heading1", "   "), heading("Heading1", "Later")));
+    let mut s = spec(TocContent::FromHeadings);
+    s.switches.entries_from_bookmark = Some("Scope".into());
+    s.switches.heading_style_range = Some((2, 2));
+    s.switches.page_numbers_entry_levels_range = Some((2, 2));
+    s.switches.styles_with_levels.push(("CHAPTER".into(), 1));
+    s.switches.entry_and_page_number_separator = Some("...".into());
+    let xml = fill(bytes.clone(), &s);
+    assert!(xml.contains("PAGEREF _Toc2"));
+    assert!(!xml.contains("PAGEREF _Toc1"));
+    assert!(xml.contains(">...</w:t>"));
+    assert!(!xml.contains("<w:hyperlink"));
+    s.switches.styles_with_levels.clear();
+    s.switches.use_applied_paragraph_outline_level = true;
+    let xml = fill(bytes.clone(), &s);
+    assert_eq!(xml.matches("w:val=\"目次2\"").count(), 2);
+    assert!(!xml.contains("PAGEREF"));
+    s.switches.heading_style_range = Some((1, 1));
+    let xml = fill(bytes, &s);
+    assert!(!xml.contains("_Toc"));
+    assert_eq!(xml.matches("<w:fldChar ").count(), 3);
+}
+
+#[test]
+fn heading_field_text() {
+    // heading-entries.spec.ts:361-446
+    let bytes = headings(&heading("Heading1", "A</w:t><w:tab/><w:t>B</w:t><w:br/><w:br w:type='page'/><w:fldChar w:fldCharType='begin'/><w:instrText>PAGE</w:instrText><w:t>hidden</w:t><w:fldChar w:fldCharType='separate'/><w:t>result</w:t><w:fldChar w:fldCharType='end'/><w:noBreakHyphen/><w:t>C"));
+    let mut s = spec(TocContent::FromHeadings);
+    let xml = fill(bytes.clone(), &s);
+    assert!(xml.contains(">A B result-C</w:t>"), "{xml}");
+    s.switches.preserve_tab_in_entries = true;
+    s.switches.preserve_new_line_in_entries = true;
+    let xml = fill(bytes, &s);
+    let toc = xml.split("</w:sdt>").next().unwrap();
+    assert!(toc.contains("<w:tab/>") && toc.contains("<w:br/>") && toc.contains(">result-C</w:t>"));
+}
+
+#[test]
+fn headings_refuse_atomically() {
+    let s = spec(TocContent::FromHeadings);
+    let h = heading("Heading1", "Title");
+    let bad = h.replace("</w:pPr>", "<w:rPr><w:ins w:id='4'/></w:rPr></w:pPr>");
+    assert_matches!(refuse(headings(&format!("{h}{bad}")), &s), Error::InsideRevision { .. });
+    let field = format!("{h}<w:p><w:r><w:fldChar w:fldCharType='begin'/><w:instrText>PAGE</w:instrText><w:fldChar w:fldCharType='separate'/></w:r></w:p>{h}<w:p><w:r><w:fldChar w:fldCharType='end'/></w:r></w:p>");
+    assert_matches!(refuse(headings(&field), &s), Error::InsideField);
+    let full = format!("{h}<w:p><w:bookmarkStart w:id='2147483647' w:name='Full'/><w:bookmarkEnd w:id='2147483647'/></w:p>");
+    assert_matches!(refuse(headings(&full), &s), Error::AnnotationIdsExhausted);
+    assert_matches!(refuse(headings(&heading("Heading3", "Missing")), &s), Error::UnknownStyle { .. });
+}
+
+#[test]
+fn heading_style_id_and_prior_toc() {
+    // heading-entries.spec.ts:185-254,308-337,612-650
+    let bytes = headings(&format!("{}{}", heading("Derived", "Selected"), heading("Heading1", "Ignored")));
+    let mut doc = Document::from_bytes(bytes).unwrap();
+    let anchor = doc.paragraph(0).unwrap().para_ref();
+    doc.insert_table_of_contents(Place::After(anchor), &spec(TocContent::Cached(vec![entry()]))).unwrap();
+    let mut s = spec(TocContent::FromHeadings);
+    s.switches.styles_with_levels = vec![("derived".into(), 1), ("Local".into(), 2)];
+    doc.insert_table_of_contents(Place::After(anchor), &s).unwrap();
+    let xml = String::from_utf8(common::part(&doc.to_bytes().unwrap(), MAIN)).unwrap();
+    assert_eq!(xml.matches("bookmarkStart").count(), 1);
+    assert_eq!(xml.matches(">Selected</w:t>").count(), 2);
+    assert_eq!(xml.matches(">Ignored</w:t>").count(), 1);
+    assert!(xml.contains("w:pos=\"9026\""));
+}
+
+#[test]
+fn heading_names_and_ids_include_header() {
+    let header = common::story_xml("hdr",
+        "<w:p><w:bookmarkStart w:id='99' w:name='_Toc1'/><w:bookmarkEnd w:id='99'/></w:p>");
+    let styles = common::story_xml("styles", STYLE);
+    let bytes = common::package(&common::document_xml(&heading("Heading1", "Main")), &[
+        ("header", "header1.xml", &header),
+        ("styles", "styles.xml", &styles),
+    ]);
+    let xml = fill(bytes, &spec(TocContent::FromHeadings));
+    assert!(xml.contains("PAGEREF _Toc2"));
+    assert_eq!(xml.matches("w:id=\"100\"").count(), 2);
+}
