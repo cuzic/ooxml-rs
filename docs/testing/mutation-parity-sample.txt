@@ -1,0 +1,150 @@
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:281:35: replace < with <= in Planner<'_, '_>::pivot_source
+crates/ooxml-xlsx/src/journal/public.rs:654:46: replace match guard self.inner.broken with false in Journal::run
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:1149:20: delete ! in objects
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:2047:47: delete ! in Workbook::rewrite_registered_formulas
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:268:13: replace || with && in Planner<'_, '_>::pivot_source
+crates/ooxml-xlsx/src/journal/commit.rs:70:9: replace CalcInputs::has_structural -> bool with true
+crates/ooxml-xlsx/src/sheet_ops/app_xml.rs:53:5: replace property_index -> Option<usize> with Some(0)
+crates/ooxml-xlsx/src/journal/state.rs:650:38: replace == with != in shared_text
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:399:20: replace == with != in Planner<'_, '_>::scan
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:285:13: replace || with && in Planner<'_, '_>::pivot_source
+crates/ooxml-xlsx/src/journal/op.rs:1060:9: delete match arm BarrierCall::MergeClearing in apply_barrier
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:1123:23: replace match guard !own && kind == PartKind::Vml with false in objects
+crates/ooxml-xlsx/src/sheet_ops/scan.rs:158:74: replace == with != in scan
+crates/ooxml-xlsx/src/journal/op.rs:1002:9: delete match arm BarrierCall::SetSheetState(state) in apply_barrier
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:1955:9: replace Workbook::rewrite_raw_sheet_names -> Result<()> with Ok(())
+crates/ooxml-xlsx/src/sheet_ops/grid.rs:1281:20: delete field styles from struct Keep expression in Workbook::edit_grid
+crates/ooxml-xlsx/src/journal/ids.rs:152:84: replace + with - in Run::has
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:1612:9: replace Workbook::tab_color_call -> Result<(Vec<(&'static str, &'a String)>, String)> with Ok((vec![], "xyzzy".into()))
+crates/ooxml-xlsx/src/sheet_ops/copy_sheet/references.rs:155:45: replace && with || in FormulaScan<'a, '_>::visit
+crates/ooxml-xlsx/src/sheet_ops/copy_sheet/references.rs:77:9: replace References<'_>::apply -> Result<()> with Ok(())
+crates/ooxml-xlsx/src/journal/op.rs:909:16: delete ! in apply_seq
+crates/ooxml-xlsx/src/sheet_ops/names.rs:45:63: replace + with - in looks_like_r1c1
+crates/ooxml-xlsx/src/sheet_ops/names.rs:59:5: delete ! in needs_quotes
+crates/ooxml-xlsx/src/journal/op.rs:901:24: replace > with >= in apply_seq
+crates/ooxml-xlsx/src/sheet_ops/grid.rs:313:5: replace relative -> bool with true
+crates/ooxml-xlsx/src/journal/mod.rs:609:18: replace match guard *i >= self.base_counts.cell_xfs && self.shadow.worksheet_by_index(input.sheet).is_ok() with true in Journal::append_inner
+crates/ooxml-xlsx/src/sheet_ops/table_rename.rs:331:13: delete match arm [table] in Workbook::table_for_rename
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:159:33: replace -= with /= in Features::finish
+crates/ooxml-xlsx/src/sheet_ops/copy_sheet.rs:363:42: replace > with == in Workbook::copy_sheet_on
+crates/ooxml-xlsx/src/sheet_ops/grid.rs:738:27: replace - with / in translate_from
+crates/ooxml-xlsx/src/journal/truncate.rs:300:16: delete ! in Journal::fast_plan
+crates/ooxml-xlsx/src/journal/commit.rs:70:9: replace CalcInputs::has_structural -> bool with false
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:377:13: replace && with || in Planner<'_, '_>::scan
+crates/ooxml-xlsx/src/sheet_ops/copy_sheet/identities.rs:296:9: replace Identities::vml_block -> Option<u32> with None
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:293:125: replace && with || in Change::refs_to_lower
+crates/ooxml-xlsx/src/sheet_ops/copy_sheet/identities.rs:274:35: replace < with > in Identities::vml
+crates/ooxml-xlsx/src/journal/mod.rs:1467:13: delete match arm BarrierCall::SetAutofilter in Journal::accept_barrier
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:378:9: replace Workbook::defined_name_nodes -> Result<Vec<ooxml_core::RawNode>> with Ok(vec![])
+crates/ooxml-xlsx/src/journal/ids.rs:289:48: replace - with / in AxisVec<I>::cut
+crates/ooxml-xlsx/src/journal/public.rs:153:9: replace Journal::truncate -> Result<()> with Ok(())
+crates/ooxml-xlsx/src/sheet_ops/copy_sheet/guards.rs:28:5: replace blocked -> Error with Default::default()
+crates/ooxml-xlsx/src/journal/view.rs:428:21: replace > with == in Journal::cell_styles
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:438:17: replace && with || in Planner<'_, '_>::scan
+crates/ooxml-xlsx/src/journal/structural.rs:203:26: replace || with && in Journal::close_epoch
+crates/ooxml-xlsx/src/sheet_ops/grid.rs:1066:17: replace && with || in Workbook::edit_grid
+crates/ooxml-xlsx/src/sheet_ops/copy_sheet.rs:540:5: replace check_relationship_ids -> Result<()> with Ok(())
+crates/ooxml-xlsx/src/sheet_ops/names.rs:35:43: replace > with < in looks_like_a1
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:899:36: replace >= with < in Planner<'_, '_>::numeric
+crates/ooxml-xlsx/src/journal/mod.rs:725:9: replace Journal::accept_inner -> std::result::Result<Accepted, JournalError> with Ok(Default::default())
+crates/ooxml-xlsx/src/journal/tab_color.rs:33:23: replace match guard self.shadow.check_poisoned().is_err() with false in Journal::tab_color_noop
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:358:5: replace sheet_children -> Result<Vec<usize>> with Ok(vec![1])
+crates/ooxml-xlsx/src/journal/public.rs:103:9: replace Journal::from_bytes -> Result<Journal> with Ok(Default::default())
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:1612:9: replace Workbook::tab_color_call -> Result<(Vec<(&'static str, &'a String)>, String)> with Ok((vec![], String::new()))
+crates/ooxml-xlsx/src/sheet_ops/copy_sheet/identities.rs:262:51: replace && with || in Identities::vml
+crates/ooxml-xlsx/src/sheet_ops/grid.rs:1021:5: replace formula_paths -> Vec<([usize; 3], FormulaEdit)> with vec![([0; 3], Default::default())]
+crates/ooxml-xlsx/src/sheet_ops/grid.rs:1306:22: replace != with == in Workbook::edit_grid
+crates/ooxml-xlsx/src/sheet_ops/grid.rs:1116:12: delete ! in Workbook::edit_grid
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:290:47: replace - with + in Change::refs_to_lower
+crates/ooxml-xlsx/src/journal/sheets.rs:163:9: replace Journal::is_sheet_noop -> bool with true
+crates/ooxml-xlsx/src/sheet_ops/copy_sheet/identities.rs:84:65: delete ! in Identities::prepare
+crates/ooxml-xlsx/src/sheet_ops/copy_sheet/identities.rs:343:8: delete ! in validate_table_maps
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:1075:95: replace == with != in Workbook::listed
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:897:142: delete field deleting from struct Change expression in Workbook::commit_with_views
+crates/ooxml-xlsx/src/sheet_ops/scan.rs:313:43: delete ! in contains_folded
+crates/ooxml-xlsx/src/sheet_ops/grid.rs:963:5: replace position_dependent -> bool with false
+crates/ooxml-xlsx/src/journal/commit.rs:606:38: replace |= with &= in Journal::structural_inputs
+crates/ooxml-xlsx/src/journal/ids.rs:281:52: replace < with == in AxisVec<I>::cut
+crates/ooxml-xlsx/src/sheet_ops/table_rename.rs:461:21: replace || with && in mentions
+crates/ooxml-xlsx/src/journal/state.rs:431:5: replace item_text -> String with String::new()
+crates/ooxml-xlsx/src/journal/replay.rs:314:32: replace - with + in Journal::replay_log
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:349:5: replace malformed -> Error with Default::default()
+crates/ooxml-xlsx/src/sheet_ops/copy_sheet.rs:519:5: replace numbered -> String with "xyzzy".into()
+crates/ooxml-xlsx/src/sheet_ops/copy_sheet/parts.rs:43:9: replace Kind::locations -> PartKind with Default::default()
+crates/ooxml-xlsx/src/sheet_ops/grid.rs:468:41: replace + with - in GridPlan::validate
+crates/ooxml-xlsx/src/journal/state.rs:458:5: replace state_of -> Result<CellState> with Ok(Default::default())
+crates/ooxml-xlsx/src/sheet_ops/rename_spelling.rs:112:48: replace || with && in restore
+crates/ooxml-xlsx/src/sheet_ops/names.rs:174:36: replace == with != in PrefixEdit<'_>::rewrite_prefix
+crates/ooxml-xlsx/src/sheet_ops/table_rename.rs:111:9: replace Workbook::rename_table_column -> Result<Vec<RewrittenLocation>> with Ok(vec![Default::default()])
+crates/ooxml-xlsx/src/journal/public.rs:202:9: replace Journal::sheet_names -> Result<Vec<String>> with Ok(vec![String::new()])
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:613:59: delete ! in Planner<'_, '_>::value
+crates/ooxml-xlsx/src/journal/mod.rs:731:16: delete ! in Journal::accept_inner
+crates/ooxml-xlsx/src/journal/mod.rs:613:23: replace < with == in Journal::append_inner
+crates/ooxml-xlsx/src/journal/mod.rs:938:21: delete ! in Journal::accept_decided
+crates/ooxml-xlsx/src/journal/view.rs:167:13: replace && with || in Journal::push_key
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:2425:12: delete ! in Workbook::closed_set
+crates/ooxml-xlsx/src/journal/structural.rs:108:23: replace != with == in Journal::accept_structural
+crates/ooxml-xlsx/src/journal/op.rs:692:5: replace write_fields -> &'static[Field] with Vec::leak(Vec::new())
+crates/ooxml-xlsx/src/sheet_ops/copy_sheet.rs:383:5: replace stage_copies -> Result<(BTreeMap<String, String>, String)> with Ok((BTreeMap::new(), String::new()))
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:351:17: replace && with || in Planner<'_, '_>::scan
+crates/ooxml-xlsx/src/sheet_ops/table_rename.rs:759:5: replace value_span -> Option<Range<usize>> with Some(Range::new(0))
+crates/ooxml-xlsx/src/sheet_ops/grid/row_move.rs:97:17: delete field has_cache from struct FCell expression in RowMove::census_slice
+crates/ooxml-xlsx/src/sheet_ops/scan.rs:273:48: replace != with == in Needle::part_cannot_mention
+crates/ooxml-xlsx/src/sheet_ops/rename_spelling.rs:121:72: replace && with || in restore
+crates/ooxml-xlsx/src/sheet_ops/copy_sheet/references.rs:155:48: delete ! in FormulaScan<'a, '_>::visit
+crates/ooxml-xlsx/src/sheet_ops/table_rename.rs:196:12: delete ! in Workbook::rename_table_column
+crates/ooxml-xlsx/src/sheet_ops/rename_spelling.rs:160:47: delete ! in write_back
+crates/ooxml-xlsx/src/journal/op.rs:396:18: delete ! in parse_ranges
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:753:20: replace match guard matches!(band.axis, Axis::Column) && let Some(filter) = site.filter with true in Planner<'_, '_>::value
+crates/ooxml-xlsx/src/sheet_ops/app_xml.rs:196:30: replace + with * in write
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:1996:67: replace == with != in Workbook::rewrite_raw_sheet_names
+crates/ooxml-xlsx/src/journal/op.rs:138:5: replace splice_cells -> Vec<(CellIndex, WriteValue)> with vec![]
+crates/ooxml-xlsx/src/journal/commit.rs:574:12: delete ! in Journal::calc_inputs_before
+crates/ooxml-xlsx/src/journal/ids.rs:289:64: replace - with + in AxisVec<I>::cut
+crates/ooxml-xlsx/src/journal/mod.rs:1243:9: replace Journal::range_text -> std::result::Result<String, JournalError> with Ok(String::new())
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:1525:17: replace || with && in completeness
+crates/ooxml-xlsx/src/journal/state.rs:558:9: replace PContent::is_formula -> bool with true
+crates/ooxml-xlsx/src/sheet_ops/copy_sheet/parts.rs:115:5: replace collect -> Result<BTreeMap<String, Kind>> with Ok(BTreeMap::new())
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:1433:5: replace check_marker -> Result<()> with Ok(())
+crates/ooxml-xlsx/src/journal/tables.rs:37:9: replace Journal::accept_table -> std::result::Result<Option<Accepted>, JournalError> with Ok(None)
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:363:5: replace sheets_lens -> Result<LensMut<'_, sml::Sheets>> with Ok(LensMut::new(Default::default()))
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:743:53: replace < with == in Planner<'_, '_>::value
+crates/ooxml-xlsx/src/journal/structural.rs:141:25: replace < with == in Journal::id_calc
+crates/ooxml-xlsx/src/sheet_ops/scan.rs:106:13: delete match arm [0xFF, 0xFE, rest @..] in scan
+crates/ooxml-xlsx/src/journal/op.rs:791:16: delete ! in plan_call
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:572:22: replace == with != in crate::Worksheet<'_>::set_print_references_staged
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:1386:63: replace == with != in check_object_with_notes
+crates/ooxml-xlsx/src/journal/mod.rs:1513:43: replace != with == in Journal::accept_barrier
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:2594:42: replace || with && in collect_registered_formulas
+crates/ooxml-xlsx/src/journal/mod.rs:342:9: replace Staged::is_empty -> bool with true
+crates/ooxml-xlsx/src/sheet_ops/app_xml.rs:79:8: delete ! in blocks
+crates/ooxml-xlsx/src/journal/replay.rs:211:9: replace Journal::recover -> JournalError with Default::default()
+crates/ooxml-xlsx/src/journal/op.rs:1001:9: delete match arm BarrierCall::UnprotectWorkbook in apply_barrier
+crates/ooxml-xlsx/src/sheet_ops/app_xml.rs:158:12: delete ! in update
+crates/ooxml-xlsx/src/journal/commit.rs:478:9: replace Journal::cell_index -> Option<(usize, CellIndex)> with None
+crates/ooxml-xlsx/src/sheet_ops/copy_sheet/identities.rs:116:31: replace == with != in Identities::prepare
+crates/ooxml-xlsx/src/sheet_ops/grid.rs:1215:95: replace && with || in Workbook::edit_grid
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:1425:13: replace && with || in check_unregistered_mappings
+crates/ooxml-xlsx/src/journal/sheets.rs:346:13: replace && with || in Journal::accept_sheet
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:1357:18: replace == with != in check_object_with_notes
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:441:27: replace == with != in Planner<'_, '_>::scan
+crates/ooxml-xlsx/src/journal/tables.rs:37:9: replace Journal::accept_table -> std::result::Result<Option<Accepted>, JournalError> with Ok(Some(Default::default()))
+crates/ooxml-xlsx/src/sheet_ops/grid.rs:500:33: replace match guard to != from with false in GridPlan::validate
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:1415:28: replace < with > in Workbook::check_three_d_order
+crates/ooxml-xlsx/src/journal/public.rs:468:9: replace Journal::set_tab_color_attributes -> Result<()> with Ok(())
+crates/ooxml-xlsx/src/sheet_ops/grid.rs:493:29: replace != with == in GridPlan::validate
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:2027:46: replace && with || in Workbook::rewrite_registered_formulas
+crates/ooxml-xlsx/src/sheet_ops/scan.rs:43:5: replace describe -> String with String::new()
+crates/ooxml-xlsx/src/sheet_ops/names.rs:69:24: replace || with && in quote_span
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:2495:12: delete ! in Workbook::check_tables_and_pivots
+crates/ooxml-xlsx/src/sheet_ops/grid.rs:660:5: replace remove_indices -> Vec<std::ops::Range<usize>> with vec![Range::from_iter([1])]
+crates/ooxml-xlsx/src/journal/view.rs:397:9: replace Journal::resolved_style -> std::result::Result<Option<ResolvedStyle>, JournalError> with Ok(Some(Default::default()))
+crates/ooxml-xlsx/src/journal/truncate.rs:233:46: replace += with *= in Journal::truncate
+crates/ooxml-xlsx/src/journal/normalized.rs:108:67: replace == with != in Journal::refresh_inputs
+crates/ooxml-xlsx/src/sheet_ops/grid/features.rs:613:29: replace && with || in Planner<'_, '_>::value
+crates/ooxml-xlsx/src/sheet_ops/scan.rs:86:33: replace && with || in scan
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:697:16: delete ! in Workbook::formulas_where
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:2314:46: replace > with == in Workbook::delete
+crates/ooxml-xlsx/src/sheet_ops/scan.rs:338:9: delete ! in has_text_before_a_child
+crates/ooxml-xlsx/src/sheet_ops/grid.rs:1284:40: replace && with || in Workbook::edit_grid
+crates/ooxml-xlsx/src/sheet_ops/mod.rs:2312:55: replace - with + in Workbook::delete
