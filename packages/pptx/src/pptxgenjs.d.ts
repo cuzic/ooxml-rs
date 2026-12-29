@@ -91,7 +91,8 @@ export default class PptxGenJS {
   revision: string;
   readonly ShapeType: Readonly<Record<string, string>>;
   defineLayout(options: { name: string; width: number; height: number }): void;
-  addSlide(options?: Record<string, never>): Slide;
+  addSection(options: { title: string; order?: number }): void;
+  addSlide(options?: { sectionTitle?: string }): Slide;
   write<T extends keyof Outputs = 'blob'>(input?: T | { outputType?: T } | null): Promise<Outputs[T]>;
   writeFile(input?: string | { fileName?: string }): Promise<string>;
   stream(): Promise<NodeBuffer>;

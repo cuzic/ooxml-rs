@@ -30,9 +30,10 @@ const schema = {
     props: { author: true, company: true, subject: true, title: true, revision: true },
     themeFonts: { major: true, minor: true },
   },
+  sections: [{ title: true }],
   slides: [{
     layout: { existing: { master: true, layout: true, name: true, part: true } },
-    hidden: true, notes: true, objects: [shape],
+    hidden: true, notes: true, section: { new: true }, objects: [shape],
   }],
 };
 
@@ -94,9 +95,10 @@ function expected(object) {
         company: 'PptxGenJS', author: 'PptxGenJS', revision: '1',
       },
     },
+    sections: [],
     slides: [{
       layout: { existing: { master: 0, layout: 6, name: 'Blank', part: '/ppt/slideLayouts/slideLayout7.xml' } },
-      hidden: false, notes: null, objects: [object],
+      hidden: false, notes: null, section: null, objects: [object],
     }],
   };
 }
@@ -252,7 +254,7 @@ function refusal(code, api, option) {
 
 // src/pptxgen.ts:640,742; src/slide.ts:146-244
 for (const [scope, names] of [
-  ['pres', ['addSection', 'defineSlideMaster']],
+  ['pres', ['defineSlideMaster']],
   ['slide', ['background', 'slideNumber', 'addImage', 'addTable', 'addChart', 'addMedia']],
 ]) {
   for (const name of names) test('refuse ' + scope + '.' + name, async () => {
@@ -270,9 +272,8 @@ test('reject unknown options and invalid values atomically', async () => {
   const { pres, plan } = fixture();
   const slide = pres.addSlide().addText('kept');
   const before = await plan();
-  for (const key of ['masterName', 'sectionTitle']) {
-    assert.throws(() => pres.addSlide({ [key]: 'A' }), refusal('UNSUPPORTED_OPTION', 'pres.addSlide', key));
-  }
+  assert.throws(() => pres.addSlide({ masterName: 'A' }), refusal('UNSUPPORTED_OPTION', 'pres.addSlide', 'masterName'));
+  assert.throws(() => pres.addSlide({ sectionTitle: 'A' }), refusal('NOT_FOUND', 'pres.addSlide', 'sectionTitle'));
   for (const key of ['shadow', 'lang', 'strike', 'isTextBox', 'constructor']) {
     assert.throws(() => slide.addText('bad', { [key]: false }), refusal('UNSUPPORTED_OPTION', 'slide.addText', key));
   }
@@ -685,6 +686,75 @@ test('unsupported bullet keys and contradictory combinations are refused', async
   assert.deepEqual(await plan(), before);
 });
 
+// src/pptxgen.ts:640-652
+test('addSection records titles and splices order', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'A' });
+  pres.addSection({ title: 'B', order: 0 });
+  pres.addSection({ title: 'C', order: 9 });
+  pres.addSection({ title: 'D', order: 1 });
+  assert.deepEqual((await plan()).sections, [{ title: 'A' }, { title: 'D' }, { title: 'B' }, { title: 'C' }]);
+});
+
+// src/pptxgen.ts:641-642,650; §5 refuses where upstream warns and records
+// src/pptxgen.ts:640-652,693-710: splice keeps each section's slides.
+test('middle insertion keeps slides in their original sections', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'A' });
+  pres.addSlide({ sectionTitle: 'A' });
+  pres.addSection({ title: 'B' });
+  pres.addSlide({ sectionTitle: 'B' });
+  pres.addSlide();
+  pres.addSection({ title: 'C', order: 1 });
+  pres.addSlide();
+  const result = await plan();
+  assert.deepEqual(result.sections.map(s => s.title), ['A', 'C', 'B', 'Default-1']);
+  assert.deepEqual(result.slides.map(s => s.section.new), [0, 2, 3, 3]);
+});
+
+// src/pptxgen.ts:650: inserting just before the last section moves its slides with it.
+test('insertion before the last section keeps its slides', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'A' });
+  pres.addSection({ title: 'B' });
+  pres.addSlide({ sectionTitle: 'B' });
+  pres.addSection({ title: 'C', order: 1 });
+  const result = await plan();
+  assert.deepEqual(result.sections.map(s => s.title), ['A', 'C', 'B']);
+  assert.deepEqual(result.slides.map(s => s.section.new), [2]);
+});
+
+test('addSection refuses bad titles and orders without recording', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'kept' });
+  const before = await plan();
+  assert.throws(() => pres.addSection(), refusal('INVALID_VALUE', 'pres.addSection', 'options'));
+  for (const title of [undefined, '', 0, 7, null, {}]) {
+    assert.throws(() => pres.addSection({ title }), refusal('INVALID_VALUE', 'pres.addSection', 'title'));
+  }
+  for (const order of [-1, 1.5, '1', NaN, true, null]) {
+    assert.throws(() => pres.addSection({ title: 'x', order }), refusal('INVALID_VALUE', 'pres.addSection', 'order'));
+  }
+  assert.throws(() => pres.addSection({ title: 'x', at: 1 }), refusal('UNSUPPORTED_OPTION', 'pres.addSection', 'at'));
+  assert.deepEqual(await plan(), before);
+});
+
+// src/pptxgen.ts:693-696; §4b refuses anything but the last section
+test('sectionTitle joins the last section only', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'A' });
+  pres.addSection({ title: 'B' });
+  pres.addSlide({ sectionTitle: 'B' });
+  const before = await plan();
+  assert.deepEqual(before.slides.map(slide => slide.section), [{ new: 1 }]);
+  assert.throws(() => pres.addSlide({ sectionTitle: 'A' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
+  assert.throws(() => pres.addSlide({ sectionTitle: 'Z' }), refusal('NOT_FOUND', 'pres.addSlide', 'sectionTitle'));
+  for (const sectionTitle of [7, null, {}, []]) {
+    assert.throws(() => pres.addSlide({ sectionTitle }), refusal('INVALID_VALUE', 'pres.addSlide', 'sectionTitle'));
+  }
+  assert.deepEqual(await plan(), before);
+});
+
 // PptxGenJS v4.0.1 src/pptxgen.ts:219-226,341; src/gen-xml.ts:1780-1784
 test('rtlMode true, false, and unassigned', async () => {
   const unset = fixture();
@@ -864,6 +934,42 @@ test('shape bullet and tabStops with array text follow upstream', async () => {
 test('empty tabStops reaches the plan as an empty list', async () => {
   const [p] = (await text({ tabStops: [] })).paragraphs;
   assert.deepEqual(p.tabStops, []);
+});
+
+// src/pptxgen.ts:694 takes the first match
+test('duplicate section titles resolve to the first match', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'A' });
+  pres.addSection({ title: 'A' });
+  const before = await plan();
+  assert.deepEqual(before.sections, [{ title: 'A' }, { title: 'A' }]);
+  assert.throws(() => pres.addSlide({ sectionTitle: 'A' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
+  assert.deepEqual(await plan(), before);
+});
+
+// src/pptxgen.ts:697-710
+test('slides without sectionTitle follow the Default-N rule', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide();
+  pres.addSection({ title: 'A' });
+  pres.addSlide();
+  pres.addSlide({ sectionTitle: '' });
+  pres.addSection({ title: 'B' });
+  pres.addSlide();
+  const result = await plan();
+  assert.deepEqual(result.sections.map(section => section.title), ['A', 'Default-1', 'B', 'Default-2']);
+  assert.deepEqual(result.slides.map(slide => slide.section), [null, { new: 1 }, { new: 1 }, { new: 3 }]);
+});
+
+// §4b: slides before the first addSection land in Default Section (Rust add_section)
+test('slides before the first section stay unsectioned in the plan', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addText('early');
+  pres.addSection({ title: 'A' });
+  pres.addSlide({ sectionTitle: 'A' });
+  const result = await plan();
+  assert.deepEqual(result.sections, [{ title: 'A' }]);
+  assert.deepEqual(result.slides.map(slide => slide.section), [null, { new: 0 }]);
 });
 
 // ADR-0037 criterion 8: one bundler (esbuild) over the entry. Runs from the
