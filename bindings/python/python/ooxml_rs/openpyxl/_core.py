@@ -19,7 +19,7 @@ import ooxml_rs
 from ooxml_rs import CLEAR, CellError, Formula, OoxmlError, RefusedError
 
 from .exceptions import unsupported
-from .styles.fonts import Font
+from .styles import Alignment, Border, Font, PatternFill
 from .utils.cell import column_index_from_string, get_column_letter, range_boundaries
 from .utils.exceptions import IllegalCharacterError, ReadOnlyWorkbookException
 
@@ -123,6 +123,10 @@ def _guarded(cls):
     return cls
 
 
+_STYLE_GROUPS = {"font": (Font, "set_declared_font"), "fill": (PatternFill, "set_fill"), "border": (Border, "set_border"),
+                 "alignment": (Alignment, "set_alignment")}
+
+
 @_guarded
 class Cell:
     __slots__ = ("_ws", "_row", "_col", "_gen")
@@ -140,9 +144,9 @@ class Cell:
         elif name == "number_format":
             with self._ws._wb._state_lock:
                 self._set_number_format(value)
-        elif name == "font":
+        elif name in _STYLE_GROUPS:
             with self._ws._wb._state_lock:
-                self._set_font(value)
+                self._set_style(name, value)
         else:
             raise unsupported(f"Cell.{name} (assignment)")
 
@@ -182,14 +186,15 @@ class Cell:
         finally:
             ws._cache.pop((self._row, self._col), None)  # a style write drops the cell's prefetch
 
-    def _set_font(self, font):
+    def _set_style(self, group, value):
         self._guard(write=True)
-        if not isinstance(font, Font):
-            raise unsupported("Cell.font of a value that is not styles.Font")
-        kw = font._native_fields()  # refuses before any write
+        cls, method = _STYLE_GROUPS[group]
+        if not isinstance(value, cls):
+            raise unsupported(f"Cell.{group} of a value that is not styles.{cls.__name__}")
+        kw = value._native_fields()  # refuses before any write
         ws = self._ws
         try:
-            ws._wb._native.set_declared_font(ws._name, [(self._row, self._col)], **kw)
+            getattr(ws._wb._native, method)(ws._name, [(self._row, self._col)], **kw)
         finally:
             ws._cache.pop((self._row, self._col), None)
 

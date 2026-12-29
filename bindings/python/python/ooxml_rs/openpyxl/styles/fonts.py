@@ -24,6 +24,7 @@ class Font:
         b = bold if bold is not None else b
         i = italic if italic is not None else i
         u = underline if underline is not None else u
+        sz = None if sz is None else float(sz)  # upstream's Float descriptor converts numeric strings
         strike = strikethrough if strikethrough is not None else strike
         if u not in _UNDERLINE:
             raise ValueError(f"Value must be one of {set(_UNDERLINE[1:])}")

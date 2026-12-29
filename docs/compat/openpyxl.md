@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=24, known=14, unsupported=2, fail=0 (total 40)
+pass=24, known=18, unsupported=2, fail=0 (total 44)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -48,7 +48,11 @@ pass=24, known=14, unsupported=2, fail=0 (total 40)
 | c37_move_sheet_offsets | pass |  |
 | c38_foreign_worksheet | known | upstream leaves an empty 'Sheet Copy' behind before raising; ooxml-rs refuses without any change |
 | c39_append_refused_date | known | a refused date rolls the whole appended row back (all-or-nothing); upstream writes dates before 1899 |
-| c40_two_sheet_locality | pass |  |
+| c40_two_sheet_locality | known | a new cell of a column that has a style gets that column's style (as Excel does); upstream gives it no style |
+| c41_fill_assignment | known | a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes no bgColor |
+| c42_border_assignment | known | a border side without a colour is written with color auto=1 (upstream: no colour); Border() with no sides is the default border, so the cell keeps style 0 (upst |
+| c43_alignment_assignment | pass |  |
+| c44_style_groups_together | known | a border side without a colour is written with color auto=1; the solid fill gets bgColor indexed=64; upstream writes neither |
 
 ## Supported attributes (M1, unit C1)
 
