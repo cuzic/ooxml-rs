@@ -2303,15 +2303,16 @@ fn the_structural_generator_draws_copies() {
     assert!(marks >= 10, "copies with inherited marks {marks}");
 }
 
-/// #817: `copy_writes_s` alone on each fixture copies `Sheet2` and its writes land (the copy at
-/// the third position, where `Where::Sheet3` writes), so a change of the copy's name or position
-/// does not turn the arm into refusals.
+/// #817: `copy_writes_s` alone on each fixture copies `Sheet2` to the third position as `Cp`,
+/// its writes are accepted, and the copy's writes are logged on `Cp` (PR #825 M1: a copy placed
+/// elsewhere, or `Where::Sheet3` resolved to another sheet, would write the source only).
 #[test]
 fn the_copy_writes_land_on_the_copy() {
     use crate::journal::op::{Op, SheetLogged};
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
+    let mut on_copy = 0;
     for fx in [Fx::Oracle("A1:C5"), Fx::Position, Fx::Group, Fx::Thread] {
         for _ in 0..6 {
             let ops = copy_writes_s().new_tree(&mut runner).unwrap().current();
@@ -2319,9 +2320,17 @@ fn the_copy_writes_land_on_the_copy() {
             let mut p = drive(&Case { fx, ops: ops.clone(), fault: None }, &mut tally, &mut FaultQueue::new());
             let copied = p.j.log().iter().any(|l| matches!(&l.op, Op::Sheet { call: SheetLogged::Copy { .. }, .. }));
             assert!(copied && tally.refused == 0 && tally.ok == ops.len() as u32 - 1, "{fx:?} {ops:?}");
+            assert_eq!(p.j.shadow().sheet_names().nth(2), Some("Cp"), "{fx:?} {ops:?}");
+            let cp = p.j.sheet_id(2);
+            // a write that changes nothing is not logged (R1), so at most the one write per block
+            let n = p.j.log().iter().filter(|l| matches!(&l.op, Op::Cell { sheet, .. } if *sheet == cp)).count();
+            assert!(n <= 1, "{fx:?} {ops:?}: {n} writes on Cp");
+            on_copy += n;
             p.finish();
         }
     }
+    println!("writes logged on Cp in {on_copy} of 24 blocks");
+    assert!(on_copy >= 18, "writes logged on Cp in {on_copy} of 24 blocks");
 }
 
 /// ADR-0031 R: the structural generator draws table renames; a floor of them is logged (table
