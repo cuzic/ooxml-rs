@@ -735,7 +735,10 @@ class Workbook:
                 raise ReadOnlyWorkbookException("Cannot create new sheet in a read-only workbook")
             title = title or "Sheet"
             _check_title(title)
-            title = _avoid_duplicate_name(self._native.sheet_names(), title)
+            names = self._native.sheet_names()
+            title = _avoid_duplicate_name(names, title)
+            if index is not None and index < 0:  # upstream: list.insert, a negative index counts from the end
+                index = max(index + len(names), 0)
             self._native.add_sheet(title, index)
             self._restore_active()
             self._clear_all()

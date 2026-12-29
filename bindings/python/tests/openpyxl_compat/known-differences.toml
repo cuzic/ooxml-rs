@@ -283,3 +283,11 @@ upstream = "worksheet/dimensions.py DimensionHolder.to_tree (entries are written
 [difference.expect]
 "formulas|File|widths|C" = 17.5
 "cached|File|widths|C" = 17.5
+
+[[difference]]
+case = "u05_tutorial_save_stream"
+reason = "wb.save(path) replaces the file (temporary file and rename): a handle opened on the old file before the save reads nothing; upstream truncates and rewrites the same file"
+upstream = "workbook/_writer.py (ZipFile(filename, 'w'))"
+
+[difference.expect]
+"record|0|print" = [{ "$repr" = "b''" }]

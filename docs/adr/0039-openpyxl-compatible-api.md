@@ -509,7 +509,7 @@ oracle coverage where ADR-0024's oracles apply (Part A ops are already in oracle
 
 - **Corpus:** `bindings/python/tests/openpyxl_compat/corpus/`:
   - `upstream/` — documentation examples (MIT, `NOTICE` with source URLs and the openpyxl
-    licence); vendored by the owner (tracking issue).
+    licence); vendored (23 cases from the M1 pages, see the post-acceptance note).
   - `own/` — boundary cases written here (value binding, date formats, style replacement, merges
     over values, structure with references, sheet renames).
   Each case is a Python script that imports `openpyxl` and writes `OUT` (a path from the
@@ -585,6 +585,7 @@ fields; a difference without an entry is a harness `fail`.
 | `freeze_panes = …` on a sheet whose first `sheetView` has `workbookViewId` ≠ 0 | writes the first view | `UnsupportedFeatureError` before any write | the native writes view 0 (note on `freeze_panes`) |
 | `ColumnDimension`/`RowDimension` fields other than width, height, hidden (`outline_level`, `collapsed`, `bestFit`, `style`, `group()`) | read and written | `UnsupportedFeatureError` at the access | § 5 |
 | `Alignment(indent=1.5)` (also `relativeIndent`, `readingOrder`) assigned to a cell | written as given | `UnsupportedFeatureError`, nothing changed | the native writes integers |
+| `wb.save(path)` while a handle is open on the target file (the tutorial's `NamedTemporaryFile` example, u05) | the file is truncated and rewritten in place; the handle reads the new bytes | the file is replaced (temporary file and rename); the handle reads nothing | the native atomic save (ADR-0023); no partial file is ever visible |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
@@ -660,6 +661,14 @@ texts are kept below for the record.
   per-sheet weak registry of proxies and a shift rule matching ADR-0018 (including deleted cells);
   can follow later without breaking (A)'s users, since it only turns errors into successes.
   (C) leave it as a silent known difference: rejected by § 6.
+
+## Post-acceptance notes
+
+- **Upstream corpus vendored:** `corpus/upstream/` holds 23 cases adapted from the openpyxl 3.1.5
+  documentation pages in M1 scope (tutorial, usage, simple_formulae, datetime, styles,
+  editing_worksheets, formula), with `NOTICE` (sources, MIT licence, adaptations, snippets and
+  pages not vendored). `runner.py` wraps `print` into `record` for these cases only. `create_sheet`
+  now accepts a negative `index` as upstream's `list.insert` (found by u01).
 
 ## Sources
 

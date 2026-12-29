@@ -211,7 +211,7 @@ def main():
         if "expect" not in k:
             sys.exit(f"known-differences.toml: entry of {k.get('case')!r} has no `expect` (globs are not allowed)")
     classified = set()
-    cases = sorted((HERE / "corpus" / "own").glob("*.py"))
+    cases = sorted(HERE.glob("corpus/*/*.py"), key=lambda c: (c.parent.name != "own", c.name))
     if a.cases:
         cases = [c for c in cases if c.stem in a.cases]
     rows = []
