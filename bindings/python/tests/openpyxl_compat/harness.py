@@ -224,6 +224,9 @@ def main():
             rows.append((case.stem, "fail", f"upstream run failed: {uerr[-200:]}"))
             continue
         if cs == "unsupported":
+            if m.get("KNOWN_UNSUPPORTED") and m["KNOWN_UNSUPPORTED"] in cerr:
+                rows.append((case.stem, "known", f"compat raises UnsupportedFeatureError: {m['KNOWN_UNSUPPORTED']} (ADR section 10)"))
+                continue
             rows.append((case.stem, "unsupported", cerr.replace("UNSUPPORTED: ", "").splitlines()[0][:110]))
             continue
         if cs == "refused":
