@@ -5,6 +5,7 @@ compat: maps ``openpyxl`` and every public upstream submodule onto ``ooxml_rs.op
 import importlib
 import runpy
 import sys
+from pathlib import Path
 
 mode, case, harness_dir = sys.argv[1:4]
 sys.path.insert(0, harness_dir)
@@ -18,8 +19,16 @@ if mode == "compat":
     unsupported = opx.UnsupportedFeatureError
 else:
     unsupported = ()
+init = {}
+if Path(case).parent.name == "upstream":  # ADR-0039 section 9: documentation examples `print`; record what they print
+    from compat_harness import record
+
+    def _print(*args, **kw):
+        record("print", list(args))
+
+    init["print"] = _print
 try:
-    runpy.run_path(case, run_name="__main__")
+    runpy.run_path(case, init_globals=init, run_name="__main__")
 except BaseException as e:  # noqa: BLE001
     if unsupported and isinstance(e, unsupported):
         print(f"UNSUPPORTED: {e}", file=sys.stderr)

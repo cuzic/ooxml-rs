@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from ..exceptions import unsupported
+from ._base import Color
 
 _RGB = re.compile(r"^([A-Fa-f0-9]{8}|[A-Fa-f0-9]{6})$")
 _UNDERLINE = (None, "single", "double", "singleAccounting", "doubleAccounting")
@@ -13,7 +14,7 @@ _NO_NATIVE = ("charset", "family", "scheme", "vertAlign", "outline", "shadow", "
 
 
 class Font:
-    __slots__ = ("name", "sz", "b", "i", "u", "strike", "color", "charset", "family", "scheme", "vertAlign",
+    __slots__ = ("name", "sz", "b", "i", "u", "strike", "_color", "charset", "family", "scheme", "vertAlign",
                  "outline", "shadow", "condense", "extend")
 
     def __init__(self, name=None, sz=None, b=None, i=None, charset=None, u=None, strike=None, color=None,
@@ -28,16 +29,22 @@ class Font:
         strike = strikethrough if strikethrough is not None else strike
         if u not in _UNDERLINE:
             raise ValueError(f"Value must be one of {set(_UNDERLINE[1:])}")
+        if isinstance(color, Color):  # a colour read from a style (pr829 M1)
+            color = color.rgb
         if isinstance(color, str) and not _RGB.match(color):
             raise ValueError("Colors must be aRGB hex values")
         s = object.__setattr__
-        for k, v in dict(name=name, sz=sz, b=b, i=i, u=u, strike=strike, color=color, charset=charset,
+        for k, v in dict(name=name, sz=sz, b=b, i=i, u=u, strike=strike, _color=color, charset=charset,
                          family=family, scheme=scheme, vertAlign=vertAlign, outline=outline, shadow=shadow,
                          condense=condense, extend=extend).items():
             s(self, k, v)
 
     def __setattr__(self, name, value):
         raise AttributeError("Style objects are immutable and cannot be changed. Reassign the style with a copy")
+
+    @property
+    def color(self):
+        return self._color if self._color is None or not isinstance(self._color, str) else Color.of(self._color)
 
     size = property(lambda s: s.sz)
     bold = property(lambda s: s.b)
@@ -46,7 +53,7 @@ class Font:
     strikethrough = property(lambda s: s.strike)
 
     def __repr__(self):
-        return "Font(" + ", ".join(f"{k}={getattr(self, k)!r}" for k in self.__slots__ if getattr(self, k) is not None) + ")"
+        return "Font(" + ", ".join(f"{k.lstrip('_')}={getattr(self, k.lstrip('_'))!r}" for k in self.__slots__ if getattr(self, k.lstrip("_")) is not None) + ")"
 
     def _native_fields(self):
         """Keywords of the native ``set_declared_font``; raises for a field it cannot write."""
@@ -57,8 +64,8 @@ class Font:
         for k in ("b", "i", "strike"):
             if getattr(self, k) is False:
                 raise unsupported(f"Font.{k}=False")
-        if self.color is not None and not isinstance(self.color, str):
+        if self._color is not None and not isinstance(self._color, str):
             raise unsupported("Font.color of a Color object")
-        color = self.color if self.color is None or len(self.color) == 8 else "00" + self.color  # upstream: 6 digits get alpha 00
+        color = self._color if self._color is None or len(self._color) == 8 else "00" + self._color  # upstream: 6 digits get alpha 00
         return dict(name=self.name, size=self.sz, bold=bool(self.b), italic=bool(self.i), strike=bool(self.strike),
                     underline=self.u, color=color)

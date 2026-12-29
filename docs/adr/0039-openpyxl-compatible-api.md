@@ -404,6 +404,12 @@ values), so:
   `xfId ≠ 0`, i.e. under a named cell style, is read too — its own groups as written, the same as
   upstream, which reads `cellXfs` and does not merge the named style); assigning to its attributes
   raises `AttributeError` with upstream's message.
+- Colours are **given** as `RRGGBB`/`AARRGGBB` strings and **read** as a read-only `Color` value
+  (`Font.color`, `PatternFill.fgColor`/`bgColor` and `start_color`/`end_color`, `Side.color`) with
+  `.rgb` (the ARGB string as upstream gives it, `'0000FF00'` for `"00FF00"`), `.type == "rgb"` and
+  `.tint == 0.0`; `.theme`, `.indexed`, `.auto` and any other attribute raise
+  `UnsupportedFeatureError`. Two such values are equal when their `rgb` is equal (not to a `str`).
+  Constructing a `Color` stays refused (C2).
 - Assigning `cell.font = Font(...)` replaces the cell's whole font group, as upstream (fields left
   `None` are absent, not inherited). This is one Journal style patch op per group (G-W1, G-W1b).
   A `Font` without `name` or `size` (`Font(bold=True)`, upstream's most common call, writing
@@ -509,7 +515,7 @@ oracle coverage where ADR-0024's oracles apply (Part A ops are already in oracle
 
 - **Corpus:** `bindings/python/tests/openpyxl_compat/corpus/`:
   - `upstream/` — documentation examples (MIT, `NOTICE` with source URLs and the openpyxl
-    licence); vendored by the owner (tracking issue).
+    licence); vendored (24 cases from the M1 pages, see the post-acceptance note).
   - `own/` — boundary cases written here (value binding, date formats, style replacement, merges
     over values, structure with references, sheet renames).
   Each case is a Python script that imports `openpyxl` and writes `OUT` (a path from the
@@ -585,6 +591,8 @@ fields; a difference without an entry is a harness `fail`.
 | `freeze_panes = …` on a sheet whose first `sheetView` has `workbookViewId` ≠ 0 | writes the first view | `UnsupportedFeatureError` before any write | the native writes view 0 (note on `freeze_panes`) |
 | `ColumnDimension`/`RowDimension` fields other than width, height, hidden (`outline_level`, `collapsed`, `bestFit`, `style`, `group()`) | read and written | `UnsupportedFeatureError` at the access | § 5 |
 | `Alignment(indent=1.5)` (also `relativeIndent`, `readingOrder`) assigned to a cell | written as given | `UnsupportedFeatureError`, nothing changed | the native writes integers |
+| `wb.save(path)` while a handle is open on the target file (the tutorial's `NamedTemporaryFile` example, u05) | the file is truncated and rewritten in place; the handle reads the new bytes | the file is replaced (temporary file and rename); the handle reads nothing | the native atomic save (ADR-0023); no partial file is ever visible |
+| Upstream documentation examples using features outside M1: `Workbook.template`, `utils.FORMULAE`, `Workbook.iso_dates`, `Worksheet.ORIENTATION_LANDSCAPE` (page setup), `NamedStyle`, `formula.Tokenizer`, `formula.translate.Translator` (u04, u08, u10, u17, u18, u22, u23) | work | `UnsupportedFeatureError`, nothing changed | § 6 fail closed; candidates for M2 |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
@@ -660,6 +668,16 @@ texts are kept below for the record.
   per-sheet weak registry of proxies and a shift rule matching ADR-0018 (including deleted cells);
   can follow later without breaking (A)'s users, since it only turns errors into successes.
   (C) leave it as a silent known difference: rejected by § 6.
+
+## Post-acceptance notes
+
+- **Upstream corpus vendored:** `corpus/upstream/` holds 24 cases adapted from the openpyxl 3.1.5
+  documentation pages in M1 scope (tutorial, usage, simple_formulae, datetime, styles,
+  editing_worksheets, formula), with `NOTICE` (sources, MIT licence, adaptations, snippets and
+  pages not vendored). `runner.py` wraps `print` into `record` for these cases only. Found by the
+  corpus: `create_sheet` accepts a negative `index` as upstream's `list.insert` (u01); colour reads
+  now give a read-only `Color` with `.rgb` instead of a `str` (u13, see § 4); `styles.Fill` is
+  importable (base class of `PatternFill`, u14).
 
 ## Sources
 

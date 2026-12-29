@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=30, known=22, unsupported=0, fail=0 (total 52)
+pass=39, known=37, unsupported=0, fail=0 (total 76)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -61,6 +61,30 @@ pass=30, known=22, unsupported=0, fail=0 (total 52)
 | c50_freeze_panes | pass |  |
 | c51_freeze_fixture | pass |  |
 | c52_unmerge_fixture | pass |  |
+| u01_tutorial_create_sheets | pass |  |
+| u02_tutorial_cells | pass |  |
+| u03_tutorial_data_storage | pass |  |
+| u04_tutorial_save_template | known | compat raises UnsupportedFeatureError: Workbook.template (ADR section 10) |
+| u05_tutorial_save_stream | known | wb.save(path) replaces the file (temporary file and rename): a handle opened on the old file before the save reads nothing; upstream truncates and rewrites the  |
+| u06_tutorial_load | pass |  |
+| u07_usage_tree_data | pass |  |
+| u08_formulae_simple | known | compat raises UnsupportedFeatureError: FORMULAE (ADR section 10) |
+| u09_formulae_array | known | compat raises UnsupportedFeatureError: ArrayFormula (ADR section 10) |
+| u10_datetime_iso_epoch | known | compat raises UnsupportedFeatureError: iso_dates (ADR section 10) |
+| u11_styles_defaults | known | compat raises UnsupportedFeatureError: Protection (ADR section 10) |
+| u12_styles_cell_styles | known | compat raises UnsupportedFeatureError: Color (ADR section 10) |
+| u13_styles_colours | pass |  |
+| u14_styles_apply_rows_columns | known | compat raises UnsupportedFeatureError: ColumnDimension.font (ADR section 10) |
+| u15_styles_merged | known | compat raises UnsupportedFeatureError: GradientFill (ADR section 10) |
+| u16_styles_number_formats | pass |  |
+| u17_styles_page_setup | known | compat raises UnsupportedFeatureError: ORIENTATION_LANDSCAPE (ADR section 10) |
+| u18_styles_named_style | known | compat raises UnsupportedFeatureError: NamedStyle (ADR section 10) |
+| u19_editing_insert_delete | pass |  |
+| u20_editing_move_range | known | compat raises UnsupportedFeatureError: move_range (ADR section 10) |
+| u21_editing_merge | pass |  |
+| u22_formula_tokenizer | known | compat raises UnsupportedFeatureError: Tokenizer (ADR section 10) |
+| u23_formula_translator | known | compat raises UnsupportedFeatureError: Translator (ADR section 10) |
+| u24_styles_colours_indexed_theme | known | compat raises UnsupportedFeatureError: Color (ADR section 10) |
 
 ## Supported attributes (M1, unit C1)
 
