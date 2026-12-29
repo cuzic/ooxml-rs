@@ -1191,3 +1191,42 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   default-type join flipped to user type; the dangling-index `>=`
   weakened to `>`; the reorder guard weakened; the leading-null guard and
   the SectionsOnLoad condition disabled; the application boundary zeroed.
+
+### M1 unit 6 (slide background and slide number)
+
+- Plan slides gain `background` (`{ solid: { rgb | scheme, alpha? } }`; image
+  backgrounds are m1u10) and `slideNumber` (`{ rect, align, body, run }`).
+  Rust applies them with `SlideMut::set_background` and `add_slide_number`
+  (always with an explicit rect), then paragraph `align`, body
+  `anchor`/`insets`, and `format_range` over the field's cached text for the
+  run. New refusal paths sit under `/slides/N/background` and
+  `/slides/N/slideNumber` with the existing codes (`InvalidPlan`,
+  `ValueOutOfRange`, `InvalidXmlChar`); each refusal test asserts the loaded
+  base is unchanged.
+- JS contracts `slide.background` (`color`, `transparency`) and
+  `slide.slideNumber` (`x y w h`, `align`, `bold`, `color`, `fontFace`,
+  `fontSize`, `margin`, `valign`) mirror the upstream sldNum output
+  (`src/gen-xml.ts:698-749`): `x`/`y` default to 0, `w`/`h` to 800000/300000
+  EMU (a numeric 0 too, `:710-711`), the margin array is top/right/bottom/left
+  (unlike text margins at `:397-400`), `fontSize: 0` behaves as missing, and
+  the size block defaults to 12 pt when a colour or face is set (`:734-739`).
+  `fontFace` sets the Latin, East Asian and complex-script typefaces (`:737`).
+  Anything else is `UNSUPPORTED_OPTION`; `align: 'justify'` (silently `l`
+  upstream, `:742-745`), a non-boolean `bold`, and a missing background
+  `color` (warn-and-black upstream) are `INVALID_VALUE`.
+- Known differences from upstream: run formatting is written on the field's
+  `a:rPr` instead of the list style's `a:defRPr` (same rendering; §3 allows
+  no `lstStyle` API); `slide.bkgd` is refused with `UNSUPPORTED_API`
+  (deprecated since v3.3.0, `src/slide.ts:86-92` — its string form works
+  upstream but its object form is silently ignored, and a stale string
+  clobbers a newer `background` in `src/gen-objects.ts:1144-1153`, so
+  neither is reproduced); the slide number is not copied into the master
+  and default layout (already listed under output quirks). `slide.color`
+  (the default text colour fallback, `src/gen-objects.ts:1013`) is out of
+  scope and stays refused.
+- The `slide.background` and `slide.slideNumber` getters return the assigned
+  options deeply frozen (mutation throws `TypeError`): upstream serializes
+  the getter object itself at export (`src/slide.ts:80-154`), while this API
+  normalizes at assignment, so a mutable getter would let reads diverge from
+  the written deck. The `.d.ts` marks the option fields `readonly` (a known
+  difference from upstream's mutable types).

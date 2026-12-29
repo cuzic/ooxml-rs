@@ -1,4 +1,4 @@
-import { check, options, PptxGenJSCompatError, shapeObject, textObject } from './normalize.mjs';
+import { backgroundProp, check, options, PptxGenJSCompatError, shapeObject, slideNumberProp, textObject } from './normalize.mjs';
 import { ShapeType } from './presets.mjs';
 
 export { PptxGenJSCompatError };
@@ -29,12 +29,45 @@ function facade(target, scope) {
   });
 }
 
-// src/slide.ts:135-140,202-204,241-244; src/gen-xml.ts:1579-1582
+// Upstream serializes the getter object itself at export, so mutating a
+// returned object changes the output there (src/slide.ts:80-154). Here the
+// plan is normalized at assignment, so a mutable getter would split state:
+// reads would change while the recorded plan (and the written deck) would
+// not. Freeze the input-shaped copy deeply instead; mutations throw a
+// TypeError in modules (strict mode) and the plan stays untouched.
+function deepFreeze(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+// src/slide.ts:80-154; src/gen-xml.ts:1579-1582
 function slideModel(record, size) {
   const objects = record.objects;
+  // Getters return the assigned options in input shape, as upstream does,
+  // but deeply frozen (see deepFreeze); the normalized plan lives on the
+  // record. `bkgd` stays refused: its string form is a deprecated alias of
+  // `background` (src/slide.ts:86-92) and its object form is silently
+  // ignored upstream, which §5 forbids.
+  let backgroundSrc = null, slideNumberSrc = null;
   return facade({
     get hidden() { return record.hidden; },
     set hidden(value) { record.hidden = check(typeof value === 'boolean', 'slide.hidden', undefined, value); },
+    get background() { return backgroundSrc; },
+    set background(value) {
+      // null clears the setting, as upstream (src/slide.ts:108-112).
+      const { plan, src } = value === null ? { plan: null, src: null } : backgroundProp(value);
+      record.background = plan;
+      backgroundSrc = deepFreeze(src);
+    },
+    get slideNumber() { return slideNumberSrc; },
+    set slideNumber(value) {
+      const { plan, src } = value === null ? { plan: null, src: null } : slideNumberProp(value, size);
+      record.slideNumber = plan;
+      slideNumberSrc = deepFreeze(src);
+    },
     addNotes(text) {
       check(typeof text === 'string', 'slide.addNotes', 'text', text);
       record.notes = ((record.notes ?? '') + text).replace(/\r*\n/g, '\r\n');
@@ -271,7 +304,7 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           const { name, part } = backend.blankDeckInfo.masters[0].layouts[6];
           const existing = { master: 0, layout: 6, name, part };
           const record = {
-            layout: { existing }, hidden: false, notes: null,
+            layout: { existing }, hidden: false, background: null, slideNumber: null, notes: null,
             section: sectionOf(sections, sectionTitle), objects: [],
           };
           slides.push(record);
