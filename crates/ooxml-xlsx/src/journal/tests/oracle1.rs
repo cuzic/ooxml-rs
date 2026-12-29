@@ -336,7 +336,10 @@ fn sheet_g_s() -> impl Strategy<Value = SheetG> {
 
 /// What a coverage test draws more often than the oracles do (#791): its arm of the structural
 /// slot (and the slot itself), or only the Thread fixture. What the test counts is then drawn
-/// well above its floor, so adding or reweighting another arm does not push it under.
+/// well above its floor, so adding or reweighting another arm does not push it under. The focused
+/// tests floor what follows a draw (accepted, refused, inherited marks, GUIDs, B2's path);
+/// `the_oracles_generators_draw_every_arm` floors how often the oracles' own generators draw
+/// each arm (PR #805 M1).
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Focus {
     Structural,
@@ -1873,6 +1876,55 @@ fn the_generated_chart_sheets_are_accepted_and_kill_the_stale_cache_mutant() {
     assert!(killed >= 5, "the stale-cache mutant survives the generated cases: {killed}");
 }
 
+/// PR #805 M1, M2: the oracles' own generators (`structural_case_s`, its `fault_s`), drawn only
+/// (no drive), draw each arm the focused coverage tests count, and every fault step, at a floor
+/// about a third of what they draw (#791: hundreds of draws, so another arm's change does not
+/// push them under); the focused tests then floor what follows a draw.
+#[test]
+fn the_oracles_generators_draw_every_arm() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let mut n: HashMap<&'static str, u32> = HashMap::new();
+    let mut steps = [0u32; ALL_STEPS.len()];
+    for _ in 0..480 {
+        let case = structural_case_s().new_tree(&mut runner).unwrap().current();
+        if let Some((_, k, _)) = case.fault {
+            steps[usize::from(k) % ALL_STEPS.len()] += 1;
+        }
+        let thread = matches!(case.fx, Fx::Thread);
+        for op in &case.ops {
+            let arm = match op {
+                GenOp::Structural(_) => "structural",
+                GenOp::SheetOp(g) if g.kind % 10 >= 8 => "copy",
+                GenOp::Names(_) => "name",
+                GenOp::Barrier(BGen::TabColor { .. }) => "tab colour",
+                GenOp::Barrier(BGen::Thread(THREAD_B2)) if thread => "B2's thread",
+                GenOp::Table(g) if (1..=3).contains(&(g.kind % 8)) => "table rename",
+                GenOp::Table(g) if (4..=6).contains(&(g.kind % 8)) => "column rename",
+                _ => continue,
+            };
+            *n.entry(arm).or_default() += 1;
+        }
+    }
+    println!("drawn in 480 cases: {n:?}; fault steps {steps:?}");
+    for (arm, floor) in [
+        ("structural", 150),
+        ("copy", 60),
+        ("name", 50),
+        ("tab colour", 50),
+        ("table rename", 35),
+        ("column rename", 35),
+        ("B2's thread", 20),
+    ] {
+        let got = n.get(arm).copied().unwrap_or(0);
+        assert!(got >= floor, "{arm} drawn {got} times (floor {floor}): {n:?}");
+    }
+    // `fault_s` draws every step (none without `fault-injection`)
+    #[cfg(feature = "fault-injection")]
+    assert!(steps.iter().all(|&k| k >= 3), "fault steps drawn {steps:?}");
+}
+
 /// The structural generator draws both axes, insert and delete, and its ops
 /// are accepted and refused (and reaches the probe).
 #[test]
@@ -2018,7 +2070,8 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
     let mut content = 0;
     // #791: a fault of every step waits from the first case (a draw's fault joins behind them), so
     // each step fires early instead of on the stream's first draw of it (`RangeFeature` first
-    // fired past case 384 without them)
+    // fired past case 384 without them); that `fault_s` draws every step is floored in
+    // `the_oracles_generators_draw_every_arm` (PR #805 M2)
     let mut carried: FaultQueue = (0..ALL_STEPS.len() as u8).map(|k| (0, k, k % 2 == 0)).collect();
     // ADR-0039 G-W7 added a barrier arm: the deterministic stream moved, the floors need more cases
     for _ in 0..640 {
