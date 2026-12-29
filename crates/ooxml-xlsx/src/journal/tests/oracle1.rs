@@ -1886,12 +1886,8 @@ fn the_oracles_generators_draw_every_arm() {
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
     let mut n: HashMap<&'static str, u32> = HashMap::new();
-    let mut steps = [0u32; ALL_STEPS.len()];
     for _ in 0..480 {
         let case = structural_case_s().new_tree(&mut runner).unwrap().current();
-        if let Some((_, k, _)) = case.fault {
-            steps[usize::from(k) % ALL_STEPS.len()] += 1;
-        }
         let thread = matches!(case.fx, Fx::Thread);
         for op in &case.ops {
             let arm = match op {
@@ -1907,7 +1903,7 @@ fn the_oracles_generators_draw_every_arm() {
             *n.entry(arm).or_default() += 1;
         }
     }
-    println!("drawn in 480 cases: {n:?}; fault steps {steps:?}");
+    println!("drawn in 480 cases: {n:?}");
     for (arm, floor) in [
         ("structural", 150),
         ("copy", 60),
@@ -1920,7 +1916,16 @@ fn the_oracles_generators_draw_every_arm() {
         let got = n.get(arm).copied().unwrap_or(0);
         assert!(got >= floor, "{arm} drawn {got} times (floor {floor}): {n:?}");
     }
-    // `fault_s` draws every step (none without `fault-injection`)
+    // `fault_s` draws every step (none without `fault-injection`): 1,200 more cases, so the
+    // rarest steps (1 in 17 of a case's fault, a third of the cases) are drawn about 23 times
+    // (PR #805 round 2 n1)
+    let mut steps = [0u32; ALL_STEPS.len()];
+    for _ in 0..1200 {
+        if let Some((_, k, _)) = structural_case_s().new_tree(&mut runner).unwrap().current().fault {
+            steps[usize::from(k) % ALL_STEPS.len()] += 1;
+        }
+    }
+    println!("fault steps drawn in 1,200 cases: {steps:?}");
     #[cfg(feature = "fault-injection")]
     assert!(steps.iter().all(|&k| k >= 3), "fault steps drawn {steps:?}");
 }
@@ -1934,7 +1939,7 @@ fn the_structural_generator_accepts_and_refuses_structural_ops() {
     let mut runner = TestRunner::deterministic();
     let (mut drawn, mut accepted) = (0usize, 0usize);
     let mut kinds = std::collections::HashSet::new();
-    // the structural arm drawn more often (#791): 100 cases (180 on the oracles' generator)
+    // the structural arm drawn more often (#791): 100 cases (240 on the oracles' generator)
     for _ in 0..100 {
         let case = focused_case_s(Some(Focus::Structural)).new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|o| matches!(o, GenOp::Structural(_))).count();
@@ -2011,7 +2016,7 @@ fn a_delete_of_b2_after_its_thread_is_removed() {
 }
 
 /// #761: the structural generator reaches the path above (on the deterministic seed, 10 of
-/// 300 cases over every fixture, and 5 to 11 on seven ChaCha seeds; #791: 15 of 240 on the
+/// 300 cases over every fixture, and 5 to 11 on seven ChaCha seeds; #791: 28 of 240 on the
 /// Thread fixture only; with the removal at `B2` taken out, or only inserts at `B2`, or the
 /// Thread fixture's cases not split, none).
 #[test]
