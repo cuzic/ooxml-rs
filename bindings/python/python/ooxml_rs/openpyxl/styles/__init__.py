@@ -1,3 +1,4 @@
+from ._base import Color
 from .alignment import Alignment
 from .borders import Border, Side
 from .fills import Fill, PatternFill

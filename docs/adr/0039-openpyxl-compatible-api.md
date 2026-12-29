@@ -398,19 +398,22 @@ values), so:
 
 ### 4. Styles
 
-- `ooxml_rs.openpyxl.styles` defines immutable value classes with upstream's constructor keywords
+- `ooxml_rs.openpyxl.styles` defines style value classes (**mutable** while not attached to a cell, frozen
+  when a cell read returns them; M2 V, below) with upstream's constructor keywords
   and aliases (`b`/`bold`, `sz`/`size`, `u`/`underline`, …) and `.copy(**kw)`. Every field
   defaults to `None` = **absent**, as upstream. Reading `cell.font` returns such a value built
   from the cell's resolved style (G-R1: per cell, per group, absent fields stay `None`; an `xf` with
   `xfId ≠ 0`, i.e. under a named cell style, is read too — its own groups as written, the same as
-  upstream, which reads `cellXfs` and does not merge the named style); assigning to its attributes
-  raises `AttributeError` with upstream's message.
+  upstream, which reads `cellXfs` and does not merge the named style); assigning to an attribute of a
+  value a cell read returned raises `AttributeError` with upstream's message. A value a script built (or
+  `copy()`ed) is mutable, as upstream's plain style objects are; assigning it to a cell writes it at
+  once, so it is a snapshot and a later change to the value does not reach the cell.
 - Colours are **given** as `RRGGBB`/`AARRGGBB` strings and **read** as a read-only `Color` value
   (`Font.color`, `PatternFill.fgColor`/`bgColor` and `start_color`/`end_color`, `Side.color`) with
   `.rgb` (the ARGB string as upstream gives it, `'0000FF00'` for `"00FF00"`), `.type == "rgb"` and
   `.tint == 0.0`; `.theme`, `.indexed`, `.auto` and any other attribute raise
   `UnsupportedFeatureError`. Two such values are equal when their `rgb` is equal (not to a `str`).
-  Constructing a `Color` stays refused (C2).
+  A `Color` may be constructed with theme, indexed or auto too (M2 C).
 - Assigning `cell.font = Font(...)` replaces the cell's whole font group, as upstream (fields left
   `None` are absent, not inherited). This is one Journal style patch op per group (G-W1, G-W1b).
   A `Font` without `name` or `size` (`Font(bold=True)`, upstream's most common call, writing
@@ -592,6 +595,7 @@ fields; a difference without an entry is a harness `fail`.
 | `freeze_panes = …` on a sheet whose first `sheetView` has `workbookViewId` ≠ 0 | writes the first view | `UnsupportedFeatureError` before any write | the native writes view 0 (note on `freeze_panes`) |
 | `ColumnDimension`/`RowDimension` fields other than width, height, hidden (`outline_level`, `collapsed`, `bestFit`, `style`, `group()`) | read and written | `UnsupportedFeatureError` at the access | § 5 |
 | `Alignment(indent=1.5)` (also `relativeIndent`, `readingOrder`) assigned to a cell | written as given | `UnsupportedFeatureError`, nothing changed | the native writes integers |
+| A style value changed after it was assigned to a cell (`cell.font = ft; ft.name = "x"`) | the cell reads and saves the changed value (the style array holds the same object) | the cell keeps the value as assigned (a snapshot) | the rule of § "M2 scope" row 3b; c59 |
 | `wb.save(path)` while a handle is open on the target file (the tutorial's `NamedTemporaryFile` example, u05) | the file is truncated and rewritten in place; the handle reads the new bytes | the file is replaced (temporary file and rename); the handle reads nothing | the native atomic save (ADR-0023); no partial file is ever visible |
 | Upstream documentation examples using features outside M1: `Workbook.template`, `Workbook.iso_dates`, `NamedStyle` (u04, u10, u18) | work | `UnsupportedFeatureError`, nothing changed | § 6 fail closed; candidates for M2 |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
@@ -624,7 +628,7 @@ another gap, noted per case).
 | 1 | **S-R style reads**: `cell.font`, `.fill`, `.border`, `.alignment` read through G-R1 `cell_styles` (already exposed); colours read as `Color` with `.theme`/`.tint`/`.indexed`/`.auto` too; a `"not_expressible"` group raises `UnsupportedFeatureError` | none (no M1 corpus case reads a style) | none | **An M1 gap**: § 4 specified the reads (G-R1) but C2 wired only the writes, and the corpus did not read a style, so the M1 bar did not catch it. First because real scripts read styles (`copy(cell.font)`). Own corpus cases for each group, a theme colour and a named-style cell (`xfId ≠ 0`). |
 | 2 | **F formula utilities**: `openpyxl.utils.FORMULAE`, `openpyxl.formula.Tokenizer`, `openpyxl.formula.translate.Translator` | u08, u22, u23 (3) | none | Pure functions over strings in upstream (`utils/formulas.py`, `formula/tokenizer.py`, `formula/translate.py`), vendored from 3.1.5 with the MIT notice (as the corpus, § 9). No workbook state, so no ooxml-rs semantics to decide. |
 | 3 | **C `Color` objects**: `Color(rgb=…)` given anywhere a colour is accepted; `Color(theme=…, tint=…)`, `Color(indexed=…)` | u24 (1) | theme/indexed **writes**: the binding's `color_arg` takes rgb strings only, so the binding (and the Journal setters, if they lack the forms G-R1 reads) need the theme/indexed/auto forms | constructing the values (all u24 needs) is python-only. |
-| 3b | **V style values as upstream objects**: `copy(Font(...))`, `font.copy(...)` and attribute assignment on a style value that is not attached to a cell (upstream's plain style objects are mutable; only the cell's proxy is immutable) | u12 (1, with 3) | none | changes § 4's "immutable value classes": a value becomes a snapshot when assigned to a cell, so a later change to it does not reach the cell (as upstream, which copies on assignment). |
+| 3b | **V style values as upstream objects**: `copy(Font(...))`, `font.copy(...)` and attribute assignment on a style value that is not attached to a cell (upstream's plain style objects are mutable; only the cell's proxy is immutable) | u12 (1, with 3) | none | changes § 4's "immutable value classes": a value becomes a snapshot when assigned to a cell, so a later change to it does not reach the cell (upstream does not copy, see the M2 C/V note). |
 | 4 | **P cell `Protection`** (`locked`, `hidden`) read and write | u11 (0: stays known) | a G-W setter for the `xf` protection group (read exists: `registry/read.rs` `protection_from_node`) | u11 then stops at further refusals: `Font(bold=False, …)` (native writes no `val="0"`), `Border(diagonal_direction=…, vertical=…, horizontal=…)`, a colour-only `Side` and `PatternFill`. Each needs its own native form; listed here, not scheduled. |
 | 5 | **G `GradientFill`** | u15 (1) | gradient write in `set_fill` (read exists: `gradient_from_node`) | |
 | 6 | **D row/column styles**: `column_dimensions[c].font`/`.fill`…, `row_dimensions[r].font`… | u14 (1) | `<col style>`/`<row s customFormat>` setters (`layout.rs` has style-index setters; Journal and binding exposure needed) | uses the style writers. |
@@ -736,6 +740,25 @@ texts are kept below for the record.
   (`openpyxl/utils/formulas.py`, `formula/tokenizer.py`, `formula/translate.py`; pure Python, MIT, `NOTICE`
   beside them), unchanged but for imports. `Translator` uses this layer's `utils.cell` functions. u08, u22 and u23 now
   pass; their `KNOWN_UNSUPPORTED` lines are removed.
+
+- **M2 C/V (colour writes, Excel-made fonts, mutable values; #824).** *C:* `Color(theme=, tint=)`,
+  `Color(indexed=)` and `Color(auto=True)` are written in `Font.color`, `PatternFill.fgColor`/`bgColor` and
+  `Side.color`: the binding's `color_arg` also takes `{"theme": n, "tint": t}`, `{"indexed": n}` and
+  `{"auto": True}` (the shape `cell_styles` reads); the Rust `Color` and the Journal setters already had the forms,
+  so no Rust op changed. `set_declared_font` also takes `family`, `scheme`, `charset`, `vert_align`, `condense` and
+  `extend` (the Rust `Font` has them; the last two need their `DECLARED_FONT_*` bit, which the binding sets), so
+  `ws["B1"].font = ws["A1"].font` works for fonts of Excel-made files (pr837 m1). Still refused, before any change:
+  `Font.outline`/`shadow` (no Rust `Font` field; the bits are read, never written), an explicit `False` for
+  `b`/`i`/`strike`/`condense`/`extend` (`val="0"`; the Rust `Font` holds `bool`s, so it needs a tri-state type: a later
+  decision), a non-integral `family` and a `charset` outside 0 to 255. A solid fill's background `indexed 64` and a
+  side colour `auto` are still written as "none" (the native writes them itself, same bytes). *V (§ 4 changed):*
+  style values are no longer immutable classes. Those built by a script, or copied with `copy()` or `.copy(**kw)`, take
+  attribute assignment (rebuilt through the constructor, so aliases and validation are upstream's); those a cell read
+  returns, with the values they hold, are frozen and raise upstream's message. Assigning a value to a cell writes
+  it at once (a snapshot). **Correction:** upstream does not copy on assignment: `cell.font = ft; ft.name = "x"` changes what
+  the cell reads and writes (the style array holds the same object; observed with 3.1.5 in c57 while it still mutated), a quirk that
+  only reaches a cell by luck of hashing. Here the later change does not reach the cell, the rule of § "M2 scope" row 3b (line lead); no script that is
+  right on upstream depends on the other behaviour. `Color` stays immutable (upstream's is mutable: a gap, no corpus case). u12 and u24 pass.
 
 - **M2 L (page setup).** `ws.page_setup` returns a live `worksheet.page.PrintPageSetup` over the sheet's
   `pageSetup`; `orientation`, `paperSize`, `scale`, `fitToWidth`, `fitToHeight` and `fitToPage` (the

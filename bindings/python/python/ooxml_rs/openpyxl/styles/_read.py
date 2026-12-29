@@ -49,4 +49,4 @@ def build(group, st):
     d = st[group]
     if d == "not_expressible":
         raise unsupported(f"Cell.{group} of a style the Rust types cannot represent")
-    return _BUILD[group](d)
+    return _BUILD[group](d)._freeze()  # a read is upstream's StyleProxy: immutable

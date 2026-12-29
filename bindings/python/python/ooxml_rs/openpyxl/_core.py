@@ -554,6 +554,8 @@ class Worksheet:
         with wb._state_lock:
             self._check()
             self._writable()
+            if rc is None and wb._native.pane(self._name) is None:
+                return  # nothing to unfreeze: upstream changes nothing either
             ids = wb._native.sheet_view_ids(self._name)
             if ids and ids[0] != 0:  # the native writes workbookViewId 0, upstream the first sheetView
                 raise unsupported("freeze_panes on a sheet whose first sheetView is not workbookViewId 0")

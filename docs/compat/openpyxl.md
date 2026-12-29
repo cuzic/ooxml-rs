@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=48, known=33, unsupported=0, fail=0 (total 81)
+pass=51, known=32, unsupported=0, fail=0 (total 83)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -66,6 +66,8 @@ pass=48, known=33, unsupported=0, fail=0 (total 81)
 | c55_style_reads_written | pass |  |
 | c56_style_reads_in_session | pass |  |
 | c57_page_setup_fixture | pass |  |
+| c58_style_copy_fixture_theme | pass |  |
+| c59_style_assign_then_mutate | known | a style value changed after `cell.font = ft` reaches the cell upstream (it holds the same object); ooxml-rs writes at assignment, so the cell keeps the value as |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
@@ -77,7 +79,7 @@ pass=48, known=33, unsupported=0, fail=0 (total 81)
 | u09_formulae_array | known | compat raises UnsupportedFeatureError: ArrayFormula (ADR section 10) |
 | u10_datetime_iso_epoch | known | compat raises UnsupportedFeatureError: iso_dates (ADR section 10) |
 | u11_styles_defaults | known | compat raises UnsupportedFeatureError: Protection (ADR section 10) |
-| u12_styles_cell_styles | known | compat raises UnsupportedFeatureError: Color (ADR section 10) |
+| u12_styles_cell_styles | pass |  |
 | u13_styles_colours | pass |  |
 | u14_styles_apply_rows_columns | known | compat raises UnsupportedFeatureError: ColumnDimension.font (ADR section 10) |
 | u15_styles_merged | known | compat raises UnsupportedFeatureError: GradientFill (ADR section 10) |
@@ -89,7 +91,7 @@ pass=48, known=33, unsupported=0, fail=0 (total 81)
 | u21_editing_merge | pass |  |
 | u22_formula_tokenizer | pass |  |
 | u23_formula_translator | pass |  |
-| u24_styles_colours_indexed_theme | known | compat raises UnsupportedFeatureError: Color (ADR section 10) |
+| u24_styles_colours_indexed_theme | pass |  |
 
 ## Supported attributes (M1, unit C1)
 

@@ -6,7 +6,6 @@ import os
 OUT = os.environ["OUT"]
 FIXDIR = os.environ["FIXDIR"]
 
-KNOWN_UNSUPPORTED = "Color"  # ADR-0039 C2: a Color object is refused
 from openpyxl.styles.colors import Color
 c = Color(indexed=32)
 c = Color(theme=6, tint=0.5)

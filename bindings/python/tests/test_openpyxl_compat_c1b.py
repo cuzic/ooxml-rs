@@ -106,8 +106,7 @@ def test_font_assignment_declared_fields():
 
 
 @pytest.mark.parametrize("kw", [
-    {"outline": True}, {"shadow": True}, {"condense": True}, {"extend": True}, {"family": 2},
-    {"scheme": "minor"}, {"charset": 1}, {"vertAlign": "superscript"}, {"bold": False}, {"color": object()},
+    {"outline": True}, {"shadow": True}, {"bold": False}, {"color": object()},  # family/scheme/charset/vertAlign/condense/extend: M2 C
 ])
 def test_font_unrepresentable_refused_unchanged(kw):
     wb = Workbook()
@@ -131,10 +130,10 @@ def test_font_not_a_font_and_read_only():
     assert _bytes(ro) == before
 
 
-def test_font_is_immutable_and_aliased():
+def test_font_is_aliased_and_mutable_until_a_cell_holds_it():  # M2 V
     f = Font(size=11, bold=True, underline="single")
     assert (f.sz, f.b, f.u) == (11, True, "single") and f.size == 11
-    with pytest.raises(AttributeError):
-        f.b = False
+    f.b = False
+    assert f.b is False
     with pytest.raises(ValueError):
         Font(u="wavy")
