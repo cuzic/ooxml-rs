@@ -136,13 +136,15 @@ function choice(map, value, key) {
 }
 
 // src/gen-objects.ts:1069-1071,1093-1095; src/gen-xml.ts:1080-1109
-function body(o) {
-  const { valign = 'middle', wrap = true, fit = 'none' } = o;
-  check(typeof wrap === 'boolean', api, 'wrap', wrap);
+// A placeholder inherits its layout's body properties, so only assigned
+// options are written for it (`inherit`).
+function body(o, inherit = false) {
+  const { valign = inherit ? undefined : 'middle', wrap = inherit ? undefined : true, fit = inherit ? undefined : 'none' } = o;
+  if (wrap !== undefined) check(typeof wrap === 'boolean', api, 'wrap', wrap);
   return {
-    anchor: choice({ top: 't', middle: 'ctr', bottom: 'b' }, valign, 'valign'),
-    wrap: wrap ? 'square' : 'none',
-    autofit: choice({ none: undefined, shrink: 'normal', resize: 'shape' }, fit, 'fit'),
+    anchor: valign === undefined ? undefined : choice({ top: 't', middle: 'ctr', bottom: 'b' }, valign, 'valign'),
+    wrap: wrap === undefined ? undefined : wrap ? 'square' : 'none',
+    autofit: fit === undefined ? undefined : choice({ none: undefined, shrink: 'normal', resize: 'shape' }, fit, 'fit'),
     insets: o.margin === undefined ? undefined : insets(o.margin, api),
   };
 }
@@ -157,15 +159,17 @@ function underline(value, key) {
 
 // src/gen-objects.ts:1013; src/gen-xml.ts:846-857,965-998,1292-1305.
 // Upstream inherits falsy run options, including false flags and zero transparency.
-function style(o, prefix, defaults = {}) {
+function style(o, prefix, defaults = {}, inherit = false) {
   for (const key of ['bold', 'italic', 'breakLine']) {
     if (o[key] !== undefined) check(typeof o[key] === 'boolean', api, prefix + key, o[key]);
   }
   if (o.fontFace !== undefined) check(typeof o.fontFace === 'string', api, prefix + 'fontFace', o.fontFace);
-  const ink = o.color === undefined ? defaults.color || { rgb: '000000' } : color(o.color, api, prefix);
+  // A placeholder run without a colour inherits the layout's (no black default).
+  const ink = o.color === undefined ? defaults.color || (inherit ? undefined : { rgb: '000000' }) : color(o.color, api, prefix);
   const opacity = o.transparency === undefined ? undefined : alpha(o.transparency, api, prefix + 'transparency');
+  if (ink === undefined) check(opacity === undefined, api, prefix + 'transparency', o.transparency);
   return {
-    color: { ...ink, alpha: opacity ?? defaults.color?.alpha },
+    color: ink && { ...ink, alpha: opacity ?? defaults.color?.alpha },
     sz: o.fontSize === undefined || o.fontSize === 0 ? defaults.sz : fontSize(o.fontSize, api, prefix + 'fontSize'),
     font: o.fontFace || defaults.font,
     b: o.bold || defaults.b, i: o.italic || defaults.i,
@@ -351,13 +355,59 @@ function adoptParagraph(paragraph, defaults, own, raw, prefix, indents) {
 
 const NO_BULLET = { value: { none: true }, indentEmu: 0, rawIndent: undefined };
 
+// Extension (ADR-0037 §4, m2): `placeholder: name` or `{ type, idx }` selects
+// one of the chosen layout's placeholders (PptxGenJS: `src/gen-objects.ts`
+// placeholder text via its own layouts). Returns the placeholder's index in
+// `layout.placeholders` and the selector the plan carries.
+const unfilled = ['dt', 'ftr', 'sldNum'];
+function placeholderOf(value, layout) {
+  const list = layout.placeholders;
+  let hits, selector;
+  if (typeof value === 'string') {
+    hits = list.flatMap((p, i) => (p.name === value ? [i] : []));
+    if (hits.length === 1) {
+      const { type, idx } = list[hits[0]];
+      selector = idx === null || idx === undefined ? { type } : { type, idx };
+    }
+  } else {
+    selector = options(api, value, ['type', 'idx'], 'placeholder.');
+    const { type, idx } = selector;
+    check(type !== undefined || idx !== undefined, api, 'placeholder', value);
+    if (type !== undefined) check(typeof type === 'string', api, 'placeholder.type', type);
+    if (idx !== undefined) check(Number.isInteger(idx) && idx >= 0 && idx <= 4294967295, api, 'placeholder.idx', idx);
+    hits = list.flatMap((p, i) => ((type === undefined || p.type === type) && (idx === undefined || p.idx === idx) ? [i] : []));
+    selector = { ...selector };
+  }
+  if (hits.length === 0) throw new PptxGenJSCompatError('NOT_FOUND', api, 'placeholder', value);
+  if (hits.length > 1) throw new PptxGenJSCompatError('AMBIGUOUS', api, 'placeholder', value);
+  if (unfilled.includes(list[hits[0]].type)) {
+    throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, 'placeholder', value);
+  }
+  return { index: hits[0], selector };
+}
+
 // src/slide.ts:241-244; src/gen-xml.ts:1065,1211-1256,1279,1304
-export function textObject(text, input, size, index) {
+// `layout` is the slide's layout (`{ placeholders, used }`; `used` collects the
+// placeholder indices this slide already filled).
+export function textObject(text, input, size, index, layout) {
   const o = options(api, input);
-  const { shape = 'rect' } = o;
-  const object = frame(api, shape, o, size, index);
-  object.body = body(o);
-  const defaults = style(o, '');
+  let object, inherit = false, target;
+  if (o.placeholder !== undefined) {
+    target = placeholderOf(o.placeholder, layout);
+    check(!layout.used.has(target.index), api, 'placeholder', o.placeholder);
+    // The layout supplies geometry and style; overriding them is not in the contract.
+    for (const key of ['x', 'y', 'w', 'h', 'fill', 'line', 'shape']) {
+      if (o[key] !== undefined) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, key, o[key]);
+    }
+    if (o.objectName !== undefined) check(typeof o.objectName === 'string', api, 'objectName', o.objectName);
+    inherit = true;
+    object = { kind: 'shape', name: o.objectName || undefined, placeholder: target.selector, body: body(o, true), paragraphs: [] };
+  } else {
+    const { shape = 'rect' } = o;
+    object = frame(api, shape, o, size, index);
+    object.body = body(o);
+  }
+  const defaults = style(o, '', {}, inherit);
   const paraDefaults = paragraphOpts(o, '');
   const alignments = { left: 'l', center: 'ctr', right: 'r', justify: 'just' };
   if (o.align !== undefined) choice(alignments, o.align, 'align');
@@ -373,7 +423,7 @@ export function textObject(text, input, size, index) {
     check(typeof raw === 'string' || typeof raw === 'number', api, path + 'text', raw);
     const prefix = path + 'options.';
     const r = options(api, opts, 'runOptions', prefix);
-    const run = style(r, prefix, defaults);
+    const run = style(r, prefix, defaults, inherit);
     let rPara = paragraphOpts(r, prefix);
     // src/gen-xml.ts:1206,1279-1284 (checked against 4.0.1 output): in array text only item 0
     // takes the shape bullet (when its own is falsy), later items write buNone under a shape
@@ -411,5 +461,6 @@ export function textObject(text, input, size, index) {
   for (const p of object.paragraphs) {
     if (p.bullet !== undefined) p.bullet = p.bullet.value;
   }
+  if (target) layout.used.add(target.index);
   return object;
 }

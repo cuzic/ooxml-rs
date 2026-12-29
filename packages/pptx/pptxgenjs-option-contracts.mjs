@@ -6,9 +6,11 @@ export const contracts = {
   'pres.defineLayout': ['name', 'width', 'height'],
   'pres.addSection': ['title', 'order'],
   'pres.addSlide': ['sectionTitle'],
+  // Extension options of a deck made by `load` (ADR-0037 §4).
+  'pres.addSlide.loaded': ['sectionTitle', 'masterName', 'layoutPart'],
   'pres.write': ['outputType', 'compression'],
   'slide.addShape': frame,
-  'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap', ...paragraph],
+  'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap', 'placeholder', ...paragraph],
   run: ['text', 'options'],
   runOptions: [...style, 'breakLine', ...paragraph],
   underline: ['style'],
