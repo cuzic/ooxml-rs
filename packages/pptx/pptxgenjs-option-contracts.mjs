@@ -1,16 +1,19 @@
 const frame = ['x', 'y', 'w', 'h', 'objectName', 'fill', 'line'];
 const style = ['fontSize', 'fontFace', 'bold', 'italic', 'underline', 'color', 'transparency', 'align'];
+const paragraph = ['bullet', 'paraSpaceBefore', 'paraSpaceAfter', 'lineSpacing', 'lineSpacingMultiple', 'tabStops', 'indentLevel'];
 
 export const contracts = {
   'pres.defineLayout': ['name', 'width', 'height'],
   'pres.addSection': ['title', 'order'],
   'pres.addSlide': ['sectionTitle'],
-  'pres.write': ['outputType'],
+  'pres.write': ['outputType', 'compression'],
   'slide.addShape': frame,
-  'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap'],
+  'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap', ...paragraph],
   run: ['text', 'options'],
-  runOptions: [...style, 'breakLine'],
+  runOptions: [...style, 'breakLine', ...paragraph],
   underline: ['style'],
   fill: ['color', 'transparency'],
   line: ['color', 'width'],
+  bullet: ['type', 'style', 'startAt', 'code', 'characterCode', 'indent'],
+  tabStop: ['position', 'alignment'],
 };

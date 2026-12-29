@@ -11,7 +11,7 @@ fn empty() -> Value {
     json!({"version":1,"base":null,"created":CREATED,"presentation":{"props":{}},"slides":[]})
 }
 
-static BASE: LazyLock<Vec<u8>> = LazyLock::new(|| build(None, &empty().to_string()).unwrap());
+static BASE: LazyLock<Vec<u8>> = LazyLock::new(|| build(None, &empty().to_string(), None).unwrap());
 static INFO: LazyLock<Value> = LazyLock::new(|| json!(inspect(&BASE).unwrap()));
 
 fn slide(info: &Value, i: usize, objects: Value) -> Value {
@@ -38,7 +38,7 @@ fn plan() -> Value {
 
 fn refuse(text: &str, loaded: bool, code: &str, path: &str) {
     let bytes = BASE.clone();
-    let err = build(loaded.then_some(bytes.as_slice()), text).expect_err("unexpected success");
+    let err = build(loaded.then_some(bytes.as_slice()), text, None).expect_err("unexpected success");
     assert_eq!((err.code, err.path.as_str()), (code, path), "{err:?}");
     assert_eq!(bytes, *BASE);
 }
@@ -63,7 +63,7 @@ fn sectioned_plan(sections: Value, assigns: &[Option<usize>]) -> Value {
 // ADR-0037 acceptance criterion 12: concatenating the output sections
 // gives p:sldIdLst. Section.slides maps each entry to its sldIdLst
 // index, so the concatenation matches exactly when it reads 0..n.
-fn sectioned(bytes: &[u8]) -> Vec<String> {
+fn sectioned(bytes: &[u8]) -> Vec<(String, Vec<usize>)> {
     let mut pres = Presentation::from_bytes(bytes.to_vec()).unwrap();
     let count = pres.slide_count();
     let secs = pres.deck().unwrap().sections().unwrap();
@@ -71,32 +71,33 @@ fn sectioned(bytes: &[u8]) -> Vec<String> {
     let order: Vec<usize> = secs.sections.iter().flat_map(|s| s.slides.iter())
         .copied().collect::<Option<Vec<_>>>().unwrap();
     assert_eq!(order, (0..count).collect::<Vec<_>>());
-    secs.sections.iter().map(|s| s.name.to_string()).collect()
+    secs.sections.iter().map(|s| (s.name.to_string(), s.slides.iter().map(|i| i.unwrap()).collect())).collect()
 }
 
 #[test]
 fn sections_concatenate_to_slide_list() {
     // No sections: no section list at all.
-    let bytes = build(None, &sectioned_plan(json!([]), &[None, None]).to_string()).unwrap();
+    let bytes = build(None, &sectioned_plan(json!([]), &[None, None]).to_string(), None).unwrap();
     assert!(Presentation::from_bytes(bytes).unwrap().deck().unwrap().sections().is_none());
-    for (sections, assigns, names) in [
+    for (sections, assigns, names, members) in [
         // Slides before the first section land in Default Section.
-        (json!([{"title":"A"}]), vec![None, Some(0)], vec!["Default Section", "A"]),
+        (json!([{"title":"A"}]), vec![None, Some(0)], vec!["Default Section", "A"], vec![vec![0],vec![1]]),
         // A Default-1 started by an untitled slide; A stays empty.
-        (json!([{"title":"A"},{"title":"Default-1"}]), vec![Some(1), Some(1)], vec!["A", "Default-1"]),
+        (json!([{"title":"A"},{"title":"Default-1"}]), vec![Some(1), Some(1)], vec!["A", "Default-1"], vec![vec![],vec![0,1]]),
         // Two user sections with slides.
-        (json!([{"title":"A"},{"title":"B"}]), vec![Some(0), Some(0), Some(1)], vec!["A", "B"]),
+        (json!([{"title":"A"},{"title":"B"}]), vec![Some(0), Some(0), Some(1)], vec!["A", "B"], vec![vec![0,1],vec![2]]),
         // An empty middle section from a middle order.
-        (json!([{"title":"A"},{"title":"C"},{"title":"B"}]), vec![Some(2)], vec!["A", "C", "B"]),
+        (json!([{"title":"A"},{"title":"C"},{"title":"B"}]), vec![Some(2)], vec!["A", "C", "B"], vec![vec![],vec![],vec![0]]),
         // A trailing empty section.
-        (json!([{"title":"A"},{"title":"B"}]), vec![Some(0)], vec!["A", "B"]),
+        (json!([{"title":"A"},{"title":"B"}]), vec![Some(0)], vec!["A", "B"], vec![vec![0],vec![]]),
         // A gapped index leaves the middle section empty.
-        (json!([{"title":"A"},{"title":"B"},{"title":"C"}]), vec![Some(0), Some(2)], vec!["A", "B", "C"]),
+        (json!([{"title":"A"},{"title":"B"},{"title":"C"}]), vec![Some(0), Some(2)], vec!["A", "B", "C"], vec![vec![0],vec![],vec![1]]),
         // Sections with no slides at all.
-        (json!([{"title":"A"}]), vec![], vec!["A"]),
+        (json!([{"title":"A"}]), vec![], vec!["A"], vec![vec![]]),
     ] {
-        let bytes = build(None, &sectioned_plan(sections, &assigns).to_string()).unwrap();
-        assert_eq!(sectioned(&bytes), names.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let bytes = build(None, &sectioned_plan(sections, &assigns).to_string(), None).unwrap();
+        let want: Vec<(String, Vec<usize>)> = names.iter().zip(members).map(|(n, m)| (n.to_string(), m)).collect();
+        assert_eq!(sectioned(&bytes), want);
         let info = json!(inspect(&bytes).unwrap());
         let reported: Vec<&str> = info["sections"].as_array().unwrap().iter()
             .map(|s| s["name"].as_str().unwrap()).collect();

@@ -283,6 +283,8 @@ pub(crate) enum BarrierCall {
     RightToLeft(bool),
     /// `set_sheet_state` of the op's sheet.
     SetSheetState(SheetState),
+    /// ADR-0039 G-W7: `set_active_sheet` of the op's sheet.
+    SetActiveSheet,
     /// `set_tab_color_attributes` of the op's sheet: the `(key, value)` pairs it takes
     /// (`set_tab_color(sheet, rgb)` is its one-attribute form; the empty list removes the colour).
     /// A call that would set the attributes the tab colour holds is not logged (ADR-0031 §4).
@@ -293,6 +295,8 @@ pub(crate) enum BarrierCall {
     ProtectWorkbook(WorkbookProtection),
     /// Workbook-scoped.
     UnprotectWorkbook,
+    /// ADR-0039 M2 L: `set_page_setup` of the op's sheet.
+    PageSetup(crate::PageSetup),
     /// A call the Journal does not take (J1c2): `append` refuses it with
     /// [`super::JournalError::Unsupported`] before anything is touched. It is
     /// never logged. The name is one of [`UNSUPPORTED`].
@@ -395,19 +399,23 @@ pub(crate) fn parse_ranges(text: &str) -> Option<Vec<CellRange>> {
 }
 
 /// One row-property setter with its argument.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum RowCall {
     Height(f64),
     Hidden(bool),
     Outline(u8),
+    /// ADR-0039 D: a style patch for the row's default format, logged by content.
+    Style(Box<crate::LineStyle>),
 }
 
 /// One column-property setter with its argument.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum ColCall {
     Width(f64),
     Hidden(bool),
     Outline(u8),
+    /// ADR-0039 D: as [`RowCall::Style`], for the columns.
+    Style(Box<crate::LineStyle>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -415,6 +423,7 @@ pub(crate) enum RowProp {
     Height,
     Hidden,
     Outline,
+    Style(StyleGroup),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -422,6 +431,7 @@ pub(crate) enum ColProp {
     Width,
     Hidden,
     Outline,
+    Style(StyleGroup),
 }
 
 pub(crate) fn row_prop(c: &RowCall) -> RowProp {
@@ -429,6 +439,7 @@ pub(crate) fn row_prop(c: &RowCall) -> RowProp {
         RowCall::Height(_) => RowProp::Height,
         RowCall::Hidden(_) => RowProp::Hidden,
         RowCall::Outline(_) => RowProp::Outline,
+        RowCall::Style(l) => RowProp::Style(line_group(l)),
     }
 }
 
@@ -437,6 +448,20 @@ pub(crate) fn col_prop(c: &ColCall) -> ColProp {
         ColCall::Width(_) => ColProp::Width,
         ColCall::Hidden(_) => ColProp::Hidden,
         ColCall::Outline(_) => ColProp::Outline,
+        ColCall::Style(l) => ColProp::Style(line_group(l)),
+    }
+}
+
+/// ADR-0039 D: the one group a line style patch sets.
+fn line_group(l: &crate::LineStyle) -> StyleGroup {
+    use crate::LineStyle as L;
+    match l {
+        L::NumFormat(_) => StyleGroup::NumFmt,
+        L::Font(_) | L::DeclaredFont(_) => StyleGroup::Font,
+        L::Fill(_) => StyleGroup::Fill,
+        L::Border(_) => StyleGroup::Border,
+        L::Alignment(_) => StyleGroup::Alignment,
+        L::Protection(_) => StyleGroup::Protection,
     }
 }
 
@@ -466,8 +491,18 @@ pub(crate) enum CellCall {
     Format(Format),
     NumFormat(String),
     Font(Font),
+    /// `CellMut::set_declared_font` (ADR-0039 G-W5).
+    DeclaredFont(crate::DeclaredFont),
     Fill(Fill),
     Border(Border),
+    /// ADR-0039 G-W1b: `CellMut::set_alignment`.
+    Alignment(crate::Alignment),
+    /// ADR-0039 P: `CellMut::set_protection`.
+    Protection(crate::Protection),
+    /// ADR-0039 G-W6: a date/time serial with a number format only.
+    DateTimeNumFormat(ExcelDateTime, String),
+    /// ADR-0039 G-W6: an elapsed time (days) with a number format only.
+    DurationNumFormat(f64, String),
     StyleIndex(u32),
     /// A session `xf` by content, with the Base counts it was captured
     /// against. Never given by a caller: `append` turns `StyleIndex(i)` for a
@@ -653,6 +688,8 @@ const NUM: [Field; 1] = [Field::Style(StyleGroup::NumFmt)];
 const FONT: [Field; 1] = [Field::Style(StyleGroup::Font)];
 const FILL: [Field; 1] = [Field::Style(StyleGroup::Fill)];
 const BORDER: [Field; 1] = [Field::Style(StyleGroup::Border)];
+const ALIGNMENT: [Field; 1] = [Field::Style(StyleGroup::Alignment)];
+const PROTECTION: [Field; 1] = [Field::Style(StyleGroup::Protection)];
 
 /// The fields a call writes (§4.3; `*_with_format` and the full style calls
 /// write every style group, decision A5).
@@ -661,16 +698,18 @@ pub(crate) fn fields(call: &CellCall) -> &'static [Field] {
     match call {
         Number(_) | String(_) | StringInline(_) | RichString(_) | Bool(_) | Error(_)
         | IsoDate(_) | Formula(_) | RemoveFormula | ClearValue | DynamicFormula(_) => &CONTENT,
-        DateTime(_) | DateTimeKind(..) | Duration(_) => &DATE,
+        DateTime(_) | DateTimeKind(..) | Duration(_) | DateTimeNumFormat(..) | DurationNumFormat(..) => &DATE,
         NumberWithFormat(..)
         | StringWithFormat(..)
         | FormulaWithFormat(..)
         | DateTimeWithFormat(..) => &CONTENT_AND_STYLE,
         Format(_) | StyleIndex(_) | StyleXf(..) | NamedStyle(_) => &ALL_STYLE,
         NumFormat(_) => &NUM,
-        Font(_) => &FONT,
+        Font(_) | DeclaredFont(_) => &FONT,
         Fill(_) => &FILL,
         Border(_) => &BORDER,
+        Alignment(_) => &ALIGNMENT,
+        Protection(_) => &PROTECTION,
     }
 }
 
@@ -739,6 +778,9 @@ pub(crate) fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Re
         string: None,
         style: Some(style),
     };
+    let num_format_only = |code: &str| {
+        style(StyleRequest::NumFormatOnly(crate::registry::format::NumFormat::Code(code.to_owned())))
+    };
     let format = |f: &crate::Format| style(StyleRequest::Format(Box::new(f.clone())));
     Ok(match call {
         Number(v) => {
@@ -800,11 +842,24 @@ pub(crate) fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Re
             CellOp::StyleOnly,
             style(StyleRequest::FontOnly(Box::new(f.clone()))),
         ),
+        DeclaredFont(f) => (CellOp::StyleOnly, style(StyleRequest::DeclaredFontOnly(Box::new(f.clone())))),
         Fill(f) => (CellOp::StyleOnly, style(StyleRequest::FillOnly(f.clone()))),
         Border(b) => (
             CellOp::StyleOnly,
             style(StyleRequest::BorderOnly(Box::new(b.clone()))),
         ),
+        Alignment(a) => (CellOp::StyleOnly, style(StyleRequest::AlignmentOnly(a.clone()))),
+        Protection(p) => (CellOp::StyleOnly, style(StyleRequest::ProtectionOnly(*p))),
+        DateTimeNumFormat(d, code) => {
+            let serial = d.serial(wb.date1904()?).ok_or(crate::error::Error::DateOutOfRange)?;
+            (CellOp::Number(format_number(serial)), num_format_only(code))
+        }
+        DurationNumFormat(days, code) => {
+            if !days.is_finite() || *days < 0.0 {
+                return Err(crate::error::Error::invalid_argument(Some(at.to_string()), "duration must be finite and nonnegative".into()));
+            }
+            (CellOp::Number(format_number(*days)), num_format_only(code))
+        }
         StyleIndex(i) => (CellOp::StyleOnly, style(StyleRequest::Index(*i))),
         StyleXf(x, base) => (CellOp::StyleOnly, style(StyleRequest::Xf(x.clone(), *base))),
         NamedStyle(n) => (CellOp::StyleOnly, style(StyleRequest::Named(n.clone()))),
@@ -827,6 +882,7 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 RowCall::Height(h) => ws.set_row_height(*row, *h),
                 RowCall::Hidden(b) => ws.set_row_hidden(*row, *b),
                 RowCall::Outline(l) => ws.set_row_outline(*row, *l),
+                RowCall::Style(l) => ws.set_row_style(*row, l),
             }
         }
         OpKind::Cols { first, last, call } => {
@@ -835,6 +891,7 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 ColCall::Width(w) => ws.set_column_width(*first, *last, *w),
                 ColCall::Hidden(b) => ws.set_column_hidden(*first, *last, *b),
                 ColCall::Outline(l) => ws.set_column_outline(*first, *last, *l),
+                ColCall::Style(l) => ws.set_column_style(*first, *last, l),
             }
         }
         OpKind::Barrier { range, call } => apply_barrier(wb, input.sheet, range.as_deref(), call),
@@ -941,8 +998,13 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 CellCall::Format(f) => c.set_format(f),
                 CellCall::NumFormat(code) => c.set_num_format(code),
                 CellCall::Font(f) => c.set_font(f),
+                CellCall::DeclaredFont(f) => c.set_declared_font(f),
                 CellCall::Fill(f) => c.set_fill(f),
                 CellCall::Border(b) => c.set_border(b),
+                CellCall::Alignment(a) => c.set_alignment(a.clone()),
+                CellCall::Protection(p) => c.set_protection(*p),
+                CellCall::DateTimeNumFormat(d, code) => c.set_datetime_num_format(*d, code),
+                CellCall::DurationNumFormat(days, code) => c.set_duration_num_format(*days, code),
                 CellCall::StyleIndex(i) => c.set_style_index(*i),
                 CellCall::StyleXf(..) => unreachable!("handled above"),
                 CellCall::NamedStyle(n) => c.set_named_style(n),
@@ -971,6 +1033,10 @@ fn apply_barrier(
         BarrierCall::SetSheetState(state) => {
             let name = wb.worksheet_by_index(sheet)?.name().to_owned();
             return wb.set_sheet_state(&name, *state);
+        }
+        BarrierCall::SetActiveSheet => {
+            let name = wb.worksheet_by_index(sheet)?.name().to_owned();
+            return wb.set_active_sheet(&name);
         }
         BarrierCall::SetTabColor(attributes) => {
             let name = wb.worksheet_by_index(sheet)?.name().to_owned();
@@ -1006,6 +1072,7 @@ fn apply_barrier(
         }
         BarrierCall::ShowGridlines(b) => return ws.set_show_gridlines(*b),
         BarrierCall::RightToLeft(b) => return ws.set_right_to_left(*b),
+        BarrierCall::PageSetup(p) => return ws.set_page_setup(p), // ADR-0039 M2 L
         BarrierCall::ProtectSheet(p) => return ws.protect_sheet(p),
         BarrierCall::UnprotectSheet => return ws.unprotect_sheet().map(drop),
         _ => {}

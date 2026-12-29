@@ -3,11 +3,78 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import PptxGenJS, { PptxGenJSCompatError } from '@ooxml-rs/pptx/pptxgenjs';
 
 const reader = fileURLToPath(new URL('./pptxgenjs-readback.py', import.meta.url));
+
+// python-pptx at the repo oracle pin (crates/ooxml-pptx/tests/oracle/requirements.txt).
+// CI provides it through a venv first on PATH (test/ci-node.sh); otherwise
+// bootstrap `pip install --target` into scratch once per process and hand the
+// directory to the reader, which stays plain `python3 -I` either way.
+let depsDir = null;
+let pythonArgsPromise = null;
+function pythonArgs() {
+  pythonArgsPromise ??= (async () => {
+    try {
+      execFileSync('python3', ['-I', '-c', 'import pptx'], { stdio: 'pipe' });
+      return [];
+    } catch {
+      depsDir = await mkdtemp(join(tmpdir(), 'pptxgenjs-deps-'));
+      execFileSync('python3', ['-m', 'pip', 'install', '--quiet', '--target', depsDir, 'python-pptx==1.0.2'],
+        { stdio: 'pipe', timeout: 300_000 });
+      execFileSync('python3', ['-I', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import pptx', depsDir],
+        { stdio: 'pipe' });
+      return ['--deps-dir', depsDir];
+    }
+  })();
+  return pythonArgsPromise;
+}
+after(async () => {
+  if (depsDir) await rm(depsDir, { recursive: true, force: true });
+});
+
+// ZIP central-directory entries as [name, method] pairs (0 = stored,
+// 8 = deflated), parsed without dependencies so the matrix below checks the
+// method the real Wasm build wrote for every entry.
+function zipMethods(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  for (let i = bytes.byteLength - 22; i >= Math.max(0, bytes.byteLength - 22 - 65535); i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  assert.notEqual(eocd, -1);
+  const count = view.getUint16(eocd + 10, true);
+  let offset = view.getUint32(eocd + 16, true);
+  const methods = [];
+  for (let n = 0; n < count; n++) {
+    assert.equal(view.getUint32(offset, true), 0x02014b50);
+    const method = view.getUint16(offset + 10, true);
+    const nameLength = view.getUint16(offset + 28, true);
+    const extraLength = view.getUint16(offset + 30, true);
+    const commentLength = view.getUint16(offset + 32, true);
+    const name = Buffer.from(bytes.subarray(offset + 46, offset + 46 + nameLength)).toString('utf8');
+    methods.push([name, method]);
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  return methods;
+}
+
+async function outputBytes(value, type) {
+  switch (type) {
+    case 'blob': return new Uint8Array(await value.arrayBuffer());
+    case 'arraybuffer': return new Uint8Array(value);
+    case 'array': return Uint8Array.from(value);
+    case 'base64': return Buffer.from(value, 'base64');
+    case 'binarystring':
+    case 'string': return Buffer.from(value, 'binary');
+    default: return value; // uint8array, nodebuffer
+  }
+}
 
 test('Wasm writes readable decks through all Node paths', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
@@ -40,10 +107,11 @@ test('Wasm writes readable decks through all Node paths', async t => {
   const fileName = join(dir, 'example');
   assert.equal(await deck.writeFile({ fileName }), fileName + '.pptx');
   const end = Date.now();
+  const py = await pythonArgs();
   for (const data of [null, bytes, buffer, stream]) {
     const path = join(dir, data ? 'bytes.pptx' : 'example.pptx');
     if (data) await writeFile(path, data);
-    const { created, ...result } = JSON.parse(execFileSync('python3', ['-I', reader, path]));
+    const { created, rtl, themeFonts, ...result } = JSON.parse(execFileSync('python3', ['-I', reader, path, ...py]));
     assert.ok(Date.parse(created) >= start - 1000 && Date.parse(created) <= end, created);
     assert.deepEqual(result, {
       size: [12192000, 6858000], title: 'Research & design', author: 'Alex',
@@ -60,6 +128,44 @@ test('Wasm writes readable decks through all Node paths', async t => {
       ],
     });
   }
+});
+
+test('paragraph formatting reads back paragraph by paragraph', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-para-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const deck = new PptxGenJS();
+  const slide = deck.addSlide();
+  const cases = [
+    ['Bulleted', { bullet: true }],
+    ['Numbered', { bullet: { type: 'number', style: 'romanUcPeriod', startAt: 3 } }],
+    ['Pointer', { bullet: { characterCode: '25BA' } }],
+    ['NoBullet', { bullet: false }],
+    ['Spaced', { paraSpaceBefore: 12, paraSpaceAfter: 6 }],
+    ['Tall', { lineSpacing: 28 }],
+    ['Wide', { lineSpacingMultiple: 1.5 }],
+    ['Tabbed', { tabStops: [{ position: 1 }, { position: 2, alignment: 'r' }] }],
+    ['Leveled', { bullet: true, indentLevel: 2 }],
+    ['Indented', { indentLevel: 1 }],
+  ];
+  for (const [value, opts] of cases) {
+    slide.addText(value, { x: 1, y: 1, w: 4, h: 1, fontSize: 18, color: '123456', ...opts });
+  }
+  const path = join(dir, 'para.pptx');
+  await writeFile(path, await deck.write({ outputType: 'uint8array' }));
+  const shapes = JSON.parse(execFileSync('python3', ['-I', reader, path])).slides[0].shapes;
+  assert.deepEqual(shapes.map(shape => shape.text), cases.map(([value]) => value));
+  assert.deepEqual(shapes.map(shape => shape.paraProps), [
+    [{ bullet: { char: '•' }, marL: 342900, indent: -342900 }],
+    [{ bullet: { scheme: 'romanUcPeriod', startAt: 3 }, marL: 342900, indent: -342900 }],
+    [{ bullet: { char: '►' }, marL: 342900, indent: -342900 }],
+    [{ bullet: 'none', marL: 0, indent: 0 }],
+    [{ space_before: 152400, space_after: 76200 }],
+    [{ line_spacing: 355600 }],
+    [{ line_spacing: 1.5 }],
+    [{ tabStops: [{ pos: 914400, algn: 'l' }, { pos: 1828800, algn: 'r' }] }],
+    [{ level: 2, bullet: { char: '•' }, marL: 1028700, indent: -342900 }],
+    [{ level: 1 }],
+  ]);
 });
 
 // ADR-0037 acceptance criterion 12: accepted call orders concatenate to p:sldIdLst.
@@ -80,6 +186,8 @@ test('sections concatenate to the slide order', async t => {
   assert.deepEqual(sections.map(section => section.name), ['Default Section', 'Text', 'Default-1', 'Shapes']);
   assert.deepEqual(sections.flatMap(section => section.slides), order);
   assert.equal(order.length, 5);
+  // Membership, not only the concatenation: a boundary that never advances still concatenates.
+  assert.deepEqual(sections.map(section => section.slides.map(id => order.indexOf(id))), [[0], [1], [2, 3], [4]]);
   assert.throws(() => deck.addSlide({ sectionTitle: 'Text' }),
     { constructor: PptxGenJSCompatError, code: 'SECTION_ORDER' });
 });
@@ -94,4 +202,94 @@ test('option refusal is synchronous and Rust errors retain the plan path', async
     constructor: PptxGenJSCompatError, code: 'BUILD',
     path: '/presentation/props/title', rustCode: 'InvalidXmlChar',
   });
+});
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:194-201,219-226; src/gen-xml.ts:1767-1769,1780-1784
+test('rtlMode and theme fonts round-trip through python-pptx', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-rtl-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const py = await pythonArgs();
+  const read = async (deck, name) => {
+    const path = join(dir, name);
+    await writeFile(path, await deck.write({ outputType: 'uint8array' }));
+    return JSON.parse(execFileSync('python3', ['-I', reader, path, ...py]));
+  };
+  const deck = new PptxGenJS();
+  deck.rtlMode = true;
+  deck.theme = { headFontFace: 'Arial Narrow', bodyFontFace: 'Arial' };
+  deck.addSlide().addText('Hello', { x: 1, y: 1, w: 4, h: 1, fontSize: 18, color: '000000' });
+  const back = await read(deck, 'rtl-theme.pptx');
+  assert.equal(back.rtl, true);
+  assert.deepEqual(back.themeFonts, { major: 'Arial Narrow', minor: 'Arial' });
+
+  const plain = new PptxGenJS();
+  plain.addSlide().addText('Hi', { x: 1, y: 1, w: 2, h: 1, fontSize: 18, color: '000000' });
+  const plainBack = await read(plain, 'plain.pptx');
+  assert.equal(plainBack.rtl, false);
+  assert.deepEqual(plainBack.themeFonts, { major: 'Calibri Light', minor: 'Calibri' });
+
+  const off = new PptxGenJS();
+  off.rtlMode = false;
+  off.theme = { headFontFace: 'Arial' };
+  off.addSlide();
+  const offBack = await read(off, 'off.pptx');
+  assert.equal(offBack.rtl, false);
+  assert.deepEqual(offBack.themeFonts, { major: 'Arial', minor: 'Calibri' });
+});
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:552-560; ADR-0037 §6. Every output type with
+// compression unspecified, true and false, verified against the real Wasm
+// output by reading each ZIP entry's method (8 = deflated, 0 = stored).
+test('compression and outputType matrix reaches the real ZIP entries', async t => {
+  const deck = new PptxGenJS();
+  deck.addSlide().addText('Matrix', { x: 1, y: 1, w: 4, h: 1, fontSize: 18, color: '000000' });
+  const stored = 0, deflated = 8;
+  // [write input, output type for decoding, expected method]
+  const outputs = ['blob', 'uint8array', 'arraybuffer', 'base64', 'binarystring', 'string', 'array', 'nodebuffer'];
+  const cases = [
+    [undefined, 'blob', deflated], [null, 'blob', deflated], ['', 'blob', deflated],
+    ...['blob', 'uint8array', 'arraybuffer', 'base64', 'binarystring', 'string', 'array', 'nodebuffer', 'STREAM']
+      .map(type => [type, type === 'STREAM' ? 'nodebuffer' : type, deflated]),
+    [{}, 'blob', deflated], [{ outputType: '' }, 'blob', deflated],
+    [{ outputType: undefined }, 'blob', deflated],
+    ...outputs.map(type => [{ outputType: type }, type, deflated]),
+    [{ outputType: 'STREAM' }, 'nodebuffer', deflated],
+    [{ compression: true }, 'blob', deflated],
+    [{ outputType: '', compression: true }, 'blob', deflated],
+    [{ outputType: undefined, compression: true }, 'blob', deflated],
+    [{ outputType: 'STREAM', compression: true }, 'nodebuffer', deflated],
+    ...outputs.map(type => [{ outputType: type, compression: true }, type, stored]),
+    [{ compression: false }, 'blob', stored],
+    [{ outputType: '', compression: false }, 'blob', stored],
+    [{ outputType: undefined, compression: false }, 'blob', stored],
+    [{ outputType: 'STREAM', compression: false }, 'nodebuffer', stored],
+    ...outputs.map(type => [{ outputType: type, compression: false }, type, stored]),
+  ];
+  for (const [input, type, want] of cases) {
+    const bytes = await outputBytes(await deck.write(input), type);
+    assert.ok(bytes.byteLength > 0, JSON.stringify(input));
+    const methods = zipMethods(bytes);
+    assert.ok(methods.length > 0, JSON.stringify(input));
+    for (const [name, method] of methods) {
+      if (name.endsWith('/')) continue; // directory entries stay stored
+      assert.equal(method, want, JSON.stringify(input) + ' ' + name);
+    }
+  }
+  for (const [input, want] of [[undefined, deflated], [{ compression: true }, deflated], [{ compression: false }, stored]]) {
+    const bytes = input === undefined ? await deck.stream() : await deck.stream(input);
+    for (const [name, method] of zipMethods(bytes)) {
+      if (name.endsWith('/')) continue;
+      assert.equal(method, want, 'stream(' + JSON.stringify(input) + ') ' + name);
+    }
+  }
+
+  // A stored deck stays a readable deck.
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-stored-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'stored.pptx');
+  await writeFile(path, await deck.write({ outputType: 'uint8array', compression: false }));
+  const py = await pythonArgs();
+  const back = JSON.parse(execFileSync('python3', ['-I', reader, path, ...py]));
+  assert.equal(back.slides.length, 1);
+  assert.equal(back.slides[0].shapes[0].text, 'Matrix');
 });

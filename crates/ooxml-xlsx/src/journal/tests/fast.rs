@@ -253,7 +253,7 @@ fn oracle14_on(base: &[u8], steps: &[Step], k: usize, near_end: bool, save_at: O
 }
 
 fn cases() -> u32 {
-    std::env::var("OOXML_J3_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(256)
+    crate::journal::tests::case_count("OOXML_J3_CASES", 256)
 }
 
 proptest! {
@@ -300,6 +300,9 @@ proptest! {
 /// others replay for a reason (ineligible ops, structural ops, an earlier save).
 #[test]
 fn oracle14_generators_take_the_fast_path_often_enough() {
+    if crate::journal::tests::skip_in_pr("oracle14_generators_take_the_fast_path_often_enough") {
+        return;
+    }
     use proptest::strategy::{Strategy, ValueTree};
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
@@ -415,6 +418,9 @@ proptest! {
 /// mutant on and passes with it off.
 #[test]
 fn oracle14_kills_the_m1_and_m2_mutants() {
+    if crate::journal::tests::skip_in_pr("oracle14_kills_the_m1_and_m2_mutants") {
+        return;
+    }
     use proptest::strategy::{Strategy, ValueTree};
     use proptest::test_runner::TestRunner;
     let run = |m: Option<TruncMutant>, hook: Option<crate::mutant_hooks::Hook>| -> Option<String> {
@@ -1263,6 +1269,7 @@ fn fast_reapply_reports_growth_and_falls_back() {
         put(j, num("A2", 8.0));
     }
     fast.trunc_mutant = Some(TruncMutant::ForceKeptStyleGrowth);
+    crate::mutant_env::own();
     let cut = fast.current_seq() - 1;
     fast.truncate(cut).unwrap();
     replay.truncate(cut).unwrap();

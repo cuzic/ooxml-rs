@@ -17,11 +17,203 @@ use crate::body::Wrapper;
 use crate::document::{Document, ends_with_section_break, node_at, write_pieces};
 use crate::error::{Error, Result};
 use crate::fields::Operation;
+use crate::format::{Kind, Planner, Prop, apply_section};
 use crate::names::is;
 use crate::replace::mark_run_properties;
-use crate::story::{ParaRef, RunRef, StoryIndex, StoryKind};
+use crate::story::{HeaderFooterType, ParaRef, RunRef, StoryIndex, StoryKind};
 use crate::styles::StyleKind;
-use crate::text::map_text;
+use crate::text::{Piece, map_text};
+use crate::format::{ContainerPlan, ParagraphFormat, RunFormat, apply_ppr, apply_rpr, plan_paragraph, plan_run};
+
+/// A break within a run (w:br).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BreakKind {
+    /// Continue on the next line.
+    Line,
+    /// Continue on the next page.
+    Page,
+    /// Continue in the next column.
+    Column,
+}
+
+/// Ordered content of a new run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RunPiece {
+    /// Nonempty text. Tabs and newlines become tab and line break elements.
+    Text(String),
+    /// An explicit tab.
+    Tab,
+    /// An explicit break.
+    Break(BreakKind),
+}
+
+/// A run to insert with optional character style and direct formatting.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewRun {
+    /// At least one piece is required.
+    pub pieces: Vec<RunPiece>,
+    /// Existing character style id.
+    pub style: Option<String>,
+    /// Direct run properties.
+    pub format: RunFormat,
+}
+
+/// A paragraph to insert, empty by default.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewParagraph {
+    /// Existing paragraph style id.
+    pub style: Option<String>,
+    /// Direct paragraph properties.
+    pub format: ParagraphFormat,
+    /// Runs in document order.
+    pub runs: Vec<NewRun>,
+}
+
+enum Content {
+    Plain(Piece),
+    TypedBreak(&'static str),
+}
+
+pub(crate) struct PlannedRun<'a> {
+    style: Option<&'a str>,
+    format: ContainerPlan,
+    content: Vec<Content>,
+}
+
+impl PlannedRun<'_> {
+    fn write(&self, mut run: LensMut<'_, R>) -> Result<()> {
+        if self.style.is_some() || !self.format.props.is_empty() {
+            let mut props = run.insert::<RunProperties>()?;
+            if let Some(id) = self.style {
+                props.insert::<RunStyle>()?.set_attr(w("val"), id)?;
+            }
+            for op in &self.format.props {
+                apply_rpr(&mut props, op)?;
+            }
+        }
+        for piece in &self.content {
+            match piece {
+                Content::Plain(piece) => crate::document::append_piece(&mut run, piece)?,
+                Content::TypedBreak(kind) => run.insert::<wml::Break>()?.set_attr(wml::Break::ATTR_W_TYPE, kind)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct ParagraphPlan<'a> {
+    pub(crate) format: ContainerPlan,
+    pub(crate) runs: Vec<PlannedRun<'a>>,
+}
+
+impl ParagraphPlan<'_> {
+    pub(crate) fn write(&self, p: &mut LensMut<'_, P>) -> Result<()> {
+        if !self.format.props.is_empty() {
+            let mut props = p.get_or_insert::<ParagraphProperties>()?;
+            for op in &self.format.props {
+                apply_ppr(&mut props, op)?;
+            }
+        }
+        for run in &self.runs {
+            run.write(p.insert::<R>()?)?;
+        }
+        Ok(())
+    }
+}
+
+impl Document {
+    pub(crate) fn plan_new_runs<'a>(&self, runs: &'a [NewRun]) -> Result<Vec<PlannedRun<'a>>> {
+        let mut plans = Vec::with_capacity(runs.len());
+        for run in runs {
+            if run.pieces.is_empty() {
+                return Err(Error::InvalidValue { what: "run pieces", value: String::new() });
+            }
+            if let Some(id) = &run.style {
+                self.resolve_style(id, StyleKind::Character)?;
+            }
+            let mut content = Vec::new();
+            for piece in &run.pieces {
+                match piece {
+                    RunPiece::Text(text) => {
+                        if text.is_empty() {
+                            return Err(Error::InvalidValue { what: "run text", value: String::new() });
+                        }
+                        content.extend(map_text(text)?.into_iter().map(Content::Plain));
+                    }
+                    RunPiece::Tab => content.push(Content::Plain(Piece::Tab)),
+                    RunPiece::Break(BreakKind::Line) => content.push(Content::Plain(Piece::Br)),
+                    RunPiece::Break(BreakKind::Page) => content.push(Content::TypedBreak("page")),
+                    RunPiece::Break(BreakKind::Column) => content.push(Content::TypedBreak("column")),
+                }
+            }
+            plans.push(PlannedRun { style: run.style.as_deref(), format: plan_run(None, &run.format)?, content });
+        }
+        Ok(plans)
+    }
+
+    // New containers have no existing slots or namespace overrides. Check
+    // the deepest descendant and any attribute prefix at the insertion site.
+    fn check_new_content(&self, story: StoryIndex, path: &[usize], runs: &[PlannedRun<'_>], props: Option<&ContainerPlan>) -> Result<()> {
+        let formatted = runs.iter().any(|r| r.style.is_some() || !r.format.props.is_empty());
+        for plan in props.into_iter().chain(runs.iter().map(|r| &r.format)) {
+            self.check_prefixes(story, path, None, plan)?;
+        }
+        let attributes = runs.iter().any(|r| {
+            r.style.is_some() || r.content.iter().any(|c| matches!(c, Content::TypedBreak(_)))
+        });
+        if attributes && !crate::format::wml_prefix_in_scope(self.story_root_node(story), path) {
+            return Err(ooxml_core::Error::NamespaceNotInScope(NS_W.into()).into());
+        }
+        let paragraph_depth = path.len() + 1 + usize::from(props.is_some());
+        let extra = if formatted || props.is_some_and(ContainerPlan::has_nested_children) {
+            3
+        } else if !runs.is_empty() || props.is_some_and(|p| !p.props.is_empty()) {
+            2
+        } else {
+            0
+        };
+        let limit = self.pkg.parse_options().max_depth;
+        if paragraph_depth + extra > limit {
+            return Err(ooxml_core::Error::TooDeep { limit, position: 0 }.into());
+        }
+        Ok(())
+    }
+
+    /// Inserts a formatted paragraph with the placement and structural
+    /// checks of [Self::insert_paragraph]. An empty paragraph is allowed.
+    pub fn insert_paragraph_with(&mut self, place: Place, p: &NewParagraph) -> Result<ParaRef> {
+        let spec = p.style.clone().map_or(ParagraphSpec::Plain, ParagraphSpec::Style);
+        self.insert_paragraph_inner(place, "", &spec, Some(p))
+    }
+
+    /// Inserts a nonempty sequence of runs and returns the first new run.
+    /// Page and column breaks require the structure gate, other runs the
+    /// text gate. Empty pieces or text return [Error::InvalidValue].
+    pub fn insert_runs(&mut self, at: RunPosition, runs: &[NewRun]) -> Result<RunRef> {
+        let structural = runs.iter().flat_map(|r| &r.pieces)
+            .any(|piece| matches!(piece, RunPiece::Break(BreakKind::Page | BreakKind::Column)));
+        self.write_gate_for(if structural { Operation::Structure } else { Operation::Text })?;
+        if runs.is_empty() {
+            return Err(Error::InvalidValue { what: "runs", value: String::new() });
+        }
+        let para = at.para();
+        let (path, slot, first) = self.run_insertion_point(at)?;
+        let plans = self.plan_new_runs(runs)?;
+        self.check_new_content(para.story, &path, &plans, None)?;
+        let id = &self.stories[para.story.0].id;
+        let mut p = para_lens(self.pkg.xml_part_mut(&id.part)?, id.kind, &path)?;
+        p.check_insert_by::<R>(before_slot_child(slot))?;
+        for (offset, plan) in plans.iter().enumerate() {
+            plan.write(p.insert_by::<R>(before_slot_child(slot.map(|k| k + offset)))?)?;
+        }
+        self.reindex(para.story);
+        self.bump(para);
+        Ok(RunRef::new(para, first))
+    }
+}
+
 
 const fn w(local: &'static str) -> QName {
     QName::new(NS_W, local)
@@ -304,6 +496,10 @@ impl Document {
     /// [`Error::DuplicateProperty`] and [`Error::InsideRevision`] for
     /// tracked mark conflicts.
     pub fn insert_paragraph(&mut self, place: Place, text: &str, spec: &ParagraphSpec) -> Result<ParaRef> {
+        self.insert_paragraph_inner(place, text, spec, None)
+    }
+
+    fn insert_paragraph_inner(&mut self, place: Place, text: &str, spec: &ParagraphSpec, rich: Option<&NewParagraph>) -> Result<ParaRef> {
         self.write_gate_for(Operation::Structure)?;
         let (anchor, before) = match place {
             Place::Before(p) => (p, true),
@@ -330,6 +526,15 @@ impl Document {
                 return Err(Error::Core(ooxml_core::Error::NamespaceNotInScope(NS_W.into())));
             }
         }
+        let plan = if let Some(p) = rich {
+            let inherited = |el, attr| self.inherited_ppr_attr(p.style.as_deref(), el, attr);
+            let format = plan_paragraph(None, &p.format, &inherited)?;
+            let runs = self.plan_new_runs(&p.runs)?;
+            self.check_new_content(anchor.story, &parent_path, &runs, Some(&format))?;
+            Some(ParagraphPlan { format, runs })
+        } else {
+            None
+        };
         let kind = self.stories[anchor.story.0].id.kind;
         let part = self.stories[anchor.story.0].id.part.clone();
         // Prepare both copies from the neighbour before touching the story.
@@ -352,7 +557,7 @@ impl Document {
             None
         };
         if move_section {
-            let index = self.append_moving_section(&pieces, spec, copies.as_ref())?;
+            let index = self.append_moving_section(&pieces, spec, copies.as_ref(), plan.as_ref())?;
             return Ok(ParaRef::new(StoryIndex::MAIN, index));
         }
         let copy = copies.as_ref().and_then(|copies| copies.paragraph.as_ref());
@@ -381,6 +586,9 @@ impl Document {
             let pos = if before { target } else { next_slot_sibling(l.node(), target) };
             let mut p = l.insert_at::<P>(pos)?;
             write_paragraph_properties(&mut p, spec, copy)?;
+            if let Some(plan) = &plan {
+                plan.write(&mut p)?;
+            }
             write_paragraph_text(&mut p, &pieces, run_props)?;
         });
         let new = ParaRef::new(anchor.story, if before { anchor.index } else { anchor.index + 1 });
@@ -713,6 +921,7 @@ impl Document {
         pieces: &[crate::text::Piece],
         spec: &ParagraphSpec,
         copies: Option<&ParagraphCopies>,
+        plan: Option<&ParagraphPlan<'_>>,
     ) -> Result<usize> {
         let index = &self.stories[0].index;
         let last = index.paragraphs.last().expect("A2 implies a last paragraph");
@@ -788,6 +997,9 @@ impl Document {
             let at = next_slot_sibling(body.node(), item);
             let mut p = body.insert_at::<P>(at)?;
             write_paragraph_properties(&mut p, spec, properties)?;
+            if let Some(plan) = plan {
+                plan.write(&mut p)?;
+            }
             {
                 let mut ppr = p.get_or_insert::<ParagraphProperties>()?;
                 let mut sect = ppr.insert_detached(&copy)?;
@@ -920,3 +1132,457 @@ pub(crate) fn para_lens<'a>(xml: &'a mut XmlDocument, kind: StoryKind, path: &[u
     on_container!(c, l => l.into_child_at::<P>(item[0]).ok_or(Error::NoSuchParagraph(0)))
 }
 
+
+#[test]
+fn rich_depth_boundary() {
+    use ooxml_core::{Error as CoreError, Package};
+    use std::assert_matches;
+
+    let input = crate::test_package::docx("<w:p/>", None);
+    let mut run = NewRun::default();
+    run.format.bold = crate::Prop::Set(true);
+    run.pieces.push(RunPiece::Text("bold".into()));
+    let spec = NewParagraph { runs: vec![run], ..Default::default() };
+    let anchor = ParaRef::new(StoryIndex::MAIN, 0);
+    let at = RunPosition::EndOf(anchor);
+    let place = Place::Before(anchor);
+
+    // document/body/p/r/rPr/b reaches depth 6, while document/body/p/r/t only needs 5.
+    for max_depth in [6, 5] {
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        let mut options = doc.pkg.parse_options();
+        options.max_depth = max_depth;
+        doc.pkg = Package::from_bytes_with(input.clone(), options).unwrap();
+        doc.pkg.xml_part("word/document.xml").unwrap();
+        doc.pkg.xml_part("word/settings.xml").unwrap();
+        if max_depth == 6 {
+            doc.insert_runs(at, &spec.runs).unwrap();
+            doc.insert_paragraph_with(place, &spec).unwrap();
+            Package::from_bytes_with(doc.to_bytes().unwrap(), options).unwrap().xml_part("word/document.xml").unwrap();
+        } else {
+            assert_matches!(doc.insert_runs(at, &spec.runs), Err(Error::Core(CoreError::TooDeep { .. })));
+            assert!(doc.to_bytes().unwrap() == input, "insert_runs changed the input");
+            assert_matches!(doc.insert_paragraph_with(place, &spec), Err(Error::Core(CoreError::TooDeep { .. })));
+            assert!(doc.to_bytes().unwrap() == input, "insert_paragraph_with changed the input");
+        }
+    }
+}
+
+/// Page orientation, independent of the supplied width and height.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Orientation {
+    Portrait,
+    Landscape,
+}
+
+/// Page dimensions in twips. No automatic swapping for landscape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageSize {
+    pub width: u32,
+    pub height: u32,
+    /// None removes the explicit orientation.
+    pub orientation: Option<Orientation>,
+}
+
+/// All seven required page margins in twips.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageMargins {
+    pub top: i32,
+    pub right: u32,
+    pub bottom: i32,
+    pub left: u32,
+    pub header: u32,
+    pub footer: u32,
+    pub gutter: u32,
+}
+
+/// Width and optional following gap in twips for one explicit column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Column {
+    pub width: u32,
+    pub space: Option<u32>,
+}
+
+/// Section columns. Supply one width per column only for unequal widths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Columns {
+    pub count: u16,
+    /// Default gap in twips.
+    pub space: Option<u32>,
+    pub separator: bool,
+    pub equal_width: bool,
+    pub widths: Vec<Column>,
+}
+
+/// Independent page number restart and display format.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageNumbering {
+    pub start: Prop<u32>,
+    pub format: Prop<crate::NumberFormat>,
+}
+
+/// Direct section properties. Unspecified fields retain their values.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SectionFormat {
+    pub page_size: Prop<PageSize>,
+    pub margins: Prop<PageMargins>,
+    /// Clearing the type restores the next-page default.
+    pub kind: Prop<SectionBreak>,
+    /// Use a different header and footer on the first page.
+    pub title_page: Prop<bool>,
+    /// Set replaces the entire w:cols element.
+    pub columns: Prop<Columns>,
+    pub page_numbering: PageNumbering,
+}
+
+/// A numbered section in the main body.
+#[derive(Clone, Copy, Debug)]
+pub struct Section<'a> {
+    index: usize,
+    raw: &'a RawNode,
+}
+
+impl<'a> Section<'a> {
+    /// Zero-based position in document order.
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    /// The section's terminating w:sectPr.
+    pub fn raw(&self) -> &'a RawNode {
+        self.raw
+    }
+}
+
+// i64 covers both signed margins and the full unsigned twips range.
+// Keep the original spelling even when another attribute changes.
+fn changed_twips(section: &RawNode, child: QName, values: &[(QName, i64)]) -> Vec<(QName, String)> {
+    let existing = section.elements().find(|e| e.is(child));
+    let mut buf = core::fmt::NumBuffer::new();
+    let mut set = Vec::new();
+    for &(name, value) in values {
+        let old = existing
+            .and_then(|e| e.attr(name))
+            .and_then(|s| s.trim_matches([' ', '\t', '\r', '\n']).parse::<i64>().ok());
+        if old != Some(value) {
+            set.push((name, value.format_into(&mut buf).into()));
+        }
+    }
+    set
+}
+
+impl SectionFormat {
+    fn plan(&self, node: &RawNode) -> Result<crate::format::ContainerPlan> {
+        if node.elements().any(|e| e.is(w("sectPrChange"))) {
+            return Err(Error::TrackedPropertyChange { element: "w:sectPrChange" });
+        }
+        // Header and footer references may repeat. Check even kept singletons.
+        if let ooxml_core::Content::Slots(slots) = SectionProperties::CONTENT {
+            for slot in slots.iter().filter(|s| s.max_each == Some(1)) {
+                for &q in slot.names {
+                    if node.elements().filter(|e| e.is(q)).nth(1).is_some() {
+                        return Err(Error::DuplicateProperty { name: format!("w:{}", q.local) });
+                    }
+                }
+            }
+        }
+        let mut planner = Planner::new(Some(node));
+        planner.val(Kind::SectType, match self.kind {
+            Prop::Keep => Prop::Keep,
+            Prop::Clear => Prop::Clear,
+            Prop::Set(k) => Prop::Set(k.as_str().into()),
+        }, &[])?;
+        match self.page_size {
+            Prop::Keep => {}
+            Prop::Clear => planner.clear(Kind::PgSz)?,
+            Prop::Set(size) => {
+                let mut set = changed_twips(node, w("pgSz"), &[
+                    (w("w"), size.width.into()),
+                    (w("h"), size.height.into()),
+                ]);
+                let mut remove = vec![];
+                match size.orientation {
+                    Some(Orientation::Portrait) => set.push((w("orient"), "portrait".into())),
+                    Some(Orientation::Landscape) => set.push((w("orient"), "landscape".into())),
+                    None => remove.push(w("orient")),
+                }
+                planner.attrs(Kind::PgSz, set, remove)?;
+            }
+        }
+        match self.margins {
+            Prop::Keep => {}
+            Prop::Clear => planner.clear(Kind::PgMar)?,
+            Prop::Set(m) => {
+                let set = changed_twips(node, w("pgMar"), &[
+                    (w("top"), m.top.into()),
+                    (w("right"), m.right.into()),
+                    (w("bottom"), m.bottom.into()),
+                    (w("left"), m.left.into()),
+                    (w("header"), m.header.into()),
+                    (w("footer"), m.footer.into()),
+                    (w("gutter"), m.gutter.into()),
+                ]);
+                planner.attrs(Kind::PgMar, set, vec![])?;
+            }
+        }
+        let mut buf = core::fmt::NumBuffer::new();
+        let mut set = vec![];
+        let mut remove = vec![];
+        match self.page_numbering.start {
+            Prop::Keep => {}
+            Prop::Clear => remove.push(w("start")),
+            Prop::Set(n) => {
+                let value = n.format_into(&mut buf);
+                if n > i32::MAX as u32 {
+                    return Err(Error::InvalidValue { what: "page number start", value: value.into() });
+                }
+                set.push((w("start"), value.into()));
+            }
+        }
+        match self.page_numbering.format {
+            Prop::Keep => {}
+            Prop::Clear => remove.push(w("fmt")),
+            Prop::Set(fmt) => set.push((w("fmt"), fmt.as_str().into())),
+        }
+        planner.attrs(Kind::PgNumType, set, remove)?;
+        match &self.columns {
+            Prop::Keep => {}
+            Prop::Clear => planner.clear(Kind::Cols)?,
+            Prop::Set(c) => {
+                let len = c.widths.len();
+                if c.count == 0 {
+                    return Err(Error::InvalidValue { what: "column count", value: "0".into() });
+                }
+                // CT_Columns limits explicit w:col children, not w:num.
+                if len > 45 || (c.equal_width && len != 0) || (!c.equal_width && len != usize::from(c.count)) {
+                    return Err(Error::InvalidValue { what: "column widths", value: len.format_into(&mut core::fmt::NumBuffer::new()).into() });
+                }
+                let mut attrs = vec![(w("num"), c.count.format_into(&mut core::fmt::NumBuffer::new()).into())];
+                if let Some(space) = c.space {
+                    attrs.push((w("space"), space.format_into(&mut buf).into()));
+                }
+                if c.separator {
+                    attrs.push((w("sep"), "1".into()));
+                }
+                attrs.push((w("equalWidth"), if c.equal_width { "1" } else { "0" }.into()));
+                let widths = c.widths.iter().map(|col| {
+                    let mut attrs = vec![(w("w"), col.width.format_into(&mut buf).into())];
+                    if let Some(space) = col.space {
+                        attrs.push((w("space"), space.format_into(&mut buf).into()));
+                    }
+                    attrs
+                }).collect();
+                planner.columns(attrs, widths)?;
+            }
+        }
+        planner.on_off(Kind::TitlePg, &self.title_page)?;
+        Ok(planner.plan)
+    }
+}
+
+impl Document {
+    fn section_paths(&self) -> Result<Vec<Vec<usize>>> {
+        let root = self.story_root_node(StoryIndex::MAIN);
+        let (bi, body) = root.indexed_elements().find(|(_, e)| is::<Body>(e)).ok_or(Error::NoBody)?;
+        let mut paths = Vec::new();
+        let mut last = None;
+        for (i, child) in body.indexed_elements() {
+            if is::<SectionProperties>(child) {
+                last = Some(vec![bi, i]);
+            } else if is::<P>(child) {
+                for (j, e) in child.indexed_elements() {
+                    if is::<ParagraphProperties>(e) {
+                        for (k, s) in e.indexed_elements() {
+                            if is::<SectionProperties>(s) {
+                                paths.push(vec![bi, i, j, k]);
+                            }
+                        }
+                    } else if descendant_sectpr(e) {
+                        return Err(Error::UnsupportedContext { ancestor: "a nested section break" });
+                    }
+                }
+            } else if descendant_sectpr(child) {
+                return Err(Error::UnsupportedContext { ancestor: "a section break inside a table or content control" });
+            }
+        }
+        paths.extend(last);
+        Ok(paths)
+    }
+
+    /// Number of explicit body sections, zero for unsupported nested breaks.
+    pub fn section_count(&self) -> usize {
+        self.section_paths().map_or(0, |paths| paths.len())
+    }
+
+    /// A paragraph section in body order or the final body section.
+    /// Returns None for missing sections or unsupported nested breaks.
+    pub fn section(&self, i: usize) -> Option<Section<'_>> {
+        let paths = self.section_paths().ok()?;
+        Some(Section { index: i, raw: node_at(self.story_root_node(StoryIndex::MAIN), paths.get(i)?) })
+    }
+
+    /// Formats one explicit section under the structure gate (ADR-0011 §6).
+    pub fn format_section(&mut self, i: usize, f: &SectionFormat) -> Result<()> {
+        self.write_gate_for(Operation::Structure)?;
+        let paths = self.section_paths()?;
+        let Some(path) = paths.get(i) else {
+            if i == paths.len() && paths.last().is_none_or(|p| p.len() != 2) {
+                return Err(Error::NoSectionProperties);
+            }
+            return Err(Error::NoSuchSection(i));
+        };
+        let part = self.main_part_name().to_owned();
+        let doc = self.pkg.parsed_part(&part).expect("main part parsed");
+        let section = node_at(doc.root(), path);
+        let plan = f.plan(section)?;
+        if plan.props.is_empty() {
+            return Ok(());
+        }
+        self.check_prefixes(StoryIndex::MAIN, &path[..path.len() - 1], Some(section), &plan)?;
+        let mut xml = doc.clone();
+        apply_section(&mut sect_lens(&mut xml, path)?, &plan)?;
+        let mut changes = RegistryPlan::new(&self.pkg);
+        changes.stage_part(&self.pkg, &part, xml)?;
+        self.pkg.apply(changes)?;
+        self.reindex(StoryIndex::MAIN);
+        self.bump_section_paragraph(path);
+        Ok(())
+    }
+
+    fn bump_section_paragraph(&mut self, path: &[usize]) {
+        let index = &self.stories[StoryIndex::MAIN.0].index;
+        if path.len() == 4
+            && let Some(p) = index.paragraphs.iter().position(|p| index.path(p.frame) == path[..2])
+        {
+            self.bump(ParaRef::new(StoryIndex::MAIN, p));
+        }
+    }
+}
+
+// ADR-0038 G5. Work on a clone of the main part so even a failed
+// namespace or slot check leaves both the tree and registries untouched.
+fn write_story_reference<C: ChildOf<SectionProperties>>(
+    mut sect: LensMut<'_, SectionProperties>,
+    existing: Option<usize>,
+    ty: &str,
+    id: &str,
+    decls: &[NsDecl<'_>],
+) -> Result<()> {
+    if let Some(i) = existing {
+        sect.into_child_at::<C>(i).expect("matched reference").set_attr(R_ID, id)?;
+    } else {
+        let mut reference = sect.insert_with_ns::<C>(decls)?;
+        reference.set_attr(w("type"), ty)?;
+        reference.set_attr(R_ID, id)?;
+    }
+    Ok(())
+}
+
+impl Document {
+    /// Adds a header with one empty paragraph at index zero. Later sections
+    /// inherit it until another header of this kind is specified. Replacing
+    /// a direct reference keeps the old part and relationship even if unused.
+    /// First and even headers require titlePg and evenAndOddHeaders respectively
+    /// for display. Neither setting is changed.
+    pub fn add_header(&mut self, section: usize, kind: HeaderFooterType) -> Result<StoryIndex> {
+        self.add_header_footer(section, kind, StoryKind::Header)
+    }
+
+    /// Adds a footer with one empty paragraph at index zero. Later sections
+    /// inherit it until another footer of this kind is specified. Replacing
+    /// a direct reference keeps the old part and relationship even if unused.
+    /// As with [Self::add_header], display settings are left unchanged.
+    pub fn add_footer(&mut self, section: usize, kind: HeaderFooterType) -> Result<StoryIndex> {
+        self.add_header_footer(section, kind, StoryKind::Footer)
+    }
+
+    fn add_header_footer(&mut self, section: usize, kind: HeaderFooterType, story: StoryKind) -> Result<StoryIndex> {
+        self.write_gate_for(Operation::Structure)?;
+        let paths = self.section_paths()?;
+        let Some(path) = paths.get(section) else {
+            if section == paths.len() && paths.last().is_none_or(|p| p.len() != 2) {
+                return Err(Error::NoSectionProperties);
+            }
+            return Err(Error::NoSuchSection(section));
+        };
+        let (local, root, reference) = match story {
+            StoryKind::Header => ("header", "hdr", HeaderReference::QNAME),
+            StoryKind::Footer => ("footer", "ftr", FooterReference::QNAME),
+            _ => unreachable!(),
+        };
+        let ty = match kind {
+            HeaderFooterType::Default => "default",
+            HeaderFooterType::First => "first",
+            HeaderFooterType::Even => "even",
+        };
+        let main = self.main_part_name();
+        let doc = self.pkg.parsed_part(main).expect("main part parsed");
+        let sect = node_at(doc.root(), path);
+        if sect.elements().any(|e| e.is(w("sectPrChange"))) {
+            return Err(Error::TrackedPropertyChange { element: "w:sectPrChange" });
+        }
+        let mut refs = sect.indexed_elements().filter(|(_, e)| {
+            e.is(reference) && e.attr(w("type")).unwrap_or("default") == ty
+        });
+        let existing = refs.next();
+        if refs.next().is_some() {
+            return Err(Error::DuplicateProperty { name: format!("w:{local}Reference") });
+        }
+        drop(refs);
+        if let Some((_, r)) = existing {
+            let id = r.attr(R_ID).unwrap_or_default();
+            if self.pkg.relationships(main)?.by_id(id).is_none() {
+                return Err(Error::RelIdReferenced { id: id.to_owned() });
+            }
+        }
+        let mut xml = self.new_wml_xml(root)?;
+        if story == StoryKind::Header {
+            xml.lens_mut::<Header>()?.insert::<P>()?;
+        } else {
+            xml.lens_mut::<Footer>()?.insert::<P>()?;
+        }
+        let mut plan = RegistryPlan::new(&self.pkg);
+        let (part, id) = self.stage_new_word_part(&mut plan, local, xml, &format!("{NS_R}/{local}"))?;
+        check_story_id(doc.root(), &id)?;
+        let decls: &[NsDecl<'_>] = if crate::format::prefix_in_scope(doc.root(), path, NS_R) {
+            &[]
+        } else {
+            &[NsDecl { prefix: "r", uri: NS_R }]
+        };
+        let mut edited = doc.clone();
+        let lens = sect_lens(&mut edited, path)?;
+        let i = existing.map(|(i, _)| i);
+        if story == StoryKind::Header {
+            write_story_reference::<HeaderReference>(lens, i, ty, &id, decls)?;
+        } else {
+            write_story_reference::<FooterReference>(lens, i, ty, &id, decls)?;
+        }
+        plan.stage_part(&self.pkg, main, edited)?;
+        self.pkg.apply(plan)?;
+        self.bump_section_paragraph(path);
+        Ok(self.append_header_footer_story(story, part))
+    }
+}
+
+fn check_story_id(root: &RawNode, id: &str) -> Result<()> {
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if n.attrs().iter().any(|a| a.name().ns() == NS_R && a.value().eq_ignore_ascii_case(id)) {
+            return Err(Error::RelIdReferenced { id: id.to_owned() });
+        }
+        stack.extend(n.elements());
+    }
+    Ok(())
+}
+
+// Core already skips these values when allocating an id. Exercise the
+// defensive check with a deliberately conflicting candidate.
+#[test]
+fn conflicting_story_id() {
+    let body = format!(r#"<w:p xmlns:r="{NS_R}" r:embed="RID1"/><w:sectPr/>"#);
+    let input = crate::test_package::docx(&body, None);
+    let doc = Document::from_bytes(input.clone()).unwrap();
+    let root = doc.story_root_node(StoryIndex::MAIN);
+    std::assert_matches!(check_story_id(root, "rId1"), Err(Error::RelIdReferenced { .. }));
+    assert_eq!(doc.to_bytes().unwrap(), input);
+}

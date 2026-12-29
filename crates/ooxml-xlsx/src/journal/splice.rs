@@ -24,7 +24,7 @@ impl Journal {
         fresh: Option<&[Run]>,
     ) -> std::result::Result<Accepted, JournalError> {
         #[cfg(test)]
-        let per_step = self.splice_mutant == Some(super::tests::splice::SpliceMutant::PerStepRewrite);
+        let per_step = self.splice_mutant() == Some(super::tests::splice::SpliceMutant::PerStepRewrite);
         #[cfg(not(test))]
         let per_step = false;
         // §6.1: a splice is one op; judge the rewrite on the net text
@@ -130,7 +130,7 @@ impl Journal {
             return JournalError::Op(refusal);
         }
         #[cfg(test)]
-        if self.splice_mutant == Some(super::tests::splice::SpliceMutant::PartWayKeepsSteps) {
+        if self.splice_mutant() == Some(super::tests::splice::SpliceMutant::PartWayKeepsSteps) {
             return JournalError::Op(refusal);
         }
         let undone = self.recover(mark, seq, Error::Malformed("a splice refused part-way".into()));

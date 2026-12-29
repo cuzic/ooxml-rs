@@ -82,3 +82,10 @@ upstream の定義で足す。base に無いとは、まったく無いか、`w:
 - `crates/ooxml-docx/tests/**`
 - `codegen/allowlist/wml.toml`、`codegen/report.txt`、`crates/ooxml-schema/src/generated/**`
 - `docs/adr/0011-docx-phase2-structure.md`（post-acceptance note だけ）
+
+## manual_check のファイルを足すとき（2026-12-28 追記）
+
+`crates/ooxml-docx/examples/manual_check.rs` に新しいファイルを足すときは:
+- 名前は `NN-<内容>.docx`。NN は main と open な `loop-dg*` PR で使われていない次の番号にする（55 と 56 は使用済み）。
+- 同じ名前で `tools/lo-check/expected.json` に項目を足す（`text` と、必要なら `xml` の件数）。無いと CI の libreoffice ジョブが `manifest coverage: missing` で落ちる。
+- python-docx の読み戻しを足すなら `crates/ooxml-docx/tests/oracle/phase2_registries.py` も同じ名前にする。

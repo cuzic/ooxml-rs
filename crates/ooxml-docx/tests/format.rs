@@ -440,6 +440,7 @@ fn every_run_format() -> Vec<RunFormat> {
             highlight: Prop::Set(Highlight::Green),
             vert_align: Prop::Set(VertAlign::Subscript),
             fonts: fonts(Prop::Set("Courier New".into())),
+            ..Default::default()
         },
         RunFormat {
             bold: Prop::Clear,
@@ -454,6 +455,7 @@ fn every_run_format() -> Vec<RunFormat> {
             highlight: Prop::Clear,
             vert_align: Prop::Clear,
             fonts: fonts(Prop::Clear),
+            ..Default::default()
         },
     ]
 }
@@ -476,6 +478,7 @@ fn t2_t6_setters_over_the_fixtures() {
         first_line: Prop::Set(FirstLine::Indent(200)),
         keep_next: Prop::Set(true),
         keep_lines: Prop::Set(false),
+        ..Default::default()
     };
     let (mut ok, mut refusals) = (0usize, 0usize);
     for stem in writable() {
@@ -765,6 +768,9 @@ fn run_format_depth_refusal_leaves_no_new_properties() {
     );
     let mut doc = Document::from_bytes(input.clone()).unwrap();
     let para = doc.stories().nth(1).unwrap().paragraphs().next().unwrap().para_ref();
+    // The property fits at depth 256 but its children would be at 257.
+    let (_, extended) = extended_formats(false);
+    assert_matches!(refused(&mut doc, |d| d.format_paragraph(para, &extended)), Error::Core(CoreError::TooDeep { .. }));
     let generation = doc.generation(para);
     let error = doc
         .format_run(RunRef::new(para, 0), &RunFormat {
@@ -1034,4 +1040,327 @@ fn assert_numbering_indent(bytes: &[u8], expected: Option<&str>) {
         expected.map(|indent| (indent, ooxml_docx::Provenance::Numbering))
     );
     assert_eq!(doc.to_bytes().unwrap(), bytes);
+}
+
+fn extended_formats(second: bool) -> (RunFormat, ParagraphFormat) {
+    use ooxml_docx::{Border, BorderStyle, Lang, ParagraphBorders, Shading, ShadingPattern, TabKind, TabLeader, TabStop};
+    use Prop::Set;
+    let border = Border {
+        style: if second { BorderStyle::DoubleWave } else { BorderStyle::Single },
+        size: 8, space: 3, color: Color::Rgb(1, 2, 3),
+    };
+    let shading = Shading {
+        pattern: if second { ShadingPattern::Pct37 } else { ShadingPattern::Clear },
+        color: Color::Auto, fill: Color::Rgb(255, 0, 0),
+    };
+    let run = RunFormat {
+        caps: Set(second), small_caps: Set(!second), double_strike: Set(second),
+        char_spacing: Set(if second { -42 } else { 13 }),
+        kern: Set(HalfPoints::new(if second { 21 } else { 11 }).unwrap()),
+        lang: Set(Lang {
+            val: Some(if second { "fr" } else { "en" }.into()),
+            east_asia: (!second).then(|| "ja".into()), bidi: (!second).then(|| "ar".into()),
+        }),
+        border: Set(border), shading: Set(shading), ..Default::default()
+    };
+    let stop = TabStop { kind: TabKind::Decimal, position: -720, leader: Some(TabLeader::Dot) };
+    let para = ParagraphFormat {
+        page_break_before: Set(second), widow_control: Set(!second), bidi: Set(second),
+        outline_level: Set(if second { 255 } else { 2 }),
+        borders: Set(ParagraphBorders { top: Some(border), bar: (!second).then_some(border), ..Default::default() }),
+        shading: Set(shading),
+        tabs: Set(if second { vec![stop] } else {
+            vec![stop, TabStop { kind: TabKind::Right, position: 900, leader: None }]
+        }),
+        ..Default::default()
+    };
+    (run, para)
+}
+
+#[test]
+fn extended_format_round_trip() {
+    use Prop::Clear;
+    let original = "<w:p/><w:p><w:r><w:t>X</w:t></w:r></w:p><w:p/>";
+    let mut doc = open(original);
+    for second in [false, true] {
+        let (run, para) = extended_formats(second);
+        let before = body_of(&doc);
+        doc.format_paragraph_runs(p(1), &run).unwrap();
+        let mid = body_of(&doc);
+        let (lo, hi, _) = diff_range(before.as_bytes(), mid.as_bytes()).unwrap();
+        assert!(lo >= before.find("<w:r>").unwrap() && hi <= before.find("</w:r>").unwrap());
+        doc.format_paragraph(p(1), &para).unwrap();
+        let xml = body_of(&doc);
+        let (lo, hi, _) = diff_range(mid.as_bytes(), xml.as_bytes()).unwrap();
+        assert!(lo >= mid.find("<w:p>").unwrap() && hi <= mid.find("</w:p>").unwrap());
+        let rpr = doc.run_at(r(1, 0)).unwrap().raw().elements().next().unwrap();
+        let ppr = doc.paragraph_at(p(1)).unwrap().raw().elements().next().unwrap();
+        assert!(in_slot_order::<wml::RunProperties>(rpr));
+        assert!(in_slot_order::<wml::ParagraphProperties>(ppr));
+        for (tag, on) in [("caps", second), ("smallCaps", !second), ("dstrike", second),
+            ("pageBreakBefore", second), ("widowControl", !second), ("bidi", second)] {
+            let attr = if on { "" } else { " w:val=\"0\"" };
+            assert!(xml.contains(&format!("<w:{tag}{attr}/>")), "{xml}");
+        }
+        let (spacing, kern, lang, level, style, pattern) = if second {
+            (-42, 21, "fr", 255, "doubleWave", "pct37")
+        } else {
+            (13, 11, "en", 2, "single", "clear")
+        };
+        for (tag, value) in [("spacing", spacing), ("kern", kern), ("outlineLvl", level)] {
+            assert!(xml.contains(&format!("<w:{tag} w:val=\"{value}\"/>")), "{xml}");
+        }
+        assert!(xml.contains(&format!("<w:lang w:val=\"{lang}\"")));
+        assert_eq!(xml.contains("w:eastAsia=\"ja\" w:bidi=\"ar\""), !second);
+        for tag in ["bdr", "top"] {
+            assert!(xml.contains(&format!("<w:{tag} w:val=\"{style}\" w:sz=\"8\" w:space=\"3\" w:color=\"010203\"/>")));
+        }
+        assert_eq!(xml.matches(&format!("<w:shd w:val=\"{pattern}\" w:color=\"auto\" w:fill=\"FF0000\"/>")).count(), 2);
+        assert_eq!(xml.contains("<w:bar "), !second);
+        assert!(xml.contains("<w:tab w:val=\"decimal\" w:pos=\"-720\" w:leader=\"dot\"/>"));
+        assert_eq!(xml.contains("<w:tab w:val=\"right\" w:pos=\"900\"/>"), !second);
+        let bytes = doc.to_bytes().unwrap();
+        doc = Document::from_bytes(bytes.clone()).unwrap();
+        doc.format_run(r(1, 0), &run).unwrap();
+        doc.format_paragraph(p(1), &para).unwrap();
+        assert_eq!(doc.to_bytes().unwrap(), bytes);
+    }
+    doc.format_run(r(1, 0), &RunFormat {
+        caps: Clear, small_caps: Clear, double_strike: Clear, char_spacing: Clear,
+        kern: Clear, lang: Clear, border: Clear, shading: Clear, ..Default::default()
+    }).unwrap();
+    doc.format_paragraph(p(1), &ParagraphFormat {
+        page_break_before: Clear, widow_control: Clear, bidi: Clear, outline_level: Clear,
+        borders: Clear, shading: Clear, tabs: Clear, ..Default::default()
+    }).unwrap();
+    assert_eq!(body_of(&doc), original);
+}
+
+#[test]
+fn extended_format_refusals() {
+    let (mut run, mut para) = extended_formats(false);
+    let mut doc = open("<w:p><w:r/></w:p>");
+    para.tabs = Prop::Set(vec![]);
+    assert_matches!(refused(&mut doc, |d| d.format_paragraph(p(0), &para)), Error::InvalidValue { .. });
+    run.lang = Prop::Set(ooxml_docx::Lang { bidi: Some("x\0".into()), ..Default::default() });
+    assert_matches!(refused(&mut doc, |d| d.format_run(r(0, 0), &run)), Error::InvalidXmlChar { .. });
+    let (run, para) = extended_formats(false);
+    let mut doc = open("<w:p><w:pPr><w:tabs/><w:tabs/></w:pPr><w:r><w:rPr><w:lang/><w:lang/></w:rPr></w:r></w:p>");
+    assert_matches!(refused(&mut doc, |d| d.format_paragraph(p(0), &para)), Error::DuplicateProperty { .. });
+    assert_matches!(refused(&mut doc, |d| d.format_run(r(0, 0), &run)), Error::DuplicateProperty { .. });
+}
+
+#[test]
+fn extended_format_style_and_theme_cleanup() {
+    use ooxml_docx::{StyleKind, StyleSpec};
+    let mut doc = open_with("<w:p><w:pPr><w:shd w:themeFill='accent1'/></w:pPr><w:r><w:rPr><w:bdr w:themeColor='accent2'/><w:shd w:themeFillTint='FF'/></w:rPr></w:r></w:p>", Some(""), None);
+    let (run, paragraph) = extended_formats(true);
+    doc.format_run(r(0, 0), &run).unwrap();
+    doc.format_paragraph(p(0), &paragraph).unwrap();
+    assert!(!body_of(&doc).contains("theme"));
+    doc.add_style(&StyleSpec {
+        link: None,
+        ui_priority: None,
+        semi_hidden: None,
+        unhide_when_used: None,
+        quick_format: Some(true),
+        kind: StyleKind::Paragraph, name: "Extended", id: None, based_on: None, next: None, run, paragraph,
+    }).unwrap();
+    let xml = String::from_utf8(doc.package().read_part("word/styles.xml").unwrap()).unwrap();
+    let body = body_of(&doc);
+    for name in ["pPr", "rPr"] {
+        let start = body.find(&format!("<w:{name}>")).unwrap();
+        let end = body.find(&format!("</w:{name}>")).unwrap();
+        assert!(xml.contains(&body[start..end]), "{xml}");
+    }
+}
+
+#[test]
+fn extended_format_equivalent_values_preserve_bytes() {
+    let mut doc = open(concat!(
+        "<w:p><w:pPr><w:pBdr><w:top w:val='doubleWave' w:sz='08' w:space='03' w:color='010203'/></w:pBdr>",
+        "<w:shd w:val='pct37' w:color='auto' w:fill='ff0000'/>",
+        "<w:tabs><w:tab w:val='decimal' w:pos='-0720' w:leader='dot'/></w:tabs>",
+        "<w:outlineLvl w:val='0255'/></w:pPr><w:r><w:rPr>",
+        "<w:spacing w:val='-042'/><w:kern w:val='+021'/>",
+        "<w:bdr w:val='doubleWave' w:sz='08' w:space='03' w:color='010203'/>",
+        "<w:shd w:val='pct37' w:color='auto' w:fill='ff0000'/></w:rPr></w:r></w:p>"
+    ));
+    let bytes = doc.to_bytes().unwrap();
+    let (run, para) = extended_formats(true);
+    doc.format_run(r(0, 0), &RunFormat {
+        char_spacing: run.char_spacing, kern: run.kern, border: run.border, shading: run.shading,
+        ..Default::default()
+    }).unwrap();
+    doc.format_paragraph(p(0), &ParagraphFormat {
+        borders: para.borders, shading: para.shading, tabs: para.tabs, outline_level: para.outline_level,
+        ..Default::default()
+    }).unwrap();
+    assert_eq!(doc.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn extended_format_child_markup_preserves_bytes() {
+    let mut doc = open(concat!(
+        "<w:p><w:pPr><w:pBdr><w:top w:val='doubleWave' w:sz='8' w:space='3' w:color='010203'>",
+        "<?keep border?></w:top></w:pBdr>",
+        "<w:tabs><w:tab w:val='decimal' w:pos='-720' w:leader='dot'><!--keep--></w:tab></w:tabs>",
+        "</w:pPr></w:p>"
+    ));
+    let bytes = doc.to_bytes().unwrap();
+    let (_, para) = extended_formats(true);
+    doc.format_paragraph(p(0), &ParagraphFormat {
+        borders: para.borders, tabs: para.tabs, ..Default::default()
+    }).unwrap();
+    assert_eq!(doc.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn extended_format_rgb_xml_whitespace_preserves_bytes() {
+    let mut doc = open(concat!(
+        "<w:p><w:pPr><w:pBdr><w:top w:val='doubleWave' w:sz='8' w:space='3' ",
+        "w:color=' 010203 '><!--keep--></w:top></w:pBdr>",
+        "<w:shd w:val='pct37' w:color='auto' w:fill='&#x9;ff0000&#xD;'/></w:pPr>",
+        "<w:r><w:rPr><w:bdr w:val='doubleWave' w:sz='8' w:space='3' w:color='&#xA;010203 '/>",
+        "<w:shd w:val='pct37' w:color='auto' w:fill=' ff0000 '/></w:rPr></w:r></w:p>"
+    ));
+    let bytes = doc.to_bytes().unwrap();
+    let (run, para) = extended_formats(true);
+    doc.format_paragraph(p(0), &ParagraphFormat {
+        borders: para.borders, shading: para.shading, ..Default::default()
+    }).unwrap();
+    assert_eq!(doc.to_bytes().unwrap(), bytes);
+    doc.format_run(r(0, 0), &RunFormat {
+        border: run.border, shading: run.shading, ..Default::default()
+    }).unwrap();
+    assert_eq!(doc.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn extended_format_replacement_and_defaults() {
+    use ooxml_docx::{StyleKind, StyleSpec};
+
+    let mut doc = open_with("<w:p/>", Some("<w:style w:styleId='A'/>"), None);
+    for second in [false, true] {
+        let (run, paragraph) = extended_formats(second);
+        doc.replace_doc_defaults(&run, &paragraph).unwrap();
+        doc.replace_style("A", &StyleSpec {
+            kind: StyleKind::Paragraph, name: "A", id: Some("A"), based_on: None, next: None,
+            link: None, ui_priority: None, semi_hidden: None, unhide_when_used: None,
+            quick_format: None, run, paragraph,
+        }).unwrap();
+        let xml = String::from_utf8(doc.package().read_part("word/styles.xml").unwrap()).unwrap();
+        let (defaults, style) = xml.split_once("</w:docDefaults>").unwrap();
+        for (container, fields) in [
+            ("rPr", &["caps", "smallCaps", "dstrike", "spacing", "kern", "lang", "bdr", "shd"][..]),
+            ("pPr", &["pageBreakBefore", "widowControl", "bidi", "outlineLvl", "pBdr", "shd", "tabs"][..]),
+        ] {
+            let contents = |s: &str| s.split_once(&format!("<w:{container}>")).unwrap().1
+                .split_once(&format!("</w:{container}>")).unwrap().0.to_owned();
+            let props = contents(defaults);
+            assert_eq!(props, contents(style));
+            for field in fields {
+                assert!(props.contains(&format!("<w:{field}")), "{field}: {props}");
+            }
+        }
+    }
+    doc.replace_doc_defaults(&RunFormat { caps: Prop::Clear, ..Default::default() }, &Default::default()).unwrap();
+    let xml = String::from_utf8(doc.package().read_part("word/styles.xml").unwrap()).unwrap();
+    assert!(xml.contains(concat!(
+        "<w:docDefaults><w:rPrDefault><w:rPr/></w:rPrDefault>",
+        "<w:pPrDefault><w:pPr/></w:pPrDefault></w:docDefaults>",
+    )), "{xml}");
+}
+
+#[test]
+fn settings_header_locality() {
+    for (old, read) in [
+        ("", None),
+        ("<w:evenAndOddHeaders/>", Some(true)),
+        ("<w:evenAndOddHeaders w:val='1'/>", Some(true)),
+        ("<w:evenAndOddHeaders w:val='true'/>", Some(true)),
+        ("<w:evenAndOddHeaders w:val='on'/>", Some(true)),
+        ("<w:evenAndOddHeaders w:val='0'/>", Some(false)),
+        ("<w:evenAndOddHeaders w:val='false'/>", Some(false)),
+        ("<w:evenAndOddHeaders w:val='off'/>", Some(false)),
+    ] {
+        for on in [true, false] {
+            let inner = |flag: &str| format!("<w:defaultTabStop w:val='720'/>{flag}<w:compat />");
+            let mut doc = open_with("<w:p/>", None, Some(&inner(old)));
+            assert_eq!(doc.even_and_odd_headers(), read);
+            let before = doc.to_bytes().unwrap();
+            doc.set_even_and_odd_headers(on).unwrap();
+            assert_eq!(doc.even_and_odd_headers(), Some(on));
+            let out = doc.to_bytes().unwrap();
+            if read == Some(on) {
+                assert_eq!(out, before);
+            } else {
+                let flag = if on { "<w:evenAndOddHeaders/>" } else { r#"<w:evenAndOddHeaders w:val="false"/>"# };
+                assert_eq!(part(&out, "word/settings.xml"), story_xml("settings", &inner(flag)).as_bytes());
+            }
+            assert_eq!(Document::from_bytes(out).unwrap().even_and_odd_headers(), Some(on));
+        }
+    }
+}
+
+#[test]
+fn settings_tab_stop() {
+    let mut doc = open_with("<w:p/>", None, Some("<w:evenAndOddHeaders />"));
+    assert_eq!(doc.default_tab_stop(), None);
+    for n in [720, 0, u32::MAX] {
+        doc.set_default_tab_stop(n).unwrap();
+        let out = doc.to_bytes().unwrap();
+        let inner = format!(r#"<w:defaultTabStop w:val="{n}"/><w:evenAndOddHeaders />"#);
+        assert_eq!(part(&out, "word/settings.xml"), story_xml("settings", &inner).as_bytes());
+        doc = Document::from_bytes(out).unwrap();
+        assert_eq!(doc.default_tab_stop(), Some(n));
+    }
+    let mut doc = open_with("<w:p/>", None, Some("<w:defaultTabStop w:val='0720'/>"));
+    let before = doc.to_bytes().unwrap();
+    doc.set_default_tab_stop(720).unwrap();
+    assert_eq!(doc.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn settings_displayed() {
+    let body = r#"<w:p/><w:sectPr><w:headerReference w:type="even" r:id="rIdX0"/></w:sectPr>"#;
+    let mut doc = Document::from_bytes(package(&document_xml(body), &[
+        ("header", "header1.xml", &story_xml("hdr", "<w:p/>")),
+        ("settings", "settings.xml", &story_xml("settings", "")),
+    ])).unwrap();
+    let displayed = |d: &Document| d.stories().nth(1).unwrap().sections()[0].displayed;
+    assert!(!displayed(&doc));
+    for on in [true, false] {
+        doc.set_even_and_odd_headers(on).unwrap();
+        assert_eq!(displayed(&doc), on);
+        // M1 (PR #801): adding a header/footer recomputes every story's sections from the stored flag.
+        doc.add_footer(0, ooxml_docx::HeaderFooterType::Default).unwrap();
+        assert_eq!(displayed(&doc), on);
+    }
+}
+
+#[test]
+fn settings_refusals() {
+    for header in [true, false] {
+        let write = |d: &mut Document| if header { d.set_even_and_odd_headers(true) } else { d.set_default_tab_stop(720) };
+        let check = |s: &str| refused(&mut open_with("<w:p/>", None, Some(s)), write);
+        assert_matches!(refused(&mut open("<w:p/>"), write), Error::NoSettingsPart);
+        let two = package(&document_xml("<w:p/>"), &[
+            ("settings", "settings.xml", &story_xml("settings", "")),
+            ("settings", "settings2.xml", &story_xml("settings", "")),
+        ]);
+        assert_matches!(refused(&mut Document::from_bytes(two).unwrap(), write), Error::AmbiguousSettings);
+        let default_ns = format!(r#"<settings xmlns="{W_NS}"><zoom/></settings>"#);
+        let bytes = package(&document_xml("<w:p/>"), &[("settings", "settings.xml", &default_ns)]);
+        assert_matches!(refused(&mut Document::from_bytes(bytes).unwrap(), write), Error::Core(CoreError::NamespaceNotInScope(_)));
+        let tag = if header { "evenAndOddHeaders" } else { "defaultTabStop" };
+        assert_matches!(check(&format!("<w:{tag}/><w:{tag}/>")), Error::DuplicateSetting { .. });
+        assert_matches!(check("<w:compat/><w:hyphenationZone/>"), Error::Core(CoreError::UnresolvedSibling(_)));
+        assert_matches!(check("<w:trackRevisions/>"), Error::TrackRevisionsOn);
+        assert_matches!(check("<w:documentProtection w:edit='forms' w:enforcement='1'/>"), Error::DocumentProtected { .. });
+        let mut doc = open_with("<w:p><w:fldSimple w:instr='PAGEREF bm'/></w:p>", None, Some(""));
+        assert_matches!(refused(&mut doc, write), Error::StaleFieldRisk { .. });
+        doc.enable_update_fields_on_open().unwrap();
+        write(&mut doc).unwrap();
+    }
 }

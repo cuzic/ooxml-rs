@@ -253,6 +253,29 @@
       ["word/document.xml", ".//w:t[.='1']", 1]
     ]
   },
+  "docx/55-created-table.docx": {
+    "text": ["Joined", "Top", "Bottom"],
+    "xml": [
+      ["word/document.xml", ".//w:tbl", 1],
+      ["word/document.xml", ".//w:gridSpan[@w:val='2']", 2],
+      ["word/document.xml", ".//w:vMerge[@w:val='restart']", 1]
+    ]
+  },
+  "docx/56-formatted-runs.docx": {
+    "text": ["Bold Italic", "Next"],
+    "xml": [
+      ["word/document.xml", ".//w:br[@w:type='page']", 1],
+      ["word/document.xml", ".//w:r/w:tab", 1]
+    ]
+  },
+  "docx/57-section-format.docx": {
+    "text": ["Paragraph 1.", "Paragraph 4."],
+    "xml": [
+      ["word/document.xml", ".//w:sectPr", 2],
+      ["word/document.xml", ".//w:pgSz[@w:orient='landscape']", 1],
+      ["word/document.xml", ".//w:titlePg", 2]
+    ]
+  },
   "pptx/M1-slide-comment.pptx": {"text": []},
   "pptx/M2-title-comment.pptx": {"text": []},
   "pptx/M3-shape-without-creation-id.pptx": {"text": []},

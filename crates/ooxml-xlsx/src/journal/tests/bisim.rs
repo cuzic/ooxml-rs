@@ -19,10 +19,7 @@ use crate::UsedRange;
 use crate::journal::commit::SaveMutant;
 
 fn cases() -> u32 {
-    std::env::var("OOXML_J3C_CASES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(256)
+    crate::journal::tests::case_count("OOXML_J3C_CASES", 256)
 }
 
 /// The sheets of every fixture (`Sheet1`, `Sheet2`).
@@ -374,6 +371,7 @@ pub(super) fn saved_with(m: SaveMutant, l2: &[OpInput]) -> Result<(Vec<u8>, Vec<
     use crate::journal::op::{DeleteMode, SheetCall};
     let mut live = Journal::open(oracle_workbook("A1:C5")).unwrap();
     live.mutant = Some(m);
+    crate::mutant_env::own();
     let sheet = |call| OpInput { sheet: 0, kind: OpKind::Sheet(call) };
     run_ops(
         &mut live,
@@ -438,6 +436,7 @@ fn a_reversed_sheet_id_vector_after_a_save_is_seen() {
     let after: Vec<_> = (0..2).map(|i| j.sheet_id(i)).collect();
     assert_eq!(before, after, "the ids keep their sheets");
     j.mutant = Some(SaveMutant::ReversedSheetIds);
+    crate::mutant_env::own();
     run_ops(&mut j, &[num("A1", 7.0)]);
     j.save().unwrap();
     assert_ne!(before, (0..2).map(|i| j.sheet_id(i)).collect::<Vec<_>>());
@@ -451,6 +450,7 @@ fn a_kept_shadow_is_not_a_fresh_open() {
     let ops = [num("A1", 6.0), c1("B3", CellCall::String("new".into())), formula("A3", "A1+1")];
     let mut live = Journal::open(oracle_workbook("A1:C5")).unwrap();
     live.mutant = Some(SaveMutant::RebaseKeepsOldPackage);
+    crate::mutant_env::own();
     run_ops(&mut live, &ops);
     let r = bisimulate(&mut live, &[], None);
     assert!(r.as_ref().is_err_and(|e| !e.starts_with("save of L1") && !e.starts_with("open of the output")), "RebaseKeepsOldPackage survived the bisimulation: {:?}", r.map(drop));
@@ -473,6 +473,9 @@ fn a_dropped_l2_op_on_one_side_is_seen() {
 /// accepted structural ones in L2, and a second session after a non-empty first.
 #[test]
 fn the_generators_reach_refusals_and_structural_ops_in_the_second_session() {
+    if crate::journal::tests::skip_in_pr("the_generators_reach_refusals_and_structural_ops_in_the_second_session") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();

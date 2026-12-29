@@ -2,7 +2,7 @@ use crate::plan::*;
 use ooxml_core::EnumType;
 use ooxml_pptx::{
     AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineSpec, NewOptions,
-    Presentation, Rect, RunFill, RunFormat, ShapeFill, ShapeRef, SlideMut,
+    Presentation, Rect, RunFill, RunFormat, ShapeFill, ShapeRef, SlideMut, TabStop,
 };
 use ooxml_schema::pml::PlaceholderShape;
 use serde::Serialize;
@@ -173,12 +173,29 @@ impl Shape {
             line.solid.spec(&format!("{path}/line/solid"))?;
         }
         for (i, para) in self.paragraphs.iter().enumerate() {
+            let p = format!("{path}/paragraphs/{i}");
+            if let Some(b) = &para.bullet {
+                b.spec(&format!("{p}/bullet"))?;
+            }
+            if let Some(s) = &para.line_spacing {
+                s.spacing(&format!("{p}/lineSpacing"))?;
+            }
+            if let Some(s) = &para.space_before {
+                s.spacing(&format!("{p}/spaceBefore"))?;
+            }
+            if let Some(s) = &para.space_after {
+                s.spacing(&format!("{p}/spaceAfter"))?;
+            }
+            if let Some(stops) = &para.tab_stops
+                && stops.len() > 32 {
+                return Err(error("ValueOutOfRange", &format!("{p}/tabStops"), "at most 32 tab stops"));
+            }
             for (j, run) in para.runs.iter().enumerate() {
                 if run.text.contains(['\r', '\n']) {
-                    return Err(invalid(&format!("{path}/paragraphs/{i}/runs/{j}/text"), "line break in run"));
+                    return Err(invalid(&format!("{p}/runs/{j}/text"), "line break in run"));
                 }
                 if let Some(c) = &run.color {
-                    c.spec(&format!("{path}/paragraphs/{i}/runs/{j}/color"))?;
+                    c.spec(&format!("{p}/runs/{j}/color"))?;
                 }
             }
         }
@@ -254,6 +271,30 @@ impl Shape {
             if let Some(l) = para.level {
                 out.level(l.0 as i32).at(&format!("{p}/level"))?;
             }
+            if let Some(s) = &para.line_spacing {
+                out.line_spacing(s.spacing(&format!("{p}/lineSpacing"))?).at(&format!("{p}/lineSpacing"))?;
+            }
+            if let Some(s) = &para.space_before {
+                out.space_before(s.spacing(&format!("{p}/spaceBefore"))?).at(&format!("{p}/spaceBefore"))?;
+            }
+            if let Some(s) = &para.space_after {
+                out.space_after(s.spacing(&format!("{p}/spaceAfter"))?).at(&format!("{p}/spaceAfter"))?;
+            }
+            if let Some(stops) = &para.tab_stops {
+                let stops: Vec<TabStop> = stops.iter()
+                    .map(|s| TabStop { position: s.pos.0 as i32, alignment: s.algn.0 })
+                    .collect();
+                out.tab_stops(&stops).at(&format!("{p}/tabStops"))?;
+            }
+            if let Some(b) = &para.bullet {
+                out.bullet(b.spec(&format!("{p}/bullet"))?).at(&format!("{p}/bullet"))?;
+            }
+            if let Some(m) = para.mar_l {
+                out.margin_left(m.0 as i32).at(&format!("{p}/marL"))?;
+            }
+            if let Some(v) = para.indent {
+                out.indent(v.0 as i32).at(&format!("{p}/indent"))?;
+            }
             for (j, run) in para.runs.iter().enumerate() {
                 let r = format!("{p}/runs/{j}");
                 out.add_run(&run.text).at(&format!("{r}/text"))?;
@@ -315,7 +356,10 @@ fn resolve<'a>(info: &'a DeckInfo, slide: &Slide, path: &str) -> Result<&'a Layo
 }
 
 /// Validate a complete plan before applying it to a private presentation.
-pub fn build(base: Option<&[u8]>, text: &str) -> Result<Vec<u8>> {
+///
+/// `compressed` selects the ZIP method for parts the build writes (`None`
+/// keeps `to_bytes()`); see ADR-0037 M1 unit 4.
+pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Result<Vec<u8>> {
     let plan = parse(text)?;
     let created = timestamp(&plan.created).ok_or_else(|| invalid("/created", "expected UTC timestamp since 1970"))?;
     let slide_size = plan.presentation.slide_size.as_ref().map(|s| (s.cx.0, s.cy.0));
@@ -331,6 +375,16 @@ pub fn build(base: Option<&[u8]>, text: &str) -> Result<Vec<u8>> {
     let info = facts(&mut pres, hash.unwrap_or_default())?;
     if base.is_some() && slide_size.is_some_and(|size| size != (info.slide_size.cx, info.slide_size.cy)) {
         return Err(error("PresentationSizeOnLoad", "/presentation/slideSize", "loaded deck size cannot change"));
+    }
+    if base.is_some() && plan.presentation.theme_fonts.is_some() {
+        return Err(error("ThemeOnLoad", "/presentation/themeFonts", "loaded deck theme cannot change"));
+    }
+    if let Some(fonts) = &plan.presentation.theme_fonts {
+        for (key, value) in [("major", &fonts.major), ("minor", &fonts.minor)] {
+            if value.as_deref() == Some("") {
+                return Err(invalid(&format!("/presentation/themeFonts/{key}"), "expected non-empty typeface"));
+            }
+        }
     }
     // Sections on a loaded deck need the load unit (m1u13): name
     // collisions, the last-existing-section rule and Default-N joins.
@@ -374,10 +428,24 @@ pub fn build(base: Option<&[u8]>, text: &str) -> Result<Vec<u8>> {
             }.at(&format!("/presentation/props/{key}"))?;
         }
     }
+    if let Some(rtl) = plan.presentation.rtl {
+        pres.set_rtl(rtl).at("/presentation/rtl")?;
+    }
+    if let Some(fonts) = &plan.presentation.theme_fonts {
+        let mut theme = pres.master_theme_mut(0).at("/presentation/themeFonts")?;
+        if let Some(major) = &fonts.major {
+            theme.set_major_font(ooxml_pptx::ThemeFonts { latin: Some(major), ..Default::default() })
+                .at("/presentation/themeFonts/major")?;
+        }
+        if let Some(minor) = &fonts.minor {
+            theme.set_minor_font(ooxml_pptx::ThemeFonts { latin: Some(minor), ..Default::default() })
+                .at("/presentation/themeFonts/minor")?;
+        }
+    }
     if let Some(bytes) = base {
         if assigned {
             pres.set_core_text_property("modified", &plan.created).at("/created")?;
-        } else if plan.slides.is_empty() {
+        } else if plan.slides.is_empty() && plan.presentation.rtl.is_none() {
             return Ok(bytes.to_vec());
         }
     }
@@ -404,5 +472,8 @@ pub fn build(base: Option<&[u8]>, text: &str) -> Result<Vec<u8>> {
         boundary += plan.slides.iter()
             .filter(|s| matches!(&s.section, Some(sel) if sel.new_index == Some(k))).count();
     }
-    pres.to_bytes().at("")
+    match compressed {
+        None => pres.to_bytes().at(""),
+        Some(c) => pres.to_bytes_with_compression(c).at(""),
+    }
 }

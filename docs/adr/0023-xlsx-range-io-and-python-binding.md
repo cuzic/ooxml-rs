@@ -1279,6 +1279,10 @@ is decided in §10; its Q7, who implements, belongs in the implementation PRs, n
   for Linux x86_64 and Windows x86_64; PyPI name and publishing (and macOS/aarch64) decided
   before the first release, not in these PRs.
   **Decided: as proposed** (U7 already builds abi3-py310 wheels on ubuntu and windows).
+  **PyPI name and publishing (owner 2026-12-29):** the distribution is `ooxml-rs` (import name
+  `ooxml_rs`, as `bindings/python/pyproject.toml` already declares); the first release goes to
+  TestPyPI and is checked with `pip install` before PyPI, both by Trusted Publishing from CI (the
+  owner sets up the PyPI side). Publishing waits for openpyxl-compat M2's style reads (ADR-0039).
 - **Q4. Format for date-times with a time part.** Proposed: built-in 22 (`m/d/yyyy h:mm`) for
   `DateKind::DateTime`, 21 (`h:mm:ss`) for `Time`, 14 for `Date`, 46 for durations (§6.1).
   Alternative: a custom `yyyy-mm-dd hh:mm:ss` (openpyxl's default), which is locale-neutral

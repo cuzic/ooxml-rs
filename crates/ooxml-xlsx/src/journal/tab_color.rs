@@ -20,7 +20,7 @@ impl Journal {
             return Ok(false);
         };
         #[cfg(test)]
-        if self.sheet_mutant == Some(SheetMutant::TabColorNoOpLogged) {
+        if self.sheet_mutant() == Some(SheetMutant::TabColorNoOpLogged) {
             return Ok(false);
         }
         let r = self
@@ -41,7 +41,7 @@ impl Journal {
     pub(super) fn tab_color_mutant(&self, input: &OpInput, op: Op) -> Op {
         match op {
             Op::Barrier { sheet: Some(_), range, call: call @ BarrierCall::SetTabColor(_) }
-                if self.sheet_mutant == Some(SheetMutant::TabColorByIndex) =>
+                if self.sheet_mutant() == Some(SheetMutant::TabColorByIndex) =>
             {
                 let ids = super::sheet_ids(&mut crate::Workbook::from_bytes(self.base.0.to_vec()).expect("the Base opens")).expect("Base ids");
                 Op::Barrier { sheet: Some(ids[input.sheet]), range, call }

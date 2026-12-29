@@ -4,11 +4,15 @@
     "ドライバはマージしない。PR のマージは Claude の .claude/skills/merge-pr か owner が行う。",
     "m1u1–m1u3 は PR #703 <- #705 <- #708 の積み上げ（state pr_open、pr に番号）。マージは s1b（owner-inbox 1）の後。ドライバは PR の状態を見るだけ。",
     "s1b は owner の作業の目印（blocked_owner）。owner が終えたら state を merged にする。",
-    "dg* は ADR-0038（docx 互換 API）の Rust 側の不足 G1–G12（#726）。仕様は docs/tasks/dg*.md。"
+    "dg* は ADR-0038（docx 互換 API）の Rust 側の不足 G1–G12（#726）。仕様は docs/tasks/dg*.md。",
+    "max_parallel 6（2026-12-28）: docx（dg*）と PptxGenJS（m1u*）は触るクレートが別なので、交互に並べて両方を同時に進める。",
+    "dg* の verify は heavy.sh を通さない（2026-12-28 owner）: 1 クレートの test/clippy は AGENTS.md の heavy の対象外。3 回の順番待ちで 1 時間止まっていた。",
+    "PATH の先頭はループ専用の venv（python-pptx==1.0.2。e2e の read-back が python3 -I で使う。2026-12-28）。無いときは uv venv で作る。",
+    "du* は ADR-0038 M1 の JS 側の unit（2026-12-29）。共通の規則は docs/tasks/du-common.md。upstream のソースは読むだけの参照コピー（$HOME/ref/docx-9.21.0、S1 と同じ sha256）。du3 以降の verify は packages/docx/build.sh で Wasm を作ってから node のテストを回す。"
   ],
-  "max_parallel": 3,
+  "max_parallel": 6,
   "env": {
-    "PATH": "$HOME/.cargo/bin:$PATH",
+    "PATH": "$HOME/.local/share/ooxml-rs-loop/venv/bin:$HOME/.cargo/bin:$PATH",
     "CARGO_BUILD_JOBS": "8"
   },
   "tasks": [
@@ -50,8 +54,7 @@
       "protect": [
         ".github/**",
         "tools/**",
-        "packages/*/test/ci-*.sh",
-        "crates/*/tests/**"
+        "packages/*/test/ci-*.sh"
       ],
       "allowed_paths": [],
       "review": "codex",
@@ -76,8 +79,7 @@
       "protect": [
         ".github/**",
         "tools/**",
-        "packages/*/test/ci-*.sh",
-        "crates/*/tests/**"
+        "packages/*/test/ci-*.sh"
       ],
       "allowed_paths": [],
       "review": "codex",
@@ -102,8 +104,7 @@
       "protect": [
         ".github/**",
         "tools/**",
-        "packages/*/test/ci-*.sh",
-        "crates/*/tests/**"
+        "packages/*/test/ci-*.sh"
       ],
       "allowed_paths": [],
       "review": "codex",
@@ -124,15 +125,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -143,6 +142,41 @@
         "packages/pptx/build.sh",
         "packages/pptx/package.json",
         "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "dg2a",
+      "spec": "docs/tasks/dg2a.md",
+      "depends_on": [],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/format.rs",
+        "crates/ooxml-docx/src/styles.rs",
+        "crates/ooxml-docx/src/replace.rs",
+        "crates/ooxml-docx/src/effective.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/src/error.rs",
+        "crates/ooxml-docx/tests/**",
+        "codegen/allowlist/wml.toml",
+        "codegen/overrides.toml",
+        "codegen/report.txt",
+        "crates/ooxml-schema/src/generated/**",
+        "bindings/python/src/errors.rs",
+        "docs/adr/0007-docx-phase1-template-filling.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -160,15 +194,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -179,6 +211,44 @@
         "packages/pptx/build.sh",
         "packages/pptx/package.json",
         "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "dg2b",
+      "spec": "docs/tasks/dg2b.md",
+      "depends_on": [
+        "dg2a"
+      ],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/structure.rs",
+        "crates/ooxml-docx/src/format.rs",
+        "crates/ooxml-docx/src/text.rs",
+        "crates/ooxml-docx/src/document.rs",
+        "crates/ooxml-docx/src/images.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/src/error.rs",
+        "crates/ooxml-docx/tests/**",
+        "crates/ooxml-docx/examples/manual_check.rs",
+        "codegen/allowlist/wml.toml",
+        "codegen/overrides.toml",
+        "codegen/report.txt",
+        "crates/ooxml-schema/src/generated/**",
+        "bindings/python/src/errors.rs",
+        "docs/adr/0011-docx-phase2-structure.md"
       ],
       "review": "codex",
       "state": "todo",
@@ -196,15 +266,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -215,6 +283,39 @@
         "packages/pptx/build.sh",
         "packages/pptx/package.json",
         "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "dg3a",
+      "spec": "docs/tasks/dg3a.md",
+      "depends_on": [],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/tables.rs",
+        "crates/ooxml-docx/src/structure.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/src/error.rs",
+        "crates/ooxml-docx/tests/**",
+        "crates/ooxml-docx/examples/manual_check.rs",
+        "codegen/allowlist/wml.toml",
+        "codegen/overrides.toml",
+        "codegen/report.txt",
+        "crates/ooxml-schema/src/generated/**",
+        "bindings/python/src/errors.rs",
+        "docs/adr/0011-docx-phase2-structure.md"
       ],
       "review": "codex",
       "state": "todo",
@@ -232,15 +333,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -251,6 +350,42 @@
         "packages/pptx/build.sh",
         "packages/pptx/package.json",
         "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "dg3b",
+      "spec": "docs/tasks/dg3b.md",
+      "depends_on": [
+        "dg3a",
+        "dg2a"
+      ],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/tables.rs",
+        "crates/ooxml-docx/src/format.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/src/error.rs",
+        "crates/ooxml-docx/tests/**",
+        "codegen/allowlist/wml.toml",
+        "codegen/overrides.toml",
+        "codegen/report.txt",
+        "crates/ooxml-schema/src/generated/**",
+        "bindings/python/src/errors.rs",
+        "docs/adr/0011-docx-phase2-structure.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -268,15 +403,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -294,6 +427,40 @@
       "history": []
     },
     {
+      "id": "dg4a",
+      "spec": "docs/tasks/dg4a.md",
+      "depends_on": [],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/structure.rs",
+        "crates/ooxml-docx/src/sections.rs",
+        "crates/ooxml-docx/src/format.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/src/error.rs",
+        "crates/ooxml-docx/tests/**",
+        "crates/ooxml-docx/examples/manual_check.rs",
+        "codegen/allowlist/wml.toml",
+        "codegen/overrides.toml",
+        "codegen/report.txt",
+        "crates/ooxml-schema/src/generated/**",
+        "bindings/python/src/errors.rs",
+        "docs/adr/0011-docx-phase2-structure.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
       "id": "m1u9",
       "spec": "docs/tasks/m1u9.md",
       "depends_on": [
@@ -304,15 +471,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -323,6 +488,43 @@
         "packages/pptx/build.sh",
         "packages/pptx/package.json",
         "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "dg4b",
+      "spec": "docs/tasks/dg4b.md",
+      "depends_on": [
+        "dg4a",
+        "dg6"
+      ],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/structure.rs",
+        "crates/ooxml-docx/src/sections.rs",
+        "crates/ooxml-docx/src/format.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/src/error.rs",
+        "crates/ooxml-docx/tests/**",
+        "codegen/allowlist/wml.toml",
+        "codegen/overrides.toml",
+        "codegen/report.txt",
+        "crates/ooxml-schema/src/generated/**",
+        "bindings/python/src/errors.rs",
+        "docs/adr/0011-docx-phase2-structure.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -341,15 +543,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -360,6 +560,45 @@
         "packages/pptx/build.sh",
         "packages/pptx/package.json",
         "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "dg5",
+      "spec": "docs/tasks/dg5.md",
+      "depends_on": [
+        "dg4a"
+      ],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/headers.rs",
+        "crates/ooxml-docx/src/sections.rs",
+        "crates/ooxml-docx/src/structure.rs",
+        "crates/ooxml-docx/src/notes.rs",
+        "crates/ooxml-docx/src/document.rs",
+        "crates/ooxml-docx/src/story.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/src/error.rs",
+        "crates/ooxml-docx/tests/**",
+        "crates/ooxml-docx/examples/manual_check.rs",
+        "codegen/allowlist/wml.toml",
+        "codegen/overrides.toml",
+        "codegen/report.txt",
+        "crates/ooxml-schema/src/generated/**",
+        "bindings/python/src/errors.rs",
+        "docs/adr/0011-docx-phase2-structure.md"
       ],
       "review": "codex",
       "state": "todo",
@@ -395,25 +634,82 @@
       "history": []
     },
     {
+      "id": "dg6",
+      "spec": "docs/tasks/dg6.md",
+      "depends_on": [],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/numbering.rs",
+        "crates/ooxml-docx/src/format.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/src/error.rs",
+        "crates/ooxml-docx/tests/**",
+        "codegen/allowlist/wml.toml",
+        "codegen/overrides.toml",
+        "codegen/report.txt",
+        "crates/ooxml-schema/src/generated/**",
+        "bindings/python/src/errors.rs",
+        "docs/adr/0011-docx-phase2-structure.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "pg1",
+      "spec": "docs/tasks/pg1.md",
+      "depends_on": [],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx --all-targets --all-features -- -D warnings",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx/src/write/table.rs",
+        "crates/ooxml-pptx/src/lib.rs",
+        "crates/ooxml-pptx/tests/**",
+        "docs/adr/0013-pptx-phase1b-tables-and-smartart.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
       "id": "m1u11",
       "spec": "docs/tasks/m1u11.md",
       "depends_on": [
-        "m1u3"
+        "m1u3",
+        "pg1"
       ],
       "targets": [
         "muse",
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -424,6 +720,32 @@
         "packages/pptx/build.sh",
         "packages/pptx/package.json",
         "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "dg1",
+      "spec": "docs/tasks/dg1.md",
+      "depends_on": [],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/doc_props.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/tests/**",
+        "docs/adr/0004-docx-phase0.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -442,15 +764,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -461,6 +781,35 @@
         "packages/pptx/build.sh",
         "packages/pptx/package.json",
         "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "dg7a",
+      "spec": "docs/tasks/dg7a.md",
+      "depends_on": [],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/styles.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/tests/**",
+        "codegen/allowlist/wml.toml",
+        "codegen/report.txt",
+        "crates/ooxml-schema/src/generated/**",
+        "docs/adr/0011-docx-phase2-structure.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -479,15 +828,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -506,6 +853,41 @@
       "history": []
     },
     {
+      "id": "dg7b",
+      "spec": "docs/tasks/dg7b.md",
+      "depends_on": [
+        "dg7a",
+        "dg2a"
+      ],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/styles.rs",
+        "crates/ooxml-docx/src/error.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/src/format.rs",
+        "crates/ooxml-docx/tests/**",
+        "bindings/python/src/errors.rs",
+        "codegen/allowlist/wml.toml",
+        "codegen/report.txt",
+        "crates/ooxml-schema/src/generated/**",
+        "docs/adr/0011-docx-phase2-structure.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
       "id": "m1u14",
       "spec": "docs/tasks/m1u14.md",
       "depends_on": [
@@ -516,15 +898,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -545,6 +925,32 @@
       "history": []
     },
     {
+      "id": "dg8",
+      "spec": "docs/tasks/dg8.md",
+      "depends_on": [],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/images.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/tests/**",
+        "docs/adr/0011-docx-phase2-structure.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
       "id": "m1u16",
       "spec": "docs/tasks/m1u16.md",
       "depends_on": [
@@ -555,12 +961,11 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
         "packages/pptx/test/make-fixture.py"
@@ -580,6 +985,35 @@
       "history": []
     },
     {
+      "id": "dg9",
+      "spec": "docs/tasks/dg9.md",
+      "depends_on": [
+        "dg2b"
+      ],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/notes.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/src/structure.rs",
+        "crates/ooxml-docx/tests/**",
+        "docs/adr/0015-docx-phase3-review-features.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
       "id": "m2u1",
       "spec": "docs/tasks/m2u1.md",
       "depends_on": [
@@ -591,15 +1025,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -619,6 +1051,40 @@
       "history": []
     },
     {
+      "id": "dg10a",
+      "spec": "docs/tasks/dg10a.md",
+      "depends_on": [
+        "dg12",
+        "dg2b"
+      ],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/toc.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/src/insert_field.rs",
+        "crates/ooxml-docx/src/structure.rs",
+        "crates/ooxml-docx/tests/**",
+        "codegen/allowlist/wml.toml",
+        "codegen/report.txt",
+        "crates/ooxml-schema/src/generated/**",
+        "docs/adr/0015-docx-phase3-review-features.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
       "id": "m2u2",
       "spec": "docs/tasks/m2u2.md",
       "depends_on": [
@@ -631,15 +1097,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -657,6 +1121,36 @@
       "history": []
     },
     {
+      "id": "dg10b",
+      "spec": "docs/tasks/dg10b.md",
+      "depends_on": [
+        "dg10a"
+      ],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/toc.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/src/bookmarks.rs",
+        "crates/ooxml-docx/src/insert_field.rs",
+        "crates/ooxml-docx/tests/**",
+        "docs/adr/0015-docx-phase3-review-features.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
       "id": "m2u3",
       "spec": "docs/tasks/m2u3.md",
       "depends_on": [
@@ -667,15 +1161,13 @@
         "codex",
         "sonnet"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && tools/heavy.sh cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**",
         "packages/*/test/ci-*.sh",
-        "crates/*/tests/**",
         "packages/pptx/test/browser-entry.test.mjs",
         "packages/pptx/test/contract.test.mjs",
-        "packages/pptx/test/imports.mts",
         "packages/pptx/test/make-fixture.py"
       ],
       "allowed_paths": [
@@ -686,6 +1178,38 @@
         "packages/pptx/build.sh",
         "packages/pptx/package.json",
         "docs/adr/0037-pptxgenjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "dg11",
+      "spec": "docs/tasks/dg11.md",
+      "depends_on": [],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/settings.rs",
+        "crates/ooxml-docx/src/styles.rs",
+        "crates/ooxml-docx/src/document.rs",
+        "crates/ooxml-docx/src/names.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/tests/**",
+        "codegen/allowlist/wml.toml",
+        "codegen/report.txt",
+        "crates/ooxml-schema/src/generated/**",
+        "docs/adr/0007-docx-phase1-template-filling.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -711,6 +1235,33 @@
         "crates/ooxml-pptx/**",
         "crates/ooxml-xlsx/src/**",
         "docs/adr/**"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "dg12",
+      "spec": "docs/tasks/dg12.md",
+      "depends_on": [],
+      "targets": [
+        "codex",
+        "muse",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/insert_field.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/tests/**",
+        "docs/adr/0015-docx-phase3-review-features.md",
+        "docs/adr/0007-docx-phase1-template-filling.md",
+        "crates/ooxml-docx/examples/manual_check.rs"
       ],
       "review": "codex",
       "state": "todo",
@@ -796,33 +1347,56 @@
       "history": []
     },
     {
-      "id": "dg2a",
-      "spec": "docs/tasks/dg2a.md",
+      "id": "m1u17",
+      "spec": "docs/tasks/m1u17.md",
+      "depends_on": [],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "packages/pptx/test/browser-entry.test.mjs",
+        "packages/pptx/test/contract.test.mjs",
+        "packages/pptx/test/make-fixture.py"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx/src/**",
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "docs/adr/0037-pptxgenjs-compatible-api.md",
+        "docs/adr/0012-*.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du1",
+      "spec": "docs/tasks/du1.md",
       "depends_on": [],
       "targets": [
         "codex",
-        "muse",
-        "sonnet"
+        "sonnet",
+        "muse"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
       "protect": [
         ".github/**",
         "tools/**"
       ],
       "allowed_paths": [
-        "crates/ooxml-docx/src/format.rs",
-        "crates/ooxml-docx/src/styles.rs",
-        "crates/ooxml-docx/src/replace.rs",
-        "crates/ooxml-docx/src/effective.rs",
-        "crates/ooxml-docx/src/lib.rs",
-        "crates/ooxml-docx/src/error.rs",
-        "crates/ooxml-docx/tests/**",
-        "codegen/allowlist/wml.toml",
-        "codegen/overrides.toml",
-        "codegen/report.txt",
-        "crates/ooxml-schema/src/generated/**",
-        "bindings/python/src/errors.rs",
-        "docs/adr/0007-docx-phase1-template-filling.md"
+        "crates/ooxml-docx-wasm/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        "spikes/0038-docxjs/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
       ],
       "review": "codex",
       "state": "todo",
@@ -830,448 +1404,30 @@
       "history": []
     },
     {
-      "id": "dg2b",
-      "spec": "docs/tasks/dg2b.md",
+      "id": "dg13",
+      "spec": "docs/tasks/dg13.md",
       "depends_on": [
-        "dg2a"
+        "du1"
       ],
       "targets": [
         "codex",
-        "muse",
-        "sonnet"
+        "sonnet",
+        "muse"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx -p ooxml-docx-wasm --all-targets --all-features -- -D warnings",
       "protect": [
         ".github/**",
         "tools/**"
       ],
       "allowed_paths": [
         "crates/ooxml-docx/src/structure.rs",
-        "crates/ooxml-docx/src/format.rs",
-        "crates/ooxml-docx/src/text.rs",
-        "crates/ooxml-docx/src/document.rs",
-        "crates/ooxml-docx/src/images.rs",
-        "crates/ooxml-docx/src/lib.rs",
-        "crates/ooxml-docx/src/error.rs",
-        "crates/ooxml-docx/tests/**",
-        "crates/ooxml-docx/examples/manual_check.rs",
-        "codegen/allowlist/wml.toml",
-        "codegen/overrides.toml",
-        "codegen/report.txt",
-        "crates/ooxml-schema/src/generated/**",
-        "bindings/python/src/errors.rs",
-        "docs/adr/0011-docx-phase2-structure.md"
-      ],
-      "review": "codex",
-      "state": "todo",
-      "attempts": 0,
-      "history": []
-    },
-    {
-      "id": "dg3a",
-      "spec": "docs/tasks/dg3a.md",
-      "depends_on": [],
-      "targets": [
-        "codex",
-        "muse",
-        "sonnet"
-      ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
-      "protect": [
-        ".github/**",
-        "tools/**"
-      ],
-      "allowed_paths": [
-        "crates/ooxml-docx/src/tables.rs",
-        "crates/ooxml-docx/src/structure.rs",
-        "crates/ooxml-docx/src/lib.rs",
-        "crates/ooxml-docx/src/error.rs",
-        "crates/ooxml-docx/tests/**",
-        "crates/ooxml-docx/examples/manual_check.rs",
-        "codegen/allowlist/wml.toml",
-        "codegen/overrides.toml",
-        "codegen/report.txt",
-        "crates/ooxml-schema/src/generated/**",
-        "bindings/python/src/errors.rs",
-        "docs/adr/0011-docx-phase2-structure.md"
-      ],
-      "review": "codex",
-      "state": "todo",
-      "attempts": 0,
-      "history": []
-    },
-    {
-      "id": "dg3b",
-      "spec": "docs/tasks/dg3b.md",
-      "depends_on": [
-        "dg3a",
-        "dg2a"
-      ],
-      "targets": [
-        "codex",
-        "muse",
-        "sonnet"
-      ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
-      "protect": [
-        ".github/**",
-        "tools/**"
-      ],
-      "allowed_paths": [
-        "crates/ooxml-docx/src/tables.rs",
-        "crates/ooxml-docx/src/format.rs",
-        "crates/ooxml-docx/src/lib.rs",
-        "crates/ooxml-docx/src/error.rs",
-        "crates/ooxml-docx/tests/**",
-        "codegen/allowlist/wml.toml",
-        "codegen/overrides.toml",
-        "codegen/report.txt",
-        "crates/ooxml-schema/src/generated/**",
-        "bindings/python/src/errors.rs",
-        "docs/adr/0011-docx-phase2-structure.md"
-      ],
-      "review": "codex",
-      "state": "todo",
-      "attempts": 0,
-      "history": []
-    },
-    {
-      "id": "dg4a",
-      "spec": "docs/tasks/dg4a.md",
-      "depends_on": [],
-      "targets": [
-        "codex",
-        "muse",
-        "sonnet"
-      ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
-      "protect": [
-        ".github/**",
-        "tools/**"
-      ],
-      "allowed_paths": [
-        "crates/ooxml-docx/src/structure.rs",
-        "crates/ooxml-docx/src/sections.rs",
-        "crates/ooxml-docx/src/format.rs",
-        "crates/ooxml-docx/src/lib.rs",
-        "crates/ooxml-docx/src/error.rs",
-        "crates/ooxml-docx/tests/**",
-        "crates/ooxml-docx/examples/manual_check.rs",
-        "codegen/allowlist/wml.toml",
-        "codegen/overrides.toml",
-        "codegen/report.txt",
-        "crates/ooxml-schema/src/generated/**",
-        "bindings/python/src/errors.rs",
-        "docs/adr/0011-docx-phase2-structure.md"
-      ],
-      "review": "codex",
-      "state": "todo",
-      "attempts": 0,
-      "history": []
-    },
-    {
-      "id": "dg4b",
-      "spec": "docs/tasks/dg4b.md",
-      "depends_on": [
-        "dg4a",
-        "dg6"
-      ],
-      "targets": [
-        "codex",
-        "muse",
-        "sonnet"
-      ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
-      "protect": [
-        ".github/**",
-        "tools/**"
-      ],
-      "allowed_paths": [
-        "crates/ooxml-docx/src/structure.rs",
-        "crates/ooxml-docx/src/sections.rs",
-        "crates/ooxml-docx/src/format.rs",
-        "crates/ooxml-docx/src/lib.rs",
-        "crates/ooxml-docx/src/error.rs",
-        "crates/ooxml-docx/tests/**",
-        "codegen/allowlist/wml.toml",
-        "codegen/overrides.toml",
-        "codegen/report.txt",
-        "crates/ooxml-schema/src/generated/**",
-        "bindings/python/src/errors.rs",
-        "docs/adr/0011-docx-phase2-structure.md"
-      ],
-      "review": "codex",
-      "state": "todo",
-      "attempts": 0,
-      "history": []
-    },
-    {
-      "id": "dg5",
-      "spec": "docs/tasks/dg5.md",
-      "depends_on": [
-        "dg4a"
-      ],
-      "targets": [
-        "codex",
-        "muse",
-        "sonnet"
-      ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
-      "protect": [
-        ".github/**",
-        "tools/**"
-      ],
-      "allowed_paths": [
-        "crates/ooxml-docx/src/headers.rs",
-        "crates/ooxml-docx/src/sections.rs",
-        "crates/ooxml-docx/src/structure.rs",
-        "crates/ooxml-docx/src/notes.rs",
-        "crates/ooxml-docx/src/document.rs",
-        "crates/ooxml-docx/src/story.rs",
-        "crates/ooxml-docx/src/lib.rs",
-        "crates/ooxml-docx/src/error.rs",
-        "crates/ooxml-docx/tests/**",
-        "crates/ooxml-docx/examples/manual_check.rs",
-        "codegen/allowlist/wml.toml",
-        "codegen/overrides.toml",
-        "codegen/report.txt",
-        "crates/ooxml-schema/src/generated/**",
-        "bindings/python/src/errors.rs",
-        "docs/adr/0011-docx-phase2-structure.md"
-      ],
-      "review": "codex",
-      "state": "todo",
-      "attempts": 0,
-      "history": []
-    },
-    {
-      "id": "dg6",
-      "spec": "docs/tasks/dg6.md",
-      "depends_on": [],
-      "targets": [
-        "codex",
-        "muse",
-        "sonnet"
-      ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
-      "protect": [
-        ".github/**",
-        "tools/**"
-      ],
-      "allowed_paths": [
         "crates/ooxml-docx/src/numbering.rs",
-        "crates/ooxml-docx/src/format.rs",
-        "crates/ooxml-docx/src/lib.rs",
-        "crates/ooxml-docx/src/error.rs",
-        "crates/ooxml-docx/tests/**",
-        "codegen/allowlist/wml.toml",
-        "codegen/overrides.toml",
-        "codegen/report.txt",
-        "crates/ooxml-schema/src/generated/**",
-        "bindings/python/src/errors.rs",
-        "docs/adr/0011-docx-phase2-structure.md"
-      ],
-      "review": "codex",
-      "state": "todo",
-      "attempts": 0,
-      "history": []
-    },
-    {
-      "id": "dg1",
-      "spec": "docs/tasks/dg1.md",
-      "depends_on": [],
-      "targets": [
-        "codex",
-        "muse",
-        "sonnet"
-      ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
-      "protect": [
-        ".github/**",
-        "tools/**"
-      ],
-      "allowed_paths": [
-        "crates/ooxml-docx/src/doc_props.rs",
-        "crates/ooxml-docx/src/lib.rs",
-        "crates/ooxml-docx/tests/**",
-        "docs/adr/0004-docx-phase0.md"
-      ],
-      "review": "codex",
-      "state": "todo",
-      "attempts": 0,
-      "history": []
-    },
-    {
-      "id": "dg7a",
-      "spec": "docs/tasks/dg7a.md",
-      "depends_on": [],
-      "targets": [
-        "codex",
-        "muse",
-        "sonnet"
-      ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
-      "protect": [
-        ".github/**",
-        "tools/**"
-      ],
-      "allowed_paths": [
-        "crates/ooxml-docx/src/styles.rs",
-        "crates/ooxml-docx/src/lib.rs",
-        "crates/ooxml-docx/tests/**",
-        "codegen/allowlist/wml.toml",
-        "codegen/report.txt",
-        "crates/ooxml-schema/src/generated/**",
-        "docs/adr/0011-docx-phase2-structure.md"
-      ],
-      "review": "codex",
-      "state": "todo",
-      "attempts": 0,
-      "history": []
-    },
-    {
-      "id": "dg7b",
-      "spec": "docs/tasks/dg7b.md",
-      "depends_on": [
-        "dg7a",
-        "dg2a"
-      ],
-      "targets": [
-        "codex",
-        "muse",
-        "sonnet"
-      ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
-      "protect": [
-        ".github/**",
-        "tools/**"
-      ],
-      "allowed_paths": [
-        "crates/ooxml-docx/src/styles.rs",
-        "crates/ooxml-docx/src/error.rs",
-        "crates/ooxml-docx/src/lib.rs",
-        "crates/ooxml-docx/src/format.rs",
-        "crates/ooxml-docx/tests/**",
-        "bindings/python/src/errors.rs",
-        "codegen/allowlist/wml.toml",
-        "codegen/report.txt",
-        "crates/ooxml-schema/src/generated/**",
-        "docs/adr/0011-docx-phase2-structure.md"
-      ],
-      "review": "codex",
-      "state": "todo",
-      "attempts": 0,
-      "history": []
-    },
-    {
-      "id": "dg8",
-      "spec": "docs/tasks/dg8.md",
-      "depends_on": [],
-      "targets": [
-        "codex",
-        "muse",
-        "sonnet"
-      ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
-      "protect": [
-        ".github/**",
-        "tools/**"
-      ],
-      "allowed_paths": [
-        "crates/ooxml-docx/src/images.rs",
-        "crates/ooxml-docx/src/lib.rs",
-        "crates/ooxml-docx/tests/**",
-        "docs/adr/0011-docx-phase2-structure.md"
-      ],
-      "review": "codex",
-      "state": "todo",
-      "attempts": 0,
-      "history": []
-    },
-    {
-      "id": "dg9",
-      "spec": "docs/tasks/dg9.md",
-      "depends_on": [
-        "dg2b"
-      ],
-      "targets": [
-        "codex",
-        "muse",
-        "sonnet"
-      ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
-      "protect": [
-        ".github/**",
-        "tools/**"
-      ],
-      "allowed_paths": [
-        "crates/ooxml-docx/src/notes.rs",
-        "crates/ooxml-docx/src/lib.rs",
-        "crates/ooxml-docx/src/structure.rs",
-        "crates/ooxml-docx/tests/**",
-        "docs/adr/0015-docx-phase3-review-features.md"
-      ],
-      "review": "codex",
-      "state": "todo",
-      "attempts": 0,
-      "history": []
-    },
-    {
-      "id": "dg10a",
-      "spec": "docs/tasks/dg10a.md",
-      "depends_on": [
-        "dg12",
-        "dg2b"
-      ],
-      "targets": [
-        "codex",
-        "muse",
-        "sonnet"
-      ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
-      "protect": [
-        ".github/**",
-        "tools/**"
-      ],
-      "allowed_paths": [
-        "crates/ooxml-docx/src/toc.rs",
-        "crates/ooxml-docx/src/lib.rs",
-        "crates/ooxml-docx/src/insert_field.rs",
-        "crates/ooxml-docx/src/structure.rs",
-        "crates/ooxml-docx/tests/**",
-        "codegen/allowlist/wml.toml",
-        "codegen/report.txt",
-        "crates/ooxml-schema/src/generated/**",
-        "docs/adr/0015-docx-phase3-review-features.md"
-      ],
-      "review": "codex",
-      "state": "todo",
-      "attempts": 0,
-      "history": []
-    },
-    {
-      "id": "dg10b",
-      "spec": "docs/tasks/dg10b.md",
-      "depends_on": [
-        "dg10a"
-      ],
-      "targets": [
-        "codex",
-        "muse",
-        "sonnet"
-      ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
-      "protect": [
-        ".github/**",
-        "tools/**"
-      ],
-      "allowed_paths": [
-        "crates/ooxml-docx/src/toc.rs",
-        "crates/ooxml-docx/src/lib.rs",
         "crates/ooxml-docx/src/bookmarks.rs",
-        "crates/ooxml-docx/src/insert_field.rs",
+        "crates/ooxml-docx/src/lib.rs",
         "crates/ooxml-docx/tests/**",
-        "docs/adr/0015-docx-phase3-review-features.md"
+        "crates/ooxml-docx-wasm/src/**",
+        "crates/ooxml-docx-wasm/tests/**",
+        "docs/adr/0011-docx-phase2-structure.md"
       ],
       "review": "codex",
       "state": "todo",
@@ -1279,30 +1435,25 @@
       "history": []
     },
     {
-      "id": "dg11",
-      "spec": "docs/tasks/dg11.md",
-      "depends_on": [],
+      "id": "du2",
+      "spec": "docs/tasks/du2.md",
+      "depends_on": [
+        "du1"
+      ],
       "targets": [
         "codex",
-        "muse",
-        "sonnet"
+        "sonnet",
+        "muse"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings && tools/heavy.sh cargo xtask codegen --check",
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && node --test packages/docx/test/docxjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**"
       ],
       "allowed_paths": [
-        "crates/ooxml-docx/src/settings.rs",
-        "crates/ooxml-docx/src/styles.rs",
-        "crates/ooxml-docx/src/document.rs",
-        "crates/ooxml-docx/src/names.rs",
-        "crates/ooxml-docx/src/lib.rs",
-        "crates/ooxml-docx/tests/**",
-        "codegen/allowlist/wml.toml",
-        "codegen/report.txt",
-        "crates/ooxml-schema/src/generated/**",
-        "docs/adr/0007-docx-phase1-template-filling.md"
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
       ],
       "review": "codex",
       "state": "todo",
@@ -1310,25 +1461,290 @@
       "history": []
     },
     {
-      "id": "dg12",
-      "spec": "docs/tasks/dg12.md",
-      "depends_on": [],
+      "id": "du3",
+      "spec": "docs/tasks/du3.md",
+      "depends_on": [
+        "du2"
+      ],
       "targets": [
         "codex",
-        "muse",
-        "sonnet"
+        "sonnet",
+        "muse"
       ],
-      "verify": "tools/heavy.sh cargo test -p ooxml-docx --all-features && tools/heavy.sh cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md",
+        ".github/workflows/ci.yml",
+        ".gitignore"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du4",
+      "spec": "docs/tasks/du4.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
       "protect": [
         ".github/**",
         "tools/**"
       ],
       "allowed_paths": [
-        "crates/ooxml-docx/src/insert_field.rs",
-        "crates/ooxml-docx/src/lib.rs",
-        "crates/ooxml-docx/tests/**",
-        "docs/adr/0015-docx-phase3-review-features.md",
-        "docs/adr/0007-docx-phase1-template-filling.md"
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du5",
+      "spec": "docs/tasks/du5.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du6",
+      "spec": "docs/tasks/du6.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du7",
+      "spec": "docs/tasks/du7.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du8",
+      "spec": "docs/tasks/du8.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du9",
+      "spec": "docs/tasks/du9.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du10",
+      "spec": "docs/tasks/du10.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du11",
+      "spec": "docs/tasks/du11.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du12",
+      "spec": "docs/tasks/du12.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du13",
+      "spec": "docs/tasks/du13.md",
+      "depends_on": [
+        "du5",
+        "du6",
+        "du9",
+        "du11",
+        "dg13"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
       ],
       "review": "codex",
       "state": "todo",

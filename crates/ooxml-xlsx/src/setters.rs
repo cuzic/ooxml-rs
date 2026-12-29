@@ -554,6 +554,14 @@ impl CellMut<'_, '_> {
         self.edit(CellOp::StyleOnly, Some(StyleRequest::FontOnly(Box::new(font.clone()))))
     }
 
+    /// As [`Self::set_font`] for a font with declared fields only: `name`,
+    /// `sz`, `condense` and `extend` are written only when their
+    /// [`crate::DeclaredFont::fields`] bit is set (`outline`/`shadow` bits are not written).
+    /// The `name` and `size` values of a font whose bit is clear are ignored (they read back as defaults).
+    pub fn set_declared_font(self, font: &crate::DeclaredFont) -> Result<()> {
+        self.edit(CellOp::StyleOnly, Some(StyleRequest::DeclaredFontOnly(Box::new(font.clone()))))
+    }
+
     /// Changes only the fill; see [`Self::set_font`].
     pub fn set_fill(self, fill: &Fill) -> Result<()> {
         self.edit(CellOp::StyleOnly, Some(StyleRequest::FillOnly(fill.clone())))
@@ -607,6 +615,27 @@ impl CellMut<'_, '_> {
         let ws = &mut *self.ws;
         let serial = value.serial(ws.wb.date1904()?).ok_or(Error::DateOutOfRange)?;
         self.edit(CellOp::Number(crate::worksheet::format_number(serial)), Some(StyleRequest::EnsureDate(None)))
+    }
+
+    /// Writes a date/time serial and sets only the number format (the other
+    /// style groups are kept; ADR-0039 G-W6).
+    pub(crate) fn set_datetime_num_format(self, value: ExcelDateTime, code: &str) -> Result<()> {
+        let serial = value.serial(self.ws.wb.date1904()?).ok_or(Error::DateOutOfRange)?;
+        self.edit(
+            CellOp::Number(crate::worksheet::format_number(serial)),
+            Some(StyleRequest::NumFormatOnly(NumFormat::Code(code.to_owned()))),
+        )
+    }
+
+    /// As [`Self::set_datetime_num_format`] for an elapsed time in days.
+    pub(crate) fn set_duration_num_format(self, days: f64, code: &str) -> Result<()> {
+        if !days.is_finite() || days < 0.0 {
+            return Err(Error::invalid_argument(Some(self.at.to_string()), "duration must be finite and nonnegative".into()));
+        }
+        self.edit(
+            CellOp::Number(crate::worksheet::format_number(days)),
+            Some(StyleRequest::NumFormatOnly(NumFormat::Code(code.to_owned()))),
+        )
     }
 
     /// Writes a date/time with a format (whose number format should be a
