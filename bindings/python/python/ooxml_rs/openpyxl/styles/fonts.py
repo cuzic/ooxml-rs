@@ -29,6 +29,8 @@ class Font:
         strike = strikethrough if strikethrough is not None else strike
         if u not in _UNDERLINE:
             raise ValueError(f"Value must be one of {set(_UNDERLINE[1:])}")
+        if isinstance(color, Color):  # a colour read from a style (pr829 M1)
+            color = color.rgb
         if isinstance(color, str) and not _RGB.match(color):
             raise ValueError("Colors must be aRGB hex values")
         s = object.__setattr__

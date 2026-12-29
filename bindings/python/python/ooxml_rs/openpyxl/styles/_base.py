@@ -75,6 +75,8 @@ def argb(color):
     """
     if color is None:
         return None
+    if isinstance(color, Color):  # a colour read from a style (pr829 M1): copying it is upstream's idiom
+        color = color.rgb
     if not isinstance(color, str):
         raise unsupported("a Color object (use an RGB string)")
     if not _RGB.match(color):
