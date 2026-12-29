@@ -7,7 +7,8 @@
     "dg* は ADR-0038（docx 互換 API）の Rust 側の不足 G1–G12（#726）。仕様は docs/tasks/dg*.md。",
     "max_parallel 6（2026-12-28）: docx（dg*）と PptxGenJS（m1u*）は触るクレートが別なので、交互に並べて両方を同時に進める。",
     "dg* の verify は heavy.sh を通さない（2026-12-28 owner）: 1 クレートの test/clippy は AGENTS.md の heavy の対象外。3 回の順番待ちで 1 時間止まっていた。",
-    "PATH の先頭はループ専用の venv（python-pptx==1.0.2。e2e の read-back が python3 -I で使う。2026-12-28）。無いときは uv venv で作る。"
+    "PATH の先頭はループ専用の venv（python-pptx==1.0.2。e2e の read-back が python3 -I で使う。2026-12-28）。無いときは uv venv で作る。",
+    "du* は ADR-0038 M1 の JS 側の unit（2026-12-29）。共通の規則は docs/tasks/du-common.md。upstream のソースは読むだけの参照コピー（$HOME/ref/docx-9.21.0、S1 と同じ sha256）。du3 以降の verify は packages/docx/build.sh で Wasm を作ってから node のテストを回す。"
   ],
   "max_parallel": 6,
   "env": {
@@ -1344,6 +1345,348 @@
         "packages/pptx/test/**",
         "docs/adr/0037-pptxgenjs-compatible-api.md",
         "docs/adr/0012-*.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du1",
+      "spec": "docs/tasks/du1.md",
+      "depends_on": [],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && cargo xtask codegen --check",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        "spikes/0038-docxjs/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du2",
+      "spec": "docs/tasks/du2.md",
+      "depends_on": [
+        "du1"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du3",
+      "spec": "docs/tasks/du3.md",
+      "depends_on": [
+        "du2"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md",
+        ".github/workflows/ci.yml",
+        ".gitignore"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du4",
+      "spec": "docs/tasks/du4.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du5",
+      "spec": "docs/tasks/du5.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du6",
+      "spec": "docs/tasks/du6.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du7",
+      "spec": "docs/tasks/du7.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du8",
+      "spec": "docs/tasks/du8.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du9",
+      "spec": "docs/tasks/du9.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du10",
+      "spec": "docs/tasks/du10.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du11",
+      "spec": "docs/tasks/du11.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du12",
+      "spec": "docs/tasks/du12.md",
+      "depends_on": [
+        "du3"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
+      "id": "du13",
+      "spec": "docs/tasks/du13.md",
+      "depends_on": [
+        "du5",
+        "du6",
+        "du9",
+        "du11"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx-wasm --all-targets --all-features -- -D warnings && bash packages/docx/build.sh && node --test packages/docx/test/docxjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx-wasm/**",
+        "packages/docx/**",
+        "docs/adr/0038-docxjs-compatible-api.md"
       ],
       "review": "codex",
       "state": "todo",

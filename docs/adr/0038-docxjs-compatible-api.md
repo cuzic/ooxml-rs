@@ -623,3 +623,21 @@ owner approval). Numbers and method are in its `NOTES.md`; this note fixes what 
    dump succeeds on all. Draft classification against the M1 contract as written here: M1 70,
    M2 9, later 69, not planned 34. The generated compatibility table replaces this draft
    (§ "Conformance").
+
+### M1 units (2026-12-29)
+
+All G1–G12 gaps are merged (#726 closed). M1's JS side is split into the loop tasks `du1`–`du13`
+(`docs/tasks/du*.md`; shared rules in `du-common.md`):
+
+- **Foundation:** du1 (plan v1 core, `inspect`/`build` in `ooxml-docx-wasm`, blank base moved from
+  the spike), du2 (object model and normalizer), du3 (the `@ooxml-rs/docx/docxjs` entry, `Packer`,
+  the Wasm build, e2e and CI).
+- **Features**, each on top of du3: du4 (run and paragraph formats), du5 (styles), du6 (numbering),
+  du7 (tables), du8 (images), du9 (sections, headers and footers), du10 (links, bookmarks and
+  fields), du11 (notes), du12 (TOC).
+- **du13** (`Document.load`) comes after du5, du6, du9 and du11.
+- **Owner work, not in the loop:**
+  - the semantic and rendering harness against upstream's demos, which needs the vendored demos and
+    golden dumps
+  - the Word-made fixture
+  - opening the M1 outputs in Word (criterion 9)
