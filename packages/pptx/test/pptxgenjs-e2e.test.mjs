@@ -88,6 +88,12 @@ test('heading tables read back frame, grid, and cell formatting', needsPptx, asy
       { text: 'PptxGenJS', options: { color: '9F9F9F', margin: 3, border: [0, 0, { pt: '1', color: 'CFCFCF' }, 0], align: 'right' } },
     ]],
     { x: 0.5, y: 0.13, colW: [9, 3.33] });
+  deck.addSlide().addTable(
+    [[
+      { text: 'Left', options: { border: [null, { pt: 1, color: 'FF0000' }, null, null] } },
+      { text: 'Right', options: { border: [null, null, null, { pt: 1, color: 'FF0000' }] } },
+    ]],
+    { x: 0.5, y: 0.13, colW: [9, 3.33] });
   const path = join(dir, 'table.pptx');
   await writeFile(path, await deck.write({ outputType: 'uint8array' }));
   const result = JSON.parse(execFileSync('python3', ['-I', reader, path]));
@@ -109,6 +115,11 @@ test('heading tables read back frame, grid, and cell formatting', needsPptx, asy
       ]],
     },
   });
+  // Both sides of the shared edge read back the coupled line.
+  assert.deepEqual(result.slides[1].shapes[0].table.cells[0].map(cell => cell.borders), [
+    { left: 'none', top: 'none', right: [12700, 'FF0000'], bottom: 'none' },
+    { left: [12700, 'FF0000'], top: 'none', right: 'none', bottom: 'none' },
+  ]);
 });
 
 test('option refusal is synchronous and Rust errors retain the plan path', async () => {

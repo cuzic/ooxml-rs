@@ -311,7 +311,10 @@ function tableCell(cell, i) {
   }
   // Table font 12 pt: DEF_FONT_SIZE (src/core-enums.ts:23) through the table
   // default (src/gen-objects.ts:829). Newlines split paragraphs, as for text.
-  const paragraphs = text.replace(/\r*\n/g, '\r\n').split('\r\n')
+  // A lone CR splits too: it would survive /\r*\n/ normalization and stay in
+  // the run text, but plan runs must not contain line breaks (Rust
+  // validate_paragraphs), so recording it would fail only at write time.
+  const paragraphs = text.replace(/\r*\n/g, '\n').replace(/\r/g, '\n').split('\n')
     .map(line => ({ align, runs: line ? [{ text: line, sz: 1200, color: ink }] : [] }));
   return { paragraphs, margins: cellMargins(o.margin, prefix), borders: cellBorder(o.border, prefix) };
 }

@@ -579,6 +579,21 @@ test('cell text defaults and alignment', async () => {
   assert.deepEqual(empty.rows[0].cells[0].paragraphs, [{ runs: [] }]);
 });
 
+// A lone CR splits paragraphs like LF, so no recorded run keeps a line
+// break that Rust validate_paragraphs would refuse only at write time.
+test('lone CR in cell text splits paragraphs', async () => {
+  const cell = async text => (await table([[{
+    text, options: {},
+  }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0];
+  assert.deepEqual((await cell('a\rb')).paragraphs, [
+    { runs: [{ text: 'a', sz: 1200, color: { rgb: '000000' } }] },
+    { runs: [{ text: 'b', sz: 1200, color: { rgb: '000000' } }] },
+  ]);
+  assert.deepEqual((await cell('a\r\nb')).paragraphs.map(p => p.runs.map(r => r.text)), [['a'], ['b']]);
+  assert.deepEqual((await cell('a\r')).paragraphs.map(p => p.runs.length), [1, 0]);
+  assert.deepEqual((await cell('a\r\r\nb')).paragraphs.map(p => p.runs.map(r => r.text)), [['a'], ['b']]);
+});
+
 // src/gen-objects.ts:731-910; nothing outside the heading form is recorded.
 test('non-heading tables are refused atomically', async () => {
   const { pres, plan } = fixture();

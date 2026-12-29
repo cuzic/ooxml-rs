@@ -1026,7 +1026,9 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   914,400 on `LAYOUT_WIDE`); the grid is `inch2Emu(colW[i])` per column
   (8,229,600 + 3,044,952 for the demos' `[9, 3.33]`). A one-item `colW`
   repeats `inch2Emu` for every column with the same 75 % frame (so `[30]`
-  is 27,432,000 EMU per column, not 30 EMU).
+  is 27,432,000 EMU per column, not 30 EMU). Cell text line breaks (`\n`,
+  `\r\n`, lone `\r`) split paragraphs, so no recorded run contains a line
+  break.
 - Plan: slide objects are buffered as raw JSON (top-level duplicate keys
   refused while buffering, nested ones by derived decoding with the
   enclosing path and the key named in the message) and dispatched on `kind`
@@ -1052,7 +1054,10 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   keeps each cell's edges independent (`src/gen-xml.ts:344-362`): `set_border`
   couples both sides (ADR-0013 §3) and only equal sides (both none, as in the
   demos, or the same line) share one coupled write.
-- Open question: `ooxml-pptx` has no public API that writes the two sides of a
-  shared table edge independently. Until one exists, heading tables whose
-  adjacent cells specify differing vertical borders cannot be built; the M1
-  refusal above stands in for that API.
+- Open question (owner decision needed before merge): `ooxml-pptx` has no
+  public API that writes the two sides of a shared table edge independently
+  (`set_border` couples both sides, ADR-0013 §3), so heading tables whose
+  adjacent cells specify differing vertical borders cannot be built and the M1
+  refusal above stands in for that API. Either a follow-up unit adds the API
+  and M1 accepts differing edges (with a both-sides readback test), or the
+  refusal stays as a known difference.
