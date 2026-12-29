@@ -649,6 +649,13 @@ impl Workbook {
         Ok(Some(d))
     }
 
+    // ADR-0039 C3
+    /// The `workbookViewId` of every `sheetView` in file order (`None`: missing or invalid).
+    fn sheet_view_ids(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>) -> PyResult<Vec<Option<u32>>> {
+        let sheet = SheetArg::parse(sheet)?;
+        self.on_sheet(py, &sheet, |j| j.sheet_view_ids(sheet.as_ref()))
+    }
+
     // ADR-0039 G-W1b
     /// Sets only the alignment of each cell (all or nothing); the other style
     /// groups and the value are kept. An omitted option is the default.

@@ -20,7 +20,9 @@ from ooxml_rs import CLEAR, CellError, Formula, OoxmlError, RefusedError
 
 from .exceptions import unsupported
 from .styles import Alignment, Border, Font, PatternFill
-from .utils.cell import column_index_from_string, get_column_letter, range_boundaries
+from .utils.cell import column_index_from_string, coordinate_to_tuple, get_column_letter, range_boundaries
+from .worksheet.cell_range import CellRange, MultiCellRange
+from .worksheet.dimensions import ColumnDimensions, RowDimensions
 from .utils.exceptions import IllegalCharacterError, ReadOnlyWorkbookException
 
 _ILLEGAL = re.compile(r"[\000-\010]|[\013-\014]|[\016-\037]")  # cell/cell.py L45
@@ -256,6 +258,8 @@ class Worksheet:
     def __setattr__(self, name, value):
         if name == "title":
             return self._set_title(value)
+        if name == "freeze_panes":
+            return self._set_freeze_panes(value)
         raise unsupported(f"Worksheet.{name} (assignment)")
 
     def __repr__(self):
@@ -474,6 +478,74 @@ class Worksheet:
         if not ext:
             return "A1:A1"
         return f"{get_column_letter(ext[1])}{ext[0]}:{get_column_letter(ext[3])}{ext[2]}"
+
+    # -- ADR-0039 C3: merges, dimensions, freeze panes
+    @staticmethod
+    def _range(range_string, start_row, start_column, end_row, end_column):
+        if range_string is not None:  # as upstream: the numeric arguments are ignored when a string is given
+            return CellRange(range_string)
+        return CellRange(None, start_column, start_row, end_column, end_row)
+
+    def merge_cells(self, range_string=None, start_row=None, start_column=None, end_row=None, end_column=None):
+        cr = self._range(range_string, start_row, start_column, end_row, end_column)
+        wb = self._wb
+        with wb._state_lock:
+            self._check()
+            self._writable()
+            try:
+                wb._native.merge_cells(self._name, cr.coord, True)  # Q1: the covered values are cleared, as upstream
+            finally:
+                wb._clear_all()  # merges drop every prefetch (post-acceptance note, § 2)
+            self._touch(cr.min_row, cr.min_col, cr.min_row, cr.min_col)
+
+    def unmerge_cells(self, range_string=None, start_row=None, start_column=None, end_row=None, end_column=None):
+        cr = self._range(range_string, start_row, start_column, end_row, end_column)
+        wb = self._wb
+        with wb._state_lock:
+            self._check()
+            self._writable()
+            if cr.coord not in wb._native.merged_ranges(self._name):
+                raise ValueError(f"Cell range {cr.coord} is not merged")
+            wb._native.unmerge_cells(self._name, cr.coord)
+
+    @property
+    def merged_cells(self):
+        with self._wb._state_lock:
+            self._check()
+            return MultiCellRange(CellRange(m) for m in self._wb._native.merged_ranges(self._name))
+
+    @property
+    def column_dimensions(self):
+        return ColumnDimensions(self)
+
+    @property
+    def row_dimensions(self):
+        return RowDimensions(self)
+
+    @property
+    def freeze_panes(self):
+        with self._wb._state_lock:
+            self._check()
+            p = self._wb._native.pane(self._name)
+            return p["top_left_cell"] if p else None
+
+    def _set_freeze_panes(self, value):
+        if isinstance(value, Cell):
+            value = value.coordinate
+        if value == "A1":
+            value = None
+        rc = coordinate_to_tuple(value) if value else None  # before any state change, as upstream parses first
+        wb = self._wb
+        with wb._state_lock:
+            self._check()
+            self._writable()
+            ids = wb._native.sheet_view_ids(self._name)
+            if ids and ids[0] != 0:  # the native writes workbookViewId 0, upstream the first sheetView
+                raise unsupported("freeze_panes on a sheet whose first sheetView is not workbookViewId 0")
+            if rc is None:
+                wb._native.unfreeze_panes(self._name)
+            else:
+                wb._native.freeze_panes(self._name, rc[0] - 1, rc[1] - 1)
 
     def _structural(self, op, at, n, axis):
         wb = self._wb

@@ -266,3 +266,20 @@ upstream = "styles/borders.py, styles/fills.py to_tree"
 "formulas|Sheet|cells|A1|fill" = ["solid", "rgb:00FFFF00", "indexed:64"]
 "cached|Sheet|cells|A1|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, ["medium", "auto:True"], { "$null" = true }, false, false]
 "cached|Sheet|cells|A1|fill" = ["solid", "rgb:00FFFF00", "indexed:64"]
+
+[[difference]]
+case = "c46_merge_append"
+reason = "append after merge_cells writes into a covered cell: upstream replaces the MergedCell with a plain cell (the sheet keeps a merge with a valued covered cell); the native refuses (RefusedError, nothing changed)"
+upstream = "worksheet/worksheet.py L641-668 (append replaces _cells[(row, col)]); L605-615"
+
+[difference.expect]
+"record|0|append" = "RefusedError"
+
+[[difference]]
+case = "c49_column_inside_range"
+reason = "a width set on a column inside a stored <col min max> range: upstream writes an overlapping <col> (read back, C has no entry); the native splits the range, so C keeps 17.5"
+upstream = "worksheet/dimensions.py DimensionHolder.to_tree (entries are written as they are keyed, no splitting)"
+
+[difference.expect]
+"formulas|File|widths|C" = 17.5
+"cached|File|widths|C" = 17.5
