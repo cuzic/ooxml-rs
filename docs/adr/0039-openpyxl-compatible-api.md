@@ -4,7 +4,7 @@
 - Date: 2026-12-27
 - Repository baseline: `d81f09d5`
 - Owner decisions of 2026-12-27 are recorded in § "Owner decisions".
-- Tracks [#730](https://github.com/cuzic/ooxml-rs/issues/730) (openpyxl compat M1)
+- Tracks [#730](https://github.com/cuzic/ooxml-rs/issues/730) (openpyxl compat M1); M2: see § "M2 scope"
 - Depends on [ADR-0001](0001-lossless-round-trip-architecture.md) (locality),
   [ADR-0023](0023-xlsx-range-io-and-python-binding.md) (Python binding policy; **§11.1 is amended
   here**, § 2), [ADR-0024](0024-xlsx-edit-journal.md) (the Journal; Part B P2 is already on
@@ -53,6 +53,7 @@
     coordinates; criterion 2's G-R1 check is a before/after-save equality.
 - Accepted (2026-12-27): owner answered Q1–Q4 with the recommended options (§ "Owner decisions",
   9–12); no section changed.
+- **M2 scope** (2026-12-29): owner asked for M2 = the M1 corpus's fail-closed features ranked by known differences removed, plus the style-read gap; § "M2 scope" under Milestones. The former M2/M3 rows become M3/M4.
 
 ## Post-acceptance notes
 
@@ -605,8 +606,41 @@ characters raise `IllegalCharacterError` (§ 3).
 | Milestone | Scope | Done when |
 | --- | --- | --- |
 | **M1** | § 1–§ 10: values, formulas, dates, number formats, font/fill/border/alignment, merges, widths/heights, freeze panes, sheet operations, structural edits | every M1 corpus case is pass or pass (known difference) on the scoreboard, and the tracking issue is closed |
-| M2 (later ADR revision) | defined names, hyperlinks, comments, data validation, conditional formatting, images, `rich_text` | — |
-| M3 (later) | charts, pivots, `write_only` streaming | — |
+| **M2** (§ "M2 scope", owner 2026-12-29) | style reads (the M1 gap), the M1 corpus's fail-closed features that the Rust crate can already write: `FORMULAE`/`Tokenizer`/`Translator`, `Color` objects, cell `Protection`, `GradientFill`, row/column styles, `NamedStyle`, page setup, `ArrayFormula`; #824 | every M2 unit merged with its corpus cases; the scoreboard's known count reduced as listed; tracking issue closed |
+| M3 (later ADR revision) | defined names, hyperlinks, comments, data validation, conditional formatting, images, `rich_text`; `move_range` (ADR-0024 P6) | — |
+| M4 (later) | charts, pivots, `write_only` streaming | — |
+
+### M2 scope (owner 2026-12-29)
+
+The owner asked for M2 to be ranked by how many of the 37 known differences on the M1 scoreboard
+(`docs/compat/openpyxl.md`, after #829) each unit removes. 21 of the 37 are differences by design
+(owner decision 4, the native date range and types, Excel's own forms, all-or-nothing writes,
+atomic save) and stay. The other 16 are fail-closed refusals; each case stops at its **first**
+unsupported access, so a unit removes a case only if the case passes after it (a later line may hit
+another gap, noted per case).
+
+| Order | Unit | Cases it targets | Rust needed | Notes |
+| --- | --- | --- | --- | --- |
+| 1 | **S-R style reads**: `cell.font`, `.fill`, `.border`, `.alignment` read through G-R1 `cell_styles` (already exposed); colours read as `Color` with `.theme`/`.tint`/`.indexed`/`.auto` too; a `"not_expressible"` group raises `UnsupportedFeatureError` | none directly (no M1 case reads a style), but u11/u14/u15/u18 read styles after their first gap | none | **An M1 gap**: § 4 specified the reads (G-R1) but C2 wired only the writes, and the corpus did not read a style, so the M1 bar did not catch it. First because real scripts read styles (`copy(cell.font)`). Own corpus cases for each group, a theme colour and a named-style cell (`xfId ≠ 0`). |
+| 2 | **F formula utilities**: `openpyxl.utils.FORMULAE`, `openpyxl.formula.Tokenizer`, `openpyxl.formula.translate.Translator` | u08, u22, u23 (3) | none | Pure functions over strings in upstream (`utils/formulas.py`, `formula/tokenizer.py`, `formula/translate.py`), vendored from 3.1.5 with the MIT notice (as the corpus, § 9). No workbook state, so no ooxml-rs semantics to decide. |
+| 3 | **C `Color` objects**: `Color(rgb=…)` given anywhere a colour is accepted; `Color(theme=…, tint=…)`, `Color(indexed=…)` | u12, u24 (2) | theme/indexed writes: check `set_font`/`set_fill`/`set_border` colour arguments; add the colour forms G-R1 already reads if missing | rgb is python-only. |
+| 4 | **P cell `Protection`** (`locked`, `hidden`) read and write | u11 (1) | a G-W setter for the `xf` protection group (read exists: `registry/read.rs` `protection_from_node`) | |
+| 5 | **G `GradientFill`** | u15 (1) | gradient write in `set_fill` (read exists: `gradient_from_node`) | |
+| 6 | **D row/column styles**: `column_dimensions[c].font`/`.fill`…, `row_dimensions[r].font`… | u14 (1) | `<col style>`/`<row s customFormat>` setters | depends on 1 (reads) and the style writers. |
+| 7 | **N `NamedStyle`**: `wb.add_named_style`, `cell.style = "name"`, built-in names | u18 (1) | `cellStyleXfs`/`cellStyles` writes | the largest unit; split into its own ADR note before implementation if the Journal needs a new op. |
+| 8 | **L page setup**: `ws.page_setup.orientation`, `ws.ORIENTATION_*`, `paperSize`, `fitTo*` | u17 (1) | Journal exposure of `layout.rs` `page_setup`/`set_page_setup` | |
+| 9 | **A `ArrayFormula`** read and write | u09 (1) | check the Journal's array-formula write | § 3 refuses array formulas today. |
+| 10 | **#824** (unfreeze without a pane; n1) | none | none | small; any time. |
+
+Not in M2: `move_range` (u20; ADR-0024 P6, M3), the `data_only` save and formula write (c34, c35;
+§ 10), `Workbook.template` (u04) and `iso_dates` (u10) (content type and ISO date cells; no demand
+seen), and #818 (deferred by the owner). If every unit lands and each targeted case then passes,
+the known count falls from 37 to 26 (11 cases); a case that hits a further gap after its target
+is reported in the unit's PR and stays known until that gap is closed.
+
+Each unit follows the M1 pattern: Rust exposure (if any) in `journal/public.rs` + `workbook.rs` +
+`_native.pyi`, the python layer, a `test_openpyxl_compat_<unit>.py`, corpus cases, known-differences
+and scoreboard regenerated; `Err ⇒ byte-identical` for every refusal.
 
 ## Alternatives and consequences
 
