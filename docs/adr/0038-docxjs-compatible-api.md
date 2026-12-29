@@ -660,12 +660,11 @@ ooxml-docx's public API is used, so no ooxml-docx change.
   Rust types by a test (`OOXML_UPDATE_SCHEMA=1 cargo test -p ooxml-docx-wasm` rewrites it; the
   default run fails if it is stale). `schemars` is a dev-dependency, so it is not in the Wasm.
 - **Refusals** (all before any change; `Err` returns no bytes and `base` is a borrowed slice):
-  `PlanTooLarge` (16 MiB, provisional as in ADR-0037), `InvalidPlan` (bad JSON, unknown field or
-  kind, bad enum, array where an object is expected, bad `created`, `color`, empty run text, `w`
+  `PlanTooLarge` (16 MiB, provisional as in ADR-0037), `InvalidPlan` (bad JSON, bad enum, array where an object is expected, bad `created`, `color`, empty run text, `w`
   without `h`, `firstLine` with `hanging`, `lineRule` without `line`, zero or malformed sections),
   `UnsupportedVersion`, `ValueOutOfRange` (both bounds; twips fields 0..=31680, signed ±31680, page
   size 1..=31680, `sz` 1..=3276), `InvalidXmlChar` (any string in the plan), `BaseMismatch` (digest
-  differs, or a plan without `base` given a base and the reverse), `UnsupportedInUnit` (a second
+  differs, or a plan without `base` given a base and the reverse), `UnsupportedInUnit` (any field or kind outside this subset, e.g. a second
   section; `settings` `styles` `abstractNums` `nums` `footnotes`, section `columns` `pageNumbers`
   `headers` `footers`, `pPr` `numbering` `border` `shading` `tabs`; block kinds `table` `toc`;
   inline kinds `image` `hyperlink` `bookmark` `field` `footnoteRef`). Errors raised while applying
@@ -674,7 +673,7 @@ ooxml-docx's public API is used, so no ooxml-docx change.
   loaded base only gets `modified`, and only when a property was assigned (§ 4).
 - **`inspect`** returns `sha256`, `styles[{id,type,name}]`, `numIds`, the last section's `page` and
   `headers`/`footers` kinds (after inheritance), `bookmarks`, `footnoteCount` and
-  `writeGate {ok, errors[{code,message}]}`. It reads `word/numbering.xml` by name (shortcut).
+  `writeGate {ok, errors[{code,message}]}`. It follows the main part's numbering relationship, and reads bookmark names from every story (footnotes included).
 - **Known differences**: a run with empty `text` is refused (upstream writes an empty run);
   `\n` and `\t` inside `text` become `w:br` and `w:tab`, as ooxml-docx does everywhere.
 - **Wasm size** (S1 item 5, `cargo build --release --target wasm32-unknown-unknown -p

@@ -359,7 +359,7 @@ fn pointer(path: &str, key: &str) -> String {
 }
 
 /// Fields and kinds the ADR §1 sketch has that a later unit adds (spec: refused
-/// with `UnsupportedInUnit` until then). Anything else unknown is `InvalidPlan`.
+/// with `UnsupportedInUnit` until then). Any other unknown field or kind is refused the same way.
 const LATER_FIELDS: &[&str] = &[
     "settings", "styles", "abstractNums", "nums", "footnotes", "columns", "pageNumbers", "headers",
     "footers", "numbering", "border", "shading", "tabs",
@@ -464,10 +464,11 @@ pub fn parse(text: &str) -> Result<Plan> {
     let plan: Plan = serde_path_to_error::deserialize(&mut de).map_err(|e| {
         let (path, message) = located(e.path(), &e.inner().to_string());
         let name = between_backticks(&message).unwrap_or("");
-        if message.starts_with("unknown field") && LATER_FIELDS.contains(&name) {
+        // Fields and kinds outside this unit's subset are refused as unsupported; a wrong type or value stays InvalidPlan.
+        if message.starts_with("unknown field") {
             return error("UnsupportedInUnit", &path, "not supported in this unit");
         }
-        if message.starts_with("unknown variant") && LATER_KINDS.contains(&name) {
+        if message.starts_with("unknown variant") && e.inner().to_string().starts_with("@/kind@") {
             return error("UnsupportedInUnit", &path, format!("kind {name:?} is not supported in this unit"));
         }
         let code = if message.starts_with("out of range:") { "ValueOutOfRange" } else { "InvalidPlan" };

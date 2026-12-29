@@ -167,7 +167,7 @@ fn inspect_refuses_garbage_without_panicking() {
 
 #[test]
 fn refusals() {
-    refused(&json!({"version":1,"base":null,"created":CREATED,"sections":[{"blocks":[]}],"extra":1}), "InvalidPlan", "/extra");
+    refused(&json!({"version":1,"base":null,"created":CREATED,"sections":[{"blocks":[]}],"extra":1}), "UnsupportedInUnit", "/extra");
     let mut p = empty();
     p["version"] = json!(2);
     refused(&p, "UnsupportedVersion", "/version");
@@ -178,7 +178,7 @@ fn refusals() {
     refused(&json!({"version":1,"base":null,"created":CREATED,"sections":[]}), "InvalidPlan", "/sections");
     refused(&json!({"version":1,"base":null,"created":CREATED,"sections":[{"blocks":[]},{"blocks":[]}]}), "UnsupportedInUnit", "/sections/1");
     refused(&with_blocks(json!([{"kind":"table"}])), "UnsupportedInUnit", "/sections/0/blocks/0/kind");
-    refused(&with_blocks(json!([{"kind":"nope","inlines":[]}])), "InvalidPlan", "/sections/0/blocks/0/kind");
+    refused(&with_blocks(json!([{"kind":"nope","inlines":[]}])), "UnsupportedInUnit", "/sections/0/blocks/0/kind");
     refused(&with_blocks(json!([para(json!({"numbering":{"num":0,"ilvl":0}}), json!([]))])), "UnsupportedInUnit", "/sections/0/blocks/0/pPr/numbering");
     refused(&with_blocks(json!([para(json!({"jc":"middle"}), json!([]))])), "InvalidPlan", "/sections/0/blocks/0/pPr/jc");
     refused(&with_blocks(json!([para(json!({"jc":{"left":null}}), json!([]))])), "InvalidPlan", "/sections/0/blocks/0/pPr/jc");
@@ -316,4 +316,34 @@ fn section_settings_on_a_multi_section_base_are_refused_without_change() {
     assert_eq!((e.code, e.path.as_str()), ("UnsupportedInUnit", "/sections/0"));
     plan["sections"][0] = json!({"blocks":[]});
     assert!(build(Some(&base), &plan.to_string()).is_ok());
+}
+
+/// The blank base with `edit(name, text)` applied to every part; a part renamed by `rename` keeps its bytes.
+fn rewritten(edit: impl Fn(&str, String) -> String) -> Vec<u8> {
+    use std::io::Write;
+    let mut zin = zip::ZipArchive::new(std::io::Cursor::new(BLANK)).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..zin.len() {
+        let mut f = zin.by_index(i).unwrap();
+        let name = f.name().unwrap().into_owned();
+        let mut text = String::new();
+        f.read_to_string(&mut text).unwrap();
+        let new_name = if name == "word/numbering.xml" { "word/lists.xml" } else { name.as_str() };
+        out.start_file(new_name, zip::write::SimpleFileOptions::default()).unwrap();
+        out.write_all(edit(&name, text).as_bytes()).unwrap();
+    }
+    out.finish().unwrap().into_inner()
+}
+
+#[test]
+fn inspect_follows_the_numbering_relationship_and_reads_footnote_bookmarks() {
+    let base = rewritten(|name, text| match name {
+        "word/numbering.xml" => text.replace("</w:numbering>", "<w:num w:numId=\"77\"><w:abstractNumId w:val=\"0\"/></w:num></w:numbering>"),
+        "word/_rels/document.xml.rels" | "[Content_Types].xml" => text.replace("numbering.xml", "lists.xml"),
+        "word/footnotes.xml" => text.replacen("</w:footnote>", "<w:bookmarkStart w:id=\"9\" w:name=\"inNote\"/></w:footnote>", 1),
+        _ => text,
+    });
+    let info = serde_json::to_value(inspect(&base).unwrap()).unwrap();
+    assert!(info["numIds"].as_array().unwrap().contains(&json!(77)), "{info}");
+    assert!(info["bookmarks"].as_array().unwrap().contains(&json!("inNote")), "{info}");
 }

@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 /// ADR-0038 §3: upstream's output for an empty document, normalized.
 static BLANK: &[u8] = include_bytes!("../blank/blank.docx");
 
+const NUMBERING_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
 const NS_W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const fn w(local: &'static str) -> QName {
     QName::new(NS_W, local)
@@ -135,9 +136,14 @@ fn facts(doc: &Document, sha256: String) -> DocInfo {
         })
         .collect();
     let mut num_ids = vec![];
-    // shortcut: the part Word always names this; follow the main part's relationship if a producer renames it.
-    if doc.package().contains("word/numbering.xml")
-        && let Ok(xml) = doc.package().parse_part("word/numbering.xml")
+    // The part the main document's numbering relationship names, as ooxml-docx resolves it.
+    let pkg = doc.package();
+    let numbering = pkg.relationships(doc.main_part_name()).ok().and_then(|rels| {
+        let rel = rels.by_type(NUMBERING_REL).next()?;
+        pkg.part_name(&rels.resolve(rel)?).map(str::to_owned)
+    });
+    if let Some(name) = numbering
+        && let Ok(xml) = pkg.parse_part(&name)
     {
         walk(xml.root(), &mut |n| {
             if n.is(w("num")) && let Some(id) = number(n, "numId") {
@@ -147,16 +153,13 @@ fn facts(doc: &Document, sha256: String) -> DocInfo {
     }
     let (mut bookmarks, mut footnote_count) = (vec![], 0);
     for story in doc.stories() {
-        match story.id().kind() {
-            StoryKind::Footnotes => walk(story.raw(), &mut |n| {
-                footnote_count += usize::from(n.is(w("footnote")) && n.attr(w("type")).is_none_or(|t| t == "normal"));
-            }),
-            _ => walk(story.raw(), &mut |n| {
-                if n.is(w("bookmarkStart")) && let Some(name) = n.attr(w("name")) {
-                    bookmarks.push(name.to_owned());
-                }
-            }),
-        }
+        let notes = story.id().kind() == StoryKind::Footnotes;
+        walk(story.raw(), &mut |n| {
+            footnote_count += usize::from(notes && n.is(w("footnote")) && n.attr(w("type")).is_none_or(|t| t == "normal"));
+            if n.is(w("bookmarkStart")) && let Some(name) = n.attr(w("name")) {
+                bookmarks.push(name.to_owned());
+            }
+        });
     }
     let section = doc.section_count().checked_sub(1).and_then(|last| {
         Some(SectionInfo {
