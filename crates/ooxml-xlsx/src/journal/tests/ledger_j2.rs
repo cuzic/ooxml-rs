@@ -72,6 +72,9 @@ const EXPECTED_GENERATED: &[&str] =
 /// column deleted, or a cell restored in a later epoch must differ in `dimension`.
 #[test]
 fn the_generated_structural_cases_kill_the_common_mutants() {
+    if crate::journal::tests::skip_in_pr("the_generated_structural_cases_kill_the_common_mutants") {
+        return;
+    }
     assert!(generated(Some(M::ChainKept), None, 40) > 0, "ChainKept");
     assert!(generated(Some(M::StructuralStripsDropped), None, 40) > 0, "StructuralStripsDropped");
     assert!(generated(None, Some(SM::CalcDropped), 40) > 0, "CalcDropped");

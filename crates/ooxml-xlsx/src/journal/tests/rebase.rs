@@ -386,6 +386,9 @@ fn the_second_session_goes_the_same_after_a_rebase() {
 /// the fixed cases cover it).
 #[test]
 fn the_generators_reach_rebased_saves() {
+    if crate::journal::tests::skip_in_pr("the_generators_reach_rebased_saves") {
+        return;
+    }
     use super::oracle1::{FaultQueue, Tally, drive, paired_case_s};
     use proptest::strategy::{Strategy, ValueTree};
     use proptest::test_runner::TestRunner;

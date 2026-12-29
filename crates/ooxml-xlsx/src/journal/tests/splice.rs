@@ -752,6 +752,9 @@ proptest! {
 
 #[test]
 fn the_view_law_generator_ends_echoes_by_rewrite() {
+    if crate::journal::tests::skip_in_pr("the_view_law_generator_ends_echoes_by_rewrite") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
@@ -948,6 +951,9 @@ proptest! {
 /// The generator reaches both kinds; the counts are reported (`--nocapture`).
 #[test]
 fn oracle_11_counts_across_epochs() {
+    if crate::journal::tests::skip_in_pr("oracle_11_counts_across_epochs") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();

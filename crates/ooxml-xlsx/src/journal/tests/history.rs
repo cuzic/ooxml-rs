@@ -879,10 +879,7 @@ fn case_s() -> impl Strategy<Value = Case> {
 }
 
 fn cases() -> u32 {
-    std::env::var("OOXML_J1_CASES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(256)
+    crate::journal::tests::case_count("OOXML_J1_CASES", 256)
 }
 
 proptest! {
@@ -1331,6 +1328,9 @@ fn pre_writes_skip_cells_a_merge_in_f_hides() {
 
 #[test]
 fn the_generator_exercises_noise_round_trips_and_every_variant() {
+    if crate::journal::tests::skip_in_pr("the_generator_exercises_noise_round_trips_and_every_variant") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();

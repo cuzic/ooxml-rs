@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Named-mutant parity: which runtime mutants (`*Mutant` enums, `mutant_hooks::Hook`) does the
-# lib test suite kill in PR mode and in FULL mode? (#753, part 1; the PR-mode switch of #739
-# step 7 is not defined yet.)
+# lib test suite kill in PR mode and in FULL mode? (#753, part 1; the PR/FULL switch is #739
+# step 7's OOXML_FULL_ORACLES.)
 #
 #   tools/mutation-parity.sh [--only <Enum::Variant>]... [--out docs/testing/mutation-parity.md]
 #
@@ -14,9 +14,8 @@
 # is NOT done here. It needs a rebuild per mutant and `cargo install --locked cargo-mutants`;
 # add it as a second loop that writes into the same report.
 #
-# PR mode = OOXML_PR_MODE=1 plus the OOXML_J*_CASES limits at 1/4 (see mutation-parity-run.py).
-# Nothing reads OOXML_PR_MODE yet: the skipping of coverage/generator tests (#739 step 7) is not
-# modelled, so this tool must be updated when step 7 lands. FULL = the default case counts.
+# PR mode = OOXML_FULL_ORACLES unset (the test code takes 1/4 of the OOXML_J*_CASES defaults and skips the
+# generator-stream coverage tests, see `full_run()` in journal/tests/mod.rs). FULL = OOXML_FULL_ORACLES=1.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" CARGO_PROFILE_DEV_OPT_LEVEL=1
@@ -99,8 +98,7 @@ import sys
 rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1]) if l.strip() and not l.startswith("#")]
 def yn(k): return {"1": "killed", "0": "survives", "-": "(PR kill implies FULL)"}[k]
 o = ["# 名前付き変異のパリティ (#753 part 1)", "",
-     "`tools/mutation-parity.sh` の出力。PR = `OOXML_PR_MODE=1` と `OOXML_J0/J1/J2/J2B/J3/J3C_CASES` を既定値の 1/4、FULL = 既定の件数。"
-     "`OOXML_PR_MODE` を読むテストはまだ無く、手順 7 の「網羅・生成テストの skip」は模していない (手順 7 が入ったら道具を更新する)。"
+     "`tools/mutation-parity.sh` の出力。PR = `OOXML_FULL_ORACLES` 未設定 (件数は既定の 1/4、生成器の網羅・kill テストは skip)、FULL = `OOXML_FULL_ORACLES=1` (既定の件数、skip なし)。"
      "PR で殺した変異は FULL でも殺すとみなし、FULL は PR の生き残りにだけ回す。", "",
      "実行終了時の負荷: `%s`" % sys.argv[3], "",
      "| 変異 | PR で殺す | FULL で殺す | PR 秒 | FULL 秒 | 負荷 (1 分) |", "| --- | --- | --- | --- | --- | --- |"]

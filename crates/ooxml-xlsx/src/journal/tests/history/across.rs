@@ -624,7 +624,7 @@ fn acase_s() -> impl Strategy<Value = ACase> {
 }
 
 fn n_cases() -> u32 {
-    std::env::var("OOXML_J2_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(256)
+    crate::journal::tests::case_count("OOXML_J2_CASES", 256)
 }
 
 proptest! {
@@ -660,6 +660,9 @@ fn history_across_structural_20k() {
 /// printed (`--nocapture`).
 #[test]
 fn across_structural_ops_reaches_every_kind() {
+    if crate::journal::tests::skip_in_pr("across_structural_ops_reaches_every_kind") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
@@ -683,6 +686,9 @@ fn across_structural_ops_reaches_every_kind() {
 /// block split over a structural op on another sheet.
 #[test]
 fn the_generated_cases_catch_no_r2_across_structural_ops() {
+    if crate::journal::tests::skip_in_pr("the_generated_cases_catch_no_r2_across_structural_ops") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
@@ -701,6 +707,9 @@ fn the_generated_cases_catch_no_r2_across_structural_ops() {
 /// cases across epochs: the source's change, the copy, L's noise on the copy.
 #[test]
 fn the_generated_cases_catch_copy_no_inheritance() {
+    if crate::journal::tests::skip_in_pr("the_generated_cases_catch_copy_no_inheritance") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();

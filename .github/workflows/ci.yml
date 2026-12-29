@@ -74,6 +74,9 @@ jobs:
       # The journal oracle tests run ~7x faster at opt-level 1 (141 s -> 20 s locally);
       # debug-assertions and overflow-checks stay on.
       CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+      # #739 step 7: a pull request runs the decision tables and the generators at 1/4 of their
+      # case counts; a push to main runs every oracle in full (empty = off).
+      OOXML_FULL_ORACLES: ${{ github.event_name == 'push' && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
