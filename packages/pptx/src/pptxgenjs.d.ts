@@ -75,8 +75,31 @@ export interface TextRun {
   text: string | number;
   options?: Style & Paragraph & { breakLine?: boolean };
 }
+// Readonly: the slide getters return these deeply frozen, unlike upstream's
+// mutable objects (upstream serializes the getter object itself; this API
+// normalizes at assignment, so a mutable getter would split read state from
+// the written deck). Object literals still assign to readonly members.
+export interface SlideBackground {
+  readonly color: string;
+  readonly transparency?: number;
+}
+export interface SlideNumberOptions {
+  readonly x?: Coordinate;
+  readonly y?: Coordinate;
+  readonly w?: Coordinate;
+  readonly h?: Coordinate;
+  readonly align?: 'left' | 'center' | 'right';
+  readonly bold?: boolean;
+  readonly color?: string;
+  readonly fontFace?: string;
+  readonly fontSize?: number | `${number}`;
+  readonly margin?: number | readonly number[];
+  readonly valign?: 'top' | 'middle' | 'bottom';
+}
 export interface Slide {
   hidden: boolean;
+  background: SlideBackground | null;
+  slideNumber: SlideNumberOptions | null;
   addText(text: string | number | TextRun[], options?: TextOptions): this;
   addShape(name: string, options?: ShapeOptions): this;
   addNotes(text: string): this;
@@ -106,7 +129,8 @@ export default class PptxGenJS {
   revision: string;
   readonly ShapeType: Readonly<Record<string, string>>;
   defineLayout(options: { name: string; width: number; height: number }): void;
-  addSlide(options?: Record<string, never>): Slide;
+  addSection(options: { title: string; order?: number }): void;
+  addSlide(options?: { sectionTitle?: string }): Slide;
   write<T extends keyof Outputs = 'blob'>(input?: T | { outputType?: T } | null): Promise<Outputs[T]>;
   writeFile(input?: string | { fileName?: string }): Promise<string>;
   stream(): Promise<NodeBuffer>;

@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
 import { createPptxGenJS, PptxGenJSCompatError } from '../src/pptxgenjs/index.mjs';
 
 // plan.rs v1. Every object key is checked on the JSON actually crossing the boundary.
@@ -28,9 +33,16 @@ const schema = {
     props: { author: true, company: true, subject: true, title: true, revision: true },
     themeFonts: { major: true, minor: true },
   },
+  sections: [{ title: true }],
   slides: [{
     layout: { existing: { master: true, layout: true, name: true, part: true } },
-    hidden: true, notes: true, objects: [shape],
+    hidden: true, background: { solid: color },
+    slideNumber: {
+      rect: { x: true, y: true, cx: true, cy: true }, align: true,
+      body: { anchor: true, insets: [true] },
+      run: { sz: true, b: true, color, font: true },
+    },
+    notes: true, section: { new: true }, objects: [shape],
   }],
 };
 
@@ -92,9 +104,10 @@ function expected(object) {
         company: 'PptxGenJS', author: 'PptxGenJS', revision: '1',
       },
     },
+    sections: [],
     slides: [{
       layout: { existing: { master: 0, layout: 6, name: 'Blank', part: '/ppt/slideLayouts/slideLayout7.xml' } },
-      hidden: false, notes: null, objects: [object],
+      hidden: false, background: null, slideNumber: null, notes: null, section: null, objects: [object],
     }],
   };
 }
@@ -248,10 +261,10 @@ function refusal(code, api, option) {
   };
 }
 
-// src/pptxgen.ts:640,742; src/slide.ts:146-244
+// src/pptxgen.ts:640,742; src/slide.ts:86-92,146-244
 for (const [scope, names] of [
-  ['pres', ['addSection', 'defineSlideMaster']],
-  ['slide', ['background', 'slideNumber', 'addImage', 'addTable', 'addChart', 'addMedia']],
+  ['pres', ['defineSlideMaster']],
+  ['slide', ['bkgd', 'addImage', 'addTable', 'addChart', 'addMedia']],
 ]) {
   for (const name of names) test('refuse ' + scope + '.' + name, async () => {
     const { pres, plan } = fixture();
@@ -268,9 +281,8 @@ test('reject unknown options and invalid values atomically', async () => {
   const { pres, plan } = fixture();
   const slide = pres.addSlide().addText('kept');
   const before = await plan();
-  for (const key of ['masterName', 'sectionTitle']) {
-    assert.throws(() => pres.addSlide({ [key]: 'A' }), refusal('UNSUPPORTED_OPTION', 'pres.addSlide', key));
-  }
+  assert.throws(() => pres.addSlide({ masterName: 'A' }), refusal('UNSUPPORTED_OPTION', 'pres.addSlide', 'masterName'));
+  assert.throws(() => pres.addSlide({ sectionTitle: 'A' }), refusal('NOT_FOUND', 'pres.addSlide', 'sectionTitle'));
   for (const key of ['lang', 'strike', 'isTextBox', 'constructor']) {
     assert.throws(() => slide.addText('bad', { [key]: false }), refusal('UNSUPPORTED_OPTION', 'slide.addText', key));
   }
@@ -447,6 +459,191 @@ test('strip leading hash before matching scheme colors', async () => {
   assert.deepEqual(obj.paragraphs[0].runs[0].color, { scheme: 'tx1' });
   assert.deepEqual(obj.fill.solid, { scheme: 'bg2' });
   assert.deepEqual(obj.line.solid, { scheme: 'accent6' });
+});
+
+// src/slide.ts:108-112; src/gen-utils.ts:188-214; src/gen-xml.ts:89-97
+test('slide background plan', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  assert.equal(slide.background, null);
+  slide.background = { color: '#aabbcc', transparency: 25 };
+  assert.deepEqual(slide.background, { color: '#aabbcc', transparency: 25 });
+  pres.addSlide().background = { color: 'accent1' };
+  assert.deepEqual((await plan()).slides.map(s => s.background), [
+    { solid: { rgb: 'AABBCC', alpha: 75000 } },
+    { solid: { scheme: 'accent1' } },
+  ]);
+});
+
+// src/slide.ts:108-112; src/gen-objects.ts:1142-1176
+test('slide background refusals record nothing', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  slide.background = { color: 'FF0000' };
+  const before = await plan();
+  for (const key of ['path', 'data', 'type', 'alpha', 'fill', 'src']) {
+    assert.throws(() => { slide.background = { color: 'FF0000', [key]: 'x' }; },
+      refusal('UNSUPPORTED_OPTION', 'slide.background', key));
+  }
+  for (const value of ['FF0000', 42, []]) {
+    assert.throws(() => { slide.background = value; },
+      refusal('INVALID_VALUE', 'slide.background', 'options'));
+  }
+  assert.throws(() => { slide.background = { transparency: 10 }; },
+    refusal('INVALID_VALUE', 'slide.background', 'color'));
+  assert.throws(() => { slide.background = { color: 'red' }; },
+    refusal('INVALID_VALUE', 'slide.background', 'color'));
+  assert.throws(() => { slide.background = { color: 'FF0000', transparency: 101 }; },
+    refusal('INVALID_VALUE', 'slide.background', 'transparency'));
+  assert.deepEqual(slide.background, { color: 'FF0000' });
+  assert.deepEqual(await plan(), before);
+});
+
+// src/gen-xml.ts:698-749
+test('slide number defaults', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  assert.equal(slide.slideNumber, null);
+  slide.slideNumber = {};
+  assert.deepEqual(slide.slideNumber, {});
+  assert.deepEqual((await plan()).slides[0].slideNumber, {
+    rect: { x: 0, y: 0, cx: 800000, cy: 300000 }, align: 'l', body: {}, run: { b: false },
+  });
+});
+
+// src/gen-xml.ts:746 writes b="0" when bold is falsy or missing.
+test('slide number preserves explicit non-bold', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().slideNumber = { bold: false };
+  pres.addSlide().slideNumber = {};
+  assert.deepEqual((await plan()).slides.map(s => s.slideNumber.run), [
+    { b: false },
+    { b: false },
+  ]);
+});
+
+// src/gen-xml.ts:710-747
+test('slide number options resolve like upstream', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().slideNumber = {
+    x: 1, y: '50%', w: '50%', h: 2, align: 'center', bold: true,
+    color: 'tx1', fontFace: 'Arial', fontSize: 14, margin: 1, valign: 'bottom',
+  };
+  assert.deepEqual((await plan()).slides[0].slideNumber, {
+    rect: { x: 914400, y: 2571750, cx: 4572000, cy: 1828800 },
+    align: 'ctr', body: { anchor: 'b', insets: [12700, 12700, 12700, 12700] },
+    run: { sz: 1400, b: true, color: { scheme: 'tx1' }, font: 'Arial' },
+  });
+});
+
+// src/gen-xml.ts:710-711,718-728
+test('slide number zero sizes and TRBL margin order', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().slideNumber = { w: 0, h: 0, margin: [1, 2, 3, 4] };
+  const sn = (await plan()).slides[0].slideNumber;
+  assert.deepEqual(sn.rect, { x: 0, y: 0, cx: 800000, cy: 300000 });
+  assert.deepEqual(sn.body.insets, [50800, 12700, 25400, 38100]);
+  const { pres: pres2, plan: plan2 } = fixture();
+  pres2.addSlide().slideNumber = { margin: [1] };
+  assert.deepEqual((await plan2()).slides[0].slideNumber.body.insets, [0, 12700, 0, 0]);
+});
+
+// src/slide.ts:108-112,146-150: assigning null clears the setting.
+test('null clears slide background and slide number', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.background = { color: 'FF0000' };
+  slide.slideNumber = { x: 1 };
+  slide.background = null;
+  slide.slideNumber = null;
+  assert.equal(slide.background, null);
+  assert.equal(slide.slideNumber, null);
+  const [{ background, slideNumber }] = (await plan()).slides;
+  assert.deepEqual([background, slideNumber], [null, null]);
+});
+
+// src/gen-xml.ts:710-711,734: empty strings are falsy upstream, so unset.
+test('slide number empty w, h and fontFace behave as missing', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().slideNumber = { w: '', h: '', fontFace: '' };
+  pres.addSlide().slideNumber = { fontFace: '', color: 'FF0000' };
+  const [a, b] = (await plan()).slides.map(s => s.slideNumber);
+  assert.deepEqual(a.rect, { x: 0, y: 0, cx: 800000, cy: 300000 });
+  assert.deepEqual(a.run, { b: false });
+  assert.deepEqual(b.run, { sz: 1200, b: false, color: { rgb: 'FF0000' } });
+});
+
+// src/gen-xml.ts:734-735
+test('slide number zero font size behaves as missing', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().slideNumber = { fontSize: 0, color: 'FF0000' };
+  pres.addSlide().slideNumber = { fontSize: 0 };
+  assert.deepEqual((await plan()).slides.map(s => s.slideNumber.run), [
+    { sz: 1200, b: false, color: { rgb: 'FF0000' } },
+    { b: false },
+  ]);
+});
+
+// TextBaseProps options the sldNum output ignores (src/gen-xml.ts:698-749)
+test('slide number refusals record nothing', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  slide.slideNumber = { x: 1 };
+  const before = await plan();
+  for (const key of ['italic', 'transparency', 'underline', 'highlight', 'lang', 'breakLine',
+                     'bullet', 'softBreakBefore', 'tabStops', 'textDirection', 'strike']) {
+    assert.throws(() => { slide.slideNumber = { [key]: 1 }; },
+      refusal('UNSUPPORTED_OPTION', 'slide.slideNumber', key));
+  }
+  for (const [key, value] of [['align', 'justify'], ['align', 'constructor'], ['align', ['left']],
+                              ['valign', 'top '], ['bold', 'yes'],
+                              ['fontFace', 42], ['fontSize', -1], ['fontSize', 'big'],
+                              ['color', 'red'], ['margin', -1], ['margin', [1, 2, 3, 4, 5]],
+                              ['margin', 'x'], ['x', null]]) {
+    assert.throws(() => { slide.slideNumber = { [key]: value }; },
+      refusal('INVALID_VALUE', 'slide.slideNumber', key));
+  }
+  assert.throws(() => { slide.slideNumber = 'x'; },
+    refusal('INVALID_VALUE', 'slide.slideNumber', 'options'));
+  assert.deepEqual(slide.slideNumber, { x: 1 });
+  assert.deepEqual(await plan(), before);
+});
+
+// src/pptxgen.ts:679; src/gen-xml.ts:710-711
+test('slide number captures options and layout at assignment', async () => {
+  const { pres, plan } = fixture();
+  const margin = [1, 2, 3, 4];
+  const input = { x: '50%', margin };
+  const slide = pres.addSlide();
+  pres.layout = 'LAYOUT_WIDE';
+  slide.slideNumber = input;
+  input.x = '10%';
+  margin[0] = 9;
+  const sn = (await plan()).slides[0].slideNumber;
+  assert.equal(sn.rect.x, 4572000);
+  assert.deepEqual(sn.body.insets, [50800, 12700, 25400, 38100]);
+  assert.deepEqual(slide.slideNumber, { x: '50%', margin: [1, 2, 3, 4] });
+});
+
+// Upstream serializes the getter object itself at export (src/slide.ts:80-154),
+// while this API normalizes at assignment; the getters return the assigned
+// options deeply frozen so reads cannot diverge from the written deck.
+test('slide background and slide number getters are deeply immutable', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.background = { color: 'FF0000' };
+  slide.slideNumber = { x: 1, margin: [1, 2, 3, 4] };
+  const before = await plan();
+  assert.ok(Object.isFrozen(slide.background));
+  assert.ok(Object.isFrozen(slide.slideNumber));
+  assert.ok(Object.isFrozen(slide.slideNumber.margin));
+  assert.throws(() => { slide.background.color = '000000'; }, TypeError);
+  assert.throws(() => { slide.slideNumber.color = '000000'; }, TypeError);
+  assert.throws(() => { slide.slideNumber.margin[0] = 9; }, TypeError);
+  assert.throws(() => { slide.slideNumber.margin.push(5); }, TypeError);
+  assert.deepEqual(slide.background, { color: 'FF0000' });
+  assert.deepEqual(slide.slideNumber, { x: 1, margin: [1, 2, 3, 4] });
+  assert.deepEqual(await plan(), before);
 });
 
 async function shp(preset, opts) {
@@ -853,6 +1050,75 @@ test('unsupported bullet keys and contradictory combinations are refused', async
   assert.deepEqual(await plan(), before);
 });
 
+// src/pptxgen.ts:640-652
+test('addSection records titles and splices order', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'A' });
+  pres.addSection({ title: 'B', order: 0 });
+  pres.addSection({ title: 'C', order: 9 });
+  pres.addSection({ title: 'D', order: 1 });
+  assert.deepEqual((await plan()).sections, [{ title: 'A' }, { title: 'D' }, { title: 'B' }, { title: 'C' }]);
+});
+
+// src/pptxgen.ts:641-642,650; §5 refuses where upstream warns and records
+// src/pptxgen.ts:640-652,693-710: splice keeps each section's slides.
+test('middle insertion keeps slides in their original sections', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'A' });
+  pres.addSlide({ sectionTitle: 'A' });
+  pres.addSection({ title: 'B' });
+  pres.addSlide({ sectionTitle: 'B' });
+  pres.addSlide();
+  pres.addSection({ title: 'C', order: 1 });
+  pres.addSlide();
+  const result = await plan();
+  assert.deepEqual(result.sections.map(s => s.title), ['A', 'C', 'B', 'Default-1']);
+  assert.deepEqual(result.slides.map(s => s.section.new), [0, 2, 3, 3]);
+});
+
+// src/pptxgen.ts:650: inserting just before the last section moves its slides with it.
+test('insertion before the last section keeps its slides', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'A' });
+  pres.addSection({ title: 'B' });
+  pres.addSlide({ sectionTitle: 'B' });
+  pres.addSection({ title: 'C', order: 1 });
+  const result = await plan();
+  assert.deepEqual(result.sections.map(s => s.title), ['A', 'C', 'B']);
+  assert.deepEqual(result.slides.map(s => s.section.new), [2]);
+});
+
+test('addSection refuses bad titles and orders without recording', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'kept' });
+  const before = await plan();
+  assert.throws(() => pres.addSection(), refusal('INVALID_VALUE', 'pres.addSection', 'options'));
+  for (const title of [undefined, '', 0, 7, null, {}]) {
+    assert.throws(() => pres.addSection({ title }), refusal('INVALID_VALUE', 'pres.addSection', 'title'));
+  }
+  for (const order of [-1, 1.5, '1', NaN, true, null]) {
+    assert.throws(() => pres.addSection({ title: 'x', order }), refusal('INVALID_VALUE', 'pres.addSection', 'order'));
+  }
+  assert.throws(() => pres.addSection({ title: 'x', at: 1 }), refusal('UNSUPPORTED_OPTION', 'pres.addSection', 'at'));
+  assert.deepEqual(await plan(), before);
+});
+
+// src/pptxgen.ts:693-696; §4b refuses anything but the last section
+test('sectionTitle joins the last section only', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'A' });
+  pres.addSection({ title: 'B' });
+  pres.addSlide({ sectionTitle: 'B' });
+  const before = await plan();
+  assert.deepEqual(before.slides.map(slide => slide.section), [{ new: 1 }]);
+  assert.throws(() => pres.addSlide({ sectionTitle: 'A' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
+  assert.throws(() => pres.addSlide({ sectionTitle: 'Z' }), refusal('NOT_FOUND', 'pres.addSlide', 'sectionTitle'));
+  for (const sectionTitle of [7, null, {}, []]) {
+    assert.throws(() => pres.addSlide({ sectionTitle }), refusal('INVALID_VALUE', 'pres.addSlide', 'sectionTitle'));
+  }
+  assert.deepEqual(await plan(), before);
+});
+
 // PptxGenJS v4.0.1 src/pptxgen.ts:219-226,341; src/gen-xml.ts:1780-1784
 test('rtlMode true, false, and unassigned', async () => {
   const unset = fixture();
@@ -1032,4 +1298,67 @@ test('shape bullet and tabStops with array text follow upstream', async () => {
 test('empty tabStops reaches the plan as an empty list', async () => {
   const [p] = (await text({ tabStops: [] })).paragraphs;
   assert.deepEqual(p.tabStops, []);
+});
+
+// src/pptxgen.ts:694 takes the first match
+test('duplicate section titles resolve to the first match', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'A' });
+  pres.addSection({ title: 'A' });
+  const before = await plan();
+  assert.deepEqual(before.sections, [{ title: 'A' }, { title: 'A' }]);
+  assert.throws(() => pres.addSlide({ sectionTitle: 'A' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
+  assert.deepEqual(await plan(), before);
+});
+
+// src/pptxgen.ts:697-710
+test('slides without sectionTitle follow the Default-N rule', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide();
+  pres.addSection({ title: 'A' });
+  pres.addSlide();
+  pres.addSlide({ sectionTitle: '' });
+  pres.addSection({ title: 'B' });
+  pres.addSlide();
+  const result = await plan();
+  assert.deepEqual(result.sections.map(section => section.title), ['A', 'Default-1', 'B', 'Default-2']);
+  assert.deepEqual(result.slides.map(slide => slide.section), [null, { new: 1 }, { new: 1 }, { new: 3 }]);
+});
+
+// §4b: slides before the first addSection land in Default Section (Rust add_section)
+test('slides before the first section stay unsectioned in the plan', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addText('early');
+  pres.addSection({ title: 'A' });
+  pres.addSlide({ sectionTitle: 'A' });
+  const result = await plan();
+  assert.deepEqual(result.sections, [{ title: 'A' }]);
+  assert.deepEqual(result.slides.map(slide => slide.section), [null, { new: 0 }]);
+});
+
+// ADR-0037 criterion 8: one bundler (esbuild) over the entry. Runs from the
+// repo (not the scratch project): esbuild comes from the package's own
+// node_modules and the fixture resolves ./pptxgenjs by self-reference, so
+// the node export condition is what gets bundled.
+test('esbuild bundle of ./pptxgenjs excludes ./template JS and round-trips', async t => {
+  const packageDir = dirname(fileURLToPath(new URL('.', import.meta.url)));
+  const project = await mkdtemp(join(tmpdir(), 'pptxgenjs-esbuild-'));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  const result = await build({
+    entryPoints: [join(packageDir, 'test', 'bundle-fixture.mjs')],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'es2022',
+    metafile: true,
+    outfile: join(project, 'dist', 'bundle.mjs'),
+  });
+  const inputs = Object.keys(result.metafile.inputs);
+  assert.ok(inputs.some(input => /(^|\/)src\/pptxgenjs(-node)?\.js$/.test(input)), inputs.join('\n'));
+  assert.deepEqual(inputs.filter(input => /(^|\/)src\/(api|prompt|template[^/]*)\.js$/.test(input)), []);
+  // The node entry reads the Wasm next to the package; mirror that layout.
+  await mkdir(join(project, 'wasm'), { recursive: true });
+  await copyFile(join(packageDir, 'wasm', 'ooxml_pptx_wasm_bg.wasm'), join(project, 'wasm', 'ooxml_pptx_wasm_bg.wasm'));
+  const { length } = await import(pathToFileURL(join(project, 'dist', 'bundle.mjs')));
+  assert.ok(length > 0);
 });

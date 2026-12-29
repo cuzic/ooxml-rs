@@ -59,6 +59,8 @@ pub struct Plan {
     pub base: Option<Base>,
     pub created: String,
     pub presentation: Settings,
+    #[serde(default)]
+    pub sections: Vec<NewSection>,
     pub slides: Vec<Slide>,
 }
 
@@ -104,11 +106,62 @@ pub struct Props {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct NewSection {
+    pub title: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Slide {
     pub layout: Layout,
     pub hidden: bool,
+    pub background: Option<Background>,
+    pub slide_number: Option<SlideNumber>,
     pub notes: Option<String>,
+    pub section: Option<SlideSection>,
     pub objects: Vec<Shape>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "lowercase")]
+pub enum Background {
+    Solid(Color),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlideNumber {
+    pub rect: BoxRect,
+    pub align: Token<dml::TextAlignmentTypeValues>,
+    #[serde(default)]
+    pub body: SlideNumberBody,
+    #[serde(default)]
+    pub run: SlideNumberRun,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlideNumberBody {
+    pub anchor: Option<Token<dml::TextAnchoringTypeValues>>,
+    pub insets: Option<[Number<0, 2_147_483_647>; 4]>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlideNumberRun {
+    pub sz: Option<Number<100, 400_000>>,
+    pub b: Option<bool>,
+    pub color: Option<Color>,
+    pub font: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlideSection {
+    #[serde(rename = "new")]
+    pub new_index: Option<usize>,
+    pub existing: Option<usize>,
+    pub name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -381,7 +434,7 @@ fn check_json(value: &serde_json::Value, path: &str) -> Result<()> {
             let last = parts.next();
             // Geometry adjustments are pairs: [["adj", 16667]].
             let pair = parts.next() == Some("adj") && last.is_some_and(|s| !s.is_empty());
-            if !(pair || matches!(last, Some("slides" | "objects" | "paragraphs" | "runs" | "insets" | "adj" | "tabStops"))) {
+            if !(pair || matches!(last, Some("slides" | "sections" | "objects" | "paragraphs" | "runs" | "insets" | "adj" | "tabStops"))) {
                 return Err(invalid(path, "unexpected array"));
             }
             for (i, child) in items.iter().enumerate() {

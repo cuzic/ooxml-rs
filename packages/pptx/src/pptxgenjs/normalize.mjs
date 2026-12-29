@@ -206,6 +206,75 @@ export function shapeObject(preset, input, size, index) {
   return frame(api, preset, options(api, input), size, index);
 }
 
+const backgroundApi = 'slide.background';
+
+// src/slide.ts:108-112; src/gen-objects.ts:1142-1176; src/gen-xml.ts:89-97
+export function backgroundProp(input) {
+  const o = options(backgroundApi, input);
+  // src/gen-utils.ts:188-214: without `color` upstream warns and writes
+  // black; ours refuses (a missing value fails the string check below).
+  // `type`/`alpha`/`fill`/`src`/`path`/`data` are outside the M1 unit 6
+  // contract (image backgrounds are m1u10).
+  const solid = color(o.color, backgroundApi, '');
+  if (o.transparency !== undefined) solid.alpha = alpha(o.transparency, backgroundApi, 'transparency');
+  return { plan: { solid }, src: { ...o } };
+}
+
+const slideNumberApi = 'slide.slideNumber';
+
+// src/slide.ts:146-150; src/gen-xml.ts:698-749
+export function slideNumberProp(input, size) {
+  const o = options(slideNumberApi, input);
+  // src/gen-xml.ts:710-711: x/y default to 0, w to 800000 EMU and h to
+  // 300000 EMU. The `?:` also maps a numeric 0 to the default; a numeric
+  // string still goes through getSmartParseNumber.
+  const rect = {
+    x: o.x === undefined ? 0 : coordinate(o.x, size.cx, slideNumberApi, 'x'),
+    y: o.y === undefined ? 0 : coordinate(o.y, size.cy, slideNumberApi, 'y'),
+    cx: o.w === undefined || o.w === 0 || o.w === '' ? 800000 : coordinate(o.w, size.cx, slideNumberApi, 'w'),
+    cy: o.h === undefined || o.h === 0 || o.h === '' ? 300000 : coordinate(o.h, size.cy, slideNumberApi, 'h'),
+  };
+  // src/gen-xml.ts:701,742-745: align defaults to 'left'; only the l/c/r
+  // starts are honored ('justify' silently becomes 'l' upstream, ours
+  // refuses it).
+  const alignToken = { left: 'l', center: 'ctr', right: 'r' };
+  check(o.align === undefined || (typeof o.align === 'string' && Object.hasOwn(alignToken, o.align)), slideNumberApi, 'align', o.align);
+  // src/gen-xml.ts:718-728: the margin array is top/right/bottom/left
+  // (unlike text margins at src/gen-xml.ts:397-400); a number covers every
+  // side. Plan order is left, top, right, bottom.
+  let insets;
+  if (o.margin !== undefined) {
+    const m = Array.isArray(o.margin) ? o.margin : Array(4).fill(o.margin);
+    check(m.length <= 4, slideNumberApi, 'margin', o.margin);
+    insets = [3, 0, 1, 2].map(i => points(m[i] === undefined ? 0 : m[i], slideNumberApi, 'margin', 2147483647));
+  }
+  // src/gen-xml.ts:729-731 replaces substrings ('topping' would become
+  // 'ting'); ours only takes the full names.
+  check(o.valign === undefined || ['top', 'middle', 'bottom'].includes(o.valign), slideNumberApi, 'valign', o.valign);
+  const anchor = o.valign === undefined ? undefined : { top: 't', middle: 'ctr', bottom: 'b' }[o.valign];
+  if (o.fontFace !== undefined) check(typeof o.fontFace === 'string', slideNumberApi, 'fontFace', o.fontFace);
+  // src/gen-xml.ts:746 reads `bold` for truthiness and writes b="0" when it
+  // is falsy or missing; ours requires a boolean but still emits false, so
+  // a bold layout placeholder cannot make the number bold.
+  if (o.bold !== undefined) check(typeof o.bold === 'boolean', slideNumberApi, 'bold', o.bold);
+  // src/gen-xml.ts:734-739: the size/color/face block exists when fontFace,
+  // fontSize or color is set, and its sz defaults to 12. A zero fontSize
+  // behaves as missing (`|| 12`), as with text runs.
+  // An empty fontFace is falsy upstream (`fontFace || fontSize || color`, :734): unset.
+  const face = o.fontFace || undefined;
+  const ink = o.color === undefined ? undefined : color(o.color, slideNumberApi, '');
+  const sz = o.fontSize === undefined || o.fontSize === 0 ? undefined : fontSize(o.fontSize, slideNumberApi, 'fontSize');
+  const run = {
+    sz: sz ?? (ink === undefined && face === undefined ? undefined : 1200),
+    b: o.bold ?? false,
+    color: ink,
+    font: face,
+  };
+  const src = { ...o };
+  if (Array.isArray(o.margin)) src.margin = [...o.margin];
+  return { plan: { rect, align: alignToken[o.align ?? 'left'], body: { anchor, insets }, run }, src };
+}
+
 const api = 'slide.addText';
 function choice(map, value, key) {
   check(typeof value === 'string' && Object.hasOwn(map, value), api, key, value);
