@@ -651,6 +651,8 @@ seen), and #818 (deferred by the owner). If every unit lands and each targeted c
 the known count falls from 37 to 27 (10 cases; u11 stays, see unit 4); a case that hits a further gap after its target
 is reported in the unit's PR and stays known until that gap is closed.
 
+Units 6 (D), 7 (N) and 9 (A-write) need new Journal ops; their design is ADR-0024's post-acceptance note "Three ops for ADR-0039 M2" (2026-12-29), and each lands its Part A method, Journal op and oracle 1 entry with the unit.
+
 Each unit follows the M1 pattern: Rust exposure (if any) in `journal/public.rs` + `workbook.rs` +
 `_native.pyi`, the python layer, a `test_openpyxl_compat_<unit>.py`, corpus cases, known-differences
 and scoreboard regenerated; `Err ⇒ byte-identical` for every refusal.
