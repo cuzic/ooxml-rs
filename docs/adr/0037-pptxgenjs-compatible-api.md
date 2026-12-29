@@ -1109,11 +1109,10 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   Wasm build was added: it would drop only the template-side code (small next
   to the shared ooxml-pptx base) while adding a third Wasm build; revisit if
   the budget tightens.
-- **Size budget.** Measured before the merge of main (units 4 and 7 add Rust code, so the figure
-  is stale; not re-measured after the merge because `build.sh` needs `npm ci`, which needs the
-  network): 4,736,846 bytes raw / 1,101,112 gzip (`gzip -nc`); a later measurement on this
-  branch gave 4,737,758 bytes;
-  budget 5,400,000 bytes raw (+14.0 %), the same thinking as `./bundle`
+- **Size budget.** Before the merge of main the bundle measured 4,736,846 bytes raw / 1,101,112
+  gzip (`gzip -nc`). After merging main (units 4, 7 and 17 add Rust code) CI measured
+  5,664,901 bytes raw;
+  budget 6,450,000 bytes raw (+13.9 %), the same thinking as `./bundle`
   (3,000,000 over the measured 2,633,466). This build's `./bundle` is
   2,635,686 bytes and the shared Wasm 3,540,883 raw. `test/dist.test.mjs`
   enforces the budget.

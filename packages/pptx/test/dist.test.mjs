@@ -12,9 +12,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import PptxGenJS from "@ooxml-rs/pptx/pptxgenjs";
 import * as entry from "@ooxml-rs/pptx/pptxgenjs";
 
-// ADR-0037 M1 unit 16: measured 4,736,846 bytes with ~14% headroom,
-// the same thinking as ./bundle (3,000,000 over 2,633,466).
-const BUDGET = 5_400_000;
+// ADR-0037 M1 unit 16: measured 5,664,901 bytes in CI after main's units 4, 7 and 17,
+// with ~14% headroom, the same thinking as ./bundle (3,000,000 over 2,633,466).
+const BUDGET = 6_450_000;
 
 async function packageRoot() {
   try {
