@@ -296,6 +296,11 @@ const SHEET_NAMES: [&str; 5] = ["Extra", "Renamed", "A B", "Sheet2", "Extra2"];
 /// The names a copy takes (ADR-0031 C1): fresh ones, and a taken one (refused).
 const COPY_NAMES: [&str; 4] = ["Cp", "Cq", "Cr", "sheet1"];
 
+/// The kind of [`copy_writes_s`]'s copy (a copy, `% 10 == 8`), which takes the name "Cb" that no
+/// other copy takes, so an earlier copy never makes it refused (PR #831 m1). `sheet_g_s` never
+/// draws it (it draws 238 for it, the same call).
+const BLOCK_COPY: u8 = 248;
+
 impl SheetG {
     /// The call against the Journal's sheets now (`None`: nothing to do). Only a sheet the
     /// session made (an add or a copy: a `New` id) is deleted.
@@ -309,7 +314,7 @@ impl SheetG {
             // refused) to any position (ADR-0031 C1)
             8 | 9 => SheetCall::Copy {
                 source: usize::from(self.which) % n,
-                new_name: COPY_NAMES[usize::from(self.name / 5) % COPY_NAMES.len()].to_owned(),
+                new_name: if self.kind == BLOCK_COPY { "Cb" } else { COPY_NAMES[usize::from(self.name / 5) % COPY_NAMES.len()] }.to_owned(),
                 position: usize::from(self.name) % (n + 1),
             },
             0..=2 => SheetCall::Add { name, position: n, id: None },
@@ -335,7 +340,8 @@ impl SheetG {
 }
 
 fn sheet_g_s() -> impl Strategy<Value = SheetG> {
-    (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(kind, which, name)| SheetG { kind, which, name })
+    (any::<u8>(), any::<u8>(), any::<u8>())
+        .prop_map(|(kind, which, name)| SheetG { kind: if kind == BLOCK_COPY { kind - 10 } else { kind }, which, name })
 }
 
 /// What a coverage test draws more often than the oracles do (#791): its arm of the structural
@@ -834,12 +840,13 @@ pub(super) fn focused_case_s(focus: Option<Focus>) -> impl Strategy<Value = Case
 }
 
 /// #817 (PR #783's probes): a write on `Sheet2!A1` (a Base formula on every fixture) or `B1`
-/// (empty), `Sheet2` copied to the third position as `Cp`, then writes on the same cell of the
-/// copy and of the source, in either order, so a copy's base formula-ness and the source's at the
+/// (empty), `Sheet2` copied to the third position as `Cb` (a name no other copy takes, so the
+/// copy is not refused in a longer case, PR #831 m1), then writes on the same cell of the copy
+/// and of the source, in either order, so a copy's base formula-ness and the source's at the
 /// copy can differ. Formulas are drawn more often after the copy (round 3 M1 needs two).
-/// #826: a quarter of the blocks copy `Sheet1` instead, a quarter place `Cp` first or second
+/// #826: a quarter of the blocks copy `Sheet1` instead, a quarter place `Cb` first or second
 /// (the writes follow both: `Where` holds their positions), and half end with a row or column
-/// insert or delete on `Cp`.
+/// insert or delete on `Cb`.
 fn copy_writes_s() -> impl Strategy<Value = Vec<GenOp>> {
     let lit = |formula: u32| {
         prop_oneof![
@@ -857,8 +864,8 @@ fn copy_writes_s() -> impl Strategy<Value = Vec<GenOp>> {
         |((c, before, on_copy, on_source, swapped), source, position, structural)| {
             let w = |w, l| GenOp::Content(w, Value::Lit(l));
             let mut ops: Vec<GenOp> = before.map(|l| w(Where::Sheet(source, 0, c), l)).into_iter().collect();
-            // `which` the source, `name` 0..=2: "Cp" at that position (on two sheets or more)
-            ops.push(GenOp::SheetOp(SheetG { kind: 8, which: source as u8, name: position as u8 }));
+            // `which` the source, `name` 0..=2: "Cb" at that position (on two sheets or more)
+            ops.push(GenOp::SheetOp(SheetG { kind: BLOCK_COPY, which: source as u8, name: position as u8 }));
             let source = source + usize::from(position <= source);
             let mut after = vec![w(Where::Copy(position, 0, c), on_copy)];
             after.extend(on_source.map(|l| w(Where::Sheet(source, 0, c), l)));
@@ -2336,11 +2343,11 @@ fn the_structural_generator_draws_copies() {
     assert!(marks >= 10, "copies with inherited marks {marks}");
 }
 
-/// #817: `copy_writes_s` alone on each fixture copies the source to its position as `Cp`, its
-/// writes are accepted, and the copy's writes are logged on `Cp` (PR #825 M1: a copy placed
+/// #817: `copy_writes_s` alone on each fixture copies the source to its position as `Cb`, its
+/// writes are accepted, and the copy's writes are logged on `Cb` (PR #825 M1: a copy placed
 /// elsewhere, or `Where::Copy` resolved to another sheet, would write the source only). #826: the
-/// blocks that copy `Sheet1` or place `Cp` first or second write `Cp` too, and the row and column
-/// ops on `Cp` are logged on it.
+/// blocks that copy `Sheet1` or place `Cb` first or second write `Cb` too, and the row and column
+/// ops on `Cb` are logged on it.
 #[test]
 fn the_copy_writes_land_on_the_copy() {
     use crate::journal::op::{Op, SheetLogged};
@@ -2358,11 +2365,11 @@ fn the_copy_writes_land_on_the_copy() {
             let mut p = drive(&Case { fx, ops: ops.clone(), fault: None }, &mut tally, &mut FaultQueue::new());
             let copied = p.j.log().iter().any(|l| matches!(&l.op, Op::Sheet { call: SheetLogged::Copy { .. }, .. }));
             assert!(copied && tally.refused == 0 && tally.ok as usize == ops.len() - 1 - structs, "{fx:?} {ops:?}");
-            assert_eq!(p.j.shadow().sheet_names().nth(position), Some("Cp"), "{fx:?} {ops:?}");
+            assert_eq!(p.j.shadow().sheet_names().nth(position), Some("Cb"), "{fx:?} {ops:?}");
             let cp = p.j.sheet_id(position);
             // a write that changes nothing is not logged (R1), so at most the one write per block
             let n = p.j.log().iter().filter(|l| matches!(&l.op, Op::Cell { sheet, .. } if *sheet == cp)).count();
-            assert!(n <= 1, "{fx:?} {ops:?}: {n} writes on Cp");
+            assert!(n <= 1, "{fx:?} {ops:?}: {n} writes on Cb");
             on_copy += n;
             sheet1 += usize::from(g.which == 0);
             placed += usize::from(position != 2);
@@ -2371,10 +2378,10 @@ fn the_copy_writes_land_on_the_copy() {
             p.finish();
         }
     }
-    println!("writes logged on Cp in {on_copy} of 40 blocks ({on_placed} of the {placed} placing Cp first or second), {sheet1} copies of Sheet1, row/column ops on Cp {structural}");
-    assert!(on_copy >= 30, "writes logged on Cp in {on_copy} of 40 blocks");
-    assert!(sheet1 >= 3 && placed >= 3 && on_placed >= 3, "{sheet1} copies of Sheet1, {on_placed} writes on Cp in {placed} blocks placing it first or second");
-    assert!(structural >= 7, "row/column ops logged on Cp {structural}");
+    println!("writes logged on Cb in {on_copy} of 40 blocks ({on_placed} of the {placed} placing Cb first or second), {sheet1} copies of Sheet1, row/column ops on Cb {structural}");
+    assert!(on_copy >= 30, "writes logged on Cb in {on_copy} of 40 blocks");
+    assert!(sheet1 >= 3 && placed >= 3 && on_placed >= 3, "{sheet1} copies of Sheet1, {on_placed} writes on Cb in {placed} blocks placing it first or second");
+    assert!(structural >= 7, "row/column ops logged on Cb {structural}");
 }
 
 /// ADR-0031 R: the structural generator draws table renames; a floor of them is logged (table
