@@ -213,7 +213,7 @@ pub(crate) struct Doc {
     has_metadata: bool,
     cell_meta: usize,
     value_meta: usize,
-    calc_chain: Option<Vec<u8>>,
+    pub(crate) calc_chain: Option<Vec<u8>>,
     full_calc: bool,
     manual: bool,
     /// Position -> id and id -> position for the cells present (J2h). Empty
@@ -603,9 +603,15 @@ impl Doc {
         self
     }
 
-    /// The cells holding a formula.
+    /// The cells holding a formula. A Base's copies are left out: a copy that kept calcChain
+    /// changed the set it lists (`p_calc_chain`, PR #816 M1).
     pub(crate) fn formula_set(&self) -> BTreeSet<Cell> {
-        self.all_cells()
+        self.formula_cells(false)
+    }
+
+    /// The cells holding a formula, with a Base's copies (`with_copies`) when `copies`.
+    pub(crate) fn formula_cells(&self, copies: bool) -> BTreeSet<Cell> {
+        self.cells_in(copies)
             .filter(|(_, c)| c.has_f)
             .map(|(k, _)| k)
             .collect()
@@ -1371,16 +1377,12 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     // business): the ids that died are left out of the comparison, except
     // through a write (`dead_formula_changed`, the sequential side's sticky
     // flag, ADR §7.1 R3 "dead ids included")
-    // (a Base's copies count: a copy's formulas are no change of the set, ADR-0031 C1)
-    let live_base: BTreeSet<Cell> = base
-        .cells_in(true)
-        .filter(|(_, c)| c.has_f)
-        .map(|(k, _)| k)
-        .filter(|c| out.pos(*c).is_some())
-        .collect();
+    // (a Base's copies count on both sides: a copy's formulas are no change of the set, ADR-0031
+    // C1, and a Base then meets this clause against itself, so it is not waived, #792)
+    let live_base: BTreeSet<Cell> = base.formula_cells(true).into_iter().filter(|c| out.pos(*c).is_some()).collect();
     let set_changed = (rec.side == Who::Sequential && rec.formula_set_changed)
         || (rec.side == Who::Journal && rec.dead_formula_changed)
-        || live_base != out.formula_set();
+        || live_base != out.formula_cells(true);
     let want = base.full_calc
         || (!base.manual && (stripped_unwritten || set_changed || rec.structural_full_calc));
     clause("cache/flag", || {
