@@ -563,7 +563,7 @@ fn dt2_rows() -> Vec<Row> {
 use Want::NoOp as N;
 
 fn st(sheet2: bool, row: bool, insert: bool, at: u32, count: u32) -> GenOp {
-    GenOp::Structural(SGen { sheet2, row, insert, at, count })
+    GenOp::Structural(SGen { sheet: usize::from(sheet2), row, insert, at, count })
 }
 
 fn sh(kind: u8, which: u8, name: u8) -> GenOp {

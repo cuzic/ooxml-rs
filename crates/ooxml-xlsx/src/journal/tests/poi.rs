@@ -18,7 +18,7 @@ use proptest::test_runner::{Config, FileFailurePersistence, TestError, TestRunne
 use super::fixtures::meta_workbook;
 use super::*;
 use crate::census::SheetKind;
-use crate::journal::op::{ColCall, OpKind, RowCall, WriteValue};
+use crate::journal::op::{ColCall, OpKind, RowCall, WriteValue, apply_seq};
 use crate::journal::project::{self, BaseCell, Val as PVal};
 
 fn poi_dir() -> PathBuf {
@@ -209,8 +209,19 @@ fn wval_s() -> impl Strategy<Value = WVal> {
     ]
 }
 
+/// ADR-0039 D: the style patches the generator draws for rows and columns.
+fn line_style(val: u8) -> crate::LineStyle {
+    use crate::LineStyle as L;
+    match val % 4 {
+        0 => L::Font(bold()),
+        1 => L::Fill(red()),
+        2 => L::NumFormat("0.00".into()),
+        _ => L::Border(thin()),
+    }
+}
+
 fn rc_s() -> impl Strategy<Value = Rc> {
-    (any::<bool>(), 0u32..1000, 1u32..=3, 0u8..100, 0u8..3, 0u8..4)
+    (any::<bool>(), 0u32..1000, 1u32..=3, 0u8..100, 0u8..4, 0u8..4)
         .prop_map(|(row, first, len, shape, prop, val)| Rc { row, first, len, shape, prop, val })
 }
 
@@ -530,7 +541,8 @@ impl<'a> Resolver<'a> {
                     let call = match rc.prop {
                         0 => RowCall::Height([20.0, 15.0, 500.0, f64::NAN][usize::from(rc.val)]),
                         1 => RowCall::Hidden(rc.val % 2 == 0),
-                        _ => RowCall::Outline([0, 2, 8][usize::from(rc.val) % 3]),
+                        2 => RowCall::Outline([0, 2, 8][usize::from(rc.val) % 3]),
+                        _ => RowCall::Style(Box::new(line_style(rc.val))), // ADR-0039 D
                     };
                     return OpInput {
                         sheet,
@@ -546,7 +558,8 @@ impl<'a> Resolver<'a> {
                 let call = match rc.prop {
                     0 => ColCall::Width([10.0, 20.0, 300.0][usize::from(rc.val) % 3]),
                     1 => ColCall::Hidden(rc.val % 2 == 0),
-                    _ => ColCall::Outline([0, 2, 8][usize::from(rc.val) % 3]),
+                    2 => ColCall::Outline([0, 2, 8][usize::from(rc.val) % 3]),
+                    _ => ColCall::Style(Box::new(line_style(rc.val))), // ADR-0039 D
                 };
                 OpInput {
                     sheet,
@@ -581,43 +594,16 @@ fn runner() -> TestRunner {
     })
 }
 
-/// Accepted ops of the newer groups: session `xf` index, `ClearValue`,
-/// `DynamicFormula`, row and column properties.
-#[derive(Clone, Copy, Default)]
-struct Kinds {
-    session: u32,
-    clear: u32,
-    dynamic: u32,
-    rowcol: u32,
-}
-
-/// Runs the generator over one fixture and returns (ops ok, ops refused, kinds).
-fn run_fixture(name: &str, bytes: &[u8]) -> (u32, u32, Kinds) {
+/// Runs the generator over one fixture and returns (ops ok, ops refused).
+fn run_fixture(name: &str, bytes: &[u8]) -> (u32, u32) {
     let info = Info::new(bytes);
     let (ok, refused) = (std::cell::Cell::new(0u32), std::cell::Cell::new(0u32));
-    let kinds = std::cell::Cell::new(Kinds::default());
     let result = runner().run(&ops_s(), |ops| {
         let mut r = Resolver::new(&info);
         let mut p = Pair::new(bytes);
         for op in &ops {
-            let input = r.resolve(op);
-            let mut k = kinds.get();
-            let (is_session, is_clear, is_dyn, is_rc) = match &input.kind {
-                OpKind::Cell { call: CellCall::StyleIndex(i), .. } => (*i >= info.formats, false, false, false),
-                OpKind::Cell { call: CellCall::ClearValue, .. } => (false, true, false, false),
-                OpKind::Cell { call: CellCall::DynamicFormula(_), .. } => (false, false, true, false),
-                OpKind::Row { .. } | OpKind::Cols { .. } => (false, false, false, true),
-                _ => (false, false, false, false),
-            };
-            match p.step(input) {
-                Ok(()) => {
-                    ok.set(ok.get() + 1);
-                    k.session += u32::from(is_session);
-                    k.clear += u32::from(is_clear);
-                    k.dynamic += u32::from(is_dyn);
-                    k.rowcol += u32::from(is_rc);
-                    kinds.set(k);
-                }
+            match p.step(r.resolve(op)) {
+                Ok(()) => ok.set(ok.get() + 1),
                 Err(_) => refused.set(refused.get() + 1),
             }
         }
@@ -630,7 +616,7 @@ fn run_fixture(name: &str, bytes: &[u8]) -> (u32, u32, Kinds) {
             TestError::Abort(reason) => panic!("{name}: aborted: {reason}"),
         }
     }
-    (ok.get(), refused.get(), kinds.get())
+    (ok.get(), refused.get())
 }
 
 #[test]
@@ -644,14 +630,12 @@ fn poi_fixture_list_is_complete() {
     );
 }
 
-const SESSION_FLOOR: u32 = 10;
-
 #[test]
 fn sequential_equals_shadow_on_the_poi_fixtures() {
     let (mut ok, mut refused) = (0, 0);
     // one thread per fixture: the runs are independent
     let fx = fixtures();
-    let results: Vec<(String, (u32, u32, Kinds))> = std::thread::scope(|s| {
+    let results: Vec<(String, (u32, u32))> = std::thread::scope(|s| {
         let hs: Vec<_> = fx
             .iter()
             .map(|(name, bytes)| s.spawn(move || (name.clone(), run_fixture(name, bytes))))
@@ -660,12 +644,7 @@ fn sequential_equals_shadow_on_the_poi_fixtures() {
             .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
             .collect()
     });
-    let mut kinds = Kinds::default();
-    for (name, (o, r, k)) in results {
-        kinds.session += k.session;
-        kinds.clear += k.clear;
-        kinds.dynamic += k.dynamic;
-        kinds.rowcol += k.rowcol;
+    for (name, (o, r)) in results {
         println!("{name}: {o} ok, {r} refused");
         // every fixture runs a share of its ops: a guard that refuses all of
         // them hides in the total. Two fixtures have sheets without `r`, which
@@ -686,21 +665,51 @@ fn sequential_equals_shadow_on_the_poi_fixtures() {
     }
     println!("total: {ok} ok, {refused} refused");
     assert!(ok > 1000 && refused > 100, "ok {ok}, refused {refused}");
-    println!(
-        "accepted: session xf {}, ClearValue {}, DynamicFormula {}, row/col {}",
-        kinds.session, kinds.clear, kinds.dynamic, kinds.rowcol
-    );
-    // the newer op groups must keep going through (PR 165 review, round 1 m2)
+    // the newer op groups' floor is `the_poi_generator_draws_and_accepts_the_newer_groups`'s (#833)
+}
+
+const SESSION_FLOOR: u32 = 10;
+
+/// Cases per fixture of the floor below.
+const FLOOR_CASES: u32 = 16;
+
+/// The newer op groups (session `xf` index, `ClearValue`, `DynamicFormula`, row and
+/// column properties) are drawn and accepted (PR 165 review, round 1 m2). It runs
+/// [`ops_s`] on proptest's deterministic stream, not the oracle's seeded one (#833: seed
+/// 753 accepted no `DynamicFormula`), and steps the sequential side only:
+/// `sequential_equals_shadow_on_the_poi_fixtures` checks that the Journal accepts the same.
+#[test]
+fn the_poi_generator_draws_and_accepts_the_newer_groups() {
+    use proptest::strategy::ValueTree;
+    // [session, clear, dynamic, row/col]
+    let mut n = [0u32; 4];
+    for (_, bytes) in fixtures() {
+        let info = Info::new(&bytes);
+        let mut runner = TestRunner::deterministic();
+        for _ in 0..FLOOR_CASES {
+            let ops = ops_s().new_tree(&mut runner).unwrap().current();
+            let mut r = Resolver::new(&info);
+            let mut wb = Workbook::from_bytes(bytes.clone()).unwrap();
+            for op in &ops {
+                let input = r.resolve(op);
+                let group = match &input.kind {
+                    OpKind::Cell { call: CellCall::StyleIndex(i), .. } if *i >= info.formats => 0,
+                    OpKind::Cell { call: CellCall::ClearValue, .. } => 1,
+                    OpKind::Cell { call: CellCall::DynamicFormula(_), .. } => 2,
+                    OpKind::Row { .. } | OpKind::Cols { .. } => 3,
+                    _ => 4,
+                };
+                if apply_seq(&mut wb, &input).is_ok() && group < 4 {
+                    n[group] += 1;
+                }
+            }
+        }
+    }
+    let [session, clear, dynamic, rowcol] = n;
+    println!("accepted: session xf {session}, ClearValue {clear}, DynamicFormula {dynamic}, row/col {rowcol}");
     assert!(
-        kinds.session > SESSION_FLOOR
-            && kinds.clear > 0
-            && kinds.dynamic > 0
-            && kinds.rowcol > 0,
-        "accepted ops of the newer groups: session {}, clear {}, dynamic {}, row/col {}",
-        kinds.session,
-        kinds.clear,
-        kinds.dynamic,
-        kinds.rowcol
+        session > SESSION_FLOOR && clear > 0 && dynamic > 0 && rowcol > 0,
+        "accepted ops of the newer groups: session {session}, clear {clear}, dynamic {dynamic}, row/col {rowcol}"
     );
 }
 

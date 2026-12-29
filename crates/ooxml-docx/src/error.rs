@@ -110,6 +110,9 @@ pub enum Error {
     /// A style id is already defined or referenced.
     #[error("style id {id:?} is already used")]
     StyleIdInUse { id: String },
+    /// A style is still referenced.
+    #[error("style {id:?} is still referenced")]
+    StyleInUse { id: String },
     /// An error from `ooxml-core`. Notable cases:
     ///
     /// - O1 [`ooxml_core::Error::EncryptedPackage`] (CFB/OLE file);
@@ -368,6 +371,10 @@ pub enum Error {
     #[error("no table {0}")]
     NoSuchTable(usize),
 
+    /// No section with that index in the main body.
+    #[error("no section {0}")]
+    NoSuchSection(usize),
+
     /// The table has no cell at the requested row and cell indices.
     #[error("no cell {cell} in row {row}")]
     NoSuchCell {
@@ -511,6 +518,7 @@ impl Error {
             Error::BuiltInStyleName { .. } => "BuiltInStyleName",
             Error::DuplicateStyleName { .. } => "DuplicateStyleName",
             Error::StyleIdInUse { .. } => "StyleIdInUse",
+            Error::StyleInUse { .. } => "StyleInUse",
             Error::Core(e) => e.kind(),
             Error::MainPartMissing => "MainPartMissing",
             Error::NoBody => "NoBody",
@@ -552,6 +560,7 @@ impl Error {
             Error::UnsupportedMarkProperties { .. } => "UnsupportedMarkProperties",
             Error::MergedContinuation => "MergedContinuation",
             Error::CellNotSimple { .. } => "CellNotSimple",
+            Error::NoSuchSection(..) => "NoSuchSection",
             Error::NoSuchTable(..) => "NoSuchTable",
             Error::WouldRemoveNote => "WouldRemoveNote",
             Error::RevisionInRange { .. } => "RevisionInRange",
@@ -603,6 +612,7 @@ impl Error {
             Error::BuiltInStyleName { .. } => None,
             Error::DuplicateStyleName { .. } => None,
             Error::StyleIdInUse { .. } => None,
+            Error::StyleInUse { .. } => None,
             Error::Core(e) => e.cell(),
             Error::MainPartMissing => None,
             Error::NoBody => None,
@@ -644,6 +654,7 @@ impl Error {
             Error::UnsupportedMarkProperties { .. } => None,
             Error::MergedContinuation => None,
             Error::CellNotSimple { .. } => None,
+            Error::NoSuchSection(..) => None,
             Error::NoSuchTable(..) => None,
             Error::WouldRemoveNote => None,
             Error::RevisionInRange { .. } => None,
@@ -706,6 +717,7 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::BuiltInStyleName { name: String::from("x") }, None),
         (Error::DuplicateStyleName { name: String::from("x") }, None),
         (Error::StyleIdInUse { id: String::from("x") }, None),
+        (Error::StyleInUse { id: String::from("x") }, None),
         (Error::Core(ooxml_core::Error::EncryptedPackage), None),
         (Error::MainPartMissing, None),
         (Error::NoBody, None),
@@ -747,6 +759,7 @@ pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
         (Error::UnsupportedMarkProperties { child: String::from("w:fitText") }, None),
         (Error::MergedContinuation, None),
         (Error::CellNotSimple { paragraphs: 0, tables: 0 }, None),
+        (Error::NoSuchSection(0), None),
         (Error::NoSuchTable(0), None),
         (Error::WouldRemoveNote, None),
         (Error::RevisionInRange { element: String::from("x") }, None),

@@ -673,7 +673,7 @@ a warning. The compatibility table lists it as an exception.
 | `rotate` | `a:xfrm@rot` = degrees × 60,000 (one `− 360` correction), with `flipH`/`flipV` as for shapes | `src/gen-objects.ts:456-458`, `src/gen-xml.ts:153-155, 607`, `src/gen-utils.ts:97-99` |
 | `shadow` | `type: 'none'` writes nothing; otherwise `p:spPr/a:effectLst` with `a:outerShdw` (adds `sx sy kx ky algn="bl" rotWithShape="0"`) or `a:innerShdw` (correctly closed on pictures), `blurRad`, `dist` (pt × 12,700, defaults 8 and 4), `dir` (degrees × 60,000, default 270), `a:srgbClr` with `a:alpha` (opacity × 100,000, default 0.75) | `src/gen-objects.ts:461`, `src/gen-xml.ts:614-627` |
 
-**Shadow values (round 5 m2)**, for pictures and shapes alike. The export writes `blur || 8`,
+**Shadow values (round 5 m2)**, for pictures, text and shapes (addShape differs, see M1 unit 8). The export writes `blur || 8`,
 `offset || 4`, `angle || 270` and `opacity || 0.75` (`src/gen-xml.ts:616-619`; shapes
 `:521-524`), so an explicit `0` becomes the default. `correctShadowOptions` replaces an `angle`
 outside 0–359 or an `opacity` outside 0–1 with the default after a warning and rounds `angle` to
@@ -686,7 +686,7 @@ otherwise as given into `a:srgbClr` (`:266-272`, `src/gen-xml.ts:624`), bypassin
   warning, and callers who write `blur: 0` get upstream's output); the compatibility table lists
   it with the border `pt` exception;
 - `angle` outside 0–359 and `opacity` outside 0–1, and non-numeric values, are refused with
-  `INVALID_VALUE` (upstream warns and substitutes); `angle` is rounded as upstream;
+  `INVALID_VALUE` (upstream warns and substitutes); `angle` is rounded as upstream (pictures and addText; addShape rounds only the product, M1 unit 8);
 - `color` must be a 6-digit hex value (a leading `#` is removed, as upstream); scheme names and
   anything else are refused, because upstream would write them into `srgbClr` as invalid XML
   values.
@@ -1009,6 +1009,70 @@ Measured release sizes after wasm-bindgen (bytes, raw / `gzip -nc`) were 3,543,0
 for the shared module and 1,969,350 / 520,529 for the template module. The standalone JS bundle
 was 2,633,466 bytes within the existing 3,000,000-byte budget.
 
+### M1 unit 7 (addText paragraphs: bullets, spacing, tab stops, indent level)
+
+- Plan `paragraph` gains `bullet` (`{"none": true}`, `{"char": {"char",
+  "sizePct"}}`, `{"autoNum": {"scheme", "startAt"}}`), `spaceBefore`,
+  `spaceAfter` and `lineSpacing` (`{"points"}` in 1/100 pt or `{"percent"}` in
+  1/1000 %), `tabStops` (`[{pos, algn}]` in EMU), and the bullet-derived
+  `marL`/`indent` (EMU); `level` (unit 1) now carries `indentLevel`. Rust
+  applies them through the ADR-0016 setters `bullet`, `line_spacing`,
+  `space_before`, `space_after`, `tab_stops`, `margin_left` and `indent`. No
+  new Rust codes: violations reuse `InvalidPlan`, `ValueOutOfRange` and
+  `InvalidXmlChar` with the paragraph path.
+- JS accepts `bullet` (`true`, `{ type: 'number', style, startAt }`, `{ code }`,
+  `{ characterCode }`, `{ indent }`, explicit `false` for `buNone`),
+  `paraSpaceBefore`/`paraSpaceAfter`, `lineSpacing`/`lineSpacingMultiple`,
+  `tabStops` and `indentLevel`, at shape and run level, with the
+  `src/gen-xml.ts` conversions (points × 100, multiples × 100000, `valToPts`,
+  `inch2Emu`) and defaults (•, 27 pt, 1 in, `l`, `arabicPeriod`, start 1).
+  `indentLevel: 0` is omitted like upstream. Out-of-contract keys
+  (`numberType`, `numberStartAt`, `marginPt`) are `UNSUPPORTED_OPTION`;
+  warned-about or corrupt values are `INVALID_VALUE`; runs that specify
+  different values for one paragraph are `INVALID_VALUE`, because upstream
+  would emit one `a:pPr` per run there. A run with a bullet starts a
+  paragraph, as upstream.
+- Known differences: numbered bullets omit upstream's `buSzPct 100000` and
+  `buFont +mj-lt` (ADR-0016 `AutoNumber` carries no appearance); paragraphs
+  without a `bullet` option inherit instead of writing upstream's `buNone`
+  with zero indents (explicit `false` writes it); `lineSpacing` silently wins
+  over `lineSpacingMultiple` on the merged options, as upstream does.
+- Review round 1 (M1, m1): with array text, the shape `bullet` reaches item 0 only
+  (replacing its falsy own `bullet`), later items under a shape bullet write `buNone`, and
+  shape `tabStops` never reach array items (strings take both on every line), as PptxGenJS
+  4.0.1 does. Two runs of one paragraph where upstream would write a second `a:pPr` stay
+  `INVALID_VALUE`. Zero `paraSpaceBefore`/`paraSpaceAfter`/`lineSpacing`/`lineSpacingMultiple`
+  is omitted, `bullet.indent: 0` is 27 pt, `tabStops[].position: 0` is 1 in and numeric
+  `startAt: 0` is 1, as upstream.
+
+
+### M1 unit 4 (presentation rtl, theme fonts, compression)
+
+- Plan `presentation.rtl` (boolean, only when `pres.rtlMode` is assigned) maps to
+  `Presentation::set_rtl`. `presentation.themeFonts { major, minor }` (each optional;
+  from `pres.theme` `headFontFace`/`bodyFontFace`, truthy faces only) maps to
+  `master_theme_mut(0)` `set_major_font`/`set_minor_font` (latin only) on blank decks.
+- New refusal code `ThemeOnLoad` at `/presentation/themeFonts`: any `themeFonts` with a
+  `base` is refused. Empty typefaces are `InvalidPlan`; `+mj-`/`+mn-` prefixes surface
+  the public `ValueOutOfRange` at the face path.
+- `build(base, plan, compressed)` takes the ZIP method outside the plan: `None`
+  (compression unspecified) keeps `to_bytes()`; `Some(c)` uses
+  `to_bytes_with_compression(c)`. JS passes `undefined` when `compression` is absent;
+  when present, the default Blob output and `STREAM` pass it through while an explicit
+  `outputType` passes `false` (stored, `src/pptxgen.ts:553-557`). `stream()` and
+  `writeFile()` accept `compression` (`src/core-interfaces.ts:1686-1708`).
+- Known differences: an unspecified `compression` keeps `to_bytes()` (DEFLATE for fresh
+  parts) where upstream stores; `pres.theme = undefined` and non-object values are
+  `INVALID_VALUE` (upstream stores them and falls back to defaults); empty faces are
+  omitted from the plan (upstream falls back to the same defaults the template carries).
+- `pres.theme` returns a validating view of the stored faces: later per-property
+  assignments validate synchronously (`UNSUPPORTED_OPTION` for unknown faces,
+  `INVALID_VALUE` for non-strings) and a rejection leaves the stored faces unchanged;
+  a view taken before a whole-object reassignment stays detached from the new faces.
+  The compression × outputType matrix (every output type with `compression`
+  unspecified/`true`/`false`, plus `stream()`) is verified through real Wasm by
+  reading each ZIP entry's method.
+
 ### M1 unit 8 (shape formatting: rectRadius, line, shadow, rotate, flip)
 
 Plan v1 gains shape `rot` (`ST_Angle`, i32 range), `flipH`/`flipV`,
@@ -1035,7 +1099,7 @@ stripped; missing/invalid `type` refused).
 
 New JS refusals: `INVALID_VALUE` for a truthy `rectRadius` on a preset lacking
 the exact `adj` guide (`roundRect` and `round1Rect` both support it),
-non-finite/negative/unrepresentable (including an adj outside i64 for rectRadius) `rectRadius`/`rotate`, non-boolean flips,
+non-finite/negative/unrepresentable (including an adj outside i64) `rectRadius`, non-boolean flips,
 `dashType` outside the upstream eight, arrowheads outside the six, shadow
 `angle`/`opacity` outside 0–359/0–1, non-numeric shadow values including `NaN`,
 and invalid shadow colours including scheme names and falsy non-hex values
@@ -1054,4 +1118,14 @@ refused in JS although valid OOXML (`dot`, `sysDashDot`, `sysDashDotDot`);
 an omitted `dashType` on a shape writes no `prstDash` (upstream writes `solid`,
 same rendering); shadow colours are upper-cased (upstream writes them as
 given); `rot="0"` is never written (upstream writes it when rounding reaches
-0, same rendering).
+0, same rendering). Negative `rotate` is accepted and written, as upstream.
+
+Review round 1 (M1, m1): upstream's addShape does not call `correctShadowOptions`
+(`gen-objects.ts:669-`), so a shape shadow `angle` is `Math.round(angle * 60000)`
+(`0.4` gives `dir="24000"`, `45.5` gives `2730000`) with no early rounding; ours
+matches. addText and images round the angle first (`0.4` becomes 0, then the 270
+default). Known differences: upstream's addShape does not strip a leading `#` from
+the shadow colour (ours does, and refuses out-of-range angles and opacities on all
+three paths); upstream's shape/text `a:innerShdw` is opened and closed with
+`</a:outerShdw>` (`gen-xml.ts:528,531`, broken XML), ours writes a correct
+`a:innerShdw`.

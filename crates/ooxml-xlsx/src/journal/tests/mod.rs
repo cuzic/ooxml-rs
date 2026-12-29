@@ -45,7 +45,7 @@ mod view;
 mod cell_styles;
 pub(super) mod truncate;
 mod fast;
-mod allowed;
+pub(crate) mod allowed;
 mod history;
 pub(crate) mod splice;
 mod structural_calc;
@@ -68,6 +68,31 @@ use crate::error::Error;
 use crate::reference::CellIndex;
 use crate::workbook::Workbook;
 use crate::{Border, Color, ExcelDateTime, Fill, Font, Format, Side};
+
+/// Issue #739 step 7: a pull request's CI runs the decision tables (`oracle1/table.rs`,
+/// `oracle1/dt79.rs`, the frozen mutant rows) and every fixed test, but the generators at a
+/// quarter of their case counts, and it skips the tests that draw from proptest's deterministic
+/// stream and assert a threshold on what the draws reached or killed (a count that a smaller
+/// stream would break). A push to main sets `OOXML_FULL_ORACLES=1` and runs everything.
+pub(crate) fn full_run() -> bool {
+    std::env::var_os("OOXML_FULL_ORACLES").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// A generator's case count: the variable if set, else `full` on a full run and `full / 4` otherwise.
+pub(crate) fn case_count(var: &str, full: u32) -> u32 {
+    std::env::var(var).ok().and_then(|v| v.parse().ok()).unwrap_or(if full_run() { full } else { full / 4 })
+}
+
+/// `true` (after saying so) when a stream-dependent coverage or kill test must not run: not a full run.
+/// The caller returns at once. Use it only for a test whose assertions are thresholds over the
+/// deterministic draws; every fixed test and every decision-table row runs on a pull request.
+pub(crate) fn skip_in_pr(test: &str) -> bool {
+    let skip = !full_run();
+    if skip {
+        eprintln!("{test}: skipped (OOXML_FULL_ORACLES is not 1: a pull request runs the decision tables instead)");
+    }
+    skip
+}
 
 pub(crate) fn at(a1: &str) -> CellIndex {
     CellIndex::parse(a1).unwrap()
@@ -735,7 +760,8 @@ impl Pair {
             self.seq_rec.note_structural(&doc, &doc, strips, calc.removes_calc_chain, calc.needs_full_calc);
             self.seq_rec.structural_ops = loosened;
         }
-        let charts_before = (is_add_chart(&input) && (self.j.sheet_mutant.is_none() || self.prefix_check_under_mutant)).then(|| sheets::chart_parts(&self.j.shadow().to_bytes().unwrap()));
+        // n1: under `OOXML_MUTANT=SheetMutant::*` (env default) this chart-prefix comparison is off for every `Pair` test; intended, the sheet mutants are all killed elsewhere
+        let charts_before = (is_add_chart(&input) && (self.j.sheet_mutant().is_none() || self.prefix_check_under_mutant)).then(|| sheets::chart_parts(&self.j.shadow().to_bytes().unwrap()));
         let rj = match rj_first {
             Some(r) => r,
             None => self.j.append(Api::Native, input.clone()),
@@ -759,6 +785,17 @@ impl Pair {
                 .collect();
             self.seq_rec.targets.extend(moved.iter().copied());
             self.copy_targets.extend(moved);
+            // a source cell the session wrote is written on the copy too: the copy's cell has no
+            // cache because of that write, not a strip (#792: the flag clause compares copies)
+            let written: Vec<Cell> = self
+                .seq_rec
+                .content_written
+                .iter()
+                .filter(|c| c.0 == source_id)
+                .filter_map(|&c| model_pre_copy.as_ref().and_then(|m| m.pos_of(c)))
+                .map(|(_, at)| self.model.id_of((position, at)))
+                .collect();
+            self.seq_rec.content_written.extend(written);
             copied_from = Some((source_id, position));
         }
         if sheet_op && rs.is_ok() {

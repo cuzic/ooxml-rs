@@ -1123,6 +1123,7 @@ fn add_table_projection_failure_is_internal_and_leaves_state_unchanged() {
     let before_state = state_of_journal(&pair.j);
     let next = pair.j.next_seq;
     pair.j.barrier_mutant = Some(BarrierMutant::TableProjectionFails);
+    crate::mutant_env::own();
     let result = pair.j.append(Api::Native, group_array_result_totals_table());
     std::assert_matches!(
         result,
@@ -1134,4 +1135,76 @@ fn add_table_projection_failure_is_internal_and_leaves_state_unchanged() {
 
     pair.j.barrier_mutant = None;
     std::assert_matches!(pair.step(group_array_result_totals_table()), Err(Error::ArrayResultCell { .. }));
+}
+
+// ADR-0039 D: row and column styles.
+#[test]
+fn adr0039_d_line_style_ops_and_keys() {
+    use crate::LineStyle as L;
+    use crate::journal::op::StyleGroup as G;
+    let mut p = Pair::new(&base());
+    let style = |l| Box::new(l);
+    p.step(row_op(0, 1, RowCall::Style(style(L::Font(bold()))))).unwrap();
+    p.step(row_op(0, 1, RowCall::Style(style(L::Fill(red()))))).unwrap();
+    p.step(cols_op(0, 1, 2, ColCall::Style(style(L::NumFormat("0.00".into()))))).unwrap();
+    // keys are per group, so a mutant keying every patch alike is caught
+    assert_eq!(row_seqs(&p.j, 1, RowProp::Style(G::Font)), vec![1]);
+    assert_eq!(row_seqs(&p.j, 1, RowProp::Style(G::Fill)), vec![2]);
+    for c in 1..=2 {
+        assert_eq!(col_seqs(&p.j, c, ColProp::Style(G::NumFmt)), vec![3], "col {c}");
+    }
+    // existing cells are not restyled; the row and column carry the format
+    let xml = sheet_xml(p.j.shadow_mut(), 0);
+    assert!(xml.contains(r#"customFormat="1""#), "{xml}");
+    assert!(xml.contains("style="), "{xml}");
+    p.finish();
+}
+
+#[test]
+fn adr0039_d_line_style_refusals_change_nothing() {
+    use crate::LineStyle as L;
+    let mut p = Pair::new(&base());
+    let f = || Box::new(L::Font(bold()));
+    for op in [
+        row_op(0, MAX_ROWS, RowCall::Style(f())),
+        cols_op(0, 5, 4, ColCall::Style(f())),
+        cols_op(0, 0, 16_384, ColCall::Style(f())),
+    ] {
+        assert!(p.step(op).is_err());
+    }
+    assert_eq!(p.j.log().len(), 0);
+    assert!(p.j.keys().is_empty());
+    p.finish();
+    let mut p = Pair::new(&out_of_order_dependent_workbook());
+    let r = p.step(row_op(1, 0, RowCall::Style(f())));
+    assert!(matches!(r, Err(Error::OutOfOrder(_))), "{r:?}");
+    p.finish();
+}
+
+#[test]
+fn adr0039_d_line_style_reads_resolved_groups() {
+    use crate::LineStyle as L;
+    let mut j = crate::Journal::from_bytes(base()).unwrap();
+    let s = crate::SheetRef::Index(0);
+    assert!(j.row_style(s, 2).unwrap().is_none());
+    assert!(j.column_style(s, 2).unwrap().is_none());
+    j.set_row_style(s, 2, &L::Fill(red())).unwrap();
+    j.set_row_style(s, 2, &L::NumFormat("0.00".into())).unwrap(); // patches the row's current xf
+    j.set_column_style(s, 1, 3, &L::Border(thin())).unwrap();
+    let r = j.row_style(s, 2).unwrap().unwrap();
+    assert!(matches!(&r.fill, crate::GroupRead::Value(crate::Fill::Pattern { pattern, fg: Some(_), .. }) if pattern == "solid"), "{:?}", r.fill);
+    assert_eq!(r.num_fmt, crate::GroupRead::Value("0.00".into()));
+    for c in 1..=3 {
+        let c = j.column_style(s, c).unwrap().unwrap();
+        assert!(matches!(&c.border, crate::GroupRead::Value(b) if b.left.as_ref().is_some_and(|x| x.style == "thin")), "{:?}", c.border);
+    }
+    assert!(j.column_style(s, 0).unwrap().is_none());
+    // a cell written later takes the row's default; an existing cell is untouched
+    let cells = j.cell_styles(s, crate::CellRange::parse("A1:A3").unwrap()).unwrap();
+    assert!(!matches!(&cells[1].as_ref().unwrap().fill, crate::GroupRead::Value(crate::Fill::Pattern { fg: Some(_), .. })));
+    // refusals
+    let before = j.to_bytes().unwrap();
+    assert!(j.set_row_style(s, 1_048_576, &L::Font(bold())).is_err());
+    assert!(j.set_column_style(s, 3, 2, &L::Font(bold())).is_err());
+    assert_eq!(j.to_bytes().unwrap(), before);
 }
