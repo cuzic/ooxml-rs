@@ -838,3 +838,15 @@ fn a_copy_whose_probe_refuses_a_later_structural_op_is_held_to_p() {
     p.finish();
     assert_eq!(super::held_to_p(), held + 1);
 }
+
+/// #792: a Base with a copy of formula cells meets the calcChain and flag clauses against itself,
+/// so oracle 1 compares them on such a case instead of waiving them.
+#[test]
+fn a_base_with_copied_formulas_waives_no_clause() {
+    let mut p = Pair::new(&super::fixtures::oracle_workbook("A1:C5"));
+    p.step(copy(1, "Cp", 2)).expect("the copy is accepted");
+    let base = p.base_doc().expect("the probe accepts the copy");
+    assert_eq!(predicates::check_docs(&base, &base, &SideRecord::new(Who::Journal)), Ok(Vec::new()));
+    assert!(base.formula_set().len() > Doc::of(&p.base).formula_set().len(), "the copy holds formulas");
+    p.finish();
+}

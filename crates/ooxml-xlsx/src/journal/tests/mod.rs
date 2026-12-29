@@ -760,6 +760,17 @@ impl Pair {
                 .collect();
             self.seq_rec.targets.extend(moved.iter().copied());
             self.copy_targets.extend(moved);
+            // a source cell the session wrote is written on the copy too: the copy's cell has no
+            // cache because of that write, not a strip (#792: the flag clause compares copies)
+            let written: Vec<Cell> = self
+                .seq_rec
+                .content_written
+                .iter()
+                .filter(|c| c.0 == source_id)
+                .filter_map(|&c| model_pre_copy.as_ref().and_then(|m| m.pos_of(c)))
+                .map(|(_, at)| self.model.id_of((position, at)))
+                .collect();
+            self.seq_rec.content_written.extend(written);
             copied_from = Some((source_id, position));
         }
         if sheet_op && rs.is_ok() {

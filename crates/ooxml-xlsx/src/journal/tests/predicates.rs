@@ -603,9 +603,11 @@ impl Doc {
         self
     }
 
-    /// The cells holding a formula.
+    /// The cells holding a formula, with a Base's copies (`with_copies`): a copy's formulas are
+    /// no change of the set (ADR-0031 C1), and a Base must meet the calcChain and flag clauses
+    /// against itself, or they are waived (#792).
     pub(crate) fn formula_set(&self) -> BTreeSet<Cell> {
-        self.all_cells()
+        self.cells_in(true)
             .filter(|(_, c)| c.has_f)
             .map(|(k, _)| k)
             .collect()
@@ -1371,13 +1373,7 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     // business): the ids that died are left out of the comparison, except
     // through a write (`dead_formula_changed`, the sequential side's sticky
     // flag, ADR §7.1 R3 "dead ids included")
-    // (a Base's copies count: a copy's formulas are no change of the set, ADR-0031 C1)
-    let live_base: BTreeSet<Cell> = base
-        .cells_in(true)
-        .filter(|(_, c)| c.has_f)
-        .map(|(k, _)| k)
-        .filter(|c| out.pos(*c).is_some())
-        .collect();
+    let live_base: BTreeSet<Cell> = base.formula_set().into_iter().filter(|c| out.pos(*c).is_some()).collect();
     let set_changed = (rec.side == Who::Sequential && rec.formula_set_changed)
         || (rec.side == Who::Journal && rec.dead_formula_changed)
         || live_base != out.formula_set();
