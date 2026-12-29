@@ -676,7 +676,11 @@ Ancestry follows exact ids and rejects case-insensitive duplicates along the cha
 with `AmbiguousStyle`. Replacement refuses spec fields inside a style's
 `mc:AlternateContent` with `InvalidValue`, including fields omitted by the new spec.
 It also returns `InvalidValue` if any ancestor reached through the proposed chain
-contains `w:basedOn` in a direct `mc:AlternateContent` child.
+contains `w:basedOn` in a direct `mc:AlternateContent` child. Styles defined inside
+direct `mc:AlternateContent` children of `w:styles` are followed when every branch
+agrees on the parent; disagreeing branches, or an id defined both directly and in a
+branch, return `AmbiguousStyle`. A `w:name` inside any branch counts toward
+`DuplicateStyleName`, excluding the replaced style itself.
 `remove_style` rejects default styles with `InvalidValue` and references in stories,
 styles, numbering or settings with `StyleInUse`. Neither operation rewrites references.
 `replace_doc_defaults` creates missing containers and writes both property sets from

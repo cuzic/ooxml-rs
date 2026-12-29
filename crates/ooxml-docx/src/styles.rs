@@ -80,6 +80,10 @@ fn fold(s: &str) -> String {
     s.chars().flat_map(char::to_lowercase).collect()
 }
 
+/// A style defined inside `mc:AlternateContent`: exact id, `basedOn`, whether a
+/// `basedOn` hides in a nested branch.
+type BranchDef<'a> = (&'a str, Option<&'a str>, bool);
+
 impl Document {
     /// The parsed styles part's root (`w:styles`), if the package has one.
     pub(crate) fn styles_root(&self) -> Option<&RawNode> {
@@ -449,6 +453,7 @@ impl Document {
     }
 
     fn check_style_cycle(&self, id: &str, parent: Option<&str>) -> Result<()> {
+        use ooxml_core::name::MC_ALTERNATE_CONTENT;
         // Fold only for ambiguity detection. Inheritance follows exact ids.
         let mut parents = std::collections::BTreeMap::new();
         for node in self.style_nodes() {
@@ -457,28 +462,114 @@ impl Document {
                     .or_insert(Some((key, node)));
             }
         }
+        // Styles defined inside direct AlternateContent children of w:styles,
+        // grouped by folded id: (exact id, basedOn, basedOn in a nested branch).
+        // Without these, a chain that reaches a branch-only id would wrongly end.
+        let mut branches: std::collections::BTreeMap<String, Vec<BranchDef<'_>>> =
+            std::collections::BTreeMap::new();
+        if let Some(root) = self.styles_root() {
+            for node in root
+                .elements()
+                .filter(|e| e.is(MC_ALTERNATE_CONTENT))
+                .flat_map(crate::names::descendants)
+                .filter(|n| n.is(w("style")))
+            {
+                if let Some(key) = node.attr(w("styleId")) {
+                    let nested = node.elements().any(|child| {
+                        child.is(MC_ALTERNATE_CONTENT)
+                            && crate::names::descendants(child).any(|n| n.is(w("basedOn")))
+                    });
+                    branches.entry(fold(key)).or_default().push((key, val(node, "basedOn"), nested));
+                }
+            }
+        }
         let mut seen = BTreeSet::from([id]);
         let mut current = parent;
         while let Some(next) = current {
             if !seen.insert(next) {
                 return Err(Error::StyleCycle);
             }
-            current = match parents.get(&fold(next)) {
+            let direct = parents.get(&fold(next));
+            let branched = branches.get(&fold(next));
+            match direct {
                 Some(None) => return Err(Error::AmbiguousStyle { id: next.into() }),
                 Some(Some((key, node))) if *key == next => {
+                    if branched.is_some() {
+                        // Defined both directly and in a branch: two styles survive
+                        // markup-compatibility processing.
+                        return Err(Error::AmbiguousStyle { id: next.into() });
+                    }
                     // A branch can supply a parent invisible to direct child lookup.
                     if node.elements().any(|child| {
-                        child.is(ooxml_core::QName::new(ooxml_core::name::MC_NS, "AlternateContent"))
+                        child.is(MC_ALTERNATE_CONTENT)
                             && crate::names::descendants(child).any(|n| n.is(w("basedOn")))
                     }) {
                         return Err(Error::InvalidValue { what: "basedOn in AlternateContent", value: next.into() });
                     }
-                    val(node, "basedOn")
+                    current = val(node, "basedOn");
                 }
-                _ => None,
-            };
+                _ => match branched {
+                    None => current = None,
+                    Some(defs) => {
+                        if direct.is_some() {
+                            // A direct case variant plus a branch definition.
+                            return Err(Error::AmbiguousStyle { id: next.into() });
+                        }
+                        let exact: Vec<_> = defs.iter().filter(|(key, _, _)| *key == next).collect();
+                        if exact.is_empty() {
+                            // Case variants only: dangling, as for a direct one.
+                            current = None;
+                        } else {
+                            if exact.iter().any(|(_, _, nested)| *nested) {
+                                return Err(Error::InvalidValue {
+                                    what: "basedOn in AlternateContent",
+                                    value: next.into(),
+                                });
+                            }
+                            let mut based: Vec<Option<&str>> = exact.iter().map(|(_, b, _)| *b).collect();
+                            based.sort_unstable();
+                            based.dedup();
+                            if based.len() > 1 {
+                                // Branches disagree on the parent.
+                                return Err(Error::AmbiguousStyle { id: next.into() });
+                            }
+                            current = based[0];
+                        }
+                    }
+                },
+            }
         }
         Ok(())
+    }
+
+    /// Whether a `w:name` inside `mc:AlternateContent` under `w:styles` folds
+    /// to `name`, outside the style being replaced: branch names in other
+    /// styles, and names of branch-defined styles.
+    fn branch_has_name(&self, name: &str, exclude: Option<&str>) -> bool {
+        use ooxml_core::name::MC_ALTERNATE_CONTENT;
+        let want = fold(name);
+        let Some(root) = self.styles_root() else { return false };
+        let in_branches = |style: &RawNode| {
+            style.elements().filter(|e| e.is(MC_ALTERNATE_CONTENT)).any(|branch| {
+                crate::names::descendants(branch)
+                    .filter(|n| n.is(w("name")))
+                    .filter_map(|n| n.attr(w("val")))
+                    .any(|v| fold(v) == want)
+            })
+        };
+        if self
+            .style_nodes()
+            .filter(|s| exclude.is_none_or(|id| s.attr(w("styleId")) != Some(id)))
+            .any(in_branches)
+        {
+            return true;
+        }
+        root.elements().filter(|e| e.is(MC_ALTERNATE_CONTENT)).any(|branch| {
+            crate::names::descendants(branch)
+                .filter(|n| n.is(w("name")))
+                .filter_map(|n| n.attr(w("val")))
+                .any(|v| fold(v) == want)
+        })
     }
 
     fn write_style(&mut self, spec: &StyleSpec<'_>, builtin: bool, replace: Option<&str>) -> Result<String> {
@@ -515,6 +606,9 @@ impl Document {
         }
         let name = fold(spec.name);
         if self.style_ids_by_name(spec.name).into_iter().any(|id| Some(id) != replace) {
+            return Err(Error::DuplicateStyleName { name: spec.name.into() });
+        }
+        if self.branch_has_name(spec.name, replace) {
             return Err(Error::DuplicateStyleName { name: spec.name.into() });
         }
         let latent = root.elements().filter(|n| n.is(w("latentStyles"))).flat_map(RawNode::elements)

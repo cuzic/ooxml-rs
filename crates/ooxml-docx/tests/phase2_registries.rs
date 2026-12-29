@@ -1305,6 +1305,84 @@ fn replace_style_alternate_content() {
 }
 
 #[test]
+fn replace_style_branch_defined_ancestor() {
+    let mc = "xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'";
+    let branched = |choice: &str, fallback: &str| {
+        story_xml("styles", &format!(
+            "<w:style w:styleId='A'/><w:style w:styleId='B'><w:basedOn w:val='C'/></w:style>\
+             <w:style w:styleId='D'/><mc:AlternateContent {mc}>\
+             <mc:Choice Requires='w'>{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback>\
+             </mc:AlternateContent>"
+        ))
+    };
+    let both = "<w:style w:styleId='C'><w:basedOn w:val='A'/></w:style>";
+    // Both branches define C on A: A -> B -> C -> A in every branch.
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &branched(both, both))]);
+    let spec = StyleSpec { based_on: Some("B"), ..style("New") };
+    assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &spec)), Error::StyleCycle);
+    // Branches disagree on C's parent: the chain cannot be followed.
+    let other = "<w:style w:styleId='C'><w:basedOn w:val='D'/></w:style>";
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &branched(both, other))]);
+    assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &spec)), Error::AmbiguousStyle { .. });
+    // Defined both directly and in a branch.
+    let styles = story_xml("styles", &format!(
+        "<w:style w:styleId='A'/><w:style w:styleId='B'><w:basedOn w:val='C'/></w:style>\
+         <w:style w:styleId='C'><w:basedOn w:val='D'/></w:style><w:style w:styleId='D'/>\
+         <mc:AlternateContent {mc}><mc:Choice Requires='w'>{both}</mc:Choice><mc:Fallback/></mc:AlternateContent>"
+    ));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &spec)), Error::AmbiguousStyle { .. });
+    // Agreeing branches without a cycle are followed, not refused.
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &branched(other, other))]);
+    doc.replace_style("A", &spec).unwrap();
+    let output = xml(&doc, "word/styles.xml");
+    assert!(output.contains(r#"<w:style w:styleId="A"><w:name w:val="New"/><w:basedOn w:val="B"/>"#), "{output}");
+}
+
+#[test]
+fn replace_style_branch_name_duplicate() {
+    let mc = "xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'";
+    // B's Choice and Fallback both carry the name: renaming A collides in both branches.
+    let styles = story_xml("styles", &format!(
+        "<w:style w:styleId='A'><w:name w:val='Old'/></w:style><w:style w:styleId='B'>\
+         <mc:AlternateContent {mc}><mc:Choice Requires='w'><w:name w:val='New'/></mc:Choice>\
+         <mc:Fallback><w:name w:val='NEW'/></mc:Fallback></mc:AlternateContent></w:style>"
+    ));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &style("New"))), Error::DuplicateStyleName { .. });
+    // The name of a branch-defined style collides too.
+    let styles = story_xml("styles", &format!(
+        "<w:style w:styleId='A'><w:name w:val='Old'/></w:style>\
+         <mc:AlternateContent {mc}><mc:Choice Requires='w'>\
+         <w:style w:styleId='C'><w:name w:val='New'/></w:style></mc:Choice><mc:Fallback/>\
+         </mc:AlternateContent>"
+    ));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &style("New"))), Error::DuplicateStyleName { .. });
+    doc.replace_style("A", &style("Other")).unwrap();
+}
+
+#[test]
+fn replace_doc_defaults_existing() {
+    let old = "<w:docDefaults><w:rPrDefault><w:rPr><w:b/></w:rPr></w:rPrDefault></w:docDefaults>";
+    let styles = story_xml("styles", &format!("<w:style w:styleId='A'/>{old}"));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    doc.replace_doc_defaults(
+        &RunFormat { caps: Prop::Set(true), ..Default::default() },
+        &ParagraphFormat::default(),
+    )
+    .unwrap();
+    let output = xml(&doc, "word/styles.xml");
+    assert!(!output.contains("<w:b"), "{output}");
+    assert!(output.contains("<w:caps"), "{output}");
+    // Clearing everything keeps the emptied containers.
+    doc.replace_doc_defaults(&RunFormat::default(), &ParagraphFormat::default()).unwrap();
+    let output = xml(&doc, "word/styles.xml");
+    assert!(output.contains("<w:rPrDefault><w:rPr/></w:rPrDefault>"), "{output}");
+    assert!(output.contains("<w:pPrDefault><w:pPr/></w:pPrDefault>"), "{output}");
+}
+
+#[test]
 fn replace_style_refusals() {
     let styles = story_xml("styles", concat!(
         "<w:style w:styleId='A' w:default='on'><w:name w:val='First'/></w:style>",
