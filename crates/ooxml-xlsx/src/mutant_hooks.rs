@@ -126,6 +126,8 @@ pub(crate) enum Hook {
     RowStrippedFlagKept,
     /// ADR-0033 §7 `DisturbedOrderKept`: a disturbed slice keeps its session order.
     RowDisturbedOrderKept,
+    /// ADR-0024 A-write (ADR-0039): R3 seeds `Rect::cell` of an array anchor, not its result range.
+    ArraySeedCellOnly,
 }
 
 #[cfg(test)]

@@ -175,6 +175,30 @@ pub(crate) fn formula_cache(at: crate::CellIndex, result: CellValue) -> Result<c
     })
 }
 
+impl Workbook {
+    /// ADR-0039 A-write: the checks of an array write, shared by
+    /// `set_array_formula_with_result` and the Journal's `CellCall::ArrayFormula`.
+    /// Returns the (static-form) op; the dynamic caller adds its metadata index.
+    pub(crate) fn plan_array_formula(
+        &mut self, sheet: usize, at: CellIndex, text: &str, range: CellRange,
+        cache: crate::edit::FormulaCache,
+    ) -> Result<(CellOp, Extra)> {
+        self.check_editable()?;
+        if self.census.implicit_references.contains(&sheet) {
+            return Err(Error::MissingReference {
+                part: self.sheets[sheet].part.clone().expect("worksheet"),
+                what: "row or cell (an array requires explicit references)".into(),
+            });
+        }
+        crate::CellIndex::new(range.last.row, range.last.col)?;
+        if range.first != at || !range.contains(at) {
+            return Err(Error::invalid_argument(Some(at.to_string()), "array formula must start at its anchor".into()));
+        }
+        let text = text.strip_prefix('=').unwrap_or(text);
+        Ok((CellOp::ArrayFormula(text.into(), range, None, cache), Extra::default()))
+    }
+}
+
 impl CellMut<'_, '_> {
     /// Writes an array formula over the given inclusive range. The cell
     /// must be its top-left anchor. Dynamic arrays also receive XLDAPR metadata.
@@ -189,24 +213,13 @@ impl CellMut<'_, '_> {
     ) -> Result<()> {
         let cache = formula_cache(self.at, result)?;
         let wb = &mut *self.ws.wb;
-        wb.check_editable()?;
-        if wb.census.implicit_references.contains(&self.ws.sheet) {
-            return Err(Error::MissingReference {
-                part: wb.sheets[self.ws.sheet].part.clone().expect("worksheet"),
-                what: "row or cell (an array requires explicit references)".into(),
-            });
-        }
-        crate::CellIndex::new(range.last.row, range.last.col)?;
-        if range.first != self.at || !range.contains(self.at) {
-            return Err(Error::invalid_argument(Some(self.at.to_string()), "array formula must start at its anchor".into()));
-        }
-        let text = text.strip_prefix('=').unwrap_or(text);
+        // ADR-0039 A-write: the checks live in one planning fn the Journal shares
+        let (op, extra) = wb.plan_array_formula(self.ws.sheet, self.at, text, range, cache)?;
         if !dynamic {
-            let plan = wb.plan_writes(vec![(
-                self.ws.sheet, self.at, CellOp::ArrayFormula(text.into(), range, None, cache), Extra::default(),
-            )])?;
+            let plan = wb.plan_writes(vec![(self.ws.sheet, self.at, op, extra)])?;
             return wb.apply_writes(plan);
         }
+        let CellOp::ArrayFormula(text, range, _, cache) = op else { unreachable!() };
         let rels = wb.pkg.relationships(&wb.workbook_part)?;
         let mut related = rels.by_type(REL_METADATA);
         let part = match related.next() {

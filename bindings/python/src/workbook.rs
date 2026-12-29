@@ -778,6 +778,14 @@ impl Workbook {
         let setup = ooxml_xlsx::PageSetup { orientation, paper_size, scale, fit_to_width, fit_to_height, fit_to_page };
         self.on_sheet(py, &sheet, |j| j.set_page_setup(sheet.as_ref(), &setup))
     }
+
+    // ADR-0039 A-write
+    /// Writes a static array formula `text` over `range` ("E2:E11") with `cell` as its
+    /// anchor, which must be the range's first cell (else refused, nothing changed).
+    fn set_array_formula(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cell: &Bound<'_, PyAny>, range: &Bound<'_, PyAny>, text: String) -> PyResult<()> {
+        let (sheet, cell, range) = (SheetArg::parse(sheet)?, cell_arg(py, cell)?, range_arg(py, range)?);
+        self.on_sheet(py, &sheet, |j| j.set_array_formula(sheet.as_ref(), cell, range, &text))
+    }
 }
 
 impl Workbook {

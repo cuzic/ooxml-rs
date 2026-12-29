@@ -1613,7 +1613,7 @@ impl Workbook {
                 .seeds
                 .iter()
                 .filter(|k| seq_of.get(*k).is_some_and(|&q| q > s))
-                .map(|&(sh, at)| Rect::cell(sh, at.row, at.col))
+                .map(|&(sh, at)| self.content_seed_rect(sh, at))
                 .collect();
             let mut hit: HashSet<(usize, CellIndex)> = HashSet::new();
             if !later.is_empty() {
@@ -1623,7 +1623,7 @@ impl Workbook {
             hit.extend(structural_hits.iter().filter(|(q, _)| *q > s).flat_map(|(_, c)| c.iter().copied()));
             strip_later.extend(hit.iter().filter(|k| cached.contains(*k) && seq_of.get(*k) == Some(&s)).copied());
         }
-        let content: Vec<Rect> = inputs.seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)).collect();
+        let content: Vec<Rect> = inputs.seeds.iter().map(|&(s, at)| self.content_seed_rect(s, at)).collect();
         // No content seed, no content walk: an empty walk still returns the
         // `Everything` formulas, which would put a style seed's own cell back
         // (`set_font` on `E1 = CELL("format", A1)` strips nothing sequentially;
@@ -1647,6 +1647,20 @@ impl Workbook {
         });
         let others = deps.cells.iter().any(|k| !written_keys.contains(k));
         (deps, exclusion, others)
+    }
+
+    /// ADR-0039 A-write: a content seed's rectangle for both R3 walks: the
+    /// result range of an array or data-table anchor in the current census
+    /// (sequential `plan_writes` seeds `anchor..range.last`), else the cell.
+    fn content_seed_rect(&self, sheet: usize, at: CellIndex) -> Rect {
+        #[cfg(test)]
+        let cell_only = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ArraySeedCellOnly);
+        #[cfg(not(test))]
+        let cell_only = false;
+        match self.census.at(sheet, at).and_then(|f| self.census.get(f)).and_then(|c| c.result_range()).filter(|_| !cell_only) {
+            Some(r) => Rect { sheet, r1: r.first.row, c1: r.first.col, r2: r.last.row, c2: r.last.col },
+            None => Rect::cell(sheet, at.row, at.col),
+        }
     }
 
     /// The cells a structural entry strips, as formula-cell positions: the

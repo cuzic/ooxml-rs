@@ -91,6 +91,8 @@ enum Lit {
     RemoveFormula,
     ClearValue,
     Dynamic(&'static str),
+    /// ADR-0039 A-write: a static array over `rows x cols` more cells than the anchor.
+    Array(&'static str, u32, u32),
 }
 
 #[derive(Clone, Debug)]
@@ -547,6 +549,8 @@ fn lit_s() -> impl Strategy<Value = Lit> {
         2 => Just(Lit::RemoveFormula),
         3 => Just(Lit::ClearValue),
         4 => prop::sample::select(vec!["1+1", "_xlfn.SEQUENCE(3)", "1+"]).prop_map(Lit::Dynamic),
+        4 => (prop::sample::select(vec!["X1:X3+1", "1+1", "1+"]), 0u32..3, 0u32..3)
+            .prop_map(|(t, r, c)| Lit::Array(t, r, c)),
     ]
 }
 
@@ -1192,6 +1196,7 @@ impl Resolver {
             Lit::RemoveFormula => CellCall::RemoveFormula,
             Lit::ClearValue => CellCall::ClearValue,
             Lit::Dynamic(t) => CellCall::DynamicFormula((*t).into()),
+            Lit::Array(t, rows, cols) => CellCall::ArrayFormula { text: (*t).into(), rows: *rows, cols: *cols },
         }
     }
 

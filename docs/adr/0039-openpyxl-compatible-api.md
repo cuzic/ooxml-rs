@@ -374,7 +374,8 @@ values), so:
   reading such a cell's `.value` under `data_only=False` (writing `ArrayFormula` likewise).
   Post-acceptance (M2 A-read): the read returns `worksheet.formula.ArrayFormula(ref, "=text")`
   (the other cells of the ref read as stored, as upstream); a data-table anchor still raises;
-  writing `ArrayFormula` stays refused (A-write). Dates:
+  `ws["E2"] = ArrayFormula(ref, "=text")` writes a static array (M2 A-write; ADR-0024, "Three ops for
+  ADR-0039 M2" (c)). Dates:
   `datetime`/`time`/`timedelta` per ADR-0023 §11.4; upstream's classification (`is_date_format`)
   is compared by the harness (§ 9) and differences are listed (§ 10).
 - **Write** follows upstream's `_bind_value` (not ADR-0023 Q8, which stays for the native API):
@@ -606,6 +607,8 @@ fields; a difference without an entry is a harness `fail`.
 | A colour typed in lowercase hex (`Side(color="ff0000")`) (u15) | stored as typed | stored uppercase | the native writer; the harness compares the stored string |
 | `wb.save(path)` while a handle is open on the target file (the tutorial's `NamedTemporaryFile` example, u05) | the file is truncated and rewritten in place; the handle reads the new bytes | the file is replaced (temporary file and rename); the handle reads nothing | the native atomic save (ADR-0023); no partial file is ever visible |
 | Upstream documentation examples using features outside M1: `Workbook.template`, `Workbook.iso_dates`, `NamedStyle` (u04, u10, u18) | work | `UnsupportedFeatureError`, nothing changed | § 6 fail closed; candidates for M2 |
+| `ws["E3"] = ArrayFormula("E2:E11", …)` (the anchor is not the ref's first cell) (A-write, c78) | written as given | `RefusedError`, nothing changed | the native array write needs the anchor at the range's first cell |
+| Constants already in the result cells of an `ArrayFormula` (A-write, c77) | stay as constants | stay as stored; they read as the array's cached results until Excel recalculates | the native write does not clear them (ADR-0024, "Three ops" (c)) |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
