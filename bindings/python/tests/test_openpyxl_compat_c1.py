@@ -304,8 +304,8 @@ def test_unsupported_assignment_changes_nothing():
 
 
 def test_unsupported_modules():
-    with pytest.raises(UnsupportedFeatureError, match="openpyxl.styles.Color"):
-        from ooxml_rs.openpyxl.styles import Color  # noqa: F401
+    with pytest.raises(UnsupportedFeatureError, match="openpyxl.styles.NamedStyle"):
+        from ooxml_rs.openpyxl.styles import NamedStyle  # noqa: F401
     chart = importlib.import_module("ooxml_rs.openpyxl.chart")  # the import itself works
     with pytest.raises(UnsupportedFeatureError):
         chart.BarChart
