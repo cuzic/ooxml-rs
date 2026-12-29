@@ -710,7 +710,9 @@ pub enum FieldSpec {
 
 `Document::insert_table_of_contents(Place, &TocSpec)` inserts a block SDT immediately
 before or after a direct main-body paragraph. It stages the main part once and
-reindexes the story. The existing inline `FieldSpec::Toc` stays available.
+reindexes the story. Placement after a final paragraph that holds the
+last section's `w:sectPr` is refused with `SectionBreakAtEnd`, as for tables.
+The existing inline `FieldSpec::Toc` stays available.
 `TocSwitches` follows docx 9.21.0 instruction order and quoting. Arguments must
 be nonblank and pass the field argument checks. Levels are 1 through 9, ranges
 are ascending or equal, and style names cannot contain commas.

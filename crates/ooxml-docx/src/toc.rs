@@ -188,6 +188,13 @@ impl Document {
             return Err(Error::UnsupportedContext { ancestor: "outside the main body" });
         }
         self.check_structure_neighbour(anchor)?;
+        // M1 (PR #814): after a paragraph holding the final sectPr the TOC would fall outside every section.
+        let data = &self.stories[0].index;
+        if after && anchor.index + 1 == data.paragraphs.len()
+            && crate::document::ends_with_section_break(self.story_root_node(StoryIndex::MAIN), data)
+        {
+            return Err(Error::SectionBreakAtEnd);
+        }
         map_text(&spec.alias)?;
         let instruction = spec.switches.instruction()?;
         let entries = match &spec.content {

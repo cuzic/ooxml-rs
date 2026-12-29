@@ -168,6 +168,19 @@ fn gates_and_context() {
 }
 
 #[test]
+fn after_final_section_paragraph_is_refused() {
+    // M1 (PR #814): the last paragraph holds the final sectPr, so After(last) would leave the TOC outside every section.
+    let s = spec(TocContent::Empty);
+    let bytes = common::package(&common::document_xml("<w:p/><w:p><w:pPr><w:sectPr/></w:pPr></w:p>"),
+        &[("styles", "styles.xml", &common::story_xml("styles", STYLE))]);
+    let mut doc = Document::from_bytes(bytes.clone()).unwrap();
+    let last = doc.paragraph(1).unwrap().para_ref();
+    assert_matches!(doc.insert_table_of_contents(Place::After(last), &s), Err(Error::SectionBreakAtEnd));
+    assert_eq!(doc.to_bytes().unwrap(), bytes);
+    doc.insert_table_of_contents(Place::Before(last), &s).unwrap();
+}
+
+#[test]
 fn rejects_missing_or_empty_toc_style_id() {
     let s = spec(TocContent::Cached(vec![TocEntry { level: 2, ..entry() }]));
     for attr in ["", " w:styleId=''"] {
