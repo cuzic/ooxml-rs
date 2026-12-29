@@ -1385,6 +1385,18 @@ task specs, review and merge as for every PR.
   (oracle 1's allowed direction). Pins: `oracle1::full_calc_after_a_copy`,
   `structural::a_dead_cells_formula_change_is_kept` (a carried content mark under a style-only
   tracked entry).
+- **#791 — the coverage floors split between the oracles' generator and focused ones
+  (`test/xlsx-791-floors`, PR #805).** §9's "a coverage floor on `structural_case_s`" was one
+  deterministic stream of `structural_case_s` that each test drove and counted, with floors near
+  what the stream gave, so adding or reweighting an unrelated arm pushed them under. Now
+  `oracle1::the_oracles_generators_draw_every_arm` draws 480 cases of `structural_case_s` without
+  driving them and floors how often each unit's arm is drawn (structural ops, copies, name ops,
+  tab colour, table and column renames, the Thread fixture's removal at `B2`) and every step of
+  `fault_s`, at about a third of what it draws. What follows a draw (accepted, refused or no-op,
+  GUIDs, inherited marks and recorded strips, `B2`'s path) is floored by the unit's coverage test
+  on `focused_case_s(Some(Focus::…))`: `structural_case_s` with that arm weighted six times and
+  the structural slot twice the keyed ops (or the Thread fixture only); `focused_case_s(None)` is
+  `structural_case_s`, its stream unchanged. No floor was lowered.
 
 ## Open questions for the owner (decided 2026-12-17)
 
