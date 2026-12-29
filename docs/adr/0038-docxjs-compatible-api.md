@@ -665,17 +665,24 @@ ooxml-docx's public API is used, so no ooxml-docx change.
   `UnsupportedVersion`, `ValueOutOfRange` (both bounds; twips fields 0..=31680, signed ±31680, page
   size 1..=31680, `sz` 1..=3276), `InvalidXmlChar` (any string in the plan), `BaseMismatch` (digest
   differs, or a plan without `base` given a base and the reverse), `UnsupportedInUnit` (any field or kind outside this subset, e.g. a second
-  section; `settings` `styles` `abstractNums` `nums` `footnotes`, section `columns` `pageNumbers`
+  section; section settings on a base with several sections or without a trailing body section;
+  `settings` `styles` `abstractNums` `nums` `footnotes`, section `columns` `pageNumbers`
   `headers` `footers`, `pPr` `numbering` `border` `shading` `tabs`; block kinds `table` `toc`;
   inline kinds `image` `hyperlink` `bookmark` `field` `footnoteRef`). Errors raised while applying
   carry ooxml-docx's `Error::kind()` as the code (for example `UnknownStyle` at `…/style`).
 - **Dates**: a blank document gets `created` as both `dcterms:created` and `dcterms:modified`; a
   loaded base only gets `modified`, and only when a property was assigned (§ 4).
-- **`inspect`** returns `sha256`, `styles[{id,type,name}]`, `numIds`, the last section's `page` and
-  `headers`/`footers` kinds (after inheritance), `bookmarks`, `footnoteCount` and
-  `writeGate {ok, errors[{code,message}]}`. It follows the main part's numbering relationship, and reads bookmark names from every story (footnotes included).
+- **`inspect`** returns `sha256`, `styles[{id,type,name}]`, `numIds` (empty for now, Open question
+  below), the last section's `page` (`null` for now, Open question below) and `headers`/`footers` kinds
+  (after inheritance, from public `SectionUse`), `bookmarks` (empty for now, Open question below),
+  `footnoteCount` (distinct non-separator notes of the footnotes story, through public paragraph
+  containers; a paragraph-less note is not counted) and `writeGate {ok, errors[{code,message}]}`.
+- **Open questions**: ooxml-docx has no public read API for numbering ids, bookmark names, or a
+  section's page size and margins, so `inspect` reports the empty value for those (§6 forbids
+  interpreting the parts here). Each needs a follow-up read API (a paragraph-less footnote needs one
+  too, for an exact count).
 - **Known differences**: a run with empty `text` is refused (upstream writes an empty run);
   `\n` and `\t` inside `text` become `w:br` and `w:tab`, as ooxml-docx does everywhere.
 - **Wasm size** (S1 item 5, `cargo build --release --target wasm32-unknown-unknown -p
-  ooxml-docx-wasm`, the `.wasm` before wasm-bindgen or wasm-opt): 2,761,502 bytes raw, 743,814 bytes
+  ooxml-docx-wasm`, the `.wasm` before wasm-bindgen or wasm-opt): 2,782,432 bytes raw, 751,428 bytes
   gzip -9. Timings are measured when the JS entry exists (du3).

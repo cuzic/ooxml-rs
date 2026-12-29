@@ -1,21 +1,14 @@
 //! `inspect` and `build` (ADR-0038 §1): a private `Document`, the plan applied through
 //! ooxml-docx's public API, the package out. Nothing outlives the call.
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use crate::plan::{self, Plan, Result, error};
-use ooxml_core::{QName, RawNode};
-use ooxml_docx::{self as docx, Document, HeaderFooterType, ParaRef, RunPosition, StoryKind, StyleKind};
+use ooxml_docx::{self as docx, Container, Document, HeaderFooterType, ParaRef, RunPosition, StoryKind, StyleKind};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 /// ADR-0038 §3: upstream's output for an empty document, normalized.
 static BLANK: &[u8] = include_bytes!("../blank/blank.docx");
-
-const NUMBERING_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering";
-const NS_W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-const fn w(local: &'static str) -> QName {
-    QName::new(NS_W, local)
-}
 
 fn at<T>(result: docx::Result<T>, path: &str) -> Result<T> {
     result.map_err(|e| error(e.kind(), path, e.to_string()))
@@ -78,34 +71,6 @@ pub struct GateError {
     pub message: String,
 }
 
-fn walk<'a>(node: &'a RawNode, f: &mut impl FnMut(&'a RawNode)) {
-    f(node);
-    for child in node.elements() {
-        walk(child, f);
-    }
-}
-
-fn number(node: &RawNode, name: &'static str) -> Option<i64> {
-    node.attr(w(name))?.parse().ok()
-}
-
-fn page(section: &RawNode) -> Option<PageInfo> {
-    let size = section.elements().find(|e| e.is(w("pgSz")));
-    let margin = section.elements().find(|e| e.is(w("pgMar")));
-    if size.is_none() && margin.is_none() {
-        return None;
-    }
-    Some(PageInfo {
-        w: size.and_then(|s| number(s, "w")),
-        h: size.and_then(|s| number(s, "h")),
-        orient: size.and_then(|s| s.attr(w("orient"))).map(str::to_owned),
-        margin: ["top", "right", "bottom", "left", "header", "footer", "gutter"]
-            .into_iter()
-            .filter_map(|k| Some((k.to_owned(), number(margin?, k)?)))
-            .collect(),
-    })
-}
-
 fn kinds(doc: &Document, story: StoryKind, last: usize) -> Vec<&'static str> {
     let mut found = [false; 3];
     for s in doc.stories().filter(|s| s.id().kind() == story) {
@@ -135,38 +100,34 @@ fn facts(doc: &Document, sha256: String) -> DocInfo {
             name: s.name.map(str::to_owned),
         })
         .collect();
-    let mut num_ids = vec![];
-    // The part the main document's numbering relationship names, as ooxml-docx resolves it.
-    let pkg = doc.package();
-    let numbering = pkg.relationships(doc.main_part_name()).ok().and_then(|rels| {
-        let rel = rels.by_type(NUMBERING_REL).next()?;
-        pkg.part_name(&rels.resolve(rel)?).map(str::to_owned)
-    });
-    if let Some(name) = numbering
-        && let Ok(xml) = pkg.parse_part(&name)
-    {
-        walk(xml.root(), &mut |n| {
-            if n.is(w("num")) && let Some(id) = number(n, "numId") {
-                num_ids.push(id);
-            }
-        });
-    }
-    let (mut bookmarks, mut footnote_count) = (vec![], 0);
-    for story in doc.stories() {
-        let notes = story.id().kind() == StoryKind::Footnotes;
-        walk(story.raw(), &mut |n| {
-            footnote_count += usize::from(notes && n.is(w("footnote")) && n.attr(w("type")).is_none_or(|t| t == "normal"));
-            if n.is(w("bookmarkStart")) && let Some(name) = n.attr(w("name")) {
-                bookmarks.push(name.to_owned());
-            }
-        });
-    }
-    let section = doc.section_count().checked_sub(1).and_then(|last| {
-        Some(SectionInfo {
-            page: page(doc.section(last)?.raw()),
+    // Open question (du1): ooxml-docx has no public read API for numbering ids yet
+    // (ADR-0038 §6 forbids interpreting the numbering part here), so this stays
+    // empty until one lands.
+    let num_ids = vec![];
+    // Distinct non-separator notes of the footnotes story, through public paragraph
+    // containers only. A w:footnote without any paragraph has no public handle and
+    // is not counted (Open question, same as above).
+    let footnote_count = doc
+        .stories()
+        .filter(|s| s.id().kind() == StoryKind::Footnotes)
+        .flat_map(|s| s.paragraphs())
+        .filter_map(|p| match p.container() {
+            Container::Note { id, separator: false, .. } => Some(id),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>()
+        .len();
+    // Open question (du1): ooxml-docx has no public bookmark listing yet, so this
+    // stays empty until one lands.
+    let bookmarks = vec![];
+    let section = doc.section_count().checked_sub(1).map(|last| {
+        // Open question (du1): ooxml-docx has no public section page-size read API
+        // yet, so this stays None until one lands.
+        SectionInfo {
+            page: None,
             headers: kinds(doc, StoryKind::Header, last),
             footers: kinds(doc, StoryKind::Footer, last),
-        })
+        }
     });
     let errors: Vec<_> = doc.write_gates().iter().map(|e| GateError { code: e.kind(), message: e.to_string() }).collect();
     DocInfo {
@@ -222,8 +183,19 @@ pub fn build(base: Option<&[u8]>, plan_text: &str) -> Result<Vec<u8>> {
     // shortcut: section settings reach only a one-section base (format_section(0) would rewrite
     // the first of several); lift when the unit that adds sections lands.
     let section = &plan.sections[0];
-    if doc.section_count() > 1 && (section.page.is_some() || section.kind.is_some() || section.title_page.is_some()) {
-        return Err(error("UnsupportedInUnit", "/sections/0", "section settings on a base with several sections"));
+    if section.page.is_some() || section.kind.is_some() || section.title_page.is_some() {
+        if doc.section_count() > 1 {
+            return Err(error("UnsupportedInUnit", "/sections/0", "section settings on a base with several sections"));
+        }
+        // A lone paragraph-level w:sectPr still makes section_count() 1, but formatting
+        // section 0 would then rewrite that earlier section instead of the trailing one.
+        // format_section(count) with an empty format never mutates: it stops at path
+        // lookup, failing with NoSectionProperties exactly when no body-level w:sectPr
+        // ends the body. Any other outcome resurfaces from the real call below.
+        let end = doc.section_count();
+        if matches!(doc.format_section(end, &docx::SectionFormat::default()), Err(docx::Error::NoSectionProperties)) {
+            return Err(error("UnsupportedInUnit", "/sections/0", "section settings need a trailing body section"));
+        }
     }
 
     let assigned = plan.props.assigned();

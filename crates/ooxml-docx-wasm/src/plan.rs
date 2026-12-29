@@ -468,7 +468,10 @@ pub fn parse(text: &str) -> Result<Plan> {
         if message.starts_with("unknown field") {
             return error("UnsupportedInUnit", &path, "not supported in this unit");
         }
-        if message.starts_with("unknown variant") && e.inner().to_string().starts_with("@/kind@") {
+        // `kind` is the tag of Block and Inline only (`Break` and `Section` spell it
+        // `type`); a nested decode carries its own path (`@/inlines/0/kind@…`), so the
+        // resolved path — not the inner message — decides.
+        if message.starts_with("unknown variant") && path.rsplit('/').next() == Some("kind") {
             return error("UnsupportedInUnit", &path, format!("kind {name:?} is not supported in this unit"));
         }
         let code = if message.starts_with("out of range:") { "ValueOutOfRange" } else { "InvalidPlan" };
