@@ -105,8 +105,11 @@ changes, by section:
 - **§ 5, `freeze_panes`.** The native setter writes the `sheetView` with `workbookViewId="0"`,
   inserting one after the existing views when there is none; the read (G-R4) and upstream use the
   first `sheetView`. They differ whenever the first `sheetView` is not view 0 (with or without a
-  view 0 elsewhere). The compat setter (C3) decides whether to write the first view as upstream;
-  until then the harness corpus has no such file.
+  view 0 elsewhere). Decided in C3 (owner-delegated, minimal): the compat setter reads the
+  `workbookViewId` of every `sheetView` (thin read `sheet_view_ids`, added in C3) and, when the first one is not
+  0 (or has no valid id), refuses with `UnsupportedFeatureError` before any write, for `"B2"`, `None` and `"A1"`
+  alike (`Err ⇒ byte-identical`). Writing the first view as upstream is a later decision. A first view with id 0
+  is the view the native writes, so the harness corpus needs no such file.
 - **§ 3, `"==x"` (corrected after C1, PR #766).** The layer passes `Formula(text)` with the
   leading `=`; the native strips one `=` and then refuses the remaining `=x` as an invalid formula
   (`InvalidInputError`, nothing changed). Upstream writes `<f>=x</f>`, which the native formula
@@ -131,6 +134,20 @@ changes, by section:
   a `Side` colour without a style, `Border.vertical/horizontal/start/end/outline=False`, `Alignment.relativeIndent`,
   `justifyLastLine`, `readingOrder`. `Font(sz="11")` converts to float as upstream. `cell.number_format` was already wired
   (corpus c27, c44). The harness dump now covers font, fill, border and alignment of every styled valued cell.
+- **C3 (sheet features):** `ws.merge_cells`/`unmerge_cells` (upstream's signatures; `unmerge_cells` of a range that is
+  not merged raises `ValueError` as upstream, before any write), `ws.merged_cells` (a snapshot `MultiCellRange` with
+  `.ranges`, a set of `worksheet.cell_range.CellRange` with `.coord/.bounds/.min_row…/str()`; `add`/`remove`, `in` and
+  changing a range are refused), `ws.column_dimensions[letter].width/.hidden`, `ws.row_dimensions[n].height/.hidden`
+  (read and write; the `<col min max>` keying rule of § 5; `width`/`height` convert with `float()` as upstream's
+  descriptors and a value the native bounds refuse raises its error; `height = None` on a row with no stored height is a
+  no-op, on a stored one `UnsupportedFeatureError`) and `ws.freeze_panes` (getter = G-R4's `topLeftCell`; setter as
+  decided above). The top-left cell of a merge is recorded as touched for `max_row`. Every other dimension field
+  (`outline_level`, `outlineLevel`, `collapsed`, `bestFit`, `style`, `min`/`max` assignment, `group()`, item
+  assignment) fails at the access with `UnsupportedFeatureError`, reads included; `.min`/`.max` are readable. Thin read added:
+  `sheet_view_ids(sheet)` (Rust `Journal::sheet_view_ids`, binding, stub). C2 n1: `Alignment(indent=1.5)`,
+  `relativeIndent` and `readingOrder` accept a float as upstream's `MinMax`/`Min` descriptors do but the assignment
+  refuses a non-integral one with `UnsupportedFeatureError` (the native writes integers); `textRotation` is `int()`
+  as upstream's constructor, so `45.9` is `45` in both.
 - **Who decided:** the line lead (Claude) classified the refusals above (`"==x"`, the date limits,
   the `data_only` save and formula write) as known differences under § 6: each fails loudly and
   changes nothing, which § 10's last row ("fail until decided") exists to ensure. The owner may
@@ -562,6 +579,12 @@ fields; a difference without an entry is a harness `fail`.
 | Saved `activeTab` after `move_sheet`/`create_sheet` before G-W7 lands | the index unchanged | follows the moved sheet (native sheet operations) | goes away with G-W7 (S1 c16) |
 | `copy_worksheet` of a sheet from another workbook | leaves an empty `"<title> Copy"` sheet, then fails | `ValueError`, nothing changed | fail closed (C1 c38) |
 | `column_dimensions["D"]` inside a stored `C:E` range, then set | writes an overlapping `<col>` | splits the range | the file stays valid |
+| Reading `column_dimensions["A"]`/`row_dimensions[3]` (even without setting anything) | creates the entry; the save writes `<col width="13" customWidth="1">` / an empty `<row>` | a fresh default entry that is not stored | a read must not change the file (§ 6) |
+| `append` into a covered cell after `merge_cells` (c46) | replaces the `MergedCell` with a plain cell | `RefusedError`, nothing changed | the native refuses a write into a covered cell; fail closed |
+| `ws.merged_cells` | the live `MultiCellRange` (`add`, `remove`, `in`) | a snapshot; those operations raise `UnsupportedFeatureError` | use `merge_cells`/`unmerge_cells` |
+| `freeze_panes = …` on a sheet whose first `sheetView` has `workbookViewId` ≠ 0 | writes the first view | `UnsupportedFeatureError` before any write | the native writes view 0 (note on `freeze_panes`) |
+| `ColumnDimension`/`RowDimension` fields other than width, height, hidden (`outline_level`, `collapsed`, `bestFit`, `style`, `group()`) | read and written | `UnsupportedFeatureError` at the access | § 5 |
+| `Alignment(indent=1.5)` (also `relativeIndent`, `readingOrder`) assigned to a cell | written as given | `UnsupportedFeatureError`, nothing changed | the native writes integers |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`

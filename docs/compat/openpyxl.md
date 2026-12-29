@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=24, known=18, unsupported=2, fail=0 (total 44)
+pass=30, known=20, unsupported=2, fail=0 (total 52)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -53,12 +53,20 @@ pass=24, known=18, unsupported=2, fail=0 (total 44)
 | c42_border_assignment | known | a border side without a colour is written with color auto=1 (upstream: no colour); Border() with no sides is the default border, so the cell keeps style 0 (upst |
 | c43_alignment_assignment | pass |  |
 | c44_style_groups_together | known | a border side without a colour is written with color auto=1; the solid fill gets bgColor indexed=64; upstream writes neither |
+| c45_merge_unmerge | pass |  |
+| c46_merge_append | known | append after merge_cells writes into a covered cell: upstream replaces the MergedCell with a plain cell (the sheet keeps a merge with a valued covered cell); th |
+| c47_dimensions | pass |  |
+| c48_column_range_fixture | pass |  |
+| c49_column_inside_range | known | a width set on a column inside a stored <col min max> range: upstream writes an overlapping <col> (read back, C has no entry); the native splits the range, so C |
+| c50_freeze_panes | pass |  |
+| c51_freeze_fixture | pass |  |
+| c52_unmerge_fixture | pass |  |
 
 ## Supported attributes (M1, unit C1)
 
 | class | attributes |
 | --- | --- |
 | Workbook | `active`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `index`, `move_sheet`, `read_only`, `remove`, `save`, `sheetnames`, `worksheets` |
-| Worksheet | `append`, `cell`, `columns`, `delete_cols`, `delete_rows`, `dimensions`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `min_column`, `min_row`, `parent`, `rows`, `title`, `values` |
+| Worksheet | `append`, `cell`, `column_dimensions`, `columns`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
 | Cell | `col_idx`, `column`, `column_letter`, `coordinate`, `data_type`, `is_date`, `number_format`, `parent`, `row`, `value` |
 | module | `load_workbook` |

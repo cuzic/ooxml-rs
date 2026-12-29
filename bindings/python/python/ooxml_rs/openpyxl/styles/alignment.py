@@ -9,11 +9,11 @@ HORIZONTAL = ("general", "left", "center", "right", "fill", "justify", "centerCo
 VERTICAL = ("top", "center", "bottom", "justify", "distributed")
 
 
-def _int(name, v, lo, hi, extra=()):
-    n = int(v)
+def _int(name, v, lo, hi, extra=(), trunc=False):
+    n = int(v) if trunc else float(v)  # upstream: textRotation is int(), the others are float descriptors
     if not (lo <= n <= hi or n in extra):
         raise ValueError(f"{name} must be between {lo} and {hi}")
-    return n
+    return n if n % 1 else int(n)  # a non-integral float is kept so _native_fields can refuse it
 
 
 class Alignment(Style):
@@ -27,7 +27,7 @@ class Alignment(Style):
         wrapText = wrap_text if wrap_text is not None else wrapText
         shrinkToFit = shrink_to_fit if shrink_to_fit is not None else shrinkToFit
         self._init(horizontal=choice(horizontal, HORIZONTAL), vertical=choice(vertical, VERTICAL),
-                   textRotation=None if textRotation is None else _int("textRotation", textRotation, 0, 180, (255,)),
+                   textRotation=None if textRotation is None else _int("textRotation", textRotation, 0, 180, (255,), trunc=True),
                    wrapText=wrapText, shrinkToFit=shrinkToFit, indent=_int("indent", indent, 0, 255),
                    relativeIndent=_int("relativeIndent", relativeIndent, -255, 255), justifyLastLine=justifyLastLine,
                    readingOrder=_int("readingOrder", readingOrder, 0, 2**31))
@@ -37,6 +37,9 @@ class Alignment(Style):
     shrink_to_fit = property(lambda s: s.shrinkToFit)
 
     def _native_fields(self):
+        for k in ("indent", "relativeIndent", "readingOrder"):  # upstream writes the float; the native takes an integer
+            if isinstance(getattr(self, k), float):
+                raise unsupported(f"Alignment.{k} of a non-integer value")
         for k in ("relativeIndent", "readingOrder"):
             if getattr(self, k):
                 raise unsupported(f"Alignment.{k}")
