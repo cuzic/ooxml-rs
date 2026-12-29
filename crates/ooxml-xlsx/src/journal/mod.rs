@@ -268,6 +268,9 @@ pub(crate) struct Journal {
     mutant_expose_session_xf: bool,
     #[cfg(test)]
     mutant_dimension_by_tracked: bool,
+    /// How many times `refresh_inputs` rebuilt the calc inputs (#745).
+    #[cfg(test)]
+    calc_inputs_built: u64,
     /// A View read that skips `enter_read` (no broken check, no settle).
     #[cfg(test)]
     mutant_view_no_settle: bool,
@@ -459,6 +462,8 @@ impl Journal {
             mutant_expose_session_xf: false,
             #[cfg(test)]
             mutant_dimension_by_tracked: false,
+            #[cfg(test)]
+            calc_inputs_built: 0,
             #[cfg(test)]
             mutant_view_no_settle: false,
             #[cfg(test)]

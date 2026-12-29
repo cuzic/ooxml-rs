@@ -1973,4 +1973,18 @@ impl Worksheet<'_> {
         let top_left_cell = pane.attr(q("topLeftCell")).and_then(|s| CellIndex::parse(s).ok());
         Ok(Some(Pane { frozen_rows: rows, frozen_cols: cols, top_left_cell, state }))
     }
+
+    /// The `workbookViewId` of every `sheetView` in file order (`None` for a missing or invalid one);
+    /// ADR-0039 C3 refuses a pane write when the first is not view 0.
+    pub(crate) fn sheet_view_ids(&self) -> Result<Vec<Option<u32>>> {
+        let doc = self.wb.pkg.parsed_part(self.part_name()).expect("worksheet is parsed");
+        let ws = doc.lens::<sml::Worksheet>()?;
+        let Some(views) = ws.child::<sml::SheetViews>() else { return Ok(Vec::new()) };
+        Ok(views
+            .raw()
+            .elements()
+            .filter(|e| e.is(sml::SheetViewElement::QNAME))
+            .map(|v| v.attr(q("workbookViewId")).and_then(|s| s.trim().parse().ok()))
+            .collect())
+    }
 }

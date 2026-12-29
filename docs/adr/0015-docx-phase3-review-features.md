@@ -706,6 +706,47 @@ pub enum FieldSpec {
 - **Not in Phase3:** `IF`, `=`, mail-merge fields, `INCLUDETEXT`, form fields, and editing
   existing field instructions.
 
+#### Post-acceptance note — table of contents as docx writes it（ADR-0038 G10, part 1）
+
+`Document::insert_table_of_contents(Place, &TocSpec)` inserts a block SDT immediately
+before or after a direct main-body paragraph. It stages the main part once and
+reindexes the story. Placement after a final paragraph that holds the
+last section's `w:sectPr` is refused with `SectionBreakAtEnd`, as for tables.
+The existing inline `FieldSpec::Toc` stays available.
+`TocSwitches` follows docx 9.21.0 instruction order and quoting. Arguments must
+be nonblank and pass the field argument checks. Levels are 1 through 9, ranges
+are ascending or equal, and style names cannot contain commas.
+
+`TocContent::Empty` and an empty `Cached` produce two field paragraphs.
+Each supplied `TocEntry` produces a paragraph with title, tab and optional
+page number. A single entry gets a separate end paragraph. Titles must be
+XML text. Anchors follow ADR-0011 bookmark syntax without a target lookup.
+The first matching switch style supplies the paragraph style ID. Otherwise
+the name `toc N` must resolve uniquely (`UnknownStyle` or `AmbiguousStyle`).
+A matching style with a missing or empty `w:styleId` is rejected with `InvalidValue`.
+Paragraph IDs must resolve to paragraph styles. Linked runs omit the upstream
+`IndexLink` reference when that ID is absent.
+
+Structure gates apply to the base. As with dirty field insertion, the default
+dirty begin allows insertion without an update-on-open opt-in. Explicit
+`begin_dirty: Some(false)` requires that opt-in and an enabled setting
+(`StaleFieldRisk`). Reopening makes the TOC visible to W2.
+
+#### Post-acceptance note — part 2: entries from headings (ADR-0038 G10)
+
+For blank documents, call `insert_table_of_contents` with `TocContent::FromHeadings`
+after appending the other blocks. The current main story supplies the entries.
+Each level resolves the paragraph style by name (`toc N`). Here the style
+switch selects source paragraphs. Each page reference has a dirty begin
+and an empty result. No page or list numbers are estimated.
+
+The locality exception is a pair of bookmark markers around each selected
+heading's content, outside the inserted SDT. Subsequent tables reuse covering
+`_Toc<n>` bookmarks. All edits stage together. Revision and field boundaries
+(`InsideRevision`, `InsideField`) and exhausted annotation IDs
+(`AnnotationIdsExhausted`) refuse without changes. The compatibility layer
+uses `Empty` on load to preserve base headings.
+
 ### 8. Effective formatting (read-only resolver)
 
 The scalar formatting API omits properties with child elements, such as `tabs` and `pBdr`.

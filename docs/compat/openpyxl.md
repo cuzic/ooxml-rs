@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=22, known=15, unsupported=2, fail=0 (total 39)
+pass=30, known=22, unsupported=0, fail=0 (total 52)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ pass=22, known=15, unsupported=2, fail=0 (total 39)
 | c18_bytesio_roundtrip | pass |  |
 | c19_data_only_fixture | pass |  |
 | c20_iter_rows_values | known | a float with an integral value reads back as int: the file does not keep the type |
-| c21_unsupported_style | unsupported | openpyxl.styles.Font is not supported by ooxml_rs.openpyxl (M1) |
+| c21_font_assignment | pass |  |
 | c22_formula_data_only_new | pass |  |
 | c23_structure_fixture | known | references are rewritten and row heights move with their rows (owner decision 4) |
 | c24_rename_fixture | pass |  |
@@ -42,18 +42,31 @@ pass=22, known=15, unsupported=2, fail=0 (total 39)
 | c31_date_before_1899 | known | dates before 1899-12-31 are refused (InvalidInputError, date out of range); upstream writes them |
 | c32_big_int | pass |  |
 | c33_negative_timedelta | known | a negative timedelta is refused (ValueError); upstream writes it |
-| c34_data_only_session_formula | known | data_only reads the native cached value; a formula written in the session has none (upstream: data_only is a load-time conversion) |
-| c35_data_only_save | unsupported | saving a data_only workbook (formulas -> values) is not supported by ooxml_rs.openpyxl (M1) |
+| c34_data_only_session_formula | known | compat raises UnsupportedFeatureError: data_only workbook (ADR section 10) |
+| c35_data_only_save | known | compat raises UnsupportedFeatureError: data_only workbook (ADR section 10) |
 | c36_float_integral | known | a float with an integral value reads back as int: the file does not keep the type |
 | c37_move_sheet_offsets | pass |  |
 | c38_foreign_worksheet | known | upstream leaves an empty 'Sheet Copy' behind before raising; ooxml-rs refuses without any change |
 | c39_append_refused_date | known | a refused date rolls the whole appended row back (all-or-nothing); upstream writes dates before 1899 |
+| c40_two_sheet_locality | known | a new cell of a column that has a style gets that column's style (as Excel does); upstream gives it no style |
+| c41_fill_assignment | known | a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes no bgColor |
+| c42_border_assignment | known | a border side without a colour is written with color auto=1 (upstream: no colour); Border() with no sides is the default border, so the cell keeps style 0 (upst |
+| c43_alignment_assignment | pass |  |
+| c44_style_groups_together | known | a border side without a colour is written with color auto=1; the solid fill gets bgColor indexed=64; upstream writes neither |
+| c45_merge_unmerge | pass |  |
+| c46_merge_append | known | append after merge_cells writes into a covered cell: upstream replaces the MergedCell with a plain cell (the sheet keeps a merge with a valued covered cell); th |
+| c47_dimensions | pass |  |
+| c48_column_range_fixture | pass |  |
+| c49_column_inside_range | known | a width set on a column inside a stored <col min max> range: upstream writes an overlapping <col> (read back, C has no entry); the native splits the range, so C |
+| c50_freeze_panes | pass |  |
+| c51_freeze_fixture | pass |  |
+| c52_unmerge_fixture | pass |  |
 
 ## Supported attributes (M1, unit C1)
 
 | class | attributes |
 | --- | --- |
 | Workbook | `active`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `index`, `move_sheet`, `read_only`, `remove`, `save`, `sheetnames`, `worksheets` |
-| Worksheet | `append`, `cell`, `columns`, `delete_cols`, `delete_rows`, `dimensions`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `min_column`, `min_row`, `parent`, `rows`, `title`, `values` |
+| Worksheet | `append`, `cell`, `column_dimensions`, `columns`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
 | Cell | `col_idx`, `column`, `column_letter`, `coordinate`, `data_type`, `is_date`, `number_format`, `parent`, `row`, `value` |
 | module | `load_workbook` |

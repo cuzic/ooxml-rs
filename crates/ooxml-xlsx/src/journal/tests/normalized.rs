@@ -551,3 +551,27 @@ fn an_xf_outside_format_reads_by_content() {
     let caught = std::panic::catch_unwind(|| law_case_with(&case, 0, false, None, Some(NormMutant::KeepIndex)));
     assert!(caught.is_err(), "reading the index must fail the Reload law");
 }
+
+/// #745: a range read with no formula cache in it costs no calc-inputs
+/// rebuild (which is O(session-written cells)), however many writes precede.
+#[test]
+fn a_read_after_a_write_rebuilds_no_calc_inputs_unless_a_cache_is_in_range() {
+    let opts = crate::ReadOptions::default();
+    let cell = |a1: &str| crate::CellRange { first: at(a1), last: at(a1) };
+    for (m, rebuilds) in [(None, false), (Some(NormMutant::ReadAlwaysInputs), true)] {
+        let mut j = journal_with(&oracle_workbook("A1:C5"), m, &[]);
+        for i in 0..5 {
+            j.append(Api::Native, num("E1", f64::from(i))).unwrap();
+            // A2 holds a plain number
+            j.read_range(0, cell("A2"), &opts).unwrap();
+        }
+        assert_eq!(j.calc_inputs_built > 0, rebuilds, "mutant {m:?}");
+        if m.is_none() {
+            // C1 holds a formula with a cache: the mask is asked, the inputs built
+            j.append(Api::Native, num("A1", 9.0)).unwrap();
+            let r = j.read_range(0, cell("C1"), &opts).unwrap();
+            assert_eq!(j.calc_inputs_built, 1);
+            assert_eq!(r.cells[0].value, crate::ReadValue::Blank);
+        }
+    }
+}

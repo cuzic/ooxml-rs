@@ -278,6 +278,13 @@ impl Journal {
         self.run(|j| j.with_sheet(sheet, |w| w.pane()))
     }
 
+    // ADR-0039 C3
+    /// The `workbookViewId` of every `sheetView`, in file order (`None`: missing or invalid).
+    pub fn sheet_view_ids(&mut self, sheet: SheetRef<'_>) -> Result<Vec<Option<u32>>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.sheet_view_ids()))
+    }
+
     // ADR-0039 G-R6
     /// 0-based `activeTab` of the first `workbookView`, 0 when absent; as stored (not clamped).
     pub fn active_sheet(&mut self) -> Result<usize> {
@@ -767,10 +774,12 @@ mod tests {
         use crate::workbook::ApplyStep;
         use std::panic::{AssertUnwindSafe, catch_unwind};
         let at = |row, col| CellIndex { row, col };
-        let mut j = Journal::new().unwrap();
+        // one Base for both: `Workbook::new` stamps docProps/core.xml with the wall clock (#822)
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let mut j = Journal::from_bytes(base.clone()).unwrap();
         j.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
         let seq = j.current_seq();
-        let mut twin = Journal::new().unwrap();
+        let mut twin = Journal::from_bytes(base).unwrap();
         twin.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
         let before = twin.to_bytes().unwrap();
         let r = catch_unwind(AssertUnwindSafe(|| {
@@ -962,6 +971,19 @@ mod tests {
         assert_eq!(explicit.state, crate::PaneState::Split);
         let fs = read(r#"<pane xSplit="2" ySplit="4" topLeftCell="C5" state="frozenSplit"/>"#);
         assert_eq!((fs.state, fs.frozen_rows, fs.frozen_cols, fs.top_left_cell), (crate::PaneState::FrozenSplit, 4, 2, c5));
+    }
+
+    // ADR-0039 C3
+    #[test]
+    fn sheet_view_ids_are_listed_in_file_order() {
+        use crate::journal::tests::fixtures::{custom_styles, package};
+        let ids = |views: &str| {
+            let sheet = format!("{views}<sheetData/>");
+            let bytes = package(&[("Sheet1", sheet)], &[], None, &custom_styles(false));
+            Journal::from_bytes(bytes).unwrap().sheet_view_ids(SheetRef::Index(0)).unwrap()
+        };
+        assert!(ids("").is_empty());
+        assert_eq!(ids(r#"<sheetViews><sheetView workbookViewId="3"/><sheetView workbookViewId="0"/><sheetView/></sheetViews>"#), [Some(3), Some(0), None]);
     }
 
     // ADR-0039 G-R6 / G-W7

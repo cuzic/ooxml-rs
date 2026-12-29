@@ -334,16 +334,33 @@ fn sheet_g_s() -> impl Strategy<Value = SheetG> {
     (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(kind, which, name)| SheetG { kind, which, name })
 }
 
-/// A structural op or a sheet op.
-fn struct_or_sheet_s() -> impl Strategy<Value = GenOp> {
+/// What a coverage test draws more often than the oracles do (#791): its arm of the structural
+/// slot (and the slot itself), or only the Thread fixture. What the test counts is then drawn
+/// well above its floor, so adding or reweighting another arm does not push it under. The focused
+/// tests floor what follows a draw (accepted, refused, inherited marks, GUIDs, B2's path);
+/// `the_oracles_generators_draw_every_arm` floors how often the oracles' own generators draw
+/// each arm (PR #805 M1).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Focus {
+    Structural,
+    Copy,
+    Names,
+    TabColor,
+    Table,
+    Thread,
+}
+
+/// A structural op or a sheet op (`focus`: that arm's weight times 6).
+fn struct_or_sheet_s(focus: Option<Focus>) -> impl Strategy<Value = GenOp> {
+    let w = |arm, n: u32| if focus == Some(arm) { n * 6 } else { n };
     prop_oneof![
-        3 => sgen_s().prop_map(GenOp::Structural),
+        w(Focus::Structural, 3) => sgen_s().prop_map(GenOp::Structural),
         1 => sheet_g_s().prop_map(GenOp::SheetOp),
         // `copy_sheet` (ADR-0031 C1), apart from the other sheet ops so a case draws one often
-        1 => sheet_g_s().prop_map(|g| GenOp::SheetOp(SheetG { kind: 8 + g.kind % 2, ..g })),
-        1 => name_g_s().prop_map(GenOp::Names),
-        1 => tab_color_s(),
-        2 => table_g_s().prop_map(GenOp::Table),
+        w(Focus::Copy, 1) => sheet_g_s().prop_map(|g| GenOp::SheetOp(SheetG { kind: 8 + g.kind % 2, ..g })),
+        w(Focus::Names, 1) => name_g_s().prop_map(GenOp::Names),
+        w(Focus::TabColor, 1) => tab_color_s(),
+        w(Focus::Table, 2) => table_g_s().prop_map(GenOp::Table),
     ]
 }
 
@@ -612,7 +629,7 @@ fn op_s() -> BoxedStrategy<GenOp> {
     // structural ops about 1 in 5 (ADR-0024 oracle 1, generator), once the
     // Journal runs them
     if super::STRUCTURAL_OPS {
-        prop_oneof![4 => keyed, 1 => struct_or_sheet_s()].boxed()
+        prop_oneof![4 => keyed, 1 => struct_or_sheet_s(None)].boxed()
     } else {
         keyed.boxed()
     }
@@ -765,14 +782,26 @@ fn case_over(op: BoxedStrategy<GenOp>) -> impl Strategy<Value = Case> {
 /// position-dependent formulas, a calcChain and a shared group (J2b): short
 /// cases, many of them.
 pub(super) fn structural_case_s() -> impl Strategy<Value = Case> {
-    let fx = prop_oneof![
-        3 => Just(Fx::Position),
-        3 => Just(Fx::Oracle("A1:C5")),
-        2 => Just(Fx::Group),
-        2 => Just(Fx::Thread),
-    ];
-    fx.prop_flat_map(|fx| {
-        let op = || prop_oneof![1 => keyed_op_s(), 1 => struct_or_sheet_s()];
+    focused_case_s(None)
+}
+
+/// [`structural_case_s`] with [`Focus`]: a focused arm's slot is drawn twice as often as the
+/// keyed ops; `Focus::Thread` draws the Thread fixture only. `None` draws as the oracles do.
+pub(super) fn focused_case_s(focus: Option<Focus>) -> impl Strategy<Value = Case> {
+    let fx = if focus == Some(Focus::Thread) {
+        Just(Fx::Thread).boxed()
+    } else {
+        prop_oneof![
+            3 => Just(Fx::Position),
+            3 => Just(Fx::Oracle("A1:C5")),
+            2 => Just(Fx::Group),
+            2 => Just(Fx::Thread),
+        ]
+        .boxed()
+    };
+    let slot = if focus.is_some_and(|f| f != Focus::Thread) { 2 } else { 1 };
+    fx.prop_flat_map(move |fx| {
+        let op = move || prop_oneof![1 => keyed_op_s(), slot => struct_or_sheet_s(focus)];
         let case = move |op: BoxedStrategy<GenOp>| {
             (prop::collection::vec(op, 1..=10), fault_s()).prop_map(move |(ops, fault)| Case { fx, ops: with_table(ops), fault })
         };
@@ -1706,7 +1735,7 @@ pub(super) fn paired_case_s(structural: bool) -> BoxedStrategy<(Case, Case)> {
         .prop_flat_map(move |c1| {
             let fx = c1.fx;
             let op: BoxedStrategy<GenOp> = if structural {
-                prop_oneof![1 => keyed_op_s().boxed(), 1 => struct_or_sheet_s().boxed()].boxed()
+                prop_oneof![1 => keyed_op_s().boxed(), 1 => struct_or_sheet_s(None).boxed()].boxed()
             } else {
                 op_s()
             };
@@ -1847,6 +1876,60 @@ fn the_generated_chart_sheets_are_accepted_and_kill_the_stale_cache_mutant() {
     assert!(killed >= 5, "the stale-cache mutant survives the generated cases: {killed}");
 }
 
+/// PR #805 M1, M2: the oracles' own generators (`structural_case_s`, its `fault_s`), drawn only
+/// (no drive), draw each arm the focused coverage tests count, and every fault step, at a floor
+/// about a third of what they draw (#791: hundreds of draws, so another arm's change does not
+/// push them under); the focused tests then floor what follows a draw.
+#[test]
+fn the_oracles_generators_draw_every_arm() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    let mut n: HashMap<&'static str, u32> = HashMap::new();
+    for _ in 0..480 {
+        let case = structural_case_s().new_tree(&mut runner).unwrap().current();
+        let thread = matches!(case.fx, Fx::Thread);
+        for op in &case.ops {
+            let arm = match op {
+                GenOp::Structural(_) => "structural",
+                GenOp::SheetOp(g) if g.kind % 10 >= 8 => "copy",
+                GenOp::Names(_) => "name",
+                GenOp::Barrier(BGen::TabColor { .. }) => "tab colour",
+                GenOp::Barrier(BGen::Thread(THREAD_B2)) if thread => "B2's thread",
+                GenOp::Table(g) if (1..=3).contains(&(g.kind % 8)) => "table rename",
+                GenOp::Table(g) if (4..=6).contains(&(g.kind % 8)) => "column rename",
+                _ => continue,
+            };
+            *n.entry(arm).or_default() += 1;
+        }
+    }
+    println!("drawn in 480 cases: {n:?}");
+    for (arm, floor) in [
+        ("structural", 150),
+        ("copy", 60),
+        ("name", 50),
+        ("tab colour", 50),
+        ("table rename", 35),
+        ("column rename", 35),
+        ("B2's thread", 20),
+    ] {
+        let got = n.get(arm).copied().unwrap_or(0);
+        assert!(got >= floor, "{arm} drawn {got} times (floor {floor}): {n:?}");
+    }
+    // `fault_s` draws every step (none without `fault-injection`): 1,200 more cases, so the
+    // rarest steps (1 in 17 of a case's fault, a third of the cases) are drawn about 23 times
+    // (PR #805 round 2 n1)
+    let mut steps = [0u32; ALL_STEPS.len()];
+    for _ in 0..1200 {
+        if let Some((_, k, _)) = structural_case_s().new_tree(&mut runner).unwrap().current().fault {
+            steps[usize::from(k) % ALL_STEPS.len()] += 1;
+        }
+    }
+    println!("fault steps drawn in 1,200 cases: {steps:?}");
+    #[cfg(feature = "fault-injection")]
+    assert!(steps.iter().all(|&k| k >= 3), "fault steps drawn {steps:?}");
+}
+
 /// The structural generator draws both axes, insert and delete, and its ops
 /// are accepted and refused (and reaches the probe).
 #[test]
@@ -1856,14 +1939,15 @@ fn the_structural_generator_accepts_and_refuses_structural_ops() {
     let mut runner = TestRunner::deterministic();
     let (mut drawn, mut accepted) = (0usize, 0usize);
     let mut kinds = std::collections::HashSet::new();
-    // 240 cases (120 before ADR-0031 R's table ops, 150 before C1's copies took part of the structural slot, 180 before #779/#781 moved the stream: 91 accepted)
-    for _ in 0..240 {
-        let case = structural_case_s().new_tree(&mut runner).unwrap().current();
+    // the structural arm drawn more often (#791): 100 cases (240 on the oracles' generator)
+    for _ in 0..100 {
+        let case = focused_case_s(Some(Focus::Structural)).new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|o| matches!(o, GenOp::Structural(_))).count();
         let p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
         accepted += p.struct_log.len();
         kinds.extend(p.struct_log.iter().map(|(_, o)| (o.axis == super::model::Axis::Row, o.insert, o.sheet)));
     }
+    println!("structural ops drawn {drawn}, accepted {accepted}, kinds {}", kinds.len());
     assert!(drawn >= 150 && accepted >= 100 && drawn - accepted >= 1, "drawn {drawn}, accepted {accepted}");
     assert!(kinds.len() >= 6, "{kinds:?}");
 }
@@ -1932,21 +2016,22 @@ fn a_delete_of_b2_after_its_thread_is_removed() {
 }
 
 /// #761: the structural generator reaches the path above (on the deterministic seed, 10 of
-/// 300 cases, and 5 to 11 on seven ChaCha seeds; with the removal at `B2` taken out, or only
-/// inserts at `B2`, none).
+/// 300 cases over every fixture, and 5 to 11 on seven ChaCha seeds; #791: 28 of 240 on the
+/// Thread fixture only; with the removal at `B2` taken out, or only inserts at `B2`, or the
+/// Thread fixture's cases not split, none).
 #[test]
 fn the_structural_generator_removes_b2s_thread_before_a_delete_of_b2() {
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
     let mut reached = 0;
-    // 800 cases: #779's generator arm moved the stream (3 of 300 there); the floor is unchanged
-    for _ in 0..800 {
-        let case = structural_case_s().new_tree(&mut runner).unwrap().current();
+    // the Thread fixture only (#791): 240 cases (300 over every fixture)
+    for _ in 0..240 {
+        let case = focused_case_s(Some(Focus::Thread)).new_tree(&mut runner).unwrap().current();
         let p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
         reached += u32::from(removes_b2s_thread_then_deletes_b2(&p));
     }
-    println!("B2's thread removed before a delete of B2 in {reached} of 800 cases");
+    println!("B2's thread removed before a delete of B2 in {reached} of 240 cases");
     assert!(reached >= 4, "reached in {reached} cases");
 }
 
@@ -1988,7 +2073,11 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
     let mut families = std::collections::HashSet::new();
     let mut full: HashMap<&'static str, u32> = HashMap::new();
     let mut content = 0;
-    let mut carried = FaultQueue::new();
+    // #791: a fault of every step waits from the first case (a draw's fault joins behind them), so
+    // each step fires early instead of on the stream's first draw of it (`RangeFeature` first
+    // fired past case 384 without them); that `fault_s` draws every step is floored in
+    // `the_oracles_generators_draw_every_arm` (PR #805 M2)
+    let mut carried: FaultQueue = (0..ALL_STEPS.len() as u8).map(|k| (0, k, k % 2 == 0)).collect();
     // ADR-0039 G-W7 added a barrier arm: the deterministic stream moved, the floors need more cases
     for _ in 0..640 {
         let case = keyed_case_s().new_tree(&mut runner).unwrap().current();
@@ -2078,9 +2167,9 @@ fn the_structural_generator_draws_name_ops() {
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
     let (mut drawn, mut logged) = (0, 0);
-    // 160 cases (128 before ADR-0031 R's table ops took part of the structural slot)
-    for _ in 0..200 {
-        let case = structural_case_s().new_tree(&mut runner).unwrap().current();
+    // the name arm drawn more often (#791): 100 cases (200 on the oracles' generator)
+    for _ in 0..100 {
+        let case = focused_case_s(Some(Focus::Names)).new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|op| matches!(op, GenOp::Names(_))).count();
         let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
         logged += p.j.log().iter().filter(|l| matches!(l.op, crate::journal::op::Op::Names(_))).count();
@@ -2104,8 +2193,9 @@ fn the_structural_generator_draws_tab_colour_ops() {
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
     let (mut drawn, mut logged, mut with_sheet_ops) = (0, 0, 0);
-    for _ in 0..128 {
-        let case = structural_case_s().new_tree(&mut runner).unwrap().current();
+    // the tab colour arm drawn more often (#791): 100 cases (128 on the oracles' generator)
+    for _ in 0..100 {
+        let case = focused_case_s(Some(Focus::TabColor)).new_tree(&mut runner).unwrap().current();
         let n = case.ops.iter().filter(|op| matches!(op, GenOp::Barrier(BGen::TabColor { .. }))).count();
         drawn += n;
         let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
@@ -2139,8 +2229,9 @@ fn the_structural_generator_draws_copies() {
     let is_copy = |op: &GenOp| matches!(op, GenOp::SheetOp(g) if g.kind % 10 >= 8);
     let (mut drawn, mut logged, mut of_session, mut with_guids, mut pending, mut marks) = (0, 0, 0, 0, 0, 0);
     let copies = || crate::journal::copy::COPIES.with(std::cell::Cell::get);
-    for _ in 0..640 {
-        let case = structural_case_s().new_tree(&mut runner).unwrap().current();
+    // the copy arm drawn more often (#791): 240 cases (640 on the oracles' generator)
+    for _ in 0..240 {
+        let case = focused_case_s(Some(Focus::Copy)).new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|op| is_copy(op)).count();
         // the live appends only: `finish` and the rebuild replay the same copies (m4)
         let before = copies();
@@ -2182,10 +2273,10 @@ fn the_structural_generator_draws_table_renames() {
     let is_rename = |op: &GenOp| matches!(op, GenOp::Table(g) if (1..=6).contains(&(g.kind % 8)));
     let (mut drawn, mut renames, mut columns, mut headers) = (0, 0, 0, 0);
     let full_before = super::rebase::full_outcomes();
-    // 480 cases (320 before #761 split the Thread fixture's cases and ADR-0039 G-W7 added a
-    // barrier arm: column renames fell under the floor at 320)
-    for _ in 0..480 {
-        let case = structural_case_s().new_tree(&mut runner).unwrap().current();
+    // the table arm drawn more often (#791): 320 cases (480 on the oracles' generator, where
+    // column renames sat at the floor)
+    for _ in 0..320 {
+        let case = focused_case_s(Some(Focus::Table)).new_tree(&mut runner).unwrap().current();
         drawn += case.ops.iter().filter(|op| is_rename(op)).count();
         let mut p = drive(&case, &mut Tally::default(), &mut FaultQueue::new());
         for l in p.j.log() {
@@ -2216,10 +2307,13 @@ fn the_generator_accepts_every_part_two_barrier_kind() {
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
-    let ops = prop::collection::vec(bgen2_s().prop_map(GenOp::Barrier), 12..=40);
+    // #791: table ops on `Table1`..`Table3` drawn more often, so a removal or edit finds the
+    // table an add made (once or twice in 64 cases on `bgen2_s` alone): 96 cases
+    let table = (0u8..4, 0u8..3).prop_map(|(kind, r)| BGen::Table { kind, r });
+    let ops = prop::collection::vec(prop_oneof![6 => bgen2_s(), 1 => table].prop_map(GenOp::Barrier), 12..=40);
     let mut tally = Tally::default();
     let mut carried = FaultQueue::new();
-    for _ in 0..64 {
+    for _ in 0..96 {
         let ops = ops.new_tree(&mut runner).unwrap().current();
         let case = Case { fx: Fx::Oracle("A1:C5"), ops, fault: None };
         let mut p = drive(&case, &mut tally, &mut carried);
