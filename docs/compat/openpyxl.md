@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=30, known=20, unsupported=2, fail=0 (total 52)
+pass=30, known=22, unsupported=0, fail=0 (total 52)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -42,8 +42,8 @@ pass=30, known=20, unsupported=2, fail=0 (total 52)
 | c31_date_before_1899 | known | dates before 1899-12-31 are refused (InvalidInputError, date out of range); upstream writes them |
 | c32_big_int | pass |  |
 | c33_negative_timedelta | known | a negative timedelta is refused (ValueError); upstream writes it |
-| c34_data_only_session_formula | unsupported | writing a formula to a data_only workbook is not supported by ooxml_rs.openpyxl (M1) |
-| c35_data_only_save | unsupported | saving a data_only workbook (formulas -> values) is not supported by ooxml_rs.openpyxl (M1) |
+| c34_data_only_session_formula | known | compat raises UnsupportedFeatureError: data_only workbook (ADR section 10) |
+| c35_data_only_save | known | compat raises UnsupportedFeatureError: data_only workbook (ADR section 10) |
 | c36_float_integral | known | a float with an integral value reads back as int: the file does not keep the type |
 | c37_move_sheet_offsets | pass |  |
 | c38_foreign_worksheet | known | upstream leaves an empty 'Sheet Copy' behind before raising; ooxml-rs refuses without any change |

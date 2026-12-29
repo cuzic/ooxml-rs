@@ -84,7 +84,7 @@ impl FieldSpec {
     }
 }
 
-fn quote(argument: &str) -> Result<String> {
+pub(crate) fn quote(argument: &str) -> Result<String> {
     if argument.trim().is_empty()
         || argument.contains(QUOTES)
         || argument.contains('\\')
@@ -511,7 +511,7 @@ where
     Ok(())
 }
 
-fn marker(run: &mut LensMut<'_, Run>, kind: &str, dirty: bool) -> Result<()> {
+pub(crate) fn marker(run: &mut LensMut<'_, Run>, kind: &str, dirty: bool) -> Result<()> {
     let mut field_char = run.insert::<FieldChar>()?;
     field_char.set_attr(FieldChar::ATTR_W_FLD_CHAR_TYPE, kind)?;
     if dirty {
