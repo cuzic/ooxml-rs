@@ -5,6 +5,7 @@ import os
 
 OUT = os.environ["OUT"]
 FIXDIR = os.environ["FIXDIR"]
+KNOWN_UNSUPPORTED = "ColumnDimension.font"  # ADR-0039 section 10: ColumnDimension fields other than width/height/hidden
 
 from openpyxl.workbook import Workbook
 from openpyxl.styles import Font, Fill

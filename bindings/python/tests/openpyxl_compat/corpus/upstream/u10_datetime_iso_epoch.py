@@ -5,6 +5,7 @@ import os
 
 OUT = os.environ["OUT"]
 FIXDIR = os.environ["FIXDIR"]
+KNOWN_UNSUPPORTED = "iso_dates"  # ADR-0039 section 6/10: outside the M1 feature list, fails closed (M2 candidate)
 
 import openpyxl
 wb = openpyxl.Workbook()

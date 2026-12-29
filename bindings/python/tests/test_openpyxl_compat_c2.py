@@ -110,7 +110,7 @@ def test_values_validate_and_are_immutable():
     with pytest.raises(TypeError):
         Border(left="thin")
     p = PatternFill(fill_type="solid", start_color="FF0000")
-    assert p.patternType == "solid" and p.fgColor == "00FF0000" and p.fill_type == "solid" and PatternFill("none").patternType is None
+    assert p.patternType == "solid" and p.fgColor.rgb == "00FF0000" and p.fill_type == "solid" and PatternFill("none").patternType is None
     assert Side(border_style="thin").style == "thin"
     assert Alignment(wrap_text=True).wrapText is True and Alignment().indent == 0
     for v in (p, Side(), Border(), Alignment()):

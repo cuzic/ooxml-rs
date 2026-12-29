@@ -5,6 +5,7 @@ import os
 
 OUT = os.environ["OUT"]
 FIXDIR = os.environ["FIXDIR"]
+KNOWN_UNSUPPORTED = "Workbook.template"  # ADR-0039 section 6/10: outside the M1 feature list, fails closed (M2 candidate)
 
 # Adapted: 'document.xlsx' -> a fixture; saved to OUT (the extension is not forced, see the doc).
 FIXTURE = "poi/70005-countifs.xlsx"

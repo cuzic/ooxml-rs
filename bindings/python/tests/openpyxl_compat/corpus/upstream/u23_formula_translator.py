@@ -5,6 +5,7 @@ import os
 
 OUT = os.environ["OUT"]
 FIXDIR = os.environ["FIXDIR"]
+KNOWN_UNSUPPORTED = "Translator"  # ADR-0039 section 6/10: outside the M1 feature list, fails closed (M2 candidate)
 
 # Adapted: `ws` is a new worksheet with B2:E7 filled (the doc assumes it).
 import openpyxl

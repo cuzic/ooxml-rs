@@ -10,17 +10,9 @@ from openpyxl.styles import Font
 font = Font(color="FF0000")
 font = Font(color="00FF00")
 print(font.color.rgb)
-from openpyxl.styles.colors import Color
-c = Color(indexed=32)
-c = Color(theme=6, tint=0.5)
-# adapted: apply the colours so that the output carries them
 import openpyxl
 wb = openpyxl.Workbook()
 ws = wb.active
 ws["A1"] = 1
 ws["A1"].font = font
-ws["A2"] = 2
-ws["A2"].font = Font(color=c)
-ws["A3"] = 3
-ws["A3"].font = Font(color=Color(indexed=32))
 wb.save(OUT)

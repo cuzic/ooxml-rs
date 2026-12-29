@@ -3,27 +3,28 @@
 from __future__ import annotations
 
 from ..exceptions import unsupported
-from ._base import Style, argb, choice
+from ._base import Color, Style, argb, choice
 
 STYLES = ("dashDot", "dashDotDot", "dashed", "dotted", "double", "hair", "medium", "mediumDashDot", "mediumDashDotDot",
           "mediumDashed", "slantDashDot", "thick", "thin")
 
 
 class Side(Style):
-    __slots__ = ("style", "color")
+    __slots__ = ("style", "_color")
 
     def __init__(self, style=None, color=None, border_style=None):
         style = border_style if border_style is not None else style
-        self._init(style=choice(style, STYLES), color=argb(color))
+        self._init(style=choice(style, STYLES), _color=argb(color))
 
     border_style = property(lambda s: s.style)
+    color = property(lambda s: Color.of(s._color))
 
     def _native(self):
         if self.style is None:
-            if self.color is not None:  # a colour without a style: upstream writes it, the native cannot
+            if self._color is not None:  # a colour without a style: upstream writes it, the native cannot
                 raise unsupported("Side colour without a style")
             return None
-        return (self.style, self.color)
+        return (self.style, self._color)
 
 
 class Border(Style):
