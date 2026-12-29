@@ -31,7 +31,7 @@ round 1 の M1 と m1 はどちらも直っている。`p_calc_chain` は main �
   - `p_cache` の `live_base` を `formula_cells(false)` にする（#792 の waive が戻る）: `the_flag_clause_is_judged_on_a_copy` と `a_base_with_copied_formulas_waives_no_clause` が落ちる。
   - どちらも PR 本文の表どおり。3 本ともそれぞれ別の変異で落ちる。
 - **`Doc::calc_chain` の `pub(crate)`**: `Doc` は `journal/tests/predicates.rs` にあり、`journal/mod.rs:39` の `#[cfg(test)] mod tests;` の中なので、
-  テスト以外のビルドには現れない。同じ構造体のほかのフィールドも `pub(crate)` を使っていて、可視性の漏れは無い。
+  テスト以外のビルドには現れない（`pub(crate)` のフィールドはこれだけだが、テストモジュールの外へは漏れない）。
 - **他の open PR**: #815 が `journal/tests/mod.rs` に触るが、round 1 のとおり hunk は重ならない。
 
 ## 手元で回したもの
