@@ -476,7 +476,7 @@ test('slide background refusals record nothing', async () => {
     assert.throws(() => { slide.background = { color: 'FF0000', [key]: 'x' }; },
       refusal('UNSUPPORTED_OPTION', 'slide.background', key));
   }
-  for (const value of [null, 'FF0000', 42, []]) {
+  for (const value of ['FF0000', 42, []]) {
     assert.throws(() => { slide.background = value; },
       refusal('INVALID_VALUE', 'slide.background', 'options'));
   }
@@ -539,6 +539,31 @@ test('slide number zero sizes and TRBL margin order', async () => {
   assert.deepEqual((await plan2()).slides[0].slideNumber.body.insets, [0, 12700, 0, 0]);
 });
 
+// src/slide.ts:108-112,146-150: assigning null clears the setting.
+test('null clears slide background and slide number', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.background = { color: 'FF0000' };
+  slide.slideNumber = { x: 1 };
+  slide.background = null;
+  slide.slideNumber = null;
+  assert.equal(slide.background, null);
+  assert.equal(slide.slideNumber, null);
+  const [{ background, slideNumber }] = (await plan()).slides;
+  assert.deepEqual([background, slideNumber], [null, null]);
+});
+
+// src/gen-xml.ts:710-711,734: empty strings are falsy upstream, so unset.
+test('slide number empty w, h and fontFace behave as missing', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().slideNumber = { w: '', h: '', fontFace: '' };
+  pres.addSlide().slideNumber = { fontFace: '', color: 'FF0000' };
+  const [a, b] = (await plan()).slides.map(s => s.slideNumber);
+  assert.deepEqual(a.rect, { x: 0, y: 0, cx: 800000, cy: 300000 });
+  assert.deepEqual(a.run, { b: false });
+  assert.deepEqual(b.run, { sz: 1200, b: false, color: { rgb: 'FF0000' } });
+});
+
 // src/gen-xml.ts:734-735
 test('slide number zero font size behaves as missing', async () => {
   const { pres, plan } = fixture();
@@ -569,7 +594,7 @@ test('slide number refusals record nothing', async () => {
     assert.throws(() => { slide.slideNumber = { [key]: value }; },
       refusal('INVALID_VALUE', 'slide.slideNumber', key));
   }
-  assert.throws(() => { slide.slideNumber = null; },
+  assert.throws(() => { slide.slideNumber = 'x'; },
     refusal('INVALID_VALUE', 'slide.slideNumber', 'options'));
   assert.deepEqual(slide.slideNumber, { x: 1 });
   assert.deepEqual(await plan(), before);

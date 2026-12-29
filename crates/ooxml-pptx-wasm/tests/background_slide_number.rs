@@ -12,7 +12,7 @@ fn empty() -> Value {
     json!({"version":1,"base":null,"created":CREATED,"presentation":{"props":{}},"slides":[]})
 }
 
-static BASE: LazyLock<Vec<u8>> = LazyLock::new(|| build(None, &empty().to_string()).unwrap());
+static BASE: LazyLock<Vec<u8>> = LazyLock::new(|| build(None, &empty().to_string(), None).unwrap());
 static INFO: LazyLock<Value> = LazyLock::new(|| json!(inspect(&BASE).unwrap()));
 
 fn slide(info: &Value, i: usize, objects: Value) -> Value {
@@ -46,7 +46,7 @@ fn ph(i: usize, selector: Value) -> Value {
 
 fn refuse(text: &str, loaded: bool, code: &str, path: &str) {
     let bytes = BASE.clone();
-    let err = build(loaded.then_some(bytes.as_slice()), text).expect_err("unexpected success");
+    let err = build(loaded.then_some(bytes.as_slice()), text, None).expect_err("unexpected success");
     assert_eq!((err.code, err.path.as_str()), (code, path), "{err:?}");
     assert_eq!(bytes, *BASE);
 }
@@ -84,7 +84,7 @@ fn numbered() -> Value {
 
 #[test]
 fn background_and_slide_number() {
-    let bytes = build(None, &numbered().to_string()).unwrap();
+    let bytes = build(None, &numbered().to_string(), None).unwrap();
     let pres = Presentation::from_bytes(bytes).unwrap();
     let xml = |name| String::from_utf8(pres.package().read_part(name).unwrap()).unwrap();
     let first = xml("ppt/slides/slide1.xml");
@@ -93,7 +93,13 @@ fn background_and_slide_number() {
                   "algn=\"ctr\"", "anchor=\"b\"", "lIns=\"12700\"", "tIns=\"25400\"",
                   "rIns=\"38100\"", "bIns=\"50800\"", "sz=\"1400\"", "b=\"1\"",
                   "accent1", "<a:latin typeface=\"Arial\"", "<a:ea typeface=\"Arial\"", "<a:cs typeface=\"Arial\""] {
-        assert!(first.contains(token), "{token}: {first}");
+        // Search from the sldNum shape: the "Sample" shape also has b="1", Arial, accent1.
+        let from = if matches!(token, "sz=\"1400\"" | "b=\"1\"" | "accent1") || token.starts_with("<a:") {
+            first.find("sldNum").unwrap()
+        } else {
+            0
+        };
+        assert!(first[from..].contains(token), "{token}: {first}");
     }
     let second = xml("ppt/slides/slide2.xml");
     for token in ["sldNum", ">2<", "algn=\"l\""] {

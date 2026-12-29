@@ -27,6 +27,10 @@ deck.layout = "LAYOUT_WIDE";
 const slide: Slide = deck.addSlide();
 slide.background = { color: "112233", transparency: 25 };
 slide.slideNumber = { x: 1, y: 2, w: 3, h: 0.5, align: "right", fontSize: 14 };
+slide.background = null; // clears, as upstream
+slide.slideNumber = null;
+slide.background = { color: "112233" };
+slide.slideNumber = { x: 1 };
 const bg: SlideBackground | null = slide.background;
 const num: SlideNumberOptions | null = slide.slideNumber;
 // Getter results are deeply frozen; these must stay type errors.

@@ -154,8 +154,8 @@ export function slideNumberProp(input, size) {
   const rect = {
     x: o.x === undefined ? 0 : coordinate(o.x, size.cx, slideNumberApi, 'x'),
     y: o.y === undefined ? 0 : coordinate(o.y, size.cy, slideNumberApi, 'y'),
-    cx: o.w === undefined || o.w === 0 ? 800000 : coordinate(o.w, size.cx, slideNumberApi, 'w'),
-    cy: o.h === undefined || o.h === 0 ? 300000 : coordinate(o.h, size.cy, slideNumberApi, 'h'),
+    cx: o.w === undefined || o.w === 0 || o.w === '' ? 800000 : coordinate(o.w, size.cx, slideNumberApi, 'w'),
+    cy: o.h === undefined || o.h === 0 || o.h === '' ? 300000 : coordinate(o.h, size.cy, slideNumberApi, 'h'),
   };
   // src/gen-xml.ts:701,742-745: align defaults to 'left'; only the l/c/r
   // starts are honored ('justify' silently becomes 'l' upstream, ours
@@ -183,13 +183,15 @@ export function slideNumberProp(input, size) {
   // src/gen-xml.ts:734-739: the size/color/face block exists when fontFace,
   // fontSize or color is set, and its sz defaults to 12. A zero fontSize
   // behaves as missing (`|| 12`), as with text runs.
+  // An empty fontFace is falsy upstream (`fontFace || fontSize || color`, :734): unset.
+  const face = o.fontFace || undefined;
   const ink = o.color === undefined ? undefined : color(o.color, slideNumberApi, '');
   const sz = o.fontSize === undefined || o.fontSize === 0 ? undefined : fontSize(o.fontSize, slideNumberApi, 'fontSize');
   const run = {
-    sz: sz ?? (ink === undefined && o.fontFace === undefined ? undefined : 1200),
+    sz: sz ?? (ink === undefined && face === undefined ? undefined : 1200),
     b: o.bold ?? false,
     color: ink,
-    font: o.fontFace,
+    font: face,
   };
   const src = { ...o };
   if (Array.isArray(o.margin)) src.margin = [...o.margin];

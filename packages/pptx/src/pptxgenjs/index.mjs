@@ -57,13 +57,14 @@ function slideModel(record, size) {
     set hidden(value) { record.hidden = check(typeof value === 'boolean', 'slide.hidden', undefined, value); },
     get background() { return backgroundSrc; },
     set background(value) {
-      const { plan, src } = backgroundProp(value);
+      // null clears the setting, as upstream (src/slide.ts:108-112).
+      const { plan, src } = value === null ? { plan: null, src: null } : backgroundProp(value);
       record.background = plan;
       backgroundSrc = deepFreeze(src);
     },
     get slideNumber() { return slideNumberSrc; },
     set slideNumber(value) {
-      const { plan, src } = slideNumberProp(value, size);
+      const { plan, src } = value === null ? { plan: null, src: null } : slideNumberProp(value, size);
       record.slideNumber = plan;
       slideNumberSrc = deepFreeze(src);
     },
