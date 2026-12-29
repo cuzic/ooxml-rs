@@ -1690,7 +1690,7 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   (ii): Base `A1 = X1+1` (cached), `A2 = 5`, `C1 = A2*2` (`<v>10</v>`);
   `set_array_formula(A1, "X1:X2+1", A1:A2)` strips `C1` on both sides; the mutant "seed
   `Rect::cell` only" fails it. Dynamic arrays (sequential seeds anchor to the sheet's end) have
-  the same seed gap today; that is a separate Issue, not this op. The Journal supplies no cache
+  the same seed gap today; that is #845, not this op. The Journal supplies no cache
   (J1a (a)), so the `with_result` form stays `Unsupported`; constants already in the result
   cells stay as the sequential call leaves them (they read as the array's cached results until
   Excel recalculates; ADR-0039 § 10 lists it).
