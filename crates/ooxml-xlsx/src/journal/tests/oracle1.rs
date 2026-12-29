@@ -70,6 +70,8 @@ enum Where {
     Hot(usize),
     Grid(u32, u32),
     Sheet2(u32, u32),
+    /// The third sheet: the copy [`copy_writes_s`] places there (#817).
+    Sheet3(u32, u32),
     Earlier(usize),
 }
 
@@ -802,8 +804,16 @@ pub(super) fn focused_case_s(focus: Option<Focus>) -> impl Strategy<Value = Case
     let slot = if focus.is_some_and(|f| f != Focus::Thread) { 2 } else { 1 };
     fx.prop_flat_map(move |fx| {
         let op = move || prop_oneof![1 => keyed_op_s(), slot => struct_or_sheet_s(focus)];
+        // #817: a third of the cases splice in `copy_writes_s` at a random place
         let case = move |op: BoxedStrategy<GenOp>| {
-            (prop::collection::vec(op, 1..=10), fault_s()).prop_map(move |(ops, fault)| Case { fx, ops: with_table(ops), fault })
+            let block = prop::option::weighted(1.0 / 3.0, (copy_writes_s(), any::<prop::sample::Index>()));
+            (prop::collection::vec(op, 1..=10), fault_s(), block).prop_map(move |(mut ops, fault, block)| {
+                if let Some((block, at)) = block {
+                    let at = at.index(ops.len() + 1);
+                    ops.splice(at..at, block);
+                }
+                Case { fx, ops: with_table(ops), fault }
+            })
         };
         if !matches!(fx, Fx::Thread) {
             return case(op().boxed()).boxed();
@@ -818,6 +828,36 @@ pub(super) fn focused_case_s(focus: Option<Focus>) -> impl Strategy<Value = Case
         let b2 = prop_oneof![2 => op(), 1 => Just(GenOp::Barrier(BGen::Thread(THREAD_B2))), 1 => across].boxed();
         any::<bool>().prop_flat_map(move |at_b2| case(if at_b2 { b2.clone() } else { op().boxed() })).boxed()
     })
+}
+
+/// #817 (PR #783's probes): a write on `Sheet2!A1` (a Base formula on every fixture) or `B1`
+/// (empty), `Sheet2` copied to the third position as `Cp`, then writes on the same cell of the
+/// copy and of the source, in either order, so a copy's base formula-ness and the source's at the
+/// copy can differ. Formulas are drawn more often after the copy (round 3 M1 needs two).
+fn copy_writes_s() -> impl Strategy<Value = Vec<GenOp>> {
+    let lit = |formula: u32| {
+        prop_oneof![
+            formula => Just(Lit::Formula("1+1")),
+            1 => Just(Lit::Number(3.0)),
+            1 => Just(Lit::ClearValue),
+            1 => Just(Lit::RemoveFormula),
+        ]
+    };
+    (0u32..2, prop::option::weighted(0.8, lit(1)), lit(3), prop::option::weighted(0.75, lit(3)), any::<bool>()).prop_map(
+        |(c, before, on_copy, on_source, swapped)| {
+            let w = |w, l| GenOp::Content(w, Value::Lit(l));
+            let mut ops: Vec<GenOp> = before.map(|l| w(Where::Sheet2(0, c), l)).into_iter().collect();
+            // source 1, name 2: "Cp" at position 2 (on two sheets or more)
+            ops.push(GenOp::SheetOp(SheetG { kind: 8, which: 1, name: 2 }));
+            let mut after = vec![w(Where::Sheet3(0, c), on_copy)];
+            after.extend(on_source.map(|l| w(Where::Sheet2(0, c), l)));
+            if swapped {
+                after.reverse();
+            }
+            ops.extend(after);
+            ops
+        },
+    )
 }
 
 /// A keyed case with a chart sheet drawn in at a random place (J3e-a): the sources are
@@ -1080,6 +1120,7 @@ impl Resolver {
             }
             Where::Grid(r, c) => (0, CellIndex { row: *r, col: *c }),
             Where::Sheet2(r, c) => (1, CellIndex { row: *r, col: *c }),
+            Where::Sheet3(r, c) => (2, CellIndex { row: *r, col: *c }),
             Where::Earlier(i) if !self.targets.is_empty() => self.targets[i % self.targets.len()],
             Where::Earlier(_) => (0, at(self.fx.hot()[0])),
         };
@@ -1331,7 +1372,7 @@ impl Resolver {
     /// A position on `Sheet1` (`write_cells` is one sheet's call).
     fn place_on_sheet1(&mut self, w: &Where) -> (usize, CellIndex) {
         let w = match w {
-            Where::Sheet2(r, c) => Where::Grid(*r, *c),
+            Where::Sheet2(r, c) | Where::Sheet3(r, c) => Where::Grid(*r, *c),
             w => w.clone(),
         };
         let p = self.place(&w);
@@ -1892,6 +1933,7 @@ fn the_oracles_generators_draw_every_arm() {
         for op in &case.ops {
             let arm = match op {
                 GenOp::Structural(_) => "structural",
+                GenOp::Content(Where::Sheet3(..), _) => "copy writes",
                 GenOp::SheetOp(g) if g.kind % 10 >= 8 => "copy",
                 GenOp::Names(_) => "name",
                 GenOp::Barrier(BGen::TabColor { .. }) => "tab colour",
@@ -1911,6 +1953,7 @@ fn the_oracles_generators_draw_every_arm() {
         ("tab colour", 50),
         ("table rename", 35),
         ("column rename", 35),
+        ("copy writes", 55),
         ("B2's thread", 20),
     ] {
         let got = n.get(arm).copied().unwrap_or(0);
@@ -2258,6 +2301,27 @@ fn the_structural_generator_draws_copies() {
     assert!(drawn - logged >= 10, "refused copies {}", drawn - logged);
     assert!(pending >= 5, "copies with the source's recorded strips {pending}");
     assert!(marks >= 10, "copies with inherited marks {marks}");
+}
+
+/// #817: `copy_writes_s` alone on each fixture copies `Sheet2` and its writes land (the copy at
+/// the third position, where `Where::Sheet3` writes), so a change of the copy's name or position
+/// does not turn the arm into refusals.
+#[test]
+fn the_copy_writes_land_on_the_copy() {
+    use crate::journal::op::{Op, SheetLogged};
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+    let mut runner = TestRunner::deterministic();
+    for fx in [Fx::Oracle("A1:C5"), Fx::Position, Fx::Group, Fx::Thread] {
+        for _ in 0..6 {
+            let ops = copy_writes_s().new_tree(&mut runner).unwrap().current();
+            let mut tally = Tally::default();
+            let mut p = drive(&Case { fx, ops: ops.clone(), fault: None }, &mut tally, &mut FaultQueue::new());
+            let copied = p.j.log().iter().any(|l| matches!(&l.op, Op::Sheet { call: SheetLogged::Copy { .. }, .. }));
+            assert!(copied && tally.refused == 0 && tally.ok == ops.len() as u32 - 1, "{fx:?} {ops:?}");
+            p.finish();
+        }
+    }
 }
 
 /// ADR-0031 R: the structural generator draws table renames; a floor of them is logged (table
