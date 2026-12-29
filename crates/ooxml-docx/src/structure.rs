@@ -1252,6 +1252,73 @@ impl<'a> Section<'a> {
     pub fn raw(&self) -> &'a RawNode {
         self.raw
     }
+
+    /// The section's direct properties as [SectionFormat] (the inverse of
+    /// [Document::format_section]). Read-only. An absent attribute or element
+    /// is `Prop::Keep`; so is a value that cannot be read (non-numeric, an
+    /// unknown enum word, or a group that lacks a required field, such as a
+    /// `w:pgMar` without all seven margins). Never panics, never `Prop::Clear`.
+    pub fn format(&self) -> SectionFormat {
+        let child = |n: &'static str| self.raw.elements().find(|e| e.is(w(n)));
+        let num = |e: &RawNode, a: &'static str| e.attr(w(a)).and_then(|v| v.trim().parse::<i64>().ok());
+        let page_size = child("pgSz").and_then(|e| {
+            Some(PageSize {
+                width: num(e, "w")?.try_into().ok()?,
+                height: num(e, "h")?.try_into().ok()?,
+                orientation: match e.attr(w("orient")) {
+                    Some("portrait") => Some(Orientation::Portrait),
+                    Some("landscape") => Some(Orientation::Landscape),
+                    _ => None,
+                },
+            })
+        });
+        let margins = child("pgMar").and_then(|e| {
+            Some(PageMargins {
+                top: num(e, "top")?.try_into().ok()?,
+                right: num(e, "right")?.try_into().ok()?,
+                bottom: num(e, "bottom")?.try_into().ok()?,
+                left: num(e, "left")?.try_into().ok()?,
+                header: num(e, "header")?.try_into().ok()?,
+                footer: num(e, "footer")?.try_into().ok()?,
+                gutter: num(e, "gutter")?.try_into().ok()?,
+            })
+        });
+        let kind = child("type").and_then(|e| match e.attr(w("val"))? {
+            "nextPage" => Some(SectionBreak::NextPage),
+            "continuous" => Some(SectionBreak::Continuous),
+            "evenPage" => Some(SectionBreak::EvenPage),
+            "oddPage" => Some(SectionBreak::OddPage),
+            _ => None,
+        });
+        let columns = child("cols").and_then(|e| {
+            let flag = |a: &'static str, default: bool| e.attr(w(a)).map_or(Some(default), ooxml_core::value::parse_on_off);
+            let widths = e.elements().filter(|c| c.is(w("col"))).map(|c| {
+                Some(Column { width: num(c, "w")?.try_into().ok()?, space: num(c, "space").and_then(|s| s.try_into().ok()) })
+            }).collect::<Option<Vec<_>>>()?;
+            Some(Columns {
+                count: if e.attr(w("num")).is_none() { 1 } else { num(e, "num")?.try_into().ok()? },
+                space: num(e, "space").and_then(|s| s.try_into().ok()),
+                separator: flag("sep", false)?,
+                equal_width: flag("equalWidth", true)?,
+                widths,
+            })
+        });
+        let numbering = child("pgNumType");
+        fn prop<T>(v: Option<T>) -> Prop<T> {
+            v.map_or(Prop::Keep, Prop::Set)
+        }
+        SectionFormat {
+            page_size: prop(page_size),
+            margins: prop(margins),
+            kind: prop(kind),
+            title_page: prop(child("titlePg").and_then(|e| e.attr(w("val")).map_or(Some(true), ooxml_core::value::parse_on_off))),
+            columns: prop(columns),
+            page_numbering: PageNumbering {
+                start: prop(numbering.and_then(|e| num(e, "start")?.try_into().ok())),
+                format: prop(numbering.and_then(|e| crate::NumberFormat::parse(e.attr(w("fmt"))?))),
+            },
+        }
+    }
 }
 
 // i64 covers both signed margins and the full unsigned twips range.

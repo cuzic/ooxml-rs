@@ -54,8 +54,20 @@ pub struct SectionInfo {
 pub struct PageInfo {
     pub w: Option<i64>,
     pub h: Option<i64>,
-    pub orient: Option<String>,
-    pub margin: Vec<(String, i64)>,
+    pub orient: Option<&'static str>,
+    /// The object shape of the plan's `margin`; `None` unless all seven are present.
+    pub margin: Option<MarginInfo>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MarginInfo {
+    pub top: i64,
+    pub right: i64,
+    pub bottom: i64,
+    pub left: i64,
+    pub header: i64,
+    pub footer: i64,
+    pub gutter: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -100,13 +112,10 @@ fn facts(doc: &Document, sha256: String) -> DocInfo {
             name: s.name.map(str::to_owned),
         })
         .collect();
-    // Open question (du1): ooxml-docx has no public read API for numbering ids yet
-    // (ADR-0038 §6 forbids interpreting the numbering part here), so this stays
-    // empty until one lands.
-    let num_ids = vec![];
+    let num_ids = doc.numbering_ids().into_iter().map(i64::from).collect();
     // Distinct non-separator notes of the footnotes story, through public paragraph
     // containers only. A w:footnote without any paragraph has no public handle and
-    // is not counted (Open question, same as above).
+    // is not counted.
     let footnote_count = doc
         .stories()
         .filter(|s| s.id().kind() == StoryKind::Footnotes)
@@ -117,17 +126,28 @@ fn facts(doc: &Document, sha256: String) -> DocInfo {
         })
         .collect::<BTreeSet<_>>()
         .len();
-    // Open question (du1): ooxml-docx has no public bookmark listing yet, so this
-    // stays empty until one lands.
-    let bookmarks = vec![];
+    let bookmarks = doc.bookmark_names();
     let section = doc.section_count().checked_sub(1).map(|last| {
-        // Open question (du1): ooxml-docx has no public section page-size read API
-        // yet, so this stays None until one lands.
-        SectionInfo {
-            page: None,
-            headers: kinds(doc, StoryKind::Header, last),
-            footers: kinds(doc, StoryKind::Footer, last),
-        }
+        let f = doc.section(last).map(|s| s.format()).unwrap_or_default();
+        let size = if let docx::Prop::Set(z) = f.page_size { Some(z) } else { None };
+        let margin = if let docx::Prop::Set(m) = f.margins {
+            Some(MarginInfo {
+                top: m.top.into(), right: m.right.into(), bottom: m.bottom.into(), left: m.left.into(),
+                header: m.header.into(), footer: m.footer.into(), gutter: m.gutter.into(),
+            })
+        } else {
+            None
+        };
+        let page = (size.is_some() || margin.is_some()).then(|| PageInfo {
+            w: size.map(|z| z.width.into()),
+            h: size.map(|z| z.height.into()),
+            orient: size.and_then(|z| z.orientation).map(|o| match o {
+                docx::Orientation::Portrait => "portrait",
+                docx::Orientation::Landscape => "landscape",
+            }),
+            margin,
+        });
+        SectionInfo { page, headers: kinds(doc, StoryKind::Header, last), footers: kinds(doc, StoryKind::Footer, last) }
     });
     let errors: Vec<_> = doc.write_gates().iter().map(|e| GateError { code: e.kind(), message: e.to_string() }).collect();
     DocInfo {
