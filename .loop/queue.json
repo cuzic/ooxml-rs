@@ -1378,6 +1378,37 @@
       "history": []
     },
     {
+      "id": "dg13",
+      "spec": "docs/tasks/dg13.md",
+      "depends_on": [
+        "du1"
+      ],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx -p ooxml-docx-wasm --all-features && cargo clippy -p ooxml-docx -p ooxml-docx-wasm --all-targets --all-features -- -D warnings",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/structure.rs",
+        "crates/ooxml-docx/src/numbering.rs",
+        "crates/ooxml-docx/src/bookmarks.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/tests/**",
+        "crates/ooxml-docx-wasm/src/**",
+        "crates/ooxml-docx-wasm/tests/**",
+        "docs/adr/0011-docx-phase2-structure.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
       "id": "du2",
       "spec": "docs/tasks/du2.md",
       "depends_on": [
@@ -1671,7 +1702,8 @@
         "du5",
         "du6",
         "du9",
-        "du11"
+        "du11",
+        "dg13"
       ],
       "targets": [
         "codex",
