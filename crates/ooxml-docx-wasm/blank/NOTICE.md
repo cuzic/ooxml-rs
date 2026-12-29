@@ -3,8 +3,7 @@
 `blank.docx` is the output of `docx` 9.21.0 (https://github.com/dolanmiu/docx, MIT licence,
 Copyright (c) 2016 Dolan) for `new Document({ sections: [{ children: [] }] })`, normalized by
 `../normalize.py` (fixed dates, sequential ids, fixed zip times). `parts.txt` lists its parts.
-It contains no DTD or entity declarations. A later JS unit moves it to `crates/ooxml-docx-wasm/blank/`
-with this notice.
+It contains no DTD or entity declarations. It lives in `crates/ooxml-docx-wasm/blank/` (moved there by du1)
 
 The MIT licence of the upstream project:
 

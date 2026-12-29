@@ -641,3 +641,48 @@ All G1–G12 gaps are merged (#726 closed). M1's JS side is split into the loop 
     golden dumps
   - the Word-made fixture
   - opening the M1 outputs in Word (criterion 9)
+
+### M1 unit du1 (plan core)
+
+New crate `crates/ooxml-docx-wasm`: `inspect(bytes) -> DocInfo` and `build(base, plan) -> bytes`
+(native `ooxml_docx_wasm::{inspect, build}`; Wasm `inspect(bytes) -> string`, `build(base, plan) ->
+bytes`; a refusal is the JSON `{ code, path, message }`). The blank base moved here from the spike
+(`crates/ooxml-docx-wasm/blank/`, sha256 `f3a2813a…`); `build(None, plan)` opens it. Only
+ooxml-docx's public API is used, so no ooxml-docx change.
+
+- **Plan fields**: `version`, `base` (key required, `null` or `{sha256}`), `created`, `props`
+  (`title` `subject` `creator` `keywords` `description` `lastModifiedBy`), `sections[]` (exactly one:
+  `page {w,h,orient,margin{top,right,bottom,left,header,footer,gutter}}`, `type`, `titlePage`,
+  `blocks[]`). Blocks: `paragraph` (`style`, `pPr` `jc` `spacing{before,after,line,lineRule}`
+  `ind{left,right,firstLine,hanging}` `keepNext` `keepLines` `pageBreakBefore`, `inlines[]`).
+  Inlines: `run` (`text`, `rPr` `b` `i` `u` `strike` `color` `sz` `font{ascii,hAnsi,eastAsia,cs}`
+  `highlight`), `break {type: line|page|column}`, `tab`. `plan.schema.json` is generated from the
+  Rust types by a test (`OOXML_UPDATE_SCHEMA=1 cargo test -p ooxml-docx-wasm` rewrites it; the
+  default run fails if it is stale). `schemars` is a dev-dependency, so it is not in the Wasm.
+- **Refusals** (all before any change; `Err` returns no bytes and `base` is a borrowed slice):
+  `PlanTooLarge` (16 MiB, provisional as in ADR-0037), `InvalidPlan` (bad JSON, bad enum, array where an object is expected, bad `created`, `color`, empty run text, `w`
+  without `h`, `firstLine` with `hanging`, `lineRule` without `line`, zero or malformed sections),
+  `UnsupportedVersion`, `ValueOutOfRange` (both bounds; twips fields 0..=31680, signed ±31680, page
+  size 1..=31680, `sz` 1..=3276), `InvalidXmlChar` (any string in the plan), `BaseMismatch` (digest
+  differs, or a plan without `base` given a base and the reverse), `UnsupportedInUnit` (any field or kind outside this subset, e.g. a second
+  section; section settings on a base with several sections or without a trailing body section;
+  `settings` `styles` `abstractNums` `nums` `footnotes`, section `columns` `pageNumbers`
+  `headers` `footers`, `pPr` `numbering` `border` `shading` `tabs`; block kinds `table` `toc`;
+  inline kinds `image` `hyperlink` `bookmark` `field` `footnoteRef`). Errors raised while applying
+  carry ooxml-docx's `Error::kind()` as the code (for example `UnknownStyle` at `…/style`).
+- **Dates**: a blank document gets `created` as both `dcterms:created` and `dcterms:modified`; a
+  loaded base only gets `modified`, and only when a property was assigned (§ 4).
+- **`inspect`** returns `sha256`, `styles[{id,type,name}]`, `numIds` (empty for now, Open question
+  below), the last section's `page` (`null` for now, Open question below) and `headers`/`footers` kinds
+  (after inheritance, from public `SectionUse`), `bookmarks` (empty for now, Open question below),
+  `footnoteCount` (distinct non-separator notes of the footnotes story, through public paragraph
+  containers; a paragraph-less note is not counted) and `writeGate {ok, errors[{code,message}]}`.
+- **Open questions**: ooxml-docx has no public read API for numbering ids, bookmark names, or a
+  section's page size and margins, so `inspect` reports the empty value for those (§6 forbids
+  interpreting the parts here). Each needs a follow-up read API (a paragraph-less footnote needs one
+  too, for an exact count).
+- **Known differences**: a run with empty `text` is refused (upstream writes an empty run);
+  `\n` and `\t` inside `text` become `w:br` and `w:tab`, as ooxml-docx does everywhere.
+- **Wasm size** (S1 item 5, `cargo build --release --target wasm32-unknown-unknown -p
+  ooxml-docx-wasm`, the `.wasm` before wasm-bindgen or wasm-opt): 2,782,432 bytes raw, 751,428 bytes
+  gzip -9. Timings are measured when the JS entry exists (du3).
