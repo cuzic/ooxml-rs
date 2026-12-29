@@ -35,7 +35,7 @@ o = [HEAD, "",
      "各変異を当てた木で `cargo test -p ooxml-xlsx --all-features --lib --no-run` (opt-level 1) を作り、テストバイナリを PR モード "
      "(`OOXML_FULL_ORACLES` 未設定) で回し、生き残ったものだけ FULL モード (`OOXML_FULL_ORACLES=1`) で回す。範囲は part 1 と同じ lib テスト。"
      "テストバイナリは `cargo test` と同じくクレートのディレクトリで動かし (コミット済みの proptest-regressions が再生される)、"
-     "`PROPTEST_RNG_SEED=753` で proptest の乱数を固定する。変異なしのベースラインも同じ種で通るので、落ちたテストは変異が落としたもの。"
+     "`PROPTEST_RNG_SEED=1` で proptest の乱数を固定する (753 では `poi.rs` の網羅の assert が変異なしで落ちた)。変異なしのベースラインも同じ種で通るので、落ちたテストは変異が落としたもの。"
      "CI は種を固定しないので、ここで生き残った変異が CI の別の種で殺されることはある (逆も)。"
      "制限時間は PR 300 秒、FULL 900 秒 (`heavy.sh` の順番待ちを含まない)。timeout はテストが止まらないことを CI が検出するので「殺した」側に数える。"
      "ビルドが通らない変異は unviable (コンパイラが殺した) として結果から外す。", "",
