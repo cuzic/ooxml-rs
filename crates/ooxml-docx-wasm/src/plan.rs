@@ -649,6 +649,9 @@ mod tests {
             std::fs::write(path, &fresh).unwrap();
         }
         let committed = std::fs::read_to_string(path).expect("plan.schema.json is committed");
-        assert!(committed == fresh, "plan.schema.json is stale: run with OOXML_UPDATE_SCHEMA=1");
+        // Compare as JSON values: workspace feature unification can turn on serde_json's
+        // preserve_order, which changes key order but not the schema.
+        let parse = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        assert!(parse(&committed) == parse(&fresh), "plan.schema.json is stale: run with OOXML_UPDATE_SCHEMA=1");
     }
 }
