@@ -500,7 +500,14 @@ fn oracle8_on(base: &[u8], steps: &[Step], k: usize, save_at: Option<usize>) -> 
 }
 
 pub(super) fn cases() -> u32 {
-    std::env::var("OOXML_J3_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(256)
+    crate::journal::tests::case_count("OOXML_J3_CASES", 256)
+}
+
+/// `truncate.txt`'s Thread seed (`dfb30f1e…`), shrunk, at its `k`: the Thread fixture's draws
+/// changed in #761, so the seed no longer makes this case.
+#[test]
+fn truncate_after_a_copy_on_the_thread_fixture() {
+    oracle8(&super::oracle1::thread_copy_revert_case(), 3, None);
 }
 
 proptest! {
@@ -541,6 +548,9 @@ proptest! {
 /// cut at the end, an earlier save, a cut below the mark, structural ops.
 #[test]
 fn oracle8_generators_reach_every_kind_of_cut() {
+    if crate::journal::tests::skip_in_pr("oracle8_generators_reach_every_kind_of_cut") {
+        return;
+    }
     use proptest::strategy::{Strategy, ValueTree};
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();

@@ -759,7 +759,7 @@ fn copying_a_hidden_mark_refuses_only_when_creating_its_text_run() {
     }
 }
 
-use ooxml_docx::{BreakKind, Color, NewParagraph, NewRun, Prop, RunPiece};
+use ooxml_docx::{BreakKind, Color, NewParagraph, NewRun, RunPiece};
 
 fn rich_paragraph() -> NewParagraph {
     let mut first = NewRun::default();
@@ -920,4 +920,309 @@ fn rich_attribute_prefix_only_when_needed() {
     spec.runs[0].format.color = Prop::Keep;
     doc.insert_paragraph_with(Place::Before(p(0)), &spec).unwrap();
     assert_eq!(doc.paragraph(0).unwrap().text(), " A\tB\nend");
+}
+
+use ooxml_docx::{Orientation, PageMargins, PageSize, Prop, SectionFormat};
+
+fn section_format() -> SectionFormat {
+    SectionFormat {
+        page_size: Prop::Set(PageSize { width: 9000, height: 12000, orientation: Some(Orientation::Landscape) }),
+        margins: Prop::Set(PageMargins {
+            top: i32::MIN, right: 2, bottom: -3, left: 4, header: 5, footer: 6, gutter: u32::MAX,
+        }),
+        kind: Prop::Set(SectionBreak::EvenPage),
+        title_page: Prop::Set(true),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn section_format_twips_preserve_integer_spelling() {
+    let mut doc = open(concat!(
+        r#"<w:p/><w:sectPr><w:pgSz w:w=" 09000 " w:h="012000"/>"#,
+        r#"<w:pgMar w:top=" -0 " w:right="02" w:bottom="-03" w:left="04" "#,
+        r#"w:header="05" w:footer="06" w:gutter="04294967295"/></w:sectPr>"#,
+    ));
+    let bytes = doc.to_bytes().unwrap();
+    let mut format = SectionFormat {
+        page_size: Prop::Set(PageSize { width: 9000, height: 12000, orientation: None }),
+        margins: Prop::Set(PageMargins {
+            top: 0, right: 2, bottom: -3, left: 4, header: 5, footer: 6, gutter: u32::MAX,
+        }),
+        ..Default::default()
+    };
+    doc.format_section(0, &format).unwrap();
+    assert_eq!(doc.to_bytes().unwrap(), bytes);
+
+    let mut escaped = open(&body_of(&doc).replace(" 09000 ", "&#x9;09000&#xD;&#xA;"));
+    let original = escaped.to_bytes().unwrap();
+    escaped.format_section(0, &format).unwrap();
+    assert_eq!(escaped.to_bytes().unwrap(), original);
+
+    format.page_size = Prop::Set(PageSize { width: 9000, height: 12001, orientation: None });
+    format.margins = section_format().margins;
+    let expected = body_of(&doc).replace("012000", "12001").replace(" -0 \"", "-2147483648\"");
+    doc.format_section(0, &format).unwrap();
+    assert_eq!(body_of(&doc), expected);
+}
+
+#[test]
+fn section_format_locality() {
+    for count in [1, 3] {
+        let mut doc = open("<w:p/><w:p/><w:p/><w:sectPr><w:docGrid/></w:sectPr>");
+        for i in 0..count - 1 {
+            doc.insert_section_break(p(i), SectionBreak::Continuous).unwrap();
+        }
+        assert_eq!(doc.section_count(), count);
+        assert!(doc.section(count).is_none());
+        for i in 0..count {
+            let section = doc.section(i).unwrap();
+            assert_eq!(section.index(), i);
+            assert!(section.raw().is(ooxml_core::QName::new(W_NS, "sectPr")));
+            for f in [section_format(), SectionFormat {
+                kind: Prop::Clear, title_page: Prop::Clear, margins: Prop::Clear, page_size: Prop::Clear,
+                ..Default::default()
+            }] {
+                let old = body_of(&doc);
+                let start = old.match_indices("<w:sectPr").nth(i).unwrap().0;
+                let end = start + old[start..].find("</w:sectPr>").unwrap();
+                doc.format_section(i, &f).unwrap();
+                let new = body_of(&doc);
+                let (a, b, _) = diff_range(old.as_bytes(), new.as_bytes()).unwrap();
+                assert!(start <= a && b <= end);
+                let span = new[start..].split("</w:sectPr>").next().unwrap();
+                if f.kind == Prop::Clear {
+                    assert_eq!(span, "<w:sectPr><w:docGrid/>");
+                } else {
+                    for attr in ["evenPage", "landscape", "w:w=\"9000\"", "w:h=\"12000\"", "w:titlePg",
+                        "w:top=\"-2147483648\"", "w:bottom=\"-3\"", "w:gutter=\"4294967295\""] {
+                        assert!(span.contains(attr), "{span}");
+                    }
+                }
+                let bytes = doc.to_bytes().unwrap();
+                doc = Document::from_bytes(bytes.clone()).unwrap();
+                doc.format_section(i, &f).unwrap();
+                assert_eq!(doc.to_bytes().unwrap(), bytes);
+            }
+        }
+    }
+}
+
+#[test]
+fn section_format_preserves_extensions() {
+    let refs = r#"<w:headerReference w:type="default" r:id="rId1"/><w:headerReference w:type="first" r:id="rId2"/>"#;
+    let ext = r#"<w:docGrid/><x:a xmlns:x="urn:test" attr='a'/>"#;
+    let mut doc = open(&format!(r#"<w:p/><w:sectPr>{refs}<w:pgSz w:code='42' w:orient="portrait"/>{ext}</w:sectPr>"#));
+    doc.format_section(0, &section_format()).unwrap();
+    doc.format_section(0, &SectionFormat {
+        page_size: Prop::Set(PageSize { width: 1, height: 2, orientation: None }),
+        title_page: Prop::Set(false),
+        ..Default::default()
+    }).unwrap();
+    let body = body_of(&doc);
+    assert!(!body.contains("orient"));
+    for kept in [refs, ext, "w:code=\"42\"", "evenPage", "w:pgMar", "w:titlePg w:val=\"0\""] {
+        assert!(body.contains(kept), "{body}");
+    }
+}
+
+fn edit_section(d: &mut Document) -> Result<(), Error> {
+    d.format_section(0, &section_format())
+}
+
+#[test]
+fn section_format_bad_index() {
+    let mut doc = open("<w:p/><w:sectPr/>");
+    assert_matches!(refused(&mut doc, |d| d.format_section(1, &section_format())), Error::NoSuchSection(1));
+}
+
+#[test]
+fn section_format_missing() {
+    let mut doc = open("<w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:p/>");
+    assert_eq!(doc.section_count(), 1);
+    assert_matches!(refused(&mut doc, |d| d.format_section(1, &section_format())), Error::NoSectionProperties);
+}
+
+#[test]
+fn section_format_nested() {
+    for (a, b) in [
+        ("<w:tbl><w:tr><w:tc>", "</w:tc></w:tr></w:tbl>"),
+        ("<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>"),
+    ] {
+        let mut doc = open(&format!("{a}<w:p><w:pPr><w:sectPr/></w:pPr></w:p>{b}<w:sectPr/>"));
+        assert_eq!(doc.section_count(), 0);
+        assert!(doc.section(0).is_none());
+        assert_matches!(refused(&mut doc, edit_section), Error::UnsupportedContext { .. });
+    }
+}
+
+#[test]
+fn section_format_tracked() {
+    let mut doc = open("<w:p/><w:sectPr><w:sectPrChange/></w:sectPr>");
+    assert_matches!(refused(&mut doc, edit_section), Error::TrackedPropertyChange { .. });
+}
+
+#[test]
+fn section_format_duplicate() {
+    for name in ["type", "pgMar", "pgSz", "titlePg", "docGrid"] {
+        let mut doc = open(&format!("<w:p/><w:sectPr><w:{name}/><w:{name}/></w:sectPr>"));
+        assert_matches!(refused(&mut doc, edit_section), Error::DuplicateProperty { .. });
+    }
+}
+
+#[test]
+fn section_format_namespace() {
+    let xml = format!(r#"<document xmlns="{W_NS}"><body><p/><sectPr/></body></document>"#);
+    let mut doc = Document::from_bytes(package(&xml, &[])).unwrap();
+    assert_matches!(refused(&mut doc, edit_section), Error::Core(CoreError::NamespaceNotInScope(_)));
+}
+
+#[test]
+fn section_format_gate() {
+    let mut doc = open(r#"<w:p><w:fldSimple w:instr="SEQ x"/></w:p><w:sectPr/>"#);
+    assert_matches!(refused(&mut doc, edit_section), Error::StaleFieldRisk { .. });
+}
+
+use ooxml_docx::{Column, Columns, NumberFormat, PageNumbering};
+
+fn equal_columns() -> Columns {
+    Columns { count: 2, space: Some(720), separator: true, equal_width: true, widths: vec![] }
+}
+
+#[test]
+fn section_format_columns_and_restart() {
+    let build = || {
+        let mut doc = open(r#"<w:p/><w:p/><w:sectPr><w:pgNumType w:start="9"/><w:docGrid/></w:sectPr>"#);
+        doc.insert_section_break(p(0), SectionBreak::Continuous).unwrap();
+        let before = body_of(&doc);
+        assert_eq!(before.matches("w:start=").count(), 1);
+        let start = before.rfind("<w:sectPr").unwrap();
+        let end = before.rfind("</w:sectPr>").unwrap();
+        let mut f = SectionFormat {
+            columns: Prop::Set(equal_columns()),
+            page_numbering: PageNumbering { start: Prop::Set(0), format: Prop::Set(NumberFormat::UpperRoman) },
+            ..Default::default()
+        };
+        doc.format_section(1, &f).unwrap();
+        let after = body_of(&doc);
+        let (a, b, _) = diff_range(before.as_bytes(), after.as_bytes()).unwrap();
+        assert!(start <= a && b <= end);
+        assert!(after[start..].contains(r#"<w:pgNumType w:start="0" w:fmt="upperRoman"/><w:cols w:num="2" w:space="720" w:sep="1" w:equalWidth="1"/><w:docGrid/>"#), "{after}");
+        f.columns = Prop::Set(Columns {
+            count: 3, space: None, separator: false, equal_width: false,
+            widths: (1..=3).map(|width| Column { width, space: (width == 1).then_some(20) }).collect(),
+        });
+        doc.format_section(1, &f).unwrap();
+        let bytes = doc.to_bytes().unwrap();
+        let mut doc = Document::from_bytes(bytes.clone()).unwrap();
+        let xml = body_of(&doc);
+        assert!(xml.contains(r#"<w:cols w:num="3" w:equalWidth="0"><w:col w:w="1" w:space="20"/><w:col w:w="2"/><w:col w:w="3"/></w:cols>"#), "{xml}");
+        doc.format_section(1, &f).unwrap();
+        assert_eq!(doc.to_bytes().unwrap(), bytes);
+        f.columns = Prop::Clear;
+        f.page_numbering = PageNumbering { start: Prop::Clear, format: Prop::Clear };
+        doc.format_section(1, &f).unwrap();
+        let xml = body_of(&doc);
+        assert!(!xml[start..].contains("pgNumType"));
+        assert!(!xml.contains("w:cols"));
+        bytes
+    };
+    assert_eq!(build(), build());
+}
+
+#[test]
+fn section_format_equal_columns_attribute_changes() {
+    // M1: equal-width cols have no w:col children, so only the attribute comparison sees these changes.
+    let mut doc = open("<w:p/><w:sectPr/>");
+    let set = |doc: &mut Document, columns| {
+        doc.format_section(0, &SectionFormat { columns: Prop::Set(columns), ..Default::default() }).unwrap();
+        body_of(doc)
+    };
+    assert!(set(&mut doc, equal_columns()).contains(r#"<w:cols w:num="2" w:space="720" w:sep="1" w:equalWidth="1"/>"#));
+    for (columns, want) in [
+        (Columns { count: 3, ..equal_columns() }, r#"<w:cols w:num="3" w:space="720" w:sep="1" w:equalWidth="1"/>"#),
+        (Columns { count: 3, separator: false, ..equal_columns() }, r#"<w:cols w:num="3" w:space="720" w:equalWidth="1"/>"#),
+        (Columns { count: 3, separator: false, space: Some(360), ..equal_columns() }, r#"<w:cols w:num="3" w:space="360" w:equalWidth="1"/>"#),
+    ] {
+        let xml = set(&mut doc, columns);
+        assert!(xml.contains(want), "{xml}");
+        assert_eq!(xml.matches("<w:cols").count(), 1);
+    }
+}
+
+#[test]
+fn section_format_same_start_with_whitespace_is_noop() {
+    // m1: an existing w:start=" 9" already means 9, so Set(9) leaves the bytes alone.
+    let mut doc = open(r#"<w:p/><w:sectPr><w:pgNumType w:start=" 9"/></w:sectPr>"#);
+    let before = doc.to_bytes().unwrap();
+    let f = SectionFormat { page_numbering: PageNumbering { start: Prop::Set(9), format: Prop::Keep }, ..Default::default() };
+    doc.format_section(0, &f).unwrap();
+    assert_eq!(doc.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn section_format_number_attributes() {
+    use Prop::{Clear, Keep, Set};
+    for extra in ["", r#" w:chapStyle="3""#] {
+        let mut doc = open(&format!("<w:p/><w:sectPr><w:pgNumType{extra}/></w:sectPr>"));
+        for (start, format, number, style) in [
+            (Set(i32::MAX as u32), Keep, true, false),
+            (Keep, Set(NumberFormat::LowerRoman), true, true),
+            (Clear, Keep, false, true),
+            (Set(i32::MAX as u32), Keep, true, true),
+            (Keep, Clear, true, false),
+            (Clear, Keep, false, false),
+        ] {
+            let f = SectionFormat { page_numbering: PageNumbering { start, format }, ..Default::default() };
+            doc.format_section(0, &f).unwrap();
+            let xml = body_of(&doc);
+            assert_eq!(xml.contains("w:pgNumType"), number || style || !extra.is_empty());
+            assert_eq!(xml.contains(r#"w:start="2147483647""#), number);
+            assert_eq!(xml.contains(r#"w:fmt="lowerRoman""#), style);
+            assert!(xml.contains(extra));
+        }
+    }
+}
+
+#[test]
+fn section_format_invalid_columns_and_start() {
+    let col = Column { width: 1, space: None };
+    for columns in [
+        Columns { count: 0, ..equal_columns() },
+        Columns { equal_width: false, widths: vec![col], ..equal_columns() },
+        Columns { widths: vec![col; 2], ..equal_columns() },
+        Columns { count: 46, equal_width: false, widths: vec![col; 46], ..equal_columns() },
+    ] {
+        let mut doc = open("<w:p/><w:sectPr/>");
+        let f = SectionFormat { columns: Prop::Set(columns), ..section_format() };
+        assert_matches!(refused(&mut doc, |d| d.format_section(0, &f)), Error::InvalidValue { .. });
+    }
+    let mut doc = open("<w:p/><w:sectPr/>");
+    let mut f = section_format();
+    f.page_numbering.start = Prop::Set(i32::MAX as u32 + 1);
+    assert_matches!(refused(&mut doc, |d| d.format_section(0, &f)), Error::InvalidValue { .. });
+}
+
+#[test]
+fn section_format_column_limits_and_number_content() {
+    let mut doc = open(r#"<w:p/><w:sectPr><w:pgNumType w:start="1"><x:a xmlns:x="urn:test"/></w:pgNumType></w:sectPr>"#);
+    for columns in [
+        Columns { count: 45, equal_width: false, widths: vec![Column { width: 10, space: None }; 45], ..equal_columns() },
+        Columns { count: u16::MAX, ..equal_columns() },
+    ] {
+        let f = SectionFormat {
+            columns: Prop::Set(columns),
+            page_numbering: PageNumbering { start: Prop::Clear, format: Prop::Keep },
+            ..Default::default()
+        };
+        doc.format_section(0, &f).unwrap();
+        let xml = body_of(&doc);
+        assert!(xml.contains(r#"<w:pgNumType><x:a xmlns:x="urn:test"/></w:pgNumType>"#), "{xml}");
+        let bytes = doc.to_bytes().unwrap();
+        doc.format_section(0, &f).unwrap();
+        assert_eq!(doc.to_bytes().unwrap(), bytes);
+    }
+    let xml = body_of(&doc);
+    assert!(xml.contains(r#"w:num="65535""#));
+    assert!(!xml.contains("<w:col "));
 }

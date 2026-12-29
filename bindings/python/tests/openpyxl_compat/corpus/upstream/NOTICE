@@ -1,0 +1,54 @@
+openpyxl documentation examples (corpus/upstream)
+=================================================
+
+Source: the openpyxl 3.1.5 documentation,
+https://openpyxl.readthedocs.io/en/3.1.5/ (reST sources:
+https://foss.heptapod.net/openpyxl/openpyxl/-/tree/3.1.5/doc), pages tutorial, usage,
+simple_formulae, datetime, styles, editing_worksheets and formula. Each case file names its page,
+section and URL in its header comment.
+
+The files are ADAPTED, not verbatim: they save to the path in the OUT environment variable,
+read input workbooks from reference/fixtures/xlsx (FIXDIR) or build them in the script instead of
+the documentation's sample.xlsx / document.xlsx, and add a few lines the documentation leaves
+implicit (a grid to edit, a save). Adaptations are noted in comments. `print` is wrapped into
+record() by runner.py (ADR-0039 section 9).
+
+Snippets not vendored
+- tutorial: pip/checkout shell commands; the 100x100 `ws.cell` loop (a memory warning); the
+  "The following will fail" xlsm/xltm block (error demonstration needing xlsm inputs).
+- usage: the bar chart half (openpyxl.chart, outside M1).
+- styles: `a1.font.italic = True` (marked doctest: +SKIP, an error demonstration); the list of
+  builtin style names (not code).
+- simple_formulae: ws.array_formulae / ws.table_formulae (prose only).
+- editing_worksheets: none.
+
+Not vendored: outside M1 (pages): charts/, images, pivot, validation, worksheet_tables, comments,
+rich_text, optimized (write_only), pandas, filters, print_settings, protection, formatting
+(conditional formatting), defined_names, workbook_custom_doc_props, worksheet_properties.
+
+openpyxl licence (LICENCE.rst of openpyxl 3.1.5)
+------------------------------------------------
+
+This software is under the MIT Licence
+======================================
+
+Copyright (c) 2010 openpyxl
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

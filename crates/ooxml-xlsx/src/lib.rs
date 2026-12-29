@@ -83,6 +83,8 @@ mod journal;
 #[cfg(test)]
 mod mutant_hooks;
 #[cfg(test)]
+mod mutant_env;
+#[cfg(test)]
 mod read_counts;
 #[cfg(test)]
 mod wasm_guard;
@@ -142,7 +144,7 @@ pub use workbook::{CalcPolicy, Workbook};
 pub use validation::{ErrorStyle, Validation, ValidationOperator, ValidationRuleAttributes, ValidationType};
 pub use condfmt::{CfOperator, CfRemoval, Cfvo, ExtendedDataBar, ExtendedDataBarThreshold, ExtendedIconRule, IconSetValues, Rule, RuleKind};
 pub use hyperlink::{HyperlinkInfo, Link, LinkOptions, hyperlink_address};
-pub use layout::{ColumnRange, HeaderFooter, Margins, Orientation, Pane, PaneState, PageSetup, PrintOptions, RowDimension, RowPageBreak};
+pub use layout::{ColumnRange, LineStyle, HeaderFooter, Margins, Orientation, Pane, PaneState, PageSetup, PrintOptions, RowDimension, RowPageBreak};
 pub use formula::future::add_future_prefixes;
 /// Text and optional font for one rich-text run.
 pub type RichTextRun = (String, Option<Font>);

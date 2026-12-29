@@ -385,6 +385,17 @@ paragraph or after a given run.
   checks, so no image is inserted inside a field result, a revision or a content control.
 - **Gates:** W1 and W3. W2 per ADR-0007 §6 with a new **structure** column (§10).
 
+#### Post-acceptance note: image options and BMP（ADR-0038 G8）
+
+`insert_image_with` takes `ImageOptions` with size, alt text, signed i32 rotation
+(in 60,000ths of a degree) and horizontal and vertical flips. JS converts and normalizes
+degrees. Rust omits zero rotation and false flips on `pic:spPr/a:xfrm`, preserving
+`insert_image` output. BMP (`BM`, `image/bmp`, `.bmp`) uses BITMAPINFOHEADER dimensions
+(absolute height for top-down rows) and PNG-style pixels-per-metre rounding.
+Truncated headers and nonpositive widths or zero heights yield `UnsupportedImage`.
+Table cells use their containing story's relationships. Headers, footers, footnotes
+and endnotes each relate to the shared media from their own part.
+
 ### 4. Hyperlinks
 
 - **External:** `w:hyperlink r:id` with a new relationship (`…/hyperlink`,
@@ -641,6 +652,39 @@ appends a `w:style` to `styles.xml`:
 - **Missing styles part** (POI 4 files): created with `docDefaults` from a fixed minimal
   template. The template is not specified here; the owner question goes together with
   `Document::new()`.
+
+#### Post-acceptance note — built-in styles and more style options（ADR-0038 G7, part 1）
+
+`Document::add_builtin_style` omits `customStyle` and accepts names from the fixed English
+list in `styles.rs` or the base’s latent exceptions, ignoring case. Other names return
+`InvalidValue` for "built-in style name". Custom styles still reject latent names. Both
+methods require a styles part and retain W1/W3, name uniqueness and id reservation checks.
+Callers resolve names with `style_ids_by_name` and pass ids. The optional `link` must
+resolve to the opposite kind (paragraph ↔ character), or returns `UnknownStyle` or
+`StyleTypeMismatch` for missing or wrong-kind ids. `StyleSpec` also takes `ui_priority`,
+`semi_hidden`, `unhide_when_used` and `quick_format`. Absent options are omitted. Boolean
+true writes an empty element and false writes `w:val="false"`. Use `quick_format: Some(true)`
+to preserve the former unconditional `qFormat`.
+
+#### Post-acceptance note — replace / remove styles, docDefaults（ADR-0038 G7, part 2）
+
+All three operations require a unique styles part and the full Style write gate (W1–W3).
+`replace_style` requires the same id and kind (paragraph or character), preserves attributes
+and children outside `StyleSpec`, and replaces all represented children in schema order.
+Name uniqueness excludes the target. Cyclic ancestry returns `StyleCycle`.
+Ancestry follows exact ids and rejects case-insensitive duplicates along the chain
+with `AmbiguousStyle`. Replacement refuses spec fields inside a style's
+`mc:AlternateContent` with `InvalidValue`, including fields omitted by the new spec.
+It also returns `InvalidValue` if any ancestor reached through the proposed chain
+contains `w:basedOn` in a direct `mc:AlternateContent` child. Styles defined inside
+direct `mc:AlternateContent` children of `w:styles` are followed when every branch
+agrees on the parent; disagreeing branches, or an id defined both directly and in a
+branch, return `AmbiguousStyle`. A `w:name` inside any branch counts toward
+`DuplicateStyleName`, excluding the replaced style itself.
+`remove_style` rejects default styles with `InvalidValue` and references in stories,
+styles, numbering or settings with `StyleInUse`. Neither operation rewrites references.
+`replace_doc_defaults` creates missing containers and writes both property sets from
+explicit values only. Empty property elements remain. All refusals preserve the input bytes.
 
 ### 9. Run splitting and paragraph insertion (the primitives the features share)
 
@@ -994,6 +1038,24 @@ Recorded with the implementation (`impl/docx-phase2`); additive or clarifying.
   - One image per story: 2,192 inserted.
   - After saving and reopening there was no panic, no reopen failure and no text mismatch.
 
+### ADR-0038 G4a — section formatting (§6)
+
+`Document::section_count` and `section(i)` number the explicit `w:p/w:pPr/w:sectPr`
+of direct body paragraphs from zero in document order, followed by the last body-level
+`w:sectPr`. A `Section` exposes its `index()` and `raw()` node. A missing final property
+element has no number (`NoSectionProperties` on an attempted edit there, otherwise
+`NoSuchSection` for an invalid index). A break inside a table or content control makes
+numbering unsupported (count zero, lookup None, edits refused with `UnsupportedContext`).
+
+`Document::format_section(i, &SectionFormat)` uses the structure gate. Each of
+`PageSize` (optional `Orientation`, dimensions never swapped), `PageMargins` (all seven
+twip values), `SectionBreak` and the title-page flag supports Keep, Set and Clear.
+An omitted orientation in a supplied size removes the attribute. Clearing the break
+type restores nextPage. Refuse tracked section properties (`TrackedPropertyChange`),
+duplicate singleton children (`DuplicateProperty`) and missing namespace bindings
+for new attributes (`NamespaceNotInScope`). Validate insertions before applying the
+edited part. No other section or registry changes.
+
 ## Sources
 
 - Spike: `spikes/docx-phase2/README.md`, `registries.py`, `needs.py` and, since revision 2,
@@ -1163,3 +1225,35 @@ with start overrides in level order. A missing or ambiguous definition gives
 starts exceeding i32::MAX and numeric references outside %1–%9 give
 `InvalidValue`. Invalid XML characters give `InvalidXmlChar`. Existing format,
 registry and write gate refusals apply before committing either operation.
+
+### ADR-0038 G4b — columns and page numbering (§6)
+
+`SectionFormat::columns` replaces or clears the entire `w:cols`. `Columns` writes
+the count and equal-width flag explicitly, an optional gap in twips and a
+separator when enabled. Unequal widths require one `Column` per column with
+its width and optional following gap in twips. Zero count, explicit widths
+for equal columns, a count mismatch or more than 45 explicit children
+(CT_Columns) give `InvalidValue`.
+
+`SectionFormat::page_numbering` uses `PageNumbering` to set or clear the
+start and `NumberFormat` independently, including after a section split.
+Starts above i32::MAX give `InvalidValue`. Clearing the last attribute removes
+`w:pgNumType` only when no other content except layout whitespace remains.
+
+### ADR-0038 G5 — creating section headers and footers
+
+`Document::add_header(section, kind)` and `add_footer` use the §10 structure gate
+and the explicit section numbering of `format_section`. Following §§1–2, stage a
+fresh WML part (one empty paragraph), its content type and main relationship,
+and the edited main tree in one registry plan. Try `word/header.xml` or
+`word/footer.xml` first and use numbered names on collision. Return the appended
+`StoryIndex` and recompute section uses, including inheritance until the next
+direct reference of that kind (ECMA-376 Part 1 §17.10.5). Replace only the id
+of a matching direct reference and retain the old part and relationship even
+if unused. When the section ends in a paragraph, a successful addition or
+replacement advances only that paragraph’s generation. Refusals leave all
+generations unchanged. First and even references do not enable titlePg or evenAndOddHeaders.
+
+Section lookup errors, sectPrChange, duplicate matching references, an unknown
+old relationship id, a new id already used in any main-part relationships
+attribute, Layer 2 errors and registry refusals leave the package unchanged.

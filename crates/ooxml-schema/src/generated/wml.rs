@@ -565,6 +565,27 @@ impl ooxml_core::EnumType for SectionMarkValues {
         self as usize
     }
 }
+/// `w:ST_PageOrientation` — PageOrientationValues.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PageOrientationValues {
+    /// `portrait`
+    Portrait,
+    /// `landscape`
+    Landscape,
+}
+impl ooxml_core::EnumType for PageOrientationValues {
+    const VALUES: &'static [&'static str] = &["portrait", "landscape"];
+    fn from_index(i: usize) -> Option<Self> {
+        match i {
+            0 => Some(Self::Portrait),
+            1 => Some(Self::Landscape),
+            _ => None,
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
 /// `w:ST_ChapterSep` — ChapterSeparatorValues.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChapterSeparatorValues {
@@ -8508,6 +8529,219 @@ impl<'a> ColorViewMut<'a> {
         self.0.remove_attr(Color::ATTR_W_THEME_SHADE)
     }
 }
+/// `w:CT_Column/w:col` — Single Column Definition.
+#[derive(Debug)]
+pub enum Column {}
+impl Column {
+    /// `w:w`
+    pub const ATTR_W_W: ooxml_core::QName = ooxml_core::QName::new(NS_W, "w");
+    /// `w:space`
+    pub const ATTR_W_SPACE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "space");
+}
+impl ooxml_core::ElementSpec for Column {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "col");
+    const SDK_NAME: &'static str = "w:CT_Column/w:col";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: Column::ATTR_W_W,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: Column::ATTR_W_SPACE,
+            ty: ooxml_core::SimpleType::String,
+            default: Some("0"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`Column`].
+#[derive(Clone, Debug)]
+pub struct ColumnView<'a>(pub ooxml_core::Lens<'a, Column>);
+impl<'a> ColumnView<'a> {
+    /// `w:w` — Column Width
+    pub fn width(&self) -> Option<&'a str> {
+        self.0.attr(Column::ATTR_W_W)
+    }
+    /// `w:space` — Space Before Following Column (default `0`)
+    pub fn space(&self) -> &'a str {
+        self.0.attr(Column::ATTR_W_SPACE).unwrap_or("0")
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`Column`]. Reads go through [`ColumnViewMut::as_view`].
+#[derive(Debug)]
+pub struct ColumnViewMut<'a>(pub ooxml_core::LensMut<'a, Column>);
+impl<'a> ColumnViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> ColumnView<'_> {
+        ColumnView(self.0.as_lens())
+    }
+    /// Sets `w:w` — Column Width
+    pub fn set_width(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(Column::ATTR_W_W, v)
+    }
+    /// Removes `w:w`.
+    pub fn remove_width(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(Column::ATTR_W_W)
+    }
+    /// Sets `w:space` — Space Before Following Column (default `0`)
+    pub fn set_space(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(Column::ATTR_W_SPACE, v)
+    }
+    /// Removes `w:space`.
+    pub fn remove_space(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(Column::ATTR_W_SPACE)
+    }
+}
+/// `w:CT_Columns/w:cols` — Defines the Columns Class.
+#[derive(Debug)]
+pub enum Columns {}
+impl Columns {
+    /// `w:equalWidth`
+    pub const ATTR_W_EQUAL_WIDTH: ooxml_core::QName = ooxml_core::QName::new(
+        NS_W,
+        "equalWidth",
+    );
+    /// `w:space`
+    pub const ATTR_W_SPACE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "space");
+    /// `w:num`
+    pub const ATTR_W_NUM: ooxml_core::QName = ooxml_core::QName::new(NS_W, "num");
+    /// `w:sep`
+    pub const ATTR_W_SEP: ooxml_core::QName = ooxml_core::QName::new(NS_W, "sep");
+}
+impl ooxml_core::ElementSpec for Columns {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "cols");
+    const SDK_NAME: &'static str = "w:CT_Columns/w:cols";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: Columns::ATTR_W_EQUAL_WIDTH,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: Columns::ATTR_W_SPACE,
+            ty: ooxml_core::SimpleType::String,
+            default: Some("720"),
+        },
+        ooxml_core::AttrSpec {
+            name: Columns::ATTR_W_NUM,
+            ty: ooxml_core::SimpleType::Int16,
+            default: Some("1"),
+        },
+        ooxml_core::AttrSpec {
+            name: Columns::ATTR_W_SEP,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "col")],
+                wildcard: None,
+                max_each: Some(45),
+                max_total: Some(45),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<Columns> for Column {}
+/// Read-only view of [`Columns`].
+#[derive(Clone, Debug)]
+pub struct ColumnsView<'a>(pub ooxml_core::Lens<'a, Columns>);
+impl<'a> ColumnsView<'a> {
+    /// `w:equalWidth` — Equal Column Widths
+    pub fn equal_width(&self) -> Result<Option<bool>, ooxml_core::AttrError> {
+        self.0.attr_parsed(Columns::ATTR_W_EQUAL_WIDTH, ooxml_core::value::parse_on_off)
+    }
+    /// `w:space` — Spacing Between Equal Width Columns (default `720`)
+    pub fn space(&self) -> &'a str {
+        self.0.attr(Columns::ATTR_W_SPACE).unwrap_or("720")
+    }
+    /// `w:num` — Number of Equal Width Columns (default `1`)
+    pub fn column_count(&self) -> Result<i16, ooxml_core::AttrError> {
+        self.0.attr_parsed_or(Columns::ATTR_W_NUM, "1", ooxml_core::value::parse_i16)
+    }
+    /// `w:sep` — Draw Line Between Columns
+    pub fn separator(&self) -> Result<Option<bool>, ooxml_core::AttrError> {
+        self.0.attr_parsed(Columns::ATTR_W_SEP, ooxml_core::value::parse_on_off)
+    }
+    /// `w:col` children in document order.
+    pub fn column_iter(&self) -> impl Iterator<Item = ColumnView<'a>> {
+        self.0.children::<Column>().map(ColumnView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`Columns`]. Reads go through [`ColumnsViewMut::as_view`].
+#[derive(Debug)]
+pub struct ColumnsViewMut<'a>(pub ooxml_core::LensMut<'a, Columns>);
+impl<'a> ColumnsViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> ColumnsView<'_> {
+        ColumnsView(self.0.as_lens())
+    }
+    /// Sets `w:equalWidth` — Equal Column Widths
+    pub fn set_equal_width(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(Columns::ATTR_W_EQUAL_WIDTH, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `w:equalWidth`.
+    pub fn remove_equal_width(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(Columns::ATTR_W_EQUAL_WIDTH)
+    }
+    /// Sets `w:space` — Spacing Between Equal Width Columns (default `720`)
+    pub fn set_space(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(Columns::ATTR_W_SPACE, v)
+    }
+    /// Removes `w:space`.
+    pub fn remove_space(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(Columns::ATTR_W_SPACE)
+    }
+    /// Sets `w:num` — Number of Equal Width Columns (default `1`)
+    pub fn set_column_count(&mut self, v: i16) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i16(v, |s| self.0.set_attr(Columns::ATTR_W_NUM, s))
+    }
+    /// Removes `w:num`.
+    pub fn remove_column_count(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(Columns::ATTR_W_NUM)
+    }
+    /// Sets `w:sep` — Draw Line Between Columns
+    pub fn set_separator(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(Columns::ATTR_W_SEP, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `w:sep`.
+    pub fn remove_separator(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(Columns::ATTR_W_SEP)
+    }
+    /// First `w:col` child matching `pred`, mutably.
+    pub fn column_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<ColumnViewMut<'_>> {
+        self.0.child_mut_by::<Column>(pred).map(ColumnViewMut)
+    }
+    /// Inserts a `w:col` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_column_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<ColumnViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<Column>(before).map(ColumnViewMut)
+    }
+    /// Appends a `w:col` at the end of its slot.
+    pub fn insert_column(&mut self) -> Result<ColumnViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<Column>().map(ColumnViewMut)
+    }
+    /// Removes the first `w:col` child.
+    pub fn remove_column(&mut self) -> bool {
+        self.0.remove::<Column>()
+    }
+}
 /// `w:CT_Comment/w:comment` — Comment Content.
 #[derive(Debug)]
 pub enum Comment {}
@@ -9325,6 +9559,96 @@ impl<'a> StartOverrideNumberingValueViewMut<'a> {
     /// Removes `w:val`.
     pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(StartOverrideNumberingValue::ATTR_W_VAL)
+    }
+}
+/// `w:CT_DocDefaults/w:docDefaults` — Document Default Paragraph and Run Properties.
+#[derive(Debug)]
+pub enum DocDefaults {}
+impl ooxml_core::ElementSpec for DocDefaults {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "docDefaults");
+    const SDK_NAME: &'static str = "w:CT_DocDefaults/w:docDefaults";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "rPrDefault")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "pPrDefault")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<DocDefaults> for ParagraphPropertiesDefault {}
+impl ooxml_core::ChildOf<DocDefaults> for RunPropertiesDefault {}
+/// Read-only view of [`DocDefaults`].
+#[derive(Clone, Debug)]
+pub struct DocDefaultsView<'a>(pub ooxml_core::Lens<'a, DocDefaults>);
+impl<'a> DocDefaultsView<'a> {
+    /// First `w:pPrDefault` child.
+    pub fn paragraph_properties_default(
+        &self,
+    ) -> Option<ParagraphPropertiesDefaultView<'a>> {
+        self.0.child::<ParagraphPropertiesDefault>().map(ParagraphPropertiesDefaultView)
+    }
+    /// First `w:rPrDefault` child.
+    pub fn run_properties_default(&self) -> Option<RunPropertiesDefaultView<'a>> {
+        self.0.child::<RunPropertiesDefault>().map(RunPropertiesDefaultView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`DocDefaults`]. Reads go through [`DocDefaultsViewMut::as_view`].
+#[derive(Debug)]
+pub struct DocDefaultsViewMut<'a>(pub ooxml_core::LensMut<'a, DocDefaults>);
+impl<'a> DocDefaultsViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> DocDefaultsView<'_> {
+        DocDefaultsView(self.0.as_lens())
+    }
+    /// First `w:pPrDefault` child, mutably.
+    pub fn paragraph_properties_default_mut(
+        &mut self,
+    ) -> Option<ParagraphPropertiesDefaultViewMut<'_>> {
+        self.0
+            .child_mut::<ParagraphPropertiesDefault>()
+            .map(ParagraphPropertiesDefaultViewMut)
+    }
+    /// Existing `w:pPrDefault` child, or a new one in schema position.
+    pub fn get_or_insert_paragraph_properties_default(
+        &mut self,
+    ) -> Result<ParagraphPropertiesDefaultViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<ParagraphPropertiesDefault>()
+            .map(ParagraphPropertiesDefaultViewMut)
+    }
+    /// Removes the first `w:pPrDefault` child.
+    pub fn remove_paragraph_properties_default(&mut self) -> bool {
+        self.0.remove::<ParagraphPropertiesDefault>()
+    }
+    /// First `w:rPrDefault` child, mutably.
+    pub fn run_properties_default_mut(
+        &mut self,
+    ) -> Option<RunPropertiesDefaultViewMut<'_>> {
+        self.0.child_mut::<RunPropertiesDefault>().map(RunPropertiesDefaultViewMut)
+    }
+    /// Existing `w:rPrDefault` child, or a new one in schema position.
+    pub fn get_or_insert_run_properties_default(
+        &mut self,
+    ) -> Result<RunPropertiesDefaultViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<RunPropertiesDefault>().map(RunPropertiesDefaultViewMut)
+    }
+    /// Removes the first `w:rPrDefault` child.
+    pub fn remove_run_properties_default(&mut self) -> bool {
+        self.0.remove::<RunPropertiesDefault>()
     }
 }
 /// `w:CT_DocProtect/w:documentProtection` — Document Editing Restrictions.
@@ -11114,6 +11438,229 @@ impl<'a> FooterView<'a> {
         self.0.raw()
     }
 }
+/// Mutable view of [`Footer`]. Reads go through [`FooterViewMut::as_view`].
+#[derive(Debug)]
+pub struct FooterViewMut<'a>(pub ooxml_core::LensMut<'a, Footer>);
+impl<'a> FooterViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> FooterView<'_> {
+        FooterView(self.0.as_lens())
+    }
+    /// First `w:bookmarkStart` child matching `pred`, mutably.
+    pub fn bookmark_start_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<BookmarkStartViewMut<'_>> {
+        self.0.child_mut_by::<BookmarkStart>(pred).map(BookmarkStartViewMut)
+    }
+    /// Inserts a `w:bookmarkStart` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_bookmark_start_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<BookmarkStartViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<BookmarkStart>(before).map(BookmarkStartViewMut)
+    }
+    /// Appends a `w:bookmarkStart` at the end of its slot.
+    pub fn insert_bookmark_start(
+        &mut self,
+    ) -> Result<BookmarkStartViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<BookmarkStart>().map(BookmarkStartViewMut)
+    }
+    /// Removes the first `w:bookmarkStart` child.
+    pub fn remove_bookmark_start(&mut self) -> bool {
+        self.0.remove::<BookmarkStart>()
+    }
+    /// First `w:bookmarkEnd` child matching `pred`, mutably.
+    pub fn bookmark_end_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<BookmarkEndViewMut<'_>> {
+        self.0.child_mut_by::<BookmarkEnd>(pred).map(BookmarkEndViewMut)
+    }
+    /// Inserts a `w:bookmarkEnd` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_bookmark_end_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<BookmarkEndViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<BookmarkEnd>(before).map(BookmarkEndViewMut)
+    }
+    /// Appends a `w:bookmarkEnd` at the end of its slot.
+    pub fn insert_bookmark_end(
+        &mut self,
+    ) -> Result<BookmarkEndViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<BookmarkEnd>().map(BookmarkEndViewMut)
+    }
+    /// Removes the first `w:bookmarkEnd` child.
+    pub fn remove_bookmark_end(&mut self) -> bool {
+        self.0.remove::<BookmarkEnd>()
+    }
+    /// First `w:commentRangeEnd` child matching `pred`, mutably.
+    pub fn comment_range_end_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<CommentRangeEndViewMut<'_>> {
+        self.0.child_mut_by::<CommentRangeEnd>(pred).map(CommentRangeEndViewMut)
+    }
+    /// Inserts a `w:commentRangeEnd` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_comment_range_end_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<CommentRangeEndViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<CommentRangeEnd>(before).map(CommentRangeEndViewMut)
+    }
+    /// Appends a `w:commentRangeEnd` at the end of its slot.
+    pub fn insert_comment_range_end(
+        &mut self,
+    ) -> Result<CommentRangeEndViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<CommentRangeEnd>().map(CommentRangeEndViewMut)
+    }
+    /// Removes the first `w:commentRangeEnd` child.
+    pub fn remove_comment_range_end(&mut self) -> bool {
+        self.0.remove::<CommentRangeEnd>()
+    }
+    /// First `w:commentRangeStart` child matching `pred`, mutably.
+    pub fn comment_range_start_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<CommentRangeStartViewMut<'_>> {
+        self.0.child_mut_by::<CommentRangeStart>(pred).map(CommentRangeStartViewMut)
+    }
+    /// Inserts a `w:commentRangeStart` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_comment_range_start_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<CommentRangeStartViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<CommentRangeStart>(before).map(CommentRangeStartViewMut)
+    }
+    /// Appends a `w:commentRangeStart` at the end of its slot.
+    pub fn insert_comment_range_start(
+        &mut self,
+    ) -> Result<CommentRangeStartViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<CommentRangeStart>().map(CommentRangeStartViewMut)
+    }
+    /// Removes the first `w:commentRangeStart` child.
+    pub fn remove_comment_range_start(&mut self) -> bool {
+        self.0.remove::<CommentRangeStart>()
+    }
+    /// First `w:p` child matching `pred`, mutably.
+    pub fn paragraph_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<ParagraphViewMut<'_>> {
+        self.0.child_mut_by::<Paragraph>(pred).map(ParagraphViewMut)
+    }
+    /// Inserts a `w:p` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_paragraph_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<ParagraphViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<Paragraph>(before).map(ParagraphViewMut)
+    }
+    /// Appends a `w:p` at the end of its slot.
+    pub fn insert_paragraph(
+        &mut self,
+    ) -> Result<ParagraphViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<Paragraph>().map(ParagraphViewMut)
+    }
+    /// Removes the first `w:p` child.
+    pub fn remove_paragraph(&mut self) -> bool {
+        self.0.remove::<Paragraph>()
+    }
+    /// First `w:del` child matching `pred`, mutably.
+    pub fn deleted_run_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<DeletedRunViewMut<'_>> {
+        self.0.child_mut_by::<DeletedRun>(pred).map(DeletedRunViewMut)
+    }
+    /// Inserts a `w:del` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_deleted_run_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<DeletedRunViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<DeletedRun>(before).map(DeletedRunViewMut)
+    }
+    /// Appends a `w:del` at the end of its slot.
+    pub fn insert_deleted_run(
+        &mut self,
+    ) -> Result<DeletedRunViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<DeletedRun>().map(DeletedRunViewMut)
+    }
+    /// Removes the first `w:del` child.
+    pub fn remove_deleted_run(&mut self) -> bool {
+        self.0.remove::<DeletedRun>()
+    }
+    /// First `w:ins` child matching `pred`, mutably.
+    pub fn inserted_run_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<InsertedRunViewMut<'_>> {
+        self.0.child_mut_by::<InsertedRun>(pred).map(InsertedRunViewMut)
+    }
+    /// Inserts a `w:ins` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_inserted_run_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<InsertedRunViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<InsertedRun>(before).map(InsertedRunViewMut)
+    }
+    /// Appends a `w:ins` at the end of its slot.
+    pub fn insert_inserted_run(
+        &mut self,
+    ) -> Result<InsertedRunViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<InsertedRun>().map(InsertedRunViewMut)
+    }
+    /// Removes the first `w:ins` child.
+    pub fn remove_inserted_run(&mut self) -> bool {
+        self.0.remove::<InsertedRun>()
+    }
+    /// First `w:sdt` child matching `pred`, mutably.
+    pub fn sdt_block_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<SdtBlockViewMut<'_>> {
+        self.0.child_mut_by::<SdtBlock>(pred).map(SdtBlockViewMut)
+    }
+    /// Inserts a `w:sdt` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_sdt_block_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<SdtBlockViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<SdtBlock>(before).map(SdtBlockViewMut)
+    }
+    /// Appends a `w:sdt` at the end of its slot.
+    pub fn insert_sdt_block(
+        &mut self,
+    ) -> Result<SdtBlockViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<SdtBlock>().map(SdtBlockViewMut)
+    }
+    /// Removes the first `w:sdt` child.
+    pub fn remove_sdt_block(&mut self) -> bool {
+        self.0.remove::<SdtBlock>()
+    }
+    /// First `w:tbl` child matching `pred`, mutably.
+    pub fn table_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<TableViewMut<'_>> {
+        self.0.child_mut_by::<Table>(pred).map(TableViewMut)
+    }
+    /// Inserts a `w:tbl` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_table_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<TableViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<Table>(before).map(TableViewMut)
+    }
+    /// Appends a `w:tbl` at the end of its slot.
+    pub fn insert_table(&mut self) -> Result<TableViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<Table>().map(TableViewMut)
+    }
+    /// Removes the first `w:tbl` child.
+    pub fn remove_table(&mut self) -> bool {
+        self.0.remove::<Table>()
+    }
+}
 /// `w:CT_HdrFtr/w:hdr` — Header.
 #[derive(Debug)]
 pub enum Header {}
@@ -11234,6 +11781,229 @@ impl<'a> HeaderView<'a> {
     /// The underlying raw node.
     pub fn raw(&self) -> &'a ooxml_core::RawNode {
         self.0.raw()
+    }
+}
+/// Mutable view of [`Header`]. Reads go through [`HeaderViewMut::as_view`].
+#[derive(Debug)]
+pub struct HeaderViewMut<'a>(pub ooxml_core::LensMut<'a, Header>);
+impl<'a> HeaderViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> HeaderView<'_> {
+        HeaderView(self.0.as_lens())
+    }
+    /// First `w:bookmarkStart` child matching `pred`, mutably.
+    pub fn bookmark_start_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<BookmarkStartViewMut<'_>> {
+        self.0.child_mut_by::<BookmarkStart>(pred).map(BookmarkStartViewMut)
+    }
+    /// Inserts a `w:bookmarkStart` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_bookmark_start_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<BookmarkStartViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<BookmarkStart>(before).map(BookmarkStartViewMut)
+    }
+    /// Appends a `w:bookmarkStart` at the end of its slot.
+    pub fn insert_bookmark_start(
+        &mut self,
+    ) -> Result<BookmarkStartViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<BookmarkStart>().map(BookmarkStartViewMut)
+    }
+    /// Removes the first `w:bookmarkStart` child.
+    pub fn remove_bookmark_start(&mut self) -> bool {
+        self.0.remove::<BookmarkStart>()
+    }
+    /// First `w:bookmarkEnd` child matching `pred`, mutably.
+    pub fn bookmark_end_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<BookmarkEndViewMut<'_>> {
+        self.0.child_mut_by::<BookmarkEnd>(pred).map(BookmarkEndViewMut)
+    }
+    /// Inserts a `w:bookmarkEnd` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_bookmark_end_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<BookmarkEndViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<BookmarkEnd>(before).map(BookmarkEndViewMut)
+    }
+    /// Appends a `w:bookmarkEnd` at the end of its slot.
+    pub fn insert_bookmark_end(
+        &mut self,
+    ) -> Result<BookmarkEndViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<BookmarkEnd>().map(BookmarkEndViewMut)
+    }
+    /// Removes the first `w:bookmarkEnd` child.
+    pub fn remove_bookmark_end(&mut self) -> bool {
+        self.0.remove::<BookmarkEnd>()
+    }
+    /// First `w:commentRangeEnd` child matching `pred`, mutably.
+    pub fn comment_range_end_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<CommentRangeEndViewMut<'_>> {
+        self.0.child_mut_by::<CommentRangeEnd>(pred).map(CommentRangeEndViewMut)
+    }
+    /// Inserts a `w:commentRangeEnd` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_comment_range_end_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<CommentRangeEndViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<CommentRangeEnd>(before).map(CommentRangeEndViewMut)
+    }
+    /// Appends a `w:commentRangeEnd` at the end of its slot.
+    pub fn insert_comment_range_end(
+        &mut self,
+    ) -> Result<CommentRangeEndViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<CommentRangeEnd>().map(CommentRangeEndViewMut)
+    }
+    /// Removes the first `w:commentRangeEnd` child.
+    pub fn remove_comment_range_end(&mut self) -> bool {
+        self.0.remove::<CommentRangeEnd>()
+    }
+    /// First `w:commentRangeStart` child matching `pred`, mutably.
+    pub fn comment_range_start_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<CommentRangeStartViewMut<'_>> {
+        self.0.child_mut_by::<CommentRangeStart>(pred).map(CommentRangeStartViewMut)
+    }
+    /// Inserts a `w:commentRangeStart` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_comment_range_start_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<CommentRangeStartViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<CommentRangeStart>(before).map(CommentRangeStartViewMut)
+    }
+    /// Appends a `w:commentRangeStart` at the end of its slot.
+    pub fn insert_comment_range_start(
+        &mut self,
+    ) -> Result<CommentRangeStartViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<CommentRangeStart>().map(CommentRangeStartViewMut)
+    }
+    /// Removes the first `w:commentRangeStart` child.
+    pub fn remove_comment_range_start(&mut self) -> bool {
+        self.0.remove::<CommentRangeStart>()
+    }
+    /// First `w:p` child matching `pred`, mutably.
+    pub fn paragraph_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<ParagraphViewMut<'_>> {
+        self.0.child_mut_by::<Paragraph>(pred).map(ParagraphViewMut)
+    }
+    /// Inserts a `w:p` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_paragraph_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<ParagraphViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<Paragraph>(before).map(ParagraphViewMut)
+    }
+    /// Appends a `w:p` at the end of its slot.
+    pub fn insert_paragraph(
+        &mut self,
+    ) -> Result<ParagraphViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<Paragraph>().map(ParagraphViewMut)
+    }
+    /// Removes the first `w:p` child.
+    pub fn remove_paragraph(&mut self) -> bool {
+        self.0.remove::<Paragraph>()
+    }
+    /// First `w:del` child matching `pred`, mutably.
+    pub fn deleted_run_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<DeletedRunViewMut<'_>> {
+        self.0.child_mut_by::<DeletedRun>(pred).map(DeletedRunViewMut)
+    }
+    /// Inserts a `w:del` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_deleted_run_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<DeletedRunViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<DeletedRun>(before).map(DeletedRunViewMut)
+    }
+    /// Appends a `w:del` at the end of its slot.
+    pub fn insert_deleted_run(
+        &mut self,
+    ) -> Result<DeletedRunViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<DeletedRun>().map(DeletedRunViewMut)
+    }
+    /// Removes the first `w:del` child.
+    pub fn remove_deleted_run(&mut self) -> bool {
+        self.0.remove::<DeletedRun>()
+    }
+    /// First `w:ins` child matching `pred`, mutably.
+    pub fn inserted_run_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<InsertedRunViewMut<'_>> {
+        self.0.child_mut_by::<InsertedRun>(pred).map(InsertedRunViewMut)
+    }
+    /// Inserts a `w:ins` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_inserted_run_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<InsertedRunViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<InsertedRun>(before).map(InsertedRunViewMut)
+    }
+    /// Appends a `w:ins` at the end of its slot.
+    pub fn insert_inserted_run(
+        &mut self,
+    ) -> Result<InsertedRunViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<InsertedRun>().map(InsertedRunViewMut)
+    }
+    /// Removes the first `w:ins` child.
+    pub fn remove_inserted_run(&mut self) -> bool {
+        self.0.remove::<InsertedRun>()
+    }
+    /// First `w:sdt` child matching `pred`, mutably.
+    pub fn sdt_block_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<SdtBlockViewMut<'_>> {
+        self.0.child_mut_by::<SdtBlock>(pred).map(SdtBlockViewMut)
+    }
+    /// Inserts a `w:sdt` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_sdt_block_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<SdtBlockViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<SdtBlock>(before).map(SdtBlockViewMut)
+    }
+    /// Appends a `w:sdt` at the end of its slot.
+    pub fn insert_sdt_block(
+        &mut self,
+    ) -> Result<SdtBlockViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<SdtBlock>().map(SdtBlockViewMut)
+    }
+    /// Removes the first `w:sdt` child.
+    pub fn remove_sdt_block(&mut self) -> bool {
+        self.0.remove::<SdtBlock>()
+    }
+    /// First `w:tbl` child matching `pred`, mutably.
+    pub fn table_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<TableViewMut<'_>> {
+        self.0.child_mut_by::<Table>(pred).map(TableViewMut)
+    }
+    /// Inserts a `w:tbl` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_table_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<TableViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<Table>(before).map(TableViewMut)
+    }
+    /// Appends a `w:tbl` at the end of its slot.
+    pub fn insert_table(&mut self) -> Result<TableViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<Table>().map(TableViewMut)
+    }
+    /// Removes the first `w:tbl` child.
+    pub fn remove_table(&mut self) -> bool {
+        self.0.remove::<Table>()
     }
 }
 /// `w:CT_HdrFtrRef/w:footerReference` — Footer Reference.
@@ -13956,6 +14726,58 @@ impl<'a> NumberingLevelReferenceViewMut<'a> {
         self.0.remove_attr(NumberingLevelReference::ATTR_W_VAL)
     }
 }
+/// `w:CT_NonNegativeShort/w:defaultTabStop` — Distance Between Automatic Tab Stops.
+#[derive(Debug)]
+pub enum DefaultTabStop {}
+impl DefaultTabStop {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for DefaultTabStop {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "defaultTabStop");
+    const SDK_NAME: &'static str = "w:CT_NonNegativeShort/w:defaultTabStop";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: DefaultTabStop::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Int16,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`DefaultTabStop`].
+#[derive(Clone, Debug)]
+pub struct DefaultTabStopView<'a>(pub ooxml_core::Lens<'a, DefaultTabStop>);
+impl<'a> DefaultTabStopView<'a> {
+    /// `w:val` — val
+    pub fn val(&self) -> Result<Option<i16>, ooxml_core::AttrError> {
+        self.0.attr_parsed(DefaultTabStop::ATTR_W_VAL, ooxml_core::value::parse_i16)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`DefaultTabStop`]. Reads go through [`DefaultTabStopViewMut::as_view`].
+#[derive(Debug)]
+pub struct DefaultTabStopViewMut<'a>(pub ooxml_core::LensMut<'a, DefaultTabStop>);
+impl<'a> DefaultTabStopViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> DefaultTabStopView<'_> {
+        DefaultTabStopView(self.0.as_lens())
+    }
+    /// Sets `w:val` — val
+    pub fn set_val(&mut self, v: i16) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i16(
+            v,
+            |s| self.0.set_attr(DefaultTabStop::ATTR_W_VAL, s),
+        )
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(DefaultTabStop::ATTR_W_VAL)
+    }
+}
 /// `w:CT_Num/w:num` — Numbering Definition Instance.
 #[derive(Debug)]
 pub enum NumberingInstance {}
@@ -14753,6 +15575,60 @@ impl<'a> CapsViewMut<'a> {
         self.0.remove_attr(Caps::ATTR_W_VAL)
     }
 }
+/// `w:CT_OnOff/w:docPartUnique` — Built-In Document Part.
+#[derive(Debug)]
+pub enum DocPartUnique {}
+impl DocPartUnique {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for DocPartUnique {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "docPartUnique");
+    const SDK_NAME: &'static str = "w:CT_OnOff/w:docPartUnique";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: DocPartUnique::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`DocPartUnique`].
+#[derive(Clone, Debug)]
+pub struct DocPartUniqueView<'a>(pub ooxml_core::Lens<'a, DocPartUnique>);
+impl<'a> DocPartUniqueView<'a> {
+    /// `w:val` — On/Off Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                DocPartUnique::ATTR_W_VAL,
+                "true",
+                ooxml_core::value::parse_on_off,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`DocPartUnique`]. Reads go through [`DocPartUniqueViewMut::as_view`].
+#[derive(Debug)]
+pub struct DocPartUniqueViewMut<'a>(pub ooxml_core::LensMut<'a, DocPartUnique>);
+impl<'a> DocPartUniqueViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> DocPartUniqueView<'_> {
+        DocPartUniqueView(self.0.as_lens())
+    }
+    /// Sets `w:val` — On/Off Value (default `true`)
+    pub fn set_val(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(DocPartUnique::ATTR_W_VAL, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(DocPartUnique::ATTR_W_VAL)
+    }
+}
 /// `w:CT_OnOff/w:dstrike` — Defines the DoubleStrike Class.
 #[derive(Debug)]
 pub enum DoubleStrike {}
@@ -14805,6 +15681,60 @@ impl<'a> DoubleStrikeViewMut<'a> {
     /// Removes `w:val`.
     pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(DoubleStrike::ATTR_W_VAL)
+    }
+}
+/// `w:CT_OnOff/w:evenAndOddHeaders` — Different Even/Odd Page Headers and Footers.
+#[derive(Debug)]
+pub enum EvenAndOddHeaders {}
+impl EvenAndOddHeaders {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for EvenAndOddHeaders {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "evenAndOddHeaders");
+    const SDK_NAME: &'static str = "w:CT_OnOff/w:evenAndOddHeaders";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: EvenAndOddHeaders::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`EvenAndOddHeaders`].
+#[derive(Clone, Debug)]
+pub struct EvenAndOddHeadersView<'a>(pub ooxml_core::Lens<'a, EvenAndOddHeaders>);
+impl<'a> EvenAndOddHeadersView<'a> {
+    /// `w:val` — On/Off Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                EvenAndOddHeaders::ATTR_W_VAL,
+                "true",
+                ooxml_core::value::parse_on_off,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`EvenAndOddHeaders`]. Reads go through [`EvenAndOddHeadersViewMut::as_view`].
+#[derive(Debug)]
+pub struct EvenAndOddHeadersViewMut<'a>(pub ooxml_core::LensMut<'a, EvenAndOddHeaders>);
+impl<'a> EvenAndOddHeadersViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> EvenAndOddHeadersView<'_> {
+        EvenAndOddHeadersView(self.0.as_lens())
+    }
+    /// Sets `w:val` — On/Off Value (default `true`)
+    pub fn set_val(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(EvenAndOddHeaders::ATTR_W_VAL, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(EvenAndOddHeaders::ATTR_W_VAL)
     }
 }
 /// `w:CT_OnOff/w:i` — Defines the Italic Class.
@@ -15299,6 +16229,60 @@ impl<'a> StrikeViewMut<'a> {
         self.0.remove_attr(Strike::ATTR_W_VAL)
     }
 }
+/// `w:CT_OnOff/w:titlePg` — Defines the TitlePage Class.
+#[derive(Debug)]
+pub enum TitlePage {}
+impl TitlePage {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for TitlePage {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "titlePg");
+    const SDK_NAME: &'static str = "w:CT_OnOff/w:titlePg";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: TitlePage::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`TitlePage`].
+#[derive(Clone, Debug)]
+pub struct TitlePageView<'a>(pub ooxml_core::Lens<'a, TitlePage>);
+impl<'a> TitlePageView<'a> {
+    /// `w:val` — On/Off Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                TitlePage::ATTR_W_VAL,
+                "true",
+                ooxml_core::value::parse_on_off,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`TitlePage`]. Reads go through [`TitlePageViewMut::as_view`].
+#[derive(Debug)]
+pub struct TitlePageViewMut<'a>(pub ooxml_core::LensMut<'a, TitlePage>);
+impl<'a> TitlePageViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> TitlePageView<'_> {
+        TitlePageView(self.0.as_lens())
+    }
+    /// Sets `w:val` — On/Off Value (default `true`)
+    pub fn set_val(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(TitlePage::ATTR_W_VAL, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(TitlePage::ATTR_W_VAL)
+    }
+}
 /// `w:CT_OnOff/w:trackRevisions` — Track Revisions to Document.
 #[derive(Debug)]
 pub enum TrackRevisions {}
@@ -15529,6 +16513,57 @@ impl<'a> PrimaryStyleViewMut<'a> {
         self.0.remove_attr(PrimaryStyle::ATTR_W_VAL)
     }
 }
+/// `w:CT_OnOffOnly/w:semiHidden` — Hide Style From Main User Interface.
+#[derive(Debug)]
+pub enum SemiHidden {}
+impl SemiHidden {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for SemiHidden {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "semiHidden");
+    const SDK_NAME: &'static str = "w:CT_OnOffOnly/w:semiHidden";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: SemiHidden::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <OnOffOnlyValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`SemiHidden`].
+#[derive(Clone, Debug)]
+pub struct SemiHiddenView<'a>(pub ooxml_core::Lens<'a, SemiHidden>);
+impl<'a> SemiHiddenView<'a> {
+    /// `w:val` — val
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, OnOffOnlyValues>> {
+        self.0.attr_enum(SemiHidden::ATTR_W_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`SemiHidden`]. Reads go through [`SemiHiddenViewMut::as_view`].
+#[derive(Debug)]
+pub struct SemiHiddenViewMut<'a>(pub ooxml_core::LensMut<'a, SemiHidden>);
+impl<'a> SemiHiddenViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> SemiHiddenView<'_> {
+        SemiHiddenView(self.0.as_lens())
+    }
+    /// Sets `w:val` — val
+    pub fn set_val(&mut self, v: OnOffOnlyValues) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(SemiHidden::ATTR_W_VAL, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(SemiHidden::ATTR_W_VAL)
+    }
+}
 /// `w:CT_OnOffOnly/w:tblHeader` — Defines the TableHeader Class.
 #[derive(Debug)]
 pub enum TableHeader {}
@@ -15578,6 +16613,57 @@ impl<'a> TableHeaderViewMut<'a> {
     /// Removes `w:val`.
     pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(TableHeader::ATTR_W_VAL)
+    }
+}
+/// `w:CT_OnOffOnly/w:unhideWhenUsed` — Remove Semi-Hidden Property When Style Is Used.
+#[derive(Debug)]
+pub enum UnhideWhenUsed {}
+impl UnhideWhenUsed {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for UnhideWhenUsed {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "unhideWhenUsed");
+    const SDK_NAME: &'static str = "w:CT_OnOffOnly/w:unhideWhenUsed";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: UnhideWhenUsed::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Enum(
+                <OnOffOnlyValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`UnhideWhenUsed`].
+#[derive(Clone, Debug)]
+pub struct UnhideWhenUsedView<'a>(pub ooxml_core::Lens<'a, UnhideWhenUsed>);
+impl<'a> UnhideWhenUsedView<'a> {
+    /// `w:val` — val
+    pub fn val(&self) -> Option<ooxml_core::EnumValue<'a, OnOffOnlyValues>> {
+        self.0.attr_enum(UnhideWhenUsed::ATTR_W_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`UnhideWhenUsed`]. Reads go through [`UnhideWhenUsedViewMut::as_view`].
+#[derive(Debug)]
+pub struct UnhideWhenUsedViewMut<'a>(pub ooxml_core::LensMut<'a, UnhideWhenUsed>);
+impl<'a> UnhideWhenUsedViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> UnhideWhenUsedView<'_> {
+        UnhideWhenUsedView(self.0.as_lens())
+    }
+    /// Sets `w:val` — val
+    pub fn set_val(&mut self, v: OnOffOnlyValues) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(UnhideWhenUsed::ATTR_W_VAL, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(UnhideWhenUsed::ATTR_W_VAL)
     }
 }
 /// `w:CT_P/w:p` — Defines the Paragraph Class.
@@ -17193,6 +18279,467 @@ impl<'a> PreviousParagraphPropertiesViewMut<'a> {
         self.0.remove::<Tabs>()
     }
 }
+/// `w:CT_PPrBaseStyleable/w:pPr` — Paragraph Properties.
+#[derive(Debug)]
+pub enum ParagraphPropertiesBaseStyle {}
+impl ooxml_core::ElementSpec for ParagraphPropertiesBaseStyle {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "pPr");
+    const SDK_NAME: &'static str = "w:CT_PPrBaseStyleable/w:pPr";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "keepNext")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "keepLines")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "pageBreakBefore")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "framePr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "widowControl")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "numPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "suppressLineNumbers")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "pBdr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "shd")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "tabs")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "suppressAutoHyphens")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "kinsoku")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "wordWrap")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "overflowPunct")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "topLinePunct")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "autoSpaceDE")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "autoSpaceDN")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "bidi")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "adjustRightInd")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "snapToGrid")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "spacing")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "ind")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "contextualSpacing")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "mirrorIndents")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "suppressOverlap")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "jc")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "textDirection")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "textAlignment")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "textboxTightWrap")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "outlineLvl")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<ParagraphPropertiesBaseStyle> for OutlineLevel {}
+impl ooxml_core::ChildOf<ParagraphPropertiesBaseStyle> for Indentation {}
+impl ooxml_core::ChildOf<ParagraphPropertiesBaseStyle> for Justification {}
+impl ooxml_core::ChildOf<ParagraphPropertiesBaseStyle> for NumberingProperties {}
+impl ooxml_core::ChildOf<ParagraphPropertiesBaseStyle> for BiDi {}
+impl ooxml_core::ChildOf<ParagraphPropertiesBaseStyle> for KeepLines {}
+impl ooxml_core::ChildOf<ParagraphPropertiesBaseStyle> for KeepNext {}
+impl ooxml_core::ChildOf<ParagraphPropertiesBaseStyle> for PageBreakBefore {}
+impl ooxml_core::ChildOf<ParagraphPropertiesBaseStyle> for WidowControl {}
+impl ooxml_core::ChildOf<ParagraphPropertiesBaseStyle> for ParagraphBorders {}
+impl ooxml_core::ChildOf<ParagraphPropertiesBaseStyle> for Shading {}
+impl ooxml_core::ChildOf<ParagraphPropertiesBaseStyle> for SpacingBetweenLines {}
+impl ooxml_core::ChildOf<ParagraphPropertiesBaseStyle> for Tabs {}
+/// Read-only view of [`ParagraphPropertiesBaseStyle`].
+#[derive(Clone, Debug)]
+pub struct ParagraphPropertiesBaseStyleView<'a>(
+    pub ooxml_core::Lens<'a, ParagraphPropertiesBaseStyle>,
+);
+impl<'a> ParagraphPropertiesBaseStyleView<'a> {
+    /// First `w:outlineLvl` child.
+    pub fn outline_level(&self) -> Option<OutlineLevelView<'a>> {
+        self.0.child::<OutlineLevel>().map(OutlineLevelView)
+    }
+    /// First `w:ind` child.
+    pub fn indentation(&self) -> Option<IndentationView<'a>> {
+        self.0.child::<Indentation>().map(IndentationView)
+    }
+    /// First `w:jc` child.
+    pub fn justification(&self) -> Option<JustificationView<'a>> {
+        self.0.child::<Justification>().map(JustificationView)
+    }
+    /// First `w:numPr` child.
+    pub fn numbering_properties(&self) -> Option<NumberingPropertiesView<'a>> {
+        self.0.child::<NumberingProperties>().map(NumberingPropertiesView)
+    }
+    /// First `w:bidi` child.
+    pub fn bi_di(&self) -> Option<BiDiView<'a>> {
+        self.0.child::<BiDi>().map(BiDiView)
+    }
+    /// First `w:keepLines` child.
+    pub fn keep_lines(&self) -> Option<KeepLinesView<'a>> {
+        self.0.child::<KeepLines>().map(KeepLinesView)
+    }
+    /// First `w:keepNext` child.
+    pub fn keep_next(&self) -> Option<KeepNextView<'a>> {
+        self.0.child::<KeepNext>().map(KeepNextView)
+    }
+    /// First `w:pageBreakBefore` child.
+    pub fn page_break_before(&self) -> Option<PageBreakBeforeView<'a>> {
+        self.0.child::<PageBreakBefore>().map(PageBreakBeforeView)
+    }
+    /// First `w:widowControl` child.
+    pub fn widow_control(&self) -> Option<WidowControlView<'a>> {
+        self.0.child::<WidowControl>().map(WidowControlView)
+    }
+    /// First `w:pBdr` child.
+    pub fn paragraph_borders(&self) -> Option<ParagraphBordersView<'a>> {
+        self.0.child::<ParagraphBorders>().map(ParagraphBordersView)
+    }
+    /// First `w:shd` child.
+    pub fn shading(&self) -> Option<ShadingView<'a>> {
+        self.0.child::<Shading>().map(ShadingView)
+    }
+    /// First `w:spacing` child.
+    pub fn spacing_between_lines(&self) -> Option<SpacingBetweenLinesView<'a>> {
+        self.0.child::<SpacingBetweenLines>().map(SpacingBetweenLinesView)
+    }
+    /// First `w:tabs` child.
+    pub fn tabs(&self) -> Option<TabsView<'a>> {
+        self.0.child::<Tabs>().map(TabsView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`ParagraphPropertiesBaseStyle`]. Reads go through [`ParagraphPropertiesBaseStyleViewMut::as_view`].
+#[derive(Debug)]
+pub struct ParagraphPropertiesBaseStyleViewMut<'a>(
+    pub ooxml_core::LensMut<'a, ParagraphPropertiesBaseStyle>,
+);
+impl<'a> ParagraphPropertiesBaseStyleViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> ParagraphPropertiesBaseStyleView<'_> {
+        ParagraphPropertiesBaseStyleView(self.0.as_lens())
+    }
+    /// First `w:outlineLvl` child, mutably.
+    pub fn outline_level_mut(&mut self) -> Option<OutlineLevelViewMut<'_>> {
+        self.0.child_mut::<OutlineLevel>().map(OutlineLevelViewMut)
+    }
+    /// Existing `w:outlineLvl` child, or a new one in schema position.
+    pub fn get_or_insert_outline_level(
+        &mut self,
+    ) -> Result<OutlineLevelViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<OutlineLevel>().map(OutlineLevelViewMut)
+    }
+    /// Removes the first `w:outlineLvl` child.
+    pub fn remove_outline_level(&mut self) -> bool {
+        self.0.remove::<OutlineLevel>()
+    }
+    /// First `w:ind` child, mutably.
+    pub fn indentation_mut(&mut self) -> Option<IndentationViewMut<'_>> {
+        self.0.child_mut::<Indentation>().map(IndentationViewMut)
+    }
+    /// Existing `w:ind` child, or a new one in schema position.
+    pub fn get_or_insert_indentation(
+        &mut self,
+    ) -> Result<IndentationViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Indentation>().map(IndentationViewMut)
+    }
+    /// Removes the first `w:ind` child.
+    pub fn remove_indentation(&mut self) -> bool {
+        self.0.remove::<Indentation>()
+    }
+    /// First `w:jc` child, mutably.
+    pub fn justification_mut(&mut self) -> Option<JustificationViewMut<'_>> {
+        self.0.child_mut::<Justification>().map(JustificationViewMut)
+    }
+    /// Existing `w:jc` child, or a new one in schema position.
+    pub fn get_or_insert_justification(
+        &mut self,
+    ) -> Result<JustificationViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Justification>().map(JustificationViewMut)
+    }
+    /// Removes the first `w:jc` child.
+    pub fn remove_justification(&mut self) -> bool {
+        self.0.remove::<Justification>()
+    }
+    /// First `w:numPr` child, mutably.
+    pub fn numbering_properties_mut(
+        &mut self,
+    ) -> Option<NumberingPropertiesViewMut<'_>> {
+        self.0.child_mut::<NumberingProperties>().map(NumberingPropertiesViewMut)
+    }
+    /// Existing `w:numPr` child, or a new one in schema position.
+    pub fn get_or_insert_numbering_properties(
+        &mut self,
+    ) -> Result<NumberingPropertiesViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<NumberingProperties>().map(NumberingPropertiesViewMut)
+    }
+    /// Removes the first `w:numPr` child.
+    pub fn remove_numbering_properties(&mut self) -> bool {
+        self.0.remove::<NumberingProperties>()
+    }
+    /// First `w:bidi` child, mutably.
+    pub fn bi_di_mut(&mut self) -> Option<BiDiViewMut<'_>> {
+        self.0.child_mut::<BiDi>().map(BiDiViewMut)
+    }
+    /// Existing `w:bidi` child, or a new one in schema position.
+    pub fn get_or_insert_bi_di(&mut self) -> Result<BiDiViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<BiDi>().map(BiDiViewMut)
+    }
+    /// Removes the first `w:bidi` child.
+    pub fn remove_bi_di(&mut self) -> bool {
+        self.0.remove::<BiDi>()
+    }
+    /// First `w:keepLines` child, mutably.
+    pub fn keep_lines_mut(&mut self) -> Option<KeepLinesViewMut<'_>> {
+        self.0.child_mut::<KeepLines>().map(KeepLinesViewMut)
+    }
+    /// Existing `w:keepLines` child, or a new one in schema position.
+    pub fn get_or_insert_keep_lines(
+        &mut self,
+    ) -> Result<KeepLinesViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<KeepLines>().map(KeepLinesViewMut)
+    }
+    /// Removes the first `w:keepLines` child.
+    pub fn remove_keep_lines(&mut self) -> bool {
+        self.0.remove::<KeepLines>()
+    }
+    /// First `w:keepNext` child, mutably.
+    pub fn keep_next_mut(&mut self) -> Option<KeepNextViewMut<'_>> {
+        self.0.child_mut::<KeepNext>().map(KeepNextViewMut)
+    }
+    /// Existing `w:keepNext` child, or a new one in schema position.
+    pub fn get_or_insert_keep_next(
+        &mut self,
+    ) -> Result<KeepNextViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<KeepNext>().map(KeepNextViewMut)
+    }
+    /// Removes the first `w:keepNext` child.
+    pub fn remove_keep_next(&mut self) -> bool {
+        self.0.remove::<KeepNext>()
+    }
+    /// First `w:pageBreakBefore` child, mutably.
+    pub fn page_break_before_mut(&mut self) -> Option<PageBreakBeforeViewMut<'_>> {
+        self.0.child_mut::<PageBreakBefore>().map(PageBreakBeforeViewMut)
+    }
+    /// Existing `w:pageBreakBefore` child, or a new one in schema position.
+    pub fn get_or_insert_page_break_before(
+        &mut self,
+    ) -> Result<PageBreakBeforeViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<PageBreakBefore>().map(PageBreakBeforeViewMut)
+    }
+    /// Removes the first `w:pageBreakBefore` child.
+    pub fn remove_page_break_before(&mut self) -> bool {
+        self.0.remove::<PageBreakBefore>()
+    }
+    /// First `w:widowControl` child, mutably.
+    pub fn widow_control_mut(&mut self) -> Option<WidowControlViewMut<'_>> {
+        self.0.child_mut::<WidowControl>().map(WidowControlViewMut)
+    }
+    /// Existing `w:widowControl` child, or a new one in schema position.
+    pub fn get_or_insert_widow_control(
+        &mut self,
+    ) -> Result<WidowControlViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<WidowControl>().map(WidowControlViewMut)
+    }
+    /// Removes the first `w:widowControl` child.
+    pub fn remove_widow_control(&mut self) -> bool {
+        self.0.remove::<WidowControl>()
+    }
+    /// First `w:pBdr` child, mutably.
+    pub fn paragraph_borders_mut(&mut self) -> Option<ParagraphBordersViewMut<'_>> {
+        self.0.child_mut::<ParagraphBorders>().map(ParagraphBordersViewMut)
+    }
+    /// Existing `w:pBdr` child, or a new one in schema position.
+    pub fn get_or_insert_paragraph_borders(
+        &mut self,
+    ) -> Result<ParagraphBordersViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<ParagraphBorders>().map(ParagraphBordersViewMut)
+    }
+    /// Removes the first `w:pBdr` child.
+    pub fn remove_paragraph_borders(&mut self) -> bool {
+        self.0.remove::<ParagraphBorders>()
+    }
+    /// First `w:shd` child, mutably.
+    pub fn shading_mut(&mut self) -> Option<ShadingViewMut<'_>> {
+        self.0.child_mut::<Shading>().map(ShadingViewMut)
+    }
+    /// Existing `w:shd` child, or a new one in schema position.
+    pub fn get_or_insert_shading(
+        &mut self,
+    ) -> Result<ShadingViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Shading>().map(ShadingViewMut)
+    }
+    /// Removes the first `w:shd` child.
+    pub fn remove_shading(&mut self) -> bool {
+        self.0.remove::<Shading>()
+    }
+    /// First `w:spacing` child, mutably.
+    pub fn spacing_between_lines_mut(
+        &mut self,
+    ) -> Option<SpacingBetweenLinesViewMut<'_>> {
+        self.0.child_mut::<SpacingBetweenLines>().map(SpacingBetweenLinesViewMut)
+    }
+    /// Existing `w:spacing` child, or a new one in schema position.
+    pub fn get_or_insert_spacing_between_lines(
+        &mut self,
+    ) -> Result<SpacingBetweenLinesViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<SpacingBetweenLines>().map(SpacingBetweenLinesViewMut)
+    }
+    /// Removes the first `w:spacing` child.
+    pub fn remove_spacing_between_lines(&mut self) -> bool {
+        self.0.remove::<SpacingBetweenLines>()
+    }
+    /// First `w:tabs` child, mutably.
+    pub fn tabs_mut(&mut self) -> Option<TabsViewMut<'_>> {
+        self.0.child_mut::<Tabs>().map(TabsViewMut)
+    }
+    /// Existing `w:tabs` child, or a new one in schema position.
+    pub fn get_or_insert_tabs(&mut self) -> Result<TabsViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Tabs>().map(TabsViewMut)
+    }
+    /// Removes the first `w:tabs` child.
+    pub fn remove_tabs(&mut self) -> bool {
+        self.0.remove::<Tabs>()
+    }
+}
 /// `w:CT_PPrChange/w:pPrChange` — Defines the ParagraphPropertiesChange Class.
 #[derive(Debug)]
 pub enum ParagraphPropertiesChange {}
@@ -17342,6 +18889,75 @@ impl<'a> ParagraphPropertiesChangeViewMut<'a> {
     /// Removes the first `w:pPr` child.
     pub fn remove_paragraph_properties_extended(&mut self) -> bool {
         self.0.remove::<ParagraphPropertiesExtended>()
+    }
+}
+/// `w:CT_PPrDefault/w:pPrDefault` — Default Paragraph Properties.
+#[derive(Debug)]
+pub enum ParagraphPropertiesDefault {}
+impl ooxml_core::ElementSpec for ParagraphPropertiesDefault {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "pPrDefault");
+    const SDK_NAME: &'static str = "w:CT_PPrDefault/w:pPrDefault";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "pPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<ParagraphPropertiesDefault> for ParagraphPropertiesBaseStyle {}
+/// Read-only view of [`ParagraphPropertiesDefault`].
+#[derive(Clone, Debug)]
+pub struct ParagraphPropertiesDefaultView<'a>(
+    pub ooxml_core::Lens<'a, ParagraphPropertiesDefault>,
+);
+impl<'a> ParagraphPropertiesDefaultView<'a> {
+    /// First `w:pPr` child.
+    pub fn paragraph_properties_base_style(
+        &self,
+    ) -> Option<ParagraphPropertiesBaseStyleView<'a>> {
+        self.0
+            .child::<ParagraphPropertiesBaseStyle>()
+            .map(ParagraphPropertiesBaseStyleView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`ParagraphPropertiesDefault`]. Reads go through [`ParagraphPropertiesDefaultViewMut::as_view`].
+#[derive(Debug)]
+pub struct ParagraphPropertiesDefaultViewMut<'a>(
+    pub ooxml_core::LensMut<'a, ParagraphPropertiesDefault>,
+);
+impl<'a> ParagraphPropertiesDefaultViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> ParagraphPropertiesDefaultView<'_> {
+        ParagraphPropertiesDefaultView(self.0.as_lens())
+    }
+    /// First `w:pPr` child, mutably.
+    pub fn paragraph_properties_base_style_mut(
+        &mut self,
+    ) -> Option<ParagraphPropertiesBaseStyleViewMut<'_>> {
+        self.0
+            .child_mut::<ParagraphPropertiesBaseStyle>()
+            .map(ParagraphPropertiesBaseStyleViewMut)
+    }
+    /// Existing `w:pPr` child, or a new one in schema position.
+    pub fn get_or_insert_paragraph_properties_base_style(
+        &mut self,
+    ) -> Result<ParagraphPropertiesBaseStyleViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<ParagraphPropertiesBaseStyle>()
+            .map(ParagraphPropertiesBaseStyleViewMut)
+    }
+    /// Removes the first `w:pPr` child.
+    pub fn remove_paragraph_properties_base_style(&mut self) -> bool {
+        self.0.remove::<ParagraphPropertiesBaseStyle>()
     }
 }
 /// `w:CT_PPrExtended/w:pPr` — Previous Paragraph Properties.
@@ -18371,6 +19987,169 @@ impl<'a> StyleParagraphPropertiesViewMut<'a> {
         self.0.remove::<Tabs>()
     }
 }
+/// `w:CT_PageMar/w:pgMar` — Defines the PageMargin Class.
+#[derive(Debug)]
+pub enum PageMargin {}
+impl PageMargin {
+    /// `w:top`
+    pub const ATTR_W_TOP: ooxml_core::QName = ooxml_core::QName::new(NS_W, "top");
+    /// `w:right`
+    pub const ATTR_W_RIGHT: ooxml_core::QName = ooxml_core::QName::new(NS_W, "right");
+    /// `w:bottom`
+    pub const ATTR_W_BOTTOM: ooxml_core::QName = ooxml_core::QName::new(NS_W, "bottom");
+    /// `w:left`
+    pub const ATTR_W_LEFT: ooxml_core::QName = ooxml_core::QName::new(NS_W, "left");
+    /// `w:header`
+    pub const ATTR_W_HEADER: ooxml_core::QName = ooxml_core::QName::new(NS_W, "header");
+    /// `w:footer`
+    pub const ATTR_W_FOOTER: ooxml_core::QName = ooxml_core::QName::new(NS_W, "footer");
+    /// `w:gutter`
+    pub const ATTR_W_GUTTER: ooxml_core::QName = ooxml_core::QName::new(NS_W, "gutter");
+}
+impl ooxml_core::ElementSpec for PageMargin {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "pgMar");
+    const SDK_NAME: &'static str = "w:CT_PageMar/w:pgMar";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: PageMargin::ATTR_W_TOP,
+            ty: ooxml_core::SimpleType::Int32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargin::ATTR_W_RIGHT,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargin::ATTR_W_BOTTOM,
+            ty: ooxml_core::SimpleType::Int32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargin::ATTR_W_LEFT,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargin::ATTR_W_HEADER,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargin::ATTR_W_FOOTER,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageMargin::ATTR_W_GUTTER,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`PageMargin`].
+#[derive(Clone, Debug)]
+pub struct PageMarginView<'a>(pub ooxml_core::Lens<'a, PageMargin>);
+impl<'a> PageMarginView<'a> {
+    /// `w:top` — Top Margin Spacing
+    pub fn top(&self) -> Result<Option<i32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargin::ATTR_W_TOP, ooxml_core::value::parse_i32)
+    }
+    /// `w:right` — Right Margin Spacing
+    pub fn right(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargin::ATTR_W_RIGHT, ooxml_core::value::parse_u32)
+    }
+    /// `w:bottom` — Page Bottom Spacing
+    pub fn bottom(&self) -> Result<Option<i32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargin::ATTR_W_BOTTOM, ooxml_core::value::parse_i32)
+    }
+    /// `w:left` — Left Margin Spacing
+    pub fn left(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargin::ATTR_W_LEFT, ooxml_core::value::parse_u32)
+    }
+    /// `w:header` — Spacing to Top of Header
+    pub fn header(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargin::ATTR_W_HEADER, ooxml_core::value::parse_u32)
+    }
+    /// `w:footer` — Spacing to Bottom of Footer
+    pub fn footer(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargin::ATTR_W_FOOTER, ooxml_core::value::parse_u32)
+    }
+    /// `w:gutter` — Page Gutter Spacing
+    pub fn gutter(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageMargin::ATTR_W_GUTTER, ooxml_core::value::parse_u32)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`PageMargin`]. Reads go through [`PageMarginViewMut::as_view`].
+#[derive(Debug)]
+pub struct PageMarginViewMut<'a>(pub ooxml_core::LensMut<'a, PageMargin>);
+impl<'a> PageMarginViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> PageMarginView<'_> {
+        PageMarginView(self.0.as_lens())
+    }
+    /// Sets `w:top` — Top Margin Spacing
+    pub fn set_top(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(PageMargin::ATTR_W_TOP, s))
+    }
+    /// Removes `w:top`.
+    pub fn remove_top(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageMargin::ATTR_W_TOP)
+    }
+    /// Sets `w:right` — Right Margin Spacing
+    pub fn set_right(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(PageMargin::ATTR_W_RIGHT, s))
+    }
+    /// Removes `w:right`.
+    pub fn remove_right(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageMargin::ATTR_W_RIGHT)
+    }
+    /// Sets `w:bottom` — Page Bottom Spacing
+    pub fn set_bottom(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(PageMargin::ATTR_W_BOTTOM, s))
+    }
+    /// Removes `w:bottom`.
+    pub fn remove_bottom(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageMargin::ATTR_W_BOTTOM)
+    }
+    /// Sets `w:left` — Left Margin Spacing
+    pub fn set_left(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(PageMargin::ATTR_W_LEFT, s))
+    }
+    /// Removes `w:left`.
+    pub fn remove_left(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageMargin::ATTR_W_LEFT)
+    }
+    /// Sets `w:header` — Spacing to Top of Header
+    pub fn set_header(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(PageMargin::ATTR_W_HEADER, s))
+    }
+    /// Removes `w:header`.
+    pub fn remove_header(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageMargin::ATTR_W_HEADER)
+    }
+    /// Sets `w:footer` — Spacing to Bottom of Footer
+    pub fn set_footer(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(PageMargin::ATTR_W_FOOTER, s))
+    }
+    /// Removes `w:footer`.
+    pub fn remove_footer(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageMargin::ATTR_W_FOOTER)
+    }
+    /// Sets `w:gutter` — Page Gutter Spacing
+    pub fn set_gutter(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(PageMargin::ATTR_W_GUTTER, s))
+    }
+    /// Removes `w:gutter`.
+    pub fn remove_gutter(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageMargin::ATTR_W_GUTTER)
+    }
+}
 /// `w:CT_PageNumber/w:pgNumType` — Defines the PageNumberType Class.
 #[derive(Debug)]
 pub enum PageNumberType {}
@@ -18500,6 +20279,117 @@ impl<'a> PageNumberTypeViewMut<'a> {
     /// Removes `w:chapSep`.
     pub fn remove_chapter_separator(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(PageNumberType::ATTR_W_CHAP_SEP)
+    }
+}
+/// `w:CT_PageSz/w:pgSz` — Defines the PageSize Class.
+#[derive(Debug)]
+pub enum PageSize {}
+impl PageSize {
+    /// `w:w`
+    pub const ATTR_W_W: ooxml_core::QName = ooxml_core::QName::new(NS_W, "w");
+    /// `w:h`
+    pub const ATTR_W_H: ooxml_core::QName = ooxml_core::QName::new(NS_W, "h");
+    /// `w:orient`
+    pub const ATTR_W_ORIENT: ooxml_core::QName = ooxml_core::QName::new(NS_W, "orient");
+    /// `w:code`
+    pub const ATTR_W_CODE: ooxml_core::QName = ooxml_core::QName::new(NS_W, "code");
+}
+impl ooxml_core::ElementSpec for PageSize {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "pgSz");
+    const SDK_NAME: &'static str = "w:CT_PageSz/w:pgSz";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: PageSize::ATTR_W_W,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageSize::ATTR_W_H,
+            ty: ooxml_core::SimpleType::UInt32,
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageSize::ATTR_W_ORIENT,
+            ty: ooxml_core::SimpleType::Enum(
+                <PageOrientationValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: None,
+        },
+        ooxml_core::AttrSpec {
+            name: PageSize::ATTR_W_CODE,
+            ty: ooxml_core::SimpleType::UInt16,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`PageSize`].
+#[derive(Clone, Debug)]
+pub struct PageSizeView<'a>(pub ooxml_core::Lens<'a, PageSize>);
+impl<'a> PageSizeView<'a> {
+    /// `w:w` — Page Width
+    pub fn width(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageSize::ATTR_W_W, ooxml_core::value::parse_u32)
+    }
+    /// `w:h` — Page Height
+    pub fn height(&self) -> Result<Option<u32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageSize::ATTR_W_H, ooxml_core::value::parse_u32)
+    }
+    /// `w:orient` — Page Orientation
+    pub fn orient(&self) -> Option<ooxml_core::EnumValue<'a, PageOrientationValues>> {
+        self.0.attr_enum(PageSize::ATTR_W_ORIENT)
+    }
+    /// `w:code` — Printer Paper Code
+    pub fn code(&self) -> Result<Option<u16>, ooxml_core::AttrError> {
+        self.0.attr_parsed(PageSize::ATTR_W_CODE, ooxml_core::value::parse_u16)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`PageSize`]. Reads go through [`PageSizeViewMut::as_view`].
+#[derive(Debug)]
+pub struct PageSizeViewMut<'a>(pub ooxml_core::LensMut<'a, PageSize>);
+impl<'a> PageSizeViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> PageSizeView<'_> {
+        PageSizeView(self.0.as_lens())
+    }
+    /// Sets `w:w` — Page Width
+    pub fn set_width(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(PageSize::ATTR_W_W, s))
+    }
+    /// Removes `w:w`.
+    pub fn remove_width(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageSize::ATTR_W_W)
+    }
+    /// Sets `w:h` — Page Height
+    pub fn set_height(&mut self, v: u32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u32(v, |s| self.0.set_attr(PageSize::ATTR_W_H, s))
+    }
+    /// Removes `w:h`.
+    pub fn remove_height(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageSize::ATTR_W_H)
+    }
+    /// Sets `w:orient` — Page Orientation
+    pub fn set_orient(
+        &mut self,
+        v: PageOrientationValues,
+    ) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(PageSize::ATTR_W_ORIENT, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `w:orient`.
+    pub fn remove_orient(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageSize::ATTR_W_ORIENT)
+    }
+    /// Sets `w:code` — Printer Paper Code
+    pub fn set_code(&mut self, v: u16) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_u16(v, |s| self.0.set_attr(PageSize::ATTR_W_CODE, s))
+    }
+    /// Removes `w:code`.
+    pub fn remove_code(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(PageSize::ATTR_W_CODE)
     }
 }
 /// `w:CT_ParaRPr/w:rPr` — Run Properties for the Paragraph Mark.
@@ -20337,6 +22227,605 @@ impl<'a> RunPropertiesView<'a> {
         self.0.raw()
     }
 }
+/// `w:CT_RPrBaseStyleable/w:rPr` — Run Properties.
+#[derive(Debug)]
+pub enum RunPropertiesBaseStyle {}
+impl ooxml_core::ElementSpec for RunPropertiesBaseStyle {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "rPr");
+    const SDK_NAME: &'static str = "w:CT_RPrBaseStyleable/w:rPr";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "rFonts")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "b")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "bCs")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "i")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "iCs")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "caps")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "smallCaps")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "strike")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "dstrike")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "outline")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "shadow")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "emboss")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "imprint")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "noProof")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "snapToGrid")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "vanish")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "webHidden")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "color")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "spacing")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "w")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "kern")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "position")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "sz")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "szCs")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "u")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "effect")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "bdr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "shd")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "fitText")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "vertAlign")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "em")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "lang")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "eastAsianLayout")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "specVanish")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for Border {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for Color {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for RunFonts {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for Kern {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for FontSize {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for FontSizeComplexScript {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for Languages {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for Bold {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for BoldComplexScript {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for Caps {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for DoubleStrike {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for Italic {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for ItalicComplexScript {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for SmallCaps {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for Strike {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for Shading {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for Spacing {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for Underline {}
+impl ooxml_core::ChildOf<RunPropertiesBaseStyle> for VerticalTextAlignment {}
+/// Read-only view of [`RunPropertiesBaseStyle`].
+#[derive(Clone, Debug)]
+pub struct RunPropertiesBaseStyleView<'a>(
+    pub ooxml_core::Lens<'a, RunPropertiesBaseStyle>,
+);
+impl<'a> RunPropertiesBaseStyleView<'a> {
+    /// First `w:bdr` child.
+    pub fn border(&self) -> Option<BorderView<'a>> {
+        self.0.child::<Border>().map(BorderView)
+    }
+    /// First `w:color` child.
+    pub fn color(&self) -> Option<ColorView<'a>> {
+        self.0.child::<Color>().map(ColorView)
+    }
+    /// First `w:rFonts` child.
+    pub fn run_fonts(&self) -> Option<RunFontsView<'a>> {
+        self.0.child::<RunFonts>().map(RunFontsView)
+    }
+    /// First `w:kern` child.
+    pub fn kern(&self) -> Option<KernView<'a>> {
+        self.0.child::<Kern>().map(KernView)
+    }
+    /// First `w:sz` child.
+    pub fn font_size(&self) -> Option<FontSizeView<'a>> {
+        self.0.child::<FontSize>().map(FontSizeView)
+    }
+    /// First `w:szCs` child.
+    pub fn font_size_complex_script(&self) -> Option<FontSizeComplexScriptView<'a>> {
+        self.0.child::<FontSizeComplexScript>().map(FontSizeComplexScriptView)
+    }
+    /// First `w:lang` child.
+    pub fn languages(&self) -> Option<LanguagesView<'a>> {
+        self.0.child::<Languages>().map(LanguagesView)
+    }
+    /// First `w:b` child.
+    pub fn bold(&self) -> Option<BoldView<'a>> {
+        self.0.child::<Bold>().map(BoldView)
+    }
+    /// First `w:bCs` child.
+    pub fn bold_complex_script(&self) -> Option<BoldComplexScriptView<'a>> {
+        self.0.child::<BoldComplexScript>().map(BoldComplexScriptView)
+    }
+    /// First `w:caps` child.
+    pub fn caps(&self) -> Option<CapsView<'a>> {
+        self.0.child::<Caps>().map(CapsView)
+    }
+    /// First `w:dstrike` child.
+    pub fn double_strike(&self) -> Option<DoubleStrikeView<'a>> {
+        self.0.child::<DoubleStrike>().map(DoubleStrikeView)
+    }
+    /// First `w:i` child.
+    pub fn italic(&self) -> Option<ItalicView<'a>> {
+        self.0.child::<Italic>().map(ItalicView)
+    }
+    /// First `w:iCs` child.
+    pub fn italic_complex_script(&self) -> Option<ItalicComplexScriptView<'a>> {
+        self.0.child::<ItalicComplexScript>().map(ItalicComplexScriptView)
+    }
+    /// First `w:smallCaps` child.
+    pub fn small_caps(&self) -> Option<SmallCapsView<'a>> {
+        self.0.child::<SmallCaps>().map(SmallCapsView)
+    }
+    /// First `w:strike` child.
+    pub fn strike(&self) -> Option<StrikeView<'a>> {
+        self.0.child::<Strike>().map(StrikeView)
+    }
+    /// First `w:shd` child.
+    pub fn shading(&self) -> Option<ShadingView<'a>> {
+        self.0.child::<Shading>().map(ShadingView)
+    }
+    /// First `w:spacing` child.
+    pub fn spacing(&self) -> Option<SpacingView<'a>> {
+        self.0.child::<Spacing>().map(SpacingView)
+    }
+    /// First `w:u` child.
+    pub fn underline(&self) -> Option<UnderlineView<'a>> {
+        self.0.child::<Underline>().map(UnderlineView)
+    }
+    /// First `w:vertAlign` child.
+    pub fn vertical_text_alignment(&self) -> Option<VerticalTextAlignmentView<'a>> {
+        self.0.child::<VerticalTextAlignment>().map(VerticalTextAlignmentView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`RunPropertiesBaseStyle`]. Reads go through [`RunPropertiesBaseStyleViewMut::as_view`].
+#[derive(Debug)]
+pub struct RunPropertiesBaseStyleViewMut<'a>(
+    pub ooxml_core::LensMut<'a, RunPropertiesBaseStyle>,
+);
+impl<'a> RunPropertiesBaseStyleViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> RunPropertiesBaseStyleView<'_> {
+        RunPropertiesBaseStyleView(self.0.as_lens())
+    }
+    /// First `w:bdr` child, mutably.
+    pub fn border_mut(&mut self) -> Option<BorderViewMut<'_>> {
+        self.0.child_mut::<Border>().map(BorderViewMut)
+    }
+    /// Existing `w:bdr` child, or a new one in schema position.
+    pub fn get_or_insert_border(
+        &mut self,
+    ) -> Result<BorderViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Border>().map(BorderViewMut)
+    }
+    /// Removes the first `w:bdr` child.
+    pub fn remove_border(&mut self) -> bool {
+        self.0.remove::<Border>()
+    }
+    /// First `w:color` child, mutably.
+    pub fn color_mut(&mut self) -> Option<ColorViewMut<'_>> {
+        self.0.child_mut::<Color>().map(ColorViewMut)
+    }
+    /// Existing `w:color` child, or a new one in schema position.
+    pub fn get_or_insert_color(
+        &mut self,
+    ) -> Result<ColorViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Color>().map(ColorViewMut)
+    }
+    /// Removes the first `w:color` child.
+    pub fn remove_color(&mut self) -> bool {
+        self.0.remove::<Color>()
+    }
+    /// First `w:rFonts` child, mutably.
+    pub fn run_fonts_mut(&mut self) -> Option<RunFontsViewMut<'_>> {
+        self.0.child_mut::<RunFonts>().map(RunFontsViewMut)
+    }
+    /// Existing `w:rFonts` child, or a new one in schema position.
+    pub fn get_or_insert_run_fonts(
+        &mut self,
+    ) -> Result<RunFontsViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<RunFonts>().map(RunFontsViewMut)
+    }
+    /// Removes the first `w:rFonts` child.
+    pub fn remove_run_fonts(&mut self) -> bool {
+        self.0.remove::<RunFonts>()
+    }
+    /// First `w:kern` child, mutably.
+    pub fn kern_mut(&mut self) -> Option<KernViewMut<'_>> {
+        self.0.child_mut::<Kern>().map(KernViewMut)
+    }
+    /// Existing `w:kern` child, or a new one in schema position.
+    pub fn get_or_insert_kern(&mut self) -> Result<KernViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Kern>().map(KernViewMut)
+    }
+    /// Removes the first `w:kern` child.
+    pub fn remove_kern(&mut self) -> bool {
+        self.0.remove::<Kern>()
+    }
+    /// First `w:sz` child, mutably.
+    pub fn font_size_mut(&mut self) -> Option<FontSizeViewMut<'_>> {
+        self.0.child_mut::<FontSize>().map(FontSizeViewMut)
+    }
+    /// Existing `w:sz` child, or a new one in schema position.
+    pub fn get_or_insert_font_size(
+        &mut self,
+    ) -> Result<FontSizeViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<FontSize>().map(FontSizeViewMut)
+    }
+    /// Removes the first `w:sz` child.
+    pub fn remove_font_size(&mut self) -> bool {
+        self.0.remove::<FontSize>()
+    }
+    /// First `w:szCs` child, mutably.
+    pub fn font_size_complex_script_mut(
+        &mut self,
+    ) -> Option<FontSizeComplexScriptViewMut<'_>> {
+        self.0.child_mut::<FontSizeComplexScript>().map(FontSizeComplexScriptViewMut)
+    }
+    /// Existing `w:szCs` child, or a new one in schema position.
+    pub fn get_or_insert_font_size_complex_script(
+        &mut self,
+    ) -> Result<FontSizeComplexScriptViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<FontSizeComplexScript>().map(FontSizeComplexScriptViewMut)
+    }
+    /// Removes the first `w:szCs` child.
+    pub fn remove_font_size_complex_script(&mut self) -> bool {
+        self.0.remove::<FontSizeComplexScript>()
+    }
+    /// First `w:lang` child, mutably.
+    pub fn languages_mut(&mut self) -> Option<LanguagesViewMut<'_>> {
+        self.0.child_mut::<Languages>().map(LanguagesViewMut)
+    }
+    /// Existing `w:lang` child, or a new one in schema position.
+    pub fn get_or_insert_languages(
+        &mut self,
+    ) -> Result<LanguagesViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Languages>().map(LanguagesViewMut)
+    }
+    /// Removes the first `w:lang` child.
+    pub fn remove_languages(&mut self) -> bool {
+        self.0.remove::<Languages>()
+    }
+    /// First `w:b` child, mutably.
+    pub fn bold_mut(&mut self) -> Option<BoldViewMut<'_>> {
+        self.0.child_mut::<Bold>().map(BoldViewMut)
+    }
+    /// Existing `w:b` child, or a new one in schema position.
+    pub fn get_or_insert_bold(&mut self) -> Result<BoldViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Bold>().map(BoldViewMut)
+    }
+    /// Removes the first `w:b` child.
+    pub fn remove_bold(&mut self) -> bool {
+        self.0.remove::<Bold>()
+    }
+    /// First `w:bCs` child, mutably.
+    pub fn bold_complex_script_mut(&mut self) -> Option<BoldComplexScriptViewMut<'_>> {
+        self.0.child_mut::<BoldComplexScript>().map(BoldComplexScriptViewMut)
+    }
+    /// Existing `w:bCs` child, or a new one in schema position.
+    pub fn get_or_insert_bold_complex_script(
+        &mut self,
+    ) -> Result<BoldComplexScriptViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<BoldComplexScript>().map(BoldComplexScriptViewMut)
+    }
+    /// Removes the first `w:bCs` child.
+    pub fn remove_bold_complex_script(&mut self) -> bool {
+        self.0.remove::<BoldComplexScript>()
+    }
+    /// First `w:caps` child, mutably.
+    pub fn caps_mut(&mut self) -> Option<CapsViewMut<'_>> {
+        self.0.child_mut::<Caps>().map(CapsViewMut)
+    }
+    /// Existing `w:caps` child, or a new one in schema position.
+    pub fn get_or_insert_caps(&mut self) -> Result<CapsViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Caps>().map(CapsViewMut)
+    }
+    /// Removes the first `w:caps` child.
+    pub fn remove_caps(&mut self) -> bool {
+        self.0.remove::<Caps>()
+    }
+    /// First `w:dstrike` child, mutably.
+    pub fn double_strike_mut(&mut self) -> Option<DoubleStrikeViewMut<'_>> {
+        self.0.child_mut::<DoubleStrike>().map(DoubleStrikeViewMut)
+    }
+    /// Existing `w:dstrike` child, or a new one in schema position.
+    pub fn get_or_insert_double_strike(
+        &mut self,
+    ) -> Result<DoubleStrikeViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<DoubleStrike>().map(DoubleStrikeViewMut)
+    }
+    /// Removes the first `w:dstrike` child.
+    pub fn remove_double_strike(&mut self) -> bool {
+        self.0.remove::<DoubleStrike>()
+    }
+    /// First `w:i` child, mutably.
+    pub fn italic_mut(&mut self) -> Option<ItalicViewMut<'_>> {
+        self.0.child_mut::<Italic>().map(ItalicViewMut)
+    }
+    /// Existing `w:i` child, or a new one in schema position.
+    pub fn get_or_insert_italic(
+        &mut self,
+    ) -> Result<ItalicViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Italic>().map(ItalicViewMut)
+    }
+    /// Removes the first `w:i` child.
+    pub fn remove_italic(&mut self) -> bool {
+        self.0.remove::<Italic>()
+    }
+    /// First `w:iCs` child, mutably.
+    pub fn italic_complex_script_mut(
+        &mut self,
+    ) -> Option<ItalicComplexScriptViewMut<'_>> {
+        self.0.child_mut::<ItalicComplexScript>().map(ItalicComplexScriptViewMut)
+    }
+    /// Existing `w:iCs` child, or a new one in schema position.
+    pub fn get_or_insert_italic_complex_script(
+        &mut self,
+    ) -> Result<ItalicComplexScriptViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<ItalicComplexScript>().map(ItalicComplexScriptViewMut)
+    }
+    /// Removes the first `w:iCs` child.
+    pub fn remove_italic_complex_script(&mut self) -> bool {
+        self.0.remove::<ItalicComplexScript>()
+    }
+    /// First `w:smallCaps` child, mutably.
+    pub fn small_caps_mut(&mut self) -> Option<SmallCapsViewMut<'_>> {
+        self.0.child_mut::<SmallCaps>().map(SmallCapsViewMut)
+    }
+    /// Existing `w:smallCaps` child, or a new one in schema position.
+    pub fn get_or_insert_small_caps(
+        &mut self,
+    ) -> Result<SmallCapsViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<SmallCaps>().map(SmallCapsViewMut)
+    }
+    /// Removes the first `w:smallCaps` child.
+    pub fn remove_small_caps(&mut self) -> bool {
+        self.0.remove::<SmallCaps>()
+    }
+    /// First `w:strike` child, mutably.
+    pub fn strike_mut(&mut self) -> Option<StrikeViewMut<'_>> {
+        self.0.child_mut::<Strike>().map(StrikeViewMut)
+    }
+    /// Existing `w:strike` child, or a new one in schema position.
+    pub fn get_or_insert_strike(
+        &mut self,
+    ) -> Result<StrikeViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Strike>().map(StrikeViewMut)
+    }
+    /// Removes the first `w:strike` child.
+    pub fn remove_strike(&mut self) -> bool {
+        self.0.remove::<Strike>()
+    }
+    /// First `w:shd` child, mutably.
+    pub fn shading_mut(&mut self) -> Option<ShadingViewMut<'_>> {
+        self.0.child_mut::<Shading>().map(ShadingViewMut)
+    }
+    /// Existing `w:shd` child, or a new one in schema position.
+    pub fn get_or_insert_shading(
+        &mut self,
+    ) -> Result<ShadingViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Shading>().map(ShadingViewMut)
+    }
+    /// Removes the first `w:shd` child.
+    pub fn remove_shading(&mut self) -> bool {
+        self.0.remove::<Shading>()
+    }
+    /// First `w:spacing` child, mutably.
+    pub fn spacing_mut(&mut self) -> Option<SpacingViewMut<'_>> {
+        self.0.child_mut::<Spacing>().map(SpacingViewMut)
+    }
+    /// Existing `w:spacing` child, or a new one in schema position.
+    pub fn get_or_insert_spacing(
+        &mut self,
+    ) -> Result<SpacingViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Spacing>().map(SpacingViewMut)
+    }
+    /// Removes the first `w:spacing` child.
+    pub fn remove_spacing(&mut self) -> bool {
+        self.0.remove::<Spacing>()
+    }
+    /// First `w:u` child, mutably.
+    pub fn underline_mut(&mut self) -> Option<UnderlineViewMut<'_>> {
+        self.0.child_mut::<Underline>().map(UnderlineViewMut)
+    }
+    /// Existing `w:u` child, or a new one in schema position.
+    pub fn get_or_insert_underline(
+        &mut self,
+    ) -> Result<UnderlineViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Underline>().map(UnderlineViewMut)
+    }
+    /// Removes the first `w:u` child.
+    pub fn remove_underline(&mut self) -> bool {
+        self.0.remove::<Underline>()
+    }
+    /// First `w:vertAlign` child, mutably.
+    pub fn vertical_text_alignment_mut(
+        &mut self,
+    ) -> Option<VerticalTextAlignmentViewMut<'_>> {
+        self.0.child_mut::<VerticalTextAlignment>().map(VerticalTextAlignmentViewMut)
+    }
+    /// Existing `w:vertAlign` child, or a new one in schema position.
+    pub fn get_or_insert_vertical_text_alignment(
+        &mut self,
+    ) -> Result<VerticalTextAlignmentViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<VerticalTextAlignment>().map(VerticalTextAlignmentViewMut)
+    }
+    /// Removes the first `w:vertAlign` child.
+    pub fn remove_vertical_text_alignment(&mut self) -> bool {
+        self.0.remove::<VerticalTextAlignment>()
+    }
+}
 /// `w:CT_RPrChange/w:rPrChange` — Defines the RunPropertiesChange Class.
 #[derive(Debug)]
 pub enum RunPropertiesChange {}
@@ -20476,6 +22965,67 @@ impl<'a> RunPropertiesChangeViewMut<'a> {
     /// Removes the first `w:rPr` child.
     pub fn remove_previous_run_properties(&mut self) -> bool {
         self.0.remove::<PreviousRunProperties>()
+    }
+}
+/// `w:CT_RPrDefault/w:rPrDefault` — Default Run Properties.
+#[derive(Debug)]
+pub enum RunPropertiesDefault {}
+impl ooxml_core::ElementSpec for RunPropertiesDefault {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "rPrDefault");
+    const SDK_NAME: &'static str = "w:CT_RPrDefault/w:rPrDefault";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "rPr")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<RunPropertiesDefault> for RunPropertiesBaseStyle {}
+/// Read-only view of [`RunPropertiesDefault`].
+#[derive(Clone, Debug)]
+pub struct RunPropertiesDefaultView<'a>(pub ooxml_core::Lens<'a, RunPropertiesDefault>);
+impl<'a> RunPropertiesDefaultView<'a> {
+    /// First `w:rPr` child.
+    pub fn run_properties_base_style(&self) -> Option<RunPropertiesBaseStyleView<'a>> {
+        self.0.child::<RunPropertiesBaseStyle>().map(RunPropertiesBaseStyleView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`RunPropertiesDefault`]. Reads go through [`RunPropertiesDefaultViewMut::as_view`].
+#[derive(Debug)]
+pub struct RunPropertiesDefaultViewMut<'a>(
+    pub ooxml_core::LensMut<'a, RunPropertiesDefault>,
+);
+impl<'a> RunPropertiesDefaultViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> RunPropertiesDefaultView<'_> {
+        RunPropertiesDefaultView(self.0.as_lens())
+    }
+    /// First `w:rPr` child, mutably.
+    pub fn run_properties_base_style_mut(
+        &mut self,
+    ) -> Option<RunPropertiesBaseStyleViewMut<'_>> {
+        self.0.child_mut::<RunPropertiesBaseStyle>().map(RunPropertiesBaseStyleViewMut)
+    }
+    /// Existing `w:rPr` child, or a new one in schema position.
+    pub fn get_or_insert_run_properties_base_style(
+        &mut self,
+    ) -> Result<RunPropertiesBaseStyleViewMut<'_>, ooxml_core::Error> {
+        self.0
+            .get_or_insert::<RunPropertiesBaseStyle>()
+            .map(RunPropertiesBaseStyleViewMut)
+    }
+    /// Removes the first `w:rPr` child.
+    pub fn remove_run_properties_base_style(&mut self) -> bool {
+        self.0.remove::<RunPropertiesBaseStyle>()
     }
 }
 /// `w:CT_RPrList/w:rPr` — Numbering Symbol Run Properties.
@@ -25378,6 +27928,96 @@ impl<'a> SdtDateMappingTypeViewMut<'a> {
         self.0.remove_attr(SdtDateMappingType::ATTR_W_VAL)
     }
 }
+/// `w:CT_SdtDocPart/w:docPartObj` — Defines the SdtContentDocPartObject Class.
+#[derive(Debug)]
+pub enum SdtContentDocPartObject {}
+impl ooxml_core::ElementSpec for SdtContentDocPartObject {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "docPartObj");
+    const SDK_NAME: &'static str = "w:CT_SdtDocPart/w:docPartObj";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "docPartGallery")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "docPartCategory")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "docPartUnique")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<SdtContentDocPartObject> for DocPartUnique {}
+impl ooxml_core::ChildOf<SdtContentDocPartObject> for DocPartGallery {}
+/// Read-only view of [`SdtContentDocPartObject`].
+#[derive(Clone, Debug)]
+pub struct SdtContentDocPartObjectView<'a>(
+    pub ooxml_core::Lens<'a, SdtContentDocPartObject>,
+);
+impl<'a> SdtContentDocPartObjectView<'a> {
+    /// First `w:docPartUnique` child.
+    pub fn doc_part_unique(&self) -> Option<DocPartUniqueView<'a>> {
+        self.0.child::<DocPartUnique>().map(DocPartUniqueView)
+    }
+    /// First `w:docPartGallery` child.
+    pub fn doc_part_gallery(&self) -> Option<DocPartGalleryView<'a>> {
+        self.0.child::<DocPartGallery>().map(DocPartGalleryView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`SdtContentDocPartObject`]. Reads go through [`SdtContentDocPartObjectViewMut::as_view`].
+#[derive(Debug)]
+pub struct SdtContentDocPartObjectViewMut<'a>(
+    pub ooxml_core::LensMut<'a, SdtContentDocPartObject>,
+);
+impl<'a> SdtContentDocPartObjectViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> SdtContentDocPartObjectView<'_> {
+        SdtContentDocPartObjectView(self.0.as_lens())
+    }
+    /// First `w:docPartUnique` child, mutably.
+    pub fn doc_part_unique_mut(&mut self) -> Option<DocPartUniqueViewMut<'_>> {
+        self.0.child_mut::<DocPartUnique>().map(DocPartUniqueViewMut)
+    }
+    /// Existing `w:docPartUnique` child, or a new one in schema position.
+    pub fn get_or_insert_doc_part_unique(
+        &mut self,
+    ) -> Result<DocPartUniqueViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<DocPartUnique>().map(DocPartUniqueViewMut)
+    }
+    /// Removes the first `w:docPartUnique` child.
+    pub fn remove_doc_part_unique(&mut self) -> bool {
+        self.0.remove::<DocPartUnique>()
+    }
+    /// First `w:docPartGallery` child, mutably.
+    pub fn doc_part_gallery_mut(&mut self) -> Option<DocPartGalleryViewMut<'_>> {
+        self.0.child_mut::<DocPartGallery>().map(DocPartGalleryViewMut)
+    }
+    /// Existing `w:docPartGallery` child, or a new one in schema position.
+    pub fn get_or_insert_doc_part_gallery(
+        &mut self,
+    ) -> Result<DocPartGalleryViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<DocPartGallery>().map(DocPartGalleryViewMut)
+    }
+    /// Removes the first `w:docPartGallery` child.
+    pub fn remove_doc_part_gallery(&mut self) -> bool {
+        self.0.remove::<DocPartGallery>()
+    }
+}
 /// `w:CT_SdtDropDownList/w:dropDownList` — Defines the SdtContentDropDownList Class.
 #[derive(Debug)]
 pub enum SdtContentDropDownList {}
@@ -25595,6 +28235,7 @@ impl ooxml_core::ChildOf<SdtProperties> for ShowingPlaceholder {}
 impl ooxml_core::ChildOf<SdtProperties> for RunProperties {}
 impl ooxml_core::ChildOf<SdtProperties> for SdtContentComboBox {}
 impl ooxml_core::ChildOf<SdtProperties> for SdtContentDate {}
+impl ooxml_core::ChildOf<SdtProperties> for SdtContentDocPartObject {}
 impl ooxml_core::ChildOf<SdtProperties> for SdtContentDropDownList {}
 impl ooxml_core::ChildOf<SdtProperties> for SdtContentText {}
 impl ooxml_core::ChildOf<SdtProperties> for SdtAlias {}
@@ -25640,6 +28281,12 @@ impl<'a> SdtPropertiesView<'a> {
     /// `w:date` children in document order.
     pub fn sdt_content_date_iter(&self) -> impl Iterator<Item = SdtContentDateView<'a>> {
         self.0.children::<SdtContentDate>().map(SdtContentDateView)
+    }
+    /// `w:docPartObj` children in document order.
+    pub fn sdt_content_doc_part_object_iter(
+        &self,
+    ) -> impl Iterator<Item = SdtContentDocPartObjectView<'a>> {
+        self.0.children::<SdtContentDocPartObject>().map(SdtContentDocPartObjectView)
     }
     /// `w:dropDownList` children in document order.
     pub fn sdt_content_drop_down_list_iter(
@@ -25748,6 +28395,19 @@ impl<'a> SdtPropertiesViewMut<'a> {
     /// Removes the first `w:date` child.
     pub fn remove_sdt_content_date(&mut self) -> bool {
         self.0.remove::<SdtContentDate>()
+    }
+    /// First `w:docPartObj` child matching `pred`, mutably.
+    pub fn sdt_content_doc_part_object_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<SdtContentDocPartObjectViewMut<'_>> {
+        self.0
+            .child_mut_by::<SdtContentDocPartObject>(pred)
+            .map(SdtContentDocPartObjectViewMut)
+    }
+    /// Removes the first `w:docPartObj` child.
+    pub fn remove_sdt_content_doc_part_object(&mut self) -> bool {
+        self.0.remove::<SdtContentDocPartObject>()
     }
     /// First `w:dropDownList` child matching `pred`, mutably.
     pub fn sdt_content_drop_down_list_mut_by(
@@ -26279,11 +28939,15 @@ impl ooxml_core::ElementSpec for SectionProperties {
         ],
     );
 }
+impl ooxml_core::ChildOf<SectionProperties> for Columns {}
 impl ooxml_core::ChildOf<SectionProperties> for FooterReference {}
 impl ooxml_core::ChildOf<SectionProperties> for HeaderReference {}
 impl ooxml_core::ChildOf<SectionProperties> for LineNumberType {}
 impl ooxml_core::ChildOf<SectionProperties> for BiDi {}
+impl ooxml_core::ChildOf<SectionProperties> for TitlePage {}
+impl ooxml_core::ChildOf<SectionProperties> for PageMargin {}
 impl ooxml_core::ChildOf<SectionProperties> for PageNumberType {}
+impl ooxml_core::ChildOf<SectionProperties> for PageSize {}
 impl ooxml_core::ChildOf<SectionProperties> for SectionType {}
 impl ooxml_core::schema::__private::Sealed for SectionProperties {}
 impl ooxml_core::Detachable for SectionProperties {
@@ -26340,6 +29004,10 @@ impl<'a> SectionPropertiesView<'a> {
     pub fn rsid_sect(&self) -> Option<&'a str> {
         self.0.attr(SectionProperties::ATTR_W_RSID_SECT)
     }
+    /// First `w:cols` child.
+    pub fn columns(&self) -> Option<ColumnsView<'a>> {
+        self.0.child::<Columns>().map(ColumnsView)
+    }
     /// `w:footerReference` children in document order.
     pub fn footer_reference_iter(
         &self,
@@ -26360,9 +29028,21 @@ impl<'a> SectionPropertiesView<'a> {
     pub fn bi_di(&self) -> Option<BiDiView<'a>> {
         self.0.child::<BiDi>().map(BiDiView)
     }
+    /// First `w:titlePg` child.
+    pub fn title_page(&self) -> Option<TitlePageView<'a>> {
+        self.0.child::<TitlePage>().map(TitlePageView)
+    }
+    /// First `w:pgMar` child.
+    pub fn page_margin(&self) -> Option<PageMarginView<'a>> {
+        self.0.child::<PageMargin>().map(PageMarginView)
+    }
     /// First `w:pgNumType` child.
     pub fn page_number_type(&self) -> Option<PageNumberTypeView<'a>> {
         self.0.child::<PageNumberType>().map(PageNumberTypeView)
+    }
+    /// First `w:pgSz` child.
+    pub fn page_size(&self) -> Option<PageSizeView<'a>> {
+        self.0.child::<PageSize>().map(PageSizeView)
     }
     /// First `w:type` child.
     pub fn section_type(&self) -> Option<SectionTypeView<'a>> {
@@ -26412,6 +29092,20 @@ impl<'a> SectionPropertiesViewMut<'a> {
     /// Removes `w:rsidSect`.
     pub fn remove_rsid_sect(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(SectionProperties::ATTR_W_RSID_SECT)
+    }
+    /// First `w:cols` child, mutably.
+    pub fn columns_mut(&mut self) -> Option<ColumnsViewMut<'_>> {
+        self.0.child_mut::<Columns>().map(ColumnsViewMut)
+    }
+    /// Existing `w:cols` child, or a new one in schema position.
+    pub fn get_or_insert_columns(
+        &mut self,
+    ) -> Result<ColumnsViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Columns>().map(ColumnsViewMut)
+    }
+    /// Removes the first `w:cols` child.
+    pub fn remove_columns(&mut self) -> bool {
+        self.0.remove::<Columns>()
     }
     /// First `w:footerReference` child matching `pred`, mutably.
     pub fn footer_reference_mut_by(
@@ -26487,6 +29181,34 @@ impl<'a> SectionPropertiesViewMut<'a> {
     pub fn remove_bi_di(&mut self) -> bool {
         self.0.remove::<BiDi>()
     }
+    /// First `w:titlePg` child, mutably.
+    pub fn title_page_mut(&mut self) -> Option<TitlePageViewMut<'_>> {
+        self.0.child_mut::<TitlePage>().map(TitlePageViewMut)
+    }
+    /// Existing `w:titlePg` child, or a new one in schema position.
+    pub fn get_or_insert_title_page(
+        &mut self,
+    ) -> Result<TitlePageViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<TitlePage>().map(TitlePageViewMut)
+    }
+    /// Removes the first `w:titlePg` child.
+    pub fn remove_title_page(&mut self) -> bool {
+        self.0.remove::<TitlePage>()
+    }
+    /// First `w:pgMar` child, mutably.
+    pub fn page_margin_mut(&mut self) -> Option<PageMarginViewMut<'_>> {
+        self.0.child_mut::<PageMargin>().map(PageMarginViewMut)
+    }
+    /// Existing `w:pgMar` child, or a new one in schema position.
+    pub fn get_or_insert_page_margin(
+        &mut self,
+    ) -> Result<PageMarginViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<PageMargin>().map(PageMarginViewMut)
+    }
+    /// Removes the first `w:pgMar` child.
+    pub fn remove_page_margin(&mut self) -> bool {
+        self.0.remove::<PageMargin>()
+    }
     /// First `w:pgNumType` child, mutably.
     pub fn page_number_type_mut(&mut self) -> Option<PageNumberTypeViewMut<'_>> {
         self.0.child_mut::<PageNumberType>().map(PageNumberTypeViewMut)
@@ -26500,6 +29222,20 @@ impl<'a> SectionPropertiesViewMut<'a> {
     /// Removes the first `w:pgNumType` child.
     pub fn remove_page_number_type(&mut self) -> bool {
         self.0.remove::<PageNumberType>()
+    }
+    /// First `w:pgSz` child, mutably.
+    pub fn page_size_mut(&mut self) -> Option<PageSizeViewMut<'_>> {
+        self.0.child_mut::<PageSize>().map(PageSizeViewMut)
+    }
+    /// Existing `w:pgSz` child, or a new one in schema position.
+    pub fn get_or_insert_page_size(
+        &mut self,
+    ) -> Result<PageSizeViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<PageSize>().map(PageSizeViewMut)
+    }
+    /// Removes the first `w:pgSz` child.
+    pub fn remove_page_size(&mut self) -> bool {
+        self.0.remove::<PageSize>()
     }
     /// First `w:type` child, mutably.
     pub fn section_type_mut(&mut self) -> Option<SectionTypeViewMut<'_>> {
@@ -27206,6 +29942,8 @@ impl ooxml_core::ElementSpec for Settings {
 impl ooxml_core::ChildOf<Settings> for DocumentProtection {}
 impl ooxml_core::ChildOf<Settings> for EndnoteDocumentWideProperties {}
 impl ooxml_core::ChildOf<Settings> for FootnoteDocumentWideProperties {}
+impl ooxml_core::ChildOf<Settings> for DefaultTabStop {}
+impl ooxml_core::ChildOf<Settings> for EvenAndOddHeaders {}
 impl ooxml_core::ChildOf<Settings> for TrackRevisions {}
 impl ooxml_core::ChildOf<Settings> for UpdateFieldsOnOpen {}
 /// Read-only view of [`Settings`].
@@ -27231,6 +29969,14 @@ impl<'a> SettingsView<'a> {
         self.0
             .child::<FootnoteDocumentWideProperties>()
             .map(FootnoteDocumentWidePropertiesView)
+    }
+    /// First `w:defaultTabStop` child.
+    pub fn default_tab_stop(&self) -> Option<DefaultTabStopView<'a>> {
+        self.0.child::<DefaultTabStop>().map(DefaultTabStopView)
+    }
+    /// First `w:evenAndOddHeaders` child.
+    pub fn even_and_odd_headers(&self) -> Option<EvenAndOddHeadersView<'a>> {
+        self.0.child::<EvenAndOddHeaders>().map(EvenAndOddHeadersView)
     }
     /// First `w:trackRevisions` child.
     pub fn track_revisions(&self) -> Option<TrackRevisionsView<'a>> {
@@ -28062,6 +30808,55 @@ impl<'a> DateFormatViewMut<'a> {
         self.0.remove_attr(DateFormat::ATTR_W_VAL)
     }
 }
+/// `w:CT_String/w:docPartGallery` — Document Part Gallery Filter.
+#[derive(Debug)]
+pub enum DocPartGallery {}
+impl DocPartGallery {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for DocPartGallery {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "docPartGallery");
+    const SDK_NAME: &'static str = "w:CT_String/w:docPartGallery";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: DocPartGallery::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`DocPartGallery`].
+#[derive(Clone, Debug)]
+pub struct DocPartGalleryView<'a>(pub ooxml_core::Lens<'a, DocPartGallery>);
+impl<'a> DocPartGalleryView<'a> {
+    /// `w:val` — String Value
+    pub fn val(&self) -> Option<&'a str> {
+        self.0.attr(DocPartGallery::ATTR_W_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`DocPartGallery`]. Reads go through [`DocPartGalleryViewMut::as_view`].
+#[derive(Debug)]
+pub struct DocPartGalleryViewMut<'a>(pub ooxml_core::LensMut<'a, DocPartGallery>);
+impl<'a> DocPartGalleryViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> DocPartGalleryView<'_> {
+        DocPartGalleryView(self.0.as_lens())
+    }
+    /// Sets `w:val` — String Value
+    pub fn set_val(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(DocPartGallery::ATTR_W_VAL, v)
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(DocPartGallery::ATTR_W_VAL)
+    }
+}
 /// `w:CT_String/w:pStyle` — Defines the ParagraphStyleId Class.
 #[derive(Debug)]
 pub enum ParagraphStyleId {}
@@ -28207,6 +31002,55 @@ impl<'a> BasedOnViewMut<'a> {
     /// Removes `w:val`.
     pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(BasedOn::ATTR_W_VAL)
+    }
+}
+/// `w:CT_String253/w:link` — Linked Style Reference.
+#[derive(Debug)]
+pub enum LinkedStyle {}
+impl LinkedStyle {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for LinkedStyle {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "link");
+    const SDK_NAME: &'static str = "w:CT_String253/w:link";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: LinkedStyle::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`LinkedStyle`].
+#[derive(Clone, Debug)]
+pub struct LinkedStyleView<'a>(pub ooxml_core::Lens<'a, LinkedStyle>);
+impl<'a> LinkedStyleView<'a> {
+    /// `w:val` — val
+    pub fn val(&self) -> Option<&'a str> {
+        self.0.attr(LinkedStyle::ATTR_W_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`LinkedStyle`]. Reads go through [`LinkedStyleViewMut::as_view`].
+#[derive(Debug)]
+pub struct LinkedStyleViewMut<'a>(pub ooxml_core::LensMut<'a, LinkedStyle>);
+impl<'a> LinkedStyleViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> LinkedStyleView<'_> {
+        LinkedStyleView(self.0.as_lens())
+    }
+    /// Sets `w:val` — val
+    pub fn set_val(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(LinkedStyle::ATTR_W_VAL, v)
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(LinkedStyle::ATTR_W_VAL)
     }
 }
 /// `w:CT_String253/w:next` — Style For Next Paragraph.
@@ -28496,11 +31340,15 @@ impl ooxml_core::ElementSpec for Style {
     );
 }
 impl ooxml_core::ChildOf<Style> for PrimaryStyle {}
+impl ooxml_core::ChildOf<Style> for SemiHidden {}
+impl ooxml_core::ChildOf<Style> for UnhideWhenUsed {}
 impl ooxml_core::ChildOf<Style> for StyleParagraphProperties {}
 impl ooxml_core::ChildOf<Style> for StyleRunProperties {}
 impl ooxml_core::ChildOf<Style> for BasedOn {}
+impl ooxml_core::ChildOf<Style> for LinkedStyle {}
 impl ooxml_core::ChildOf<Style> for NextParagraphStyle {}
 impl ooxml_core::ChildOf<Style> for StyleName {}
+impl ooxml_core::ChildOf<Style> for UIPriority {}
 /// Read-only view of [`Style`].
 #[derive(Clone, Debug)]
 pub struct StyleView<'a>(pub ooxml_core::Lens<'a, Style>);
@@ -28525,6 +31373,14 @@ impl<'a> StyleView<'a> {
     pub fn primary_style(&self) -> Option<PrimaryStyleView<'a>> {
         self.0.child::<PrimaryStyle>().map(PrimaryStyleView)
     }
+    /// First `w:semiHidden` child.
+    pub fn semi_hidden(&self) -> Option<SemiHiddenView<'a>> {
+        self.0.child::<SemiHidden>().map(SemiHiddenView)
+    }
+    /// First `w:unhideWhenUsed` child.
+    pub fn unhide_when_used(&self) -> Option<UnhideWhenUsedView<'a>> {
+        self.0.child::<UnhideWhenUsed>().map(UnhideWhenUsedView)
+    }
     /// First `w:pPr` child.
     pub fn style_paragraph_properties(
         &self,
@@ -28539,6 +31395,10 @@ impl<'a> StyleView<'a> {
     pub fn based_on(&self) -> Option<BasedOnView<'a>> {
         self.0.child::<BasedOn>().map(BasedOnView)
     }
+    /// First `w:link` child.
+    pub fn linked_style(&self) -> Option<LinkedStyleView<'a>> {
+        self.0.child::<LinkedStyle>().map(LinkedStyleView)
+    }
     /// First `w:next` child.
     pub fn next_paragraph_style(&self) -> Option<NextParagraphStyleView<'a>> {
         self.0.child::<NextParagraphStyle>().map(NextParagraphStyleView)
@@ -28546,6 +31406,10 @@ impl<'a> StyleView<'a> {
     /// First `w:name` child.
     pub fn style_name(&self) -> Option<StyleNameView<'a>> {
         self.0.child::<StyleName>().map(StyleNameView)
+    }
+    /// First `w:uiPriority` child.
+    pub fn ui_priority(&self) -> Option<UIPriorityView<'a>> {
+        self.0.child::<UIPriority>().map(UIPriorityView)
     }
     /// The underlying raw node.
     pub fn raw(&self) -> &'a ooxml_core::RawNode {
@@ -28606,6 +31470,34 @@ impl<'a> StyleViewMut<'a> {
     pub fn remove_primary_style(&mut self) -> bool {
         self.0.remove::<PrimaryStyle>()
     }
+    /// First `w:semiHidden` child, mutably.
+    pub fn semi_hidden_mut(&mut self) -> Option<SemiHiddenViewMut<'_>> {
+        self.0.child_mut::<SemiHidden>().map(SemiHiddenViewMut)
+    }
+    /// Existing `w:semiHidden` child, or a new one in schema position.
+    pub fn get_or_insert_semi_hidden(
+        &mut self,
+    ) -> Result<SemiHiddenViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<SemiHidden>().map(SemiHiddenViewMut)
+    }
+    /// Removes the first `w:semiHidden` child.
+    pub fn remove_semi_hidden(&mut self) -> bool {
+        self.0.remove::<SemiHidden>()
+    }
+    /// First `w:unhideWhenUsed` child, mutably.
+    pub fn unhide_when_used_mut(&mut self) -> Option<UnhideWhenUsedViewMut<'_>> {
+        self.0.child_mut::<UnhideWhenUsed>().map(UnhideWhenUsedViewMut)
+    }
+    /// Existing `w:unhideWhenUsed` child, or a new one in schema position.
+    pub fn get_or_insert_unhide_when_used(
+        &mut self,
+    ) -> Result<UnhideWhenUsedViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<UnhideWhenUsed>().map(UnhideWhenUsedViewMut)
+    }
+    /// Removes the first `w:unhideWhenUsed` child.
+    pub fn remove_unhide_when_used(&mut self) -> bool {
+        self.0.remove::<UnhideWhenUsed>()
+    }
     /// First `w:pPr` child, mutably.
     pub fn style_paragraph_properties_mut(
         &mut self,
@@ -28654,6 +31546,20 @@ impl<'a> StyleViewMut<'a> {
     pub fn remove_based_on(&mut self) -> bool {
         self.0.remove::<BasedOn>()
     }
+    /// First `w:link` child, mutably.
+    pub fn linked_style_mut(&mut self) -> Option<LinkedStyleViewMut<'_>> {
+        self.0.child_mut::<LinkedStyle>().map(LinkedStyleViewMut)
+    }
+    /// Existing `w:link` child, or a new one in schema position.
+    pub fn get_or_insert_linked_style(
+        &mut self,
+    ) -> Result<LinkedStyleViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<LinkedStyle>().map(LinkedStyleViewMut)
+    }
+    /// Removes the first `w:link` child.
+    pub fn remove_linked_style(&mut self) -> bool {
+        self.0.remove::<LinkedStyle>()
+    }
     /// First `w:next` child, mutably.
     pub fn next_paragraph_style_mut(&mut self) -> Option<NextParagraphStyleViewMut<'_>> {
         self.0.child_mut::<NextParagraphStyle>().map(NextParagraphStyleViewMut)
@@ -28681,6 +31587,20 @@ impl<'a> StyleViewMut<'a> {
     /// Removes the first `w:name` child.
     pub fn remove_style_name(&mut self) -> bool {
         self.0.remove::<StyleName>()
+    }
+    /// First `w:uiPriority` child, mutably.
+    pub fn ui_priority_mut(&mut self) -> Option<UIPriorityViewMut<'_>> {
+        self.0.child_mut::<UIPriority>().map(UIPriorityViewMut)
+    }
+    /// Existing `w:uiPriority` child, or a new one in schema position.
+    pub fn get_or_insert_ui_priority(
+        &mut self,
+    ) -> Result<UIPriorityViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<UIPriority>().map(UIPriorityViewMut)
+    }
+    /// Removes the first `w:uiPriority` child.
+    pub fn remove_ui_priority(&mut self) -> bool {
+        self.0.remove::<UIPriority>()
     }
 }
 /// `w:CT_StyleName/w:name` — Primary Style Name.
@@ -28762,11 +31682,16 @@ impl ooxml_core::ElementSpec for Styles {
         ],
     );
 }
+impl ooxml_core::ChildOf<Styles> for DocDefaults {}
 impl ooxml_core::ChildOf<Styles> for Style {}
 /// Read-only view of [`Styles`].
 #[derive(Clone, Debug)]
 pub struct StylesView<'a>(pub ooxml_core::Lens<'a, Styles>);
 impl<'a> StylesView<'a> {
+    /// First `w:docDefaults` child.
+    pub fn doc_defaults(&self) -> Option<DocDefaultsView<'a>> {
+        self.0.child::<DocDefaults>().map(DocDefaultsView)
+    }
     /// `w:style` children in document order.
     pub fn style_iter(&self) -> impl Iterator<Item = StyleView<'a>> {
         self.0.children::<Style>().map(StyleView)
@@ -28783,6 +31708,20 @@ impl<'a> StylesViewMut<'a> {
     /// Read-only view of the same node.
     pub fn as_view(&self) -> StylesView<'_> {
         StylesView(self.0.as_lens())
+    }
+    /// First `w:docDefaults` child, mutably.
+    pub fn doc_defaults_mut(&mut self) -> Option<DocDefaultsViewMut<'_>> {
+        self.0.child_mut::<DocDefaults>().map(DocDefaultsViewMut)
+    }
+    /// Existing `w:docDefaults` child, or a new one in schema position.
+    pub fn get_or_insert_doc_defaults(
+        &mut self,
+    ) -> Result<DocDefaultsViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<DocDefaults>().map(DocDefaultsViewMut)
+    }
+    /// Removes the first `w:docDefaults` child.
+    pub fn remove_doc_defaults(&mut self) -> bool {
+        self.0.remove::<DocDefaults>()
     }
     /// First `w:style` child matching `pred`, mutably.
     pub fn style_mut_by(
@@ -32942,6 +35881,55 @@ impl<'a> InsertedViewMut<'a> {
         self.0.remove_attr(Inserted::ATTR_W_ID)
     }
 }
+/// `w:CT_UiPriority/w:uiPriority` — Optional User Interface Sorting Order.
+#[derive(Debug)]
+pub enum UIPriority {}
+impl UIPriority {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for UIPriority {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "uiPriority");
+    const SDK_NAME: &'static str = "w:CT_UiPriority/w:uiPriority";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: UIPriority::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Int32,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`UIPriority`].
+#[derive(Clone, Debug)]
+pub struct UIPriorityView<'a>(pub ooxml_core::Lens<'a, UIPriority>);
+impl<'a> UIPriorityView<'a> {
+    /// `w:val` — val
+    pub fn val(&self) -> Result<Option<i32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(UIPriority::ATTR_W_VAL, ooxml_core::value::parse_i32)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`UIPriority`]. Reads go through [`UIPriorityViewMut::as_view`].
+#[derive(Debug)]
+pub struct UIPriorityViewMut<'a>(pub ooxml_core::LensMut<'a, UIPriority>);
+impl<'a> UIPriorityViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> UIPriorityView<'_> {
+        UIPriorityView(self.0.as_lens())
+    }
+    /// Sets `w:val` — val
+    pub fn set_val(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(v, |s| self.0.set_attr(UIPriority::ATTR_W_VAL, s))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(UIPriority::ATTR_W_VAL)
+    }
+}
 /// `w:CT_Underline/w:u` — Defines the Underline Class.
 #[derive(Debug)]
 pub enum Underline {}
@@ -33811,6 +36799,9 @@ const _: () = ooxml_core::schema::assert_spec::<TopBorder>();
 const _: () = ooxml_core::schema::assert_spec::<TopRightToBottomLeftCellBorder>();
 const _: () = ooxml_core::schema::assert_spec::<Break>();
 const _: () = ooxml_core::schema::assert_spec::<Color>();
+const _: () = ooxml_core::schema::assert_spec::<Column>();
+const _: () = ooxml_core::schema::assert_spec::<Columns>();
+const _: () = ooxml_core::schema::assert_child::<Columns, Column>();
 const _: () = ooxml_core::schema::assert_spec::<Comment>();
 const _: () = ooxml_core::schema::assert_child::<Comment, BookmarkStart>();
 const _: () = ooxml_core::schema::assert_child::<Comment, BookmarkEnd>();
@@ -33828,6 +36819,12 @@ const _: () = ooxml_core::schema::assert_spec::<GridSpan>();
 const _: () = ooxml_core::schema::assert_spec::<SdtId>();
 const _: () = ooxml_core::schema::assert_spec::<OutlineLevel>();
 const _: () = ooxml_core::schema::assert_spec::<StartOverrideNumberingValue>();
+const _: () = ooxml_core::schema::assert_spec::<DocDefaults>();
+const _: () = ooxml_core::schema::assert_child::<
+    DocDefaults,
+    ParagraphPropertiesDefault,
+>();
+const _: () = ooxml_core::schema::assert_child::<DocDefaults, RunPropertiesDefault>();
 const _: () = ooxml_core::schema::assert_spec::<DocumentProtection>();
 const _: () = ooxml_core::schema::assert_spec::<Document>();
 const _: () = ooxml_core::schema::assert_child::<Document, Body>();
@@ -33967,6 +36964,7 @@ const _: () = ooxml_core::schema::assert_spec::<AbstractNumId>();
 const _: () = ooxml_core::schema::assert_spec::<NumberingId>();
 const _: () = ooxml_core::schema::assert_spec::<StartNumberingValue>();
 const _: () = ooxml_core::schema::assert_spec::<NumberingLevelReference>();
+const _: () = ooxml_core::schema::assert_spec::<DefaultTabStop>();
 const _: () = ooxml_core::schema::assert_spec::<NumberingInstance>();
 const _: () = ooxml_core::schema::assert_child::<NumberingInstance, AbstractNumId>();
 const _: () = ooxml_core::schema::assert_child::<NumberingInstance, LevelOverride>();
@@ -33991,7 +36989,9 @@ const _: () = ooxml_core::schema::assert_spec::<Bold>();
 const _: () = ooxml_core::schema::assert_spec::<BoldComplexScript>();
 const _: () = ooxml_core::schema::assert_spec::<BiDi>();
 const _: () = ooxml_core::schema::assert_spec::<Caps>();
+const _: () = ooxml_core::schema::assert_spec::<DocPartUnique>();
 const _: () = ooxml_core::schema::assert_spec::<DoubleStrike>();
+const _: () = ooxml_core::schema::assert_spec::<EvenAndOddHeaders>();
 const _: () = ooxml_core::schema::assert_spec::<Italic>();
 const _: () = ooxml_core::schema::assert_spec::<ItalicComplexScript>();
 const _: () = ooxml_core::schema::assert_spec::<IsLegalNumberingStyle>();
@@ -34001,12 +37001,15 @@ const _: () = ooxml_core::schema::assert_spec::<PageBreakBefore>();
 const _: () = ooxml_core::schema::assert_spec::<ShowingPlaceholder>();
 const _: () = ooxml_core::schema::assert_spec::<SmallCaps>();
 const _: () = ooxml_core::schema::assert_spec::<Strike>();
+const _: () = ooxml_core::schema::assert_spec::<TitlePage>();
 const _: () = ooxml_core::schema::assert_spec::<TrackRevisions>();
 const _: () = ooxml_core::schema::assert_spec::<UpdateFieldsOnOpen>();
 const _: () = ooxml_core::schema::assert_spec::<WidowControl>();
 const _: () = ooxml_core::schema::assert_spec::<CantSplit>();
 const _: () = ooxml_core::schema::assert_spec::<PrimaryStyle>();
+const _: () = ooxml_core::schema::assert_spec::<SemiHidden>();
 const _: () = ooxml_core::schema::assert_spec::<TableHeader>();
+const _: () = ooxml_core::schema::assert_spec::<UnhideWhenUsed>();
 const _: () = ooxml_core::schema::assert_spec::<Paragraph>();
 const _: () = ooxml_core::schema::assert_child::<Paragraph, BookmarkStart>();
 const _: () = ooxml_core::schema::assert_child::<Paragraph, Hyperlink>();
@@ -34115,10 +37118,62 @@ const _: () = ooxml_core::schema::assert_child::<
     ParagraphStyleId,
 >();
 const _: () = ooxml_core::schema::assert_child::<PreviousParagraphProperties, Tabs>();
+const _: () = ooxml_core::schema::assert_spec::<ParagraphPropertiesBaseStyle>();
+const _: () = ooxml_core::schema::assert_child::<
+    ParagraphPropertiesBaseStyle,
+    OutlineLevel,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    ParagraphPropertiesBaseStyle,
+    Indentation,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    ParagraphPropertiesBaseStyle,
+    Justification,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    ParagraphPropertiesBaseStyle,
+    NumberingProperties,
+>();
+const _: () = ooxml_core::schema::assert_child::<ParagraphPropertiesBaseStyle, BiDi>();
+const _: () = ooxml_core::schema::assert_child::<
+    ParagraphPropertiesBaseStyle,
+    KeepLines,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    ParagraphPropertiesBaseStyle,
+    KeepNext,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    ParagraphPropertiesBaseStyle,
+    PageBreakBefore,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    ParagraphPropertiesBaseStyle,
+    WidowControl,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    ParagraphPropertiesBaseStyle,
+    ParagraphBorders,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    ParagraphPropertiesBaseStyle,
+    Shading,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    ParagraphPropertiesBaseStyle,
+    SpacingBetweenLines,
+>();
+const _: () = ooxml_core::schema::assert_child::<ParagraphPropertiesBaseStyle, Tabs>();
 const _: () = ooxml_core::schema::assert_spec::<ParagraphPropertiesChange>();
 const _: () = ooxml_core::schema::assert_child::<
     ParagraphPropertiesChange,
     ParagraphPropertiesExtended,
+>();
+const _: () = ooxml_core::schema::assert_spec::<ParagraphPropertiesDefault>();
+const _: () = ooxml_core::schema::assert_child::<
+    ParagraphPropertiesDefault,
+    ParagraphPropertiesBaseStyle,
 >();
 const _: () = ooxml_core::schema::assert_spec::<ParagraphPropertiesExtended>();
 const _: () = ooxml_core::schema::assert_child::<
@@ -34210,7 +37265,9 @@ const _: () = ooxml_core::schema::assert_child::<
     SpacingBetweenLines,
 >();
 const _: () = ooxml_core::schema::assert_child::<StyleParagraphProperties, Tabs>();
+const _: () = ooxml_core::schema::assert_spec::<PageMargin>();
 const _: () = ooxml_core::schema::assert_spec::<PageNumberType>();
+const _: () = ooxml_core::schema::assert_spec::<PageSize>();
 const _: () = ooxml_core::schema::assert_spec::<ParagraphMarkRunProperties>();
 const _: () = ooxml_core::schema::assert_child::<ParagraphMarkRunProperties, Border>();
 const _: () = ooxml_core::schema::assert_child::<ParagraphMarkRunProperties, Color>();
@@ -34307,10 +37364,47 @@ const _: () = ooxml_core::schema::assert_child::<RunProperties, Spacing>();
 const _: () = ooxml_core::schema::assert_child::<RunProperties, RunStyle>();
 const _: () = ooxml_core::schema::assert_child::<RunProperties, Underline>();
 const _: () = ooxml_core::schema::assert_child::<RunProperties, VerticalTextAlignment>();
+const _: () = ooxml_core::schema::assert_spec::<RunPropertiesBaseStyle>();
+const _: () = ooxml_core::schema::assert_child::<RunPropertiesBaseStyle, Border>();
+const _: () = ooxml_core::schema::assert_child::<RunPropertiesBaseStyle, Color>();
+const _: () = ooxml_core::schema::assert_child::<RunPropertiesBaseStyle, RunFonts>();
+const _: () = ooxml_core::schema::assert_child::<RunPropertiesBaseStyle, Kern>();
+const _: () = ooxml_core::schema::assert_child::<RunPropertiesBaseStyle, FontSize>();
+const _: () = ooxml_core::schema::assert_child::<
+    RunPropertiesBaseStyle,
+    FontSizeComplexScript,
+>();
+const _: () = ooxml_core::schema::assert_child::<RunPropertiesBaseStyle, Languages>();
+const _: () = ooxml_core::schema::assert_child::<RunPropertiesBaseStyle, Bold>();
+const _: () = ooxml_core::schema::assert_child::<
+    RunPropertiesBaseStyle,
+    BoldComplexScript,
+>();
+const _: () = ooxml_core::schema::assert_child::<RunPropertiesBaseStyle, Caps>();
+const _: () = ooxml_core::schema::assert_child::<RunPropertiesBaseStyle, DoubleStrike>();
+const _: () = ooxml_core::schema::assert_child::<RunPropertiesBaseStyle, Italic>();
+const _: () = ooxml_core::schema::assert_child::<
+    RunPropertiesBaseStyle,
+    ItalicComplexScript,
+>();
+const _: () = ooxml_core::schema::assert_child::<RunPropertiesBaseStyle, SmallCaps>();
+const _: () = ooxml_core::schema::assert_child::<RunPropertiesBaseStyle, Strike>();
+const _: () = ooxml_core::schema::assert_child::<RunPropertiesBaseStyle, Shading>();
+const _: () = ooxml_core::schema::assert_child::<RunPropertiesBaseStyle, Spacing>();
+const _: () = ooxml_core::schema::assert_child::<RunPropertiesBaseStyle, Underline>();
+const _: () = ooxml_core::schema::assert_child::<
+    RunPropertiesBaseStyle,
+    VerticalTextAlignment,
+>();
 const _: () = ooxml_core::schema::assert_spec::<RunPropertiesChange>();
 const _: () = ooxml_core::schema::assert_child::<
     RunPropertiesChange,
     PreviousRunProperties,
+>();
+const _: () = ooxml_core::schema::assert_spec::<RunPropertiesDefault>();
+const _: () = ooxml_core::schema::assert_child::<
+    RunPropertiesDefault,
+    RunPropertiesBaseStyle,
 >();
 const _: () = ooxml_core::schema::assert_spec::<NumberingSymbolRunProperties>();
 const _: () = ooxml_core::schema::assert_child::<NumberingSymbolRunProperties, Border>();
@@ -34533,6 +37627,15 @@ const _: () = ooxml_core::schema::assert_child::<SdtContentDate, LanguageId>();
 const _: () = ooxml_core::schema::assert_child::<SdtContentDate, SdtDateMappingType>();
 const _: () = ooxml_core::schema::assert_child::<SdtContentDate, DateFormat>();
 const _: () = ooxml_core::schema::assert_spec::<SdtDateMappingType>();
+const _: () = ooxml_core::schema::assert_spec::<SdtContentDocPartObject>();
+const _: () = ooxml_core::schema::assert_child::<
+    SdtContentDocPartObject,
+    DocPartUnique,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    SdtContentDocPartObject,
+    DocPartGallery,
+>();
 const _: () = ooxml_core::schema::assert_spec::<SdtContentDropDownList>();
 const _: () = ooxml_core::schema::assert_child::<SdtContentDropDownList, ListItem>();
 const _: () = ooxml_core::schema::assert_spec::<ListItem>();
@@ -34545,6 +37648,10 @@ const _: () = ooxml_core::schema::assert_child::<SdtProperties, ShowingPlacehold
 const _: () = ooxml_core::schema::assert_child::<SdtProperties, RunProperties>();
 const _: () = ooxml_core::schema::assert_child::<SdtProperties, SdtContentComboBox>();
 const _: () = ooxml_core::schema::assert_child::<SdtProperties, SdtContentDate>();
+const _: () = ooxml_core::schema::assert_child::<
+    SdtProperties,
+    SdtContentDocPartObject,
+>();
 const _: () = ooxml_core::schema::assert_child::<
     SdtProperties,
     SdtContentDropDownList,
@@ -34561,11 +37668,15 @@ const _: () = ooxml_core::schema::assert_child::<SdtRun, SdtContentRun>();
 const _: () = ooxml_core::schema::assert_child::<SdtRun, SdtProperties>();
 const _: () = ooxml_core::schema::assert_spec::<SdtContentText>();
 const _: () = ooxml_core::schema::assert_spec::<SectionProperties>();
+const _: () = ooxml_core::schema::assert_child::<SectionProperties, Columns>();
 const _: () = ooxml_core::schema::assert_child::<SectionProperties, FooterReference>();
 const _: () = ooxml_core::schema::assert_child::<SectionProperties, HeaderReference>();
 const _: () = ooxml_core::schema::assert_child::<SectionProperties, LineNumberType>();
 const _: () = ooxml_core::schema::assert_child::<SectionProperties, BiDi>();
+const _: () = ooxml_core::schema::assert_child::<SectionProperties, TitlePage>();
+const _: () = ooxml_core::schema::assert_child::<SectionProperties, PageMargin>();
 const _: () = ooxml_core::schema::assert_child::<SectionProperties, PageNumberType>();
+const _: () = ooxml_core::schema::assert_child::<SectionProperties, PageSize>();
 const _: () = ooxml_core::schema::assert_child::<SectionProperties, SectionType>();
 const _: () = ooxml_core::schema::assert_spec::<SectionType>();
 const _: () = ooxml_core::schema::assert_spec::<Settings>();
@@ -34578,6 +37689,8 @@ const _: () = ooxml_core::schema::assert_child::<
     Settings,
     FootnoteDocumentWideProperties,
 >();
+const _: () = ooxml_core::schema::assert_child::<Settings, DefaultTabStop>();
+const _: () = ooxml_core::schema::assert_child::<Settings, EvenAndOddHeaders>();
 const _: () = ooxml_core::schema::assert_child::<Settings, TrackRevisions>();
 const _: () = ooxml_core::schema::assert_child::<Settings, UpdateFieldsOnOpen>();
 const _: () = ooxml_core::schema::assert_spec::<Shading>();
@@ -34598,20 +37711,27 @@ const _: () = ooxml_core::schema::assert_child::<SimpleField, SimpleField>();
 const _: () = ooxml_core::schema::assert_spec::<SpacingBetweenLines>();
 const _: () = ooxml_core::schema::assert_spec::<SdtAlias>();
 const _: () = ooxml_core::schema::assert_spec::<DateFormat>();
+const _: () = ooxml_core::schema::assert_spec::<DocPartGallery>();
 const _: () = ooxml_core::schema::assert_spec::<ParagraphStyleId>();
 const _: () = ooxml_core::schema::assert_spec::<Tag>();
 const _: () = ooxml_core::schema::assert_spec::<BasedOn>();
+const _: () = ooxml_core::schema::assert_spec::<LinkedStyle>();
 const _: () = ooxml_core::schema::assert_spec::<NextParagraphStyle>();
 const _: () = ooxml_core::schema::assert_spec::<RunStyle>();
 const _: () = ooxml_core::schema::assert_spec::<Style>();
 const _: () = ooxml_core::schema::assert_child::<Style, PrimaryStyle>();
+const _: () = ooxml_core::schema::assert_child::<Style, SemiHidden>();
+const _: () = ooxml_core::schema::assert_child::<Style, UnhideWhenUsed>();
 const _: () = ooxml_core::schema::assert_child::<Style, StyleParagraphProperties>();
 const _: () = ooxml_core::schema::assert_child::<Style, StyleRunProperties>();
 const _: () = ooxml_core::schema::assert_child::<Style, BasedOn>();
+const _: () = ooxml_core::schema::assert_child::<Style, LinkedStyle>();
 const _: () = ooxml_core::schema::assert_child::<Style, NextParagraphStyle>();
 const _: () = ooxml_core::schema::assert_child::<Style, StyleName>();
+const _: () = ooxml_core::schema::assert_child::<Style, UIPriority>();
 const _: () = ooxml_core::schema::assert_spec::<StyleName>();
 const _: () = ooxml_core::schema::assert_spec::<Styles>();
+const _: () = ooxml_core::schema::assert_child::<Styles, DocDefaults>();
 const _: () = ooxml_core::schema::assert_child::<Styles, Style>();
 const _: () = ooxml_core::schema::assert_spec::<TabStop>();
 const _: () = ooxml_core::schema::assert_spec::<Tabs>();
@@ -34754,6 +37874,7 @@ const _: () = ooxml_core::schema::assert_child::<TableRowProperties, Deleted>();
 const _: () = ooxml_core::schema::assert_child::<TableRowProperties, Inserted>();
 const _: () = ooxml_core::schema::assert_spec::<Deleted>();
 const _: () = ooxml_core::schema::assert_spec::<Inserted>();
+const _: () = ooxml_core::schema::assert_spec::<UIPriority>();
 const _: () = ooxml_core::schema::assert_spec::<Underline>();
 const _: () = ooxml_core::schema::assert_spec::<VerticalMerge>();
 const _: () = ooxml_core::schema::assert_spec::<VerticalTextAlignment>();

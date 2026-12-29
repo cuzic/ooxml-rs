@@ -223,7 +223,7 @@ fn a_failed_save_leaves_the_records_keys_and_ends_unchanged() {
 // ---- oracle 7, generated ----
 
 fn j3_cases() -> u32 {
-    std::env::var("OOXML_J3_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(256)
+    crate::journal::tests::case_count("OOXML_J3_CASES", 256)
 }
 
 /// Every key's echo, with the cell its ids resolve to.
@@ -366,6 +366,9 @@ fn a_session_one_record_survives_an_unrelated_write_and_a_save() {
 /// echo before a save).
 #[test]
 fn generated_cases_kill_fold_and_replay_mutants() {
+    if crate::journal::tests::skip_in_pr("generated_cases_kill_fold_and_replay_mutants") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     for m in [

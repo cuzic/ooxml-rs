@@ -25,6 +25,7 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo xtask codegen --check
 ```
 
+- journal のテスト生成器や reach/coverage テストを変えた PR は、`OOXML_FULL_ORACLES=1` を付けて手元で回す（PR の CI は縮小した oracle で、これらを skip する。全件を回すのは main だけ）。
 - PR の **CI** では変更に関係するジョブだけを回し、`cargo test` は変更クレートとその逆依存に絞る。
   共通基盤の変更や影響範囲が不明な場合は workspace 全体をテストし、文書だけなら上記のテストを省略する。
   clippy と codegen のチェックは毎 PR 全範囲で回す。対象のチェックはすべて通すこと。

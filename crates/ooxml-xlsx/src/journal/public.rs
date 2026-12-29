@@ -16,7 +16,7 @@ use super::range_writes::write_value;
 use super::{Journal as Inner, JournalError};
 use crate::error::{Error, Result, TruncateRefusal};
 use crate::{
-    Alignment, Border, CellIndex, CellRange, CellWrite, DefinedName, ExcelDateTime, Fill, Font, RangeRead, ReadOptions,
+    Alignment, Border, CellIndex, Protection, CellRange, CellWrite, DefinedName, ExcelDateTime, Fill, Font, RangeRead, ReadOptions,
     ResolvedName, SheetRef, UsedRange,
     Workbook,
 };
@@ -278,6 +278,13 @@ impl Journal {
         self.run(|j| j.with_sheet(sheet, |w| w.pane()))
     }
 
+    // ADR-0039 C3
+    /// The `workbookViewId` of every `sheetView`, in file order (`None`: missing or invalid).
+    pub fn sheet_view_ids(&mut self, sheet: SheetRef<'_>) -> Result<Vec<Option<u32>>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.sheet_view_ids()))
+    }
+
     // ADR-0039 G-R6
     /// 0-based `activeTab` of the first `workbookView`, 0 when absent; as stored (not clamped).
     pub fn active_sheet(&mut self) -> Result<usize> {
@@ -500,6 +507,13 @@ impl Journal {
         self.style_cells(sheet, cells, CellCall::NumFormat(code.to_owned()))
     }
 
+    // ADR-0039 G-W5: a font with declared fields only.
+
+    /// As `CellMut::set_declared_font` on every cell of `cells`: a refusal leaves nothing applied.
+    pub fn set_declared_font(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], font: &crate::DeclaredFont) -> Result<()> {
+        self.style_cells(sheet, cells, CellCall::DeclaredFont(font.clone()))
+    }
+
     // ADR-0039 G-W2: merges.
 
     /// As `Worksheet::merge_clearing` (`clearing`) or `Worksheet::merge`.
@@ -601,6 +615,12 @@ impl Journal {
         self.style_cells(sheet, cells, CellCall::Alignment(alignment.clone()))
     }
 
+    /// Sets only the protection of each cell, keeping its value and every other style group
+    /// (as `CellMut::set_protection`). All or nothing, as `set_alignment`. ADR-0039 P.
+    pub fn set_protection(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], protection: Protection) -> Result<()> {
+        self.style_cells(sheet, cells, CellCall::Protection(protection))
+    }
+
     /// Writes a date, time or elapsed time with `format_code` as its number
     /// format and no other style change (`StyleRequest::NumFormatOnly`; unlike
     /// `CellWrite::DateTime` it does not pick a default format).
@@ -662,6 +682,59 @@ impl Journal {
     pub fn cell_styles(&mut self, sheet: SheetRef<'_>, range: CellRange) -> Result<Vec<Option<crate::CellStyleRead>>> {
         let sheet = self.resolve(sheet)?;
         self.run(|j| j.cell_styles(sheet, range))
+    }
+}
+
+// ADR-0039 M2 L
+impl Journal {
+    /// As `Worksheet::page_setup`.
+    pub fn page_setup(&mut self, sheet: SheetRef<'_>) -> Result<crate::PageSetup> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.page_setup()))
+    }
+
+    /// As `Worksheet::set_page_setup`: only the `Some` fields are written (`scale` outside 10-400 is refused).
+    pub fn set_page_setup(&mut self, sheet: SheetRef<'_>, setup: &crate::PageSetup) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::PageSetup(setup.clone()) })
+    }
+}
+
+// ADR-0039 M2 S-R
+impl Journal {
+    /// The style of `cellXfs[0]` per group, as `cell_styles` reads a cell: what a
+    /// cell with no stored element reads as.
+    pub fn default_cell_style(&mut self, sheet: SheetRef<'_>) -> Result<crate::CellStyleRead> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.default_cell_style(sheet))
+    }
+}
+
+// ADR-0039 D
+impl Journal {
+    /// As `Worksheet::set_row_style` (`row` 0-based). A refusal changes nothing.
+    pub fn set_row_style(&mut self, sheet: SheetRef<'_>, row: u32, style: &crate::LineStyle) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Row { row, call: RowCall::Style(Box::new(style.clone())) })
+    }
+
+    /// As `Worksheet::set_column_style` (columns `first..=last`, 0-based).
+    pub fn set_column_style(&mut self, sheet: SheetRef<'_>, first: u32, last: u32, style: &crate::LineStyle) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Cols { first, last, call: ColCall::Style(Box::new(style.clone())) })
+    }
+
+    /// The row's default format per group, as `cell_styles` reads a cell; `None` when the row has
+    /// no `customFormat` style. Never the index.
+    pub fn row_style(&mut self, sheet: SheetRef<'_>, row: u32) -> Result<Option<crate::CellStyleRead>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.row_style(sheet, row))
+    }
+
+    /// The column's default format per group; `None` when the column has no `style`.
+    pub fn column_style(&mut self, sheet: SheetRef<'_>, col: u32) -> Result<Option<crate::CellStyleRead>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.column_style(sheet, col))
     }
 }
 
@@ -760,10 +833,12 @@ mod tests {
         use crate::workbook::ApplyStep;
         use std::panic::{AssertUnwindSafe, catch_unwind};
         let at = |row, col| CellIndex { row, col };
-        let mut j = Journal::new().unwrap();
+        // one Base for both: `Workbook::new` stamps docProps/core.xml with the wall clock (#822)
+        let base = Workbook::new().unwrap().to_bytes().unwrap();
+        let mut j = Journal::from_bytes(base.clone()).unwrap();
         j.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
         let seq = j.current_seq();
-        let mut twin = Journal::new().unwrap();
+        let mut twin = Journal::from_bytes(base).unwrap();
         twin.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
         let before = twin.to_bytes().unwrap();
         let r = catch_unwind(AssertUnwindSafe(|| {
@@ -957,6 +1032,19 @@ mod tests {
         assert_eq!((fs.state, fs.frozen_rows, fs.frozen_cols, fs.top_left_cell), (crate::PaneState::FrozenSplit, 4, 2, c5));
     }
 
+    // ADR-0039 C3
+    #[test]
+    fn sheet_view_ids_are_listed_in_file_order() {
+        use crate::journal::tests::fixtures::{custom_styles, package};
+        let ids = |views: &str| {
+            let sheet = format!("{views}<sheetData/>");
+            let bytes = package(&[("Sheet1", sheet)], &[], None, &custom_styles(false));
+            Journal::from_bytes(bytes).unwrap().sheet_view_ids(SheetRef::Index(0)).unwrap()
+        };
+        assert!(ids("").is_empty());
+        assert_eq!(ids(r#"<sheetViews><sheetView workbookViewId="3"/><sheetView workbookViewId="0"/><sheetView/></sheetViews>"#), [Some(3), Some(0), None]);
+    }
+
     // ADR-0039 G-R6 / G-W7
     fn three_sheets() -> Journal {
         let mut j = Journal::new().unwrap();
@@ -1060,5 +1148,33 @@ mod tests {
         assert!(j.set_active_sheet(SheetRef::Index(2)).is_err());
         assert_eq!(j.to_bytes().unwrap(), before);
         assert_eq!(j.current_seq(), 0, "nothing logged");
+    }
+
+    // ADR-0039 M2 L
+    #[test]
+    fn page_setup_reads_and_writes_through_the_journal() {
+        use crate::{Orientation, PageSetup};
+        let mut j = three_sheets();
+        assert_eq!(j.page_setup(SheetRef::Index(0)).unwrap().orientation, None);
+        let setup = PageSetup { orientation: Some(Orientation::Landscape), paper_size: Some(3), fit_to_width: Some(1), fit_to_height: Some(0), ..Default::default() };
+        j.set_page_setup(SheetRef::Name("B"), &setup).unwrap();
+        // a second write keeps what the first set
+        j.set_page_setup(SheetRef::Name("B"), &PageSetup { scale: Some(50), ..Default::default() }).unwrap();
+        let got = j.page_setup(SheetRef::Index(1)).unwrap();
+        assert_eq!((got.orientation, got.paper_size, got.fit_to_width, got.fit_to_height, got.scale), (Some(Orientation::Landscape), Some(3), Some(1), Some(0), Some(50)));
+        assert_eq!(j.page_setup(SheetRef::Index(0)).unwrap().paper_size, None, "other sheets are untouched");
+        let mut again = Journal::from_bytes(j.to_bytes().unwrap()).unwrap();
+        assert_eq!(again.page_setup(SheetRef::Index(1)).unwrap().paper_size, Some(3));
+    }
+
+    /// A refusal (scale outside 10-400) leaves the bytes and the log as they were.
+    #[test]
+    fn page_setup_refusal_is_byte_identical() {
+        let mut j = three_sheets();
+        let (before, seq) = (j.to_bytes().unwrap(), j.current_seq());
+        let bad = crate::PageSetup { scale: Some(5), ..Default::default() };
+        assert!(matches!(j.set_page_setup(SheetRef::Index(0), &bad), Err(Error::InvalidSetting { .. })));
+        assert_eq!(j.to_bytes().unwrap(), before);
+        assert_eq!(j.current_seq(), seq, "nothing logged");
     }
 }
