@@ -22,4 +22,5 @@ build_wasm "$package_dir/wasm"
 template_dir="$target_dir/pptx-template-wasm"
 build_wasm "$template_dir" --no-default-features
 node "$package_dir/build-bundle.mjs" "$template_dir"
+node "$package_dir/test/build-pptxgenjs-bundle.mjs"
 cp LICENSE-MIT LICENSE-APACHE "$package_dir/"
