@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=42, known=34, unsupported=0, fail=0 (total 76)
+pass=46, known=34, unsupported=0, fail=0 (total 80)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -61,6 +61,10 @@ pass=42, known=34, unsupported=0, fail=0 (total 76)
 | c50_freeze_panes | pass |  |
 | c51_freeze_fixture | pass |  |
 | c52_unmerge_fixture | pass |  |
+| c53_style_reads_fixture_theme | pass |  |
+| c54_style_reads_fixture_align | pass |  |
+| c55_style_reads_written | pass |  |
+| c56_style_reads_in_session | pass |  |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
@@ -92,5 +96,5 @@ pass=42, known=34, unsupported=0, fail=0 (total 76)
 | --- | --- |
 | Workbook | `active`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `index`, `move_sheet`, `read_only`, `remove`, `save`, `sheetnames`, `worksheets` |
 | Worksheet | `append`, `cell`, `column_dimensions`, `columns`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
-| Cell | `col_idx`, `column`, `column_letter`, `coordinate`, `data_type`, `is_date`, `number_format`, `parent`, `row`, `value` |
+| Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `coordinate`, `data_type`, `fill`, `font`, `is_date`, `number_format`, `parent`, `row`, `value` |
 | module | `load_workbook` |

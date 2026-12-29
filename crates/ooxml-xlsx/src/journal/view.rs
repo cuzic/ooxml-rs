@@ -449,6 +449,13 @@ impl Journal {
         .map_err(JournalError::Op)
     }
 
+    /// ADR-0039 M2 S-R: the style of `cellXfs[0]`, what openpyxl gives a cell that
+    /// is not stored (the index never leaves this function).
+    pub(crate) fn default_cell_style(&mut self, sheet: usize) -> std::result::Result<crate::CellStyleRead, JournalError> {
+        self.enter_read()?;
+        (|| self.shadow.worksheet_by_index(sheet)?.style_read_of(0))().map_err(JournalError::Op)
+    }
+
     /// §6.1: the `dimension` the next save writes, by C5's own rule (the
     /// shadow's element grown by the changed set; a cell R1 skipped or R2
     /// restored is not in it). `None` for a sheet without `dimension`.

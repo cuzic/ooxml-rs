@@ -713,6 +713,23 @@ texts are kept below for the record.
   corpus: `create_sheet` accepts a negative `index` as upstream's `list.insert` (u01); colour reads
   now give a read-only `Color` with `.rgb` instead of a `str` (u13, see § 4); `styles.Fill` is
   importable (base class of `PatternFill`, u14).
+- **M2 S-R (style reads):** `cell.font`, `.fill`, `.border` and `.alignment` read the immutable
+  values from G-R1 `cell_styles` (`styles/_read.py`); `Color` now carries `.type`, `.rgb`, `.theme`
+  (+ `.tint`), `.indexed` and `.auto`, and compares by type, value and tint. A `"not_expressible"`
+  group and a gradient fill raise `UnsupportedFeatureError` at the read. `.rgb` of a non-rgb colour
+  (and the like) is refused, not returned: upstream gives its descriptor object there, which is not a
+  plain value, and `isinstance(c.rgb, str)` is how scripts tell the types apart. A cell with no
+  stored element reads as `cellXfs[0]` (new `default_cell_style(sheet)`, same dict shape as
+  `cell_styles`); upstream's cells of a merged range other than its anchor read as defaults, ours as
+  stored. Writing a read value back (`cell.font = cell.font`, `copy(...)`, `.copy(**kw)` with
+  upstream's `DeprecationWarning`) works for rgb colours; a theme, indexed or auto colour is refused
+  before any change (a later unit), except that a side colour `auto` and a solid fill's background
+  `indexed 64` (what the native writes itself) are taken as "none". Differences kept, none in the
+  corpus: an absent border side reads as `Side()` where upstream may give `None`; a side written
+  without a colour reads colour `auto`; a solid fill without a background reads `bgColor` indexed 64;
+  `Font.b`/`i` read `False` as upstream while the value remembers whether it was given, so only an
+  explicit `False` is refused on write; upstream cannot assign `cell.font = other.font` (an
+  unhashable proxy), here it works. The harness compares style values by fields (`compat_harness.norm`).
 
 - **M2 F (formula utilities).** `utils.FORMULAE`, `utils.formulas.validate`, `formula.Tokenizer`/`Token`
   (`formula.tokenizer`) and `formula.translate.Translator`/`TranslatorError` are vendored from openpyxl 3.1.5

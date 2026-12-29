@@ -679,6 +679,16 @@ impl Journal {
     }
 }
 
+// ADR-0039 M2 S-R
+impl Journal {
+    /// The style of `cellXfs[0]` per group, as `cell_styles` reads a cell: what a
+    /// cell with no stored element reads as.
+    pub fn default_cell_style(&mut self, sheet: SheetRef<'_>) -> Result<crate::CellStyleRead> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.default_cell_style(sheet))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
