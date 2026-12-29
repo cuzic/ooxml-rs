@@ -404,6 +404,9 @@ impl Document {
         let part = self.editable_styles_part(false)?;
         let target = self.styles().find(|s| s.id == id);
         self.resolve_style(id, target.map_or(StyleKind::Paragraph, |s| s.kind))?;
+        if self.branch_defines_style(id) {
+            return Err(Error::AmbiguousStyle { id: id.into() });
+        }
         if target.is_some_and(|s| s.is_default) {
             return Err(Error::InvalidValue { what: "default style", value: id.into() });
         }
@@ -450,6 +453,18 @@ impl Document {
     /// Replaces the fields represented by the spec, preserving style attributes and other children.
     pub fn replace_style(&mut self, id: &str, spec: &StyleSpec<'_>) -> Result<()> {
         self.write_style(spec, false, Some(id)).map(drop)
+    }
+
+    /// Whether an `mc:AlternateContent` branch also defines a style with this (folded) id.
+    fn branch_defines_style(&self, id: &str) -> bool {
+        use ooxml_core::name::MC_ALTERNATE_CONTENT;
+        let want = fold(id);
+        self.styles_root().is_some_and(|r| {
+            r.elements().filter(|e| e.is(MC_ALTERNATE_CONTENT))
+                .flat_map(crate::names::descendants)
+                .filter(|n| n.is(w("style")))
+                .any(|n| n.attr(w("styleId")).is_some_and(|k| fold(k) == want))
+        })
     }
 
     fn check_style_cycle(&self, id: &str, parent: Option<&str>) -> Result<()> {
@@ -602,6 +617,9 @@ impl Document {
                 return Err(Error::InvalidValue { what: "replacement style id", value: other.into() });
             }
             self.resolve_style(id, spec.kind)?;
+            if self.branch_defines_style(id) {
+                return Err(Error::AmbiguousStyle { id: id.into() });
+            }
             self.check_style_cycle(id, spec.based_on)?;
         }
         let name = fold(spec.name);

@@ -1340,6 +1340,18 @@ fn replace_style_branch_defined_ancestor() {
 }
 
 #[test]
+fn style_target_also_defined_in_branch_is_ambiguous() {
+    let mc = "xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'";
+    let styles = story_xml("styles", &format!(
+        "<w:style w:styleId='A'/><mc:AlternateContent {mc}><mc:Choice Requires='w'>\
+         <w:style w:styleId='a'/></mc:Choice><mc:Fallback/></mc:AlternateContent>"
+    ));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &style("New"))), Error::AmbiguousStyle { .. });
+    assert_matches!(refusals(&mut doc, |d| d.remove_style("A")), Error::AmbiguousStyle { .. });
+}
+
+#[test]
 fn replace_style_branch_name_duplicate() {
     let mc = "xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'";
     // B's Choice and Fallback both carry the name: renaming A collides in both branches.
