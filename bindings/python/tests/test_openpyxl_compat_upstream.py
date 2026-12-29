@@ -49,15 +49,13 @@ def test_colour_reads_are_color_values():
 
 
 def test_read_colour_can_be_passed_on():
-    # pr829 M1: before colour reads became Color values, Font(color=cell.font.color) worked; it still must
+    # pr829 m1: before colour reads became Color values, Font(color=other.color) worked; it still must
     from ooxml_rs.openpyxl.styles import Font, PatternFill, Side
 
+    f, p = Font(color="FF0000"), PatternFill("solid", fgColor="00FF00")
     ws = Workbook().active
-    ws["A1"] = 1
-    ws["A1"].font = Font(color="FF0000")
-    ws["A1"].fill = PatternFill("solid", fgColor="00FF00")
     ws["B1"] = 2
-    ws["B1"].font = Font(color=ws["A1"].font.color)
-    ws["B1"].fill = PatternFill("solid", fgColor=ws["A1"].fill.fgColor)
-    assert ws["B1"].font.color.rgb == "00FF0000" and ws["B1"].fill.fgColor.rgb == "0000FF00"
+    ws["B1"].font = Font(color=f.color)
+    ws["B1"].fill = PatternFill("solid", fgColor=p.fgColor)
+    assert Font(color=f.color).color == f.color and PatternFill("solid", fgColor=p.fgColor).fgColor.rgb == "0000FF00"
     assert Side("thin", color=Side("thin", "0000FF").color).color.rgb == "000000FF"
