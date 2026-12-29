@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   AlignmentType, convertInchesToTwip, convertMillimetersToTwip, Document, DocxJSCompatError, HeadingLevel,
-  PageBreak, Paragraph, Tab, TextRun, toPlan, UnderlineType, PageOrientation,
+  PageBreak, Paragraph, Tab, TextRun, toPlan, UnderlineType, PageOrientation, LineRuleType, SectionType,
 } from '../src/docxjs/index.mjs';
-import { CONTRACTS } from '../src/docxjs/contract.mjs';
+import { CONTRACTS, ENUMS } from '../src/docxjs/contract.mjs';
 import { render } from '../scripts/gen-contracts.mjs';
 
 const schema = JSON.parse(readFileSync(new URL('../../../crates/ooxml-docx-wasm/plan.schema.json', import.meta.url), 'utf8'));
@@ -56,7 +56,7 @@ test('unit conversion functions floor (src/util/convenience-functions.ts:30,47)'
   assert.equal(convertMillimetersToTwip(10), 566);
 });
 
-test('defaults: A4, margins, props (section-properties.ts:101-128; file.ts:230-232)', () => {
+test('defaults: A4, margins, props (section-properties.ts:161-198; file.ts:230-232)', () => {
   const p = plan(one([]));
   assert.deepEqual(p.sections[0].page, {
     w: 11906, h: 16838, orient: 'portrait',
@@ -69,13 +69,13 @@ test('defaults: A4, margins, props (section-properties.ts:101-128; file.ts:230-2
   assert.deepEqual(p.sections[0].blocks, []);
 });
 
-test('document props (core-properties/properties.ts:64-71)', () => {
+test('document props (core-properties/properties.ts:182-203)', () => {
   const p = plan(one([], { title: 'T', subject: 'S', creator: 'C', keywords: 'K', description: 'D', lastModifiedBy: 'L' }));
   assert.deepEqual(p.props, { creator: 'C', lastModifiedBy: 'L', title: 'T', subject: 'S', keywords: 'K', description: 'D' });
   refused(() => one([], { title: 1 }), 'INVALID_VALUE', 'title');
 });
 
-test('universal measures convert to integer twips, half away from zero (ADR-0038 §2; values.ts:311-325)', () => {
+test('universal measures convert to integer twips, half away from zero (ADR-0038 §2; values.ts:317-328)', () => {
   const margin = m => plan(new Document({
     sections: [{ properties: { page: { margin: m } }, children: [] }],
   })).sections[0].page.margin;
@@ -87,9 +87,9 @@ test('universal measures convert to integer twips, half away from zero (ADR-0038
   assert.equal(margin({ left: '1pi' }).left, 240);
   assert.equal(margin({ left: '0.025pt' }).left, 1); // 0.5 rounds away from zero
   assert.equal(margin({ top: '-0.025pt' }).top, -1);
-  assert.equal(margin({ top: '-1in' }).top, -1440); // top and bottom are signed (page-margin.ts:23-33)
-  assert.equal(margin({ left: 1440.9 }).left, 1440); // numbers floor (values.ts:25-29)
-  refused(() => margin({ left: '-1in' }), 'INVALID_VALUE', 'properties.page.margin.left');
+  assert.equal(margin({ top: '-1in' }).top, -1440); // top and bottom are signed (page-margin.ts:70-90)
+  assert.equal(margin({ left: 1440.9 }).left, 1440); // numbers floor (values.ts:99-104)
+  refused(() => margin({ left: '-1in' }), 'INVALID_VALUE', 'sections[0].properties.page.margin.left');
   refused(() => margin({ left: -1 }), 'INVALID_VALUE');
   refused(() => margin({ left: '1 inch' }), 'INVALID_VALUE');
   refused(() => margin({ left: '1e308in' }), 'INVALID_VALUE');
@@ -104,7 +104,7 @@ test('numeric strings are read as numbers (values.ts:245)', () => {
   refused(() => new TextRun({ text: 'x', size: 'big' }), 'INVALID_VALUE', 'size');
 });
 
-test('LANDSCAPE swaps width and height (page-size.ts:37-38)', () => {
+test('LANDSCAPE swaps width and height (page-size.ts:122-133)', () => {
   const page = size => plan(new Document({ sections: [{ properties: { page: { size } }, children: [] }] })).sections[0].page;
   assert.deepEqual([page({ orientation: PageOrientation.LANDSCAPE }).w, page({ orientation: 'landscape' }).h], [16838, 11906]);
   assert.equal(page({ orientation: 'landscape' }).orient, 'landscape');
@@ -112,17 +112,17 @@ test('LANDSCAPE swaps width and height (page-size.ts:37-38)', () => {
   assert.deepEqual([page({ width: '8in', height: '5in' }).w, page({ width: '8in', height: '5in' }).h], [11520, 7200]);
   assert.equal(page({}).orient, 'portrait');
   refused(() => page({ orientation: 'sideways' }), 'UNSUPPORTED_OPTION');
-  refused(() => page({ width: 0, code: 9 }), 'UNSUPPORTED_OPTION', 'properties.page.size.code');
+  refused(() => page({ width: 0, code: 9 }), 'UNSUPPORTED_OPTION', 'sections[0].properties.page.size.code');
 });
 
-test('section type and titlePage (section-properties.ts:176-178,197-199)', () => {
+test('section type and titlePage (section-properties.ts:309-311,334-336)', () => {
   const s = props => plan(new Document({ sections: [{ properties: props, children: [] }] })).sections[0];
   assert.equal(s({ type: 'continuous' }).type, 'continuous');
   assert.equal(s({ titlePage: false }).titlePage, false);
   assert.equal('type' in s({}), false);
-  refused(() => s({ type: 'nextColumn' }), 'UNSUPPORTED_OPTION', 'properties.type');
-  refused(() => s({ titlePage: 'yes' }), 'INVALID_VALUE', 'properties.titlePage');
-  refused(() => s({ column: { count: 2 } }), 'UNSUPPORTED_OPTION', 'properties.column');
+  refused(() => s({ type: 'nextColumn' }), 'UNSUPPORTED_OPTION', 'sections[0].properties.type');
+  refused(() => s({ titlePage: 'yes' }), 'INVALID_VALUE', 'sections[0].properties.titlePage');
+  refused(() => s({ column: { count: 2 } }), 'UNSUPPORTED_OPTION', 'sections[0].properties.column');
 });
 
 test('colours: with and without #, auto, invalid (values.ts:373-381)', () => {
@@ -133,16 +133,16 @@ test('colours: with and without #, auto, invalid (values.ts:373-381)', () => {
   for (const bad of ['#auto', 'FF00', 'FF00000', 'GG0000', '##FF0000', 'FF000 ', 12, { theme: 'accent1' }]) {
     refused(() => new TextRun({ text: 'x', color: bad }), 'INVALID_VALUE', 'color');
   }
-  assert.equal(body([new Paragraph({ children: [new TextRun({ text: 'x', color: '' })] })])[0].inlines[0].rPr, undefined); // truthiness (properties.ts:195)
+  assert.equal(body([new Paragraph({ children: [new TextRun({ text: 'x', color: '' })] })])[0].inlines[0].rPr, undefined); // truthiness (run/properties.ts:365)
 });
 
-test('run formats (run/properties.ts:129-229)', () => {
+test('run formats (run/properties.ts:299-398)', () => {
   const rPr = o => body([new Paragraph({ children: [new TextRun({ text: 'x', ...o })] })])[0].inlines[0].rPr;
   assert.deepEqual(rPr({ bold: true, italics: false, strike: true }), { b: true, i: false, strike: true });
   assert.deepEqual(rPr({ size: '12pt' }), { sz: 24 });
   assert.deepEqual(rPr({ size: 24.9 }), { sz: 24 });
   assert.deepEqual(rPr({ size: '10.25pt' }), { sz: 21 }); // 20.5 half-points
-  assert.deepEqual(rPr({ underline: {} }), { u: 'single' }); // underline.ts:27-28
+  assert.deepEqual(rPr({ underline: {} }), { u: 'single' }); // underline.ts:122
   assert.deepEqual(rPr({ underline: { type: UnderlineType.WAVE } }), { u: 'wave' });
   assert.deepEqual(rPr({ highlight: 'yellow' }), { highlight: 'yellow' });
   assert.deepEqual(rPr({ font: 'Arial' }), { font: { ascii: 'Arial', hAnsi: 'Arial', eastAsia: 'Arial', cs: 'Arial' } });
@@ -157,10 +157,10 @@ test('run formats (run/properties.ts:129-229)', () => {
   refused(() => new TextRun({ text: 'x', font: { name: 'A', hint: 'eastAsia' } }), 'UNSUPPORTED_OPTION', 'font.name');
 });
 
-test('text, children and break in a run (run.ts:127-133,177; text.ts)', () => {
+test('text, children and break in a run (run.ts:200-249)', () => {
   const inl = o => body([new Paragraph({ children: [new TextRun(o)] })])[0].inlines;
   assert.deepEqual(inl('plain'), [{ kind: 'run', text: 'plain' }]);
-  // children wins over text (run.ts:133 `else if`)
+  // children wins over text (run.ts:247 `else if`)
   assert.deepEqual(inl({ text: 'ignored', children: ['a', new Tab(), 'b'], bold: true }), [
     { kind: 'run', text: 'a', rPr: { b: true } }, { kind: 'tab' }, { kind: 'run', text: 'b', rPr: { b: true } },
   ]);
@@ -172,7 +172,7 @@ test('text, children and break in a run (run.ts:127-133,177; text.ts)', () => {
   refused(() => new TextRun({ text: 5 }), 'INVALID_VALUE', 'text');
 });
 
-test('paragraph: string, text, children (paragraph.ts:76-107)', () => {
+test('paragraph: string, text, children (paragraph.ts:126-155)', () => {
   assert.deepEqual(body([new Paragraph('hi')]), [{ kind: 'paragraph', inlines: [{ kind: 'run', text: 'hi' }] }]);
   // `text` comes first, then `children`
   const b = body([new Paragraph({ text: 'a', children: [new TextRun('b'), new PageBreak(), new TextRun({ text: 'c', italics: true })] })]);
@@ -184,7 +184,7 @@ test('paragraph: string, text, children (paragraph.ts:76-107)', () => {
   refused(() => new Paragraph({ children: [new Tab()] }), 'UNSUPPORTED_OPTION', 'children[0]');
 });
 
-test('heading and style ids (properties.ts:130-134; style.ts:3-11)', () => {
+test('heading and style ids (paragraph/properties.ts:407-414; style.ts:63-68)', () => {
   assert.equal(body([new Paragraph({ heading: HeadingLevel.HEADING_1 })])[0].style, 'Heading1');
   assert.equal(body([new Paragraph({ heading: HeadingLevel.TITLE })])[0].style, 'Title');
   assert.equal(body([new Paragraph({ heading: HeadingLevel.HEADING_6, style: 'MyStyle' })])[0].style, 'MyStyle'); // style wins
@@ -193,7 +193,7 @@ test('heading and style ids (properties.ts:130-134; style.ts:3-11)', () => {
   refused(() => new Paragraph({ style: 3 }), 'INVALID_VALUE', 'style');
 });
 
-test('alignment (alignment.ts:3-16)', () => {
+test('alignment (alignment.ts:45-70)', () => {
   const jc = a => body([new Paragraph({ alignment: a })])[0].pPr.jc;
   assert.equal(jc(AlignmentType.CENTER), 'center');
   assert.equal(jc(AlignmentType.JUSTIFIED), 'both');
@@ -202,7 +202,7 @@ test('alignment (alignment.ts:3-16)', () => {
   refused(() => new Paragraph({ alignment: 'thaiDistribute' }), 'UNSUPPORTED_OPTION', 'alignment');
 });
 
-test('spacing and indent (spacing.ts:23-34; indent.ts:21-33)', () => {
+test('spacing and indent (spacing.ts:93-104; indent.ts:73-85)', () => {
   const pPr = o => body([new Paragraph(o)])[0].pPr;
   assert.deepEqual(pPr({ spacing: { before: 120.9, after: '240', line: 276, lineRule: 'auto' } }).spacing, { before: 120, after: 240, line: 276, lineRule: 'auto' });
   assert.deepEqual(pPr({ spacing: { before: '0.5in', line: '12pt', lineRule: 'exact' } }).spacing, { before: 720, line: 240, lineRule: 'exact' });
@@ -251,4 +251,68 @@ test('every contracted option is accepted and every other key refused', () => {
 
 test('the generated contract table matches the code (--check)', () => {
   assert.equal(readFileSync(new URL('../docxjs-option-contracts.mjs', import.meta.url), 'utf8'), render());
+});
+
+test('M1: exported enums have every upstream member; plan-less values are refused, not dropped', () => {
+  assert.equal(AlignmentType.START, 'start');
+  assert.equal(AlignmentType.THAI_DISTRIBUTE, 'thaiDistribute');
+  assert.equal(LineRuleType.EXACTLY, 'exactly');
+  assert.equal(SectionType.NEXT_COLUMN, 'nextColumn');
+  assert.equal(Object.keys(ENUMS.AlignmentType).length, 13);
+  const props = type => new Document({ sections: [{ properties: { type }, children: [] }] });
+  for (const a of ['START', 'END', 'MEDIUM_KASHIDA', 'NUM_TAB', 'HIGH_KASHIDA', 'LOW_KASHIDA', 'THAI_DISTRIBUTE']) {
+    refused(() => new Paragraph({ text: 'x', alignment: AlignmentType[a] }), 'UNSUPPORTED_OPTION', 'alignment');
+  }
+  refused(() => new Paragraph({ spacing: { line: 240, lineRule: LineRuleType.EXACTLY } }), 'UNSUPPORTED_OPTION', 'spacing.lineRule');
+  refused(() => props(SectionType.NEXT_COLUMN), 'UNSUPPORTED_OPTION', 'sections[0].properties.type');
+  assert.equal(plan(props(SectionType.ODD_PAGE)).sections[0].type, 'oddPage');
+  assert.equal(body([new Paragraph({ alignment: AlignmentType.LEFT })])[0].pPr.jc, 'left');
+});
+
+test('M2: page-number field strings in TextRun children are refused until du9 (run.ts:129-154)', () => {
+  for (const f of ['CURRENT', 'TOTAL_PAGES', 'TOTAL_PAGES_IN_SECTION', 'SECTION']) {
+    refused(() => new TextRun({ children: ['Page ', f] }), 'UNSUPPORTED_OPTION', 'children[1]');
+  }
+  // as `text` they are plain text upstream too (run.ts:247)
+  assert.deepEqual(body([new Paragraph({ children: [new TextRun({ text: 'CURRENT' })] })])[0].inlines, [{ kind: 'run', text: 'CURRENT' }]);
+  assert.equal(body([new Paragraph({ children: [new TextRun({ children: ['CURRENT_SECTION'] })] })])[0].inlines[0].text, 'CURRENT_SECTION');
+});
+
+test('m1/n1: spacing before and after are unsigned; the sign is read before rounding', () => {
+  refused(() => new Paragraph({ spacing: { before: -20 } }), 'INVALID_VALUE', 'spacing.before');
+  refused(() => new Paragraph({ spacing: { after: '-1pt' } }), 'INVALID_VALUE', 'spacing.after');
+  const margin = m => new Document({ sections: [{ properties: { page: { margin: m } }, children: [] }] });
+  refused(() => margin({ left: '-0.01pt' }), 'INVALID_VALUE', 'sections[0].properties.page.margin.left');
+  refused(() => new Paragraph({ indent: { hanging: '-0.01pt' } }), 'INVALID_VALUE', 'indent.hanging');
+  assert.equal(plan(margin({ top: '-0.01pt' })).sections[0].page.margin.top, 0); // signed: rounds to 0
+});
+
+test('m2: toPlan returns a deep copy', () => {
+  const d = one([new Paragraph({ children: [new TextRun({ text: 'x', bold: true })] })]);
+  const p = toPlan(d, created);
+  p.sections[0].page.w = 1;
+  p.sections[0].page.margin.top = 1;
+  p.sections[0].blocks[0].inlines[0].text = 'changed';
+  p.sections[0].blocks[0].inlines[0].rPr.b = false;
+  p.props.creator = 'changed';
+  const q = plan(d);
+  assert.equal(q.sections[0].page.w, 11906);
+  assert.equal(q.sections[0].page.margin.top, 1440);
+  assert.deepEqual(q.sections[0].blocks[0].inlines, [{ kind: 'run', text: 'x', rPr: { b: true } }]);
+  assert.equal(q.props.creator, 'Un-named');
+});
+
+test('m4: values upstream accepts through JS coercion are accepted', () => {
+  assert.deepEqual(plan(one([], { creator: null, lastModifiedBy: null, title: null })).props, { creator: 'Un-named', lastModifiedBy: 'Un-named' });
+  const inl = o => body([new Paragraph({ children: [new TextRun(o)] })])[0].inlines;
+  assert.equal(inl({ text: 'x', break: true }).filter(i => i.kind === 'break').length, 1); // run.ts:200-204 `i < true`
+  assert.equal(inl({ text: 'x', break: '2' }).filter(i => i.kind === 'break').length, 2);
+  assert.equal(inl({ text: 'x', break: 1.5 }).filter(i => i.kind === 'break').length, 2);
+  refused(() => new TextRun({ text: 'x', break: 'many' }), 'INVALID_VALUE', 'break');
+  refused(() => new TextRun({ text: 'x', break: {} }), 'INVALID_VALUE', 'break');
+  assert.deepEqual(inl({ text: 'x', underline: true })[0].rPr, { u: 'single' });
+  const page = size => plan(new Document({ sections: [{ properties: { page: { size } }, children: [] }] })).sections[0].page;
+  assert.deepEqual([page({ orientation: null }).orient, page({ orientation: null }).w], ['portrait', 11906]);
+  // still refused (known differences): upstream writes a val-less `w:b` for null
+  refused(() => new TextRun({ text: 'x', bold: null }), 'INVALID_VALUE', 'bold');
 });

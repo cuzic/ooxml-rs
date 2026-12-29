@@ -34,12 +34,17 @@ export const CONTRACTS = {
   PageBreak: [],
 };
 
-// Values accepted where upstream takes an enum constant; anything else is UNSUPPORTED_OPTION.
+// Every member of upstream's enum constants (src/file/...), exported as upstream does so that
+// `AlignmentType.START` is the string upstream writes and not `undefined` (M1).
 export const ENUMS = {
   HeadingLevel: { HEADING_1: 'Heading1', HEADING_2: 'Heading2', HEADING_3: 'Heading3', HEADING_4: 'Heading4', HEADING_5: 'Heading5', HEADING_6: 'Heading6', TITLE: 'Title' },
-  // src/file/paragraph/formatting/alignment.ts:3-16 lists more; only these have a plan `jc`.
-  AlignmentType: { LEFT: 'left', CENTER: 'center', RIGHT: 'right', BOTH: 'both', JUSTIFIED: 'both', DISTRIBUTE: 'distribute' },
-  LineRuleType: { AT_LEAST: 'atLeast', EXACT: 'exact', AUTO: 'auto' },
+  // paragraph/formatting/alignment.ts:45-70
+  AlignmentType: {
+    START: 'start', CENTER: 'center', END: 'end', BOTH: 'both', MEDIUM_KASHIDA: 'mediumKashida', DISTRIBUTE: 'distribute',
+    NUM_TAB: 'numTab', HIGH_KASHIDA: 'highKashida', LOW_KASHIDA: 'lowKashida', THAI_DISTRIBUTE: 'thaiDistribute',
+    LEFT: 'left', RIGHT: 'right', JUSTIFIED: 'both',
+  },
+  LineRuleType: { AT_LEAST: 'atLeast', EXACTLY: 'exactly', EXACT: 'exact', AUTO: 'auto' },
   UnderlineType: {
     SINGLE: 'single', WORDS: 'words', DOUBLE: 'double', THICK: 'thick', DOTTED: 'dotted', DOTTEDHEAVY: 'dottedHeavy',
     DASH: 'dash', DASHEDHEAVY: 'dashedHeavy', DASHLONG: 'dashLong', DASHLONGHEAVY: 'dashLongHeavy', DOTDASH: 'dotDash',
@@ -52,7 +57,15 @@ export const ENUMS = {
     LIGHT_GRAY: 'lightGray', MAGENTA: 'magenta', NONE: 'none', RED: 'red', WHITE: 'white', YELLOW: 'yellow',
   },
   PageOrientation: { PORTRAIT: 'portrait', LANDSCAPE: 'landscape' },
-  SectionType: { NEXT_PAGE: 'nextPage', CONTINUOUS: 'continuous', EVEN_PAGE: 'evenPage', ODD_PAGE: 'oddPage' },
+  SectionType: { NEXT_PAGE: 'nextPage', NEXT_COLUMN: 'nextColumn', CONTINUOUS: 'continuous', EVEN_PAGE: 'evenPage', ODD_PAGE: 'oddPage' },
+};
+
+// Values that exist upstream but have no plan field: refused as UNSUPPORTED_OPTION, never dropped (M1).
+// `exactly` is also not a value the schema allows (spacing.ts:23-30).
+export const NOT_IN_PLAN = {
+  AlignmentType: ['start', 'end', 'mediumKashida', 'numTab', 'highKashida', 'lowKashida', 'thaiDistribute'],
+  LineRuleType: ['exactly'],
+  SectionType: ['nextColumn'],
 };
 
 // Check an option object against a contract: plain object, and only listed keys.
@@ -71,7 +84,7 @@ export function options(api, input, contract = api, prefix = '') {
 
 // An enum value outside the plan's subset is a contract gap, not a malformed value.
 export function enumValue(name, value, api, option) {
-  const values = Object.values(ENUMS[name]);
+  const values = Object.values(ENUMS[name]).filter(v => !NOT_IN_PLAN[name]?.includes(v));
   check(typeof value === 'string', api, option, value);
   if (!values.includes(value)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, option, value);
   return value;

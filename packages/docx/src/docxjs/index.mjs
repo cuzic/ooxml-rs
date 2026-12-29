@@ -14,7 +14,7 @@ export class Tab {
   constructor() { record(this, { kind: 'tab' }); }
 }
 
-// src/file/paragraph/formatting/break.ts:21-26
+// src/file/paragraph/formatting/break.ts:65-70
 export class PageBreak {
   constructor() { record(this, { kind: 'runs', inlines: [{ kind: 'break', type: 'page' }] }); }
 }

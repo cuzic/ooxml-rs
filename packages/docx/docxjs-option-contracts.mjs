@@ -99,15 +99,23 @@ export const contracts = {
       "Title"
     ],
     "AlignmentType": [
-      "left",
+      "start",
       "center",
+      "end",
+      "both",
+      "mediumKashida",
+      "distribute",
+      "numTab",
+      "highKashida",
+      "lowKashida",
+      "thaiDistribute",
+      "left",
       "right",
-      "both",
-      "both",
-      "distribute"
+      "both"
     ],
     "LineRuleType": [
       "atLeast",
+      "exactly",
       "exact",
       "auto"
     ],
@@ -156,9 +164,27 @@ export const contracts = {
     ],
     "SectionType": [
       "nextPage",
+      "nextColumn",
       "continuous",
       "evenPage",
       "oddPage"
+    ]
+  },
+  "enumValuesNotInPlan": {
+    "AlignmentType": [
+      "start",
+      "end",
+      "mediumKashida",
+      "numTab",
+      "highKashida",
+      "lowKashida",
+      "thaiDistribute"
+    ],
+    "LineRuleType": [
+      "exactly"
+    ],
+    "SectionType": [
+      "nextColumn"
     ]
   },
   "functions": [
