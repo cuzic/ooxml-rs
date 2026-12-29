@@ -38,7 +38,8 @@ def dump(path, data_only):
                 col = lambda c: c and f"{c.type}:{getattr(c, c.type)}"  # noqa: E731
                 side = lambda s: s and s.style and [s.style, col(s.color)]  # noqa: E731
                 cells[cell.coordinate]["font"] = [f.name, f.sz, f.b, f.i, f.u, f.strike, col(f.color), f.family, f.scheme, f.vertAlign, f.charset]
-                cells[cell.coordinate]["fill"] = ([fl.fill_type, col(fl.fgColor), col(fl.bgColor)] if fl.fill_type else None) if hasattr(fl, "fill_type") else "gradient"
+                cells[cell.coordinate]["fill"] = ([fl.fill_type, col(fl.fgColor), col(fl.bgColor)] if fl.fill_type else None) if hasattr(fl, "fgColor") else [  # ADR-0039 G
+                    "gradient", fl.type, fl.degree, fl.left, fl.top, fl.right, fl.bottom, [[s.position, col(s.color)] for s in fl.stop]]
                 cells[cell.coordinate]["border"] = [side(bd.left), side(bd.right), side(bd.top), side(bd.bottom), side(bd.diagonal), bd.diagonalUp, bd.diagonalDown]
                 cells[cell.coordinate]["align"] = [al.horizontal, al.vertical, al.text_rotation, bool(al.wrap_text), bool(al.shrink_to_fit), al.indent]  # upstream writes a False as no attribute, the native keeps the file's
         out[ws.title] = {

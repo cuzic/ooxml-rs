@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use ooxml_xlsx::{
-    Alignment, Border, CellIndex, CellRange, Color, DateWrite, DECLARED_FONT_NAME, DECLARED_FONT_SIZE, DeclaredFont, Fill, Font, FontSize, Side, Tint, Underline, VertAlign, DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DateRead, Error, FormulaRead, Journal, ReadOptions, ResolvedName, UsedRange,
+    Alignment, Border, CellIndex, CellRange, Color, DateWrite, DECLARED_FONT_NAME, DECLARED_FONT_SIZE, DeclaredFont, Fill, Font, Gradient, FontSize, Side, Tint, Underline, VertAlign, DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DateRead, Error, FormulaRead, Journal, ReadOptions, ResolvedName, UsedRange,
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -1023,8 +1023,9 @@ fn font_parts(fields: Option<&Bound<'_, PyDict>>, declared: bool) -> PyResult<(F
 
 fn fill_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Fill> {
     let (mut pattern, mut fg, mut bg) = ("solid".to_owned(), None, None);
-    for (k, v) in fields_of(fields, &["pattern", "fg", "bg"])? {
+    for (k, v) in fields_of(fields, &["pattern", "fg", "bg", "gradient"])? {
         match k.as_str() {
+            "gradient" => return gradient_arg(&v), // ADR-0039 G
             "pattern" => pattern = v.extract()?,
             "fg" => fg = opt_color(&v)?,
             _ => bg = opt_color(&v)?,
@@ -1058,4 +1059,24 @@ fn border_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Border> {
         }
     }
     Ok(b)
+}
+
+// ADR-0039 G: `{degree: int | path: (l, t, r, b), stops: [(position, colour)]}`; the Journal validates the geometry and stops.
+fn gradient_arg(v: &Bound<'_, PyAny>) -> PyResult<Fill> {
+    let d = v.cast::<PyDict>()?;
+    let tint = |x: f64| Tint::new(x).ok_or_else(|| PyValueError::new_err(format!("gradient offset or position must be between -1 and 1, got {x}")));
+    let geometry = if let Some(deg) = d.get_item("degree")? {
+        Gradient::Angle(deg.extract()?)
+    } else {
+        let (l, t, r, b): (f64, f64, f64, f64) = d.get_item("path")?.ok_or_else(|| PyTypeError::new_err("a gradient has degree or path"))?.extract()?;
+        Gradient::Path { left: tint(l)?, top: tint(t)?, right: tint(r)?, bottom: tint(b)? }
+    };
+    let stops = d.get_item("stops")?.ok_or_else(|| PyTypeError::new_err("a gradient has stops"))?
+        .try_iter()?
+        .map(|s| {
+            let (pos, c): (f64, Bound<'_, PyAny>) = s?.extract()?;
+            Ok((tint(pos)?, color_arg(&c)?))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(Fill::Gradient { geometry, stops })
 }

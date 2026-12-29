@@ -20,7 +20,7 @@ from ooxml_rs import CLEAR, CellError, Formula, OoxmlError, RefusedError
 
 from .exceptions import unsupported
 from .worksheet.formula import ArrayFormula
-from .styles import Alignment, Border, Font, PatternFill
+from .styles import Alignment, Border, Fill, Font, PatternFill
 from .styles._read import build as _read_style
 from .utils.cell import column_index_from_string, coordinate_to_tuple, get_column_letter, range_boundaries
 from .worksheet.cell_range import CellRange, MultiCellRange
@@ -136,7 +136,7 @@ def _guarded(cls):
     return cls
 
 
-_STYLE_GROUPS = {"font": (Font, "set_declared_font"), "fill": (PatternFill, "set_fill"), "border": (Border, "set_border"),
+_STYLE_GROUPS = {"font": (Font, "set_declared_font"), "fill": (Fill, "set_fill"), "border": (Border, "set_border"),
                  "alignment": (Alignment, "set_alignment")}
 
 
@@ -241,7 +241,8 @@ class Cell:
         with self._ws._wb._state_lock:
             self._guard()
             v = self._ws._read(self._row, self._col)
-            _unwrap(v) if isinstance(v, _DataTable) else None  # ADR-0039 A-read: raises
+            if isinstance(v, _DataTable):  # ADR-0039 A-read
+                _unwrap(v)  # raises
         if isinstance(v, bool):
             return "b"
         if isinstance(v, (int, float)):

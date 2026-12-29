@@ -496,7 +496,7 @@ impl FormulaMode {
             "formula" => Ok(Self::Formula),
             "both" => Ok(Self::Both),
             "formula_array" => Ok(Self::FormulaArray),
-            other => Err(PyValueError::new_err(format!("formulas must be \"value\", \"formula\" or \"both\", not {other:?}"))),
+            other => Err(PyValueError::new_err(format!("formulas must be \"value\", \"formula\", \"both\" or \"formula_array\", not {other:?}"))),
         }
     }
 }

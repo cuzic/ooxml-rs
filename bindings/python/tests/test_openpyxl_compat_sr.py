@@ -109,13 +109,13 @@ def test_not_expressible_group_refuses_at_the_read():
     assert _bytes(wb) == before
 
 
-def test_gradient_fill_refused():
+def test_gradient_fill_reads():  # was refused before ADR-0039 M2 G
     wb = Workbook()
     wb.active["A1"].fill = PatternFill("solid", fgColor="FFFF00")
     wb = _styles_patched(wb, '<patternFill patternType="solid"><fgColor rgb="00FFFF00"/><bgColor indexed="64"/></patternFill>',
                          '<gradientFill degree="90"><stop position="0"><color rgb="FF000000"/></stop><stop position="1"><color rgb="FFFFFFFF"/></stop></gradientFill>')
-    with pytest.raises(UnsupportedFeatureError, match="GradientFill"):
-        wb.active["A1"].fill
+    f = wb.active["A1"].fill
+    assert (f.type, f.degree, [s.position for s in f.stop]) == ("linear", 90.0, [0, 1])
 
 
 def test_values_go_back_in_and_copy():
