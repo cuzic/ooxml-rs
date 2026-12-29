@@ -512,6 +512,77 @@ fn theme_typeface_prefix_refused() {
     }
 }
 
+fn master_xml(bytes: &[u8]) -> String {
+    let pres = Presentation::from_bytes(bytes.to_vec()).unwrap();
+    String::from_utf8(pres.package().read_part("ppt/slideMasters/slideMaster1.xml").unwrap()).unwrap()
+}
+
+#[test]
+fn blank_matches_pptxgenjs_theme_and_body_sizes() {
+    let bytes = build(None, &empty().to_string(), None).unwrap();
+    let theme = theme_xml(&bytes);
+    for slot in [
+        "<a:dk1><a:sysClr val=\"windowText\" lastClr=\"000000\"/></a:dk1>",
+        "<a:lt1><a:sysClr val=\"window\" lastClr=\"FFFFFF\"/></a:lt1>",
+        "<a:dk2><a:srgbClr val=\"44546A\"/></a:dk2>",
+        "<a:lt2><a:srgbClr val=\"E7E6E6\"/></a:lt2>",
+        "<a:accent1><a:srgbClr val=\"4472C4\"/></a:accent1>",
+        "<a:accent2><a:srgbClr val=\"ED7D31\"/></a:accent2>",
+        "<a:accent3><a:srgbClr val=\"A5A5A5\"/></a:accent3>",
+        "<a:accent4><a:srgbClr val=\"FFC000\"/></a:accent4>",
+        "<a:accent5><a:srgbClr val=\"5B9BD5\"/></a:accent5>",
+        "<a:accent6><a:srgbClr val=\"70AD47\"/></a:accent6>",
+        "<a:hlink><a:srgbClr val=\"0563C1\"/></a:hlink>",
+        "<a:folHlink><a:srgbClr val=\"954F72\"/></a:folHlink>",
+    ] {
+        assert!(theme.contains(slot), "{slot}: {theme}");
+    }
+    let master = master_xml(&bytes);
+    let body = &master[master.find("<p:bodyStyle>").unwrap()..master.find("</p:bodyStyle>").unwrap()];
+    let mut last = 0;
+    for (level, size) in [
+        (1, 3200),
+        (2, 2800),
+        (3, 2400),
+        (4, 2000),
+        (5, 2000),
+        (6, 2000),
+        (7, 2000),
+        (8, 2000),
+        (9, 2000),
+    ] {
+        let tag = format!("<a:lvl{level}pPr");
+        assert_eq!(body.matches(&tag).count(), 1, "{tag}: {body}");
+        let start = body.find(&tag).unwrap();
+        assert!(last < start, "lvl{level} out of order: {body}");
+        last = start;
+        let next = body[start + tag.len()..].find("<a:lvl")
+            .map(|i| start + tag.len() + i).unwrap_or(body.len());
+        let element = &body[start..next];
+        assert!(element.contains(&format!("sz=\"{size}\"")), "lvl{level}: {element}");
+    }
+    let title = &master[master.find("<p:titleStyle>").unwrap()..master.find("</p:titleStyle>").unwrap()];
+    assert!(title.contains("sz=\"4400\""), "{title}");
+    assert!(!title.contains("<a:lvl2pPr"), "{title}");
+    let other = &master[master.find("<p:otherStyle>").unwrap()..master.find("</p:otherStyle>").unwrap()];
+    assert!(other.contains("sz=\"1800\""), "{other}");
+    assert!(!other.contains("<a:lvl2pPr"), "{other}");
+}
+
+#[test]
+fn loaded_theme_and_master_are_byte_identical() {
+    let base = BASE.clone();
+    let before = Presentation::from_bytes(base.clone()).unwrap();
+    let theme = before.package().read_part("ppt/theme/theme1.xml").unwrap();
+    let master = before.package().read_part("ppt/slideMasters/slideMaster1.xml").unwrap();
+    let after = Presentation::from_bytes(build(Some(base.as_slice()), &plan().to_string(), None).unwrap()).unwrap();
+    assert_eq!(after.package().read_part("ppt/theme/theme1.xml").unwrap(), theme);
+    assert_eq!(after.package().read_part("ppt/slideMasters/slideMaster1.xml").unwrap(), master);
+    let mut p = empty();
+    p["base"] = json!({"sha256": INFO["sha256"]});
+    assert_eq!(build(Some(base.as_slice()), &p.to_string(), None).unwrap(), base.as_slice());
+}
+
 fn zip_methods(bytes: &[u8]) -> Vec<(String, zip::CompressionMethod)> {
     let mut ar = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     (0..ar.len()).map(|i| {
