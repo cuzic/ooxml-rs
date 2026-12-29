@@ -16,7 +16,7 @@ use super::range_writes::write_value;
 use super::{Journal as Inner, JournalError};
 use crate::error::{Error, Result, TruncateRefusal};
 use crate::{
-    Alignment, Border, CellIndex, CellRange, CellWrite, DefinedName, ExcelDateTime, Fill, Font, RangeRead, ReadOptions,
+    Alignment, Border, CellIndex, Protection, CellRange, CellWrite, DefinedName, ExcelDateTime, Fill, Font, RangeRead, ReadOptions,
     ResolvedName, SheetRef, UsedRange,
     Workbook,
 };
@@ -613,6 +613,12 @@ impl Journal {
     /// inside it is refused).
     pub fn set_alignment(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], alignment: &Alignment) -> Result<()> {
         self.style_cells(sheet, cells, CellCall::Alignment(alignment.clone()))
+    }
+
+    /// Sets only the protection of each cell, keeping its value and every other style group
+    /// (as `CellMut::set_protection`). All or nothing, as `set_alignment`. ADR-0039 P.
+    pub fn set_protection(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], protection: Protection) -> Result<()> {
+        self.style_cells(sheet, cells, CellCall::Protection(protection))
     }
 
     /// Writes a date, time or elapsed time with `format_code` as its number

@@ -210,3 +210,31 @@ fn theme_indexed_and_auto_colours_and_excel_font_fields_round_trip() {
     check(read(&mut j));
     check(read(&mut crate::Journal::from_bytes(j.to_bytes().unwrap()).unwrap()));
 }
+
+// ADR-0039 P: the protection group is written alone, read back per group, and a refusal changes nothing.
+#[test]
+fn protection_round_trips_keeps_other_groups_and_refuses_unchanged() {
+    use crate::Protection;
+    let mut j = crate::Journal::from_bytes(clean_base()).unwrap();
+    let at = |c| [CellIndex { row: 0, col: c }];
+    let read = |j: &mut crate::Journal| row1(j, 2);
+    assert!(read(&mut j).iter().all(|r| r.as_ref().unwrap().protection == GroupRead::Value(Protection::default())));
+    let want = Protection { locked: false, hidden: true };
+    j.set_protection(SheetRef::Index(0), &at(2), want).unwrap(); // xf 2: numFmt 14, a fill, an alignment
+    let check = |rows: Vec<Option<CellStyleRead>>| {
+        let (before, after) = (rows[1].clone().unwrap(), rows[2].clone().unwrap());
+        assert_eq!(after.protection, GroupRead::Value(want));
+        assert_eq!(before.protection, GroupRead::Value(Protection::default()));
+        assert_eq!(after.num_fmt, GroupRead::Value("mm-dd-yy".into()));
+        assert_matches!(after.alignment, GroupRead::Value(Alignment { horizontal: Some(_), wrap: true, .. }));
+    };
+    check(read(&mut j));
+    check(read(&mut crate::Journal::from_bytes(j.to_bytes().unwrap()).unwrap()));
+    // Err => byte-identical: J1 has `s="99"` past cellXfs, which refuses the whole list
+    let mut j = crate::Journal::from_bytes(base()).unwrap();
+    let before = j.to_bytes().unwrap();
+    let cells = [CellIndex { row: 0, col: 0 }, CellIndex { row: 0, col: 9 }];
+    assert!(j.set_protection(SheetRef::Index(0), &cells, want).is_err());
+    assert_matches!(j.set_protection(SheetRef::Name("Nope"), &cells[..1], want), Err(crate::Error::NoSuchSheet(_)));
+    assert_eq!(j.to_bytes().unwrap(), before);
+}

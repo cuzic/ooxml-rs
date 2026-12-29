@@ -20,7 +20,7 @@ from ooxml_rs import CLEAR, CellError, Formula, OoxmlError, RefusedError
 
 from .exceptions import unsupported
 from .worksheet.formula import ArrayFormula
-from .styles import Alignment, Border, Fill, Font, PatternFill
+from .styles import Alignment, Border, Fill, Font, PatternFill, Protection
 from .styles._read import build as _read_style
 from .utils.cell import column_index_from_string, coordinate_to_tuple, get_column_letter, range_boundaries
 from .worksheet.cell_range import CellRange, MultiCellRange
@@ -137,7 +137,8 @@ def _guarded(cls):
 
 
 _STYLE_GROUPS = {"font": (Font, "set_declared_font"), "fill": (Fill, "set_fill"), "border": (Border, "set_border"),
-                 "alignment": (Alignment, "set_alignment")}
+                 "alignment": (Alignment, "set_alignment"),
+                 "protection": (Protection, "set_protection")}  # ADR-0039 P
 
 
 @_guarded
@@ -235,6 +236,7 @@ class Cell:
     fill = property(lambda s: s._style("fill"))
     border = property(lambda s: s._style("border"))
     alignment = property(lambda s: s._style("alignment"))
+    protection = property(lambda s: s._style("protection"))  # ADR-0039 P
 
     @property
     def data_type(self):

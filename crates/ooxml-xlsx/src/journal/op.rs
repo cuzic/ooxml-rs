@@ -476,6 +476,8 @@ pub(crate) enum CellCall {
     Border(Border),
     /// ADR-0039 G-W1b: `CellMut::set_alignment`.
     Alignment(crate::Alignment),
+    /// ADR-0039 P: `CellMut::set_protection`.
+    Protection(crate::Protection),
     /// ADR-0039 G-W6: a date/time serial with a number format only.
     DateTimeNumFormat(ExcelDateTime, String),
     /// ADR-0039 G-W6: an elapsed time (days) with a number format only.
@@ -666,6 +668,7 @@ const FONT: [Field; 1] = [Field::Style(StyleGroup::Font)];
 const FILL: [Field; 1] = [Field::Style(StyleGroup::Fill)];
 const BORDER: [Field; 1] = [Field::Style(StyleGroup::Border)];
 const ALIGNMENT: [Field; 1] = [Field::Style(StyleGroup::Alignment)];
+const PROTECTION: [Field; 1] = [Field::Style(StyleGroup::Protection)];
 
 /// The fields a call writes (§4.3; `*_with_format` and the full style calls
 /// write every style group, decision A5).
@@ -685,6 +688,7 @@ pub(crate) fn fields(call: &CellCall) -> &'static [Field] {
         Fill(_) => &FILL,
         Border(_) => &BORDER,
         Alignment(_) => &ALIGNMENT,
+        Protection(_) => &PROTECTION,
     }
 }
 
@@ -824,6 +828,7 @@ pub(crate) fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Re
             style(StyleRequest::BorderOnly(Box::new(b.clone()))),
         ),
         Alignment(a) => (CellOp::StyleOnly, style(StyleRequest::AlignmentOnly(a.clone()))),
+        Protection(p) => (CellOp::StyleOnly, style(StyleRequest::ProtectionOnly(*p))),
         DateTimeNumFormat(d, code) => {
             let serial = d.serial(wb.date1904()?).ok_or(crate::error::Error::DateOutOfRange)?;
             (CellOp::Number(format_number(serial)), num_format_only(code))
@@ -974,6 +979,7 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 CellCall::Fill(f) => c.set_fill(f),
                 CellCall::Border(b) => c.set_border(b),
                 CellCall::Alignment(a) => c.set_alignment(a.clone()),
+                CellCall::Protection(p) => c.set_protection(*p),
                 CellCall::DateTimeNumFormat(d, code) => c.set_datetime_num_format(*d, code),
                 CellCall::DurationNumFormat(days, code) => c.set_duration_num_format(*days, code),
                 CellCall::StyleIndex(i) => c.set_style_index(*i),

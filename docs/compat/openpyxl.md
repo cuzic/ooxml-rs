@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=57, known=32, unsupported=0, fail=0 (total 89)
+pass=60, known=32, unsupported=0, fail=0 (total 92)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -68,6 +68,9 @@ pass=57, known=32, unsupported=0, fail=0 (total 89)
 | c57_page_setup_fixture | pass |  |
 | c58_style_copy_fixture_theme | pass |  |
 | c59_style_assign_then_mutate | known | a style value changed after `cell.font = ft` reaches the cell upstream (it holds the same object); ooxml-rs writes at assignment, so the cell keeps the value as |
+| c60_protection_assignment | pass |  |
+| c61_protection_reads | pass |  |
+| c62_protection_with_other_groups | pass |  |
 | c63_gradient_write | pass |  |
 | c64_gradient_read_written | pass |  |
 | c65_gradient_equality | pass |  |
@@ -84,7 +87,7 @@ pass=57, known=32, unsupported=0, fail=0 (total 89)
 | u08_formulae_simple | pass |  |
 | u09_formulae_array | known | compat raises UnsupportedFeatureError: ArrayFormula (ADR section 10) |
 | u10_datetime_iso_epoch | known | compat raises UnsupportedFeatureError: iso_dates (ADR section 10) |
-| u11_styles_defaults | known | compat raises UnsupportedFeatureError: Protection (ADR section 10) |
+| u11_styles_defaults | known | compat raises UnsupportedFeatureError: Font._b=False (ADR section 10) |
 | u12_styles_cell_styles | pass |  |
 | u13_styles_colours | pass |  |
 | u14_styles_apply_rows_columns | known | compat raises UnsupportedFeatureError: ColumnDimension.font (ADR section 10) |
@@ -105,5 +108,5 @@ pass=57, known=32, unsupported=0, fail=0 (total 89)
 | --- | --- |
 | Workbook | `active`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `index`, `move_sheet`, `read_only`, `remove`, `save`, `sheetnames`, `worksheets` |
 | Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `append`, `cell`, `column_dimensions`, `columns`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
-| Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `coordinate`, `data_type`, `fill`, `font`, `is_date`, `number_format`, `parent`, `row`, `value` |
+| Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `coordinate`, `data_type`, `fill`, `font`, `is_date`, `number_format`, `parent`, `protection`, `row`, `value` |
 | module | `load_workbook` |
