@@ -1599,7 +1599,8 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   of a call stay accepted, `truncate` drops the records past its cut, and a call below the commit
   mark no longer matters. The ledger's "not applicable" item for `TruncateInsideCall` is now a real
   check (`truncate_inside_a_multi_op_call_is_refused`).
-- **Three ops for ADR-0039 M2: row/column style, named-style add, static array write (2026-12-29).**
+- **Three ops for ADR-0039 M2: row/column style, named-style add, static array write (2026-12-29;
+  revised after `0024-opus-review-m2ops-round1.md`).**
   ADR-0039 § "M2 scope" units 6 (D), 7 (N) and 9 (A-write) each need an op the Journal does not
   have; a thin `journal/public.rs` method over existing ops is not enough (the unit D and N
   investigations, and §4.1's tables). Each follows the existing pattern: a **Part A sequential
@@ -1607,10 +1608,10 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   compares the two sides with the refusal-equivalence rule), then the Journal op that logs it by
   id, then the public method and the binding. Session `xf` and `cellStyleXfs` indices are never
   taken or returned by a public call (F12). Every refusal is `Err` ⇒ byte-identical. The op
-  generator of oracle 1 draws each new op (run with `OOXML_FULL_ORACLES=1`), and each op gets a
-  hand mutant.
-  (a) *Row and column style (D).* Part A: `Worksheet::set_row_style(row, &RowStyle)` and
-  `set_column_style(first, last, &RowStyle)`, where `RowStyle` is one style-only patch, the same
+  generator of oracle 1 draws each new op (run with `OOXML_FULL_ORACLES=1`), and each op and
+  each rule below gets a hand mutant that a fixed case catches.
+  (a) *Row and column style (D).* Part A: `Worksheet::set_row_style(row, &LineStyle)` and
+  `set_column_style(first, last, &LineStyle)`, where `LineStyle` is one style-only patch, the
   groups a cell patch takes (number format, `Font` or `DeclaredFont`, `Fill`, `Border`,
   `Alignment`, `Protection`); no named style, no index. The patch is planned as a `StyleRequest`
   against the line's current `xf` (a row's `s` when `customFormat` is set, else 0; each column
@@ -1618,64 +1619,84 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   different `xf`s and `<col>` splits as `set_column_style_index` already splits it), then written
   with the existing index setters (row: `s` and `customFormat="1"`). Existing cells are **not**
   restyled (upstream openpyxl writes only the dimension; Excel's own column format does restyle
-  them, which is a different call this note does not add); a cell created later takes the
-  row/column default by the existing rule (post-acceptance note on missing-cell styles above:
-  row before column). Journal: `RowCall::Style(Box<RowStyle>)` and `ColCall::Style(..)`, logged
-  with the patch by content, applied through the Part A method in the live shadow and in replay;
-  keys `RowProp::Style(StyleGroup)` / `ColProp::Style(StyleGroup)`, one per group the patch
-  sets (as §4.3 keys a cell patch). Like the other row and column ops, no cell is a target, so R2
-  restores nothing and R1 judges them as it judges `set_row_height`; R3 takes no seed from them
-  (the sequential method strips nothing; a style-only change of a cell is a seed only for a
-  style-sensitive workbook, and a line style changes no cell's `s`). Reads: `row_style(row)` and
-  `column_style(col)` return the resolved groups as `cell_styles` does (View, by content), or
-  `None` when the line has no style; never the index.
+  them, a different call not added here); a cell created later takes the row/column default by
+  the existing `missing_cell_style` rule (row before column), on both sides. Journal:
+  `RowCall::Style(Box<LineStyle>)` and `ColCall::Style(..)`, logged with the patch by content,
+  applied through the Part A method in the live shadow and in replay; keys
+  `RowProp::Style(StyleGroup)` / `ColProp::Style(StyleGroup)`, one per group the patch sets (as
+  §4.3 keys a cell patch). Like the other row and column ops, no cell is a target, so R2 restores
+  nothing; R3 takes no seed from them, as the sequential `set_row`/`set_columns` strip nothing.
+  §7.1 R4's sentence "no part A op sets `row/@s` or `col/@style`" no longer holds: these ops
+  do, and C4 already scans both (the sentence's own provision), so a session `xf` referenced
+  only by a line survives the save. Reads: `row_style(row)` and `column_style(col)` return the
+  resolved groups as `cell_styles` does (View, by content), or `None` when the line has no
+  style; never the index.
   (b) *Named-style add (N).* Part A: `Workbook::add_named_style(&NamedStyleSpec)` with a name, an
-  optional `builtinId`, and the groups of (a) plus the `apply*` flags. It appends one `xf` to
-  `cellStyleXfs` (its font, fill, border and number format interned as a cell patch interns them)
-  and one `cellStyle name xfId [builtinId]` to `cellStyles`, and updates both counts; nothing
-  else in `styles.xml` moves. Refusals: an empty name, a name equal under the registry's case
-  folding (`Planner::named`) to an existing `cellStyle` (upstream: `ValueError`, "Style … exists
-  already"), and a `cellStyleXfs` or `cellStyles` table the registry cannot append to (in
-  `mc:AlternateContent` or with extension content: `NotExpressible`). Applying it to cells is the
-  existing `set_named_style(name)` (`CellCall::NamedStyle`), whose lookup must see the session's
-  added entries. Journal: a workbook-scoped **barrier** op `BarrierCall::AddNamedStyle(spec)`, as
-  `add_differential_format` is (ordered, never folded, keyed by `seq`); undo and truncation drop
-  it by replaying the log without it, like any barrier op, and a later `set_named_style` of that
-  name then refuses on replay with `NoSuchStyle` as it would sequentially (the log order keeps an
-  add before its uses, so this happens only when a truncation cuts the add and keeps nothing
-  after it). The added entries are tail appends that a session never compacts or reorders (as
-  `dxfs`, §7.3 note on Base-node return: such an append vetoes the styles part's return to its
-  Base node), so an `xf` that names a session `cellStyleXfs` entry by `xfId` holds the same index
-  in the live shadow and in every replay; the content form of a session `xf` (P2,
-  `CellCall::StyleXf`) carries the Base's `cellStyleXfs` count among its `BaseStyleCounts`, so a
-  capture against another count is refused as for fonts. Reads: `cell_style_name(cell)` (the
-  `cellStyle` name of the cell's `xfId`, `"Normal"` style for `xfId` 0 when the file names it so;
-  `None` when no `cellStyle` points at it) and `named_style_names()`. Built-in styles (`"Good"`,
-  `"Percent"`, …): their definitions are upstream data (`openpyxl/styles/builtins.py`, MIT), so
-  the ADR-0039 Python layer holds them and calls `add_named_style` with the `builtinId` on first
-  use, as upstream does; Rust has no built-in table.
+  optional `builtinId`, `hidden`, and the groups of (a) plus the `apply*` flags. It appends one
+  `xf` to `cellStyleXfs` (its font, fill, border and number format interned as a cell patch
+  interns them) and one `cellStyle name xfId [builtinId] [hidden]` to `cellStyles`, and updates
+  both counts; nothing else in `styles.xml` moves. Refusals: an empty name; a name equal under
+  the registry's case folding (`Planner::named`) to an existing `cellStyle` (upstream:
+  `ValueError`, "Style … exists already"); a Base **without** a `cellStyleXfs` or a
+  `cellStyles` table (`NotExpressible`: a first entry would become index 0, the parent of every
+  existing `xf` with `xfId` 0 or none, and change how existing cells look; no generated or
+  Excel-written file lacks them, so creating a Normal entry first is not worth its rules); a
+  table the registry cannot append to (in `mc:AlternateContent` or with extension content:
+  `NotExpressible`); the combined `cellXfs`+`cellStyleXfs` limit (`StyleTableFull`). Applying
+  it to cells is the existing `set_named_style(name)` (`CellCall::NamedStyle`), whose lookup
+  (`named`, `csx_infos`) must see the session's added entries. Journal: a workbook-scoped
+  **barrier** op `BarrierCall::AddNamedStyle(spec)`, as `add_differential_format` is (ordered,
+  never folded, keyed by `seq`; listed in `workbook_scoped()` so `accept_inner` checks no sheet
+  index). Truncation cuts only the log's tail, so a kept `set_named_style` never outlives its add.
+  *Registry changes the add needs* (R4/C4 do not know `cellStyleXfs` today): (i)
+  `BaseStyleCounts` gains `cell_style_xfs` and `cell_styles`, and a content-form session `xf`
+  (P2, `CellCall::StyleXf`) whose `xfId` is at or above the captured `cell_style_xfs` is checked
+  against the current count when applied (`content()` today copies `xfId` verbatim among
+  `attrs`); (ii) C4 treats every session `cellStyleXfs` entry (index ≥ the Base's count) as a
+  root: they are walked first, in table order, before the sheets' references, so their fonts,
+  fills, borders and `numFmt`s come first in canonical order and survive; their ids are rewritten
+  with the same maps as `cellXfs`'s; the entries themselves are never compacted or reordered, so
+  an `xfId` naming one is the same in the live shadow, in every replay and after the save; (iii)
+  a `styles.xml` whose `cellStyleXfs` or `cellStyles` count exceeds the Base's is not put back to
+  its Base node (today only a session `dxf` vetoes it); (iv) R4's text says so. Fixed cases with
+  their mutants ("not a root", "no veto"): add and save without use; two session fonts used in
+  the reverse of their add order; apply then restyle the cells away, then save. Reads:
+  `cell_style_name(cell)` (the name of the `cellStyle` whose `xfId` is the cell's; `None` when
+  none points at it) and `named_style_names()`. Built-in styles (`"Good"`, `"Percent"`, …): their
+  definitions are upstream data (`openpyxl/styles/builtins.py`, MIT), so the ADR-0039 Python
+  layer holds them and calls `add_named_style` with the `builtinId` on first use, as upstream
+  does; Rust has no built-in table.
   (c) *Static array write (A-write).* Part A already has it: `CellMut::set_array_formula(text,
   range, dynamic = false)` (anchor must be the range's first cell; refused over a merge, another
-  array or spill, a formula inside the range, a shared master; `ArrayResultCell`, `MergedCell`,
-  `SharedFormulaMaster`). The Journal logs `CellCall::ArrayFormula { text, rows, cols }`: a keyed
-  cell op on the **anchor id** with the range's extent **relative to the anchor**, not by corner
-  ids. Every op replays in the coordinates of the epoch it was logged in (§3.2), where the
-  relative extent is exactly the logged range; what a later structural op does to the array
-  (shift, grow, `ArrayFormulaSplit`) is the shadow's ADR-0018 work on the result, as for a Base
-  array, and no later op names this range, so corner ids (§5.4, for barrier ranges that later
-  reads resolve) add nothing. Targets: the anchor **and every cell of the range** (each one's
-  census role changes); each is snapshotted at its first touch (C2) and enters the changed set
-  (§4.4). R1: never a no-op (condition (b), an array cell). R2: restores none of them (array
-  members and anchors are outside R2, §7.1). Keys: `Content` of the anchor only (the result
-  cells' content is the array's; a later write to a result cell is refused by validation, not
-  folded). R3: the anchor is a content-changed seed; the strip test already covers result
-  cells of an array anchor in the strip set. The Journal supplies no cache (J1a (a)), so the
-  `with_result` form stays `Unsupported`; constants already in the result cells stay as the
-  sequential call leaves them (they become the array's cached results until Excel recalculates;
-  ADR-0039 § 10 lists it). Dynamic arrays keep their own `DynamicFormula` path.
+  array or spill, a formula inside the range, a shared master). Its checks that live in the
+  method and not in `plan_writes` (`MissingReference` for implicit references, the range's end in
+  bounds, the anchor) move into one planning function that both the method and the Journal call,
+  as `plan_dynamic_formula` is shared. The Journal logs `CellCall::ArrayFormula { text, rows,
+  cols }`: a keyed cell op on the **anchor id** with the range's extent **relative to the
+  anchor**, not by corner ids: every op replays on the same prefix in the coordinates of the
+  epoch it was logged in (§3.2), where the relative extent is exactly the logged range; what a
+  later structural op does to the array (shift, grow, `ArrayFormulaSplit`) is the shadow's
+  ADR-0018 work, as for a Base array. Target, key and changed set: the **anchor only**, as the
+  plan reports it (§4.4 unchanged; the result cells' nodes do not change, a later write to one is
+  refused with `ArrayResultCell`). R1 never skips it (`content_style_same` is false for an array
+  write). R2 restores none of it (array anchors are outside R2). `truncate_fast` is not used for
+  it (`Fast.eligible = false`); truncation replays. Two rules follow from the result cells not
+  being targets: (i) the save's `dimension` (C5, and J1d's read) extends over the
+  `result_range()` of an array anchor in the changed set, as the sequential call extends it to
+  `range.last`; (ii) R3: a content seed that is an array anchor in the census also seeds its
+  `result_range()` rectangle (the current census, so the range is right after structural ops),
+  as the sequential `plan_writes` seeds `anchor..range.last`; oracle 1's cache predicate counts
+  the result cells of a content-changed anchor as cells whose content differs. Fixed case for
+  (ii): Base `A1 = X1+1` (cached), `A2 = 5`, `C1 = A2*2` (`<v>10</v>`);
+  `set_array_formula(A1, "X1:X2+1", A1:A2)` strips `C1` on both sides; the mutant "seed
+  `Rect::cell` only" fails it. Dynamic arrays (sequential seeds anchor to the sheet's end) have
+  the same seed gap today; that is a separate Issue, not this op. The Journal supplies no cache
+  (J1a (a)), so the `with_result` form stays `Unsupported`; constants already in the result
+  cells stay as the sequential call leaves them (they read as the array's cached results until
+  Excel recalculates; ADR-0039 § 10 lists it).
   Order of work: the ADR-0039 M2 units D, N and A-write each land their Part A method, Journal
-  op, oracle 1 generator entry, public method and binding in one PR, D and N in parallel and
-  A-write after either (they share `op.rs`).
+  op, registry or calc changes above, oracle 1 generator entry, public method and binding in one
+  PR; D and N in parallel, A-write after either (they share `op.rs`).
 
 ## Context
 
@@ -2274,7 +2295,7 @@ write is four rules on the shadow, R1–R4, plus the canonical cell form of C7; 
 | **R1** no-op at append | append, **after** validation (§4.5, F13) | An accepted op is logged (origin and echo kept, `applied = false`) but not applied when (a) every cell it targets **exists** (`c` is present), (b) **no target is a shared-group cell (master or member) or an array cell**, and (c) C1's plan for it leaves every target **in its current state under §4.4's state equality** (content with its type, rich runs, formula text, kind and every `f` attribute; `s`, a missing `s` equal to `s="0"`), leaves every other part of each target's node as it is (h1, `cm`/`vm`; review round 8, n1), and changes nothing else a later validation reads (census kind and group, dependency edges, merges, tables, arrays, `cm`/`vm`; C1 reports it). A two-half op (`set_datetime`, `*_with_format`) is a no-op only if both halves are, and a call with several ops (a `write_cells` of several cells, a splice's writes) is skipped only as a **whole**, when every op of it is a no-op; otherwise every op of it is applied, so the shadow never runs a part of a call the sequential side ran whole (review round 9, m5). So a plain string written over a rich string with the same text is applied (the plan drops the runs), and a shared member's own text written back is applied, splitting the group as the sequential call does (review round 8, M1: revision 8 judged R1 by P, which skipped that write and left the shadow's group shape, the input of later validation, different from the sequential one). Condition (b) is deliberately coarse: whether a write on a group cell leaves the group's shape unchanged is not worth deciding, since R1 only saves cost. An op on a **missing** cell is never a no-op, whatever the row/col default: the sequential call creates the cell (with `s`, or without it for a content op), and that `c` changes how the cell is formatted (review round 5, M1: `set_style_index(0)` on a missing cell under a bold `col/@style`). A conditional op on a missing cell is applied and does nothing there, as sequentially. |
 | **R2** restore | append, after each applied call, for each of its targets | If a target is back in its snapshot state (§4.4), it is **restored**: `restore_cell` (§7.4 C2) puts the snapshot node back (the parsed `c` with its spans, its cache and its own dirty state as snapshotted; for a `None` snapshot it removes the `c`) **together with the cell's derived state** (census entry, dependency edges, `vm` entry, row index; review round 8, M2), clears an ancestor's dirty flags only when no other descendant is dirty, and the cell's **current difference** ends. A carried mark from an earlier epoch (§4.4) is **not** cleared: such a cell stays in the changed set, content-changed if its carried mark says so (review round 8, M3). If only its **content** is back (`s` differs), `restore_cell` puts the snapshot node and derived state back with the current `s` (a content restore): the cache comes back, and the cell stays in the changed set as a style-only change, so R3 still strips it when an input changed (review round 7, M5). Because C6 rebases the shadow on every output, a snapshot's spans point into the current Base, so a restored cell serializes as its bytes there and Layer 1 can raw-copy a part whose every write was reverted, in the first session and in every later one (review round 7, M1); for the registry parts this relies on R4's return to the Base node (review round 9, m1). |
 | **R3** calc state at the save | Commit (§7.2 step 2) | The shadow runs `CalcPolicy::Deferred` (C3): no cache strip, no `fullCalcOnLoad`, no calcChain change at write, by keyed, barrier **or structural** ops. At the save, `finish_calc` applies Q1 (A) **once**, as if the session were one edit. **Seeds**: the **content-changed** cells (§4.4: content compared as P compares it, a shared member's text expanded, group attributes ignored; a carried content mark counts; a missing cell's content is empty, so a cell a style patch created is style-only); plus the style-only changed cells when the workbook is style-sensitive (`style_sensitive()`, made public by C3); **style-only changed means the resolved cell XF differs from the snapshot's (or presence differs), so a change to an equivalent XF is no seed** (§4.4; owner decision 8). The **strip set** is the ADR-0003 dependents (transitively) of the seeds, plus every live id of the session's structural strip records (§4.2 `calc`: ADR-0018 §3.7 or ADR-0009 §12 per op). **Strip test**: every cell of the strip set that holds both `f` and `<v>` at the save, **and every result cell of an array (or spill) anchor in the strip set that holds `<v>`** (`Workbook::dependents` lists them), is stripped; each loses `v`, `t` and an `is` (ADR-0003 §3.3 item 1). **Nothing is subtracted.** This is the sequential `plan_strip`'s own rule (strip every dependent that has a cache; `edit.rs` L740-747): the cells it skips, those the same plan writes, get new content there, a formula without a cache (ADR-0003 §3.1a) or a constant without `f`, and on the Journal side a cell whose last write was such content holds no `f`+`<v>` either, so it is left alone by the same test. A style-only changed cell, a content-restored cell, an R2-restored cell and a hand-off's new master are stripped like any other dependent (review round 7, B1: revision 8 first subtracted the whole changed set, so a formula cell restyled while its input changed kept a stale cache; review round 9, M2: after `set_number(D2, 1)` handed a group off to `C2`, `set_number(A2, 99)` must strip `C2`, which keeps its Base `<v>`, `edit.rs` L809-822 (iv)). With the seeds compared as P compares them, round 7's "subtract the content-changed cells" gives the same output as subtracting nothing: a content-changed cell's last write left it without `f`+`<v>`, and a hand-off's new master is no longer content-changed (the spike's `mutant_r3_subtract_content` is an equivalent mutant; it fails only together with raw seeding). The ADR keeps the simpler statement, nothing subtracted. Spike verification (Appendix B.2) found two wordings of revision 8 that failed and are fixed above: the strip test without array result cells (`set_number(A2, 99)` under `G2:G3 = {A2:A3*2}` stripped `G2` and left `G3`'s `<v>4</v>`; `adr_r3_formula_only`), and seeds compared by §4.4's raw equality (§4.4; `adr_r3_seed_raw`). `fullCalcOnLoad` is set when the strip set has a cell, the session's cell writes changed the set of formula cells (a content-changed cell, dead ids included, gained or lost a formula), **or** a session structural op met its ADR's `fullCalcOnLoad` condition (`calc.needs_full_calc`: ADR-0018 §3.7 sets the flag when any formula is among the op's dependents, **cached or not**, `sheet_ops/grid.rs`), and in no other case (the Base's flag is kept) (ADR-0003 §3.3 item 2, manual mode excepted). The structural clause is needed because a formula with no `<v>` (as openpyxl writes one) is stripped of nothing, so it is in no strip record, yet the sequential op sets the flag for it (review round 10, m3). The spike does not record `needs_full_calc`; it sets the flag whenever the session removes calcChain instead (it counts `chain_removed` as a formula-set change). That is not the same condition: it misses an uncached formula that only shifts with no formula cell moved, and it is stronger than `main` for an op that deletes formula cells no surviving formula reads (`main` removes calcChain there without setting the flag). The spike's oracle 1 checked the flag in one direction only, so neither difference showed; this clause is first run in J2 (Appendix B.2). `calcChain.xml` is removed when the **formula-cell set, counted by id with dead ids included, differs from the Base's** (a cell whose content change gained or lost a formula counts even after a structural op killed its id; ADR-0003 §4.3) **or** a session structural op met its ADR's calcChain condition (`calc.removes_calc_chain`: ADR-0018 §3.7 for a moved or deleted formula cell, ADR-0009 for `delete_sheet`; review round 7, M3; review round 8, m1). A dead id counts with the formula-ness its last write gave it; a Base formula cell deleted by a structural op is covered by `removes_calc_chain` (so oracle 1's "a Base formula cell whose id died is a difference" and this count give the same result; review round 10, n2). (Spike verification: `A5` was `=1+1`; `set_number(A5, 5)`, `delete_rows(4, 1)`: the op deletes no formula, since `A5` is a constant by then, and `A5`'s change died with its id, so revision 8's "a content-changed cell gained or lost a formula" kept the Base's calcChain, which lists `A5`; `adr_dead_mark_drops_fx`.) The structural part is conservative (it strips every recorded cell that still holds a formula, which is what the sequential path did at the op); the spike verified it for row and column ops, and sheet ops stay **to be verified in J2**. A strip made by a save stays: it is in the tree (C3 edits the shadow, C6 rebases it), so the stripped node (`f` without `v`) is the new Base's and a later style-only write to that cell does not bring the cache back. |
-| **R4** registries at the save | Commit (§7.2 step 3) | `compact_registries(base_counts)` (C4) keeps the session items (§4.4) that something in the shadow references and drops the others. In part A only a `c/@s` or a `c/@v` of a `t="s"` cell can reference a session item: no part A op sets `row/@s` or `col/@style`, and Base rows and columns reference Base items only (review round 8, n3); C4 still scans `row/@s` and `col/@style` so a later op that sets them needs no change. Survivors are appended after the Base's items in **canonical order**: cells in (sheet order, row, column) order, each item at its first reference, and a `cellXfs` entry's font, fill, border and `numFmt` at their first referencing `xf`. Base items keep their numbers. The shadow's `s` and `v` attributes are rewritten to the new numbers, and its reverse lookups (`sst` text → index, `xf` content → index) are rebuilt (C4), so the shadow keeps the output's numbering after the save. A registry part (`sharedStrings.xml`, `styles.xml`) whose session items were all dropped and whose counts are back to the Base's is put back to its Base node, clean (C4; review round 9, m1: `main`'s string write appends an `si` and sets `sst/@count` on every write, `registry/strings.rs` L240-246, so without this a write-and-revert Journal re-renders the part); a part that keeps a session item is in the allowed diff (§9.1). `sst/@uniqueCount` is the item count; `sst/@count` is the Base's count plus the change in the number of `t="s"` cells (the Base's count is its `@count`; if the Base's `sst` has no `@count`, the output has none either; if the Base has no `sst` part, the Base's count is 0; review round 8, n2): the shadow keeps that change as a running delta (each applied write and restore adds its cell's change; a structural op subtracts the `t="s"` cells it deletes, `calc.sst_cells_removed`), so cells removed by `delete_rows`, `delete_cols` or `delete_sheet` are counted (review round 7, m2; verified by the spike for row deletes, `mutant_no_sst_removed`; `delete_sheet` is to be verified in J2). |
+| **R4** registries at the save | Commit (§7.2 step 3) | `compact_registries(base_counts)` (C4) keeps the session items (§4.4) that something in the shadow references and drops the others. In part A only a `c/@s` or a `c/@v` of a `t="s"` cell can reference a session item: no part A op sets `row/@s` or `col/@style` (until ADR-0039 D's `set_row_style`/`set_column_style`, post-acceptance note "Three ops for ADR-0039 M2", which also makes session `cellStyleXfs` entries roots), and Base rows and columns reference Base items only (review round 8, n3); C4 still scans `row/@s` and `col/@style` so a later op that sets them needs no change. Survivors are appended after the Base's items in **canonical order**: cells in (sheet order, row, column) order, each item at its first reference, and a `cellXfs` entry's font, fill, border and `numFmt` at their first referencing `xf`. Base items keep their numbers. The shadow's `s` and `v` attributes are rewritten to the new numbers, and its reverse lookups (`sst` text → index, `xf` content → index) are rebuilt (C4), so the shadow keeps the output's numbering after the save. A registry part (`sharedStrings.xml`, `styles.xml`) whose session items were all dropped and whose counts are back to the Base's is put back to its Base node, clean (C4; review round 9, m1: `main`'s string write appends an `si` and sets `sst/@count` on every write, `registry/strings.rs` L240-246, so without this a write-and-revert Journal re-renders the part); a part that keeps a session item is in the allowed diff (§9.1). `sst/@uniqueCount` is the item count; `sst/@count` is the Base's count plus the change in the number of `t="s"` cells (the Base's count is its `@count`; if the Base's `sst` has no `@count`, the output has none either; if the Base has no `sst` part, the Base's count is 0; review round 8, n2): the shadow keeps that change as a running delta (each applied write and restore adds its cell's change; a structural op subtracts the `t="s"` cells it deletes, `calc.sst_cells_removed`), so cells removed by `delete_rows`, `delete_cols` or `delete_sheet` are counted (review round 7, m2; verified by the spike for row deletes, `mutant_no_sst_removed`; `delete_sheet` is to be verified in J2). |
 
 Consequences of the rules, each an oracle:
 
