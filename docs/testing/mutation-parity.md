@@ -214,6 +214,6 @@ FULL が殺す: 186 / 190。PR が殺す: 186 / 190。
 
 - 190 変異 (`Hook` 54、`SaveMutant` 60、`SheetMutant` 26、`TruncMutant` 14、`BarrierMutant` 8、`StructuralMutant` 8、`NarrowMutant` 6、`NormMutant` 6、`SpliceMutant` 4、`prefilter_mode::Mode` 4)。前回の 188 に、#729 が足した `Hook::SstDeltaAnyDepth` と `Hook::TreeScanIgnoresRowS` が加わった。この 2 件は PR 列で殺された (3 秒と 0 秒)。
 - PR 列は #739 手順 7 の本番どおり: `OOXML_FULL_ORACLES` 未設定。`OOXML_J0/J1/J2/J2B/J3/J3C_CASES` は既定の 1/4 (64、J2B は 125)。生成器の乱数列に依存する網羅・kill テスト (`skip_in_pr`) は skip。FULL 列は `OOXML_FULL_ORACLES=1`。道具は件数の環境変数を設定せず、テスト側の `full_run()` / `case_count()` に任せる。
-- PR が殺す 186、FULL が殺す 186。**PR が取りこぼして FULL が殺す変異は 0 件**。PR で殺した 186 件は FULL を回していない (PR のテストは FULL の部分集合なので、PR で殺せれば FULL でも殺せる)。ただし proptest のシードは毎回変わるので、生成器のループで殺す変異 (PR 秒が 20 秒以上のもの) は、PR で稀に殺し損ねることがありうる。生き残った 4 件は PR の生き残りとして FULL を回し、FULL でも生き残った。
+- PR が殺す 186、FULL が殺す 186。**PR が取りこぼして FULL が殺す変異は 0 件**。PR で殺した 186 件は FULL を回していない (PR のテストは FULL の部分集合なので、PR で殺せれば FULL でも殺せる)。PR 秒が長い kill (10 秒以上の 34 件) も固定テストか DT 行で死ぬ (生成器のケースを 0 件にして確認済み、PR #815 round 1)。proptest のシードには頼っていない。生き残った 4 件は PR の生き残りとして FULL を回し、FULL でも生き残った。
 - 実行時間 (`heavy.sh` の順番待ちを除く): PR 列の合計 1,566 秒、FULL 列 (4 件) 571 秒。終了は 2026-12-29 03:25 UTC。大半は `heavy.sh` の順番待ち。実行中の負荷平均 (1 分) は各行の列にあり、7 から 73 (他のエージェントのビルドと重なった)。
 - ベースライン (変異なし、PR モード) は 1,488 件が通った (68 秒)。

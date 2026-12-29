@@ -123,7 +123,7 @@ fn production_and_reference_agree_and_accepted_matches_satisfy_the_oracles() {
     // other 19 take 6 s together; `dt12_t7_classifier_table` holds the classifier's decision table);
     // a push to main (`OOXML_FULL_ORACLES=1`) runs it, sampled as above.
     if only.is_none() && !full_run() {
-        eprintln!("T7: poi-bug59058 skipped (OOXML_FULL_ORACLES is not set)");
+        eprintln!("T7: poi-bug59058 skipped (OOXML_FULL_ORACLES is not 1)");
         only = Some(writable().filter(|s| *s != "poi-bug59058").map(str::to_owned).collect());
     }
     for stem in writable().filter(|s| only.as_ref().is_none_or(|o| o.iter().any(|x| x == s))) {
@@ -210,7 +210,7 @@ fn production_and_reference_agree_and_accepted_matches_satisfy_the_oracles() {
         total.applied += stats.applied;
     }
     eprintln!("T7 total: {total:?}");
-    if only.is_none() {
+    if std::env::var_os("OOXML_T7_ONLY").is_none() {
         assert!(total.applied > 500, "{total:?}");
     }
 }

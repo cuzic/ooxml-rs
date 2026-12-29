@@ -89,7 +89,7 @@ pub(crate) fn case_count(var: &str, full: u32) -> u32 {
 pub(crate) fn skip_in_pr(test: &str) -> bool {
     let skip = !full_run();
     if skip {
-        eprintln!("{test}: skipped (OOXML_FULL_ORACLES is not set: a pull request runs the decision tables instead)");
+        eprintln!("{test}: skipped (OOXML_FULL_ORACLES is not 1: a pull request runs the decision tables instead)");
     }
     skip
 }
