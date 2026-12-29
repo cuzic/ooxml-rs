@@ -5,7 +5,7 @@ import os
 
 OUT = os.environ["OUT"]
 FIXDIR = os.environ["FIXDIR"]
-KNOWN_UNSUPPORTED = "Protection"  # ADR-0039 section 4: cell.protection is outside M1
+KNOWN_UNSUPPORTED = "Font._b=False"  # ADR-0039 section 4: native writes no val="0" (cell.protection landed in M2 P)
 
 # Adapted: the default style objects are applied to a cell so that the output carries them.
 from openpyxl.styles import PatternFill, Border, Side, Alignment, Protection, Font

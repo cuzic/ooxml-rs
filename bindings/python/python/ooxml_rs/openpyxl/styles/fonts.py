@@ -34,6 +34,7 @@ class Font(Style):
         u = underline if underline is not None else u
         sz = None if sz is None else float(sz)  # upstream's Float descriptor converts numeric strings
         strike = strikethrough if strikethrough is not None else strike
+        u = None if u == "none" else u  # ADR-0039 P: upstream's NoneSet
         if u not in _UNDERLINE:
             raise ValueError(f"Value must be one of {set(_UNDERLINE[1:])}")
         color = to_color(color)

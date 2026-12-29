@@ -5,7 +5,7 @@ use ooxml_core::{ElementSpec, QName, RawNode};
 use ooxml_schema::sml;
 
 use crate::error::Result;
-use crate::registry::format::{Alignment, Border, Fill, Font};
+use crate::registry::format::{Alignment, Border, Fill, Font, Protection};
 use crate::registry::read::{border_from_node, declared_font_from_node, fill_from_node};
 use crate::{DeclaredFont, Worksheet};
 
@@ -36,6 +36,8 @@ pub struct CellStyleRead {
     pub border: GroupRead<Border>,
     /// The alignment (`Alignment::default()` without an `alignment` child).
     pub alignment: GroupRead<Alignment>,
+    /// The protection (`Protection::default()`, locked and not hidden, without a `protection` child).
+    pub protection: GroupRead<Protection>,
     /// Boolean fields as written, which [`DeclaredFont`] and [`Alignment`] cannot say:
     /// absent is `None`, an element or attribute without `val` is `Some(true)`.
     pub flags: DeclaredFlags,
@@ -111,6 +113,26 @@ fn alignment_from_node(node: &RawNode) -> Option<Alignment> {
     Some(a)
 }
 
+// ADR-0039 P
+fn protection_from_node(node: &RawNode) -> Option<Protection> {
+    if node.elements().next().is_some() {
+        return None;
+    }
+    let mut p = Protection::default();
+    for attr in node.attrs() {
+        if !attr.name().ns().is_empty() {
+            return None;
+        }
+        let v = ooxml_core::value::parse_bool(attr.value().trim())?;
+        match attr.name().local() {
+            "locked" => p.locked = v,
+            "hidden" => p.hidden = v,
+            _ => return None,
+        }
+    }
+    Some(p)
+}
+
 /// A boolean child element of a font: absent `None`, without `val` true.
 fn font_flag(font: &RawNode, local: &str) -> Option<bool> {
     // the last repeat wins, as `read_font_with` and openpyxl
@@ -135,6 +157,7 @@ impl Worksheet<'_> {
                 fill: GroupRead::Value(Fill::NoFill),
                 border: GroupRead::Value(Border::default()),
                 alignment: GroupRead::Value(Alignment::default()),
+                protection: GroupRead::Value(Protection::default()),
                 flags: DeclaredFlags::default(),
             });
         };
@@ -149,6 +172,7 @@ impl Worksheet<'_> {
                 fill: GroupRead::NotExpressible,
                 border: GroupRead::NotExpressible,
                 alignment: GroupRead::NotExpressible,
+                protection: GroupRead::NotExpressible,
                 flags: DeclaredFlags::default(),
             });
         };
@@ -164,6 +188,11 @@ impl Worksheet<'_> {
         let alignment = match align_node {
             None => Some(Alignment::default()),
             Some(n) => alignment_from_node(n),
+        };
+        // ADR-0039 P: a protection child with anything but `locked`/`hidden` is not expressible
+        let protection = match xf.elements().find(|n| n.is(sml::Protection::QNAME)) {
+            None => Some(Protection::default()),
+            Some(n) => protection_from_node(n),
         };
         let mut flags = DeclaredFlags::default();
         if let (Some(f), Some(_)) = (font_node, &font) {
@@ -194,6 +223,7 @@ impl Worksheet<'_> {
             fill: group(pick(sml::Fills::QNAME, "fillId").and_then(|n| fill_from_node(n).ok())),
             border: group(pick(sml::Borders::QNAME, "borderId").and_then(|n| border_from_node(n).ok())),
             alignment: group(alignment),
+            protection: group(protection),
             flags,
         })
     }

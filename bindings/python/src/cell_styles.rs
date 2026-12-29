@@ -131,5 +131,12 @@ pub fn to_py<'py>(py: Python<'py>, s: &Option<CellStyleRead>) -> PyResult<Bound<
     d.set_item("fill", group(py, &s.fill, fill)?)?;
     d.set_item("border", group(py, &s.border, border)?)?;
     d.set_item("alignment", group(py, &s.alignment, |py, a| alignment(py, a, fl))?)?;
+    // ADR-0039 P
+    d.set_item("protection", group(py, &s.protection, |py, p| {
+        let d = PyDict::new(py);
+        d.set_item("locked", p.locked)?;
+        d.set_item("hidden", p.hidden)?;
+        Ok(d.into_any())
+    })?)?;
     Ok(d.into_any())
 }

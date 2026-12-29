@@ -1580,6 +1580,7 @@ fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
             | CellCall::Fill(_)
             | CellCall::Border(_)
             | CellCall::Alignment(_)
+            | CellCall::Protection(_)
             | CellCall::StyleIndex(_)
             | CellCall::StyleXf(..)
             | CellCall::NamedStyle(_)

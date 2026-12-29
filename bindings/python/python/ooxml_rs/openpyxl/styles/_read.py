@@ -8,6 +8,7 @@ from .alignment import Alignment
 from .borders import Border, Side
 from .fills import PatternFill
 from .fonts import Font
+from .protection import Protection
 
 
 def _font(d):
@@ -41,7 +42,8 @@ def _alignment(d):
                      readingOrder=d["reading_order"] or 0)
 
 
-_BUILD = {"font": _font, "fill": _fill, "border": _border, "alignment": _alignment}
+_BUILD = {"font": _font, "fill": _fill, "border": _border, "alignment": _alignment,
+          "protection": lambda d: Protection(locked=d["locked"], hidden=d["hidden"])}  # ADR-0039 P
 
 
 def build(group, st):

@@ -425,8 +425,11 @@ values), so:
 - `cell.number_format = "0.00"`: one `set_num_format` op.
 - `cell.alignment = Alignment(...)`: one op (G-W1b, a new Part A op: the Journal has no
   alignment-only op, `CellCall` in `journal/op.rs` L466–471, and `Format` resets the other groups,
-  so it is not used). `cell.protection` is outside decision 2's scope: read and write raise
-  `UnsupportedFeatureError` in M1.
+  so it is not used). `cell.protection = Protection(locked, hidden)` is one `CellCall::Protection`
+  op over `StyleRequest::ProtectionOnly` (M2 P); a read is `Protection` with upstream's defaults
+  (locked, not hidden) when the `xf` has no `protection` child, and raises `UnsupportedFeatureError`
+  for a `protection` element with other attributes or children. `u11` now stops at
+  `Font(bold=False, …)` (native writes no `val="0"`), still known.
 - A field the Rust types cannot represent raises `UnsupportedFeatureError` naming the field
   (§ 6), never drops it. The supported field list is a table generated into the compat docs (§ 9).
 - **Range assignment:** `for c in ws["A1:Z1000"]: c.font = f` is one style patch op per cell,

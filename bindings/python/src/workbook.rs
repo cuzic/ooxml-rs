@@ -686,6 +686,15 @@ impl Workbook {
         self.on_sheet(py, &sheet, |j| j.set_alignment(sheet.as_ref(), &cells, &alignment))
     }
 
+    // ADR-0039 P
+    /// Sets only the protection of each cell (all or nothing); the other style groups and the value are kept.
+    #[pyo3(signature = (sheet, cells, *, locked=true, hidden=false))]
+    fn set_protection(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cells: &Bound<'_, PyAny>, locked: bool, hidden: bool) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let cells = cells_arg(py, cells)?;
+        self.on_sheet(py, &sheet, |j| j.set_protection(sheet.as_ref(), &cells, ooxml_xlsx::Protection { locked, hidden }))
+    }
+
     // ADR-0039 G-W5
 
     /// As `set_font` for a font with declared fields only: `name` and `size` are optional and an
