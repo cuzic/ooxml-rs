@@ -1240,6 +1240,22 @@ fn replace_style_locality() {
 }
 
 #[test]
+fn replace_style_inherits_from_doc_defaults_not_the_discarded_definition() {
+    // dg7b P1: the old Normal overrides docDefaults' beforeAutospacing; the replacement has no basedOn,
+    // so it must write the override against docDefaults, not against the definition it discards.
+    let defaults = "<w:docDefaults><w:pPrDefault><w:pPr><w:spacing w:beforeAutospacing='1'/></w:pPr></w:pPrDefault></w:docDefaults>";
+    let normal = "<w:style w:type='paragraph' w:default='1' w:styleId='Normal'><w:name w:val='Normal'/><w:pPr><w:spacing w:beforeAutospacing='0'/></w:pPr></w:style>";
+    let styles = story_xml("styles", &format!("{defaults}{normal}"));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    let mut spec = style("Normal");
+    spec.paragraph.space_before = Prop::Set(240);
+    doc.replace_style("Normal", &spec).unwrap();
+    let out = xml(&doc, "word/styles.xml");
+    assert!(out.contains(r#"w:before="240""#), "{out}");
+    assert!(out.contains(r#"w:beforeAutospacing="0""#), "{out}");
+}
+
+#[test]
 fn remove_style_references() {
     let toc = "<w:style w:styleId='TOC1'/>";
     let styles = story_xml("styles", toc);

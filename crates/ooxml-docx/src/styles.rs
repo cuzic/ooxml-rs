@@ -199,12 +199,21 @@ impl Document {
     /// specific level first; read-only; not the Phase3 resolver (ADR-0007
     /// §4, "inherited superseding attributes").
     pub(crate) fn inherited_ppr_attr(&self, style: Option<&str>, element: &'static str, attr: &'static str) -> Result<Option<String>> {
-        self.inherited_paragraph_value(style, |ppr| {
+        self.inherited_paragraph_value(style, true, |ppr| {
             ppr.elements().find(|e| e.is(w(element)))?.attr(w(attr)).map(str::to_owned)
         })
     }
 
-    fn inherited_paragraph_value(&self, style: Option<&str>, value: impl Fn(&RawNode) -> Option<String>) -> Result<Option<String>> {
+    /// What a style definition based on `based_on` inherits: its own basedOn
+    /// chain, then docDefaults. A style without basedOn does not inherit from
+    /// the default paragraph style, which a replacement may be discarding.
+    fn style_definition_ppr_attr(&self, based_on: Option<&str>, element: &'static str, attr: &'static str) -> Result<Option<String>> {
+        self.inherited_paragraph_value(based_on, false, |ppr| {
+            ppr.elements().find(|e| e.is(w(element)))?.attr(w(attr)).map(str::to_owned)
+        })
+    }
+
+    fn inherited_paragraph_value(&self, style: Option<&str>, fallback_default: bool, value: impl Fn(&RawNode) -> Option<String>) -> Result<Option<String>> {
         let Some(root) = self.styles_root() else { return Ok(None) };
         let from_ppr = |n: &RawNode| value(n.elements().find(|e| e.is(w("pPr")))?);
         let by_id = |id: &str| self.style_nodes().find(|s| s.attr(w("styleId")) == Some(id));
@@ -216,7 +225,7 @@ impl Document {
         };
         // an undefined pStyle falls back to the default paragraph style, as Word
         // applies it (review of PR #59, m1)
-        let mut cur = style.and_then(by_id).or_else(default);
+        let mut cur = style.and_then(by_id).or_else(|| fallback_default.then(default).flatten());
         let mut seen = BTreeSet::new();
         while let Some(s) = cur {
             let id = s.attr(w("styleId")).unwrap_or("");
@@ -239,7 +248,7 @@ impl Document {
         if self.styles_ambiguous {
             return Err(Error::AmbiguousStylesPart);
         }
-        self.inherited_paragraph_value(style, |ppr| {
+        self.inherited_paragraph_value(style, true, |ppr| {
             let props = ppr.elements().find(|n| n.is(w("numPr")))?;
             val(props, "numId").map(str::to_owned)
         }).map(|value| value.and_then(|v| v.trim().parse().ok()))
@@ -654,7 +663,7 @@ impl Document {
         };
         let run = plan_run(None, &spec.run)?;
         let paragraph = plan_paragraph(None, &spec.paragraph, &|element, attr| {
-            self.inherited_ppr_attr(spec.based_on, element, attr)
+            self.style_definition_ppr_attr(spec.based_on, element, attr)
         })?;
         if spec.kind == StyleKind::Character && !paragraph.props.is_empty() {
             return Err(Error::InvalidValue { what: "character style paragraph formatting", value: spec.name.into() });
