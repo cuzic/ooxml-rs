@@ -732,6 +732,21 @@ dirty begin allows insertion without an update-on-open opt-in. Explicit
 `begin_dirty: Some(false)` requires that opt-in and an enabled setting
 (`StaleFieldRisk`). Reopening makes the TOC visible to W2.
 
+#### Post-acceptance note — part 2: entries from headings (ADR-0038 G10)
+
+For blank documents, call `insert_table_of_contents` with `TocContent::FromHeadings`
+after appending the other blocks. The current main story supplies the entries.
+Each level resolves the paragraph style by name (`toc N`). Here the style
+switch selects source paragraphs. Each page reference has a dirty begin
+and an empty result. No page or list numbers are estimated.
+
+The locality exception is a pair of bookmark markers around each selected
+heading's content, outside the inserted SDT. Subsequent tables reuse covering
+`_Toc<n>` bookmarks. All edits stage together. Revision and field boundaries
+(`InsideRevision`, `InsideField`) and exhausted annotation IDs
+(`AnnotationIdsExhausted`) refuse without changes. The compatibility layer
+uses `Empty` on load to preserve base headings.
+
 ### 8. Effective formatting (read-only resolver)
 
 The scalar formatting API omits properties with child elements, such as `tabs` and `pBdr`.
