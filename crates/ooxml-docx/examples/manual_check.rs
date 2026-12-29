@@ -427,6 +427,55 @@ fn phase2_part1(out: &Path, push: &mut dyn FnMut(&'static str, &'static str, Str
     let p = |i| ParaRef::new(StoryIndex::MAIN, i);
     let para = |t: &str| format!("<w:p><w:r><w:t>{t}</w:t></w:r></w:p>");
     let body = |n: usize| (1..=n).map(|i| para(&format!("Paragraph {i}. The quick brown fox jumps over the lazy dog."))).collect::<String>();
+    {
+        use ooxml_docx::{BreakKind, Color, NewParagraph, NewRun, Prop, RunPiece};
+        let mut doc = synthetic("<w:p/>")?;
+        let mut first = NewRun::default();
+        first.format.bold = Prop::Set(true);
+        first.format.color = Prop::Set(Color::Rgb(0x12, 0x34, 0x56));
+        first.pieces.push(RunPiece::Text("Bold".into()));
+        let mut second = NewRun::default();
+        second.format.italic = Prop::Set(true);
+        second.pieces = vec![RunPiece::Tab, RunPiece::Text("Italic".into()),
+            RunPiece::Break(BreakKind::Page), RunPiece::Text("Next".into())];
+        let paragraph = NewParagraph { runs: vec![first, second], ..Default::default() };
+        doc.insert_paragraph_with(Place::Before(p(0)), &paragraph)?;
+        let file = "56-formatted-runs.docx";
+        save(&doc, out, file)?;
+        push(file, "", "Synthetic formatted paragraph".into(),
+            "Dark blue bold Bold, a tab and italic Italic on page one. Italic Next starts page two.");
+    }
+    use ooxml_docx::{Orientation, PageMargins, PageSize, Prop, SectionFormat};
+    let mut doc = synthetic_with_sect(&body(4), "<w:sectPr/>")?;
+    doc.insert_section_break(p(1), SectionBreak::Continuous)?;
+    for (i, width, height, orientation, kind) in [
+        (0, 12240, 15840, Orientation::Portrait, SectionBreak::NextPage),
+        (1, 16838, 11906, Orientation::Landscape, SectionBreak::OddPage),
+    ] {
+        doc.format_section(i, &SectionFormat {
+            page_size: Prop::Set(PageSize { width, height, orientation: Some(orientation) }),
+            margins: Prop::Set(PageMargins {
+                top: 1440, right: 900, bottom: 1080, left: width / 10, header: 720, footer: 600, gutter: 120,
+            }),
+            kind: Prop::Set(kind),
+            title_page: Prop::Set(i == 1),
+            ..SectionFormat::default()
+        })?;
+    }
+    // Exercise inheritance and a first-page override in the same two sections.
+    use ooxml_docx::{HeaderFooterType as Hf, TextOptions};
+    for (section, kind, text) in [(0, Hf::Default, "Shared"), (0, Hf::First, "First"), (0, Hf::Even, "Even"), (1, Hf::First, "Landscape")] {
+        let story = doc.add_header(section, kind)?;
+        doc.set_paragraph_text(ParaRef::new(story, 0), text, &TextOptions::default())?;
+    }
+    let footer = doc.add_footer(0, Hf::Default)?;
+    doc.set_paragraph_text(ParaRef::new(footer, 0), "Shared footer", &TextOptions::default())?;
+    save(&doc, out, "57-section-format.docx")?;
+    push(
+        "57-section-format.docx", "",
+        "Formatted two sections with different paper sizes and margins. Added shared headers and a footer with a first-page header override.".into(),
+        "Paragraphs 1–2 are portrait Letter. Paragraphs 3–4 start on an odd landscape A4 page with a wider left margin and Different First Page enabled. The portrait page shows Shared and Shared footer. The first landscape page shows Landscape.",
+    );
     // 21/22: nextPage and continuous breaks in a landscape section with page numbering starting at 5
     for (file, kind, label) in [
         ("21-section-break-next-page.docx", SectionBreak::NextPage, "nextPage"),
@@ -562,6 +611,11 @@ fn phase2_part3(out: &Path, cases: &mut Vec<Case>) -> Result<(), Box<dyn std::er
         id: None,
         based_on: None,
         next: None,
+        link: None,
+        ui_priority: None,
+        semi_hidden: None,
+        unhide_when_used: None,
+        quick_format: Some(true),
         run: RunFormat { bold: Prop::Set(true), ..RunFormat::default() },
         paragraph: Default::default(),
     })?;

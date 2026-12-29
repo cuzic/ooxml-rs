@@ -1,7 +1,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ooxml_core::{EnumType, value::first_invalid_xml_char};
-use ooxml_pptx::{ColorSpec, ColorTransform, SchemeColor, WriteColor};
+use ooxml_core::{EnumType, value::{DmlPercent, first_invalid_xml_char, is_xml_char}};
+use ooxml_pptx::{BulletSize, BulletSpec, ColorSpec, ColorTransform, SchemeColor, Spacing, WriteColor};
 use ooxml_schema::{dml, pml};
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_path_to_error::Segment;
@@ -49,6 +49,8 @@ impl<'de, const MIN: i64, const MAX: i64> Deserialize<'de> for Number<MIN, MAX> 
 type Coordinate = Number<{-27_273_042_329_600}, 27_273_042_316_900>;
 type Extent = Number<0, 27_273_042_316_900>;
 type SlideSize = Number<914_400, 51_206_400>;
+type Rotation = Number<{-2_147_483_648}, 2_147_483_647>;
+type FixedAngle = Number<0, 21_599_999>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,6 +59,8 @@ pub struct Plan {
     pub base: Option<Base>,
     pub created: String,
     pub presentation: Settings,
+    #[serde(default)]
+    pub sections: Vec<NewSection>,
     pub slides: Vec<Slide>,
 }
 
@@ -70,8 +74,17 @@ pub struct Base {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Settings {
     pub slide_size: Option<Size>,
+    pub rtl: Option<bool>,
     #[serde(default)]
     pub props: Props,
+    pub theme_fonts: Option<ThemeFonts>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeFonts {
+    pub major: Option<String>,
+    pub minor: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -93,11 +106,62 @@ pub struct Props {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct NewSection {
+    pub title: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Slide {
     pub layout: Layout,
     pub hidden: bool,
+    pub background: Option<Background>,
+    pub slide_number: Option<SlideNumber>,
     pub notes: Option<String>,
+    pub section: Option<SlideSection>,
     pub objects: Vec<Shape>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "lowercase")]
+pub enum Background {
+    Solid(Color),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlideNumber {
+    pub rect: BoxRect,
+    pub align: Token<dml::TextAlignmentTypeValues>,
+    #[serde(default)]
+    pub body: SlideNumberBody,
+    #[serde(default)]
+    pub run: SlideNumberRun,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlideNumberBody {
+    pub anchor: Option<Token<dml::TextAnchoringTypeValues>>,
+    pub insets: Option<[Number<0, 2_147_483_647>; 4]>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlideNumberRun {
+    pub sz: Option<Number<100, 400_000>>,
+    pub b: Option<bool>,
+    pub color: Option<Color>,
+    pub font: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlideSection {
+    #[serde(rename = "new")]
+    pub new_index: Option<usize>,
+    pub existing: Option<usize>,
+    pub name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -121,12 +185,16 @@ pub struct Shape {
     pub kind: String,
     pub name: Option<String>,
     pub rect: Option<BoxRect>,
+    pub rot: Option<Rotation>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
     pub geometry: Option<Geometry>,
     pub text_box: Option<bool>,
     pub placeholder: Option<Placeholder>,
     pub fill: Option<Fill>,
     pub line: Option<Line>,
     pub link: Option<Link>,
+    pub shadow: Option<Shadow>,
     #[serde(default)]
     pub body: Body,
     pub paragraphs: Vec<Paragraph>,
@@ -145,6 +213,7 @@ pub struct BoxRect {
 #[serde(deny_unknown_fields)]
 pub struct Geometry {
     pub preset: Token<dml::ShapeTypeValues>,
+    pub adj: Option<Vec<(String, i64)>>,
 }
 
 #[derive(Deserialize)]
@@ -166,6 +235,46 @@ pub enum Fill {
 pub struct Line {
     pub w: Number<0, 20_116_800>,
     pub solid: Color,
+    pub dash: Option<Token<dml::PresetLineDashValues>>,
+    pub head: Option<Token<dml::LineEndValues>>,
+    pub tail: Option<Token<dml::LineEndValues>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shadow {
+    Outer(ShadowBody),
+    Inner(ShadowBody),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShadowBody {
+    pub blur: Extent,
+    pub distance: Extent,
+    pub direction: FixedAngle,
+    pub color: ShadowColor,
+    pub alpha: Number<0, 100_000>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShadowColor {
+    pub rgb: String,
+}
+
+impl ShadowColor {
+    pub fn spec(&self, path: &str) -> Result<ColorSpec> {
+        Ok(ColorSpec { color: hex_color(&format!("{path}/rgb"), &self.rgb)?, transforms: vec![] })
+    }
+}
+
+fn hex_color(path: &str, s: &str) -> Result<WriteColor> {
+    if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(invalid(path, "expected six hex digits"));
+    }
+    let [_, r, g, b] = u32::from_str_radix(s, 16).unwrap().to_be_bytes();
+    Ok(WriteColor::Rgb([r, g, b]))
 }
 
 #[derive(Deserialize)]
@@ -187,13 +296,7 @@ pub struct Color {
 impl Color {
     pub fn spec(&self, path: &str) -> Result<ColorSpec> {
         let color = match (&self.rgb, self.scheme) {
-            (Some(s), None) => {
-                if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return Err(invalid(&format!("{path}/rgb"), "expected six hex digits"));
-                }
-                let [_, r, g, b] = u32::from_str_radix(s, 16).unwrap().to_be_bytes();
-                WriteColor::Rgb([r, g, b])
-            }
+            (Some(s), None) => hex_color(&format!("{path}/rgb"), s)?,
             (None, Some(s)) => WriteColor::Scheme(s.0),
             _ => return Err(invalid(path, "expected exactly one of rgb and scheme")),
         };
@@ -220,11 +323,90 @@ pub enum Wrap { Square, None }
 pub enum Fit { None, Normal, Shape }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Paragraph {
     pub align: Option<Token<dml::TextAlignmentTypeValues>>,
     pub level: Option<Number<0, 8>>,
+    pub bullet: Option<Bullet>,
+    pub space_before: Option<ParaSpacing>,
+    pub space_after: Option<ParaSpacing>,
+    pub line_spacing: Option<ParaSpacing>,
+    pub tab_stops: Option<Vec<TabStopValue>>,
+    pub mar_l: Option<Number<0, 51_206_400>>,
+    pub indent: Option<Number<{-51_206_400}, 51_206_400>>,
     pub runs: Vec<Run>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub enum Bullet {
+    None(bool),
+    Char(CharBullet),
+    AutoNum(AutoNum),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CharBullet {
+    pub char: String,
+    pub size_pct: Option<Number<25_000, 400_000>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AutoNum {
+    pub scheme: Token<dml::TextAutoNumberSchemeValues>,
+    pub start_at: Number<1, 32_767>,
+}
+
+impl Bullet {
+    pub fn spec(&self, path: &str) -> Result<BulletSpec> {
+        match self {
+            Self::None(true) => Ok(BulletSpec::None),
+            Self::None(false) => Err(invalid(&format!("{path}/none"), "expected true")),
+            Self::Char(b) => {
+                let mut chars = b.char.chars();
+                let single = match (chars.next(), chars.next()) {
+                    (Some(char), None) => char,
+                    _ => return Err(invalid(&format!("{path}/char/char"), "expected one character")),
+                };
+                if !is_xml_char(single) {
+                    return Err(error("InvalidXmlChar", &format!("{path}/char/char"), "character forbidden in XML 1.0"));
+                }
+                Ok(BulletSpec::Char {
+                    char: single,
+                    font: None,
+                    size: b.size_pct.map(|v| BulletSize::Percent(DmlPercent::Thousandths(v.0 as i32))),
+                    color: None,
+                })
+            }
+            Self::AutoNum(b) => Ok(BulletSpec::AutoNumber { scheme: b.scheme.0, start_at: b.start_at.0 as i32 }),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ParaSpacing {
+    pub points: Option<Number<0, 158_400>>,
+    pub percent: Option<Number<0, 13_200_000>>,
+}
+
+impl ParaSpacing {
+    pub fn spacing(&self, path: &str) -> Result<Spacing> {
+        match (self.points, self.percent) {
+            (Some(p), None) => Ok(Spacing::Points(p.0)),
+            (None, Some(p)) => Ok(Spacing::Percent(DmlPercent::Thousandths(p.0 as i32))),
+            _ => Err(invalid(path, "expected exactly one of points and percent")),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TabStopValue {
+    pub pos: Number<{-2_147_483_648}, 2_147_483_647>,
+    pub algn: Token<dml::TextTabAlignmentValues>,
 }
 
 #[derive(Deserialize)]
@@ -258,7 +440,11 @@ fn check_json(value: &serde_json::Value, path: &str) -> Result<()> {
             }
         }
         Value::Array(items) => {
-            if !matches!(path.rsplit('/').next(), Some("slides" | "objects" | "paragraphs" | "runs" | "insets")) {
+            let mut parts = path.rsplit('/');
+            let last = parts.next();
+            // Geometry adjustments are pairs: [["adj", 16667]].
+            let pair = parts.next() == Some("adj") && last.is_some_and(|s| !s.is_empty());
+            if !(pair || matches!(last, Some("slides" | "sections" | "objects" | "paragraphs" | "runs" | "insets" | "adj" | "tabStops"))) {
                 return Err(invalid(path, "unexpected array"));
             }
             for (i, child) in items.iter().enumerate() {
@@ -333,4 +519,21 @@ pub fn timestamp(s: &str) -> Option<SystemTime> {
     let days = (year - 1970) * 365 + leaps(year - 1) - leaps(1969)
         + lengths[..month - 1].iter().sum::<u64>() + day - 1;
     UNIX_EPOCH.checked_add(Duration::from_secs(days * 86400 + hour * 3600 + min * 60 + sec))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bullet_spec_char() {
+        let bullet = Bullet::Char(CharBullet { char: "•".into(), size_pct: Some(Number(100_000)) });
+        std::assert_matches!(bullet.spec("/b"), Ok(BulletSpec::Char { .. }));
+        let err = Bullet::Char(CharBullet { char: "ab".into(), size_pct: None }).spec("/b").unwrap_err();
+        assert_eq!((err.code, err.path.as_str()), ("InvalidPlan", "/b/char/char"));
+        let err = Bullet::Char(CharBullet { char: "\0".into(), size_pct: None }).spec("/b").unwrap_err();
+        assert_eq!((err.code, err.path.as_str()), ("InvalidXmlChar", "/b/char/char"));
+        let err = Bullet::None(false).spec("/b").unwrap_err();
+        assert_eq!((err.code, err.path.as_str()), ("InvalidPlan", "/b/none"));
+    }
 }

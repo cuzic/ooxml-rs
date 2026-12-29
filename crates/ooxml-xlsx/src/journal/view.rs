@@ -71,8 +71,8 @@ impl From<Echo<'_>> for EchoValue {
         match e {
             Echo::Cell(c) => EchoValue::Cell(Box::new(c.clone())),
             Echo::Write(w) => EchoValue::Write(w.clone()),
-            Echo::Row(r) => EchoValue::Row(*r),
-            Echo::Col(c) => EchoValue::Col(*c),
+            Echo::Row(r) => EchoValue::Row(r.clone()),
+            Echo::Col(c) => EchoValue::Col(c.clone()),
         }
     }
 }
@@ -196,7 +196,7 @@ impl Journal {
     ) {
         use super::ids::Axis;
         #[cfg(test)]
-        if self.splice_mutant == Some(super::tests::splice::SpliceMutant::EchoKeptOnDeath) {
+        if self.splice_mutant() == Some(super::tests::splice::SpliceMutant::EchoKeptOnDeath) {
             return;
         }
         let killed: Vec<Key> = self
@@ -266,7 +266,7 @@ impl Journal {
     /// in the shadow changed ends with op `by`.
     pub(super) fn end_rewritten_echoes(&mut self, before: &[(Key, Option<String>)], by: u64) -> Result<()> {
         #[cfg(test)]
-        if self.splice_mutant == Some(super::tests::splice::SpliceMutant::EchoKeptOnRewrite) {
+        if self.splice_mutant() == Some(super::tests::splice::SpliceMutant::EchoKeptOnRewrite) {
             return Ok(());
         }
         for (key, was) in before {
@@ -445,6 +445,39 @@ impl Journal {
                 }
             }
             Ok(out)
+        })()
+        .map_err(JournalError::Op)
+    }
+
+    /// ADR-0039 M2 S-R: the style of `cellXfs[0]`, what openpyxl gives a cell that
+    /// is not stored (the index never leaves this function).
+    pub(crate) fn default_cell_style(&mut self, sheet: usize) -> std::result::Result<crate::CellStyleRead, JournalError> {
+        self.enter_read()?;
+        (|| self.shadow.worksheet_by_index(sheet)?.style_read_of(0))().map_err(JournalError::Op)
+    }
+
+    /// ADR-0039 D: the row's default format per group; `None` without `customFormat`.
+    pub(crate) fn row_style(&mut self, sheet: usize, row: u32) -> std::result::Result<Option<crate::CellStyleRead>, JournalError> {
+        self.enter_read()?;
+        (|| {
+            let mut ws = self.shadow.worksheet_by_index(sheet)?;
+            match ws.row_style_index(row)? {
+                Some(i) => ws.style_read_of(i).map(Some),
+                None => Ok(None),
+            }
+        })()
+        .map_err(JournalError::Op)
+    }
+
+    /// ADR-0039 D: the column's default format per group; `None` without a `style`.
+    pub(crate) fn column_style(&mut self, sheet: usize, col: u32) -> std::result::Result<Option<crate::CellStyleRead>, JournalError> {
+        self.enter_read()?;
+        (|| {
+            let mut ws = self.shadow.worksheet_by_index(sheet)?;
+            match ws.column_style_index(col)? {
+                0 => Ok(None),
+                i => ws.style_read_of(i).map(Some),
+            }
         })()
         .map_err(JournalError::Op)
     }

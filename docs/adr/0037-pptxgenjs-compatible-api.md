@@ -673,7 +673,7 @@ a warning. The compatibility table lists it as an exception.
 | `rotate` | `a:xfrm@rot` = degrees × 60,000 (one `− 360` correction), with `flipH`/`flipV` as for shapes | `src/gen-objects.ts:456-458`, `src/gen-xml.ts:153-155, 607`, `src/gen-utils.ts:97-99` |
 | `shadow` | `type: 'none'` writes nothing; otherwise `p:spPr/a:effectLst` with `a:outerShdw` (adds `sx sy kx ky algn="bl" rotWithShape="0"`) or `a:innerShdw` (correctly closed on pictures), `blurRad`, `dist` (pt × 12,700, defaults 8 and 4), `dir` (degrees × 60,000, default 270), `a:srgbClr` with `a:alpha` (opacity × 100,000, default 0.75) | `src/gen-objects.ts:461`, `src/gen-xml.ts:614-627` |
 
-**Shadow values (round 5 m2)**, for pictures and shapes alike. The export writes `blur || 8`,
+**Shadow values (round 5 m2)**, for pictures, text and shapes (addShape differs, see M1 unit 8). The export writes `blur || 8`,
 `offset || 4`, `angle || 270` and `opacity || 0.75` (`src/gen-xml.ts:616-619`; shapes
 `:521-524`), so an explicit `0` becomes the default. `correctShadowOptions` replaces an `angle`
 outside 0–359 or an `opacity` outside 0–1 with the default after a warning and rounds `angle` to
@@ -686,7 +686,7 @@ otherwise as given into `a:srgbClr` (`:266-272`, `src/gen-xml.ts:624`), bypassin
   warning, and callers who write `blur: 0` get upstream's output); the compatibility table lists
   it with the border `pt` exception;
 - `angle` outside 0–359 and `opacity` outside 0–1, and non-numeric values, are refused with
-  `INVALID_VALUE` (upstream warns and substitutes); `angle` is rounded as upstream;
+  `INVALID_VALUE` (upstream warns and substitutes); `angle` is rounded as upstream (pictures and addText; addShape rounds only the product, M1 unit 8);
 - `color` must be a 6-digit hex value (a leading `#` is removed, as upstream); scheme names and
   anything else are refused, because upstream would write them into `srgbClr` as invalid XML
   values.
@@ -970,7 +970,7 @@ the open questions with the recommended options:
    master's `type="blank"` layout; none or several is refused.
 3. **Q3 Entry.** `@ooxml-rs/pptx/pptxgenjs`, plus a single-file build with the Wasm inlined
    (like `./bundle`; it has its own Wasm instance, §6). Its export name is fixed in the
-   implementation PR and recorded here.
+   implementation PR and recorded here: `./pptxgenjs/bundle` (M1 unit 16).
 4. **Q4 Publication.** Publishing to npm is decided separately, as for `@ooxml-rs/xlsx`.
 5. **Q5 Node.** Supported: `node` export condition, `writeFile` with `node:fs`, `nodebuffer`
    output, image paths from the file system and `https`.
@@ -1008,6 +1008,286 @@ build with `--no-default-features`, which retains only the template API.
 Measured release sizes after wasm-bindgen (bytes, raw / `gzip -nc`) were 3,543,020 / 741,666
 for the shared module and 1,969,350 / 520,529 for the template module. The standalone JS bundle
 was 2,633,466 bytes within the existing 3,000,000-byte budget.
+
+### M1 unit 7 (addText paragraphs: bullets, spacing, tab stops, indent level)
+
+- Plan `paragraph` gains `bullet` (`{"none": true}`, `{"char": {"char",
+  "sizePct"}}`, `{"autoNum": {"scheme", "startAt"}}`), `spaceBefore`,
+  `spaceAfter` and `lineSpacing` (`{"points"}` in 1/100 pt or `{"percent"}` in
+  1/1000 %), `tabStops` (`[{pos, algn}]` in EMU), and the bullet-derived
+  `marL`/`indent` (EMU); `level` (unit 1) now carries `indentLevel`. Rust
+  applies them through the ADR-0016 setters `bullet`, `line_spacing`,
+  `space_before`, `space_after`, `tab_stops`, `margin_left` and `indent`. No
+  new Rust codes: violations reuse `InvalidPlan`, `ValueOutOfRange` and
+  `InvalidXmlChar` with the paragraph path.
+- JS accepts `bullet` (`true`, `{ type: 'number', style, startAt }`, `{ code }`,
+  `{ characterCode }`, `{ indent }`, explicit `false` for `buNone`),
+  `paraSpaceBefore`/`paraSpaceAfter`, `lineSpacing`/`lineSpacingMultiple`,
+  `tabStops` and `indentLevel`, at shape and run level, with the
+  `src/gen-xml.ts` conversions (points × 100, multiples × 100000, `valToPts`,
+  `inch2Emu`) and defaults (•, 27 pt, 1 in, `l`, `arabicPeriod`, start 1).
+  `indentLevel: 0` is omitted like upstream. Out-of-contract keys
+  (`numberType`, `numberStartAt`, `marginPt`) are `UNSUPPORTED_OPTION`;
+  warned-about or corrupt values are `INVALID_VALUE`; runs that specify
+  different values for one paragraph are `INVALID_VALUE`, because upstream
+  would emit one `a:pPr` per run there. A run with a bullet starts a
+  paragraph, as upstream.
+- Known differences: numbered bullets omit upstream's `buSzPct 100000` and
+  `buFont +mj-lt` (ADR-0016 `AutoNumber` carries no appearance); paragraphs
+  without a `bullet` option inherit instead of writing upstream's `buNone`
+  with zero indents (explicit `false` writes it); `lineSpacing` silently wins
+  over `lineSpacingMultiple` on the merged options, as upstream does.
+- Review round 1 (M1, m1): with array text, the shape `bullet` reaches item 0 only
+  (replacing its falsy own `bullet`), later items under a shape bullet write `buNone`, and
+  shape `tabStops` never reach array items (strings take both on every line), as PptxGenJS
+  4.0.1 does. Two runs of one paragraph where upstream would write a second `a:pPr` stay
+  `INVALID_VALUE`. Zero `paraSpaceBefore`/`paraSpaceAfter`/`lineSpacing`/`lineSpacingMultiple`
+  is omitted, `bullet.indent: 0` is 27 pt, `tabStops[].position: 0` is 1 in and numeric
+  `startAt: 0` is 1, as upstream.
+
+
+### M1 unit 4 (presentation rtl, theme fonts, compression)
+
+- Plan `presentation.rtl` (boolean, only when `pres.rtlMode` is assigned) maps to
+  `Presentation::set_rtl`. `presentation.themeFonts { major, minor }` (each optional;
+  from `pres.theme` `headFontFace`/`bodyFontFace`, truthy faces only) maps to
+  `master_theme_mut(0)` `set_major_font`/`set_minor_font` (latin only) on blank decks.
+- New refusal code `ThemeOnLoad` at `/presentation/themeFonts`: any `themeFonts` with a
+  `base` is refused. Empty typefaces are `InvalidPlan`; `+mj-`/`+mn-` prefixes surface
+  the public `ValueOutOfRange` at the face path.
+- `build(base, plan, compressed)` takes the ZIP method outside the plan: `None`
+  (compression unspecified) keeps `to_bytes()`; `Some(c)` uses
+  `to_bytes_with_compression(c)`. JS passes `undefined` when `compression` is absent;
+  when present, the default Blob output and `STREAM` pass it through while an explicit
+  `outputType` passes `false` (stored, `src/pptxgen.ts:553-557`). `stream()` and
+  `writeFile()` accept `compression` (`src/core-interfaces.ts:1686-1708`).
+- Known differences: an unspecified `compression` keeps `to_bytes()` (DEFLATE for fresh
+  parts) where upstream stores; `pres.theme = undefined` and non-object values are
+  `INVALID_VALUE` (upstream stores them and falls back to defaults); empty faces are
+  omitted from the plan (upstream falls back to the same defaults the template carries).
+- `pres.theme` returns a validating view of the stored faces: later per-property
+  assignments validate synchronously (`UNSUPPORTED_OPTION` for unknown faces,
+  `INVALID_VALUE` for non-strings) and a rejection leaves the stored faces unchanged;
+  a view taken before a whole-object reassignment stays detached from the new faces.
+  The compression × outputType matrix (every output type with `compression`
+  unspecified/`true`/`false`, plus `stream()`) is verified through real Wasm by
+  reading each ZIP entry's method.
+
+### M1 unit 17 (blank-deck theme and body sizes)
+
+- Blank builds (`base: null`) restyle master 0 to PptxGenJS 4.0.1 before the
+  plan is applied: the theme colour scheme takes the `src/gen-xml.ts:1770`
+  values (dk2 `44546A`, lt2 `E7E6E6`, accent1 `4472C4`, accent2 `ED7D31`,
+  accent3 `A5A5A5`, accent4 `FFC000`, accent5 `5B9BD5`, accent6 `70AD47`,
+  hlink `0563C1`, folHlink `954F72`) through the existing
+  `master_theme_mut(0)` → `set_color`, and the master body style takes the
+  `src/gen-xml.ts:1639-1649` sizes (lvl1 3200, lvl2 2800, lvl3 2400, lvl4–9
+  2000) through the new `Presentation::set_master_text_size` (ADR-0012
+  note). There is no plan field and no JS change: the restyle is part of
+  blank-deck creation.
+- Left unwritten because they already equal PptxGenJS's: dk1 (sysClr
+  `windowText`/`000000`), lt1 (sysClr `window`/`FFFFFF`), title lvl1 (4400)
+  and other lvl1 (1800).
+- Loaded decks are never restyled: `load` → `write` with a plan that adds
+  nothing still returns bytes identical to the base, and added slides leave
+  the base's theme and master parts byte-identical (§4 locality).
+- This resolves the §8 S1b note's "Inherited styles" candidate for blank
+  decks: output that inherits a scheme colour or the body size now renders
+  the same as PptxGenJS's. Known differences remaining for the harness's
+  known-differences list: non-size body-style properties (bullet glyphs,
+  indents, spacing) still follow the template, as do the title/other
+  styles' non-size properties; per the owner decision of 2026-12-28 only
+  rendering-visible differences are matched.
+
+### M1 unit 16 (single-file entry and installed-tarball checks)
+
+- **Export name (Q3 note 3, fixed).** `./pptxgenjs/bundle` serves
+  `dist/pptxgenjs.bundle.js` (types `dist/pptxgenjs.bundle.d.ts`), built by
+  `packages/pptx/test/build-pptxgenjs-bundle.mjs` via `build.sh`: the `./pptxgenjs` entry with the
+  full shared Wasm inlined as base64, esbuild ESM, minified, the same shape as
+  `./bundle`. It initializes its own Wasm instance from the inlined bytes and
+  shares nothing with `./template` or `./pptxgenjs` (§6). No pptxgenjs-only
+  Wasm build was added: it would drop only the template-side code (small next
+  to the shared ooxml-pptx base) while adding a third Wasm build; revisit if
+  the budget tightens.
+- **Size budget.** Before the merge of main the bundle measured 4,736,846 bytes raw / 1,101,112
+  gzip (`gzip -nc`). After merging main (units 4, 7 and 17 add Rust code) CI measured
+  5,664,901 bytes raw;
+  budget 6,450,000 bytes raw (+13.9 %), the same thinking as `./bundle`
+  (3,000,000 over the measured 2,633,466). This build's `./bundle` is
+  2,635,686 bytes and the shared Wasm 3,540,883 raw. `test/dist.test.mjs`
+  enforces the budget.
+- **Installed-tarball checks (criterion 8).** Node: `test/dist.test.mjs` (run
+  by `test/ci-node.sh` against the packed tarball) covers native ESM import of
+  both entries with export-shape parity and an interleaved write, a missing
+  Wasm asset rejecting the node import with ENOENT while the single-file copy
+  in the same tree still works, and the standalone bundle working with `fetch`
+  deleted while carrying none of the template-JS markers the template bundle
+  has; `test/pptxgenjs-model.test.mjs` adds the esbuild 0.28.1 bundling of
+  `./pptxgenjs` (self-reference, node condition) whose metafile must exclude
+  `./template` JS (`src/api.js`, `src/prompt.js`, `src/template*.js`) before
+  the bundle runs a round trip in Node. Browsers (`test/ci-browser.sh`,
+  Chromium 161.0.8219.4 and Firefox 162.0.1, Playwright 1.58.2 client):
+  native ESM, the esbuild bundle and the single-file bundle each write the
+  same ~22 KB deck (22,093 bytes in the final run, 22,095 in an earlier run;
+  the exact size varies slightly with the wall-clock `created`); a 404'd Wasm
+  asset rejects the entry
+  import; the single-file page
+  makes zero `.wasm` requests; the browser bundling step re-checks the
+  metafile exclusion. On hosts where Playwright cannot install browsers
+  (Ubuntu 26.04), `test/ci-browser.sh` falls back to cached executables
+  (`CHROMIUM_PATH`/`FIREFOX_PATH` when set, else the newest cache entries),
+  as in S1b.
+- **Criterion 11.** No new check: `no_clock` (unit 1) still guards
+  `SystemTime::now()`/`NewOptions::default`, the plan tests assert the
+  output's `dcterms:created`/`modified` equal the plan's `created`, the e2e
+  window check runs the blank-deck build in the pptx-node job, and the new
+  browser pages run blank-deck builds in Chromium and Firefox.
+- No plan change, no new refusal code, no new known difference. Mutations for
+  each new check are listed in the PR body. CI wiring (a `pptx-browser` job on
+  ubuntu-24.04 running `test/ci-browser.sh`) is proposed in the PR body;
+  `.github` is untouched.
+
+### M1 unit 5 (sections)
+
+- Plan: `sections: [{ title }]` in final section order, and per-slide
+  `section: { new: i } | null`. `{ existing, name }` parses but is refused:
+  `SectionMismatch` on a blank deck, and any section content with a base is
+  refused with `SectionsOnLoad` until the load unit (m1u13) lands (name
+  collisions, the last-existing-section rule, Default-N joins).
+- JS (`addSection({ title, order })`, `addSlide({ sectionTitle })`,
+  `src/pptxgen.ts:640-652,693-710`): `order` follows splice (absent or 0
+  appends, past the end clamps to the end, a middle position inserts an
+  empty section and shifts existing slide references with their sections);
+  untitled slides join a trailing Default-N section or
+  start `Default-N` numbered from the default sections so far; titles take
+  the first match, duplicates allowed. Refusals happen at the call and
+  record nothing: `SECTION_ORDER` for a known title that is not the last
+  section (§4b), `NOT_FOUND` for an unknown title (upstream only warns,
+  `:695`), `INVALID_VALUE` for a missing/empty/non-string title, a
+  non-integer or negative order (upstream coerces through splice), and a
+  non-string sectionTitle. An empty-string sectionTitle counts as absent,
+  as upstream's falsy check does (`:693,:697`).
+- Rust validates before applying (`{ code, path, message }` with a JSON
+  Pointer): dangling `new` indices, `new` together with `existing` or
+  neither, `name` without `existing`, a null section after sectioned
+  slides, and decreasing indices (which would reorder slides) are
+  `InvalidPlan`; section titles allow any XML-legal text, including empty
+  and duplicate titles. Application calls `add_section` once per plan
+  section in order, each splitting the last section at its first slide
+  (equal boundaries stay empty); leading unsectioned slides gather into
+  the implicit `Default Section`. `move_slide_to_section` stays unused
+  until the load unit.
+- Known differences (no `known-differences.json` yet): slides before the
+  first `addSection` sit in `Default Section` while upstream leaves them
+  outside every section (`:693-710` do nothing without sections); joining
+  a non-last section is refused while upstream writes a deck whose
+  sections do not concatenate to `p:sldIdLst`; an unknown `sectionTitle`
+  is refused while upstream warns and leaves the slide outside sections;
+  negative/non-integer orders and falsy non-string titles are refused
+  while upstream coerces them through splice and the falsy check.
+- Mutations, each shown to fail a test: middle insertion left slide indices unchanged; Default-N `+1` dropped; the
+  last-section comparison replaced; the unknown-title threshold lowered;
+  the title non-empty and order positivity checks dropped; the
+  default-type join flipped to user type; the dangling-index `>=`
+  weakened to `>`; the reorder guard weakened; the leading-null guard and
+  the SectionsOnLoad condition disabled; the application boundary zeroed.
+
+### M1 unit 6 (slide background and slide number)
+
+- Plan slides gain `background` (`{ solid: { rgb | scheme, alpha? } }`; image
+  backgrounds are m1u10) and `slideNumber` (`{ rect, align, body, run }`).
+  Rust applies them with `SlideMut::set_background` and `add_slide_number`
+  (always with an explicit rect), then paragraph `align`, body
+  `anchor`/`insets`, and `format_range` over the field's cached text for the
+  run. New refusal paths sit under `/slides/N/background` and
+  `/slides/N/slideNumber` with the existing codes (`InvalidPlan`,
+  `ValueOutOfRange`, `InvalidXmlChar`); each refusal test asserts the loaded
+  base is unchanged.
+- JS contracts `slide.background` (`color`, `transparency`) and
+  `slide.slideNumber` (`x y w h`, `align`, `bold`, `color`, `fontFace`,
+  `fontSize`, `margin`, `valign`) mirror the upstream sldNum output
+  (`src/gen-xml.ts:698-749`): `x`/`y` default to 0, `w`/`h` to 800000/300000
+  EMU (a numeric 0 too, `:710-711`), the margin array is top/right/bottom/left
+  (unlike text margins at `:397-400`), `fontSize: 0` behaves as missing, and
+  the size block defaults to 12 pt when a colour or face is set (`:734-739`).
+  `fontFace` sets the Latin, East Asian and complex-script typefaces (`:737`).
+  Anything else is `UNSUPPORTED_OPTION`; `align: 'justify'` (silently `l`
+  upstream, `:742-745`), a non-boolean `bold`, and a missing background
+  `color` (warn-and-black upstream) are `INVALID_VALUE`.
+- Known differences from upstream: run formatting is written on the field's
+  `a:rPr` instead of the list style's `a:defRPr` (same rendering; §3 allows
+  no `lstStyle` API); `slide.bkgd` is refused with `UNSUPPORTED_API`
+  (deprecated since v3.3.0, `src/slide.ts:86-92` — its string form works
+  upstream but its object form is silently ignored, and a stale string
+  clobbers a newer `background` in `src/gen-objects.ts:1144-1153`, so
+  neither is reproduced); the slide number is not copied into the master
+  and default layout (already listed under output quirks). `slide.color`
+  (the default text colour fallback, `src/gen-objects.ts:1013`) is out of
+  scope and stays refused.
+- The `slide.background` and `slide.slideNumber` getters return the assigned
+  options deeply frozen (mutation throws `TypeError`): upstream serializes
+  the getter object itself at export (`src/slide.ts:80-154`), while this API
+  normalizes at assignment, so a mutable getter would let reads diverge from
+  the written deck. The `.d.ts` marks the option fields `readonly` (a known
+  difference from upstream's mutable types).
+
+### M1 unit 8 (shape formatting: rectRadius, line, shadow, rotate, flip)
+
+Plan v1 gains shape `rot` (`ST_Angle`, i32 range), `flipH`/`flipV`,
+`geometry.adj` as `[[name, value]]` pairs applied with `set_adjustment`,
+`line.dash`/`head`/`tail` (preset dash, head/tail arrowhead types only), and
+`shadow` as `{ "outer" | "inner": { blur, distance, direction, color: { rgb },
+alpha } }` (EMU, EMU, 60000ths of a degree, 6-digit hex, 1000ths of a percent)
+applied with `set_shadow`. `shadow: { "type": "none" }` and an absent shadow
+both record nothing. With `type: 'none'`, both add methods still validate
+all supplied shadow values before omitting the shadow (§5).
+Placeholder overrides of the new fields are refused with
+`UnsupportedInUnit`; an unknown adjustment name fails at apply time with
+`UnknownAdjustment` at `geometry/adj/N`. Ranges reuse `InvalidPlan` (bad enum,
+bad hex, `{"none": true}`) and `ValueOutOfRange` (both bounds of `rot`, `blur`,
+`distance`, `direction`, `alpha`).
+
+JS follows the upstream rules with `src/<file>:<line>` comments: `rectRadius`
+(`gen-xml.ts:489-490`, inches × EMU × 100000 / smaller side, rounded), rotation
+(`gen-utils.ts:97-99`, one −360 correction), flips (`gen-xml.ts:153-154`), line
+dash/arrowheads (`gen-xml.ts:511-513`), and the § Milestones "Shadow values"
+rules (falsy numerics become the defaults 8/4/270/0.75; `angle` range-checked
+before rounding; `opacity` 0–1; colour 6-digit hex with one leading `#`
+stripped; missing/invalid `type` refused).
+
+New JS refusals: `INVALID_VALUE` for a truthy `rectRadius` on a preset lacking
+the exact `adj` guide (`roundRect` and `round1Rect` both support it),
+non-finite/negative/unrepresentable (including an adj outside i64) `rectRadius`, non-boolean flips,
+`dashType` outside the upstream eight, arrowheads outside the six, shadow
+`angle`/`opacity` outside 0–359/0–1, non-numeric shadow values including `NaN`,
+and invalid shadow colours including scheme names and falsy non-hex values
+(only an omitted or undefined colour defaults to black); `UNSUPPORTED_OPTION` for `line.type`,
+`line.transparency`, text lines with dash/arrowheads but without both width and
+colour, and `shadow.rotateWithShape`. Empty and partial shape lines keep the
+unit 2 defaults (1 pt / `333333`); `folderCorner` stays refused.
+
+Known differences from upstream: a truthy `rectRadius` on presets without an
+`adj` guide is refused (upstream writes a bogus guide); `rectRadius` accepts
+any finite non-negative number (upstream documents 0.0–1.0 but applies the
+formula to any value); falsy-but-invalid `rotate`/`rectRadius` (`false`, `''`,
+`null`, `NaN`) and numeric strings for shadow numerics are refused (upstream
+ignores or coerces them); `dashType` values outside the upstream eight are
+refused in JS although valid OOXML (`dot`, `sysDashDot`, `sysDashDotDot`);
+an omitted `dashType` on a shape writes no `prstDash` (upstream writes `solid`,
+same rendering); shadow colours are upper-cased (upstream writes them as
+given); `rot="0"` is never written (upstream writes it when rounding reaches
+0, same rendering). Negative `rotate` is accepted and written, as upstream.
+
+Review round 1 (M1, m1): upstream's addShape does not call `correctShadowOptions`
+(`gen-objects.ts:669-`), so a shape shadow `angle` is `Math.round(angle * 60000)`
+(`0.4` gives `dir="24000"`, `45.5` gives `2730000`) with no early rounding; ours
+matches. addText and images round the angle first (`0.4` becomes 0, then the 270
+default). Known differences: upstream's addShape does not strip a leading `#` from
+the shadow colour (ours does, and refuses out-of-range angles and opacities on all
+three paths); upstream's shape/text `a:innerShdw` is opened and closed with
+`</a:outerShdw>` (`gen-xml.ts:528,531`, broken XML), ours writes a correct
+`a:innerShdw`.
 
 ### M1 unit 9 (hyperlinks)
 

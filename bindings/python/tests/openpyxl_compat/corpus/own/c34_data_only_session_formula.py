@@ -7,6 +7,7 @@ from compat_harness import record
 OUT = os.environ["OUT"]
 INPUTS = os.environ["INPUTS"]
 FIXDIR = os.environ["FIXDIR"]
+KNOWN_UNSUPPORTED = "data_only workbook"
 
 # upstream data_only is a load-time conversion: a formula written afterwards still reads back as a formula;
 # ooxml-rs reads what the native read gives (cached value, none for a new formula).

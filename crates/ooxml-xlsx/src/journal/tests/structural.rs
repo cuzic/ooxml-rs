@@ -38,6 +38,18 @@ pub(crate) enum StructuralMutant {
     CalcDropped,
 }
 
+#[cfg(test)]
+crate::mutant_env::named_mutant!(StructuralMutant, "structural.rs", [
+    ReplayDraws,
+    NoCounterAdvance,
+    OwnSheetOnly,
+    RestoreClearsCarried,
+    StepMapOnText,
+    NoRecover,
+    DropCarriedStyleSeeds,
+    CalcDropped,
+]);
+
 /// `text` with the rows of its A1 references past the step shifted, as a
 /// mutant that applies the step map to formula text would.
 pub(crate) fn shift_text(text: &str, at: u32, count: u32, kind: StepKind) -> String {
@@ -165,6 +177,7 @@ fn bytes(j: &Journal) -> Vec<u8> {
 
 fn mutant(j: &mut Journal, m: StructuralMutant) {
     j.structural_mutant = Some(m);
+    crate::mutant_env::own();
 }
 
 // ---------------------------------------------------------------------
@@ -257,6 +270,14 @@ fn a_dead_cells_formula_change_is_kept() {
     j.append(Api::Native, num("A5", 4.0)).unwrap();
     j.append(Api::Native, del_rows(4, 1)).unwrap();
     assert!(j.dead_fx_changed, "a formula that became a constant died");
+    // the same with the content mark carried (an op on the other sheet closes the epoch) and a
+    // later style write, whose tracked entry has no content mark (PR #783 m1)
+    let mut j = Journal::open(base()).unwrap();
+    j.append(Api::Native, num("A5", 4.0)).unwrap();
+    j.append(Api::Native, sop(1, Axis::Row, StepKind::Insert, 5, 1)).unwrap();
+    j.append(Api::Native, c1("A5", CellCall::Font(bold()))).unwrap();
+    j.append(Api::Native, del_rows(4, 1)).unwrap();
+    assert!(j.dead_fx_changed, "a carried content mark under a style-only tracked entry died");
     // a restored cell and an untouched dead cell change nothing
     let mut j = Journal::open(base()).unwrap();
     j.append(Api::Native, num("A5", 4.0)).unwrap();
@@ -1050,6 +1071,9 @@ proptest! {
 
 #[test]
 fn the_generator_reaches_markers_merges_refusals_and_deaths() {
+    if crate::journal::tests::skip_in_pr("the_generator_reaches_markers_merges_refusals_and_deaths") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
