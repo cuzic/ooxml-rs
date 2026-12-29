@@ -33,7 +33,7 @@ class PatternFill(Fill):
     end_color = property(lambda s: s.bgColor)
 
     def _native_fields(self):
-        colors = {k: None if getattr(self, k) == _DEFAULT else getattr(self, k).native_rgb("PatternFill colour")
+        colors = {k: None if getattr(self, k) == _DEFAULT else getattr(self, k).native()
                   for k in ("_fgColor", "_bgColor") if k != "_bgColor" or self._bgColor != _SYSTEM_BG}
         colors.setdefault("_bgColor", None)  # the native writes the system background itself (what a read gives back)
         if self.patternType is None:

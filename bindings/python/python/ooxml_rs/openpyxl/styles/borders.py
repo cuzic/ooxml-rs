@@ -26,7 +26,7 @@ class Side(Style):
             return None
         c = self._color
         # the native writes `<color auto="1"/>` for a side given no colour, and reads it back: that is "no colour" again
-        return (self.style, None if c is None or c.type == "auto" else c.native_rgb("Side.color"))
+        return (self.style, None if c is None or c.type == "auto" else c.native())
 
 
 class Border(Style):

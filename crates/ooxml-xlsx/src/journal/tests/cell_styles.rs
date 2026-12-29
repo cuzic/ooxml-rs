@@ -181,3 +181,32 @@ fn default_cell_style_is_the_first_xf() {
     let second = row1(&mut j, 1).remove(1).unwrap();
     assert_ne!(j.default_cell_style(SheetRef::Index(0)).unwrap(), second, "cellXfs[1] has another font");
 }
+
+// ADR-0039 M2 C: theme, indexed and auto colours, and the Excel-made font fields, are written and read back as given.
+#[test]
+fn theme_indexed_and_auto_colours_and_excel_font_fields_round_trip() {
+    use crate::{Border, Color, Side, Tint, VertAlign};
+    let mut j = crate::Journal::from_bytes(clean_base()).unwrap();
+    let at = |c| [CellIndex { row: 0, col: c }];
+    let theme = Color::Theme { index: 1, tint: Tint::new(0.4).unwrap() };
+    let font = Font {
+        color: Some(theme), family: Some(2), scheme: Some("minor".into()), charset: Some(128), vert_align: Some(VertAlign::Superscript),
+        condense: true, extend: true, name: "Arial".into(), ..Font::default()
+    };
+    let want = crate::DeclaredFont { font, fields: DECLARED_FONT_NAME | crate::DECLARED_FONT_CONDENSE | crate::DECLARED_FONT_EXTEND };
+    j.set_declared_font(SheetRef::Index(0), &at(0), &want).unwrap();
+    let fill = Fill::Pattern { pattern: "solid".into(), fg: Some(Color::Indexed(10)), bg: Some(Color::Auto) };
+    j.set_fill(SheetRef::Index(0), &at(1), &fill).unwrap();
+    let side = |color| Some(Side { style: "thin".into(), color: Some(color) });
+    let border = Border { left: side(theme), right: side(Color::Indexed(9)), top: side(Color::Auto), ..Border::default() };
+    j.set_border(SheetRef::Index(0), &at(2), &border).unwrap();
+    let read = |j: &mut crate::Journal| row1(j, 2);
+    let check = |rows: Vec<Option<CellStyleRead>>| {
+        assert_eq!(rows[0].clone().unwrap().font, GroupRead::Value(want.clone()));
+        assert_eq!(rows[1].clone().unwrap().fill, GroupRead::Value(fill.clone()));
+        let GroupRead::Value(b) = rows[2].clone().unwrap().border else { panic!("border") };
+        assert_eq!((b.left, b.right, b.top), (border.left.clone(), border.right.clone(), border.top.clone()));
+    };
+    check(read(&mut j));
+    check(read(&mut crate::Journal::from_bytes(j.to_bytes().unwrap()).unwrap()));
+}

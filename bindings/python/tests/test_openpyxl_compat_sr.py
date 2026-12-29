@@ -138,23 +138,6 @@ def test_values_go_back_in_and_copy():
         ws["A1"].alignment.copy(horizontal="left")
 
 
-def test_theme_and_indexed_colours_are_refused_on_write_before_any_change():
-    wb = load_workbook(FIX / "poi" / "57523.xlsx")
-    ws = wb["Attribute Master"]
-    theme = ws["B1"].font.color
-    ws["Z50"].font = Font(name="Arial", size=9, color="FF0000")  # a changed workbook: the refusals leave it as it is
-    before = _bytes(wb)
-    for group, bad in (("font", Font(name="Calibri", size=11, color=theme)),
-                       ("fill", PatternFill("solid", fgColor=theme)),
-                       ("border", Border(left=Side("thin", theme)))):
-        with pytest.raises(UnsupportedFeatureError, match="theme colour"):
-            setattr(ws["A9"], group, bad)
-        assert _bytes(wb) == before
-    with pytest.raises(UnsupportedFeatureError):
-        ws["A9"].font = ws["B1"].font  # scheme, family and a theme colour: nothing is written
-    assert _bytes(wb) == before
-
-
 def test_read_values_are_consistent_after_a_write_and_in_read_only():
     wb = load_workbook(FIX / "poi" / "57523.xlsx", read_only=True)
     assert wb.worksheets[0]["A2"].font.name == "Calibri"

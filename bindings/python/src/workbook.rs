@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use ooxml_xlsx::{
-    Alignment, Border, CellIndex, CellRange, Color, DateWrite, DECLARED_FONT_NAME, DECLARED_FONT_SIZE, DeclaredFont, Fill, Font, FontSize, Side, Underline, DateRead, Error, FormulaRead, Journal, ReadOptions, ResolvedName, UsedRange,
+    Alignment, Border, CellIndex, CellRange, Color, DateWrite, DECLARED_FONT_NAME, DECLARED_FONT_SIZE, DeclaredFont, Fill, Font, FontSize, Side, Tint, Underline, VertAlign, DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DateRead, Error, FormulaRead, Journal, ReadOptions, ResolvedName, UsedRange,
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -693,8 +693,9 @@ impl Workbook {
     #[pyo3(signature = (sheet, cells, **fields))]
     fn set_declared_font(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cells: &Bound<'_, PyAny>, fields: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
         let (sheet, cells) = (SheetArg::parse(sheet)?, cells_arg(py, cells)?);
-        let (mut font, name, size) = font_parts(fields)?;
-        let mut declared = 0;
+        let (mut font, name, size) = font_parts(fields, true)?;
+        // ADR-0039 M2 C: condense/extend are written only with their bit set
+        let mut declared = if font.condense { DECLARED_FONT_CONDENSE } else { 0 } | if font.extend { DECLARED_FONT_EXTEND } else { 0 };
         if let Some(name) = name {
             (font.name, declared) = (name, declared | DECLARED_FONT_NAME);
         }
@@ -877,9 +878,27 @@ fn cells_arg(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Vec<CellIndex>>
     Ok((r.first.row..=r.last.row).flat_map(|row| (r.first.col..=r.last.col).map(move |col| CellIndex { row, col })).collect())
 }
 
-/// `"RRGGBB"` (opaque) or `"AARRGGBB"`.
+/// `"RRGGBB"` (opaque) or `"AARRGGBB"`; or (ADR-0039 M2 C) a dict `{"theme": n, "tint": t}`, `{"indexed": n}`
+/// or `{"auto": True}`, the shape `cell_styles` reads.
 fn color_arg(obj: &Bound<'_, PyAny>) -> PyResult<Color> {
-    let text = obj.cast::<PyString>().map_err(|_| PyTypeError::new_err("a colour is a \"RRGGBB\" or \"AARRGGBB\" string"))?.to_str()?;
+    if let Ok(d) = obj.cast::<PyDict>() {
+        let get = |k: &str| d.get_item(k);
+        let byte = |v: Bound<'_, PyAny>| -> PyResult<u8> {
+            v.extract().map_err(|_| PyValueError::new_err("a colour index must be an integer from 0 to 255"))
+        };
+        return if let Some(i) = get("theme")? {
+            let t = get("tint")?.map_or(Ok(0.0), |t| t.extract::<f64>())?;
+            let tint = Tint::new(t).ok_or_else(|| PyValueError::new_err(format!("tint must be between -1 and 1, got {t}")))?;
+            Ok(Color::Theme { index: byte(i)?, tint })
+        } else if let Some(i) = get("indexed")? {
+            Ok(Color::Indexed(byte(i)?))
+        } else if get("auto")?.is_some() {
+            Ok(Color::Auto)
+        } else {
+            Err(PyValueError::new_err("a colour dict has theme, indexed or auto"))
+        };
+    }
+    let text = obj.cast::<PyString>().map_err(|_| PyTypeError::new_err("a colour is a \"RRGGBB\" or \"AARRGGBB\" string or a theme/indexed/auto dict"))?.to_str()?;
     let hex = |t: &str| u32::from_str_radix(t, 16).ok().filter(|_| t.bytes().all(|b| b.is_ascii_hexdigit()));
     match (text.len(), hex(text)) {
         (6, Some(v)) => Ok(Color::Rgb(0xFF00_0000 | v)),
@@ -906,7 +925,7 @@ fn opt_color(v: &Bound<'_, PyAny>) -> PyResult<Option<Color>> {
 }
 
 fn font_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Font> {
-    let (mut f, name, size) = font_parts(fields)?;
+    let (mut f, name, size) = font_parts(fields, false)?;
     f.name = name.ok_or_else(|| PyTypeError::new_err("set_font requires name"))?;
     f.size = font_size(size.ok_or_else(|| PyTypeError::new_err("set_font requires size"))?)?;
     Ok(f)
@@ -916,11 +935,31 @@ fn font_size(size: f64) -> PyResult<FontSize> {
     FontSize::new(size).ok_or_else(|| PyValueError::new_err(format!("size must be between 1 and 409, got {size}")))
 }
 
-fn font_parts(fields: Option<&Bound<'_, PyDict>>) -> PyResult<(Font, Option<String>, Option<f64>)> {
+fn font_parts(fields: Option<&Bound<'_, PyDict>>, declared: bool) -> PyResult<(Font, Option<String>, Option<f64>)> {
     let mut f = Font { color: None, family: None, scheme: None, ..Font::default() };
     let (mut name, mut size) = (None, None);
-    for (k, v) in fields_of(fields, &["name", "size", "bold", "italic", "strike", "underline", "color"])? {
+    // ADR-0039 M2 C: the fields of a font Excel made; condense/extend are for `set_declared_font` only
+    let allowed: &[&str] = if declared {
+        &["name", "size", "bold", "italic", "strike", "underline", "color", "family", "scheme", "charset", "vert_align", "condense", "extend"]
+    } else {
+        &["name", "size", "bold", "italic", "strike", "underline", "color"]
+    };
+    for (k, v) in fields_of(fields, allowed)? {
         match k.as_str() {
+            "family" => f.family = v.extract()?,
+            "scheme" => f.scheme = v.extract()?,
+            "charset" => f.charset = v.extract()?,
+            "condense" => f.condense = v.extract()?,
+            "extend" => f.extend = v.extract()?,
+            "vert_align" => {
+                f.vert_align = match v.extract::<Option<String>>()?.as_deref() {
+                    None => None,
+                    Some("baseline") => Some(VertAlign::Baseline),
+                    Some("superscript") => Some(VertAlign::Superscript),
+                    Some("subscript") => Some(VertAlign::Subscript),
+                    Some(other) => return Err(PyValueError::new_err(format!("unknown vert_align {other:?}"))),
+                }
+            }
             "name" => name = v.extract::<Option<String>>()?,
             "size" => size = v.extract::<Option<f64>>()?,
             "bold" => f.bold = v.extract()?,
@@ -967,8 +1006,8 @@ fn border_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Border> {
         if let Ok(style) = v.extract::<String>() {
             return Ok(Some(Side { style, color: None }));
         }
-        let (style, color): (String, Option<String>) = v.extract().map_err(|_| PyTypeError::new_err("a side is a style string or a (style, colour) pair"))?;
-        let color = color.map(|c| color_arg(PyString::new(v.py(), &c).as_any())).transpose()?;
+        let (style, color): (String, Bound<'_, PyAny>) = v.extract().map_err(|_| PyTypeError::new_err("a side is a style string or a (style, colour) pair"))?;
+        let color = opt_color(&color)?;
         Ok(Some(Side { style, color }))
     };
     let mut b = Border::default();

@@ -107,7 +107,8 @@ class RowDimension(_Dim):
         native = ws._wb._native
         if name == "height":
             if value is None:
-                if self._stored() is not None and self._stored()["height"] is not None:
+                d = self._stored()
+                if d is not None and d["height"] is not None:
                     raise unsupported("RowDimension.height = None on a stored height")
                 return
             native.set_row_height(ws._name, self._key, _float(value))

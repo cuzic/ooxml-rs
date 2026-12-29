@@ -7,7 +7,17 @@ from ._base import Style, to_color
 
 _UNDERLINE = (None, "single", "double", "singleAccounting", "doubleAccounting")
 # Fields the native declared-font write cannot express: any value but None is refused (never dropped).
-_NO_NATIVE = ("charset", "family", "scheme", "vertAlign", "outline", "shadow", "condense", "extend")
+# (`outline` and `shadow` have no Rust `Font` field; a False `condense`/`extend` is `val="0"`, which the native does not write.)
+_NO_NATIVE = ("outline", "shadow")
+
+
+def _byte(name, v):
+    """``family`` (upstream: a float) and ``charset`` as the native's 0..255 integer."""
+    if v is None:
+        return None
+    if not (float(v) == int(v) and 0 <= v <= 255):
+        raise unsupported(f"Font.{name} of {v!r} (the native takes an integer from 0 to 255)")
+    return int(v)
 
 
 class Font(Style):
@@ -33,9 +43,6 @@ class Font(Style):
                          condense=condense, extend=extend).items():
             s(self, k, v)
 
-    def __setattr__(self, name, value):
-        raise AttributeError("Style objects are immutable and cannot be changed. Reassign the style with a copy")
-
     color = property(lambda s: s._color)
 
     # upstream's b and i default to False; the slot keeps None for "not given" so an explicit False can still be refused on write
@@ -56,9 +63,11 @@ class Font(Style):
             if getattr(self, k) is not None:
                 raise unsupported(f"Font.{k}")
         # an explicit False would be written upstream as <b val="0"/>; the native writes no element for it
-        for k in ("_b", "_i", "strike"):
+        for k in ("_b", "_i", "strike", "condense", "extend"):
             if getattr(self, k) is False:
                 raise unsupported(f"Font.{k}=False")
-        color = self._color and self._color.native_rgb("Font.color")
+        color = self._color and self._color.native()
         return dict(name=self.name, size=self.sz, bold=bool(self._b), italic=bool(self._i), strike=bool(self.strike),
-                    underline=self.u, color=color)
+                    underline=self.u, color=color, family=_byte("family", self.family), scheme=self.scheme,
+                    charset=_byte("charset", self.charset), vert_align=self.vertAlign, condense=bool(self.condense),
+                    extend=bool(self.extend))

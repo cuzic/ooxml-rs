@@ -11,19 +11,42 @@ _RGB = re.compile(r"^([A-Fa-f0-9]{8}|[A-Fa-f0-9]{6})$")
 
 
 class Style:
-    """Immutable value: fields set once in ``__init__`` through ``_init``."""
+    """A style value. One built by a script is mutable (upstream's plain style objects are); one a cell read returns is
+    frozen (upstream's ``StyleProxy``). Assigning a value to a cell writes it at once, so it is a snapshot."""
 
-    __slots__ = ()
+    __slots__ = ("_ro",)
 
     def _init(self, **fields):
         for k, v in fields.items():
             object.__setattr__(self, k, v)
 
+    def _freeze(self):
+        """Frozen, with the style values it holds."""
+        object.__setattr__(self, "_ro", True)
+        for k in self.__slots__:
+            v = getattr(self, k)
+            if isinstance(v, Style):
+                v._freeze()
+        return self
+
     def __setattr__(self, name, value):
-        raise AttributeError("Style objects are immutable and cannot be changed. Reassign the style with a copy")
+        if getattr(self, "_ro", False):
+            raise AttributeError("Style objects are immutable and cannot be changed. Reassign the style with a copy")
+        try:  # rebuilt through the constructor, so aliases and validation are upstream's
+            new = type(self)(**{**self._kw(), name: value})
+        except TypeError:
+            raise unsupported(f"{type(self).__name__}.{name} (assignment)") from None
+        for k in self.__slots__:
+            object.__setattr__(self, k, getattr(new, k))
 
     def _kw(self):
         return {k.lstrip("_"): getattr(self, k) for k in self.__slots__}
+
+    def __eq__(self, other):  # upstream's Serialisable compares and hashes by fields
+        return type(other) is type(self) and self._kw() == other._kw()
+
+    def __hash__(self):
+        return hash(tuple(self._kw().values()))
 
     def __copy__(self):
         return type(self)(**self._kw())
@@ -46,7 +69,6 @@ class Color:
 
     ``.rgb`` of a theme colour (and so on) is upstream's descriptor object (not a plain value), so it is refused
     here; check ``.type`` first.
-    Writing a theme/indexed/auto colour back to a cell is refused (``native_rgb``).
     """
 
     __slots__ = ("type", "_v", "tint")
@@ -97,11 +119,11 @@ class Color:
     value = property(lambda s: s._v)
     index = property(lambda s: s._v)
 
-    def native_rgb(self, what):
-        """The ARGB string the native writes; a theme/indexed/auto colour is refused (before any change)."""
-        if self.type != "rgb":
-            raise unsupported(f"{what} of a {self.type} colour (only rgb colours are written)")
-        return self._v
+    def native(self):
+        """The colour as the native takes it: an ARGB string, or a theme/indexed/auto dict (ADR-0039 M2 C)."""
+        if self.type == "rgb":
+            return self._v
+        return {"theme": {"theme": self._v, "tint": self.tint}, "indexed": {"indexed": self._v}, "auto": {"auto": True}}[self.type]
 
     def __setattr__(self, name, value):
         raise AttributeError("Color values read from a style are immutable")
