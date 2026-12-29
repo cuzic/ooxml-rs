@@ -75,7 +75,6 @@ jobs:
       # debug-assertions and overflow-checks stay on.
       CARGO_PROFILE_DEV_OPT_LEVEL: "1"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      SCCACHE_GHA_ENABLED: "true"
       # #739 step 7: a pull request runs the decision tables and the generators at 1/4 of their
       # case counts; a push to main runs every oracle in full (empty = off).
       OOXML_FULL_ORACLES: ${{ github.event_name == 'push' && '1' || '' }}
@@ -88,16 +87,6 @@ jobs:
           toolchain: "1.99"
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        id: sccache
-        continue-on-error: true
-      - name: Enable sccache if the backend starts
-        if: steps.sccache.outcome == 'success'
-        continue-on-error: true
-        run: |
-          sccache --start-server
-          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
-          echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1" >> "$GITHUB_ENV"
       - name: Self-test affected crate selection
         run: tools/ci-affected-crates.sh --self-test
       - name: Select crates for cargo test
@@ -112,7 +101,7 @@ jobs:
           TEST_ARGS: ${{ github.event_name == 'push' && '--workspace' || steps.scope.outputs.args }}
         run: |
           read -ra args <<< "$TEST_ARGS"
-          cargo test "${args[@]}" --all-features
+          cargo test "${args[@]}" --all-features --timings
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: chunked deflate without parallel-deflate (ADR-0030 D2)
@@ -123,10 +112,10 @@ jobs:
         run: cargo xtask codegen --check
       - name: cargo xtask pptx-template --check
         run: cargo xtask pptx-template --check
-      - name: sccache statistics
-        if: always() && env.RUSTC_WRAPPER == 'sccache'
-        continue-on-error: true
-        run: sccache --show-stats
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cargo-test-timings
+          path: target/cargo-timings/cargo-timing.html
 
   xlsx-types:
     needs: changes
