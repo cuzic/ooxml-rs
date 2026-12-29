@@ -1637,8 +1637,9 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   interns them) and one `cellStyle name xfId [builtinId] [hidden]` to `cellStyles`, and updates
   both counts; nothing else in `styles.xml` moves. Refusals: an empty name; a name equal under
   the registry's case folding (`Planner::named`) to an existing `cellStyle` (upstream:
-  `ValueError`, "Style … exists already"); a Base **without** a `cellStyleXfs` or a
-  `cellStyles` table (`NotExpressible`: a first entry would become index 0, the parent of every
+  `ValueError`, "Style … exists already"); a Base whose `cellStyleXfs` or `cellStyles`
+  table is missing or has no readable entry (`count="0"` included; `NotExpressible`, with an
+  `Err` ⇒ byte-identical fixed case for the empty table: a first entry would become index 0, the parent of every
   existing `xf` with `xfId` 0 or none, and change how existing cells look; no generated or
   Excel-written file lacks them, so creating a Normal entry first is not worth its rules); a
   table the registry cannot append to (in `mc:AlternateContent` or with extension content:
@@ -1682,11 +1683,14 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   write). R2 restores none of it (array anchors are outside R2). `truncate_fast` is not used for
   it (`Fast.eligible = false`); truncation replays. Two rules follow from the result cells not
   being targets: (i) the save's `dimension` (C5, and J1d's read) extends over the
-  `result_range()` of an array anchor in the changed set, as the sequential call extends it to
+  `result_range()` of an anchor whose content this session's array write changed (not a Base
+  array anchor with a style-only change), as the sequential call extends it to
   `range.last`; (ii) R3: a content seed that is an array anchor in the census also seeds its
-  `result_range()` rectangle (the current census, so the range is right after structural ops),
+  `result_range()` rectangle (the current census, so the range is right after structural ops;
+  one helper for both R3 walks, the strip set and the strip-later walk),
   as the sequential `plan_writes` seeds `anchor..range.last`; oracle 1's cache predicate counts
-  the result cells of a content-changed anchor as cells whose content differs. Fixed case for
+  the result cells of a content-changed static array (or data-table) anchor as cells whose
+  content differs (dynamic arrays stay as they are until #845). Fixed case for
   (ii): Base `A1 = X1+1` (cached), `A2 = 5`, `C1 = A2*2` (`<v>10</v>`);
   `set_array_formula(A1, "X1:X2+1", A1:A2)` strips `C1` on both sides; the mutant "seed
   `Rect::cell` only" fails it. Dynamic arrays (sequential seeds anchor to the sheet's end) have
