@@ -1,0 +1,666 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Plan",
+  "type": "object",
+  "properties": {
+    "base": {
+      "description": "`null` for the blank base; the key itself is required.",
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sha256"
+      ]
+    },
+    "created": {
+      "type": "string"
+    },
+    "props": {
+      "$ref": "#/$defs/Props"
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Section"
+      }
+    },
+    "version": {
+      "type": "integer",
+      "format": "int64"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "base",
+    "created",
+    "sections"
+  ],
+  "$defs": {
+    "Block": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "inlines": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Inline"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "paragraph"
+            },
+            "pPr": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PPr"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "style": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "inlines"
+          ]
+        }
+      ]
+    },
+    "BreakType": {
+      "type": "string",
+      "enum": [
+        "line",
+        "page",
+        "column"
+      ]
+    },
+    "Font": {
+      "type": "object",
+      "properties": {
+        "ascii": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cs": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "eastAsia": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hAnsi": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Highlight": {
+      "type": "string",
+      "enum": [
+        "black",
+        "blue",
+        "cyan",
+        "green",
+        "magenta",
+        "red",
+        "yellow",
+        "white",
+        "darkBlue",
+        "darkCyan",
+        "darkGreen",
+        "darkMagenta",
+        "darkRed",
+        "darkYellow",
+        "darkGray",
+        "lightGray",
+        "none"
+      ]
+    },
+    "Ind": {
+      "type": "object",
+      "properties": {
+        "firstLine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_31680"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hanging": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_31680"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "left": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_m31680_31680"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "right": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_m31680_31680"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Inline": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "run"
+            },
+            "rPr": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RPr"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "break"
+            },
+            "type": {
+              "$ref": "#/$defs/BreakType"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tab"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "Jc": {
+      "type": "string",
+      "enum": [
+        "left",
+        "center",
+        "right",
+        "both",
+        "distribute"
+      ]
+    },
+    "LineRule": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "exact",
+        "atLeast"
+      ]
+    },
+    "Margin": {
+      "type": "object",
+      "properties": {
+        "bottom": {
+          "$ref": "#/$defs/Number_m31680_31680"
+        },
+        "footer": {
+          "$ref": "#/$defs/Number_0_31680"
+        },
+        "gutter": {
+          "$ref": "#/$defs/Number_0_31680"
+        },
+        "header": {
+          "$ref": "#/$defs/Number_0_31680"
+        },
+        "left": {
+          "$ref": "#/$defs/Number_0_31680"
+        },
+        "right": {
+          "$ref": "#/$defs/Number_0_31680"
+        },
+        "top": {
+          "$ref": "#/$defs/Number_m31680_31680"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "top",
+        "right",
+        "bottom",
+        "left",
+        "header",
+        "footer",
+        "gutter"
+      ]
+    },
+    "Number_0_31680": {
+      "type": "integer",
+      "maximum": 31680,
+      "minimum": 0
+    },
+    "Number_1_31680": {
+      "type": "integer",
+      "maximum": 31680,
+      "minimum": 1
+    },
+    "Number_1_3276": {
+      "type": "integer",
+      "maximum": 3276,
+      "minimum": 1
+    },
+    "Number_m31680_31680": {
+      "type": "integer",
+      "maximum": 31680,
+      "minimum": -31680
+    },
+    "Orient": {
+      "type": "string",
+      "enum": [
+        "portrait",
+        "landscape"
+      ]
+    },
+    "PPr": {
+      "type": "object",
+      "properties": {
+        "ind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "jc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Jc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "keepLines": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "keepNext": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "pageBreakBefore": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "spacing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Spacing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Page": {
+      "type": "object",
+      "properties": {
+        "h": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_1_31680"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "margin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Margin"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "orient": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Orient"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "w": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_1_31680"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Props": {
+      "type": "object",
+      "properties": {
+        "creator": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keywords": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lastModifiedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subject": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "RPr": {
+      "type": "object",
+      "properties": {
+        "b": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "color": {
+          "description": "Six hex digits, or `auto`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "font": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Font"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "highlight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Highlight"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "i": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "strike": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sz": {
+          "description": "Half-points.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_1_3276"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "u": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Underline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Section": {
+      "type": "object",
+      "properties": {
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Block"
+          }
+        },
+        "page": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Page"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "titlePage": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "type": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SectionType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "blocks"
+      ]
+    },
+    "SectionType": {
+      "type": "string",
+      "enum": [
+        "nextPage",
+        "continuous",
+        "evenPage",
+        "oddPage"
+      ]
+    },
+    "Spacing": {
+      "type": "object",
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_31680"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_31680"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_31680"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lineRule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineRule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Underline": {
+      "type": "string",
+      "enum": [
+        "single",
+        "words",
+        "double",
+        "thick",
+        "dotted",
+        "dottedHeavy",
+        "dash",
+        "dashedHeavy",
+        "dashLong",
+        "dashLongHeavy",
+        "dotDash",
+        "dashDotHeavy",
+        "dotDotDash",
+        "dashDotDotHeavy",
+        "wave",
+        "wavyHeavy",
+        "wavyDouble",
+        "none"
+      ]
+    }
+  }
+}
