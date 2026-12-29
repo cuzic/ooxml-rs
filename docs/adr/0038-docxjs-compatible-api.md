@@ -686,3 +686,38 @@ ooxml-docx's public API is used, so no ooxml-docx change.
 - **Wasm size** (S1 item 5, `cargo build --release --target wasm32-unknown-unknown -p
   ooxml-docx-wasm`, the `.wasm` before wasm-bindgen or wasm-opt): 2,782,432 bytes raw, 751,428 bytes
   gzip -9. Timings are measured when the JS entry exists (du3).
+
+### M1 unit du2 (object model and normalizer)
+
+New package `packages/docx` (`@ooxml-rs/docx`, private for now, no dependencies). `src/docxjs/` holds
+`contract.mjs` (the supported classes and option paths, `DocxJSCompatError`), `normalize.mjs` (the
+value rules, each citing upstream `src/<file>:<line>`) and `index.mjs` (`Document`, `Paragraph`,
+`TextRun`, `Tab`, `PageBreak`, `HeadingLevel`, `AlignmentType`, `UnderlineType`, `LineRuleType`,
+`HighlightColor`, `PageOrientation`, `SectionType`, `convertInchesToTwip`,
+`convertMillimetersToTwip`, `toPlan`). Pure JS; Wasm is not called (du3).
+`docxjs-option-contracts.mjs` is generated from the code by `node scripts/gen-contracts.mjs`;
+`--check` and a unit test fail when it is stale. Tests: `node --test test/*.test.mjs`.
+
+- **Constructors record only.** Each constructor stores its normalized plan fragment in a private
+  `WeakMap`; `toPlan(doc, created)` assembles `{ version: 1, base: null, created, props, sections }`.
+  A refused option throws before anything is recorded: `UNSUPPORTED_OPTION` (key, enum value or
+  shape outside the contract) or `INVALID_VALUE` (malformed value), both with `api` and `option`.
+- **Defaults**: A4 11906×16838, margins 1440 (header/footer 708, gutter 0), `orient` `portrait`,
+  `creator` and `lastModifiedBy` `"Un-named"`. The page and all seven margins are always written
+  (upstream always writes `pgSz` and `pgMar`).
+- **Units**: numbers floor, numeric strings are read as numbers, universal-measure strings (`mm cm in
+  pt pc pi`) become integer twips (half-points for `size`), rounding half away from zero. Unsigned
+  fields (page size, side margins, header/footer/gutter, `firstLine`, `hanging`, `size`) refuse
+  negatives with `INVALID_VALUE`, as upstream throws; the signed ones (top/bottom margin, `left`,
+  `right`, `before`, `after`, `line`) leave the bounds to Rust.
+- **`LANDSCAPE`** swaps the converted width and height in JS and writes `orient: "landscape"`.
+- **Colours**: `auto`, or six hex digits with or without one leading `#` (case kept); anything else
+  `INVALID_VALUE`; theme colours are outside the contract.
+- **Paragraph**: `style` wins over `heading`; `text` becomes the first run, then `children`
+  (`TextRun`, `PageBreak`); in a `TextRun`, `children` wins over `text`.
+- **Known differences** (beyond du1's empty-run refusal): an empty `text` or child string writes no
+  run; `break: n` and `Tab` become plan inlines without the run's `rPr`; `bCs`/`iCs` follow whatever
+  Rust does for `b`/`i`. Refused where upstream accepts: `alignment` values without a plan `jc`
+  (`start`, `end`, kashida…), `LineRuleType.EXACTLY`, `lineRule` without `line`, a measure string for
+  `line` under `auto`, `firstLine` together with `hanging`, `underline.color`, font `name`/`hint`/
+  `theme`, `NEXT_COLUMN`, more or fewer than one section.
