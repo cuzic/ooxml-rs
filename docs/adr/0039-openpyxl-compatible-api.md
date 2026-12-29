@@ -370,8 +370,11 @@ values), so:
   formula cell whose text is unavailable (ADR-0023 `FormulaUnavailable`) raises
   `UnsupportedFeatureError` naming the cell under `data_only=False`; returning the cached value
   would let a script copy it elsewhere and turn a formula into a constant without notice. Array
-  formulas: upstream returns an `ArrayFormula` object; M1 raises `UnsupportedFeatureError` on
-  reading such a cell's `.value` under `data_only=False` (writing `ArrayFormula` likewise). Dates:
+  formulas: upstream returns an `ArrayFormula` object; M1 raised `UnsupportedFeatureError` on
+  reading such a cell's `.value` under `data_only=False` (writing `ArrayFormula` likewise).
+  Post-acceptance (M2 A-read): the read returns `worksheet.formula.ArrayFormula(ref, "=text")`
+  (the other cells of the ref read as stored, as upstream); a data-table anchor still raises;
+  writing `ArrayFormula` stays refused (A-write). Dates:
   `datetime`/`time`/`timedelta` per ADR-0023 §11.4; upstream's classification (`is_date_format`)
   is compared by the harness (§ 9) and differences are listed (§ 10).
 - **Write** follows upstream's `_bind_value` (not ADR-0023 Q8, which stays for the native API):

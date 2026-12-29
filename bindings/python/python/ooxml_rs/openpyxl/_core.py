@@ -19,6 +19,7 @@ import ooxml_rs
 from ooxml_rs import CLEAR, CellError, Formula, OoxmlError, RefusedError
 
 from .exceptions import unsupported
+from .worksheet.formula import ArrayFormula
 from .styles import Alignment, Border, Fill, Font, PatternFill
 from .styles._read import build as _read_style
 from .utils.cell import column_index_from_string, coordinate_to_tuple, get_column_letter, range_boundaries
@@ -53,6 +54,8 @@ def _bind(value):
     """Upstream ``_bind_value`` mapped to a native value; dates are returned as they are (see ``_write``)."""
     if value is None:
         return CLEAR
+    if isinstance(value, ArrayFormula):  # ADR-0039 A-read: reads only; the write is A-write
+        raise unsupported("writing an ArrayFormula")
     if isinstance(value, bool):
         return value
     if isinstance(value, Decimal):
@@ -75,7 +78,13 @@ def _bind(value):
     raise ValueError(f"Cannot convert {value!r} to Excel")
 
 
+class _DataTable:  # ADR-0039 A-read: a data-table anchor; reading it as a value is unsupported
+    pass
+
+
 def _unwrap(v):
+    if isinstance(v, _DataTable):
+        raise unsupported("reading a DataTableFormula (Cell.value)")
     if isinstance(v, Formula):
         return "=" + v.text
     return v.code if isinstance(v, CellError) else v
@@ -232,13 +241,15 @@ class Cell:
         with self._ws._wb._state_lock:
             self._guard()
             v = self._ws._read(self._row, self._col)
+            if isinstance(v, _DataTable):  # ADR-0039 A-read
+                _unwrap(v)  # raises
         if isinstance(v, bool):
             return "b"
         if isinstance(v, (int, float)):
             return "n"
         if isinstance(v, str):
             return "s"
-        if isinstance(v, Formula):
+        if isinstance(v, (Formula, ArrayFormula)):
             return "f"
         if isinstance(v, CellError):
             return "e"
@@ -319,7 +330,12 @@ class Worksheet:
     def _read_native(self, ref):
         wb = self._wb
         try:
-            return wb._native.read_range(self._name, ref, formulas="value" if wb._data_only else "formula")
+            rows = wb._native.read_range(self._name, ref, formulas="value" if wb._data_only else "formula_array")
+            for row in rows:  # ADR-0039 A-read: the native marks array / data-table anchors as tuples
+                for j, v in enumerate(row):
+                    if type(v) is tuple:
+                        row[j] = ArrayFormula(v[1], "=" + v[2]) if v[0] == "array" else _DataTable()
+            return rows
         except OoxmlError as e:
             if e.kind == "FormulaUnavailable":  # §3: never return the cached value in place of the formula
                 raise unsupported("reading a formula whose text is unavailable (Cell.value)") from e

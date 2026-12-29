@@ -25,3 +25,16 @@ ws2 = wb.create_sheet("Other")
 ws2["A1"] = "=Data!B3"
 ws2["A2"] = "=SUM(Data!A1:A5)"
 wb.save(os.path.join(d, "refs.xlsx"))
+
+# ADR-0039 A-read: an array formula over B1:B3 (B2/B3 hold plain values as a cached result would) and a plain neighbour
+from openpyxl.worksheet.formula import ArrayFormula
+
+wb = openpyxl.Workbook()
+ws = wb.active
+for r in range(1, 4):
+    ws.cell(r, 1, r)
+ws["B1"] = ArrayFormula("B1:B3", "=A1:A3*2")
+ws["B2"] = 4
+ws["B3"] = 6
+ws["C1"] = "=A1"
+wb.save(os.path.join(d, "array.xlsx"))

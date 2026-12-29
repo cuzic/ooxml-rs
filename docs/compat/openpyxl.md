@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=54, known=32, unsupported=0, fail=0 (total 86)
+pass=57, known=32, unsupported=0, fail=0 (total 89)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -71,6 +71,9 @@ pass=54, known=32, unsupported=0, fail=0 (total 86)
 | c63_gradient_write | pass |  |
 | c64_gradient_read_written | pass |  |
 | c65_gradient_equality | pass |  |
+| c66_array_read_anchor | pass |  |
+| c67_array_read_members | pass |  |
+| c68_array_read_data_only | pass |  |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
