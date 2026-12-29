@@ -19,7 +19,7 @@ import ooxml_rs
 from ooxml_rs import CLEAR, CellError, Formula, OoxmlError, RefusedError
 
 from .exceptions import unsupported
-from .styles import Alignment, Border, Font, PatternFill
+from .styles import Alignment, Border, Fill, Font, PatternFill
 from .styles._read import build as _read_style
 from .utils.cell import column_index_from_string, coordinate_to_tuple, get_column_letter, range_boundaries
 from .worksheet.cell_range import CellRange, MultiCellRange
@@ -127,7 +127,7 @@ def _guarded(cls):
     return cls
 
 
-_STYLE_GROUPS = {"font": (Font, "set_declared_font"), "fill": (PatternFill, "set_fill"), "border": (Border, "set_border"),
+_STYLE_GROUPS = {"font": (Font, "set_declared_font"), "fill": (Fill, "set_fill"), "border": (Border, "set_border"),
                  "alignment": (Alignment, "set_alignment")}
 
 

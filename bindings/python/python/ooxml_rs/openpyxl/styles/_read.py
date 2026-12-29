@@ -6,7 +6,7 @@ from ..exceptions import unsupported
 from ._base import Color
 from .alignment import Alignment
 from .borders import Border, Side
-from .fills import PatternFill
+from .fills import GradientFill, PatternFill, Stop
 from .fonts import Font
 
 
@@ -20,7 +20,9 @@ def _font(d):
 
 def _fill(d):
     if d["type"] == "gradient":
-        raise unsupported("Cell.fill of a gradient fill (GradientFill)")
+        geometry = dict(type="linear", degree=d["degree"]) if "degree" in d else dict(
+            type="path", **dict(zip(("left", "top", "right", "bottom"), d["path"])))
+        return GradientFill(**geometry, stop=[Stop(Color._read(c), p) for p, c in d["stops"]])
     if d["type"] == "none":
         return PatternFill()
     return PatternFill(patternType=d["pattern"], fgColor=Color._read(d["fg"]), bgColor=Color._read(d["bg"]))

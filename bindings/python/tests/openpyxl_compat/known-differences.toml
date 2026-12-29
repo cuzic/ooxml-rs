@@ -299,3 +299,12 @@ upstream = "cell/cell.py StyleableObject.__set__ (the IndexedList holds the obje
 
 [difference.expect]
 "record|0|A1 font name" = "Arial"
+
+[[difference]]
+case = "u15_styles_merged"
+reason = "a colour given in lowercase hex (`Side(color=\"ff0000\")`) is stored uppercase by the native writer; upstream keeps the case as typed (ADR-0039 M2 G: the gradient itself matches)"
+upstream = "styles/colors.py Color (the string is stored as given)"
+
+[difference.expect]
+"formulas|Sheet|cells|B2|border" = [["thin", "rgb:00000000"], ["thin", "rgb:00000000"], ["double", "rgb:00FF0000"], ["double", "rgb:00FF0000"], { "$null" = true }, false, false]
+"cached|Sheet|cells|B2|border" = [["thin", "rgb:00000000"], ["thin", "rgb:00000000"], ["double", "rgb:00FF0000"], ["double", "rgb:00FF0000"], { "$null" = true }, false, false]
