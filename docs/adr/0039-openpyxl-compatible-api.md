@@ -593,7 +593,7 @@ fields; a difference without an entry is a harness `fail`.
 | `ColumnDimension`/`RowDimension` fields other than width, height, hidden (`outline_level`, `collapsed`, `bestFit`, `style`, `group()`) | read and written | `UnsupportedFeatureError` at the access | § 5 |
 | `Alignment(indent=1.5)` (also `relativeIndent`, `readingOrder`) assigned to a cell | written as given | `UnsupportedFeatureError`, nothing changed | the native writes integers |
 | `wb.save(path)` while a handle is open on the target file (the tutorial's `NamedTemporaryFile` example, u05) | the file is truncated and rewritten in place; the handle reads the new bytes | the file is replaced (temporary file and rename); the handle reads nothing | the native atomic save (ADR-0023); no partial file is ever visible |
-| Upstream documentation examples using features outside M1: `Workbook.template`, `Workbook.iso_dates`, `Worksheet.ORIENTATION_LANDSCAPE` (page setup), `NamedStyle` (u04, u10, u17, u18) | work | `UnsupportedFeatureError`, nothing changed | § 6 fail closed; candidates for M2 |
+| Upstream documentation examples using features outside M1: `Workbook.template`, `Workbook.iso_dates`, `NamedStyle` (u04, u10, u18) | work | `UnsupportedFeatureError`, nothing changed | § 6 fail closed; candidates for M2 |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
@@ -719,6 +719,16 @@ texts are kept below for the record.
   (`openpyxl/utils/formulas.py`, `formula/tokenizer.py`, `formula/translate.py`; pure Python, MIT, `NOTICE`
   beside them), unchanged but for imports. `Translator` uses this layer's `utils.cell` functions. u08, u22 and u23 now
   pass; their `KNOWN_UNSUPPORTED` lines are removed.
+
+- **M2 L (page setup).** `ws.page_setup` returns a live `worksheet.page.PrintPageSetup` over the sheet's
+  `pageSetup`; `orientation`, `paperSize`, `scale`, `fitToWidth`, `fitToHeight` and `fitToPage` (the
+  `sheetPr/pageSetUpPr` flag, as upstream proxies it) read and write; `ws.ORIENTATION_*` and `ws.PAPERSIZE_*` are
+  upstream's constants (strings; the descriptor converts `paperSize` to int). Rust: `Journal::page_setup` and
+  `set_page_setup` over a new `BarrierCall::PageSetup` that carries `layout.rs`'s `PageSetup`; the
+  oracle's allowed-diff set uses the existing `adr14_rows::PAGE_SETUP`. Fails closed at the access: setting
+  any field to `None` or `orientation = "default"` (the native cannot remove an attribute), every other
+  `PrintPageSetup` field (`copies`, DPI, `pageOrder`, ...), `ws.page_setup = ...` and a detached
+  `PrintPageSetup()`. A stored `orientation="default"` reads as `None`. Upstream's `fitToPage` raises `AttributeError` on a loaded sheet (its `page_setup` has no parent worksheet); here it works. u17 passes; its `KNOWN_UNSUPPORTED` is removed.
 
 ## Sources
 

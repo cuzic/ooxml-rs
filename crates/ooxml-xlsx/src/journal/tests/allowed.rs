@@ -350,6 +350,7 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
     let (mut cols, mut outline) = (false, false);
     let (mut panes, mut view, mut view_display, mut breaks) = (false, false, false, false);
     let mut tab_color = false;
+    let mut page_setup = false; // ADR-0039 M2 L
     let mut active = false;
     let mut state: Vec<usize> = Vec::new();
     let (mut spark, mut notes, mut threads, mut images, mut tables) = (false, false, false, false, false);
@@ -448,6 +449,7 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
                     }
                     B::RemoveTable(_) | B::SetTableStyle(..) | B::SetTableFilterButton(..) => tables = true,
                     B::SetTabColor(_) => tab_color = true,
+                    B::PageSetup(_) => page_setup = true,
                     B::Unsupported(_) => panic!("oracle 4 does not cover {call:?}"),
                 }
             }
@@ -565,6 +567,9 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
         // ADR-0031 T: `sheetPr/tabColor` (and the `sheetPr` it may create)
         x.push(sheet("sheetPr", Kind::Create));
         x.push(sheet("sheetPr/tabColor", Kind::Subtree));
+    }
+    if page_setup {
+        x.extend_from_slice(adr14_rows::PAGE_SETUP);
     }
     if prot && unprot {
         x.push(sheet("sheetProtection", Kind::Subtree));
