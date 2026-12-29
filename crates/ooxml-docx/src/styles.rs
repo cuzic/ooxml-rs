@@ -80,6 +80,10 @@ fn fold(s: &str) -> String {
     s.chars().flat_map(char::to_lowercase).collect()
 }
 
+/// A style defined inside `mc:AlternateContent`: exact id, `basedOn`, whether a
+/// `basedOn` hides in a nested branch.
+type BranchDef<'a> = (&'a str, Option<&'a str>, bool);
+
 impl Document {
     /// The parsed styles part's root (`w:styles`), if the package has one.
     pub(crate) fn styles_root(&self) -> Option<&RawNode> {
@@ -195,12 +199,21 @@ impl Document {
     /// specific level first; read-only; not the Phase3 resolver (ADR-0007
     /// §4, "inherited superseding attributes").
     pub(crate) fn inherited_ppr_attr(&self, style: Option<&str>, element: &'static str, attr: &'static str) -> Result<Option<String>> {
-        self.inherited_paragraph_value(style, |ppr| {
+        self.inherited_paragraph_value(style, true, |ppr| {
             ppr.elements().find(|e| e.is(w(element)))?.attr(w(attr)).map(str::to_owned)
         })
     }
 
-    fn inherited_paragraph_value(&self, style: Option<&str>, value: impl Fn(&RawNode) -> Option<String>) -> Result<Option<String>> {
+    /// What a style definition based on `based_on` inherits: its own basedOn
+    /// chain, then docDefaults. A style without basedOn does not inherit from
+    /// the default paragraph style, which a replacement may be discarding.
+    fn style_definition_ppr_attr(&self, based_on: Option<&str>, element: &'static str, attr: &'static str) -> Result<Option<String>> {
+        self.inherited_paragraph_value(based_on, false, |ppr| {
+            ppr.elements().find(|e| e.is(w(element)))?.attr(w(attr)).map(str::to_owned)
+        })
+    }
+
+    fn inherited_paragraph_value(&self, style: Option<&str>, fallback_default: bool, value: impl Fn(&RawNode) -> Option<String>) -> Result<Option<String>> {
         let Some(root) = self.styles_root() else { return Ok(None) };
         let from_ppr = |n: &RawNode| value(n.elements().find(|e| e.is(w("pPr")))?);
         let by_id = |id: &str| self.style_nodes().find(|s| s.attr(w("styleId")) == Some(id));
@@ -212,7 +225,7 @@ impl Document {
         };
         // an undefined pStyle falls back to the default paragraph style, as Word
         // applies it (review of PR #59, m1)
-        let mut cur = style.and_then(by_id).or_else(default);
+        let mut cur = style.and_then(by_id).or_else(|| fallback_default.then(default).flatten());
         let mut seen = BTreeSet::new();
         while let Some(s) = cur {
             let id = s.attr(w("styleId")).unwrap_or("");
@@ -235,7 +248,7 @@ impl Document {
         if self.styles_ambiguous {
             return Err(Error::AmbiguousStylesPart);
         }
-        self.inherited_paragraph_value(style, |ppr| {
+        self.inherited_paragraph_value(style, true, |ppr| {
             let props = ppr.elements().find(|n| n.is(w("numPr")))?;
             val(props, "numId").map(str::to_owned)
         }).map(|value| value.and_then(|v| v.trim().parse().ok()))
@@ -314,6 +327,11 @@ const BUILTIN_NAMES: &[&str] = &[
 
 impl Document {
     pub(crate) fn used_style_ids(&mut self) -> Result<BTreeSet<String>> {
+        self.collect_style_ids(true)
+    }
+
+    // registry_parts includes the main document and all story parts.
+    fn collect_style_ids(&mut self, definitions: bool) -> Result<BTreeSet<String>> {
         use crate::names::descendants;
 
         let mut used = BTreeSet::new();
@@ -321,7 +339,7 @@ impl Document {
             let xml = self.pkg.xml_part(&part)?;
             for n in descendants(xml.root()).filter(|n| n.name().ns() == NS_W) {
                 let attr = match n.name().local() {
-                    "style" => "styleId",
+                    "style" if definitions => "styleId",
                     "pStyle" | "rStyle" | "tblStyle" | "basedOn" | "next" | "link" | "styleLink" | "numStyleLink" | "clickAndTypeStyle" | "defaultTableStyle" => "val",
                     _ => continue,
                 };
@@ -333,28 +351,234 @@ impl Document {
 
     /// Append a custom style and return its id. Requires a styles part.
     pub fn add_style(&mut self, spec: &StyleSpec<'_>) -> Result<String> {
-        self.append_style(spec, false)
+        self.write_style(spec, false, None)
     }
 
     /// Adds a Word built-in style under its English name, without `w:customStyle`.
     /// Names listed only in `w:latentStyles` are allowed. Returns the id.
     pub fn add_builtin_style(&mut self, spec: &StyleSpec<'_>) -> Result<String> {
-        self.append_style(spec, true)
+        self.write_style(spec, true, None)
     }
 
-    fn append_style(&mut self, spec: &StyleSpec<'_>, builtin: bool) -> Result<String> {
+    fn editable_styles_part(&self, adding: bool) -> Result<String> {
+        if adding {
+            self.write_gate_w1_w3()?;
+        } else {
+            self.write_gate()?;
+        }
+        if self.styles_ambiguous {
+            return Err(Error::AmbiguousStylesPart);
+        }
+        self.styles_root().ok_or(Error::NoStylesPart)?;
+        self.styles_part.clone().ok_or(Error::NoStylesPart)
+    }
+
+    fn commit_styles(&mut self, part: &str, xml: XmlDocument) -> Result<()> {
+        let mut plan = ooxml_core::RegistryPlan::new(&self.pkg);
+        plan.stage_part(&self.pkg, part, xml)?;
+        self.pkg.apply(plan)?;
+        Ok(())
+    }
+
+    /// Removes an unreferenced, non-default style.
+    pub fn remove_style(&mut self, id: &str) -> Result<()> {
+        use ooxml_schema::wml::Styles;
+
+        let part = self.editable_styles_part(false)?;
+        let target = self.styles().find(|s| s.id == id);
+        self.resolve_style(id, target.map_or(StyleKind::Paragraph, |s| s.kind))?;
+        if self.branch_defines_style(id) {
+            return Err(Error::AmbiguousStyle { id: id.into() });
+        }
+        if target.is_some_and(|s| s.is_default) {
+            return Err(Error::InvalidValue { what: "default style", value: id.into() });
+        }
+        if self.collect_style_ids(false)?.contains(&fold(id)) {
+            return Err(Error::StyleInUse { id: id.into() });
+        }
+        let mut xml = self.pkg.xml_part(&part)?.clone();
+        let index = xml.root().indexed_elements()
+            .find(|(_, n)| n.is(w("style")) && n.attr(w("styleId")) == Some(id))
+            .map(|(i, _)| i).ok_or_else(|| Error::UnknownStyle { id: id.into(), latent_only: false })?;
+        xml.lens_mut::<Styles>()?.remove_at(index);
+        self.commit_styles(&part, xml)
+    }
+
+    /// Replaces both document property sets, writing only explicitly set values.
+    pub fn replace_doc_defaults(&mut self, run: &crate::RunFormat, paragraph: &crate::ParagraphFormat) -> Result<()> {
         use crate::format::{apply_ppr, apply_rpr, plan_paragraph, plan_run};
-        use ooxml_core::{NsDecl, RegistryPlan};
+        use ooxml_schema::wml::{
+            DocDefaults, ParagraphPropertiesBaseStyle, ParagraphPropertiesDefault,
+            RunPropertiesBaseStyle, RunPropertiesDefault, Styles,
+        };
+
+        let part = self.editable_styles_part(false)?;
+        let run = plan_run(None, run)?;
+        let paragraph = plan_paragraph(None, paragraph, &|_, _| Ok(None))?;
+        let mut xml = self.pkg.xml_part(&part)?.clone();
+        let mut styles = xml.lens_mut::<Styles>()?;
+        let mut defaults = styles.get_or_insert::<DocDefaults>()?;
+        let mut runs = defaults.get_or_insert::<RunPropertiesDefault>()?;
+        while runs.remove::<RunPropertiesBaseStyle>() {}
+        let mut rpr = runs.insert::<RunPropertiesBaseStyle>()?.cast()?;
+        for op in &run.props {
+            apply_rpr(&mut rpr, op)?;
+        }
+        let mut paragraphs = defaults.get_or_insert::<ParagraphPropertiesDefault>()?;
+        while paragraphs.remove::<ParagraphPropertiesBaseStyle>() {}
+        let mut ppr = paragraphs.insert::<ParagraphPropertiesBaseStyle>()?.cast()?;
+        for op in &paragraph.props {
+            apply_ppr(&mut ppr, op)?;
+        }
+        self.commit_styles(&part, xml)
+    }
+
+    /// Replaces the fields represented by the spec, preserving style attributes and other children.
+    pub fn replace_style(&mut self, id: &str, spec: &StyleSpec<'_>) -> Result<()> {
+        self.write_style(spec, false, Some(id)).map(drop)
+    }
+
+    /// Whether an `mc:AlternateContent` branch also defines a style with this (folded) id.
+    fn branch_defines_style(&self, id: &str) -> bool {
+        use ooxml_core::name::MC_ALTERNATE_CONTENT;
+        let want = fold(id);
+        self.styles_root().is_some_and(|r| {
+            r.elements().filter(|e| e.is(MC_ALTERNATE_CONTENT))
+                .flat_map(crate::names::descendants)
+                .filter(|n| n.is(w("style")))
+                .any(|n| n.attr(w("styleId")).is_some_and(|k| fold(k) == want))
+        })
+    }
+
+    fn check_style_cycle(&self, id: &str, parent: Option<&str>) -> Result<()> {
+        use ooxml_core::name::MC_ALTERNATE_CONTENT;
+        // Fold only for ambiguity detection. Inheritance follows exact ids.
+        let mut parents = std::collections::BTreeMap::new();
+        for node in self.style_nodes() {
+            if let Some(key) = node.attr(w("styleId")) {
+                parents.entry(fold(key)).and_modify(|entry| *entry = None)
+                    .or_insert(Some((key, node)));
+            }
+        }
+        // Styles defined inside direct AlternateContent children of w:styles,
+        // grouped by folded id: (exact id, basedOn, basedOn in a nested branch).
+        // Without these, a chain that reaches a branch-only id would wrongly end.
+        let mut branches: std::collections::BTreeMap<String, Vec<BranchDef<'_>>> =
+            std::collections::BTreeMap::new();
+        if let Some(root) = self.styles_root() {
+            for node in root
+                .elements()
+                .filter(|e| e.is(MC_ALTERNATE_CONTENT))
+                .flat_map(crate::names::descendants)
+                .filter(|n| n.is(w("style")))
+            {
+                if let Some(key) = node.attr(w("styleId")) {
+                    let nested = node.elements().any(|child| {
+                        child.is(MC_ALTERNATE_CONTENT)
+                            && crate::names::descendants(child).any(|n| n.is(w("basedOn")))
+                    });
+                    branches.entry(fold(key)).or_default().push((key, val(node, "basedOn"), nested));
+                }
+            }
+        }
+        let mut seen = BTreeSet::from([id]);
+        let mut current = parent;
+        while let Some(next) = current {
+            if !seen.insert(next) {
+                return Err(Error::StyleCycle);
+            }
+            let direct = parents.get(&fold(next));
+            let branched = branches.get(&fold(next));
+            match direct {
+                Some(None) => return Err(Error::AmbiguousStyle { id: next.into() }),
+                Some(Some((key, node))) if *key == next => {
+                    if branched.is_some() {
+                        // Defined both directly and in a branch: two styles survive
+                        // markup-compatibility processing.
+                        return Err(Error::AmbiguousStyle { id: next.into() });
+                    }
+                    // A branch can supply a parent invisible to direct child lookup.
+                    if node.elements().any(|child| {
+                        child.is(MC_ALTERNATE_CONTENT)
+                            && crate::names::descendants(child).any(|n| n.is(w("basedOn")))
+                    }) {
+                        return Err(Error::InvalidValue { what: "basedOn in AlternateContent", value: next.into() });
+                    }
+                    current = val(node, "basedOn");
+                }
+                _ => match branched {
+                    None => current = None,
+                    Some(defs) => {
+                        if direct.is_some() {
+                            // A direct case variant plus a branch definition.
+                            return Err(Error::AmbiguousStyle { id: next.into() });
+                        }
+                        let exact: Vec<_> = defs.iter().filter(|(key, _, _)| *key == next).collect();
+                        if exact.is_empty() {
+                            // Case variants only: dangling, as for a direct one.
+                            current = None;
+                        } else {
+                            if exact.iter().any(|(_, _, nested)| *nested) {
+                                return Err(Error::InvalidValue {
+                                    what: "basedOn in AlternateContent",
+                                    value: next.into(),
+                                });
+                            }
+                            let mut based: Vec<Option<&str>> = exact.iter().map(|(_, b, _)| *b).collect();
+                            based.sort_unstable();
+                            based.dedup();
+                            if based.len() > 1 {
+                                // Branches disagree on the parent.
+                                return Err(Error::AmbiguousStyle { id: next.into() });
+                            }
+                            current = based[0];
+                        }
+                    }
+                },
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a `w:name` inside `mc:AlternateContent` under `w:styles` folds
+    /// to `name`, outside the style being replaced: branch names in other
+    /// styles, and names of branch-defined styles.
+    fn branch_has_name(&self, name: &str, exclude: Option<&str>) -> bool {
+        use ooxml_core::name::MC_ALTERNATE_CONTENT;
+        let want = fold(name);
+        let Some(root) = self.styles_root() else { return false };
+        let in_branches = |style: &RawNode| {
+            style.elements().filter(|e| e.is(MC_ALTERNATE_CONTENT)).any(|branch| {
+                crate::names::descendants(branch)
+                    .filter(|n| n.is(w("name")))
+                    .filter_map(|n| n.attr(w("val")))
+                    .any(|v| fold(v) == want)
+            })
+        };
+        if self
+            .style_nodes()
+            .filter(|s| exclude.is_none_or(|id| s.attr(w("styleId")) != Some(id)))
+            .any(in_branches)
+        {
+            return true;
+        }
+        root.elements().filter(|e| e.is(MC_ALTERNATE_CONTENT)).any(|branch| {
+            crate::names::descendants(branch)
+                .filter(|n| n.is(w("name")))
+                .filter_map(|n| n.attr(w("val")))
+                .any(|v| fold(v) == want)
+        })
+    }
+
+    fn write_style(&mut self, spec: &StyleSpec<'_>, builtin: bool, replace: Option<&str>) -> Result<String> {
+        use crate::format::{apply_ppr, apply_rpr, plan_paragraph, plan_run};
+        use ooxml_core::NsDecl;
         use ooxml_schema::wml::{
             BasedOn, LinkedStyle, NextParagraphStyle, PrimaryStyle, SemiHidden, Style, StyleName,
             StyleParagraphProperties, StyleRunProperties, Styles, UIPriority, UnhideWhenUsed,
         };
 
-        self.write_gate_w1_w3()?;
-        if self.styles_ambiguous {
-            return Err(Error::AmbiguousStylesPart);
-        }
-        let part = self.styles_part.clone().ok_or(Error::NoStylesPart)?;
+        let part = self.editable_styles_part(replace.is_none())?;
         let root = self.styles_root().ok_or(Error::NoStylesPart)?;
         let kind = match spec.kind {
             StyleKind::Paragraph => "paragraph",
@@ -371,8 +595,21 @@ impl Document {
                 }
             }
         }
+        if let Some(id) = replace {
+            if let Some(other) = spec.id.filter(|other| *other != id) {
+                return Err(Error::InvalidValue { what: "replacement style id", value: other.into() });
+            }
+            self.resolve_style(id, spec.kind)?;
+            if self.branch_defines_style(id) {
+                return Err(Error::AmbiguousStyle { id: id.into() });
+            }
+            self.check_style_cycle(id, spec.based_on)?;
+        }
         let name = fold(spec.name);
-        if !self.style_ids_by_name(spec.name).is_empty() {
+        if self.style_ids_by_name(spec.name).into_iter().any(|id| Some(id) != replace) {
+            return Err(Error::DuplicateStyleName { name: spec.name.into() });
+        }
+        if self.branch_has_name(spec.name, replace) {
             return Err(Error::DuplicateStyleName { name: spec.name.into() });
         }
         let latent = root.elements().filter(|n| n.is(w("latentStyles"))).flat_map(RawNode::elements)
@@ -380,7 +617,7 @@ impl Document {
         if builtin && !latent && !BUILTIN_NAMES.contains(&name.as_str()) {
             return Err(Error::InvalidValue { what: "built-in style name", value: spec.name.into() });
         }
-        if !builtin && latent {
+        if replace.is_none() && !builtin && latent {
             return Err(Error::BuiltInStyleName { name: spec.name.into() });
         }
         for id in [spec.based_on, spec.next].into_iter().flatten() {
@@ -394,26 +631,13 @@ impl Document {
             };
             self.resolve_style(id, expected)?;
         }
-        let used = self.used_style_ids()?;
-        let id = if let Some(id) = spec.id {
-            if used.contains(&fold(id)) {
-                return Err(Error::StyleIdInUse { id: id.into() });
-            }
-            id.into()
-        } else {
-            let mut stem: String = spec.name.chars().filter(char::is_ascii_alphanumeric).collect();
-            if stem.is_empty() {
-                stem.push('a');
-            }
-            if used.contains(&fold(&stem)) {
-                (0..).map(|i| format!("{stem}{i}")).find(|id| !used.contains(&fold(id))).expect("finite registry")
-            } else {
-                stem
-            }
+        let id = match replace {
+            Some(id) => id.to_owned(),
+            None => self.allocate_style_id(spec)?,
         };
         let run = plan_run(None, &spec.run)?;
         let paragraph = plan_paragraph(None, &spec.paragraph, &|element, attr| {
-            self.inherited_ppr_attr(spec.based_on, element, attr)
+            self.style_definition_ppr_attr(spec.based_on, element, attr)
         })?;
         if spec.kind == StyleKind::Character && !paragraph.props.is_empty() {
             return Err(Error::InvalidValue { what: "character style paragraph formatting", value: spec.name.into() });
@@ -421,12 +645,38 @@ impl Document {
 
         let mut xml = self.pkg.xml_part(&part)?.clone();
         let mut styles = xml.lens_mut::<Styles>()?;
-        let mut style = styles.insert_with_ns::<Style>(&[NsDecl { prefix: "w", uri: NS_W }])?;
-        style.set_attr(w("styleId"), &id)?;
-        style.set_attr(w("type"), kind)?;
-        if !builtin {
-            style.set_attr(w("customStyle"), "1")?;
-        }
+        let mut style = if replace.is_some() {
+            let mut style = styles.child_mut_by::<Style>(|n| n.attr(w("styleId")) == Some(&id))
+                .ok_or_else(|| Error::UnknownStyle { id: id.clone(), latent_only: false })?;
+            let replaced = |n: &RawNode| {
+                n.name().ns() == NS_W && matches!(n.name().local(),
+                    "name" | "basedOn" | "next" | "link" | "uiPriority" | "semiHidden" |
+                    "unhideWhenUsed" | "qFormat" | "pPr" | "rPr")
+            };
+            // An omitted field has no insertion to trigger the lens slot check.
+            let mut old = Vec::new();
+            for (i, n) in style.node().indexed_elements() {
+                if replaced(n) {
+                    old.push(i);
+                } else if n.is(ooxml_core::QName::new(ooxml_core::name::MC_NS, "AlternateContent"))
+                    && crate::names::descendants(n).any(replaced)
+                {
+                    return Err(Error::InvalidValue { what: "style fields in AlternateContent", value: id });
+                }
+            }
+            for i in old.into_iter().rev() {
+                style.remove_at(i);
+            }
+            style
+        } else {
+            let mut style = styles.insert_with_ns::<Style>(&[NsDecl { prefix: "w", uri: NS_W }])?;
+            style.set_attr(w("styleId"), &id)?;
+            style.set_attr(w("type"), kind)?;
+            if !builtin {
+                style.set_attr(w("customStyle"), "1")?;
+            }
+            style
+        };
         style.insert::<StyleName>()?.set_attr(w("val"), spec.name)?;
         if let Some(id) = spec.based_on {
             style.insert::<BasedOn>()?.set_attr(w("val"), id)?;
@@ -472,9 +722,28 @@ impl Document {
                 apply_rpr(&mut rpr, op)?;
             }
         }
-        let mut plan = RegistryPlan::new(&self.pkg);
-        plan.stage_part(&self.pkg, &part, xml)?;
-        self.pkg.apply(plan)?;
+        self.commit_styles(&part, xml)?;
+        Ok(id)
+    }
+
+    fn allocate_style_id(&mut self, spec: &StyleSpec<'_>) -> Result<String> {
+        let used = self.used_style_ids()?;
+        let id = if let Some(id) = spec.id {
+            if used.contains(&fold(id)) {
+                return Err(Error::StyleIdInUse { id: id.into() });
+            }
+            id.into()
+        } else {
+            let mut stem: String = spec.name.chars().filter(char::is_ascii_alphanumeric).collect();
+            if stem.is_empty() {
+                stem.push('a');
+            }
+            if used.contains(&fold(&stem)) {
+                (0..).map(|i| format!("{stem}{i}")).find(|id| !used.contains(&fold(id))).expect("finite registry")
+            } else {
+                stem
+            }
+        };
         Ok(id)
     }
 }

@@ -243,6 +243,7 @@ static TABLE: &[((&str, &str), Category)] = &[
     (("docx", "BuiltInStyleName"), Category::InvalidInput),
     (("docx", "DuplicateStyleName"), Category::InvalidInput),
     (("docx", "StyleIdInUse"), Category::InvalidInput),
+    (("docx", "StyleInUse"), Category::InvalidInput),
     (("docx", "MainPartMissing"), Category::MalformedFile),
     (("docx", "NoBody"), Category::MalformedFile),
     (("docx", "SectionBreakAtEnd"), Category::Refused),

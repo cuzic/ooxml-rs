@@ -1237,6 +1237,42 @@ fn extended_format_rgb_xml_whitespace_preserves_bytes() {
 }
 
 #[test]
+fn extended_format_replacement_and_defaults() {
+    use ooxml_docx::{StyleKind, StyleSpec};
+
+    let mut doc = open_with("<w:p/>", Some("<w:style w:styleId='A'/>"), None);
+    for second in [false, true] {
+        let (run, paragraph) = extended_formats(second);
+        doc.replace_doc_defaults(&run, &paragraph).unwrap();
+        doc.replace_style("A", &StyleSpec {
+            kind: StyleKind::Paragraph, name: "A", id: Some("A"), based_on: None, next: None,
+            link: None, ui_priority: None, semi_hidden: None, unhide_when_used: None,
+            quick_format: None, run, paragraph,
+        }).unwrap();
+        let xml = String::from_utf8(doc.package().read_part("word/styles.xml").unwrap()).unwrap();
+        let (defaults, style) = xml.split_once("</w:docDefaults>").unwrap();
+        for (container, fields) in [
+            ("rPr", &["caps", "smallCaps", "dstrike", "spacing", "kern", "lang", "bdr", "shd"][..]),
+            ("pPr", &["pageBreakBefore", "widowControl", "bidi", "outlineLvl", "pBdr", "shd", "tabs"][..]),
+        ] {
+            let contents = |s: &str| s.split_once(&format!("<w:{container}>")).unwrap().1
+                .split_once(&format!("</w:{container}>")).unwrap().0.to_owned();
+            let props = contents(defaults);
+            assert_eq!(props, contents(style));
+            for field in fields {
+                assert!(props.contains(&format!("<w:{field}")), "{field}: {props}");
+            }
+        }
+    }
+    doc.replace_doc_defaults(&RunFormat { caps: Prop::Clear, ..Default::default() }, &Default::default()).unwrap();
+    let xml = String::from_utf8(doc.package().read_part("word/styles.xml").unwrap()).unwrap();
+    assert!(xml.contains(concat!(
+        "<w:docDefaults><w:rPrDefault><w:rPr/></w:rPrDefault>",
+        "<w:pPrDefault><w:pPr/></w:pPrDefault></w:docDefaults>",
+    )), "{xml}");
+}
+
+#[test]
 fn settings_header_locality() {
     for (old, read) in [
         ("", None),
