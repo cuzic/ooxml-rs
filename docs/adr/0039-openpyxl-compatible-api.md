@@ -124,6 +124,13 @@ changes, by section:
   to `set_declared_font`; `Font` fields the native write cannot express (`charset`, `family`,
   `scheme`, `vertAlign`, `outline`, `shadow`, `condense`, `extend`, a `Color` object, and an explicit
   `b`/`i`/`strike` of `False`, which upstream writes as `val="0"`) raise `UnsupportedFeatureError`.
+- **C2 (styles):** `cell.fill`, `cell.border` and `cell.alignment` are wired to `set_fill`, `set_border` and
+  `set_alignment`; `styles.PatternFill`, `Border`, `Side`, `Alignment` are immutable values with upstream's keywords and
+  aliases (colours are `RRGGBB`/`AARRGGBB` strings, 6 digits get alpha `00` as upstream; a `Color` object is refused as for
+  `Font`). Refused with `UnsupportedFeatureError` before any write: `GradientFill`, a fill colour without a `patternType`,
+  a `Side` colour without a style, `Border.vertical/horizontal/start/end/outline=False`, `Alignment.relativeIndent`,
+  `justifyLastLine`, `readingOrder`. `Font(sz="11")` converts to float as upstream. `cell.number_format` was already wired
+  (corpus c27, c44). The harness dump now covers font, fill, border and alignment of every styled valued cell.
 - **Who decided:** the line lead (Claude) classified the refusals above (`"==x"`, the date limits,
   the `data_only` save and formula write) as known differences under § 6: each fails loudly and
   changes nothing, which § 10's last row ("fail until decided") exists to ensure. The owner may
@@ -547,6 +554,9 @@ fields; a difference without an entry is a harness `fail`.
 | `cell.value = "==x"` | formula text `=x` | refused (`InvalidInputError`) | the native formula check; nothing written |
 | Date read back after a write | the Python type written (`time`, `date`, …) in the session | typed by the cell's number format | the file keeps only the serial and the format |
 | Integral `float` read back (`2.0`) | `2.0` in the session | `2` | the file keeps no number type |
+| A new cell in a column that has a style (`<col style>`) | style 0 | the column's style, as Excel gives it | the native cell write (c40) |
+| Solid `PatternFill` without `bgColor`; a `Side` without a colour | no `bgColor`; no `color` | `bgColor indexed="64"`; `color auto="1"` (Excel's own forms, same look) | the native fill and border writers (c41, c42, c44) |
+| `cell.border = Border()` (no sides) | a new `xf` with an empty border | the cell keeps style 0 (same look) | the native border write finds the default border (c42) |
 | `wb.save` after `load_workbook(data_only=True)` | formulas replaced by cached values | `UnsupportedFeatureError` | M1 does not turn formulas into values |
 | Formula written after `load_workbook(data_only=True)` | written; reads back as `"=text"` | `UnsupportedFeatureError`, nothing changed | the native read would return no value (§ 6) |
 | Saved `activeTab` after `move_sheet`/`create_sheet` before G-W7 lands | the index unchanged | follows the moved sheet (native sheet operations) | goes away with G-W7 (S1 c16) |
