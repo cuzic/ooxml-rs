@@ -3,7 +3,7 @@ use ooxml_core::EnumType;
 use ooxml_pptx::{
     AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineSpec, NewOptions,
     Presentation, Rect, RunFill, RunFormat, ShapeFill, ShapeRef, SlideBackground, SlideMut,
-    TabStop,
+    TabStop, TextStyleKind, ThemeColor, ThemeColorSlot,
 };
 use ooxml_schema::pml::PlaceholderShape;
 use serde::Serialize;
@@ -313,6 +313,34 @@ impl Shape {
     }
 }
 
+/// The plan index of the new section a slide joins (`None`: outside
+/// every section). ADR-0037 §4b keeps ADR-0012 §5's invariant on blank
+/// decks: slides outside sections form a leading run (they land in the
+/// implicit `Default Section` once sections exist), and sectioned slides
+/// address non-decreasing plan indices, so no slide is ever reordered.
+fn section_of(plan: &Plan, slide: &Slide, index: usize) -> Result<Option<usize>> {
+    let path = format!("/slides/{index}/section");
+    let Some(sel) = &slide.section else { return Ok(None) };
+    match (sel.new_index, sel.existing) {
+        (Some(n), None) => {
+            if sel.name.is_some() {
+                return Err(invalid(&format!("{path}/name"), "name needs an existing section"));
+            }
+            if n >= plan.sections.len() {
+                return Err(invalid(&format!("{path}/new"), "new section index out of range"));
+            }
+            Ok(Some(n))
+        }
+        (None, Some(_)) => {
+            if sel.name.is_none() {
+                return Err(invalid(&path, "existing section needs a name"));
+            }
+            Err(error("SectionMismatch", &format!("{path}/existing"), "blank deck has no existing sections"))
+        }
+        _ => Err(invalid(&path, "expected exactly one of new and existing")),
+    }
+}
+
 fn resolve<'a>(info: &'a DeckInfo, slide: &Slide, path: &str) -> Result<&'a LayoutRef> {
     let e = &slide.layout.existing;
     let mismatch = |field: &str| error("LayoutMismatch", &format!("{path}/layout/existing/{field}"), "layout reference differs from deck");
@@ -368,6 +396,48 @@ fn apply_slide_number(slide: &mut SlideMut<'_>, sn: &SlideNumber, path: &str) ->
     Ok(())
 }
 
+/// Restyle a blank deck's master 0 to PptxGenJS 4.0.1's output (ADR-0037
+/// M1 unit 17): the built-in template's theme colours (`src/gen-xml.ts:1770`)
+/// and body level sizes (`src/gen-xml.ts:1639-1649`) differ from what `new
+/// pptxgen()` writes, so text that inherits them would render differently.
+/// Loaded decks keep their own styles and are never touched here.
+fn blank_defaults(pres: &mut Presentation) -> Result<()> {
+    {
+        let mut theme = pres.master_theme_mut(0).at("/presentation")?;
+        // dk1 (sysClr windowText/000000) and lt1 (sysClr window/FFFFFF)
+        // already equal the template's and are left unwritten.
+        for (slot, rgb) in [
+            (ThemeColorSlot::Dk2, [0x44, 0x54, 0x6A]),
+            (ThemeColorSlot::Lt2, [0xE7, 0xE6, 0xE6]),
+            (ThemeColorSlot::Accent1, [0x44, 0x72, 0xC4]),
+            (ThemeColorSlot::Accent2, [0xED, 0x7D, 0x31]),
+            (ThemeColorSlot::Accent3, [0xA5, 0xA5, 0xA5]),
+            (ThemeColorSlot::Accent4, [0xFF, 0xC0, 0x00]),
+            (ThemeColorSlot::Accent5, [0x5B, 0x9B, 0xD5]),
+            (ThemeColorSlot::Accent6, [0x70, 0xAD, 0x47]),
+            (ThemeColorSlot::Hlink, [0x05, 0x63, 0xC1]),
+            (ThemeColorSlot::FolHlink, [0x95, 0x4F, 0x72]),
+        ] {
+            theme.set_color(slot, ThemeColor::Rgb(rgb)).at("/presentation")?;
+        }
+    }
+    // title (4400) and other (1800) already equal PptxGenJS's and are untouched.
+    for (level, size) in [
+        (1, 3200),
+        (2, 2800),
+        (3, 2400),
+        (4, 2000),
+        (5, 2000),
+        (6, 2000),
+        (7, 2000),
+        (8, 2000),
+        (9, 2000),
+    ] {
+        pres.set_master_text_size(0, TextStyleKind::Body, level, size).at("/presentation")?;
+    }
+    Ok(())
+}
+
 /// Validate a complete plan before applying it to a private presentation.
 ///
 /// `compressed` selects the ZIP method for parts the build writes (`None`
@@ -375,7 +445,7 @@ fn apply_slide_number(slide: &mut SlideMut<'_>, sn: &SlideNumber, path: &str) ->
 pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Result<Vec<u8>> {
     let plan = parse(text)?;
     let created = timestamp(&plan.created).ok_or_else(|| invalid("/created", "expected UTC timestamp since 1970"))?;
-    let slide_size = plan.presentation.slide_size.map(|s| (s.cx.0, s.cy.0));
+    let slide_size = plan.presentation.slide_size.as_ref().map(|s| (s.cx.0, s.cy.0));
     let hash = base.map(digest);
     if hash.as_ref() != plan.base.as_ref().map(|b| &b.sha256) {
         let path = if plan.base.is_some() { "/base/sha256" } else { "/base" };
@@ -383,7 +453,12 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
     }
     let mut pres = match base {
         Some(bytes) => Presentation::from_bytes(bytes.to_vec()).at("/base")?,
-        None => Presentation::new_with(NewOptions { created, slide_size }).at("/presentation/slideSize")?,
+        None => {
+            let mut pres = Presentation::new_with(NewOptions { created, slide_size })
+                .at("/presentation/slideSize")?;
+            blank_defaults(&mut pres)?;
+            pres
+        }
     };
     let info = facts(&mut pres, hash.unwrap_or_default())?;
     if base.is_some() && slide_size.is_some_and(|size| size != (info.slide_size.cx, info.slide_size.cy)) {
@@ -396,6 +471,32 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
         for (key, value) in [("major", &fonts.major), ("minor", &fonts.minor)] {
             if value.as_deref() == Some("") {
                 return Err(invalid(&format!("/presentation/themeFonts/{key}"), "expected non-empty typeface"));
+            }
+        }
+    }
+    // Sections on a loaded deck need the load unit (m1u13): name
+    // collisions, the last-existing-section rule and Default-N joins.
+    if base.is_some() {
+        if !plan.sections.is_empty() {
+            return Err(error("SectionsOnLoad", "/sections", "sections on a loaded deck are not supported yet"));
+        }
+        for (i, slide) in plan.slides.iter().enumerate() {
+            if slide.section.is_some() {
+                return Err(error("SectionsOnLoad", &format!("/slides/{i}/section"), "sections on a loaded deck are not supported yet"));
+            }
+        }
+    }
+    let mut joined = false;
+    let mut floor = 0;
+    for (i, slide) in plan.slides.iter().enumerate() {
+        match section_of(&plan, slide, i)? {
+            None if joined => return Err(invalid(&format!("/slides/{i}/section"), "slide after sectioned slides must join a section")),
+            None => {}
+            Some(n) => {
+                if n < floor {
+                    return Err(invalid(&format!("/slides/{i}/section/new"), "section order would reorder slides"));
+                }
+                (joined, floor) = (true, n);
             }
         }
     }
@@ -456,6 +557,16 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
         if let Some(sn) = &slide.slide_number {
             apply_slide_number(&mut out, sn, &format!("{p}/slideNumber"))?;
         }
+    }
+    // Sections in plan order, each splitting the last section at its
+    // first slide; empty sections (equal boundaries) stay empty. The
+    // first call also gathers leading unsectioned slides into the
+    // implicit `Default Section`, as `add_section` does.
+    let mut boundary = plan.slides.iter().filter(|s| s.section.is_none()).count();
+    for (k, section) in plan.sections.iter().enumerate() {
+        pres.add_section(&section.title, boundary).at(&format!("/sections/{k}"))?;
+        boundary += plan.slides.iter()
+            .filter(|s| matches!(&s.section, Some(sel) if sel.new_index == Some(k))).count();
     }
     match compressed {
         None => pres.to_bytes().at(""),

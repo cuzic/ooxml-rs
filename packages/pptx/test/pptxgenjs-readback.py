@@ -23,6 +23,32 @@ if "--deps-dir" in args:
     args = args[:at] + args[at + 2:]
 path = args[0]
 
+
+def section_info(path):
+    with zipfile.ZipFile(path) as archive:
+        xml = archive.read("ppt/presentation.xml")
+    if b"<!DOCTYPE" in xml.upper() or b"<!ENTITY" in xml.upper():
+        raise SystemExit("refusing to parse presentation.xml with a doctype")
+    root = ET.fromstring(xml)
+    ns = {
+        "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
+        "p14": "http://schemas.microsoft.com/office/powerpoint/2010/main",
+    }
+    print(json.dumps({
+        "order": [e.get("id") for e in root.findall("./p:sldIdLst/p:sldId", ns)],
+        "sections": [{
+            "name": s.get("name"),
+            "slides": [e.get("id") for e in s.findall("./p14:sldIdLst/p14:sldId", ns)],
+        } for s in root.findall("./p:extLst/p:ext/p14:sectionLst/p14:section", ns)],
+    }))
+
+
+# Needs no python-pptx, so it runs before the pptx imports.
+if "--sections" in args:
+    args.remove("--sections")
+    section_info(args[0])
+    sys.exit()
+
 from pptx import Presentation
 from pptx.enum.dml import MSO_FILL
 from pptx.oxml.ns import qn

@@ -202,6 +202,30 @@ test('paragraph formatting reads back paragraph by paragraph', async t => {
   ]);
 });
 
+// ADR-0037 acceptance criterion 12: accepted call orders concatenate to p:sldIdLst.
+test('sections concatenate to the slide order', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const deck = new PptxGenJS();
+  deck.addSlide().addText('before sections');
+  deck.addSection({ title: 'Text' });
+  deck.addSlide({ sectionTitle: 'Text' }).addText('in Text');
+  deck.addSlide().addText('default one');
+  deck.addSlide().addText('default two');
+  deck.addSection({ title: 'Shapes' });
+  deck.addSlide({ sectionTitle: 'Shapes' }).addShape('rect');
+  const path = join(dir, 'sections.pptx');
+  await writeFile(path, await deck.write({ outputType: 'uint8array' }));
+  const { order, sections } = JSON.parse(execFileSync('python3', ['-I', reader, path, '--sections']));
+  assert.deepEqual(sections.map(section => section.name), ['Default Section', 'Text', 'Default-1', 'Shapes']);
+  assert.deepEqual(sections.flatMap(section => section.slides), order);
+  assert.equal(order.length, 5);
+  // Membership, not only the concatenation: a boundary that never advances still concatenates.
+  assert.deepEqual(sections.map(section => section.slides.map(id => order.indexOf(id))), [[0], [1], [2, 3], [4]]);
+  assert.throws(() => deck.addSlide({ sectionTitle: 'Text' }),
+    { constructor: PptxGenJSCompatError, code: 'SECTION_ORDER' });
+});
+
 test('option refusal is synchronous and Rust errors retain the plan path', async () => {
   const deck = new PptxGenJS();
   const slide = deck.addSlide();

@@ -57,6 +57,8 @@ pub struct Plan {
     pub base: Option<Base>,
     pub created: String,
     pub presentation: Settings,
+    #[serde(default)]
+    pub sections: Vec<NewSection>,
     pub slides: Vec<Slide>,
 }
 
@@ -101,6 +103,12 @@ pub struct Props {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewSection {
+    pub title: String,
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Slide {
     pub layout: Layout,
@@ -108,6 +116,7 @@ pub struct Slide {
     pub background: Option<Background>,
     pub slide_number: Option<SlideNumber>,
     pub notes: Option<String>,
+    pub section: Option<SlideSection>,
     pub objects: Vec<Shape>,
 }
 
@@ -142,6 +151,15 @@ pub struct SlideNumberRun {
     pub b: Option<bool>,
     pub color: Option<Color>,
     pub font: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlideSection {
+    #[serde(rename = "new")]
+    pub new_index: Option<usize>,
+    pub existing: Option<usize>,
+    pub name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -371,7 +389,7 @@ fn check_json(value: &serde_json::Value, path: &str) -> Result<()> {
             }
         }
         Value::Array(items) => {
-            if !matches!(path.rsplit('/').next(), Some("slides" | "objects" | "paragraphs" | "runs" | "insets" | "tabStops")) {
+            if !matches!(path.rsplit('/').next(), Some("slides" | "sections" | "objects" | "paragraphs" | "runs" | "insets" | "tabStops")) {
                 return Err(invalid(path, "unexpected array"));
             }
             for (i, child) in items.iter().enumerate() {

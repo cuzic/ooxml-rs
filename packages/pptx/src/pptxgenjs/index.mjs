@@ -148,12 +148,42 @@ function buildError(cause) {
   return error;
 }
 
+// PptxGenJS v4.0.1 src/pptxgen.ts:693-710 with §4b refusals. Slides
+// without a section title join the trailing Default-N section when
+// there is one (CASE 1, :701), else start Default-N numbered from the
+// default sections so far (CASE 2, :704-708); with no sections at all
+// the slide stays outside every section. A title takes the first
+// match (:694), refused when unknown (upstream only warns, :695) and
+// when it is not the last section (§4b; upstream pushes into any
+// match, :696, and breaks the concatenation invariant).
+function sectionOf(sections, sectionTitle) {
+  if (sectionTitle === undefined || sectionTitle === '') {
+    if (sections.length === 0) return null;
+    const last = sections.length - 1;
+    if (sections[last].type === 'default') return { new: last };
+    const n = sections.filter(section => section.type === 'default').length + 1;
+    sections.push({ title: 'Default-' + n, type: 'default' });
+    return { new: last + 1 };
+  }
+  check(typeof sectionTitle === 'string', 'pres.addSlide', 'sectionTitle', sectionTitle);
+  const found = sections.findIndex(section => section.title === sectionTitle);
+  if (found < 0) throw new PptxGenJSCompatError('NOT_FOUND', 'pres.addSlide', 'sectionTitle', sectionTitle);
+  if (found !== sections.length - 1) {
+    throw new PptxGenJSCompatError('SECTION_ORDER', 'pres.addSlide', 'sectionTitle', sectionTitle);
+  }
+  return { new: found };
+}
+
 export function createPptxGenJS(backend, clock = () => new Date()) {
   return class PptxGenJS {
     constructor() {
       const layouts = new Map(Object.entries(sizes));
       let layout, slideSize = sizes.LAYOUT_16x9;
       const slides = [];
+      // PptxGenJS v4.0.1 src/pptxgen.ts:644-648,704-708. Entries are user
+      // sections from addSection and automatic Default-N sections; only
+      // titles cross into the plan, in this order.
+      const sections = [];
       // src/pptxgen.ts:328-335. Keep constructor defaults separate from slide recording.
       const props = {
         author: 'PptxGenJS', company: 'PptxGenJS', revision: '1',
@@ -249,11 +279,34 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           check(typeof name === 'string' && name.length, 'pres.defineLayout', 'name', name);
           layouts.set(name, { cx: dimension(width, 'width'), cy: dimension(height, 'height') });
         },
+        // PptxGenJS v4.0.1 src/pptxgen.ts:640-652. Upstream only warns
+        // without an argument or a title, then still records (:641-648);
+        // a missing title and a bad order are refused here instead (§5).
+        // Order follows splice (:650): absent or 0 appends, past the end
+        // clamps to the end; a middle position inserts an empty section.
+        addSection(input) {
+          const { title, order } = options('pres.addSection', input);
+          check(typeof title === 'string' && title.length > 0, 'pres.addSection', 'title', title);
+          const entry = { title, type: 'user' };
+          if (order === undefined || order === 0) sections.push(entry);
+          else {
+            check(Number.isInteger(order) && order > 0, 'pres.addSection', 'order', order);
+            // Upstream keeps slides on the section object. Our plan
+            // refers to sections by position, so shift those references.
+            for (const { section } of slides) {
+              if (section && section.new >= order) section.new++;
+            }
+            sections.splice(order, 0, entry);
+          }
+        },
         addSlide(input = {}) {
-          options('pres.addSlide', input);
+          const { sectionTitle } = options('pres.addSlide', input);
           const { name, part } = backend.blankDeckInfo.masters[0].layouts[6];
           const existing = { master: 0, layout: 6, name, part };
-          const record = { layout: { existing }, hidden: false, background: null, slideNumber: null, notes: null, objects: [] };
+          const record = {
+            layout: { existing }, hidden: false, background: null, slideNumber: null, notes: null,
+            section: sectionOf(sections, sectionTitle), objects: [],
+          };
           slides.push(record);
           return slideModel(record, slideSize);
         },
@@ -303,7 +356,10 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
               ...(theme.bodyFontFace ? { minor: theme.bodyFontFace } : {}),
             };
           }
-          const plan = { version: 1, base: null, created, presentation, slides };
+          const plan = {
+            version: 1, base: null, created, presentation,
+            sections: sections.map(({ title }) => ({ title })), slides,
+          };
           let bytes;
           try {
             bytes = await backend.build(null, JSON.stringify(plan), compressed);
