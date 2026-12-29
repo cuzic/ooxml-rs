@@ -291,3 +291,11 @@ upstream = "workbook/_writer.py (ZipFile(filename, 'w'))"
 
 [difference.expect]
 "record|0|print" = [{ "$repr" = "b''" }]
+
+[[difference]]
+case = "c59_style_assign_then_mutate"
+reason = "a style value changed after `cell.font = ft` reaches the cell upstream (it holds the same object); ooxml-rs writes at assignment, so the cell keeps the value as assigned"
+upstream = "cell/cell.py StyleableObject.__set__ (the IndexedList holds the object)"
+
+[difference.expect]
+"record|0|A1 font name" = "Arial"

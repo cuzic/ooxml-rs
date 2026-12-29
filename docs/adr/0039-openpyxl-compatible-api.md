@@ -595,6 +595,7 @@ fields; a difference without an entry is a harness `fail`.
 | `freeze_panes = …` on a sheet whose first `sheetView` has `workbookViewId` ≠ 0 | writes the first view | `UnsupportedFeatureError` before any write | the native writes view 0 (note on `freeze_panes`) |
 | `ColumnDimension`/`RowDimension` fields other than width, height, hidden (`outline_level`, `collapsed`, `bestFit`, `style`, `group()`) | read and written | `UnsupportedFeatureError` at the access | § 5 |
 | `Alignment(indent=1.5)` (also `relativeIndent`, `readingOrder`) assigned to a cell | written as given | `UnsupportedFeatureError`, nothing changed | the native writes integers |
+| A style value changed after it was assigned to a cell (`cell.font = ft; ft.name = "x"`) | the cell reads and saves the changed value (the style array holds the same object) | the cell keeps the value as assigned (a snapshot) | the rule of § "M2 scope" row 3b; c59 |
 | `wb.save(path)` while a handle is open on the target file (the tutorial's `NamedTemporaryFile` example, u05) | the file is truncated and rewritten in place; the handle reads the new bytes | the file is replaced (temporary file and rename); the handle reads nothing | the native atomic save (ADR-0023); no partial file is ever visible |
 | Upstream documentation examples using features outside M1: `Workbook.template`, `Workbook.iso_dates`, `NamedStyle` (u04, u10, u18) | work | `UnsupportedFeatureError`, nothing changed | § 6 fail closed; candidates for M2 |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
@@ -756,7 +757,7 @@ texts are kept below for the record.
   returns, with the values they hold, are frozen and raise upstream's message. Assigning a value to a cell writes
   it at once (a snapshot). **Correction:** upstream does not copy on assignment: `cell.font = ft; ft.name = "x"` changes what
   the cell reads and writes (the style array holds the same object; observed with 3.1.5 in c57 while it still mutated), a quirk that
-  only reaches a cell by luck of hashing. Here the later change does not reach the cell, the owner-chosen rule; no script that is
+  only reaches a cell by luck of hashing. Here the later change does not reach the cell, the rule of § "M2 scope" row 3b (line lead); no script that is
   right on upstream depends on the other behaviour. `Color` stays immutable (upstream's is mutable: a gap, no corpus case). u12 and u24 pass.
 
 - **M2 L (page setup).** `ws.page_setup` returns a live `worksheet.page.PrintPageSetup` over the sheet's
