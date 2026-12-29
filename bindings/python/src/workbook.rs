@@ -733,6 +733,41 @@ impl Workbook {
         let sheet = SheetArg::parse(sheet)?;
         self.on_sheet(py, &sheet, |j| j.set_active_sheet(sheet.as_ref()))
     }
+
+    // ADR-0039 M2 L: the page setup as a dict (`None` for an absent attribute); orientation is "portrait"/"landscape".
+    fn page_setup<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let p = self.on_sheet(py, &sheet, |j| j.page_setup(sheet.as_ref()))?;
+        let d = PyDict::new(py);
+        d.set_item("orientation", p.orientation.map(|o| match o {
+            ooxml_xlsx::Orientation::Portrait => "portrait",
+            ooxml_xlsx::Orientation::Landscape => "landscape",
+        }))?;
+        d.set_item("paper_size", p.paper_size)?;
+        d.set_item("scale", p.scale)?;
+        d.set_item("fit_to_width", p.fit_to_width)?;
+        d.set_item("fit_to_height", p.fit_to_height)?;
+        d.set_item("fit_to_page", p.fit_to_page)?;
+        Ok(d)
+    }
+
+    // ADR-0039 M2 L: writes only the given attributes (the others, and an `r:id`, are kept).
+    #[pyo3(signature = (sheet, *, orientation=None, paper_size=None, scale=None, fit_to_width=None, fit_to_height=None, fit_to_page=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn set_page_setup(
+        &self, py: Python<'_>, sheet: &Bound<'_, PyAny>, orientation: Option<String>, paper_size: Option<u32>, scale: Option<u32>,
+        fit_to_width: Option<u32>, fit_to_height: Option<u32>, fit_to_page: Option<bool>,
+    ) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let orientation = match orientation.as_deref() {
+            None => None,
+            Some("portrait") => Some(ooxml_xlsx::Orientation::Portrait),
+            Some("landscape") => Some(ooxml_xlsx::Orientation::Landscape),
+            Some(o) => return Err(PyValueError::new_err(format!("orientation {o:?} is not portrait or landscape"))),
+        };
+        let setup = ooxml_xlsx::PageSetup { orientation, paper_size, scale, fit_to_width, fit_to_height, fit_to_page };
+        self.on_sheet(py, &sheet, |j| j.set_page_setup(sheet.as_ref(), &setup))
+    }
 }
 
 impl Workbook {

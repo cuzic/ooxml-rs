@@ -1547,6 +1547,7 @@ fn barrier_name(c: &BarrierCall) -> &'static str {
         BarrierCall::UnprotectSheet => "unprotect_sheet",
         BarrierCall::ProtectWorkbook(_) => "protect_workbook",
         BarrierCall::UnprotectWorkbook => "unprotect_workbook",
+        BarrierCall::PageSetup(_) => "page_setup",
         BarrierCall::Unsupported(_) => "unsupported",
     }
 }

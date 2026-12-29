@@ -24,6 +24,7 @@ from .styles._read import build as _read_style
 from .utils.cell import column_index_from_string, coordinate_to_tuple, get_column_letter, range_boundaries
 from .worksheet.cell_range import CellRange, MultiCellRange
 from .worksheet.dimensions import ColumnDimensions, RowDimensions
+from .worksheet.page import PrintPageSetup
 from .utils.exceptions import IllegalCharacterError, ReadOnlyWorkbookException
 
 _ILLEGAL = re.compile(r"[\000-\010]|[\013-\014]|[\016-\037]")  # cell/cell.py L45
@@ -598,6 +599,26 @@ class Worksheet:
 
     def delete_cols(self, idx, amount=1):
         self._structural("delete_cols", idx, amount, 1)
+
+    # ADR-0039 M2 L: page setup (upstream's constants, as strings)
+    PAPERSIZE_LETTER = '1'
+    PAPERSIZE_LETTER_SMALL = '2'
+    PAPERSIZE_TABLOID = '3'
+    PAPERSIZE_LEDGER = '4'
+    PAPERSIZE_LEGAL = '5'
+    PAPERSIZE_STATEMENT = '6'
+    PAPERSIZE_EXECUTIVE = '7'
+    PAPERSIZE_A3 = '8'
+    PAPERSIZE_A4 = '9'
+    PAPERSIZE_A4_SMALL = '10'
+    PAPERSIZE_A5 = '11'
+    ORIENTATION_PORTRAIT = 'portrait'
+    ORIENTATION_LANDSCAPE = 'landscape'
+
+    @property
+    def page_setup(self):
+        self._check()
+        return PrintPageSetup(self)
 
 
 @_guarded
