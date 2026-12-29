@@ -673,7 +673,7 @@ a warning. The compatibility table lists it as an exception.
 | `rotate` | `a:xfrm@rot` = degrees × 60,000 (one `− 360` correction), with `flipH`/`flipV` as for shapes | `src/gen-objects.ts:456-458`, `src/gen-xml.ts:153-155, 607`, `src/gen-utils.ts:97-99` |
 | `shadow` | `type: 'none'` writes nothing; otherwise `p:spPr/a:effectLst` with `a:outerShdw` (adds `sx sy kx ky algn="bl" rotWithShape="0"`) or `a:innerShdw` (correctly closed on pictures), `blurRad`, `dist` (pt × 12,700, defaults 8 and 4), `dir` (degrees × 60,000, default 270), `a:srgbClr` with `a:alpha` (opacity × 100,000, default 0.75) | `src/gen-objects.ts:461`, `src/gen-xml.ts:614-627` |
 
-**Shadow values (round 5 m2)**, for pictures and shapes alike. The export writes `blur || 8`,
+**Shadow values (round 5 m2)**, for pictures, text and shapes (addShape differs, see M1 unit 8). The export writes `blur || 8`,
 `offset || 4`, `angle || 270` and `opacity || 0.75` (`src/gen-xml.ts:616-619`; shapes
 `:521-524`), so an explicit `0` becomes the default. `correctShadowOptions` replaces an `angle`
 outside 0–359 or an `opacity` outside 0–1 with the default after a warning and rounds `angle` to
@@ -686,7 +686,7 @@ otherwise as given into `a:srgbClr` (`:266-272`, `src/gen-xml.ts:624`), bypassin
   warning, and callers who write `blur: 0` get upstream's output); the compatibility table lists
   it with the border `pt` exception;
 - `angle` outside 0–359 and `opacity` outside 0–1, and non-numeric values, are refused with
-  `INVALID_VALUE` (upstream warns and substitutes); `angle` is rounded as upstream;
+  `INVALID_VALUE` (upstream warns and substitutes); `angle` is rounded as upstream (pictures and addText; addShape rounds only the product, M1 unit 8);
 - `color` must be a 6-digit hex value (a leading `#` is removed, as upstream); scheme names and
   anything else are refused, because upstream would write them into `srgbClr` as invalid XML
   values.
@@ -1045,6 +1045,7 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   is omitted, `bullet.indent: 0` is 27 pt, `tabStops[].position: 0` is 1 in and numeric
   `startAt: 0` is 1, as upstream.
 
+
 ### M1 unit 4 (presentation rtl, theme fonts, compression)
 
 - Plan `presentation.rtl` (boolean, only when `pres.rtlMode` is assigned) maps to
@@ -1230,3 +1231,60 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   normalizes at assignment, so a mutable getter would let reads diverge from
   the written deck. The `.d.ts` marks the option fields `readonly` (a known
   difference from upstream's mutable types).
+
+### M1 unit 8 (shape formatting: rectRadius, line, shadow, rotate, flip)
+
+Plan v1 gains shape `rot` (`ST_Angle`, i32 range), `flipH`/`flipV`,
+`geometry.adj` as `[[name, value]]` pairs applied with `set_adjustment`,
+`line.dash`/`head`/`tail` (preset dash, head/tail arrowhead types only), and
+`shadow` as `{ "outer" | "inner": { blur, distance, direction, color: { rgb },
+alpha } }` (EMU, EMU, 60000ths of a degree, 6-digit hex, 1000ths of a percent)
+applied with `set_shadow`. `shadow: { "type": "none" }` and an absent shadow
+both record nothing. With `type: 'none'`, both add methods still validate
+all supplied shadow values before omitting the shadow (§5).
+Placeholder overrides of the new fields are refused with
+`UnsupportedInUnit`; an unknown adjustment name fails at apply time with
+`UnknownAdjustment` at `geometry/adj/N`. Ranges reuse `InvalidPlan` (bad enum,
+bad hex, `{"none": true}`) and `ValueOutOfRange` (both bounds of `rot`, `blur`,
+`distance`, `direction`, `alpha`).
+
+JS follows the upstream rules with `src/<file>:<line>` comments: `rectRadius`
+(`gen-xml.ts:489-490`, inches × EMU × 100000 / smaller side, rounded), rotation
+(`gen-utils.ts:97-99`, one −360 correction), flips (`gen-xml.ts:153-154`), line
+dash/arrowheads (`gen-xml.ts:511-513`), and the § Milestones "Shadow values"
+rules (falsy numerics become the defaults 8/4/270/0.75; `angle` range-checked
+before rounding; `opacity` 0–1; colour 6-digit hex with one leading `#`
+stripped; missing/invalid `type` refused).
+
+New JS refusals: `INVALID_VALUE` for a truthy `rectRadius` on a preset lacking
+the exact `adj` guide (`roundRect` and `round1Rect` both support it),
+non-finite/negative/unrepresentable (including an adj outside i64) `rectRadius`, non-boolean flips,
+`dashType` outside the upstream eight, arrowheads outside the six, shadow
+`angle`/`opacity` outside 0–359/0–1, non-numeric shadow values including `NaN`,
+and invalid shadow colours including scheme names and falsy non-hex values
+(only an omitted or undefined colour defaults to black); `UNSUPPORTED_OPTION` for `line.type`,
+`line.transparency`, text lines with dash/arrowheads but without both width and
+colour, and `shadow.rotateWithShape`. Empty and partial shape lines keep the
+unit 2 defaults (1 pt / `333333`); `folderCorner` stays refused.
+
+Known differences from upstream: a truthy `rectRadius` on presets without an
+`adj` guide is refused (upstream writes a bogus guide); `rectRadius` accepts
+any finite non-negative number (upstream documents 0.0–1.0 but applies the
+formula to any value); falsy-but-invalid `rotate`/`rectRadius` (`false`, `''`,
+`null`, `NaN`) and numeric strings for shadow numerics are refused (upstream
+ignores or coerces them); `dashType` values outside the upstream eight are
+refused in JS although valid OOXML (`dot`, `sysDashDot`, `sysDashDotDot`);
+an omitted `dashType` on a shape writes no `prstDash` (upstream writes `solid`,
+same rendering); shadow colours are upper-cased (upstream writes them as
+given); `rot="0"` is never written (upstream writes it when rounding reaches
+0, same rendering). Negative `rotate` is accepted and written, as upstream.
+
+Review round 1 (M1, m1): upstream's addShape does not call `correctShadowOptions`
+(`gen-objects.ts:669-`), so a shape shadow `angle` is `Math.round(angle * 60000)`
+(`0.4` gives `dir="24000"`, `45.5` gives `2730000`) with no early rounding; ours
+matches. addText and images round the angle first (`0.4` becomes 0, then the 270
+default). Known differences: upstream's addShape does not strip a leading `#` from
+the shadow colour (ours does, and refuses out-of-range angles and opacities on all
+three paths); upstream's shape/text `a:innerShdw` is opened and closed with
+`</a:outerShdw>` (`gen-xml.ts:528,531`, broken XML), ours writes a correct
+`a:innerShdw`.

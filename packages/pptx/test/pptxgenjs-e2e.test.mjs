@@ -89,6 +89,12 @@ test('Wasm writes readable decks through all Node paths', async t => {
     .addShape('roundRect', {
       x: 2, y: 4, w: 5, h: 2, fill: { color: 'AABBCC' }, line: { color: '112233', width: 2 },
     })
+    .addShape('roundRect', {
+      x: 1, y: 1, w: 2, h: 2, rectRadius: 0.5, rotate: 45, flipH: true,
+      fill: { color: 'AABBCC' },
+      line: { color: '112233', width: 1, dashType: 'dash', beginArrowType: 'triangle', endArrowType: 'oval' },
+      shadow: { type: 'outer', blur: 8, offset: 4, angle: 90, opacity: 0.5, color: 'FF0000' },
+    })
     .addNotes('Speaker notes');
   const second = deck.addSlide();
   second.hidden = true;
@@ -96,6 +102,9 @@ test('Wasm writes readable decks through all Node paths', async t => {
     { text: 'First', options: { breakLine: true } },
     { text: 'Second', options: { fontSize: 18, color: '654321' } },
   ], { x: 0, y: 1, w: '50%', h: 3, ...style });
+  second.addText('Shadowed', {
+    x: 0, y: 4, w: 3, h: 1, flipV: true, shadow: { type: 'inner', angle: 0, opacity: 0 }, ...style,
+  });
 
   const start = Date.now();
   const bytes = await deck.write({ outputType: 'uint8array' });
@@ -120,10 +129,17 @@ test('Wasm writes readable decks through all Node paths', async t => {
           { rect: [914400, 1828800, 2743200, 914400], text: 'Heading', fill: 'ABCDEF',
             paragraphs: [[['Heading', 24, '123456', true]]] },
           { rect: [1828800, 3657600, 4572000, 1828800], text: '', fill: 'AABBCC', line: ['112233', 2] },
+          { rect: [914400, 914400, 1828800, 1828800], text: '', fill: 'AABBCC', line: ['112233', 1],
+            rot: 2700000, flipH: true, adj: [['adj', 'val 25000']],
+            dash: 'dash', head: 'triangle', tail: 'oval',
+            shadow: { type: 'outer', blur: 101600, dist: 50800, dir: 5400000, color: 'FF0000', alpha: 50000 } },
         ] },
         { hidden: true, background: null, slideNumber: null, notes: null, shapes: [
           { rect: [0, 914400, 6096000, 2743200], text: 'First\nSecond', fill: 'ABCDEF',
             paragraphs: [[['First', 24, '123456', true]], [['Second', 18, '654321', true]]] },
+          { rect: [0, 3657600, 2743200, 914400], text: 'Shadowed', fill: 'ABCDEF', flipV: true,
+            paragraphs: [[['Shadowed', 24, '123456', true]]],
+            shadow: { type: 'inner', blur: 101600, dist: 50800, dir: 16200000, color: '000000', alpha: 75000 } },
         ] },
       ],
     });
@@ -229,8 +245,8 @@ test('sections concatenate to the slide order', async t => {
 test('option refusal is synchronous and Rust errors retain the plan path', async () => {
   const deck = new PptxGenJS();
   const slide = deck.addSlide();
-  assert.throws(() => slide.addText('x', { rotate: 10 }),
-    { constructor: PptxGenJSCompatError, code: 'UNSUPPORTED_OPTION', option: 'rotate' });
+  assert.throws(() => slide.addText('x', { glow: { size: 1 } }),
+    { constructor: PptxGenJSCompatError, code: 'UNSUPPORTED_OPTION', option: 'glow' });
   deck.title = '\0';
   await assert.rejects(deck.write(), {
     constructor: PptxGenJSCompatError, code: 'BUILD',

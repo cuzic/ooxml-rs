@@ -78,20 +78,70 @@ function insets(margin, api) {
 
 function outline(api, input) {
   if (input === undefined) return undefined;
-  const { width, color: ink } = options(api, input, 'line', 'line.');
+  const { width, color: ink, dashType, beginArrowType, endArrowType } = options(api, input, 'line', 'line.');
+  // src/gen-xml.ts:511-513 writes dash and arrowheads verbatim when present.
+  const dashes = ['solid', 'dash', 'dashDot', 'lgDash', 'lgDashDot', 'lgDashDotDot', 'sysDash', 'sysDot'];
+  const arrows = ['none', 'arrow', 'diamond', 'oval', 'stealth', 'triangle'];
+  const extras = {
+    dash: dashType === undefined ? undefined : check(dashes.includes(dashType), api, 'line.dashType', dashType),
+    head: beginArrowType === undefined ? undefined : check(arrows.includes(beginArrowType), api, 'line.beginArrowType', beginArrowType),
+    tail: endArrowType === undefined ? undefined : check(arrows.includes(endArrowType), api, 'line.endArrowType', endArrowType),
+  };
   // src/gen-objects.ts:684-692 supplies both defaults only for addShape here.
   if (api === 'slide.addShape') {
     const w = points(width === undefined || width === 0 ? 1 : width, api, 'line.width', 20116800);
-    return { w, solid: color(ink === undefined ? '333333' : ink, api, 'line.') };
+    return { w, solid: color(ink === undefined ? '333333' : ink, api, 'line.'), ...extras };
   }
   // src/gen-objects.ts:1062 and src/gen-xml.ts:508-511 omit width and
   // color independently. Plan v1 requires both for every recorded text line.
-  if ((width === undefined || width === 0) && ink === undefined) return undefined;
+  const bare = (width === undefined || width === 0) && ink === undefined
+    && extras.dash === undefined && extras.head === undefined && extras.tail === undefined;
+  if (bare) return undefined;
   if (width === undefined || width === 0 || ink === undefined) {
     throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, 'line', input);
   }
-  return { w: points(width, api, 'line.width', 20116800), solid: color(ink, api, 'line.') };
+  return { w: points(width, api, 'line.width', 20116800), solid: color(ink, api, 'line.'), ...extras };
 }
+
+// src/gen-utils.ts:242-272; src/gen-xml.ts:519-531,614-627. Falsy numerics
+// become upstream defaults; NaN is refused as non-numeric even though falsy.
+function shadow(api, input) {
+  if (input === undefined) return undefined;
+  const o = options(api, input, 'shadow', 'shadow.');
+  const type = check(o.type === 'outer' || o.type === 'inner' || o.type === 'none', api, 'shadow.type', o.type);
+  const or = (value, key, standard) => {
+    if (!value && !Number.isNaN(value)) return standard;
+    return check(typeof value === 'number' && Number.isFinite(value), api, key, value);
+  };
+  // src/gen-xml.ts:521-524: blur and offset are points; angle is rounded
+  // after the range check (src/gen-utils.ts:252-260), opacity is a fraction.
+  const blur = points(or(o.blur, 'shadow.blur', 8), api, 'shadow.blur', 27273042316900);
+  const distance = points(or(o.offset, 'shadow.offset', 4), api, 'shadow.offset', 27273042316900);
+  const angle = or(o.angle, 'shadow.angle', 270);
+  check(angle >= 0 && angle <= 359, api, 'shadow.angle', o.angle);
+  const opacity = or(o.opacity, 'shadow.opacity', 0.75);
+  check(opacity >= 0 && opacity <= 1, api, 'shadow.opacity', o.opacity);
+  // src/gen-utils.ts:266-272 strips one leading '#' but keeps scheme names;
+  // those would be invalid srgbClr values, so they are refused instead.
+  const raw = o.color === undefined ? '000000'
+    : check(typeof o.color === 'string', api, 'shadow.color', o.color).replace(/^#/, '');
+  check(/^[0-9a-fA-F]{6}$/.test(raw), api, 'shadow.color', o.color);
+  if (type === 'none') return undefined;
+  const rgb = raw.toUpperCase();
+  // src/gen-xml.ts:523: addShape does not call correctShadowOptions, so it only rounds the
+  // product (0.4 -> 24000). addText and images round the angle first (0.4 -> 0 -> 270).
+  const direction = api === 'slide.addShape' ? Math.round(angle * 60000) : (Math.round(angle) || 270) * 60000;
+  const alpha = Math.round(opacity * 100000);
+  return { [type]: { blur, distance, direction, color: { rgb }, alpha } };
+}
+
+// ShapeType entries with an "adj" guide in ooxml-pptx/src/write/preset_geometry.rs.
+const adjPresets = new Set(`
+bevel bracePair bracketPair can chevron cube diagStripe donut hexagon homePlate horizontalScroll
+leftBracket moon noSmoking octagon parallelogram plaque plus rightBracket round1Rect roundRect
+smileyFace snip1Rect star10 star12 star16 star24 star32 star4 star5 star6 star7 star8 sun
+teardrop trapezoid triangle verticalScroll
+`.trim().split(/\s+/));
 
 // src/gen-objects.ts:671-701,1003,1030-1046,1062; src/gen-xml.ts:107-110,422,488,505-511
 function frame(api, preset, o, size, index) {
@@ -115,12 +165,39 @@ function frame(api, preset, o, size, index) {
     fill = { solid };
   }
   const line = outline(api, o.line);
+  // src/gen-utils.ts:97-99; src/gen-xml.ts:153-155. Falsy rotate writes no
+  // attribute; larger than 360 gets one -360 correction, as upstream.
+  let rot;
+  if (o.rotate !== undefined) {
+    check(typeof o.rotate === 'number' && Number.isFinite(o.rotate), api, 'rotate', o.rotate);
+    if (o.rotate) {
+      rot = Math.round((o.rotate > 360 ? o.rotate - 360 : o.rotate) * 60000);
+      check(rot >= -2147483648 && rot <= 2147483647, api, 'rotate', o.rotate);
+    }
+  }
+  // src/gen-xml.ts:153-154 writes each flip only when set.
+  for (const key of ['flipH', 'flipV']) {
+    if (o[key] !== undefined) check(typeof o[key] === 'boolean', api, key, o[key]);
+  }
+  // src/gen-xml.ts:489-490. Inches times EMU, scaled by the smaller side.
+  // Upstream always names the guide `adj`. Reject presets lacking that exact guide.
+  let geometry = { preset };
+  if (o.rectRadius !== undefined && o.rectRadius !== 0) {
+    check(typeof o.rectRadius === 'number' && Number.isFinite(o.rectRadius) && o.rectRadius > 0,
+      api, 'rectRadius', o.rectRadius);
+    check(adjPresets.has(preset), api, 'rectRadius', o.rectRadius);
+    const adj = Math.round((o.rectRadius * 914400 * 100000) / Math.min(rect.cx, rect.cy));
+    // The plan uses i64. Its inclusive maximum rounds to 2 ** 63 in JS.
+    check(adj >= -(2 ** 63) && adj < 2 ** 63, api, 'rectRadius', o.rectRadius);
+    geometry = { preset, adj: [['adj', adj]] };
+  }
   // Shapes have null text (src/gen-objects.ts:676), so src/gen-xml.ts:1160
   // skips the whole text body, including the wrap branch at src/gen-xml.ts:1080.
   // isTextBox is opt-in upstream, outside the v1 option contract.
   return {
     kind: 'shape', name: o.objectName || (shape ? 'Shape ' : 'Text ') + index,
-    rect, geometry: { preset }, textBox: false, fill, line, body: {}, paragraphs: [],
+    rect, rot, flipH: o.flipH || undefined, flipV: o.flipV || undefined,
+    geometry, textBox: false, fill, line, shadow: shadow(api, o.shadow), body: {}, paragraphs: [],
   };
 }
 
