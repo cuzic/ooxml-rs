@@ -232,7 +232,6 @@ pub(crate) enum CfMode {
 /// One barrier-op call with its non-range arguments (§4.1 part A, first half
 /// of the barrier class: J1c1).
 #[derive(Clone, Debug)]
-#[expect(clippy::large_enum_variant, reason = "ops are few and short-lived")]
 pub(crate) enum BarrierCall {
     Merge,
     MergeClearing,
@@ -297,6 +296,8 @@ pub(crate) enum BarrierCall {
     UnprotectWorkbook,
     /// ADR-0039 M2 L: `set_page_setup` of the op's sheet.
     PageSetup(crate::PageSetup),
+    /// ADR-0039 N: workbook-scoped; a barrier, ordered and never folded.
+    AddNamedStyle(crate::NamedStyleSpec),
     /// A call the Journal does not take (J1c2): `append` refuses it with
     /// [`super::JournalError::Unsupported`] before anything is touched. It is
     /// never logged. The name is one of [`UNSUPPORTED`].
@@ -335,7 +336,7 @@ impl BarrierCall {
     pub(crate) fn workbook_scoped(&self) -> bool {
         matches!(
             self,
-            BarrierCall::AddDxf(_) | BarrierCall::ProtectWorkbook(_) | BarrierCall::UnprotectWorkbook
+            BarrierCall::AddDxf(_) | BarrierCall::ProtectWorkbook(_) | BarrierCall::UnprotectWorkbook | BarrierCall::AddNamedStyle(_)
         )
     }
 
@@ -1005,6 +1006,7 @@ fn apply_barrier(
 ) -> Result<()> {
     match call {
         BarrierCall::AddDxf(d) => return wb.add_differential_format(d).map(drop),
+        BarrierCall::AddNamedStyle(spec) => return wb.add_named_style(spec), // ADR-0039 N
         BarrierCall::ProtectWorkbook(p) => return wb.protect_workbook(p),
         BarrierCall::UnprotectWorkbook => return wb.unprotect_workbook().map(drop),
         BarrierCall::SetSheetState(state) => {

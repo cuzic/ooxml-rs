@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=60, known=32, unsupported=0, fail=0 (total 92)
+pass=63, known=33, unsupported=0, fail=0 (total 96)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -77,6 +77,10 @@ pass=60, known=32, unsupported=0, fail=0 (total 92)
 | c66_array_read_anchor | pass |  |
 | c67_array_read_members | pass |  |
 | c68_array_read_data_only | pass |  |
+| c72_named_style_add_apply | known | a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes bgColor rgb 00000000 (ADR-0039 M2 N: the named-s |
+| c73_named_style_builtin | known | a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes bgColor rgb 00000000 (ADR-0039 M2 N: the named-s |
+| c74_named_style_fixture | pass |  |
+| c75_named_style_errors | pass |  |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
@@ -94,7 +98,7 @@ pass=60, known=32, unsupported=0, fail=0 (total 92)
 | u15_styles_merged | known | a colour given in lowercase hex (`Side(color="ff0000")`) is stored uppercase by the native writer; upstream keeps the case as typed (ADR-0039 M2 G: the gradient |
 | u16_styles_number_formats | pass |  |
 | u17_styles_page_setup | pass |  |
-| u18_styles_named_style | known | compat raises UnsupportedFeatureError: NamedStyle (ADR section 10) |
+| u18_styles_named_style | pass |  |
 | u19_editing_insert_delete | pass |  |
 | u20_editing_move_range | known | compat raises UnsupportedFeatureError: move_range (ADR section 10) |
 | u21_editing_merge | pass |  |
@@ -106,7 +110,7 @@ pass=60, known=32, unsupported=0, fail=0 (total 92)
 
 | class | attributes |
 | --- | --- |
-| Workbook | `active`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `index`, `move_sheet`, `read_only`, `remove`, `save`, `sheetnames`, `worksheets` |
+| Workbook | `active`, `add_named_style`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `index`, `move_sheet`, `named_styles`, `read_only`, `remove`, `save`, `sheetnames`, `style_names`, `worksheets` |
 | Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `append`, `cell`, `column_dimensions`, `columns`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
-| Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `coordinate`, `data_type`, `fill`, `font`, `is_date`, `number_format`, `parent`, `protection`, `row`, `value` |
+| Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `coordinate`, `data_type`, `fill`, `font`, `is_date`, `number_format`, `parent`, `protection`, `row`, `style`, `value` |
 | module | `load_workbook` |

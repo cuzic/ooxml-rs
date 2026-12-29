@@ -580,8 +580,17 @@ fn read(bytes: &[u8]) -> (Model, Vec<BaseCell>) {
             format!("{t:?}")
         } else if Some(name) == styles_part.as_ref() {
             let mut t = tree(pkg.xml_part(name).expect("part").root());
-            if matches!(styles, StyleTable::Table(_)) {
-                drop_children(&mut t, &["numFmts", "fonts", "fills", "borders", "cellXfs"]);
+            if let StyleTable::Table(st) = &styles {
+                // ADR-0039 N: `cellStyleXfs` entries compare resolved, as `cellXfs` do (a session entry's
+                // font number follows the canonical order)
+                drop_children(&mut t, &["numFmts", "fonts", "fills", "borders", "cellXfs", "cellStyleXfs"]);
+                if let Tree::El { children, .. } = &mut t {
+                    children.push(Tree::El {
+                        name: "resolved-cellStyleXfs".into(),
+                        attrs: BTreeMap::new(),
+                        children: st.style_xfs.iter().map(|x| st.resolve_xf(x, false)).collect(),
+                    });
+                }
             }
             format!("{t:?}")
         } else if name == "docProps/app.xml" {

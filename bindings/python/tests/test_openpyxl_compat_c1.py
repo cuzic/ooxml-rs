@@ -265,13 +265,13 @@ def test_flags():
 
 # ---- criterion 3: unsupported attributes fail at the access, naming the upstream attribute
 UNSUPPORTED = {
-    "Workbook": ["defined_names", "properties", "named_styles", "add_named_style", "create_chartsheet", "calculation", "security"],
+    "Workbook": ["defined_names", "properties", "create_chartsheet", "calculation", "security"],
     "Worksheet": [
         "move_range", "add_chart", "add_image", "conditional_formatting", "data_validations", "add_data_validation",
         "auto_filter", "print_area", "sheet_properties", "protection", "sheet_view", "add_table",
         "sheet_state", "sheet_format", "print_title_rows", "print_title_cols", "tables", "page_margins",
     ],
-    "Cell": ["style", "hyperlink", "comment", "offset", "has_style"],
+    "Cell": ["hyperlink", "comment", "offset", "has_style"],
 }
 
 
@@ -304,8 +304,8 @@ def test_unsupported_assignment_changes_nothing():
 
 
 def test_unsupported_modules():
-    with pytest.raises(UnsupportedFeatureError, match="openpyxl.styles.NamedStyle"):
-        from ooxml_rs.openpyxl.styles import NamedStyle  # noqa: F401
+    with pytest.raises(UnsupportedFeatureError, match="openpyxl.styles.DifferentialStyle"):
+        from ooxml_rs.openpyxl.styles import DifferentialStyle  # noqa: F401  (ADR-0039 N: NamedStyle is implemented)
     chart = importlib.import_module("ooxml_rs.openpyxl.chart")  # the import itself works
     with pytest.raises(UnsupportedFeatureError):
         chart.BarChart

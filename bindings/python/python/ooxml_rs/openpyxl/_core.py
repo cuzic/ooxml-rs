@@ -22,6 +22,7 @@ from .exceptions import unsupported
 from .worksheet.formula import ArrayFormula
 from .styles import Alignment, Border, Fill, Font, PatternFill, Protection
 from .styles._read import build as _read_style
+from .styles.named_styles import NamedStyle, builtin as _builtin_style  # ADR-0039 N
 from .utils.cell import column_index_from_string, coordinate_to_tuple, get_column_letter, range_boundaries
 from .worksheet.cell_range import CellRange, MultiCellRange
 from .worksheet.dimensions import ColumnDimensions, RowDimensions
@@ -161,6 +162,9 @@ class Cell:
         elif name in _STYLE_GROUPS:
             with self._ws._wb._state_lock:
                 self._set_style(name, value)
+        elif name == "style":  # ADR-0039 N
+            with self._ws._wb._state_lock:
+                self._set_named_style(value)
         else:
             raise unsupported(f"Cell.{name} (assignment)")
 
@@ -211,6 +215,36 @@ class Cell:
             getattr(ws._wb._native, method)(ws._name, [(self._row, self._col)], **kw)
         finally:
             ws._cache.pop((self._row, self._col), None)
+
+    # ADR-0039 N
+    def _set_named_style(self, value):  # the caller holds the lock
+        self._guard(write=True)
+        ws = self._ws
+        wb = ws._wb
+        if isinstance(value, NamedStyle):
+            if wb._named_objs.get(value.name) is not value:  # upstream: `style not in coll` adds it (a same name raises)
+                wb.add_named_style(value)
+            name = value.name
+        else:
+            name = value
+            if not isinstance(name, str) or name not in wb._native.named_style_names():
+                style = _builtin_style(name) if isinstance(name, str) else None
+                if style is None:
+                    raise ValueError(f"{name} is not a known style")
+                wb.add_named_style(style)
+        try:
+            wb._native.set_named_style(ws._name, [(self._row, self._col)], name)
+        finally:
+            ws._cache.pop((self._row, self._col), None)
+
+    @property
+    def style(self):
+        with self._ws._wb._state_lock:
+            self._guard()
+            name = self._ws._wb._native.cell_style_name(self._ws._name, self._row, self._col)
+            if name is None:
+                raise unsupported("Cell.style of a cell whose cell format names no cell style")
+            return name
 
     @property
     def value(self):
@@ -643,7 +677,7 @@ class Worksheet:
 
 @_guarded
 class Workbook:
-    __slots__ = ("_native", "_data_only", "_read_only", "_state_lock", "_proxies", "_new", "_idx")
+    __slots__ = ("_native", "_data_only", "_read_only", "_state_lock", "_proxies", "_new", "_idx", "_named_objs")
 
     def __init__(self, write_only=False, *, _native=None, _data_only=False, _read_only=False):
         if write_only:
@@ -654,6 +688,7 @@ class Workbook:
         s(self, "_data_only", _data_only)
         s(self, "_read_only", _read_only)
         s(self, "_proxies", {})
+        s(self, "_named_objs", {})  # ADR-0039 N: the NamedStyle objects this workbook object added, by name
         s(self, "_idx", None)  # upstream's _active_sheet_index; None while the native build cannot read it
         s(self, "_new", _native is None)  # the active sheet of a new workbook is its first sheet
         if _native is None:
@@ -663,6 +698,20 @@ class Workbook:
         if hasattr(self._native, "active_sheet"):  # G-R6: read once, as upstream's loader does
             a = self._native.active_sheet()
             s(self, "_idx", self._native.sheet_names().index(a) if isinstance(a, str) else a)
+
+    # ADR-0039 N
+    def add_named_style(self, style):
+        with self._state_lock:
+            if not isinstance(style, NamedStyle):
+                raise TypeError("Only NamedStyle instances can be added")
+            if style.name in self._native.named_style_names():
+                raise ValueError(f"Style {style.name} exists already")
+            self._native.add_named_style(**style._native_fields())  # refuses before any write
+            object.__setattr__(style, "_bound", True)
+            self._named_objs[style.name] = style
+
+    named_styles = property(lambda s: s._native.named_style_names())
+    style_names = named_styles
 
     def _check_formula(self, v):
         if self._data_only and isinstance(v, Formula):  # §10: the native read of it would give no value

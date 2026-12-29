@@ -130,6 +130,8 @@ pub(crate) struct Styles {
     exists: HashSet<Which>,
     count_attr: HashSet<Which>,
     csx: Table,
+    /// ADR-0039 N: the `cellStyles` table (its entries are in `named`).
+    cell_styles: Table,
     next_numfmt: u32,
     // The large members are `Arc`s: `plan` clones the registry for every
     // write, and only a plan that appends copies them (`Arc::make_mut`;
@@ -179,7 +181,7 @@ impl Styles {
         format!(
             "{:?}",
             (
-                (&self.part, &self.root_prefix, tables, sorted(&self.prefixes), table(&self.csx), exists, counts),
+                (&self.part, &self.root_prefix, tables, sorted(&self.prefixes), table(&self.csx), table(&self.cell_styles), exists, counts),
                 (self.next_numfmt, sorted(&self.custom_codes), sorted(&self.dxf_codes), redefined, sorted(&self.codes), self.custom_count),
                 (&self.default, self.default_unreadable, &self.xfs, &self.csx_infos, &self.named, sorted(&self.max_ref)),
             )
@@ -192,13 +194,13 @@ impl Styles {
     /// `dxf` took): two marks differ exactly when a write appended to any of
     /// them. `truncate_fast` replays a cut that grew a table (PR #302 round 1,
     /// owner decision 2026-12-03).
-    pub(crate) fn growth_mark(&self) -> [u32; 7] {
+    pub(crate) fn growth_mark(&self) -> [u32; 9] {
         let n = |w: Which| self.tables.get(&w).map_or(0, |t| t.count);
         #[cfg(test)]
         if crate::mutant_hooks::on(crate::mutant_hooks::Hook::OnlyCellXfsMark) {
-            return [0, 0, 0, 0, n(Which::CellXfs), 0, 0];
+            return [0, 0, 0, 0, n(Which::CellXfs), 0, 0, 0, 0];
         }
-        [n(Which::NumFmts), n(Which::Fonts), n(Which::Fills), n(Which::Borders), n(Which::CellXfs), n(Which::Dxfs), self.dxf_codes.len() as u32]
+        [n(Which::NumFmts), n(Which::Fonts), n(Which::Fills), n(Which::Borders), n(Which::CellXfs), n(Which::Dxfs), self.dxf_codes.len() as u32, self.csx.count, self.cell_styles.count]
     }
 }
 
@@ -254,6 +256,10 @@ pub(crate) struct BaseStyleCounts {
     pub(crate) fills: u32,
     pub(crate) borders: u32,
     pub(crate) cell_xfs: u32,
+    /// ADR-0039 N: entries in `cellStyleXfs` and `cellStyles` at open. Session entries
+    /// (added by `add_named_style`) sit at or above them and are never compacted.
+    pub(crate) cell_style_xfs: u32,
+    pub(crate) cell_styles: u32,
     /// The first `numFmtId` a session may create.
     pub(crate) first_session_numfmt: u32,
     /// Entries in `numFmts` at open (0 when the table is absent).
@@ -1274,6 +1280,7 @@ impl Styles {
             exists: HashSet::new(),
             count_attr: HashSet::new(),
             csx: Table::default(),
+            cell_styles: Table::default(),
             next_numfmt: max_id.max(163) + 1,
             custom_codes: Arc::default(),
             dxf_codes: Arc::default(),
@@ -1373,6 +1380,10 @@ impl Styles {
         st.xfs = Arc::new(xfs("cellXfs"));
         st.csx_infos = Arc::new(xfs("cellStyleXfs"));
         st.csx = Table::read(&doc, table_node(root, "cellStyleXfs"), sml::CellFormat::QNAME);
+        // ADR-0039 N: the reuse maps of these two tables are never read (a named style is looked up by name)
+        st.csx.reuse = Arc::default();
+        st.cell_styles = Table::read(&doc, table_node(root, "cellStyles"), sml::CellStyle::QNAME);
+        st.cell_styles.reuse = Arc::default();
         if st.csx.count > 0 {
             st.default = if st.csx.stable { st.csx_infos.first().cloned().flatten() } else { None };
             st.default_unreadable = st.default.is_none();
@@ -1530,9 +1541,15 @@ impl Styles {
                 }
             }
         };
-        // Only a table this plan grows is checked: a file already past a
-        // limit can still apply, reuse and derive from existing entries.
-        let n = &p.next;
+        self.check_limits(&p.next)?;
+        Ok(StylePlan { s, staged: p.staged, next: p.next })
+    }
+}
+
+impl Styles {
+    /// Only a table this plan grows is checked: a file already past a
+    /// limit can still apply, reuse and derive from existing entries.
+    fn check_limits(&self, n: &Styles) -> Result<()> {
         let check = |table: &'static str, before: u32, after: u32| -> Result<()> {
             if after > before && after > limit(table) { Err(Error::StyleTableFull { table: table.into(), limit: limit(table) }) } else { Ok(()) }
         };
@@ -1541,7 +1558,7 @@ impl Styles {
         check("fills", self.table(Which::Fills).count, n.table(Which::Fills).count)?;
         check("borders", self.table(Which::Borders).count, n.table(Which::Borders).count)?;
         check("custom numFmts", self.custom_count, n.custom_count)?;
-        Ok(StylePlan { s, staged: p.staged, next: p.next })
+        Ok(())
     }
 }
 
@@ -1568,6 +1585,32 @@ impl Styles {
         let mut p = Planner { next: self.clone(), staged: None };
         let s = p.dxf(wb, d)?;
         Ok(StylePlan { s, staged: p.staged, next: p.next })
+    }
+}
+
+// ADR-0039 N
+/// A named cell style to add (`cellStyleXfs` entry plus `cellStyles` entry): the groups of a
+/// cell patch, each applied to the style when set (`apply*="1"`), and the `cellStyle` attributes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NamedStyleSpec {
+    pub name: String,
+    pub builtin_id: Option<u32>,
+    pub hidden: bool,
+    pub num_format: Option<NumFormat>,
+    pub font: Option<crate::DeclaredFont>,
+    pub fill: Option<Fill>,
+    pub border: Option<Border>,
+    pub alignment: Option<Alignment>,
+    pub protection: Option<Protection>,
+}
+
+impl Styles {
+    /// ADR-0039 N: plans one named style (appended to `cellStyleXfs` and `cellStyles`).
+    pub(crate) fn plan_named_style(&self, wb: &mut Workbook, spec: &NamedStyleSpec) -> Result<StylePlan> {
+        let mut p = Planner { next: self.clone(), staged: None };
+        p.add_named_style(wb, spec)?;
+        self.check_limits(&p.next)?;
+        Ok(StylePlan { s: p.next.csx.count - 1, staged: p.staged, next: p.next })
     }
 }
 
@@ -1922,6 +1965,138 @@ impl Planner {
             .ok_or_else(|| Error::NotExpressible(format!("cellXfs[{current}] is an mc:AlternateContent entry")))
     }
 
+    // ADR-0039 N
+    fn add_named_style(&mut self, wb: &mut Workbook, spec: &NamedStyleSpec) -> Result<()> {
+        let fold = crate::formula::precedents::fold;
+        if spec.name.is_empty() {
+            return Err(Error::invalid_argument(None, "a named style needs a name".into()));
+        }
+        if let Some(c) = ooxml_core::value::first_invalid_xml_char(&spec.name) {
+            return Err(Error::invalid_argument(None, format!("named style name has an invalid character {c:?}")));
+        }
+        if self.next.named.iter().any(|(n, _)| fold(n) == fold(&spec.name)) {
+            return Err(Error::invalid_argument(None, format!("Style {} exists already", spec.name)));
+        }
+        // a first entry would become index 0, the parent of every `xf` with `xfId` 0 or none
+        for (what, t) in [("cellStyleXfs", &self.next.csx), ("cellStyles", &self.next.cell_styles)] {
+            if t.count == 0 {
+                return Err(Error::NotExpressible(format!("the workbook has no {what} entry; a named style cannot be added")));
+            }
+            if t.has_ac || !t.stable {
+                return Err(Error::NotExpressible(format!("{what} has content the registry cannot append to")));
+            }
+        }
+        let index = self.next.csx.count;
+        // an existing `xfId` at or past the end would start meaning the new entry
+        if let Some(m) = self.next.xfs.iter().flatten().filter_map(|x| x.get("xfId")).filter_map(|v| v.trim().parse::<u32>().ok()).max()
+            && m >= index
+        {
+            return Err(Error::DanglingReference { table: "cellStyleXfs".into(), index: m });
+        }
+        if let Some(m) = self.next.named.iter().map(|(_, x)| *x).max()
+            && m >= index
+        {
+            return Err(Error::DanglingReference { table: "cellStyleXfs".into(), index: m });
+        }
+        Format {
+            font: spec.font.as_ref().map(probe_font),
+            fill: spec.fill.clone(),
+            border: spec.border.clone(),
+            alignment: spec.alignment.clone(),
+            protection: spec.protection,
+            ..Format::default()
+        }
+        .validate()?;
+        if self.next.default_unreadable {
+            return Err(Error::NotExpressible("the Normal style (cellStyleXfs[0]) is inside mc:AlternateContent".into()));
+        }
+        let num = match &spec.num_format {
+            Some(nf) => self.num_fmt_id(wb, nf)?.to_string(),
+            None => self.default_attr("numFmtId"),
+        };
+        let font = match &spec.font {
+            Some(f) => self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font_with(p, &f.font, f.fields))?.to_string(),
+            None => {
+                self.ensure_reserved(wb, Which::Fonts)?;
+                self.default_attr("fontId")
+            }
+        };
+        let fill = match &spec.fill {
+            Some(f) => {
+                self.ensure_reserved(wb, Which::Fills)?;
+                self.entry::<sml::Fills>(wb, Which::Fills, &|p| build_fill(p, f))?.to_string()
+            }
+            None => {
+                self.ensure_reserved(wb, Which::Fills)?;
+                self.default_attr("fillId")
+            }
+        };
+        let border = match &spec.border {
+            Some(b) => self.entry::<sml::Borders>(wb, Which::Borders, &|p| build_border(p, b))?.to_string(),
+            None => {
+                self.ensure_reserved(wb, Which::Borders)?;
+                self.default_attr("borderId")
+            }
+        };
+        let mut xf = XfInfo::default();
+        for (k, v) in [("numFmtId", &num), ("fontId", &font), ("fillId", &fill), ("borderId", &border)] {
+            xf.set(k, v);
+        }
+        for (set, k) in [
+            (spec.num_format.is_some(), "applyNumberFormat"),
+            (spec.font.is_some(), "applyFont"),
+            (spec.fill.is_some(), "applyFill"),
+            (spec.border.is_some(), "applyBorder"),
+            (spec.alignment.is_some(), "applyAlignment"),
+            (spec.protection.is_some(), "applyProtection"),
+        ] {
+            if set {
+                xf.set(k, "1");
+            }
+        }
+        let default = self.next.default.clone();
+        xf.alignment = match &spec.alignment {
+            Some(a) => Some(a.attrs().into_iter().map(|(k, v)| (k.to_owned(), v)).collect::<Vec<_>>()).filter(|v| !v.is_empty()),
+            None => default.as_ref().and_then(|d| d.alignment.clone()),
+        };
+        xf.protection = match &spec.protection {
+            Some(pr) => {
+                let mut v = Vec::new();
+                if !pr.locked {
+                    v.push(("locked".to_owned(), "0".to_owned()));
+                }
+                if pr.hidden {
+                    v.push(("hidden".to_owned(), "1".to_owned()));
+                }
+                Some(v).filter(|v| !v.is_empty())
+            }
+            None => default.as_ref().and_then(|d| d.protection.clone()),
+        };
+        // `@count` is kept as accurate as the Base had it: written only where the table has one
+        let want_count = |doc: &XmlDocument, local: &str, n: u32| table_node(doc.root(), local).is_some_and(|t| t.attr(QName::new("", "count")).is_some()).then_some(n);
+        let (csx_count, cs_count) = (self.next.csx.count + 1, self.next.cell_styles.count + 1);
+        let doc = self.stage(wb)?;
+        let (set_csx, set_cs) = (want_count(doc, "cellStyleXfs", csx_count), want_count(doc, "cellStyles", cs_count));
+        append_to::<sml::CellStyleFormats>(doc, set_csx, |p| build_xf(p, &xf))?;
+        append_to::<sml::CellStyles>(doc, set_cs, |p| {
+            let mut e = p.insert::<sml::CellStyle>()?;
+            e.set_attr(sml::CellStyle::ATTR_NAME, &spec.name)?;
+            e.set_attr(sml::CellStyle::ATTR_XF_ID, &index.to_string())?;
+            if let Some(b) = spec.builtin_id {
+                e.set_attr(sml::CellStyle::ATTR_BUILTIN_ID, &b.to_string())?;
+            }
+            if spec.hidden {
+                e.set_attr(sml::CellStyle::ATTR_HIDDEN, "1")?;
+            }
+            Ok(())
+        })?;
+        self.next.csx.count += 1;
+        Arc::make_mut(&mut self.next.csx_infos).push(Some(xf));
+        self.next.cell_styles.count += 1;
+        Arc::make_mut(&mut self.next.named).push((spec.name.clone(), index));
+        Ok(())
+    }
+
     fn named(&mut self, wb: &mut Workbook, name: &str, current: u32) -> Result<u32> {
         let fold = crate::formula::precedents::fold;
         let hits: Vec<u32> = self.next.named.iter().filter(|(n, _)| fold(n) == fold(name)).map(|(_, x)| *x).collect();
@@ -2099,6 +2274,14 @@ impl Planner {
         if let Some((k, _)) = c.attrs.iter().find(|(k, _)| known(XF_ATTRS, k).is_none() || XF_ID_ATTRS.contains(&k.as_str())) {
             return Err(Error::Malformed(format!("xf attribute {k}")));
         }
+        // ADR-0039 N: an `xfId` at or above the Base's `cellStyleXfs` names a session entry, which must exist now
+        if let Some(x) = c.attrs.iter().find(|(k, _)| k == "xfId").and_then(|(_, v)| v.trim().parse::<u32>().ok())
+            && self.next.csx.count > base.cell_style_xfs // some session entry exists (a file's own dangling `xfId` stays as it is)
+            && x >= base.cell_style_xfs
+            && x >= self.next.csx.count
+        {
+            return Err(Error::DanglingReference { table: "cellStyleXfs".into(), index: x });
+        }
         let ordered = |v: &Vec<(String, String)>, set: &'static [&'static str]| {
             let mut v = v.clone();
             v.sort_by_key(|(k, _)| set.iter().position(|n| n == k).unwrap_or(usize::MAX));
@@ -2127,7 +2310,7 @@ impl Workbook {
     /// stale count would read them back as `Session` values. The Journal keeps
     /// the counts together with its Base.
     pub(crate) fn base_style_counts(&mut self) -> Result<BaseStyleCounts> {
-        let (fonts, fills, borders, cell_xfs, numfmts, dxfs, first_session_numfmt, exists_set, count_set, part) = {
+        let (fonts, fills, borders, cell_xfs, numfmts, dxfs, first_session_numfmt, exists_set, count_set, part, csx_count, cell_styles_count) = {
             let st = self.styles()?;
             (
                 st.table(Which::Fonts).count,
@@ -2140,6 +2323,8 @@ impl Workbook {
                 st.exists.clone(),
                 st.count_attr.clone(),
                 st.part.clone(),
+                st.csx.count,
+                st.cell_styles.count,
             )
         };
         // The `@count` values the file has now (an unparsable one counts as
@@ -2180,6 +2365,8 @@ impl Workbook {
             fills,
             borders,
             cell_xfs,
+            cell_style_xfs: csx_count,
+            cell_styles: cell_styles_count,
             first_session_numfmt,
             numfmts,
             dxfs,
@@ -2357,6 +2544,12 @@ fn table_entries(doc: &XmlDocument, w: Which) -> Option<(usize, Vec<usize>)> {
         }
     }
     None
+}
+
+/// ADR-0039 N: as `table_entries` for `cellStyleXfs`.
+fn csx_entries(doc: &XmlDocument) -> Option<(usize, Vec<usize>)> {
+    let (ti, t) = doc.root().indexed_elements().find(|(_, t)| t.name().ns() == crate::SML_NS && t.name().local() == "cellStyleXfs")?;
+    Some((ti, t.indexed_elements().filter(|(_, e)| e.is(sml::CellFormat::QNAME)).map(|(i, _)| i).collect()))
 }
 
 fn parse_id(v: Option<&str>) -> u32 {
@@ -2568,8 +2761,16 @@ impl Workbook {
         let mut fill_seen: HashSet<u32> = HashSet::new();
         let mut border_seen: HashSet<u32> = HashSet::new();
         let mut numfmt_seen: HashSet<u32> = HashSet::new();
-        for &xf in &order {
-            let (num, font, fill, border) = xf_of(reg, xf);
+        // ADR-0039 N (ii): every session `cellStyleXfs` entry is a root, walked first in table
+        // order, so its font, fill, border and `numFmt` come before the sheets' references.
+        let csx_roots: Vec<u32> = (base.cell_style_xfs..reg.csx.count).collect();
+        let csx_ids = |reg: &Styles, i: u32| -> (u32, u32, u32, u32) {
+            reg.csx_infos.get(i as usize).cloned().flatten().map_or((0, 0, 0, 0), |x| {
+                (parse_id(x.get("numFmtId")), parse_id(x.get("fontId")), parse_id(x.get("fillId")), parse_id(x.get("borderId")))
+            })
+        };
+        let roots = csx_roots.iter().map(|&i| csx_ids(reg, i)).chain(order.iter().map(|&xf| xf_of(reg, xf)));
+        for (num, font, fill, border) in roots.collect::<Vec<_>>() {
             if font >= base.fonts && font < cur(reg, Which::Fonts) && font_seen.insert(font) {
                 font_order.push(font);
             }
@@ -2588,7 +2789,7 @@ impl Workbook {
         // head even when no surviving `xf` names them (a later `main` write
         // from this output would create them again) — and even when one was
         // referenced after another survivor.
-        if !order.is_empty() {
+        if !order.is_empty() || !csx_roots.is_empty() {
             if base.fonts == 0 && cur(reg, Which::Fonts) > 0 {
                 font_order.retain(|&x| x != 0);
                 font_order.insert(0, 0);
@@ -2612,7 +2813,8 @@ impl Workbook {
         // `@count` on an appended table re-renders repaired instead, as
         // `main`'s append did. Nothing above mutates, so a refusal here
         // changes nothing.
-        let no_session_dxf = cur(reg, Which::Dxfs) == base.dxfs;
+        // ADR-0039 N (iii): a session `cellStyleXfs` or `cellStyles` entry vetoes it too
+        let no_session_dxf = cur(reg, Which::Dxfs) == base.dxfs && csx_roots.is_empty() && reg.cell_styles.count == base.cell_styles;
         let stale_appended = BASE_TABLES.iter().any(|&w| {
             let (base_count, bit) = match w {
                 Which::NumFmts => (base.numfmts, base_bit(w)),
@@ -2900,6 +3102,31 @@ impl Workbook {
                     .ok_or_else(|| Error::Malformed(format!("{part}: `cellXfs` survivor {pos} is gone")))?;
                 let doc = self.pkg.xml_part_mut(&part)?;
                 let mut xf = doc.lens_mut_at::<sml::CellFormat>(&[table_pos, at])?;
+                for (k, o, n) in want {
+                    if o != n {
+                        xf.set_attr(QName::new("", k), n.format_into(&mut core::fmt::NumBuffer::new()))?;
+                    }
+                }
+            }
+        }
+        // ADR-0039 N (ii): the session `cellStyleXfs` entries take the same new ids (the entries
+        // themselves are never compacted or reordered).
+        if !csx_roots.is_empty() {
+            let (table_pos, items) = csx_entries(self.pkg.xml_part(&part)?)
+                .ok_or_else(|| Error::Malformed(format!("{part}: `cellStyleXfs` is gone")))?;
+            for &i in &csx_roots {
+                let (num, font, fill, border) = csx_ids(reg, i);
+                let want = [
+                    ("numFmtId", num, new_numfmt.get(&num).copied().unwrap_or(num)),
+                    ("fontId", font, new_font.get(&font).copied().unwrap_or(font)),
+                    ("fillId", fill, new_fill.get(&fill).copied().unwrap_or(fill)),
+                    ("borderId", border, new_border.get(&border).copied().unwrap_or(border)),
+                ];
+                if want.iter().all(|(_, o, n)| o == n) {
+                    continue;
+                }
+                let at = items.get(i as usize).copied().ok_or_else(|| Error::Malformed(format!("{part}: `cellStyleXfs[{i}]` is gone")))?;
+                let mut xf = self.pkg.xml_part_mut(&part)?.lens_mut_at::<sml::CellFormat>(&[table_pos, at])?;
                 for (k, o, n) in want {
                     if o != n {
                         xf.set_attr(QName::new("", k), n.format_into(&mut core::fmt::NumBuffer::new()))?;
@@ -3331,7 +3558,11 @@ pub(crate) fn build_numfmt(p: &mut LensMut<'_, sml::NumberingFormats>, id: u32, 
     Ok(())
 }
 
-pub(crate) fn build_xf(p: &mut LensMut<'_, sml::CellFormats>, x: &XfInfo) -> Result<()> {
+pub(crate) fn build_xf<T>(p: &mut LensMut<'_, T>, x: &XfInfo) -> Result<()>
+where
+    T: ElementSpec,
+    sml::CellFormat: ChildOf<T>,
+{
     let mut n = p.insert::<sml::CellFormat>()?;
     for (k, v) in &x.attrs {
         n.set_attr(QName::new("", known(XF_ATTRS, k).ok_or_else(|| Error::Malformed(format!("xf attribute {k}")))?), v)?;

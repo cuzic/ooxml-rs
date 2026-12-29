@@ -700,6 +700,34 @@ impl Journal {
     }
 }
 
+// ADR-0039 N
+impl Journal {
+    /// As `Workbook::add_named_style`, logged as a workbook-scoped barrier op. A refusal leaves
+    /// the Journal and the saved bytes unchanged.
+    pub fn add_named_style(&mut self, spec: &crate::NamedStyleSpec) -> Result<()> {
+        self.enter()?;
+        self.append(0, OpKind::Barrier { range: None, call: BarrierCall::AddNamedStyle(spec.clone()) })
+    }
+
+    /// As `CellMut::set_named_style` on every cell of `cells`: a refusal leaves nothing applied.
+    pub fn set_named_style(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], name: &str) -> Result<()> {
+        self.style_cells(sheet, cells, CellCall::NamedStyle(name.to_owned()))
+    }
+
+    /// The name of the cell style the cell is under (`None` when no `cellStyle` names its `xfId`).
+    /// No `xf` index is exposed.
+    pub fn cell_style_name(&mut self, sheet: SheetRef<'_>, at: CellIndex) -> Result<Option<String>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.cell_style_name(at.row, at.col)))
+    }
+
+    /// The names in `cellStyles`, in table order.
+    pub fn named_style_names(&mut self) -> Result<Vec<String>> {
+        self.enter()?;
+        self.run(|j| j.with_sheet(0, |w| w.named_style_names()))
+    }
+}
+
 // ADR-0039 M2 S-R
 impl Journal {
     /// The style of `cellXfs[0]` per group, as `cell_styles` reads a cell: what a

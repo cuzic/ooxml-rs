@@ -308,3 +308,27 @@ upstream = "styles/colors.py Color (the string is stored as given)"
 [difference.expect]
 "formulas|Sheet|cells|B2|border" = [["thin", "rgb:00000000"], ["thin", "rgb:00000000"], ["double", "rgb:00FF0000"], ["double", "rgb:00FF0000"], { "$null" = true }, false, false]
 "cached|Sheet|cells|B2|border" = [["thin", "rgb:00000000"], ["thin", "rgb:00000000"], ["double", "rgb:00FF0000"], ["double", "rgb:00FF0000"], { "$null" = true }, false, false]
+
+[[difference]]
+case = "c72_named_style_add_apply"
+reason = "a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes bgColor rgb 00000000 (ADR-0039 M2 N: the named-style cells)"
+upstream = "styles/fills.py PatternFill.to_tree"
+
+[difference.expect]
+"formulas|Sheet|cells|A1|fill" = ["solid", "rgb:FFEEEEEE", "indexed:64"]
+"formulas|Sheet|cells|B1|fill" = ["solid", "rgb:FFEEEEEE", "indexed:64"]
+"cached|Sheet|cells|A1|fill" = ["solid", "rgb:FFEEEEEE", "indexed:64"]
+"cached|Sheet|cells|B1|fill" = ["solid", "rgb:FFEEEEEE", "indexed:64"]
+
+[[difference]]
+case = "c73_named_style_builtin"
+reason = "a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes bgColor rgb 00000000 (ADR-0039 M2 N: the named-style cells)"
+upstream = "styles/fills.py PatternFill.to_tree"
+
+[difference.expect]
+"formulas|Sheet|cells|A1|fill" = ["solid", "rgb:FFC6EFCE", "indexed:64"]
+"formulas|Sheet|cells|A2|fill" = ["solid", "rgb:FFFFC7CE", "indexed:64"]
+"formulas|Sheet|cells|A3|fill" = ["solid", "rgb:FFFFEB9C", "indexed:64"]
+"cached|Sheet|cells|A1|fill" = ["solid", "rgb:FFC6EFCE", "indexed:64"]
+"cached|Sheet|cells|A2|fill" = ["solid", "rgb:FFFFC7CE", "indexed:64"]
+"cached|Sheet|cells|A3|fill" = ["solid", "rgb:FFFFEB9C", "indexed:64"]
