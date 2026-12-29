@@ -1303,11 +1303,14 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
   as upstream does, except a linked empty run is kept so Rust validates the
   target (fail closed: otherwise an out-of-range slide would escape
   `LinkSlideNotFound`).
-- Rust checks every link before applying anything: exactly one of `url` and
-  `slide` (`InvalidPlan`), and `1 ≤ slide ≤ final slide count`
-  (`LinkSlideNotFound` at `…/link/slide`, ADR §2). All slides are created
-  before any object is applied, so forward references resolve. URL validity
-  reuses the link writer's refusals (`UnsafeLinkScheme`, `InvalidLinkUrl`).
+- Rust checks the slide range and the url/slide exclusivity before applying
+  anything: exactly one of `url` and `slide` (`InvalidPlan`), and
+  `1 ≤ slide ≤ final slide count` (`LinkSlideNotFound` at `…/link/slide`,
+  ADR §2). URL and tooltip validity is checked when the link is written
+  (`UnsafeLinkScheme`, `InvalidLinkUrl`, `InvalidXmlChar`, reusing the link
+  writer's refusals); `build` is all-or-nothing, so either failure returns no
+  output. All slides are created before any object is applied, so forward
+  references resolve.
   Links are allowed on cloned placeholders.
 - Known differences from PptxGenJS 4.0.1: a top-level `addText` hyperlink is a
   shape link only and runs do not inherit it (upstream's scalar form links the
