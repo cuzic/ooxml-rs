@@ -28,7 +28,28 @@ interface Style {
   transparency?: number;
   align?: 'left' | 'center' | 'right' | 'justify';
 }
-export interface TextOptions extends ShapeOptions, Style {
+export interface BulletOptions {
+  type?: string;
+  style?: string;
+  startAt?: number | `${number}`;
+  code?: string;
+  characterCode?: string;
+  indent?: number | `${number}`;
+}
+export interface TabStopOptions {
+  position?: number;
+  alignment?: 'l' | 'r' | 'ctr' | 'dec';
+}
+interface Paragraph {
+  bullet?: boolean | BulletOptions;
+  paraSpaceBefore?: number | `${number}`;
+  paraSpaceAfter?: number | `${number}`;
+  lineSpacing?: number | `${number}`;
+  lineSpacingMultiple?: number | `${number}`;
+  tabStops?: TabStopOptions[];
+  indentLevel?: number | `${number}`;
+}
+export interface TextOptions extends ShapeOptions, Style, Paragraph {
   shape?: string;
   valign?: 'top' | 'middle' | 'bottom';
   margin?: number | number[];
@@ -37,7 +58,7 @@ export interface TextOptions extends ShapeOptions, Style {
 }
 export interface TextRun {
   text: string | number;
-  options?: Style & { breakLine?: boolean };
+  options?: Style & Paragraph & { breakLine?: boolean };
 }
 // Readonly: the slide getters return these deeply frozen, unlike upstream's
 // mutable objects (upstream serializes the getter object itself; this API

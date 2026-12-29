@@ -120,7 +120,7 @@ impl Journal {
                 sheet: sheet_of(*sheet)?,
                 kind: OpKind::Row {
                     row: row_of(*sheet, *id)?,
-                    call: *call,
+                    call: call.clone(),
                 },
             },
             Op::Cols {
@@ -133,7 +133,7 @@ impl Journal {
                 kind: OpKind::Cols {
                     first: col_of(*sheet, *first)?,
                     last: col_of(*sheet, *last)?,
-                    call: *call,
+                    call: call.clone(),
                 },
             },
             Op::Structural { sheet, step, .. } => OpInput {
@@ -215,7 +215,7 @@ impl Journal {
         self.stale = None;
         // mutant: the shadow is kept after a failed call (round 2 M4)
         #[cfg(test)]
-        if self.structural_mutant == Some(super::tests::structural::StructuralMutant::NoRecover) {
+        if self.structural_mutant() == Some(super::tests::structural::StructuralMutant::NoRecover) {
             return JournalError::Internal { seq, source };
         }
         match self.replay() {

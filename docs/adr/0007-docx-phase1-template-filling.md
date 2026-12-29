@@ -1468,3 +1468,46 @@ the conservative refusal for changing an existing direct property when its
 property container has an alternate-content child, even when no branch
 supplies the property's QName. The image and hyperlink placement guards
 from ADR-0020 §4.4 remain in effect.
+
+### Post-acceptance note — ADR-0038 G2a
+
+Direct formatting and `StyleSpec` now support run caps, small caps, double strike,
+character spacing (signed twips), kerning (half-points), language, border and shading,
+and paragraph page break before, widow control, bidi, outline level, borders,
+shading and tab stops. The shared types are `Border`, `BorderStyle` (line styles),
+`Shading`, `ShadingPattern`, `Lang`, `ParagraphBorders`, `TabStop`, `TabKind` and `TabLeader`.
+
+`Set` replaces all sides of `pBdr` or all stops of `tabs` in one operation.
+Equal values preserve the original bytes. `Clear` removes the property.
+Setting language removes omitted tags and explicit borders and shading remove
+overriding theme attributes. Empty tab lists return `InvalidValue`, invalid XML
+characters in language tags return `InvalidXmlChar`, and the existing
+`DuplicateProperty`, namespace and depth checks apply before writing.
+
+## Post-acceptance note — ADR-0038 G12
+
+The rule against using `fldChar/@w:dirty` in §6.3 and Alternative 7 has a
+narrow exception for `Document::insert_dirty_field`. It marks a newly inserted
+field with an empty result. Existing fields remain subject to W2 as described
+in the ADR-0015 dirty-only insertion note.
+
+### Post-acceptance note — settings writes（ADR-0038 G11）
+
+`Document::set_even_and_odd_headers` and `set_default_tab_stop` share the §6.3
+opt-in writer. They require one settings part and reject duplicate target
+elements. Insertion checks schema order and namespace scope before changing
+the tree. Equivalent values retain their original spelling. Both setters
+use the Format gate (W1, W2, W3) because pagination can change. The §6.3
+opt-in itself still checks only W1 and W3 and writes explicit true.
+
+`even_and_odd_headers` reads an empty flag as true. The setter omits
+`w:val` for true and writes `false` for false, then refreshes section
+visibility for headers and footers. `default_tab_stop` reads twips and
+the setter writes decimal values across the full u32 range. Absent
+settings return `None` without synthesizing defaults.
+
+### Post-acceptance note — default tab stop range (owner 2026-12-29)
+
+`Document::set_default_tab_stop` accepts any `u32` twips, because ECMA-376 `ST_TwipsMeasure` has no
+upper bound. The Open XML SDK and our generated reader expect at most 32767, so the SDK's validator
+reports larger values. Nothing refuses them (owner decision 2026-12-29, PR #801 review m1).

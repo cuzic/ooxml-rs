@@ -1,0 +1,310 @@
+# One entry per case: `expect` pins the exact compat value of every known difference (path -> value; a path with
+# no compat value is listed as "<absent>"). A different value, or a path not listed, is a `fail`. Generated once with
+# `harness.py --dump-diffs`, then reviewed; add reasons, never globs. ADR-0039 section 10.
+
+[[difference]]
+case = "c01_value_types"
+reason = "cell.value = '' is an empty shared string in ooxml-rs; upstream does not write it and reads back None"
+upstream = "cell/_writer.py (an empty string cell is not written)"
+
+[difference.expect]
+"formulas|Sheet|cells|A6|dt" = "s"
+"formulas|Sheet|cells|A6|nf" = "General"
+"formulas|Sheet|cells|A6|v" = ""
+"cached|Sheet|cells|A6|dt" = "s"
+"cached|Sheet|cells|A6|nf" = "General"
+"cached|Sheet|cells|A6|v" = ""
+
+[[difference]]
+case = "c02_equals_strings"
+reason = "'==x' is refused (InvalidInputError): the native formula parser rejects the formula text '=x'; upstream stores it"
+upstream = "cell/cell.py L197-199"
+
+[difference.expect]
+"record|0|A4 write" = "InvalidInputError"
+"formulas|Sheet|cells|A4|dt" = "<absent>"
+"formulas|Sheet|cells|A4|nf" = "<absent>"
+"formulas|Sheet|cells|A4|v" = "<absent>"
+
+[[difference]]
+case = "c12_structure_formulas"
+reason = "references are rewritten on insert/delete (owner decision 4); upstream leaves them stale"
+upstream = "worksheet/worksheet.py L689-760"
+
+[difference.expect]
+"record|0|D1" = "=SUM(A1:A6)"
+"record|1|other" = "=Data!A4"
+"formulas|Data|cells|A1|v" = "=#REF!*2"
+"formulas|Data|cells|A3|v" = "=#REF!*2"
+"formulas|Data|cells|A4|v" = "=#REF!*2"
+"formulas|Data|cells|A5|v" = "=#REF!*2"
+"formulas|Data|cells|A6|v" = "=#REF!*2"
+"formulas|Data|cells|C1|v" = "=SUM(A1:A6)"
+"formulas|Other|cells|A1|v" = "=Data!A4"
+"formulas|Other|cells|A2|v" = "=SUM(Data!#REF!)"
+
+[[difference]]
+case = "c13_sheet_rename_refs"
+reason = "ws.title = new rewrites other sheets' formulas (owner decision 4); upstream keeps the old name"
+upstream = "workbook/child.py title setter"
+
+[difference.expect]
+"record|1|other" = "=Renamed!B3"
+"formulas|Other|cells|A1|v" = "=Renamed!B3"
+"formulas|Other|cells|A2|v" = "=SUM(Renamed!A1:A5)"
+
+[[difference]]
+case = "c20_iter_rows_values"
+reason = "a float with an integral value reads back as int: the file does not keep the type"
+upstream = "cell/cell.py L176-203"
+
+[difference.expect]
+"record|0|vals" = [[1, 2, "s1", 0.25], [2, 4, "s2", 0.5], [3, 6, "s3", 0.75], [4, 8, "s4", 1], [5, 10, "s5", 1.25], [6, 12, "s6", 1.5]]
+
+[[difference]]
+case = "c23_structure_fixture"
+reason = "references are rewritten and row heights move with their rows (owner decision 4)"
+upstream = "worksheet/worksheet.py L689-760"
+
+[difference.expect]
+"record|3|row" = ["=SUM(COUNTIFS(A2:E2, {\"bar\",\"baz\"}))", { "$null" = true }, "=SUM(COUNTIFS(A2:E2, {\"bar\",\"baz\"}))", { "$null" = true }]
+"record|4|row" = ["=SUM(COUNTIFS(A2:E2, {\"foo\",\"bar\"}))", { "$null" = true }, "=SUM(COUNTIFS(A2:E2, {\"foo\",\"bar\"}))", { "$null" = true }]
+"formulas|Sheet1|cells|A4|v" = "=SUM(COUNTIFS(A2:E2, {\"bar\",\"baz\"}))"
+"formulas|Sheet1|cells|A5|v" = "=SUM(COUNTIFS(A2:E2, {\"foo\",\"bar\"}))"
+"formulas|Sheet1|cells|C4|v" = "=SUM(COUNTIFS(A2:E2, {\"bar\",\"baz\"}))"
+"formulas|Sheet1|cells|C5|v" = "=SUM(COUNTIFS(A2:E2, {\"foo\",\"bar\"}))"
+"formulas|Sheet1|heights|1" = "<absent>"
+"formulas|Sheet1|heights|2" = 12.8
+"formulas|Sheet1|heights|3" = "<absent>"
+"formulas|Sheet1|heights|5" = 12.8
+
+[[difference]]
+case = "c25_dates_matrix"
+reason = "a date read back is typed by the cell's number format (ADR-0023 section 11.4), not by the Python type that was written"
+upstream = "cell/cell.py L176-203"
+
+[difference.expect]
+"record|10|v21" = { "$datetime" = "2024-03-05T00:00:00" }
+"record|13|v22" = { "$timedelta" = 3918758400.0 }
+"record|16|v23" = { "$datetime" = "2024-03-05T00:00:00" }
+"record|22|v32" = { "$datetime" = "1899-12-31T13:45:10" }
+"record|31|v42" = { "$datetime" = "1900-01-01T06:05:00" }
+
+[[difference]]
+case = "c30_time_precision"
+reason = "datetime/time with microseconds are rounded to milliseconds by the Rust date type"
+upstream = "utils/datetime.py to_excel"
+
+[difference.expect]
+"formulas|Sheet|cells|A1|v" = { "$datetime" = "2024-01-01T12:00:00.002000" }
+"cached|Sheet|cells|A1|v" = { "$datetime" = "2024-01-01T12:00:00.002000" }
+
+[[difference]]
+case = "c31_date_before_1899"
+reason = "dates before 1899-12-31 are refused (InvalidInputError, date out of range); upstream writes them"
+upstream = "utils/datetime.py to_excel"
+
+[difference.expect]
+"record|0|write" = "InvalidInputError"
+"formulas|Sheet|cells|A1|dt" = "<absent>"
+"formulas|Sheet|cells|A1|nf" = "<absent>"
+"formulas|Sheet|cells|A1|v" = "<absent>"
+"cached|Sheet|cells|A1|dt" = "<absent>"
+"cached|Sheet|cells|A1|nf" = "<absent>"
+"cached|Sheet|cells|A1|v" = "<absent>"
+"formulas|Sheet|cells|A1|align" = "<absent>"
+"formulas|Sheet|cells|A1|border" = "<absent>"
+"formulas|Sheet|cells|A1|fill" = "<absent>"
+"formulas|Sheet|cells|A1|font" = "<absent>"
+"cached|Sheet|cells|A1|align" = "<absent>"
+"cached|Sheet|cells|A1|border" = "<absent>"
+"cached|Sheet|cells|A1|fill" = "<absent>"
+"cached|Sheet|cells|A1|font" = "<absent>"
+
+[[difference]]
+case = "c33_negative_timedelta"
+reason = "a negative timedelta is refused (ValueError); upstream writes it"
+upstream = "utils/datetime.py to_excel"
+
+[difference.expect]
+"record|0|write" = "ValueError"
+"formulas|Sheet|cells|A1|dt" = "<absent>"
+"formulas|Sheet|cells|A1|nf" = "<absent>"
+"formulas|Sheet|cells|A1|v" = "<absent>"
+"cached|Sheet|cells|A1|dt" = "<absent>"
+"cached|Sheet|cells|A1|nf" = "<absent>"
+"cached|Sheet|cells|A1|v" = "<absent>"
+"formulas|Sheet|cells|A1|align" = "<absent>"
+"formulas|Sheet|cells|A1|border" = "<absent>"
+"formulas|Sheet|cells|A1|fill" = "<absent>"
+"formulas|Sheet|cells|A1|font" = "<absent>"
+"cached|Sheet|cells|A1|align" = "<absent>"
+"cached|Sheet|cells|A1|border" = "<absent>"
+"cached|Sheet|cells|A1|fill" = "<absent>"
+"cached|Sheet|cells|A1|font" = "<absent>"
+
+[[difference]]
+case = "c36_float_integral"
+reason = "a float with an integral value reads back as int: the file does not keep the type"
+upstream = "cell/cell.py L176-203"
+
+[difference.expect]
+"record|0|A1" = 2
+
+[[difference]]
+case = "c38_foreign_worksheet"
+reason = "upstream leaves an empty 'Sheet Copy' behind before raising; ooxml-rs refuses without any change"
+upstream = "workbook/workbook.py L397-410"
+
+[difference.expect]
+"formulas|Sheet Copy|freeze" = "<absent>"
+"formulas|Sheet Copy|merges" = "<absent>"
+"formulas|sheets" = ["Sheet"]
+"cached|Sheet Copy|freeze" = "<absent>"
+"cached|Sheet Copy|merges" = "<absent>"
+"cached|sheets" = ["Sheet"]
+
+[[difference]]
+case = "c39_append_refused_date"
+reason = "a refused date rolls the whole appended row back (all-or-nothing); upstream writes dates before 1899"
+upstream = "worksheet/worksheet.py L641-686"
+
+[difference.expect]
+"record|0|append" = "InvalidInputError"
+"record|1|max_row" = 2
+"formulas|Sheet|cells|A2|dt" = "s"
+"formulas|Sheet|cells|A2|v" = "next"
+"formulas|Sheet|cells|A3|dt" = "<absent>"
+"formulas|Sheet|cells|A3|nf" = "<absent>"
+"formulas|Sheet|cells|A3|v" = "<absent>"
+"formulas|Sheet|cells|B2|dt" = "<absent>"
+"formulas|Sheet|cells|B2|nf" = "<absent>"
+"formulas|Sheet|cells|B2|v" = "<absent>"
+"formulas|Sheet|cells|C2|dt" = "<absent>"
+"formulas|Sheet|cells|C2|nf" = "<absent>"
+"formulas|Sheet|cells|C2|v" = "<absent>"
+"cached|Sheet|cells|A2|dt" = "s"
+"cached|Sheet|cells|A2|v" = "next"
+"cached|Sheet|cells|A3|dt" = "<absent>"
+"cached|Sheet|cells|A3|nf" = "<absent>"
+"cached|Sheet|cells|A3|v" = "<absent>"
+"cached|Sheet|cells|B2|dt" = "<absent>"
+"cached|Sheet|cells|B2|nf" = "<absent>"
+"cached|Sheet|cells|B2|v" = "<absent>"
+"cached|Sheet|cells|C2|dt" = "<absent>"
+"cached|Sheet|cells|C2|nf" = "<absent>"
+"cached|Sheet|cells|C2|v" = "<absent>"
+"formulas|Sheet|cells|C2|align" = "<absent>"
+"formulas|Sheet|cells|C2|border" = "<absent>"
+"formulas|Sheet|cells|C2|fill" = "<absent>"
+"formulas|Sheet|cells|C2|font" = "<absent>"
+"cached|Sheet|cells|C2|align" = "<absent>"
+"cached|Sheet|cells|C2|border" = "<absent>"
+"cached|Sheet|cells|C2|fill" = "<absent>"
+"cached|Sheet|cells|C2|font" = "<absent>"
+
+[[difference]]
+case = "c40_two_sheet_locality"
+reason = "a new cell of a column that has a style gets that column's style (as Excel does); upstream gives it no style"
+upstream = "cell/_writer.py (a cell created by ws[...] has style 0, the <col style> is not applied)"
+
+[difference.expect]
+"formulas|Node Master|cells|AA1|align" = ["left", { "$null" = true }, 0, true, false, 0.0]
+"formulas|Node Master|cells|AA1|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"formulas|Node Master|cells|AA1|fill" = { "$null" = true }
+"formulas|Node Master|cells|AA1|font" = ["Calibri", 10.0, false, false, { "$null" = true }, { "$null" = true }, "theme:1", 2.0, "minor", { "$null" = true }, { "$null" = true }]
+"formulas|Node Master|cells|AA2|align" = ["left", { "$null" = true }, 0, false, false, 0.0]
+"formulas|Node Master|cells|AA2|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"formulas|Node Master|cells|AA2|fill" = { "$null" = true }
+"formulas|Node Master|cells|AA2|font" = ["Calibri", 10.0, false, false, { "$null" = true }, { "$null" = true }, "theme:1", 2.0, "minor", { "$null" = true }, { "$null" = true }]
+"cached|Node Master|cells|AA1|align" = ["left", { "$null" = true }, 0, true, false, 0.0]
+"cached|Node Master|cells|AA1|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"cached|Node Master|cells|AA1|fill" = { "$null" = true }
+"cached|Node Master|cells|AA1|font" = ["Calibri", 10.0, false, false, { "$null" = true }, { "$null" = true }, "theme:1", 2.0, "minor", { "$null" = true }, { "$null" = true }]
+"cached|Node Master|cells|AA2|align" = ["left", { "$null" = true }, 0, false, false, 0.0]
+"cached|Node Master|cells|AA2|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"cached|Node Master|cells|AA2|fill" = { "$null" = true }
+"cached|Node Master|cells|AA2|font" = ["Calibri", 10.0, false, false, { "$null" = true }, { "$null" = true }, "theme:1", 2.0, "minor", { "$null" = true }, { "$null" = true }]
+
+[[difference]]
+case = "c41_fill_assignment"
+reason = "a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes no bgColor"
+upstream = "styles/fills.py PatternFill.to_tree (a default Color is omitted)"
+
+[difference.expect]
+"formulas|Sheet|cells|A1|fill" = ["solid", "rgb:00FFFF00", "indexed:64"]
+"cached|Sheet|cells|A1|fill" = ["solid", "rgb:00FFFF00", "indexed:64"]
+
+[[difference]]
+case = "c42_border_assignment"
+reason = "a border side without a colour is written with color auto=1 (upstream: no colour); Border() with no sides is the default border, so the cell keeps style 0 (upstream writes a new xf, same look)"
+upstream = "styles/borders.py Side.to_tree (a None colour is omitted)"
+
+[difference.expect]
+"formulas|Sheet|cells|A1|border" = [["thin", "auto:True"], ["thin", "auto:True"], ["thin", "auto:True"], ["thin", "auto:True"], { "$null" = true }, false, false]
+"formulas|Sheet|cells|A3|border" = [{ "$null" = true }, { "$null" = true }, ["thick", "rgb:0000FF00"], { "$null" = true }, ["hair", "auto:True"], false, true]
+"formulas|Sheet|cells|A4|border" = [{ "$null" = true }, ["medium", "auto:True"], { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"formulas|Sheet|cells|A5|align" = "<absent>"
+"formulas|Sheet|cells|A5|border" = "<absent>"
+"formulas|Sheet|cells|A5|fill" = "<absent>"
+"formulas|Sheet|cells|A5|font" = "<absent>"
+"cached|Sheet|cells|A1|border" = [["thin", "auto:True"], ["thin", "auto:True"], ["thin", "auto:True"], ["thin", "auto:True"], { "$null" = true }, false, false]
+"cached|Sheet|cells|A3|border" = [{ "$null" = true }, { "$null" = true }, ["thick", "rgb:0000FF00"], { "$null" = true }, ["hair", "auto:True"], false, true]
+"cached|Sheet|cells|A4|border" = [{ "$null" = true }, ["medium", "auto:True"], { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"cached|Sheet|cells|A5|align" = "<absent>"
+"cached|Sheet|cells|A5|border" = "<absent>"
+"cached|Sheet|cells|A5|fill" = "<absent>"
+"cached|Sheet|cells|A5|font" = "<absent>"
+
+[[difference]]
+case = "c44_style_groups_together"
+reason = "a border side without a colour is written with color auto=1; the solid fill gets bgColor indexed=64; upstream writes neither"
+upstream = "styles/borders.py, styles/fills.py to_tree"
+
+[difference.expect]
+"formulas|Sheet|cells|A1|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, ["medium", "auto:True"], { "$null" = true }, false, false]
+"formulas|Sheet|cells|A1|fill" = ["solid", "rgb:00FFFF00", "indexed:64"]
+"cached|Sheet|cells|A1|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, ["medium", "auto:True"], { "$null" = true }, false, false]
+"cached|Sheet|cells|A1|fill" = ["solid", "rgb:00FFFF00", "indexed:64"]
+
+[[difference]]
+case = "c46_merge_append"
+reason = "append after merge_cells writes into a covered cell: upstream replaces the MergedCell with a plain cell (the sheet keeps a merge with a valued covered cell); the native refuses (RefusedError, nothing changed)"
+upstream = "worksheet/worksheet.py L641-668 (append replaces _cells[(row, col)]); L605-615"
+
+[difference.expect]
+"record|0|append" = "RefusedError"
+
+[[difference]]
+case = "c49_column_inside_range"
+reason = "a width set on a column inside a stored <col min max> range: upstream writes an overlapping <col> (read back, C has no entry); the native splits the range, so C keeps 17.5"
+upstream = "worksheet/dimensions.py DimensionHolder.to_tree (entries are written as they are keyed, no splitting)"
+
+[difference.expect]
+"formulas|File|widths|C" = 17.5
+"cached|File|widths|C" = 17.5
+
+[[difference]]
+case = "u05_tutorial_save_stream"
+reason = "wb.save(path) replaces the file (temporary file and rename): a handle opened on the old file before the save reads nothing; upstream truncates and rewrites the same file"
+upstream = "workbook/_writer.py (ZipFile(filename, 'w'))"
+
+[difference.expect]
+"record|0|print" = [{ "$repr" = "b''" }]
+
+[[difference]]
+case = "c59_style_assign_then_mutate"
+reason = "a style value changed after `cell.font = ft` reaches the cell upstream (it holds the same object); ooxml-rs writes at assignment, so the cell keeps the value as assigned"
+upstream = "cell/cell.py StyleableObject.__set__ (the IndexedList holds the object)"
+
+[difference.expect]
+"record|0|A1 font name" = "Arial"
+
+[[difference]]
+case = "u15_styles_merged"
+reason = "a colour given in lowercase hex (`Side(color=\"ff0000\")`) is stored uppercase by the native writer; upstream keeps the case as typed (ADR-0039 M2 G: the gradient itself matches)"
+upstream = "styles/colors.py Color (the string is stored as given)"
+
+[difference.expect]
+"formulas|Sheet|cells|B2|border" = [["thin", "rgb:00000000"], ["thin", "rgb:00000000"], ["double", "rgb:00FF0000"], ["double", "rgb:00FF0000"], { "$null" = true }, false, false]
+"cached|Sheet|cells|B2|border" = [["thin", "rgb:00000000"], ["thin", "rgb:00000000"], ["double", "rgb:00FF0000"], ["double", "rgb:00FF0000"], { "$null" = true }, false, false]

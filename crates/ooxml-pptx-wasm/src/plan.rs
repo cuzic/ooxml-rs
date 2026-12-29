@@ -1,7 +1,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ooxml_core::{EnumType, value::first_invalid_xml_char};
-use ooxml_pptx::{ColorSpec, ColorTransform, SchemeColor, WriteColor};
+use ooxml_core::{EnumType, value::{DmlPercent, first_invalid_xml_char, is_xml_char}};
+use ooxml_pptx::{BulletSize, BulletSpec, ColorSpec, ColorTransform, SchemeColor, Spacing, WriteColor};
 use ooxml_schema::{dml, pml};
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_path_to_error::Segment;
@@ -70,8 +70,17 @@ pub struct Base {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Settings {
     pub slide_size: Option<Size>,
+    pub rtl: Option<bool>,
     #[serde(default)]
     pub props: Props,
+    pub theme_fonts: Option<ThemeFonts>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeFonts {
+    pub major: Option<String>,
+    pub minor: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -246,11 +255,90 @@ pub enum Wrap { Square, None }
 pub enum Fit { None, Normal, Shape }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Paragraph {
     pub align: Option<Token<dml::TextAlignmentTypeValues>>,
     pub level: Option<Number<0, 8>>,
+    pub bullet: Option<Bullet>,
+    pub space_before: Option<ParaSpacing>,
+    pub space_after: Option<ParaSpacing>,
+    pub line_spacing: Option<ParaSpacing>,
+    pub tab_stops: Option<Vec<TabStopValue>>,
+    pub mar_l: Option<Number<0, 51_206_400>>,
+    pub indent: Option<Number<{-51_206_400}, 51_206_400>>,
     pub runs: Vec<Run>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub enum Bullet {
+    None(bool),
+    Char(CharBullet),
+    AutoNum(AutoNum),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CharBullet {
+    pub char: String,
+    pub size_pct: Option<Number<25_000, 400_000>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AutoNum {
+    pub scheme: Token<dml::TextAutoNumberSchemeValues>,
+    pub start_at: Number<1, 32_767>,
+}
+
+impl Bullet {
+    pub fn spec(&self, path: &str) -> Result<BulletSpec> {
+        match self {
+            Self::None(true) => Ok(BulletSpec::None),
+            Self::None(false) => Err(invalid(&format!("{path}/none"), "expected true")),
+            Self::Char(b) => {
+                let mut chars = b.char.chars();
+                let single = match (chars.next(), chars.next()) {
+                    (Some(char), None) => char,
+                    _ => return Err(invalid(&format!("{path}/char/char"), "expected one character")),
+                };
+                if !is_xml_char(single) {
+                    return Err(error("InvalidXmlChar", &format!("{path}/char/char"), "character forbidden in XML 1.0"));
+                }
+                Ok(BulletSpec::Char {
+                    char: single,
+                    font: None,
+                    size: b.size_pct.map(|v| BulletSize::Percent(DmlPercent::Thousandths(v.0 as i32))),
+                    color: None,
+                })
+            }
+            Self::AutoNum(b) => Ok(BulletSpec::AutoNumber { scheme: b.scheme.0, start_at: b.start_at.0 as i32 }),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ParaSpacing {
+    pub points: Option<Number<0, 158_400>>,
+    pub percent: Option<Number<0, 13_200_000>>,
+}
+
+impl ParaSpacing {
+    pub fn spacing(&self, path: &str) -> Result<Spacing> {
+        match (self.points, self.percent) {
+            (Some(p), None) => Ok(Spacing::Points(p.0)),
+            (None, Some(p)) => Ok(Spacing::Percent(DmlPercent::Thousandths(p.0 as i32))),
+            _ => Err(invalid(path, "expected exactly one of points and percent")),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TabStopValue {
+    pub pos: Number<{-2_147_483_648}, 2_147_483_647>,
+    pub algn: Token<dml::TextTabAlignmentValues>,
 }
 
 #[derive(Deserialize)]
@@ -283,7 +371,7 @@ fn check_json(value: &serde_json::Value, path: &str) -> Result<()> {
             }
         }
         Value::Array(items) => {
-            if !matches!(path.rsplit('/').next(), Some("slides" | "objects" | "paragraphs" | "runs" | "insets")) {
+            if !matches!(path.rsplit('/').next(), Some("slides" | "objects" | "paragraphs" | "runs" | "insets" | "tabStops")) {
                 return Err(invalid(path, "unexpected array"));
             }
             for (i, child) in items.iter().enumerate() {
@@ -358,4 +446,21 @@ pub fn timestamp(s: &str) -> Option<SystemTime> {
     let days = (year - 1970) * 365 + leaps(year - 1) - leaps(1969)
         + lengths[..month - 1].iter().sum::<u64>() + day - 1;
     UNIX_EPOCH.checked_add(Duration::from_secs(days * 86400 + hour * 3600 + min * 60 + sec))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bullet_spec_char() {
+        let bullet = Bullet::Char(CharBullet { char: "•".into(), size_pct: Some(Number(100_000)) });
+        std::assert_matches!(bullet.spec("/b"), Ok(BulletSpec::Char { .. }));
+        let err = Bullet::Char(CharBullet { char: "ab".into(), size_pct: None }).spec("/b").unwrap_err();
+        assert_eq!((err.code, err.path.as_str()), ("InvalidPlan", "/b/char/char"));
+        let err = Bullet::Char(CharBullet { char: "\0".into(), size_pct: None }).spec("/b").unwrap_err();
+        assert_eq!((err.code, err.path.as_str()), ("InvalidXmlChar", "/b/char/char"));
+        let err = Bullet::None(false).spec("/b").unwrap_err();
+        assert_eq!((err.code, err.path.as_str()), ("InvalidPlan", "/b/none"));
+    }
 }

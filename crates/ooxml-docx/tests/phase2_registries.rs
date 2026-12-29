@@ -6,7 +6,7 @@ use std::assert_matches;
 
 use common::*;
 use ooxml_docx::{
-    Alignment, BookmarkRange, Document, Error, Highlight, ListTemplate, ParaRef, ParagraphFormat, Prop, ReplaceOptions, RunFormat,
+    Alignment, BookmarkRange, Document, Error, Highlight, LevelSpec, LevelSuffix, ListTemplate, NumberFormat, ParaRef, ParagraphFormat, Prop, ReplaceOptions, RunFormat,
     StoryIndex, StyleKind, StyleSpec,
 };
 
@@ -52,6 +52,11 @@ fn style(name: &str) -> StyleSpec<'_> {
         id: None,
         based_on: None,
         next: None,
+        link: None,
+        ui_priority: None,
+        semi_hidden: None,
+        unhide_when_used: None,
+        quick_format: Some(true),
         run: RunFormat::default(),
         paragraph: ParagraphFormat::default(),
     }
@@ -413,6 +418,11 @@ fn phase2_operation_gates() {
         refusals(&mut doc, |d| d.create_list(ListTemplate::Decimal)),
         Error::StaleFieldRisk { .. }
     );
+    assert_matches!(
+        refusals(&mut doc, |d| d.add_abstract_numbering(&[level(0, NumberFormat::Decimal, "%1")])),
+        Error::StaleFieldRisk { .. }
+    );
+    assert_matches!(refusals(&mut doc, |d| d.add_numbering_instance(0, &[])), Error::StaleFieldRisk { .. });
     assert_matches!(refusals(&mut doc, |d| d.apply_list(p(0), 1, 0)), Error::StaleFieldRisk { .. });
     assert_matches!(refusals(&mut doc, |d| d.restart_list(p(0), 1)), Error::StaleFieldRisk { .. });
     assert_matches!(refusals(&mut doc, |d| d.remove_from_list(p(0))), Error::StaleFieldRisk { .. });
@@ -1056,5 +1066,386 @@ fn external_or_dangling_numbering_targets_still_refuse() {
         assert_matches!(doc.restart_list(p(0), 7), Err(Error::InvalidNumbering));
         assert_matches!(doc.create_list(ListTemplate::Decimal), Err(Error::InvalidNumbering));
         assert_eq!(doc.to_bytes().unwrap(), input);
+    }
+}
+
+#[test]
+fn builtin_style_locality_and_options() {
+    let old = concat!(
+        "<w:latentStyles><w:lsdException w:name='List Paragraph'/><w:lsdException w:name='Subtitle'/></w:latentStyles>",
+        "<w:style w:styleId='a'><w:name w:val='Normal'/></w:style>",
+        "<w:style w:type='character' w:styleId='b'><w:name w:val='Emphasis'/></w:style>",
+    );
+    let styles = story_xml("styles", old);
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    let before = doc.to_bytes().unwrap();
+    let spec = StyleSpec {
+        based_on: Some("a"), next: Some("a"), link: Some("b"),
+        ui_priority: Some(0), semi_hidden: Some(false), unhide_when_used: Some(true),
+        quick_format: Some(false), ..style("List Paragraph")
+    };
+    assert_eq!(doc.add_builtin_style(&spec).unwrap(), "ListParagraph");
+    let added = concat!(
+        r#"<w:style w:styleId="ListParagraph" w:type="paragraph"><w:name w:val="List Paragraph"/>"#,
+        r#"<w:basedOn w:val="a"/><w:next w:val="a"/><w:link w:val="b"/><w:uiPriority w:val="0"/>"#,
+        r#"<w:semiHidden w:val="false"/><w:unhideWhenUsed/><w:qFormat w:val="false"/></w:style>"#,
+    );
+    assert_eq!(xml(&doc, "word/styles.xml"), story_xml("styles", &format!("{old}{added}")));
+    unchanged_parts(&doc, &before, &["word/styles.xml"]);
+    doc.add_builtin_style(&style("SUBTITLE")).unwrap();
+    doc.add_builtin_style(&StyleSpec {
+        kind: StyleKind::Character, link: Some("a"), quick_format: None, ..style("Footnote Reference")
+    }).unwrap();
+    assert!(xml(&doc, "word/styles.xml").contains(r#"<w:name w:val="Footnote Reference"/><w:link w:val="a"/></w:style>"#));
+}
+
+#[test]
+fn builtin_style_refusals() {
+    let styles = story_xml("styles", "<w:style w:styleId='a'><w:name w:val='Normal'/></w:style>");
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    let mut reject = |spec: StyleSpec<'_>| refusals(&mut doc, |d| d.add_builtin_style(&spec));
+    assert_matches!(reject(style("toc 10")), Error::InvalidValue { what: "built-in style name", .. });
+    assert_matches!(reject(style("NORMAL")), Error::DuplicateStyleName { .. });
+    assert_matches!(reject(StyleSpec { id: Some("a"), ..style("Title") }), Error::StyleIdInUse { .. });
+    assert_matches!(reject(StyleSpec { link: Some("a"), ..style("Title") }), Error::StyleTypeMismatch { .. });
+    assert_matches!(reject(StyleSpec { link: Some("missing"), ..style("Title") }), Error::UnknownStyle { .. });
+    let gated = |setting| {
+        let settings = story_xml("settings", setting);
+        let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles), ("settings", "settings.xml", &settings)]);
+        refusals(&mut doc, |d| d.add_builtin_style(&style("Title")))
+    };
+    assert_matches!(gated("<w:trackRevisions/>"), Error::TrackRevisionsOn);
+    assert_matches!(gated("<w:documentProtection w:edit='readOnly' w:enforcement='1'/>"), Error::DocumentProtected { .. });
+    assert_matches!(refusals(&mut open("<w:p/>", &[]), |d| d.add_builtin_style(&style("Title"))), Error::NoStylesPart);
+}
+
+fn level(level: u8, format: NumberFormat, text: &str) -> LevelSpec {
+    LevelSpec {
+        level, format, text: text.into(), start: None, alignment: None, suffix: None, is_legal: false,
+        paragraph: ParagraphFormat::default(),
+        run: RunFormat::default(),
+    }
+}
+
+#[test]
+fn custom_numbering_round_trip() {
+    let input = package(&document_xml("<w:p/><w:p/>"), &[]);
+    let build = || {
+        let mut doc = Document::from_bytes(input.clone()).unwrap();
+        let mut decimal = level(0, NumberFormat::Decimal, "%1.");
+        decimal.start = Some(3);
+        decimal.alignment = Some(Alignment::Right);
+        decimal.suffix = Some(LevelSuffix::Space);
+        decimal.is_legal = true;
+        decimal.paragraph.indent_left = Prop::Set(720);
+        decimal.run.fonts.ascii = Prop::Set("Arial".into());
+        let mut bullet = level(2, NumberFormat::Bullet, "•");
+        bullet.run.bold = Prop::Clear;
+        bullet.paragraph.indent_left = Prop::Clear;
+        let id = doc.add_abstract_numbering(&[bullet, decimal, level(1, NumberFormat::LowerLetter, "%2)")]).unwrap();
+        assert_eq!(id, 0);
+        let a = doc.add_numbering_instance(id, &[]).unwrap();
+        let b = doc.add_numbering_instance(id, &[(1, 7), (0, 0)]).unwrap();
+        assert_eq!((a, b), (1, 2));
+        doc.apply_list(p(0), a, 2).unwrap();
+        doc.apply_list(p(1), b, 1).unwrap();
+        doc.to_bytes().unwrap()
+    };
+    let bytes = build();
+    assert_eq!(bytes, build());
+    let doc = Document::from_bytes(bytes).unwrap();
+    let output = xml(&doc, "word/numbering.xml");
+    roxmltree::Document::parse(&output).unwrap();
+    assert!(output.contains(concat!(
+        r#"<w:multiLevelType w:val="hybridMultilevel"/><w:lvl w:ilvl="0"><w:start w:val="3"/>"#,
+        r#"<w:numFmt w:val="decimal"/><w:isLgl/><w:suff w:val="space"/><w:lvlText w:val="%1."/><w:lvlJc w:val="right"/>"#,
+        r#"<w:pPr><w:ind w:left="720"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial"/></w:rPr></w:lvl>"#,
+        r#"<w:lvl w:ilvl="1"><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%2)"/></w:lvl>"#,
+        r#"<w:lvl w:ilvl="2"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl></w:abstractNum>"#,
+        r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="0"/>"#,
+        r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="0"/></w:lvlOverride>"#,
+        r#"<w:lvlOverride w:ilvl="1"><w:startOverride w:val="7"/></w:lvlOverride></w:num>"#
+    )), "{output}");
+    let main = xml(&doc, MAIN);
+    assert!(main.contains(r#"<w:ilvl w:val="2"/><w:numId w:val="1"/>"#));
+    assert!(main.contains(r#"<w:ilvl w:val="1"/><w:numId w:val="2"/>"#));
+}
+
+#[test]
+fn custom_numbering_preserves_loaded_definitions() {
+    let old = "<w:abstractNum w:abstractNumId='4'> <w:nsid w:val='00000001'/></w:abstractNum>";
+    let num = "<w:num w:numId='8'><w:abstractNumId w:val='4'/></w:num>";
+    let source = story_xml("numbering", &format!("{old}{num}"));
+    let mut doc = open("<w:p/>", &[("numbering", "n.xml", &source)]);
+    let before = doc.to_bytes().unwrap();
+    assert_eq!(doc.add_numbering_instance(4, &[(8, i32::MAX as u32)]).unwrap(), 9);
+    assert_eq!(doc.add_abstract_numbering(&[level(8, NumberFormat::Decimal, "%9%")]).unwrap(), 5);
+    let output = xml(&doc, "word/n.xml");
+    assert!(output.contains(old) && output.contains(num));
+    assert!(output.contains(r#"<w:nsid w:val="00000002"/>"#));
+    assert!(output.contains(r#"<w:num w:numId="9"><w:abstractNumId w:val="4"/>"#));
+    unchanged_parts(&doc, &before, &["word/n.xml"]);
+}
+
+#[test]
+fn custom_numbering_refusals() {
+    let mut doc = open("<w:p/>", &[]);
+    let spec = |i, text| level(i, NumberFormat::Decimal, text);
+    let mut large = spec(0, "%1");
+    large.start = Some(1 << 31);
+    for levels in [
+        vec![], vec![spec(9, "")], vec![spec(1, ""), spec(1, "")], vec![large],
+        vec![spec(0, "%1.%0")], vec![spec(0, "%10")],
+    ] {
+        assert_matches!(refusals(&mut doc, |d| d.add_abstract_numbering(&levels)), Error::InvalidValue { .. });
+    }
+    assert_matches!(refusals(&mut doc, |d| d.add_abstract_numbering(&[spec(0, "\0")])), Error::InvalidXmlChar { .. });
+    assert_matches!(refusals(&mut doc, |d| d.add_numbering_instance(0, &[])), Error::InvalidNumbering);
+    let source = story_xml("numbering", "<w:abstractNum w:abstractNumId='0'/>");
+    let mut doc = open("<w:p/>", &[("numbering", "n.xml", &source)]);
+    assert_matches!(refusals(&mut doc, |d| d.add_numbering_instance(1, &[])), Error::InvalidNumbering);
+    for overrides in [vec![(9, 1)], vec![(0, 1 << 31)], vec![(0, 1), (0, 2)]] {
+        assert_matches!(refusals(&mut doc, |d| d.add_numbering_instance(0, &overrides)), Error::InvalidValue { .. });
+    }
+    let duplicate = story_xml("numbering", "<w:abstractNum w:abstractNumId='0'/><w:abstractNum w:abstractNumId='00'/>");
+    let mut doc = open("<w:p/>", &[("numbering", "n.xml", &duplicate)]);
+    assert_matches!(refusals(&mut doc, |d| d.add_numbering_instance(0, &[])), Error::InvalidNumbering);
+}
+
+#[test]
+fn replace_style_locality() {
+    let normal = "<w:style w:styleId='Normal'><w:name w:val='Normal'/></w:style>";
+    let old = concat!(
+        "<w:style w:styleId='Heading1' w:type='paragraph' w:default='1' w:customStyle='0'>",
+        "<w:name w:val='Old'/><w:aliases w:val='Alias'/><w:basedOn w:val='OldParent'/><w:next w:val='Normal'/>",
+        "<w:semiHidden/><w:rsid w:val='12345678'/><w:pPr><w:bidi/></w:pPr><w:rPr><w:i/></w:rPr></w:style>",
+    );
+    let styles = story_xml("styles", &format!("{normal}{old}"));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    let before = doc.to_bytes().unwrap();
+    let mut spec = style("New");
+    spec.based_on = Some("Normal");
+    spec.run.caps = Prop::Set(true);
+    spec.paragraph.page_break_before = Prop::Set(true);
+    doc.replace_style("Heading1", &spec).unwrap();
+    let expected = concat!(
+        "<w:style w:styleId='Heading1' w:type='paragraph' w:default='1' w:customStyle='0'>",
+        r#"<w:name w:val="New"/><w:aliases w:val='Alias'/><w:basedOn w:val="Normal"/><w:qFormat/>"#,
+        "<w:rsid w:val='12345678'/><w:pPr><w:pageBreakBefore/></w:pPr><w:rPr><w:caps/></w:rPr></w:style>",
+    );
+    assert_eq!(xml(&doc, "word/styles.xml"), styles.replace(old, expected));
+    unchanged_parts(&doc, &before, &["word/styles.xml"]);
+    doc.replace_style("Heading1", &style("New")).unwrap();
+    assert!(!xml(&doc, "word/styles.xml").contains("w:rPr"));
+}
+
+#[test]
+fn replace_style_inherits_from_doc_defaults_not_the_discarded_definition() {
+    // dg7b P1: the old Normal overrides docDefaults' beforeAutospacing; the replacement has no basedOn,
+    // so it must write the override against docDefaults, not against the definition it discards.
+    let defaults = "<w:docDefaults><w:pPrDefault><w:pPr><w:spacing w:beforeAutospacing='1'/></w:pPr></w:pPrDefault></w:docDefaults>";
+    let normal = "<w:style w:type='paragraph' w:default='1' w:styleId='Normal'><w:name w:val='Normal'/><w:pPr><w:spacing w:beforeAutospacing='0'/></w:pPr></w:style>";
+    let styles = story_xml("styles", &format!("{defaults}{normal}"));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    let mut spec = style("Normal");
+    spec.paragraph.space_before = Prop::Set(240);
+    doc.replace_style("Normal", &spec).unwrap();
+    let out = xml(&doc, "word/styles.xml");
+    assert!(out.contains(r#"w:before="240""#), "{out}");
+    assert!(out.contains(r#"w:beforeAutospacing="0""#), "{out}");
+}
+
+#[test]
+fn remove_style_references() {
+    let toc = "<w:style w:styleId='TOC1'/>";
+    let styles = story_xml("styles", toc);
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    doc.remove_style("TOC1").unwrap();
+    assert_eq!(xml(&doc, "word/styles.xml"), story_xml("styles", ""));
+    let reference = "<w:p><w:pPr><w:pStyle w:val='TOC1'/></w:pPr></w:p>";
+    for (body, extra, header) in [
+        (reference, "", ""),
+        ("<w:p/>", "<w:style w:styleId='Other'><w:basedOn w:val='TOC1'/></w:style>", ""),
+        ("<w:p/>", "", reference),
+    ] {
+        let styles = story_xml("styles", &format!("{toc}{extra}"));
+        let header = story_xml("hdr", header);
+        let mut doc = open(body, &[("styles", "styles.xml", &styles), ("header", "header1.xml", &header)]);
+        assert_matches!(refusals(&mut doc, |d| d.remove_style("TOC1")), Error::StyleInUse { .. });
+    }
+}
+
+#[test]
+fn replace_style_ambiguous_ancestor() {
+    let styles = story_xml("styles", concat!(
+        "<w:style w:styleId='A'/>",
+        "<w:style w:styleId='B'><w:basedOn w:val='C'/></w:style>",
+        "<w:style w:styleId='C'><w:basedOn w:val='A'/></w:style>",
+        "<w:style w:styleId='c'><w:basedOn w:val='D'/></w:style>",
+        "<w:style w:styleId='D'/>",
+    ));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    let spec = StyleSpec { based_on: Some("B"), ..style("New") };
+    assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &spec)), Error::AmbiguousStyle { id } if id == "C");
+}
+
+#[test]
+fn replace_style_alternate_ancestor() {
+    let styles = story_xml("styles", concat!(
+        "<w:style w:styleId='A'/><w:style w:styleId='B'>",
+        "<mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'>",
+        "<mc:Choice Requires='w'><w:basedOn w:val='A'/></mc:Choice>",
+        "<mc:Fallback><w:basedOn w:val='A'/></mc:Fallback>",
+        "</mc:AlternateContent></w:style>",
+        "<w:style w:styleId='C'><w:basedOn w:val='B'/></w:style>",
+    ));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    for parent in ["B", "C"] {
+        let spec = StyleSpec { based_on: Some(parent), ..style("New") };
+        assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &spec)), Error::InvalidValue { .. });
+    }
+    doc.replace_style("A", &style("New")).unwrap();
+}
+
+#[test]
+fn replace_style_alternate_content() {
+    let styles = story_xml("styles", concat!(
+        "<w:style w:styleId='A'><w:name w:val='Old'/>",
+        "<mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'>",
+        "<mc:Choice Requires='w'><w:rPr><w:b/></w:rPr></mc:Choice>",
+        "<mc:Fallback><w:rPr><w:i/></w:rPr></mc:Fallback>",
+        "</mc:AlternateContent></w:style>",
+    ));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &style("New"))), Error::InvalidValue { .. });
+}
+
+#[test]
+fn replace_style_branch_defined_ancestor() {
+    let mc = "xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'";
+    let branched = |choice: &str, fallback: &str| {
+        story_xml("styles", &format!(
+            "<w:style w:styleId='A'/><w:style w:styleId='B'><w:basedOn w:val='C'/></w:style>\
+             <w:style w:styleId='D'/><mc:AlternateContent {mc}>\
+             <mc:Choice Requires='w'>{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback>\
+             </mc:AlternateContent>"
+        ))
+    };
+    let both = "<w:style w:styleId='C'><w:basedOn w:val='A'/></w:style>";
+    // Both branches define C on A: A -> B -> C -> A in every branch.
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &branched(both, both))]);
+    let spec = StyleSpec { based_on: Some("B"), ..style("New") };
+    assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &spec)), Error::StyleCycle);
+    // Branches disagree on C's parent: the chain cannot be followed.
+    let other = "<w:style w:styleId='C'><w:basedOn w:val='D'/></w:style>";
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &branched(both, other))]);
+    assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &spec)), Error::AmbiguousStyle { .. });
+    // Defined both directly and in a branch.
+    let styles = story_xml("styles", &format!(
+        "<w:style w:styleId='A'/><w:style w:styleId='B'><w:basedOn w:val='C'/></w:style>\
+         <w:style w:styleId='C'><w:basedOn w:val='D'/></w:style><w:style w:styleId='D'/>\
+         <mc:AlternateContent {mc}><mc:Choice Requires='w'>{both}</mc:Choice><mc:Fallback/></mc:AlternateContent>"
+    ));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &spec)), Error::AmbiguousStyle { .. });
+    // Agreeing branches without a cycle are followed, not refused.
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &branched(other, other))]);
+    doc.replace_style("A", &spec).unwrap();
+    let output = xml(&doc, "word/styles.xml");
+    assert!(output.contains(r#"<w:style w:styleId="A"><w:name w:val="New"/><w:basedOn w:val="B"/>"#), "{output}");
+}
+
+#[test]
+fn style_target_also_defined_in_branch_is_ambiguous() {
+    let mc = "xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'";
+    let styles = story_xml("styles", &format!(
+        "<w:style w:styleId='A'/><mc:AlternateContent {mc}><mc:Choice Requires='w'>\
+         <w:style w:styleId='a'/></mc:Choice><mc:Fallback/></mc:AlternateContent>"
+    ));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &style("New"))), Error::AmbiguousStyle { .. });
+    assert_matches!(refusals(&mut doc, |d| d.remove_style("A")), Error::AmbiguousStyle { .. });
+}
+
+#[test]
+fn replace_style_branch_name_duplicate() {
+    let mc = "xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'";
+    // B's Choice and Fallback both carry the name: renaming A collides in both branches.
+    let styles = story_xml("styles", &format!(
+        "<w:style w:styleId='A'><w:name w:val='Old'/></w:style><w:style w:styleId='B'>\
+         <mc:AlternateContent {mc}><mc:Choice Requires='w'><w:name w:val='New'/></mc:Choice>\
+         <mc:Fallback><w:name w:val='NEW'/></mc:Fallback></mc:AlternateContent></w:style>"
+    ));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &style("New"))), Error::DuplicateStyleName { .. });
+    // The name of a branch-defined style collides too.
+    let styles = story_xml("styles", &format!(
+        "<w:style w:styleId='A'><w:name w:val='Old'/></w:style>\
+         <mc:AlternateContent {mc}><mc:Choice Requires='w'>\
+         <w:style w:styleId='C'><w:name w:val='New'/></w:style></mc:Choice><mc:Fallback/>\
+         </mc:AlternateContent>"
+    ));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    assert_matches!(refusals(&mut doc, |d| d.replace_style("A", &style("New"))), Error::DuplicateStyleName { .. });
+    doc.replace_style("A", &style("Other")).unwrap();
+}
+
+#[test]
+fn replace_doc_defaults_existing() {
+    let old = "<w:docDefaults><w:rPrDefault><w:rPr><w:b/></w:rPr></w:rPrDefault></w:docDefaults>";
+    let styles = story_xml("styles", &format!("<w:style w:styleId='A'/>{old}"));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    doc.replace_doc_defaults(
+        &RunFormat { caps: Prop::Set(true), ..Default::default() },
+        &ParagraphFormat::default(),
+    )
+    .unwrap();
+    let output = xml(&doc, "word/styles.xml");
+    assert!(!output.contains("<w:b"), "{output}");
+    assert!(output.contains("<w:caps"), "{output}");
+    // Clearing everything keeps the emptied containers.
+    doc.replace_doc_defaults(&RunFormat::default(), &ParagraphFormat::default()).unwrap();
+    let output = xml(&doc, "word/styles.xml");
+    assert!(output.contains("<w:rPrDefault><w:rPr/></w:rPrDefault>"), "{output}");
+    assert!(output.contains("<w:pPrDefault><w:pPr/></w:pPrDefault>"), "{output}");
+}
+
+#[test]
+fn replace_style_refusals() {
+    let styles = story_xml("styles", concat!(
+        "<w:style w:styleId='A' w:default='on'><w:name w:val='First'/></w:style>",
+        "<w:style w:styleId='B'><w:name w:val='Second'/><w:basedOn w:val='A'/></w:style>",
+        "<w:style w:styleId='C'><w:basedOn w:val='B'/></w:style>",
+        "<w:style w:styleId='T' w:type='table'/>",
+    ));
+    let mut doc = open("<w:p/>", &[("styles", "styles.xml", &styles)]);
+    for (id, spec, kind) in [
+        ("missing", style("New"), "UnknownStyle"),
+        ("A", StyleSpec { kind: StyleKind::Character, ..style("New") }, "StyleTypeMismatch"),
+        ("T", StyleSpec { kind: StyleKind::Table, ..style("New") }, "InvalidValue"),
+        ("A", StyleSpec { id: Some("B"), ..style("New") }, "InvalidValue"),
+        ("A", style("SECOND"), "DuplicateStyleName"),
+        ("A", StyleSpec { based_on: Some("A"), ..style("New") }, "StyleCycle"),
+        ("A", StyleSpec { based_on: Some("C"), ..style("New") }, "StyleCycle"),
+    ] {
+        assert_eq!(refusals(&mut doc, |d| d.replace_style(id, &spec)).kind(), kind);
+    }
+    assert_matches!(refusals(&mut doc, |d| d.remove_style("A")), Error::InvalidValue { .. });
+    assert_matches!(refusals(&mut doc, |d| d.remove_style("missing")), Error::UnknownStyle { .. });
+}
+
+#[test]
+fn replace_style_gates() {
+    let styles = story_xml("styles", "<w:style w:styleId='A'/>");
+    for (body, settings, kind) in [
+        ("<w:p/>", "<w:trackRevisions/>", "TrackRevisionsOn"),
+        ("<w:p><w:fldSimple w:instr='TOC'/></w:p>", "", "StaleFieldRisk"),
+        ("<w:p/>", "<w:documentProtection w:edit='readOnly' w:enforcement='1'/>", "DocumentProtected"),
+    ] {
+        let settings = story_xml("settings", settings);
+        let mut doc = open(body, &[("styles", "styles.xml", &styles), ("settings", "settings.xml", &settings)]);
+        assert_eq!(refusals(&mut doc, |d| d.replace_style("A", &style("New"))).kind(), kind);
+        assert_eq!(refusals(&mut doc, |d| d.remove_style("A")).kind(), kind);
+        assert_eq!(refusals(&mut doc, |d| d.replace_doc_defaults(&Default::default(), &Default::default())).kind(), kind);
     }
 }

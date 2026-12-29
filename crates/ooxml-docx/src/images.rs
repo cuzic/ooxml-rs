@@ -4,7 +4,7 @@
 //! first, then the registry plan (media part and relationship, reused when
 //! possible), `Package::apply`, and the tree edits.
 
-use ooxml_core::{ElementSpec, NsDecl, PartNameRequest, QName, RegistryPlan, Target};
+use ooxml_core::{Content, ElementSpec, NsDecl, PartNameRequest, QName, RegistryPlan, Target};
 use ooxml_schema::dml::{
     AdjustValueList, Blip, Extents, FillRectangle, Graphic, GraphicData, GraphicFrameLocks, Offset, PresetGeometry,
     Stretch, Transform2D,
@@ -12,14 +12,13 @@ use ooxml_schema::dml::{
 use ooxml_schema::wml::{
     BlipFill, DocProperties, Drawing, EffectExtent, Extent, Inline, NS_A, NS_PIC, NS_R, NS_WP,
     NonVisualDrawingProperties, NonVisualGraphicFrameDrawingProperties, NonVisualPictureDrawingProperties,
-    NonVisualPictureProperties, ParagraphProperties, Picture, Run as R, ShapeProperties,
+    NonVisualPictureProperties, Paragraph, Picture, Run as R, ShapeProperties,
 };
 
 use crate::body::Wrapper;
 use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::fields::Operation;
-use crate::names::is;
 use crate::structure::RunPosition;
 
 const IMAGE_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
@@ -49,6 +48,21 @@ pub enum ImageSize {
     },
 }
 
+/// Options of [`Document::insert_image_with`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImageOptions<'a> {
+    /// Display size before rotation.
+    pub size: ImageSize,
+    /// Alternative text for the picture.
+    pub alt: &'a str,
+    /// `a:xfrm/@rot` in 60,000ths of a degree (ST_Angle); 0 writes no attribute.
+    pub rotation: i32,
+    /// Mirror horizontally.
+    pub flip_horizontal: bool,
+    /// Mirror vertically.
+    pub flip_vertical: bool,
+}
+
 /// The drawing id (`wp:docPr/@id`) of an inserted image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DrawingId(pub u32);
@@ -74,7 +88,13 @@ fn le16(b: &[u8], i: usize) -> Option<u32> {
     Some(u32::from(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?)))
 }
 
-/// Sniffs PNG, JPEG or GIF from the magic bytes (never from a name) and
+fn dpi_from_ppm(x: u32, y: u32) -> Option<(f64, f64)> {
+    let dx = (f64::from(x) * 0.0254).round();
+    let dy = (f64::from(y) * 0.0254).round();
+    (dx > 0.0 && dy > 0.0).then_some((dx, dy))
+}
+
+/// Sniffs PNG, JPEG, GIF or BMP from the magic bytes (never from a name) and
 /// reads the pixel size and DPI from the header (ADR-0011 §3).
 pub(crate) fn sniff(b: &[u8]) -> Option<ImageInfo> {
     if b.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -90,10 +110,7 @@ pub(crate) fn sniff(b: &[u8]) -> Option<ImageInfo> {
             if ty == b"pHYs" && len >= 9 {
                 let (x, y, unit) = (be32(b, i + 8)?, be32(b, i + 12)?, *b.get(i + 16)?);
                 if unit == 1 && x > 0 && y > 0 {
-                    // pixels per metre, rounded to whole dots per inch (3780 → 96, 5670 → 144)
-                    let dx = (f64::from(x) * 0.0254).round();
-                    let dy = (f64::from(y) * 0.0254).round();
-                    dpi = (dx > 0.0 && dy > 0.0).then_some((dx, dy));
+                    dpi = dpi_from_ppm(x, y);
                 }
             }
             if ty == b"IDAT" || ty == b"IEND" {
@@ -133,6 +150,19 @@ pub(crate) fn sniff(b: &[u8]) -> Option<ImageInfo> {
             i = i.checked_add(2 + len)?;
         }
         return None;
+    }
+    if b.starts_with(b"BM") {
+        // BITMAPFILEHEADER followed by BITMAPINFOHEADER or a longer compatible header.
+        let dib = b.get(14..)?;
+        let len = u32::from_le_bytes(dib.get(..4)?.try_into().ok()?) as usize;
+        if !(40..=dib.len()).contains(&len) {
+            return None;
+        }
+        let field = |i: usize| i32::from_le_bytes(dib[i..i + 4].try_into().unwrap());
+        let width = u32::try_from(field(4)).ok()?;
+        let height = field(8).unsigned_abs();
+        let dpi = dpi_from_ppm(field(24).max(0) as u32, field(28).max(0) as u32);
+        return (width > 0 && height > 0).then_some(ImageInfo { content_type: "image/bmp", ext: "bmp", width, height, dpi });
     }
     if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
         let (width, height) = (le16(b, 6)?, le16(b, 8)?);
@@ -191,7 +221,7 @@ impl Document {
     /// Inserts an inline picture in a new run at the end of a paragraph or
     /// after a run that is a direct child of its paragraph (ADR-0011 §3).
     ///
-    /// - The format (PNG, JPEG, GIF) is sniffed from the bytes; the size comes
+    /// - The format (PNG, JPEG, GIF, BMP) is sniffed from the bytes; the size comes
     ///   from the header (`ImageSize::Auto`) or is given in EMU.
     /// - An existing media part with the same bytes and type is reused, and
     ///   an existing image relationship of the story part to it; otherwise
@@ -211,6 +241,13 @@ impl Document {
     /// [`Error::RelIdReferenced`]; `Core(TooDeep)` and other dry-run
     /// failures; core registry refusals.
     pub fn insert_image(&mut self, at: RunPosition, image: &[u8], size: ImageSize, alt: &str) -> Result<DrawingId> {
+        self.insert_image_with(at, image, &ImageOptions { size, alt, ..Default::default() })
+    }
+
+    /// Inserts an inline picture with optional rotation and flips.
+    /// See [`Self::insert_image`] for placement, media reuse and errors.
+    pub fn insert_image_with(&mut self, at: RunPosition, image: &[u8], options: &ImageOptions<'_>) -> Result<DrawingId> {
+        let ImageOptions { size, alt, rotation, flip_horizontal, flip_vertical } = *options;
         self.write_gate_for(Operation::Format)?;
         let info = sniff(image).ok_or(Error::UnsupportedImage)?;
         crate::text::map_text(alt)?;
@@ -333,6 +370,15 @@ impl Document {
         {
             let mut sp = pic.insert::<ShapeProperties>()?;
             let mut xfrm = sp.insert::<Transform2D>()?;
+            if rotation != 0 {
+                xfrm.set_attr(q("rot"), rotation.format_into(&mut core::fmt::NumBuffer::new()))?;
+            }
+            if flip_horizontal {
+                xfrm.set_attr(q("flipH"), "1")?;
+            }
+            if flip_vertical {
+                xfrm.set_attr(q("flipV"), "1")?;
+            }
             let mut off = xfrm.insert::<Offset>()?;
             off.set_attr(q("x"), "0")?;
             off.set_attr(q("y"), "0")?;
@@ -391,9 +437,19 @@ impl Document {
         let p_node = p.raw();
         // The position counts element children across slots (ADR-0020 §4.4).
         if p_node.elements().any(|n| n.is(ooxml_core::name::MC_ALTERNATE_CONTENT)) {
-            return Err(ooxml_core::Error::UnresolvedSibling(ooxml_schema::wml::Paragraph::QNAME).into());
+            return Err(ooxml_core::Error::UnresolvedSibling(Paragraph::QNAME).into());
         }
-        let k = after_item.map(|a| p_node.indexed_elements().filter(|(i, e)| *i <= a && !is::<ParagraphProperties>(e)).count());
+        // Lens::insert_by numbers only children in the requested slot.
+        // Unlisted extensions stay in the tree but do not advance that index.
+        let k = after_item.map(|a| {
+            let Content::Slots(slots) = Paragraph::CONTENT else { unreachable!("w:p has slots") };
+            let slot = slots.iter().find(|s| s.contains(R::QNAME)).expect("w:p accepts w:r");
+            p_node
+                .indexed_elements()
+                .take_while(|(i, _)| *i <= a)
+                .filter(|(_, e)| slot.names.iter().any(|q| e.is(*q)))
+                .count()
+        });
         let runs_before = p
             .runs()
             .filter(|run| {

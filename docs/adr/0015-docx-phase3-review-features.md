@@ -416,6 +416,16 @@ impl Document {
 - **Not in Phase3:** custom marks (`w:customMarkFollows`), changing note numbering properties,
   and converting between footnotes and endnotes.
 
+#### Post-acceptance note — notes with formatted paragraphs（ADR-0038 G9）
+
+`Document::add_footnote_blocks` and `Document::add_endnote_blocks` take a `RunPosition` and
+`&[NewParagraph]` and return `Result<NoteId>`. They validate all styles, properties and runs
+before creating parts. An empty slice returns `InvalidValue` with `what: "note content"`
+because CT_FtnEdn requires a block. The first paragraph starts with the reference run after
+any properties. Caller formatting, tabs and breaks follow the rules of `insert_paragraph_with`.
+Only the string APIs supply the note text style and leading space. Both forms share the
+body anchor checks, id allocation and atomic registry transaction described above.
+
 ### 5. Tracked changes (generation)
 
 #### 5.1 Mode
@@ -695,6 +705,47 @@ pub enum FieldSpec {
   operation.
 - **Not in Phase3:** `IF`, `=`, mail-merge fields, `INCLUDETEXT`, form fields, and editing
   existing field instructions.
+
+#### Post-acceptance note — table of contents as docx writes it（ADR-0038 G10, part 1）
+
+`Document::insert_table_of_contents(Place, &TocSpec)` inserts a block SDT immediately
+before or after a direct main-body paragraph. It stages the main part once and
+reindexes the story. Placement after a final paragraph that holds the
+last section's `w:sectPr` is refused with `SectionBreakAtEnd`, as for tables.
+The existing inline `FieldSpec::Toc` stays available.
+`TocSwitches` follows docx 9.21.0 instruction order and quoting. Arguments must
+be nonblank and pass the field argument checks. Levels are 1 through 9, ranges
+are ascending or equal, and style names cannot contain commas.
+
+`TocContent::Empty` and an empty `Cached` produce two field paragraphs.
+Each supplied `TocEntry` produces a paragraph with title, tab and optional
+page number. A single entry gets a separate end paragraph. Titles must be
+XML text. Anchors follow ADR-0011 bookmark syntax without a target lookup.
+The first matching switch style supplies the paragraph style ID. Otherwise
+the name `toc N` must resolve uniquely (`UnknownStyle` or `AmbiguousStyle`).
+A matching style with a missing or empty `w:styleId` is rejected with `InvalidValue`.
+Paragraph IDs must resolve to paragraph styles. Linked runs omit the upstream
+`IndexLink` reference when that ID is absent.
+
+Structure gates apply to the base. As with dirty field insertion, the default
+dirty begin allows insertion without an update-on-open opt-in. Explicit
+`begin_dirty: Some(false)` requires that opt-in and an enabled setting
+(`StaleFieldRisk`). Reopening makes the TOC visible to W2.
+
+#### Post-acceptance note — part 2: entries from headings (ADR-0038 G10)
+
+For blank documents, call `insert_table_of_contents` with `TocContent::FromHeadings`
+after appending the other blocks. The current main story supplies the entries.
+Each level resolves the paragraph style by name (`toc N`). Here the style
+switch selects source paragraphs. Each page reference has a dirty begin
+and an empty result. No page or list numbers are estimated.
+
+The locality exception is a pair of bookmark markers around each selected
+heading's content, outside the inserted SDT. Subsequent tables reuse covering
+`_Toc<n>` bookmarks. All edits stage together. Revision and field boundaries
+(`InsideRevision`, `InsideField`) and exhausted annotation IDs
+(`AnnotationIdsExhausted`) refuse without changes. The compatibility layer
+uses `Empty` on load to preserve base headings.
 
 ### 8. Effective formatting (read-only resolver)
 
@@ -1320,3 +1371,21 @@ with `UnsupportedBinding` before any edit. A peer binding with an invalid
 NCName does not participate in propagation. The documented Core helper
 `ooxml_core::name::is_ncname` supplies the same lexical check to the existing
 lens namespace-declaration validation and to Word data bindings.
+
+## Post-acceptance note — dirty-only field insertion (ADR-0038 G12)
+
+`Document::insert_dirty_field` makes one exception to §7 Freshness. REF, PAGEREF,
+SEQ and TOC can be inserted without opting into `updateFields`. Other specs
+return `InvalidValue`. The settings part is unchanged.
+
+- The begin marker carries `w:dirty="true"`. Separate and end are adjacent,
+  so readers that skip recalculation see an empty result and no stale cache.
+- The text write gate runs first. W1, W3 and W2 for existing fields still
+  apply, including refusal of a base TOC without opt-in.
+- The session keeps its opening gates. Subsequent edits cannot invalidate a
+  cached value in the inserted field because it has none.
+- On reopen the unchanged W2 scanner treats these like other dependent fields.
+
+Word may prompt before recalculating. Owner verification of dirty-only TOC
+and PAGEREF in Word is pending under ADR-0038 criterion 9. If Word fails to
+update them, `load` will not use this mode.

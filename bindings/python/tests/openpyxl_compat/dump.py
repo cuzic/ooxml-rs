@@ -1,0 +1,55 @@
+"""python -I dump.py <xlsx> <out.json>: read back with openpyxl 3.1.5 (both data_only modes)."""
+import datetime as dt
+import json
+import sys
+from decimal import Decimal
+
+import openpyxl
+from openpyxl.worksheet.worksheet import Worksheet
+
+
+def norm(v):
+    if v is None or isinstance(v, (bool, int, float, str)):
+        return v
+    if isinstance(v, Decimal):
+        return float(v)
+    if isinstance(v, (dt.datetime, dt.date, dt.time)):
+        return {"$" + type(v).__name__: v.isoformat()}
+    if isinstance(v, dt.timedelta):
+        return {"$timedelta": v.total_seconds()}
+    if type(v).__name__ == "ArrayFormula":  # ADR-0039 A-read: the default repr holds an address
+        return {"$ArrayFormula": [v.ref, v.text]}
+    return {"$repr": repr(v)}
+
+
+def dump(path, data_only):
+    wb = openpyxl.load_workbook(path, data_only=data_only)
+    out = {"sheets": wb.sheetnames, "active": wb.active.title, "names": sorted(f"{n}={d.attr_text}" for n, d in wb.defined_names.items())}
+    for ws in wb.worksheets:
+        if not isinstance(ws, Worksheet):
+            continue
+        cells = {}
+        for (r, c), cell in sorted(ws._cells.items()):
+            if cell.value is None:
+                continue
+            cells[cell.coordinate] = {"v": norm(cell.value), "dt": cell.data_type, "nf": cell.number_format}
+            if cell.has_style:  # every group of every valued cell: fixtures' own styles are equal on both sides unless an edit changes them
+                f, fl, bd, al = cell.font, cell.fill, cell.border, cell.alignment
+                col = lambda c: c and f"{c.type}:{getattr(c, c.type)}"  # noqa: E731
+                side = lambda s: s and s.style and [s.style, col(s.color)]  # noqa: E731
+                cells[cell.coordinate]["font"] = [f.name, f.sz, f.b, f.i, f.u, f.strike, col(f.color), f.family, f.scheme, f.vertAlign, f.charset]
+                cells[cell.coordinate]["fill"] = ([fl.fill_type, col(fl.fgColor), col(fl.bgColor)] if fl.fill_type else None) if hasattr(fl, "fgColor") else [  # ADR-0039 G
+                    "gradient", fl.type, fl.degree, fl.left, fl.top, fl.right, fl.bottom, [[s.position, col(s.color)] for s in fl.stop]]
+                cells[cell.coordinate]["border"] = [side(bd.left), side(bd.right), side(bd.top), side(bd.bottom), side(bd.diagonal), bd.diagonalUp, bd.diagonalDown]
+                cells[cell.coordinate]["align"] = [al.horizontal, al.vertical, al.text_rotation, bool(al.wrap_text), bool(al.shrink_to_fit), al.indent]  # upstream writes a False as no attribute, the native keeps the file's
+        out[ws.title] = {
+            "cells": cells,
+            "merges": sorted(str(m) for m in ws.merged_cells.ranges),
+            "widths": {k: d.width for k, d in sorted(ws.column_dimensions.items()) if d.width},
+            "heights": {str(k): d.height for k, d in sorted(ws.row_dimensions.items()) if d.height},
+            "freeze": ws.freeze_panes,
+        }
+    return out
+
+
+json.dump({"formulas": dump(sys.argv[1], False), "cached": dump(sys.argv[1], True)}, open(sys.argv[2], "w"))
