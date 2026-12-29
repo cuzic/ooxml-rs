@@ -5,7 +5,6 @@ import os
 
 OUT = os.environ["OUT"]
 FIXDIR = os.environ["FIXDIR"]
-KNOWN_UNSUPPORTED = "Tokenizer"  # ADR-0039 section 6/10: outside the M1 feature list, fails closed (M2 candidate)
 
 from openpyxl.formula import Tokenizer
 tok = Tokenizer("""=IF($A$1,"then True",MAX(DEFAULT_VAL,'Sheet 2'!B1))""")

@@ -592,7 +592,7 @@ fields; a difference without an entry is a harness `fail`.
 | `ColumnDimension`/`RowDimension` fields other than width, height, hidden (`outline_level`, `collapsed`, `bestFit`, `style`, `group()`) | read and written | `UnsupportedFeatureError` at the access | § 5 |
 | `Alignment(indent=1.5)` (also `relativeIndent`, `readingOrder`) assigned to a cell | written as given | `UnsupportedFeatureError`, nothing changed | the native writes integers |
 | `wb.save(path)` while a handle is open on the target file (the tutorial's `NamedTemporaryFile` example, u05) | the file is truncated and rewritten in place; the handle reads the new bytes | the file is replaced (temporary file and rename); the handle reads nothing | the native atomic save (ADR-0023); no partial file is ever visible |
-| Upstream documentation examples using features outside M1: `Workbook.template`, `utils.FORMULAE`, `Workbook.iso_dates`, `Worksheet.ORIENTATION_LANDSCAPE` (page setup), `NamedStyle`, `formula.Tokenizer`, `formula.translate.Translator` (u04, u08, u10, u17, u18, u22, u23) | work | `UnsupportedFeatureError`, nothing changed | § 6 fail closed; candidates for M2 |
+| Upstream documentation examples using features outside M1: `Workbook.template`, `Workbook.iso_dates`, `Worksheet.ORIENTATION_LANDSCAPE` (page setup), `NamedStyle` (u04, u10, u17, u18) | work | `UnsupportedFeatureError`, nothing changed | § 6 fail closed; candidates for M2 |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
@@ -678,6 +678,12 @@ texts are kept below for the record.
   corpus: `create_sheet` accepts a negative `index` as upstream's `list.insert` (u01); colour reads
   now give a read-only `Color` with `.rgb` instead of a `str` (u13, see § 4); `styles.Fill` is
   importable (base class of `PatternFill`, u14).
+
+- **M2 F (formula utilities).** `utils.FORMULAE`, `utils.formulas.validate`, `formula.Tokenizer`/`Token`
+  (`formula.tokenizer`) and `formula.translate.Translator`/`TranslatorError` are vendored from openpyxl 3.1.5
+  (`openpyxl/utils/formulas.py`, `formula/tokenizer.py`, `formula/translate.py`; pure Python, MIT, `NOTICE`
+  beside them), unchanged but for imports. `Translator` uses this layer's `utils.cell` functions. u08, u22 and u23 now
+  pass; their `KNOWN_UNSUPPORTED` lines are removed.
 
 ## Sources
 
