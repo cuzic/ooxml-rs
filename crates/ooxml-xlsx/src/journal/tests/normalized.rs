@@ -70,10 +70,7 @@ fn journal_with(base: &[u8], norm: Option<NormMutant>, ops: &[OpInput]) -> Journ
 }
 
 fn cases() -> u32 {
-    std::env::var("OOXML_J1_CASES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(256)
+    crate::journal::tests::case_count("OOXML_J1_CASES", 256)
 }
 
 /// The cached inputs equal a fresh `calc_inputs()` (the cache never lies).

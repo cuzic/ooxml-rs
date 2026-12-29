@@ -11,14 +11,12 @@ binp, mutant, pr, limit, threads, work = sys.argv[1:7]
 skiplog = os.path.join(work, "skips.log")
 open(skiplog, "w").close()
 env = dict(os.environ, OOXML_MUTANT=mutant, OOXML_MUTANT_SKIPLOG=skiplog)
-# The case limits #739 step 7 sets in CI: PR = 1/4 of the defaults, FULL = the defaults, spelled out.
-# Defaults (grep unwrap_or): J0 256, J1 256, J2 256, J2B 500, J3 256, J3C 256.
-full = dict(OOXML_J0_CASES=256, OOXML_J1_CASES=256, OOXML_J2_CASES=256, OOXML_J2B_CASES=500, OOXML_J3_CASES=256, OOXML_J3C_CASES=256)
-env.update({k: str(v // 4 if pr == "1" else v) for k, v in full.items()})
-if pr == "1":
-    # TODO(#739 step 7): nothing reads OOXML_PR_MODE yet, so the skipping of coverage/generator tests
-    # is NOT modelled; set whatever step 7 reads here (and its FULL counterpart) when it lands.
-    env["OOXML_PR_MODE"] = "1"
+# #739 step 7: the test code decides what PR mode is. OOXML_FULL_ORACLES unset = PR (1/4 case counts, the
+# generator-stream tests skip themselves); =1 = FULL (default counts, nothing skips). Inherited limits are dropped.
+for k in ("OOXML_J0_CASES", "OOXML_J1_CASES", "OOXML_J2_CASES", "OOXML_J2B_CASES", "OOXML_J3_CASES", "OOXML_J3C_CASES", "OOXML_FULL_ORACLES"):
+    env.pop(k, None)
+if pr != "1":
+    env["OOXML_FULL_ORACLES"] = "1"
 t0 = time.time()
 p = subprocess.Popen(["tools/heavy.sh", binp, f"--test-threads={threads}"], env=env, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)

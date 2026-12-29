@@ -118,8 +118,16 @@ fn production_and_reference_agree_and_accepted_matches_satisfy_the_oracles() {
     let mut total = Stats::default();
     // OOXML_T7_ONLY=<stem>[,<stem>…] limits the run to those fixtures, so the
     // full mode can run per fixture (review of PR #52, n4)
-    let only: Option<Vec<String>> = std::env::var("OOXML_T7_ONLY").ok().map(|v| v.split(',').map(str::to_owned).collect());
+    let mut only: Option<Vec<String>> = std::env::var("OOXML_T7_ONLY").ok().map(|v| v.split(',').map(str::to_owned).collect());
+    // #739 step 7: a pull request leaves out the one fixture that takes 300 s of the 310 s (the
+    // other 19 take 6 s together; `dt12_t7_classifier_table` holds the classifier's decision table);
+    // a push to main (`OOXML_FULL_ORACLES=1`) runs it, sampled as above.
+    if only.is_none() && !full_run() {
+        eprintln!("T7: poi-bug59058 skipped (OOXML_FULL_ORACLES is not set)");
+        only = Some(writable().filter(|s| *s != "poi-bug59058").map(str::to_owned).collect());
+    }
     for stem in writable().filter(|s| only.as_ref().is_none_or(|o| o.iter().any(|x| x == s))) {
+        let t0 = std::time::Instant::now();
         let input = fixture(stem);
         let doc = Document::from_bytes(input.clone()).unwrap();
         let mut stats = Stats::default();
@@ -195,7 +203,7 @@ fn production_and_reference_agree_and_accepted_matches_satisfy_the_oracles() {
             stats.applied += 1;
         }
         check_parts(&doc, &edited);
-        eprintln!("T7 {stem}: {stats:?}");
+        eprintln!("T7 {stem}: {stats:?} in {:.1?}", t0.elapsed());
         total.needles += stats.needles;
         total.matches += stats.matches;
         total.accepted += stats.accepted;

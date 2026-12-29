@@ -1284,19 +1284,13 @@ impl Resolver {
     }
 }
 
-/// The structural generator's case count (`OOXML_J2B_CASES`; J2b: 500 in CI, 2,000 by hand: 0.33 s a case in a debug build).
+/// The structural generator's case count (`OOXML_J2B_CASES`; J2b: 500 on a full run, 125 on a pull request, 2,000 by hand: 0.33 s a case in a debug build).
 pub(super) fn structural_cases() -> u32 {
-    std::env::var("OOXML_J2B_CASES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(500)
+    crate::journal::tests::case_count("OOXML_J2B_CASES", 500)
 }
 
 pub(super) fn cases() -> u32 {
-    std::env::var("OOXML_J0_CASES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(256)
+    crate::journal::tests::case_count("OOXML_J0_CASES", 256)
 }
 
 /// What a case did, for the coverage test.
@@ -1800,6 +1794,9 @@ proptest! {
 /// (`ChartReadsStaleCache`) is caught by generated cases, not only by the fixed ones.
 #[test]
 fn the_generated_chart_sheets_are_accepted_and_kill_the_stale_cache_mutant() {
+    if crate::journal::tests::skip_in_pr("the_generated_chart_sheets_are_accepted_and_kill_the_stale_cache_mutant") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
@@ -1824,6 +1821,9 @@ fn the_generated_chart_sheets_are_accepted_and_kill_the_stale_cache_mutant() {
 /// are accepted and refused (and reaches the probe).
 #[test]
 fn the_structural_generator_accepts_and_refuses_structural_ops() {
+    if crate::journal::tests::skip_in_pr("the_structural_generator_accepts_and_refuses_structural_ops") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
@@ -1909,6 +1909,9 @@ fn a_delete_of_b2_after_its_thread_is_removed() {
 /// inserts at `B2`, none).
 #[test]
 fn the_structural_generator_removes_b2s_thread_before_a_delete_of_b2() {
+    if crate::journal::tests::skip_in_pr("the_structural_generator_removes_b2s_thread_before_a_delete_of_b2") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
@@ -1930,6 +1933,9 @@ fn the_structural_generator_removes_b2s_thread_before_a_delete_of_b2() {
 /// none killed the mutant; now 40 of 256 do (an add accepted, then a save) and 20 kill it.
 #[test]
 fn table_display_name_mutant_is_killed_by_generated_cases() {
+    if crate::journal::tests::skip_in_pr("table_display_name_mutant_is_killed_by_generated_cases") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
@@ -1951,6 +1957,9 @@ fn table_display_name_mutant_is_killed_by_generated_cases() {
 
 #[test]
 fn the_generator_hits_every_op_family_and_some_refusals() {
+    if crate::journal::tests::skip_in_pr("the_generator_hits_every_op_family_and_some_refusals") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::{Config, TestRunner};
     // a fixed seed: the floors below are then not flaky
@@ -2046,6 +2055,9 @@ fn the_generator_hits_every_op_family_and_some_refusals() {
 /// no-ops. Each case meets oracle 1 and replays byte for byte (oracle 12).
 #[test]
 fn the_structural_generator_draws_name_ops() {
+    if crate::journal::tests::skip_in_pr("the_structural_generator_draws_name_ops") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
@@ -2071,6 +2083,9 @@ fn the_structural_generator_draws_name_ops() {
 /// later op moved. Each case meets oracle 1 and replays byte for byte (oracle 12).
 #[test]
 fn the_structural_generator_draws_tab_colour_ops() {
+    if crate::journal::tests::skip_in_pr("the_structural_generator_draws_tab_colour_ops") {
+        return;
+    }
     use crate::journal::op::Op;
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
@@ -2104,6 +2119,9 @@ fn the_structural_generator_draws_tab_colour_ops() {
 /// case meets oracle 1 and replays byte for byte, with the same records (oracle 12).
 #[test]
 fn the_structural_generator_draws_copies() {
+    if crate::journal::tests::skip_in_pr("the_structural_generator_draws_copies") {
+        return;
+    }
     use crate::journal::op::{Op, SheetLogged};
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
@@ -2147,6 +2165,9 @@ fn the_structural_generator_draws_copies() {
 /// so its saves take outcome 1 only (ADR-0029's outcome 2 is the fixed case's).
 #[test]
 fn the_structural_generator_draws_table_renames() {
+    if crate::journal::tests::skip_in_pr("the_structural_generator_draws_table_renames") {
+        return;
+    }
     use crate::journal::op::{Op, TableCall};
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
@@ -2184,6 +2205,9 @@ fn the_structural_generator_draws_table_renames() {
 /// removal usually follows its add within a case).
 #[test]
 fn the_generator_accepts_every_part_two_barrier_kind() {
+    if crate::journal::tests::skip_in_pr("the_generator_accepts_every_part_two_barrier_kind") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();

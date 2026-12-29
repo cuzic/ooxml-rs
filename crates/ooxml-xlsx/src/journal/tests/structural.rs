@@ -1063,6 +1063,9 @@ proptest! {
 
 #[test]
 fn the_generator_reaches_markers_merges_refusals_and_deaths() {
+    if crate::journal::tests::skip_in_pr("the_generator_reaches_markers_merges_refusals_and_deaths") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();
