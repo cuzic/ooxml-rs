@@ -267,7 +267,6 @@ def test_flags():
 UNSUPPORTED = {
     "Workbook": ["defined_names", "properties", "named_styles", "add_named_style", "create_chartsheet", "calculation", "security"],
     "Worksheet": [
-        "merge_cells", "unmerge_cells", "merged_cells", "freeze_panes", "column_dimensions", "row_dimensions",
         "move_range", "add_chart", "add_image", "conditional_formatting", "data_validations", "add_data_validation",
         "auto_filter", "print_area", "sheet_properties", "page_setup", "protection", "sheet_view", "add_table",
         "sheet_state", "sheet_format", "print_title_rows", "print_title_cols", "tables", "page_margins",
@@ -298,15 +297,15 @@ def test_unsupported_assignment_changes_nothing():
     ws = wb.active
     ws["A1"] = 1
     before = _bytes(wb)
-    for obj, name in ((ws, "freeze_panes"), (ws["A1"], "font"), (wb, "properties")):
+    for obj, name in ((ws, "auto_filter"), (ws["A1"], "font"), (wb, "properties")):
         with pytest.raises(UnsupportedFeatureError):
             setattr(obj, name, "B2")
     assert _bytes(wb) == before
 
 
 def test_unsupported_modules():
-    with pytest.raises(UnsupportedFeatureError, match="openpyxl.styles.Font"):
-        from ooxml_rs.openpyxl.styles import Font  # noqa: F401
+    with pytest.raises(UnsupportedFeatureError, match="openpyxl.styles.Color"):
+        from ooxml_rs.openpyxl.styles import Color  # noqa: F401
     chart = importlib.import_module("ooxml_rs.openpyxl.chart")  # the import itself works
     with pytest.raises(UnsupportedFeatureError):
         chart.BarChart

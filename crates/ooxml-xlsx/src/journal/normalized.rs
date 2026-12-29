@@ -65,6 +65,8 @@ pub(crate) enum NormMutant {
     NoStructural,
     /// A `NotExpressible` `xf` reads by its index (PR 779 M1).
     KeepIndex,
+    /// `read_range` rebuilds the calc inputs for every read (#745).
+    ReadAlwaysInputs,
 }
 
 #[cfg(test)]
@@ -76,6 +78,7 @@ crate::mutant_env::named_mutant!(NormMutant, "normalized.rs", [
     OldCacheKey,
     NoStructural,
     KeepIndex,
+    ReadAlwaysInputs,
 ]);
 
 /// `calc_inputs()` as of a log length and commit mark.
@@ -103,6 +106,10 @@ impl Journal {
     pub(super) fn refresh_inputs(&mut self) -> Result<()> {
         let key = self.cache_generation();
         if !self.calc_cache.as_ref().is_some_and(|c| c.generation == key) {
+            #[cfg(test)]
+            {
+                self.calc_inputs_built += 1;
+            }
             let inputs = self.calc_inputs()?;
             self.calc_cache = Some(CalcCache {
                 generation: key,

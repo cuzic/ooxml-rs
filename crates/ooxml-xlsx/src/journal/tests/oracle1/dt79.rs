@@ -191,6 +191,8 @@ struct Row8 {
     cover: [u32; 6],
     /// The row's L1 and L2 indices (the axes of the table).
     at: (usize, usize),
+    /// How many of the saves took the full rebuild (`None`: not pinned by the row).
+    full: Option<u32>,
 }
 
 fn l1_8(i: usize) -> (&'static str, Vec<GenOp>) {
@@ -223,7 +225,7 @@ fn rows8() -> Vec<Row8> {
         .map(|i| {
             let ((n1, l1), (n2, l2, cover)) = (l1_8(i % 7), l2_8(i % 6));
             let fx = if i % 6 == 1 { Fx::Group } else { O };
-            Row8 { name: format!("dt8/{n1}/{n2}"), fx, forced: i >= 7, l1, l2, cover, at: (i % 7, i % 6) }
+            Row8 { name: format!("dt8/{n1}/{n2}"), fx, forced: i >= 7, l1, l2, cover, at: (i % 7, i % 6), full: None }
         })
         .collect()
 }
@@ -246,7 +248,9 @@ fn run8(row: &Row8) {
     let saves = u32::from(l1_logged > 0) + 2 * u32::from(d[0] + d[2] > 0);
     assert_eq!(rebased, saves, "{}: rebased saves", row.name);
     // ADR-0029 §5: forced, every one takes the full rebuild; else only a plan the core cannot vouch for does
-    if row.forced {
+    if let Some(want) = row.full {
+        assert_eq!(full, want, "{}: full rebuilds (rebased {rebased})", row.name);
+    } else if row.forced {
         assert_eq!(full, rebased, "{}: forced full", row.name);
     } else {
         assert!(full <= rebased, "{}: full {full} of {rebased}", row.name);
@@ -280,7 +284,7 @@ fn extra8() -> Vec<Row8> {
     let add = |name| GenOp::SheetOp(SheetG { kind: 0, which: 0, name });
     let b = |g| GenOp::Barrier(g);
     let sheets = vec![num(w(0, 0), 6.0), lit(w(2, 1), Lit::Str("new")), add(0), GenOp::SheetOp(SheetG { kind: 4, which: 0, name: 0 })];
-    let row = |name: &str, fx, l1, l2| Row8 { name: format!("dt8/extra/{name}"), fx, forced: false, l1, l2, cover: [0; 6], at: (0, 0) };
+    let row = |name: &str, fx, l1, l2| Row8 { name: format!("dt8/extra/{name}"), fx, forced: false, l1, l2, cover: [0; 6], at: (0, 0), full: None };
     vec![
         row("sheets", O, sheets, vec![add(0)]),
         row("dynamic", O, vec![lit(w(5, 0), Lit::Dynamic("_xlfn.SEQUENCE(3)"))], vec![num(w(0, 0), 7.0)]),
@@ -290,6 +294,54 @@ fn extra8() -> Vec<Row8> {
         row("note", O, vec![b(BGen::Note { cell: 0, kind: 0 })], vec![b(BGen::Note { cell: 1, kind: 0 })]),
         row("thread", Fx::Thread, vec![b(BGen::Thread(1))], vec![num(w(0, 0), 7.0)]),
     ]
+}
+
+/// Rows for the three L2 paths the other rows do not fix (PR #758 review round 1, m2; on a pull
+/// request the generators' reach tests that count them are skipped): a sheet op that is refused, a
+/// sheet draw with nothing to do, and an unforced save that falls back to the full rebuild. Each
+/// row also pins `bisim::covered()` (the L2 counters), so a row that stopped reaching its path
+/// would fail instead of passing as a plain no-op.
+/// - refused sheet ops: ADR-0031 (post-acceptance note, "Generators": a copy draws "names fresh or taken", a taken one
+///   is a refused copy, ADR-0018 §4.1's refusal kinds; `Err => byte-identical`) and a duplicate
+///   `Add` (`check_new_name`: names fold case-insensitively, so `sheet1` is `Sheet1`); ADR-0024
+///   Test oracle 13 (ADR-0024 §10.1): both Journals refuse with the same error.
+/// - nothing to do: ADR-0031 (same note: the delete kind deletes only a sheet the session made), so with
+///   no such sheet the draw is `None` and L2 changes nothing (`bisim::covered()` "nothing").
+fn paths8() -> Vec<Row8> {
+    let sh = |kind, which, name| GenOp::SheetOp(SheetG { kind, which, name });
+    let row = |name: &str, l2, cover| Row8 { name: format!("dt8/paths/{name}"), fx: O, forced: false, l1: vec![num(w(0, 0), 6.0)], l2, cover, at: (0, 0), full: None };
+    vec![
+        // `COPY_NAMES[15 / 5 % 4]` = "sheet1": taken
+        row("refused_copy", vec![sh(8, 0, 15)], [0, 1, 0, 0, 0, 1]),
+        // `SHEET_NAMES[3]` = "Sheet2": taken
+        row("refused_add", vec![sh(0, 0, 3)], [0, 1, 0, 0, 0, 1]),
+        // a delete when the session made no sheet
+        row("nothing", vec![sh(4, 0, 0)], [0, 0, 0, 0, 1, 0]),
+    ]
+}
+
+#[test]
+fn dt8_sheet_ops_that_are_refused_or_draw_nothing() {
+    for row in paths8() {
+        run8(&row);
+    }
+}
+
+/// ADR-0029 §1/§2 ("cannot vouch: a re-rendered part"): a rename rewrites the reference of a
+/// worksheet chart, so the save of L1 is rebased with a full rebuild without being forced. No `Fx`
+/// has a worksheet chart, so this row builds its Journal over `chart_drawing_base`; the oracle
+/// is the same `bisimulate`. L1's save is the only full one (the rename is in the Base after it,
+/// so the saves of L2 are vouched); the live Journal, J2 and the final saves make 3 rebased.
+#[test]
+fn dt8_an_unforced_save_that_falls_back_to_the_full_rebuild() {
+    use super::super::rebase::{chart_drawing_base, full_outcomes, outcomes};
+    let (r0, f0) = (outcomes(), full_outcomes());
+    let mut j = Journal::open(chart_drawing_base()).unwrap();
+    j.append(Api::Native, super::super::sheets::ren("Sheet1", "Data")).unwrap();
+    bisimulate(&mut j, &super::super::bisim::steps(&[super::super::num("A1", 7.0)]), None).unwrap_or_else(|e| panic!("oracle 13: {e}"));
+    let (rebased, full) = (outcomes() - r0, full_outcomes() - f0);
+    println!("DT8 FULL rebased {rebased} full {full}");
+    assert_eq!((rebased, full), (3, 1), "rebased saves, and those that took the full rebuild");
 }
 
 #[test]

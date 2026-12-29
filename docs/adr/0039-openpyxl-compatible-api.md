@@ -99,13 +99,17 @@ changes, by section:
   the sheet at the index, hidden or not, and `None` when the index is out of range after `remove`
   (upstream catches the `IndexError`). What is saved differs in two edge cases, listed in § 10: an
   out-of-range index (upstream writes no `activeTab`; the native value, clamped to the last sheet,
-  stays) and an index on a hidden sheet (upstream saves the index-th *visible* sheet; the layer
-  writes the index as is).
+  stays) and an index on a hidden sheet (upstream saves the index-th *visible* sheet; G-W7 refuses
+  a hidden sheet, so the layer skips the write-back and the native value, which the native sheet
+  operations keep on a visible sheet, stays; no sheet operation raises because of it, C1b).
 - **§ 5, `freeze_panes`.** The native setter writes the `sheetView` with `workbookViewId="0"`,
   inserting one after the existing views when there is none; the read (G-R4) and upstream use the
   first `sheetView`. They differ whenever the first `sheetView` is not view 0 (with or without a
-  view 0 elsewhere). The compat setter (C3) decides whether to write the first view as upstream;
-  until then the harness corpus has no such file.
+  view 0 elsewhere). Decided in C3 (owner-delegated, minimal): the compat setter reads the
+  `workbookViewId` of every `sheetView` (thin read `sheet_view_ids`, added in C3) and, when the first one is not
+  0 (or has no valid id), refuses with `UnsupportedFeatureError` before any write, for `"B2"`, `None` and `"A1"`
+  alike (`Err ⇒ byte-identical`). Writing the first view as upstream is a later decision. A first view with id 0
+  is the view the native writes, so the harness corpus needs no such file.
 - **§ 3, `"==x"` (corrected after C1, PR #766).** The layer passes `Formula(text)` with the
   leading `=`; the native strips one `=` and then refuses the remaining `=x` as an invalid formula
   (`InvalidInputError`, nothing changed). Upstream writes `<f>=x</f>`, which the native formula
@@ -118,6 +122,32 @@ changes, by section:
   cached values in place of the formulas; doing that is a later decision), and so does writing a
   formula to a cell of such a workbook (upstream would read it back as `"=text"`, the native read
   gives no value: a silent wrong read, § 6), with nothing changed.
+- **C1b (follow-ups to #766/#781):** the `data_only` formula write is implemented as stated above
+  (`UnsupportedFeatureError`, also for `append`; nothing changed). `cell.font = Font(...)` is wired
+  to `set_declared_font`; `Font` fields the native write cannot express (`charset`, `family`,
+  `scheme`, `vertAlign`, `outline`, `shadow`, `condense`, `extend`, a `Color` object, and an explicit
+  `b`/`i`/`strike` of `False`, which upstream writes as `val="0"`) raise `UnsupportedFeatureError`.
+- **C2 (styles):** `cell.fill`, `cell.border` and `cell.alignment` are wired to `set_fill`, `set_border` and
+  `set_alignment`; `styles.PatternFill`, `Border`, `Side`, `Alignment` are immutable values with upstream's keywords and
+  aliases (colours are `RRGGBB`/`AARRGGBB` strings, 6 digits get alpha `00` as upstream; a `Color` object is refused as for
+  `Font`). Refused with `UnsupportedFeatureError` before any write: `GradientFill`, a fill colour without a `patternType`,
+  a `Side` colour without a style, `Border.vertical/horizontal/start/end/outline=False`, `Alignment.relativeIndent`,
+  `justifyLastLine`, `readingOrder`. `Font(sz="11")` converts to float as upstream. `cell.number_format` was already wired
+  (corpus c27, c44). The harness dump now covers font, fill, border and alignment of every styled valued cell.
+- **C3 (sheet features):** `ws.merge_cells`/`unmerge_cells` (upstream's signatures; `unmerge_cells` of a range that is
+  not merged raises `ValueError` as upstream, before any write), `ws.merged_cells` (a snapshot `MultiCellRange` with
+  `.ranges`, a set of `worksheet.cell_range.CellRange` with `.coord/.bounds/.min_row…/str()`; `add`/`remove` and
+  changing a range are refused; `in` works as upstream), `ws.column_dimensions[letter].width/.hidden`, `ws.row_dimensions[n].height/.hidden`
+  (read and write; the `<col min max>` keying rule of § 5; `width`/`height` convert with `float()` as upstream's
+  descriptors and a value the native bounds refuse raises its error; `height = None` on a row with no stored height is a
+  no-op, on a stored one `UnsupportedFeatureError`) and `ws.freeze_panes` (getter = G-R4's `topLeftCell`; setter as
+  decided above). The top-left cell of a merge is recorded as touched for `max_row`. Every other dimension field
+  (`outline_level`, `outlineLevel`, `collapsed`, `bestFit`, `style`, `min`/`max` assignment, `group()`, item
+  assignment) fails at the access with `UnsupportedFeatureError`, reads included; `.min`/`.max` are readable. Thin read added:
+  `sheet_view_ids(sheet)` (Rust `Journal::sheet_view_ids`, binding, stub). C2 n1: `Alignment(indent=1.5)`,
+  `relativeIndent` and `readingOrder` accept a float as upstream's `MinMax`/`Min` descriptors do but the assignment
+  refuses a non-integral one with `UnsupportedFeatureError` (the native writes integers); `textRotation` is `int()`
+  as upstream's constructor, so `45.9` is `45` in both.
 - **Who decided:** the line lead (Claude) classified the refusals above (`"==x"`, the date limits,
   the `data_only` save and formula write) as known differences under § 6: each fails loudly and
   changes nothing, which § 10's last row ("fail until decided") exists to ensure. The owner may
@@ -537,15 +567,24 @@ fields; a difference without an entry is a harness `fail`.
 | `datetime`/`time`/`timedelta` with microseconds | written to full precision | rounded to milliseconds | the Rust date type (#752) |
 | Dates before 1899-12-31 (before 1904-01-01 in a 1904 workbook), e.g. `1899-12-30` | written | refused (`InvalidInputError`, Rust `DateOutOfRange`) | the Rust date type (#752) |
 | Active sheet saved after `remove` leaves the index out of range | no `activeTab` (Excel opens the first sheet) | the native `activeTab`, clamped to the last sheet | G-W7 cannot write "none"; the getter still returns `None` as upstream |
-| Active sheet saved when the index is on a hidden sheet | `activeTab` = the index-th visible sheet (none when there are too few visible sheets), and `wb.active` becomes that sheet after the save | the index as is; `wb.active` unchanged by the save | upstream's writer rule (`visible_sheets[idx]`); the getter matches only before a save |
+| Active sheet saved when the index is on a hidden sheet | `activeTab` = the index-th visible sheet (none when there are too few visible sheets), and `wb.active` becomes that sheet after the save | the native `activeTab` (the write-back is skipped: G-W7 refuses a hidden sheet); `wb.active` unchanged by the save | upstream's writer rule (`visible_sheets[idx]`); the getter matches only before a save |
 | `cell.value = "==x"` | formula text `=x` | refused (`InvalidInputError`) | the native formula check; nothing written |
 | Date read back after a write | the Python type written (`time`, `date`, …) in the session | typed by the cell's number format | the file keeps only the serial and the format |
 | Integral `float` read back (`2.0`) | `2.0` in the session | `2` | the file keeps no number type |
+| A new cell in a column that has a style (`<col style>`) | style 0 | the column's style, as Excel gives it | the native cell write (c40) |
+| Solid `PatternFill` without `bgColor`; a `Side` without a colour | no `bgColor`; no `color` | `bgColor indexed="64"`; `color auto="1"` (Excel's own forms, same look) | the native fill and border writers (c41, c42, c44) |
+| `cell.border = Border()` (no sides) | a new `xf` with an empty border | the cell keeps style 0 (same look) | the native border write finds the default border (c42) |
 | `wb.save` after `load_workbook(data_only=True)` | formulas replaced by cached values | `UnsupportedFeatureError` | M1 does not turn formulas into values |
 | Formula written after `load_workbook(data_only=True)` | written; reads back as `"=text"` | `UnsupportedFeatureError`, nothing changed | the native read would return no value (§ 6) |
 | Saved `activeTab` after `move_sheet`/`create_sheet` before G-W7 lands | the index unchanged | follows the moved sheet (native sheet operations) | goes away with G-W7 (S1 c16) |
 | `copy_worksheet` of a sheet from another workbook | leaves an empty `"<title> Copy"` sheet, then fails | `ValueError`, nothing changed | fail closed (C1 c38) |
 | `column_dimensions["D"]` inside a stored `C:E` range, then set | writes an overlapping `<col>` | splits the range | the file stays valid |
+| Reading `column_dimensions["A"]`/`row_dimensions[3]` (even without setting anything) | creates the entry; the save writes `<col width="13" customWidth="1">` / an empty `<row>` | a fresh default entry that is not stored | a read must not change the file (§ 6) |
+| `append` into a covered cell after `merge_cells` (c46) | replaces the `MergedCell` with a plain cell | `RefusedError`, nothing changed | the native refuses a write into a covered cell; fail closed |
+| `ws.merged_cells` | the live `MultiCellRange` (`add`, `remove`) | a snapshot (`in` works as upstream); those operations raise `UnsupportedFeatureError` | use `merge_cells`/`unmerge_cells` |
+| `freeze_panes = …` on a sheet whose first `sheetView` has `workbookViewId` ≠ 0 | writes the first view | `UnsupportedFeatureError` before any write | the native writes view 0 (note on `freeze_panes`) |
+| `ColumnDimension`/`RowDimension` fields other than width, height, hidden (`outline_level`, `collapsed`, `bestFit`, `style`, `group()`) | read and written | `UnsupportedFeatureError` at the access | § 5 |
+| `Alignment(indent=1.5)` (also `relativeIndent`, `readingOrder`) assigned to a cell | written as given | `UnsupportedFeatureError`, nothing changed | the native writes integers |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`

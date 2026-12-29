@@ -838,3 +838,52 @@ fn a_copy_whose_probe_refuses_a_later_structural_op_is_held_to_p() {
     p.finish();
     assert_eq!(super::held_to_p(), held + 1);
 }
+
+/// #792: a Base with a copy of formula cells meets the calcChain and flag clauses against itself,
+/// so oracle 1 compares them on such a case instead of waiving them.
+#[test]
+fn a_base_with_copied_formulas_waives_no_clause() {
+    let mut p = Pair::new(&super::fixtures::oracle_workbook("A1:C5"));
+    p.step(copy(1, "Cp", 2)).expect("the copy is accepted");
+    let base = p.base_doc().expect("the probe accepts the copy");
+    assert_eq!(predicates::check_docs(&base, &base, &SideRecord::new(Who::Journal)), Ok(Vec::new()));
+    assert!(base.formula_cells(true).len() > base.formula_set().len(), "the copy holds formulas");
+    p.finish();
+}
+
+/// PR #816 M1: a calcChain kept after a copy of formula cells is caught by the formula set
+/// alone (no structural record), as on main: the Base's side leaves the copies out.
+#[test]
+fn a_calc_chain_kept_after_a_copy_of_formulas_is_caught() {
+    let mut p = Pair::new(&super::fixtures::oracle_workbook("A1:C5"));
+    p.step(copy(1, "Cp", 2)).expect("the copy is accepted");
+    let mut out = Doc::of_model(&p.finish().seq, &p.model);
+    assert!(out.calc_chain.is_none(), "the copy removes calcChain");
+    out.calc_chain = Doc::of(&p.base).calc_chain;
+    assert!(out.calc_chain.is_some(), "the fixture has a calcChain");
+    let base = p.base_doc().expect("the probe accepts the copy");
+    let e = predicates::p_calc_chain(&base, &out, &SideRecord::new(Who::Sequential)).unwrap_err();
+    assert!(e.contains("formula-cell set changed"), "{e}");
+}
+
+/// PR #816 m1: oracle 1 judges `cache/flag` on a case with a copy, apart from what the product
+/// does: the copy's `A1` with its `<v>` taken out by hand is an unwritten strip without the flag.
+/// A write on the source after the copy does not make the copy's cell written.
+#[test]
+fn the_flag_clause_is_judged_on_a_copy() {
+    let source_a1 = OpInput { sheet: 1, kind: OpKind::Cell { at: CellIndex { row: 0, col: 0 }, call: CellCall::Formula("1+1".into()) } };
+    for after in [None, Some(source_a1)] {
+        let mut p = Pair::new(&super::fixtures::oracle_workbook("A1:C5"));
+        p.step(copy(1, "Cp", 2)).expect("the copy is accepted");
+        if let Some(op) = after.clone() {
+            p.step(op).expect("the write is accepted");
+        }
+        let seq = p.finish().seq;
+        let wb = Workbook::from_bytes(seq.clone()).unwrap();
+        let part = wb.sheets[wb.sheet_index("Cp").unwrap()].part.clone().unwrap();
+        let edited = rezip_replace(&seq, part.trim_start_matches('/'), "<f>Sheet1!A1+1</f><v>2</v>", "<f>Sheet1!A1+1</f>");
+        let base = p.base_doc().expect("the probe accepts the copy");
+        let e = predicates::check_side_with(&base, &edited, &p.seq_rec, &p.model).unwrap_err();
+        assert!(e.starts_with("[cache/flag]") && e.contains("unwritten strip true"), "{after:?}: {e}");
+    }
+}

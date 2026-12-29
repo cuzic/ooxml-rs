@@ -19,10 +19,7 @@ use crate::UsedRange;
 use crate::journal::commit::SaveMutant;
 
 fn cases() -> u32 {
-    std::env::var("OOXML_J3C_CASES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(256)
+    crate::journal::tests::case_count("OOXML_J3C_CASES", 256)
 }
 
 /// The sheets of every fixture (`Sheet1`, `Sheet2`).
@@ -476,6 +473,9 @@ fn a_dropped_l2_op_on_one_side_is_seen() {
 /// accepted structural ones in L2, and a second session after a non-empty first.
 #[test]
 fn the_generators_reach_refusals_and_structural_ops_in_the_second_session() {
+    if crate::journal::tests::skip_in_pr("the_generators_reach_refusals_and_structural_ops_in_the_second_session") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();

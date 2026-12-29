@@ -75,6 +75,7 @@ mod effective;
 mod error;
 pub mod fields;
 mod insert_field;
+mod toc;
 #[cfg(test)]
 mod test_package;
 mod format;
@@ -86,6 +87,7 @@ mod replace;
 mod revisions;
 mod story;
 mod structure;
+mod settings;
 mod styles;
 mod tables;
 mod text;
@@ -105,6 +107,7 @@ pub use error::{Error, Result};
 pub use error::__surface_kinds;
 pub use fields::Operation;
 pub use insert_field::FieldSpec;
+pub use toc::{TocContent, TocEntry, TocSpec, TocSwitches};
 pub use notes::NoteId;
 pub use numbering::{AbstractNumId, LevelSpec, LevelSuffix, ListTemplate, NumId, NumberFormat};
 pub use format::{

@@ -14726,6 +14726,58 @@ impl<'a> NumberingLevelReferenceViewMut<'a> {
         self.0.remove_attr(NumberingLevelReference::ATTR_W_VAL)
     }
 }
+/// `w:CT_NonNegativeShort/w:defaultTabStop` — Distance Between Automatic Tab Stops.
+#[derive(Debug)]
+pub enum DefaultTabStop {}
+impl DefaultTabStop {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for DefaultTabStop {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "defaultTabStop");
+    const SDK_NAME: &'static str = "w:CT_NonNegativeShort/w:defaultTabStop";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: DefaultTabStop::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::Int16,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`DefaultTabStop`].
+#[derive(Clone, Debug)]
+pub struct DefaultTabStopView<'a>(pub ooxml_core::Lens<'a, DefaultTabStop>);
+impl<'a> DefaultTabStopView<'a> {
+    /// `w:val` — val
+    pub fn val(&self) -> Result<Option<i16>, ooxml_core::AttrError> {
+        self.0.attr_parsed(DefaultTabStop::ATTR_W_VAL, ooxml_core::value::parse_i16)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`DefaultTabStop`]. Reads go through [`DefaultTabStopViewMut::as_view`].
+#[derive(Debug)]
+pub struct DefaultTabStopViewMut<'a>(pub ooxml_core::LensMut<'a, DefaultTabStop>);
+impl<'a> DefaultTabStopViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> DefaultTabStopView<'_> {
+        DefaultTabStopView(self.0.as_lens())
+    }
+    /// Sets `w:val` — val
+    pub fn set_val(&mut self, v: i16) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i16(
+            v,
+            |s| self.0.set_attr(DefaultTabStop::ATTR_W_VAL, s),
+        )
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(DefaultTabStop::ATTR_W_VAL)
+    }
+}
 /// `w:CT_Num/w:num` — Numbering Definition Instance.
 #[derive(Debug)]
 pub enum NumberingInstance {}
@@ -15523,6 +15575,60 @@ impl<'a> CapsViewMut<'a> {
         self.0.remove_attr(Caps::ATTR_W_VAL)
     }
 }
+/// `w:CT_OnOff/w:docPartUnique` — Built-In Document Part.
+#[derive(Debug)]
+pub enum DocPartUnique {}
+impl DocPartUnique {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for DocPartUnique {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "docPartUnique");
+    const SDK_NAME: &'static str = "w:CT_OnOff/w:docPartUnique";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: DocPartUnique::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`DocPartUnique`].
+#[derive(Clone, Debug)]
+pub struct DocPartUniqueView<'a>(pub ooxml_core::Lens<'a, DocPartUnique>);
+impl<'a> DocPartUniqueView<'a> {
+    /// `w:val` — On/Off Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                DocPartUnique::ATTR_W_VAL,
+                "true",
+                ooxml_core::value::parse_on_off,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`DocPartUnique`]. Reads go through [`DocPartUniqueViewMut::as_view`].
+#[derive(Debug)]
+pub struct DocPartUniqueViewMut<'a>(pub ooxml_core::LensMut<'a, DocPartUnique>);
+impl<'a> DocPartUniqueViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> DocPartUniqueView<'_> {
+        DocPartUniqueView(self.0.as_lens())
+    }
+    /// Sets `w:val` — On/Off Value (default `true`)
+    pub fn set_val(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(DocPartUnique::ATTR_W_VAL, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(DocPartUnique::ATTR_W_VAL)
+    }
+}
 /// `w:CT_OnOff/w:dstrike` — Defines the DoubleStrike Class.
 #[derive(Debug)]
 pub enum DoubleStrike {}
@@ -15575,6 +15681,60 @@ impl<'a> DoubleStrikeViewMut<'a> {
     /// Removes `w:val`.
     pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(DoubleStrike::ATTR_W_VAL)
+    }
+}
+/// `w:CT_OnOff/w:evenAndOddHeaders` — Different Even/Odd Page Headers and Footers.
+#[derive(Debug)]
+pub enum EvenAndOddHeaders {}
+impl EvenAndOddHeaders {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for EvenAndOddHeaders {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "evenAndOddHeaders");
+    const SDK_NAME: &'static str = "w:CT_OnOff/w:evenAndOddHeaders";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: EvenAndOddHeaders::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::OnOff,
+            default: Some("true"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`EvenAndOddHeaders`].
+#[derive(Clone, Debug)]
+pub struct EvenAndOddHeadersView<'a>(pub ooxml_core::Lens<'a, EvenAndOddHeaders>);
+impl<'a> EvenAndOddHeadersView<'a> {
+    /// `w:val` — On/Off Value (default `true`)
+    pub fn val(&self) -> Result<bool, ooxml_core::AttrError> {
+        self.0
+            .attr_parsed_or(
+                EvenAndOddHeaders::ATTR_W_VAL,
+                "true",
+                ooxml_core::value::parse_on_off,
+            )
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`EvenAndOddHeaders`]. Reads go through [`EvenAndOddHeadersViewMut::as_view`].
+#[derive(Debug)]
+pub struct EvenAndOddHeadersViewMut<'a>(pub ooxml_core::LensMut<'a, EvenAndOddHeaders>);
+impl<'a> EvenAndOddHeadersViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> EvenAndOddHeadersView<'_> {
+        EvenAndOddHeadersView(self.0.as_lens())
+    }
+    /// Sets `w:val` — On/Off Value (default `true`)
+    pub fn set_val(&mut self, v: bool) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(EvenAndOddHeaders::ATTR_W_VAL, ooxml_core::value::format_bool(v))
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(EvenAndOddHeaders::ATTR_W_VAL)
     }
 }
 /// `w:CT_OnOff/w:i` — Defines the Italic Class.
@@ -27768,6 +27928,96 @@ impl<'a> SdtDateMappingTypeViewMut<'a> {
         self.0.remove_attr(SdtDateMappingType::ATTR_W_VAL)
     }
 }
+/// `w:CT_SdtDocPart/w:docPartObj` — Defines the SdtContentDocPartObject Class.
+#[derive(Debug)]
+pub enum SdtContentDocPartObject {}
+impl ooxml_core::ElementSpec for SdtContentDocPartObject {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "docPartObj");
+    const SDK_NAME: &'static str = "w:CT_SdtDocPart/w:docPartObj";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "docPartGallery")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "docPartCategory")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_W, "docPartUnique")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<SdtContentDocPartObject> for DocPartUnique {}
+impl ooxml_core::ChildOf<SdtContentDocPartObject> for DocPartGallery {}
+/// Read-only view of [`SdtContentDocPartObject`].
+#[derive(Clone, Debug)]
+pub struct SdtContentDocPartObjectView<'a>(
+    pub ooxml_core::Lens<'a, SdtContentDocPartObject>,
+);
+impl<'a> SdtContentDocPartObjectView<'a> {
+    /// First `w:docPartUnique` child.
+    pub fn doc_part_unique(&self) -> Option<DocPartUniqueView<'a>> {
+        self.0.child::<DocPartUnique>().map(DocPartUniqueView)
+    }
+    /// First `w:docPartGallery` child.
+    pub fn doc_part_gallery(&self) -> Option<DocPartGalleryView<'a>> {
+        self.0.child::<DocPartGallery>().map(DocPartGalleryView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`SdtContentDocPartObject`]. Reads go through [`SdtContentDocPartObjectViewMut::as_view`].
+#[derive(Debug)]
+pub struct SdtContentDocPartObjectViewMut<'a>(
+    pub ooxml_core::LensMut<'a, SdtContentDocPartObject>,
+);
+impl<'a> SdtContentDocPartObjectViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> SdtContentDocPartObjectView<'_> {
+        SdtContentDocPartObjectView(self.0.as_lens())
+    }
+    /// First `w:docPartUnique` child, mutably.
+    pub fn doc_part_unique_mut(&mut self) -> Option<DocPartUniqueViewMut<'_>> {
+        self.0.child_mut::<DocPartUnique>().map(DocPartUniqueViewMut)
+    }
+    /// Existing `w:docPartUnique` child, or a new one in schema position.
+    pub fn get_or_insert_doc_part_unique(
+        &mut self,
+    ) -> Result<DocPartUniqueViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<DocPartUnique>().map(DocPartUniqueViewMut)
+    }
+    /// Removes the first `w:docPartUnique` child.
+    pub fn remove_doc_part_unique(&mut self) -> bool {
+        self.0.remove::<DocPartUnique>()
+    }
+    /// First `w:docPartGallery` child, mutably.
+    pub fn doc_part_gallery_mut(&mut self) -> Option<DocPartGalleryViewMut<'_>> {
+        self.0.child_mut::<DocPartGallery>().map(DocPartGalleryViewMut)
+    }
+    /// Existing `w:docPartGallery` child, or a new one in schema position.
+    pub fn get_or_insert_doc_part_gallery(
+        &mut self,
+    ) -> Result<DocPartGalleryViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<DocPartGallery>().map(DocPartGalleryViewMut)
+    }
+    /// Removes the first `w:docPartGallery` child.
+    pub fn remove_doc_part_gallery(&mut self) -> bool {
+        self.0.remove::<DocPartGallery>()
+    }
+}
 /// `w:CT_SdtDropDownList/w:dropDownList` — Defines the SdtContentDropDownList Class.
 #[derive(Debug)]
 pub enum SdtContentDropDownList {}
@@ -27985,6 +28235,7 @@ impl ooxml_core::ChildOf<SdtProperties> for ShowingPlaceholder {}
 impl ooxml_core::ChildOf<SdtProperties> for RunProperties {}
 impl ooxml_core::ChildOf<SdtProperties> for SdtContentComboBox {}
 impl ooxml_core::ChildOf<SdtProperties> for SdtContentDate {}
+impl ooxml_core::ChildOf<SdtProperties> for SdtContentDocPartObject {}
 impl ooxml_core::ChildOf<SdtProperties> for SdtContentDropDownList {}
 impl ooxml_core::ChildOf<SdtProperties> for SdtContentText {}
 impl ooxml_core::ChildOf<SdtProperties> for SdtAlias {}
@@ -28030,6 +28281,12 @@ impl<'a> SdtPropertiesView<'a> {
     /// `w:date` children in document order.
     pub fn sdt_content_date_iter(&self) -> impl Iterator<Item = SdtContentDateView<'a>> {
         self.0.children::<SdtContentDate>().map(SdtContentDateView)
+    }
+    /// `w:docPartObj` children in document order.
+    pub fn sdt_content_doc_part_object_iter(
+        &self,
+    ) -> impl Iterator<Item = SdtContentDocPartObjectView<'a>> {
+        self.0.children::<SdtContentDocPartObject>().map(SdtContentDocPartObjectView)
     }
     /// `w:dropDownList` children in document order.
     pub fn sdt_content_drop_down_list_iter(
@@ -28138,6 +28395,19 @@ impl<'a> SdtPropertiesViewMut<'a> {
     /// Removes the first `w:date` child.
     pub fn remove_sdt_content_date(&mut self) -> bool {
         self.0.remove::<SdtContentDate>()
+    }
+    /// First `w:docPartObj` child matching `pred`, mutably.
+    pub fn sdt_content_doc_part_object_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<SdtContentDocPartObjectViewMut<'_>> {
+        self.0
+            .child_mut_by::<SdtContentDocPartObject>(pred)
+            .map(SdtContentDocPartObjectViewMut)
+    }
+    /// Removes the first `w:docPartObj` child.
+    pub fn remove_sdt_content_doc_part_object(&mut self) -> bool {
+        self.0.remove::<SdtContentDocPartObject>()
     }
     /// First `w:dropDownList` child matching `pred`, mutably.
     pub fn sdt_content_drop_down_list_mut_by(
@@ -29672,6 +29942,8 @@ impl ooxml_core::ElementSpec for Settings {
 impl ooxml_core::ChildOf<Settings> for DocumentProtection {}
 impl ooxml_core::ChildOf<Settings> for EndnoteDocumentWideProperties {}
 impl ooxml_core::ChildOf<Settings> for FootnoteDocumentWideProperties {}
+impl ooxml_core::ChildOf<Settings> for DefaultTabStop {}
+impl ooxml_core::ChildOf<Settings> for EvenAndOddHeaders {}
 impl ooxml_core::ChildOf<Settings> for TrackRevisions {}
 impl ooxml_core::ChildOf<Settings> for UpdateFieldsOnOpen {}
 /// Read-only view of [`Settings`].
@@ -29697,6 +29969,14 @@ impl<'a> SettingsView<'a> {
         self.0
             .child::<FootnoteDocumentWideProperties>()
             .map(FootnoteDocumentWidePropertiesView)
+    }
+    /// First `w:defaultTabStop` child.
+    pub fn default_tab_stop(&self) -> Option<DefaultTabStopView<'a>> {
+        self.0.child::<DefaultTabStop>().map(DefaultTabStopView)
+    }
+    /// First `w:evenAndOddHeaders` child.
+    pub fn even_and_odd_headers(&self) -> Option<EvenAndOddHeadersView<'a>> {
+        self.0.child::<EvenAndOddHeaders>().map(EvenAndOddHeadersView)
     }
     /// First `w:trackRevisions` child.
     pub fn track_revisions(&self) -> Option<TrackRevisionsView<'a>> {
@@ -30526,6 +30806,55 @@ impl<'a> DateFormatViewMut<'a> {
     /// Removes `w:val`.
     pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(DateFormat::ATTR_W_VAL)
+    }
+}
+/// `w:CT_String/w:docPartGallery` — Document Part Gallery Filter.
+#[derive(Debug)]
+pub enum DocPartGallery {}
+impl DocPartGallery {
+    /// `w:val`
+    pub const ATTR_W_VAL: ooxml_core::QName = ooxml_core::QName::new(NS_W, "val");
+}
+impl ooxml_core::ElementSpec for DocPartGallery {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_W, "docPartGallery");
+    const SDK_NAME: &'static str = "w:CT_String/w:docPartGallery";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: DocPartGallery::ATTR_W_VAL,
+            ty: ooxml_core::SimpleType::String,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`DocPartGallery`].
+#[derive(Clone, Debug)]
+pub struct DocPartGalleryView<'a>(pub ooxml_core::Lens<'a, DocPartGallery>);
+impl<'a> DocPartGalleryView<'a> {
+    /// `w:val` — String Value
+    pub fn val(&self) -> Option<&'a str> {
+        self.0.attr(DocPartGallery::ATTR_W_VAL)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`DocPartGallery`]. Reads go through [`DocPartGalleryViewMut::as_view`].
+#[derive(Debug)]
+pub struct DocPartGalleryViewMut<'a>(pub ooxml_core::LensMut<'a, DocPartGallery>);
+impl<'a> DocPartGalleryViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> DocPartGalleryView<'_> {
+        DocPartGalleryView(self.0.as_lens())
+    }
+    /// Sets `w:val` — String Value
+    pub fn set_val(&mut self, v: &str) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(DocPartGallery::ATTR_W_VAL, v)
+    }
+    /// Removes `w:val`.
+    pub fn remove_val(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(DocPartGallery::ATTR_W_VAL)
     }
 }
 /// `w:CT_String/w:pStyle` — Defines the ParagraphStyleId Class.
@@ -36635,6 +36964,7 @@ const _: () = ooxml_core::schema::assert_spec::<AbstractNumId>();
 const _: () = ooxml_core::schema::assert_spec::<NumberingId>();
 const _: () = ooxml_core::schema::assert_spec::<StartNumberingValue>();
 const _: () = ooxml_core::schema::assert_spec::<NumberingLevelReference>();
+const _: () = ooxml_core::schema::assert_spec::<DefaultTabStop>();
 const _: () = ooxml_core::schema::assert_spec::<NumberingInstance>();
 const _: () = ooxml_core::schema::assert_child::<NumberingInstance, AbstractNumId>();
 const _: () = ooxml_core::schema::assert_child::<NumberingInstance, LevelOverride>();
@@ -36659,7 +36989,9 @@ const _: () = ooxml_core::schema::assert_spec::<Bold>();
 const _: () = ooxml_core::schema::assert_spec::<BoldComplexScript>();
 const _: () = ooxml_core::schema::assert_spec::<BiDi>();
 const _: () = ooxml_core::schema::assert_spec::<Caps>();
+const _: () = ooxml_core::schema::assert_spec::<DocPartUnique>();
 const _: () = ooxml_core::schema::assert_spec::<DoubleStrike>();
+const _: () = ooxml_core::schema::assert_spec::<EvenAndOddHeaders>();
 const _: () = ooxml_core::schema::assert_spec::<Italic>();
 const _: () = ooxml_core::schema::assert_spec::<ItalicComplexScript>();
 const _: () = ooxml_core::schema::assert_spec::<IsLegalNumberingStyle>();
@@ -37295,6 +37627,15 @@ const _: () = ooxml_core::schema::assert_child::<SdtContentDate, LanguageId>();
 const _: () = ooxml_core::schema::assert_child::<SdtContentDate, SdtDateMappingType>();
 const _: () = ooxml_core::schema::assert_child::<SdtContentDate, DateFormat>();
 const _: () = ooxml_core::schema::assert_spec::<SdtDateMappingType>();
+const _: () = ooxml_core::schema::assert_spec::<SdtContentDocPartObject>();
+const _: () = ooxml_core::schema::assert_child::<
+    SdtContentDocPartObject,
+    DocPartUnique,
+>();
+const _: () = ooxml_core::schema::assert_child::<
+    SdtContentDocPartObject,
+    DocPartGallery,
+>();
 const _: () = ooxml_core::schema::assert_spec::<SdtContentDropDownList>();
 const _: () = ooxml_core::schema::assert_child::<SdtContentDropDownList, ListItem>();
 const _: () = ooxml_core::schema::assert_spec::<ListItem>();
@@ -37307,6 +37648,10 @@ const _: () = ooxml_core::schema::assert_child::<SdtProperties, ShowingPlacehold
 const _: () = ooxml_core::schema::assert_child::<SdtProperties, RunProperties>();
 const _: () = ooxml_core::schema::assert_child::<SdtProperties, SdtContentComboBox>();
 const _: () = ooxml_core::schema::assert_child::<SdtProperties, SdtContentDate>();
+const _: () = ooxml_core::schema::assert_child::<
+    SdtProperties,
+    SdtContentDocPartObject,
+>();
 const _: () = ooxml_core::schema::assert_child::<
     SdtProperties,
     SdtContentDropDownList,
@@ -37344,6 +37689,8 @@ const _: () = ooxml_core::schema::assert_child::<
     Settings,
     FootnoteDocumentWideProperties,
 >();
+const _: () = ooxml_core::schema::assert_child::<Settings, DefaultTabStop>();
+const _: () = ooxml_core::schema::assert_child::<Settings, EvenAndOddHeaders>();
 const _: () = ooxml_core::schema::assert_child::<Settings, TrackRevisions>();
 const _: () = ooxml_core::schema::assert_child::<Settings, UpdateFieldsOnOpen>();
 const _: () = ooxml_core::schema::assert_spec::<Shading>();
@@ -37364,6 +37711,7 @@ const _: () = ooxml_core::schema::assert_child::<SimpleField, SimpleField>();
 const _: () = ooxml_core::schema::assert_spec::<SpacingBetweenLines>();
 const _: () = ooxml_core::schema::assert_spec::<SdtAlias>();
 const _: () = ooxml_core::schema::assert_spec::<DateFormat>();
+const _: () = ooxml_core::schema::assert_spec::<DocPartGallery>();
 const _: () = ooxml_core::schema::assert_spec::<ParagraphStyleId>();
 const _: () = ooxml_core::schema::assert_spec::<Tag>();
 const _: () = ooxml_core::schema::assert_spec::<BasedOn>();

@@ -55,6 +55,11 @@ pub fn writable() -> impl Iterator<Item = &'static str> {
     openable().filter(|f| !GATED.contains(f))
 }
 
+/// #739 step 7: `OOXML_FULL_ORACLES=1` (a push to main) runs the heavy oracles in full; a pull request does not.
+pub fn full_run() -> bool {
+    std::env::var_os("OOXML_FULL_ORACLES").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
 pub fn fixture(stem: &str) -> Vec<u8> {
     std::fs::read(format!("{DIR}/{stem}.docx")).unwrap_or_else(|e| panic!("{stem}: {e}"))
 }

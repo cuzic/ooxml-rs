@@ -1271,3 +1271,96 @@ fn extended_format_replacement_and_defaults() {
         "<w:pPrDefault><w:pPr/></w:pPrDefault></w:docDefaults>",
     )), "{xml}");
 }
+
+#[test]
+fn settings_header_locality() {
+    for (old, read) in [
+        ("", None),
+        ("<w:evenAndOddHeaders/>", Some(true)),
+        ("<w:evenAndOddHeaders w:val='1'/>", Some(true)),
+        ("<w:evenAndOddHeaders w:val='true'/>", Some(true)),
+        ("<w:evenAndOddHeaders w:val='on'/>", Some(true)),
+        ("<w:evenAndOddHeaders w:val='0'/>", Some(false)),
+        ("<w:evenAndOddHeaders w:val='false'/>", Some(false)),
+        ("<w:evenAndOddHeaders w:val='off'/>", Some(false)),
+    ] {
+        for on in [true, false] {
+            let inner = |flag: &str| format!("<w:defaultTabStop w:val='720'/>{flag}<w:compat />");
+            let mut doc = open_with("<w:p/>", None, Some(&inner(old)));
+            assert_eq!(doc.even_and_odd_headers(), read);
+            let before = doc.to_bytes().unwrap();
+            doc.set_even_and_odd_headers(on).unwrap();
+            assert_eq!(doc.even_and_odd_headers(), Some(on));
+            let out = doc.to_bytes().unwrap();
+            if read == Some(on) {
+                assert_eq!(out, before);
+            } else {
+                let flag = if on { "<w:evenAndOddHeaders/>" } else { r#"<w:evenAndOddHeaders w:val="false"/>"# };
+                assert_eq!(part(&out, "word/settings.xml"), story_xml("settings", &inner(flag)).as_bytes());
+            }
+            assert_eq!(Document::from_bytes(out).unwrap().even_and_odd_headers(), Some(on));
+        }
+    }
+}
+
+#[test]
+fn settings_tab_stop() {
+    let mut doc = open_with("<w:p/>", None, Some("<w:evenAndOddHeaders />"));
+    assert_eq!(doc.default_tab_stop(), None);
+    for n in [720, 0, u32::MAX] {
+        doc.set_default_tab_stop(n).unwrap();
+        let out = doc.to_bytes().unwrap();
+        let inner = format!(r#"<w:defaultTabStop w:val="{n}"/><w:evenAndOddHeaders />"#);
+        assert_eq!(part(&out, "word/settings.xml"), story_xml("settings", &inner).as_bytes());
+        doc = Document::from_bytes(out).unwrap();
+        assert_eq!(doc.default_tab_stop(), Some(n));
+    }
+    let mut doc = open_with("<w:p/>", None, Some("<w:defaultTabStop w:val='0720'/>"));
+    let before = doc.to_bytes().unwrap();
+    doc.set_default_tab_stop(720).unwrap();
+    assert_eq!(doc.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn settings_displayed() {
+    let body = r#"<w:p/><w:sectPr><w:headerReference w:type="even" r:id="rIdX0"/></w:sectPr>"#;
+    let mut doc = Document::from_bytes(package(&document_xml(body), &[
+        ("header", "header1.xml", &story_xml("hdr", "<w:p/>")),
+        ("settings", "settings.xml", &story_xml("settings", "")),
+    ])).unwrap();
+    let displayed = |d: &Document| d.stories().nth(1).unwrap().sections()[0].displayed;
+    assert!(!displayed(&doc));
+    for on in [true, false] {
+        doc.set_even_and_odd_headers(on).unwrap();
+        assert_eq!(displayed(&doc), on);
+        // M1 (PR #801): adding a header/footer recomputes every story's sections from the stored flag.
+        doc.add_footer(0, ooxml_docx::HeaderFooterType::Default).unwrap();
+        assert_eq!(displayed(&doc), on);
+    }
+}
+
+#[test]
+fn settings_refusals() {
+    for header in [true, false] {
+        let write = |d: &mut Document| if header { d.set_even_and_odd_headers(true) } else { d.set_default_tab_stop(720) };
+        let check = |s: &str| refused(&mut open_with("<w:p/>", None, Some(s)), write);
+        assert_matches!(refused(&mut open("<w:p/>"), write), Error::NoSettingsPart);
+        let two = package(&document_xml("<w:p/>"), &[
+            ("settings", "settings.xml", &story_xml("settings", "")),
+            ("settings", "settings2.xml", &story_xml("settings", "")),
+        ]);
+        assert_matches!(refused(&mut Document::from_bytes(two).unwrap(), write), Error::AmbiguousSettings);
+        let default_ns = format!(r#"<settings xmlns="{W_NS}"><zoom/></settings>"#);
+        let bytes = package(&document_xml("<w:p/>"), &[("settings", "settings.xml", &default_ns)]);
+        assert_matches!(refused(&mut Document::from_bytes(bytes).unwrap(), write), Error::Core(CoreError::NamespaceNotInScope(_)));
+        let tag = if header { "evenAndOddHeaders" } else { "defaultTabStop" };
+        assert_matches!(check(&format!("<w:{tag}/><w:{tag}/>")), Error::DuplicateSetting { .. });
+        assert_matches!(check("<w:compat/><w:hyphenationZone/>"), Error::Core(CoreError::UnresolvedSibling(_)));
+        assert_matches!(check("<w:trackRevisions/>"), Error::TrackRevisionsOn);
+        assert_matches!(check("<w:documentProtection w:edit='forms' w:enforcement='1'/>"), Error::DocumentProtected { .. });
+        let mut doc = open_with("<w:p><w:fldSimple w:instr='PAGEREF bm'/></w:p>", None, Some(""));
+        assert_matches!(refused(&mut doc, write), Error::StaleFieldRisk { .. });
+        doc.enable_update_fields_on_open().unwrap();
+        write(&mut doc).unwrap();
+    }
+}

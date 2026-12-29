@@ -4,8 +4,8 @@
 
 use std::collections::BTreeSet;
 
-use ooxml_core::{ElementSpec, QName, RawNode, XmlDocument};
-use ooxml_schema::wml::{NS_W, Settings, UpdateFieldsOnOpen};
+use ooxml_core::{QName, RawNode, XmlDocument};
+use ooxml_schema::wml::{NS_W, UpdateFieldsOnOpen};
 
 use crate::document::Document;
 use crate::error::{Error, Result};
@@ -272,35 +272,9 @@ impl Document {
     /// default namespace.
     pub fn enable_update_fields_on_open(&mut self) -> Result<()> {
         self.write_gate_w1_w3()?;
-        let name = match &self.settings_parts[..] {
-            [] => return Err(Error::NoSettingsPart),
-            [one] => one.clone(),
-            _ => return Err(Error::AmbiguousSettings),
-        };
-        let xml = self.pkg.xml_part_mut(&name)?;
-        let mut settings = xml.lens_mut::<Settings>()?;
-        let found: Vec<bool> = settings
-            .node()
-            .elements()
-            .filter(|e| e.is(UpdateFieldsOnOpen::QNAME))
-            .map(|e| e.attr(w("val")).is_none_or(|v| ooxml_core::value::parse_on_off(v) == Some(true)))
-            .collect();
-        match found[..] {
-            [] => {
-                let idx = crate::format::slot_index::<Settings>(settings.node(), UpdateFieldsOnOpen::QNAME);
-                settings.check_insert_at::<UpdateFieldsOnOpen>(idx)?;
-                if !crate::format::wml_prefix_in_scope(settings.node(), &[]) {
-                    return Err(Error::Core(ooxml_core::Error::NamespaceNotInScope(NS_W.into())));
-                }
-                settings.insert::<UpdateFieldsOnOpen>()?.set_attr(w("val"), "true")?;
-            }
-            [on] => {
-                if !on {
-                    settings.child_mut::<UpdateFieldsOnOpen>().expect("exists").set_attr(w("val"), "true")?;
-                }
-            }
-            _ => return Err(Error::DuplicateSetting { name: "w:updateFields" }),
-        }
+        self.write_setting::<UpdateFieldsOnOpen>("w:updateFields", Some("true"), |val| {
+            val.is_none_or(|v| ooxml_core::value::parse_on_off(v) == Some(true))
+        })?;
         self.fields_opt_in = true;
         self.update_fields = Some(true);
         Ok(())
