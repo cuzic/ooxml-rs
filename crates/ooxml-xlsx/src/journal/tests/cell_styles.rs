@@ -171,3 +171,13 @@ fn declared_font_refusals_leave_the_save_byte_identical() {
     assert!(j.set_declared_font(SheetRef::Index(0), &cells, &f).is_err());
     assert_eq!(j.to_bytes().unwrap(), before);
 }
+
+/// ADR-0039 M2 S-R: `default_cell_style` is `cellXfs[0]` as `cell_styles` reads a cell with `s=0`.
+#[test]
+fn default_cell_style_is_the_first_xf() {
+    let mut j = crate::Journal::from_bytes(base()).unwrap();
+    let first = row1(&mut j, 0).remove(0).unwrap();
+    assert_eq!(j.default_cell_style(SheetRef::Index(0)).unwrap(), first);
+    let second = row1(&mut j, 1).remove(1).unwrap();
+    assert_ne!(j.default_cell_style(SheetRef::Index(0)).unwrap(), second, "cellXfs[1] has another font");
+}

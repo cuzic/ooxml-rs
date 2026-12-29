@@ -593,6 +593,13 @@ impl Workbook {
         Ok(rows.into_any())
     }
 
+    // ADR-0039 M2 S-R: the style dict of `cellXfs[0]` (a cell with no stored element reads as this).
+    fn default_cell_style<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let st = self.on_sheet(py, &sheet, |j| j.default_cell_style(sheet.as_ref()))?;
+        crate::cell_styles::to_py(py, &Some(st))
+    }
+
     // ADR-0039 G-R2: merged ranges as A1 refs.
     fn merged_ranges(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
         let sheet = SheetArg::parse(sheet)?;

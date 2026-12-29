@@ -107,6 +107,8 @@ class Workbook:
     # A group the Rust types cannot represent is the string "not_expressible". colors:
     # {"rgb": "AARRGGBB"} | {"theme": int, "tint": float} | {"indexed": int} | {"auto": True}.
     def cell_styles(self, sheet: _Sheet, ref: _Range) -> list[list[dict[str, Any] | None]]: ...
+    # ADR-0039 M2 S-R: the style dict of cellXfs[0], what a cell with no stored element reads as (same shape as cell_styles)
+    def default_cell_style(self, sheet: _Sheet) -> dict[str, Any]: ...
     # ADR-0039 G-W1b, G-W6
     def set_alignment(
         self,
