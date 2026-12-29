@@ -1072,6 +1072,32 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   unspecified/`true`/`false`, plus `stream()`) is verified through real Wasm by
   reading each ZIP entry's method.
 
+### M1 unit 17 (blank-deck theme and body sizes)
+
+- Blank builds (`base: null`) restyle master 0 to PptxGenJS 4.0.1 before the
+  plan is applied: the theme colour scheme takes the `src/gen-xml.ts:1770`
+  values (dk2 `44546A`, lt2 `E7E6E6`, accent1 `4472C4`, accent2 `ED7D31`,
+  accent3 `A5A5A5`, accent4 `FFC000`, accent5 `5B9BD5`, accent6 `70AD47`,
+  hlink `0563C1`, folHlink `954F72`) through the existing
+  `master_theme_mut(0)` → `set_color`, and the master body style takes the
+  `src/gen-xml.ts:1639-1649` sizes (lvl1 3200, lvl2 2800, lvl3 2400, lvl4–9
+  2000) through the new `Presentation::set_master_text_size` (ADR-0012
+  note). There is no plan field and no JS change: the restyle is part of
+  blank-deck creation.
+- Left unwritten because they already equal PptxGenJS's: dk1 (sysClr
+  `windowText`/`000000`), lt1 (sysClr `window`/`FFFFFF`), title lvl1 (4400)
+  and other lvl1 (1800).
+- Loaded decks are never restyled: `load` → `write` with a plan that adds
+  nothing still returns bytes identical to the base, and added slides leave
+  the base's theme and master parts byte-identical (§4 locality).
+- This resolves the §8 S1b note's "Inherited styles" candidate for blank
+  decks: output that inherits a scheme colour or the body size now renders
+  the same as PptxGenJS's. Known differences remaining for the harness's
+  known-differences list: non-size body-style properties (bullet glyphs,
+  indents, spacing) still follow the template, as do the title/other
+  styles' non-size properties; per the owner decision of 2026-12-28 only
+  rendering-visible differences are matched.
+
 ### M1 unit 16 (single-file entry and installed-tarball checks)
 
 - **Export name (Q3 note 3, fixed).** `./pptxgenjs/bundle` serves

@@ -3,6 +3,7 @@ use ooxml_core::EnumType;
 use ooxml_pptx::{
     AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineSpec, NewOptions,
     Presentation, Rect, RunFill, RunFormat, ShapeFill, ShapeRef, SlideMut, TabStop,
+    TextStyleKind, ThemeColor, ThemeColorSlot,
 };
 use ooxml_schema::pml::PlaceholderShape;
 use serde::Serialize;
@@ -327,6 +328,48 @@ fn resolve<'a>(info: &'a DeckInfo, slide: &Slide, path: &str) -> Result<&'a Layo
     Ok(&layout.layout)
 }
 
+/// Restyle a blank deck's master 0 to PptxGenJS 4.0.1's output (ADR-0037
+/// M1 unit 17): the built-in template's theme colours (`src/gen-xml.ts:1770`)
+/// and body level sizes (`src/gen-xml.ts:1639-1649`) differ from what `new
+/// pptxgen()` writes, so text that inherits them would render differently.
+/// Loaded decks keep their own styles and are never touched here.
+fn blank_defaults(pres: &mut Presentation) -> Result<()> {
+    {
+        let mut theme = pres.master_theme_mut(0).at("/presentation")?;
+        // dk1 (sysClr windowText/000000) and lt1 (sysClr window/FFFFFF)
+        // already equal the template's and are left unwritten.
+        for (slot, rgb) in [
+            (ThemeColorSlot::Dk2, [0x44, 0x54, 0x6A]),
+            (ThemeColorSlot::Lt2, [0xE7, 0xE6, 0xE6]),
+            (ThemeColorSlot::Accent1, [0x44, 0x72, 0xC4]),
+            (ThemeColorSlot::Accent2, [0xED, 0x7D, 0x31]),
+            (ThemeColorSlot::Accent3, [0xA5, 0xA5, 0xA5]),
+            (ThemeColorSlot::Accent4, [0xFF, 0xC0, 0x00]),
+            (ThemeColorSlot::Accent5, [0x5B, 0x9B, 0xD5]),
+            (ThemeColorSlot::Accent6, [0x70, 0xAD, 0x47]),
+            (ThemeColorSlot::Hlink, [0x05, 0x63, 0xC1]),
+            (ThemeColorSlot::FolHlink, [0x95, 0x4F, 0x72]),
+        ] {
+            theme.set_color(slot, ThemeColor::Rgb(rgb)).at("/presentation")?;
+        }
+    }
+    // title (4400) and other (1800) already equal PptxGenJS's and are untouched.
+    for (level, size) in [
+        (1, 3200),
+        (2, 2800),
+        (3, 2400),
+        (4, 2000),
+        (5, 2000),
+        (6, 2000),
+        (7, 2000),
+        (8, 2000),
+        (9, 2000),
+    ] {
+        pres.set_master_text_size(0, TextStyleKind::Body, level, size).at("/presentation")?;
+    }
+    Ok(())
+}
+
 /// Validate a complete plan before applying it to a private presentation.
 ///
 /// `compressed` selects the ZIP method for parts the build writes (`None`
@@ -342,7 +385,12 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
     }
     let mut pres = match base {
         Some(bytes) => Presentation::from_bytes(bytes.to_vec()).at("/base")?,
-        None => Presentation::new_with(NewOptions { created, slide_size }).at("/presentation/slideSize")?,
+        None => {
+            let mut pres = Presentation::new_with(NewOptions { created, slide_size })
+                .at("/presentation/slideSize")?;
+            blank_defaults(&mut pres)?;
+            pres
+        }
     };
     let info = facts(&mut pres, hash.unwrap_or_default())?;
     if base.is_some() && slide_size.is_some_and(|size| size != (info.slide_size.cx, info.slide_size.cy)) {
