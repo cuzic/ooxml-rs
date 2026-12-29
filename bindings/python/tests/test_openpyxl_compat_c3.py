@@ -96,11 +96,18 @@ def test_merged_cells_snapshot_is_not_mutable():
     ws = wb.active
     ws.merge_cells("A1:B1")
     before = _bytes(wb)
-    for bad in (lambda: ws.merged_cells.add("C1:D1"), lambda: ws.merged_cells.remove("A1:B1"), lambda: "A1" in ws.merged_cells,
+    for bad in (lambda: ws.merged_cells.add("C1:D1"), lambda: ws.merged_cells.remove("A1:B1"),
                 lambda: setattr(next(iter(ws.merged_cells.ranges)), "min_col", 2)):
         with pytest.raises(UnsupportedFeatureError):
             bad()
     assert _bytes(wb) == before
+
+
+def test_merged_cells_contains():  # pr821 m1: upstream's idiom `coordinate in ws.merged_cells`
+    ws = Workbook().active
+    ws.merge_cells("B2:C3")
+    assert "B2" in ws.merged_cells and "C3" in ws.merged_cells and "B2:C3" in ws.merged_cells
+    assert "A1" not in ws.merged_cells and "D3" not in ws.merged_cells and "B2:D3" not in ws.merged_cells
 
 
 def test_merge_read_only_and_prefetch():

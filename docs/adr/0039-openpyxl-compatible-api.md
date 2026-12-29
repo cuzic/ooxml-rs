@@ -136,8 +136,8 @@ changes, by section:
   (corpus c27, c44). The harness dump now covers font, fill, border and alignment of every styled valued cell.
 - **C3 (sheet features):** `ws.merge_cells`/`unmerge_cells` (upstream's signatures; `unmerge_cells` of a range that is
   not merged raises `ValueError` as upstream, before any write), `ws.merged_cells` (a snapshot `MultiCellRange` with
-  `.ranges`, a set of `worksheet.cell_range.CellRange` with `.coord/.bounds/.min_row…/str()`; `add`/`remove`, `in` and
-  changing a range are refused), `ws.column_dimensions[letter].width/.hidden`, `ws.row_dimensions[n].height/.hidden`
+  `.ranges`, a set of `worksheet.cell_range.CellRange` with `.coord/.bounds/.min_row…/str()`; `add`/`remove` and
+  changing a range are refused; `in` works as upstream), `ws.column_dimensions[letter].width/.hidden`, `ws.row_dimensions[n].height/.hidden`
   (read and write; the `<col min max>` keying rule of § 5; `width`/`height` convert with `float()` as upstream's
   descriptors and a value the native bounds refuse raises its error; `height = None` on a row with no stored height is a
   no-op, on a stored one `UnsupportedFeatureError`) and `ws.freeze_panes` (getter = G-R4's `topLeftCell`; setter as
@@ -581,7 +581,7 @@ fields; a difference without an entry is a harness `fail`.
 | `column_dimensions["D"]` inside a stored `C:E` range, then set | writes an overlapping `<col>` | splits the range | the file stays valid |
 | Reading `column_dimensions["A"]`/`row_dimensions[3]` (even without setting anything) | creates the entry; the save writes `<col width="13" customWidth="1">` / an empty `<row>` | a fresh default entry that is not stored | a read must not change the file (§ 6) |
 | `append` into a covered cell after `merge_cells` (c46) | replaces the `MergedCell` with a plain cell | `RefusedError`, nothing changed | the native refuses a write into a covered cell; fail closed |
-| `ws.merged_cells` | the live `MultiCellRange` (`add`, `remove`, `in`) | a snapshot; those operations raise `UnsupportedFeatureError` | use `merge_cells`/`unmerge_cells` |
+| `ws.merged_cells` | the live `MultiCellRange` (`add`, `remove`) | a snapshot (`in` works as upstream); those operations raise `UnsupportedFeatureError` | use `merge_cells`/`unmerge_cells` |
 | `freeze_panes = …` on a sheet whose first `sheetView` has `workbookViewId` ≠ 0 | writes the first view | `UnsupportedFeatureError` before any write | the native writes view 0 (note on `freeze_panes`) |
 | `ColumnDimension`/`RowDimension` fields other than width, height, hidden (`outline_level`, `collapsed`, `bestFit`, `style`, `group()`) | read and written | `UnsupportedFeatureError` at the access | § 5 |
 | `Alignment(indent=1.5)` (also `relativeIndent`, `readingOrder`) assigned to a cell | written as given | `UnsupportedFeatureError`, nothing changed | the native writes integers |

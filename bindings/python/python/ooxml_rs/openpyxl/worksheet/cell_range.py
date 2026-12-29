@@ -79,8 +79,10 @@ class MultiCellRange:
     def __len__(self):
         return len(self.ranges)
 
-    def __contains__(self, coord):
-        raise unsupported("`in` on ws.merged_cells")
+    def __contains__(self, coord):  # as upstream: a coordinate or range inside one of the ranges
+        c = CellRange(coord) if isinstance(coord, str) else coord
+        return any(r.min_col <= c.min_col and c.max_col <= r.max_col and r.min_row <= c.min_row and c.max_row <= r.max_row
+                   for r in self.ranges)
 
     def __str__(self):
         return " ".join(str(r) for r in self.sorted())
