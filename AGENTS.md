@@ -25,7 +25,14 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo xtask codegen --check
 ```
 
-- journal のテスト生成器や reach/coverage テストを変えた PR は、`OOXML_FULL_ORACLES=1` を付けて手元で回す（PR の CI は縮小した oracle で、これらを skip する。全件を回すのは main だけ）。
+- journal のテスト生成器や reach/coverage テストを変えた PR では、変更した操作やモジュールに関係する
+  生成テストと reach/coverage テストだけをテスト名で絞り、手元で `OOXML_FULL_ORACLES=1` を付けて全件回す。
+  例えば、保存後の再編集を検証する `bisim` モジュールを変えた場合は次を実行する。
+  PR の CI は縮小版を使うため、journal 全体の全件実行は main の CI に任せる。
+
+  ```sh
+  OOXML_FULL_ORACLES=1 tools/heavy.sh cargo test -p ooxml-xlsx --all-features --lib journal::tests::bisim::
+  ```
 - PR の **CI** では変更に関係するジョブだけを回し、`cargo test` は変更クレートとその逆依存に絞る。
   共通基盤の変更や影響範囲が不明な場合は workspace 全体をテストし、文書だけなら上記のテストを省略する。
   clippy と codegen のチェックは毎 PR 全範囲で回す。対象のチェックはすべて通すこと。
