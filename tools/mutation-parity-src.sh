@@ -69,7 +69,7 @@ run() {
     "${env[@]}" timeout -k 10 "$limit" "$bin" --test-threads="${MP_THREADS:-8}" >"$work/run.out" || rc=$?
   read -r rc s l <"$work/run.out"
   case "$rc" in 0) r=survived ;; 124|137) r=timeout ;; *) r=killed ;; esac
-  f=$(sed -n 's/^test \(.*\) \.\.\. FAILED$/\1/p' "$OUT" | head -3 | paste -sd,)
+  f=$(sed -n 's/^test \(.*\) \.\.\. FAILED$/\1/p' "$OUT" | awk 'NR <= 3' | paste -sd,)  # awk reads to the end: head's SIGPIPE would fail the pipe
   echo "$r $s $l ${f:--}"
 }
 export OUT="$work/last-test.log"
