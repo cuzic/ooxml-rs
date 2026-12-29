@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
 import { createPptxGenJS, PptxGenJSCompatError } from '../src/pptxgenjs/index.mjs';
 
 // plan.rs v1. Every object key is checked on the JSON actually crossing the boundary.
@@ -859,4 +864,31 @@ test('shape bullet and tabStops with array text follow upstream', async () => {
 test('empty tabStops reaches the plan as an empty list', async () => {
   const [p] = (await text({ tabStops: [] })).paragraphs;
   assert.deepEqual(p.tabStops, []);
+});
+
+// ADR-0037 criterion 8: one bundler (esbuild) over the entry. Runs from the
+// repo (not the scratch project): esbuild comes from the package's own
+// node_modules and the fixture resolves ./pptxgenjs by self-reference, so
+// the node export condition is what gets bundled.
+test('esbuild bundle of ./pptxgenjs excludes ./template JS and round-trips', async t => {
+  const packageDir = dirname(fileURLToPath(new URL('.', import.meta.url)));
+  const project = await mkdtemp(join(tmpdir(), 'pptxgenjs-esbuild-'));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  const result = await build({
+    entryPoints: [join(packageDir, 'test', 'bundle-fixture.mjs')],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'es2022',
+    metafile: true,
+    outfile: join(project, 'dist', 'bundle.mjs'),
+  });
+  const inputs = Object.keys(result.metafile.inputs);
+  assert.ok(inputs.some(input => /(^|\/)src\/pptxgenjs(-node)?\.js$/.test(input)), inputs.join('\n'));
+  assert.deepEqual(inputs.filter(input => /(^|\/)src\/(api|prompt|template[^/]*)\.js$/.test(input)), []);
+  // The node entry reads the Wasm next to the package; mirror that layout.
+  await mkdir(join(project, 'wasm'), { recursive: true });
+  await copyFile(join(packageDir, 'wasm', 'ooxml_pptx_wasm_bg.wasm'), join(project, 'wasm', 'ooxml_pptx_wasm_bg.wasm'));
+  const { length } = await import(pathToFileURL(join(project, 'dist', 'bundle.mjs')));
+  assert.ok(length > 0);
 });
