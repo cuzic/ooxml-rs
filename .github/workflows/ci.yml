@@ -101,7 +101,7 @@ jobs:
           TEST_ARGS: ${{ github.event_name == 'push' && '--workspace' || steps.scope.outputs.args }}
         run: |
           read -ra args <<< "$TEST_ARGS"
-          cargo test "${args[@]}" --all-features --timings
+          cargo test "${args[@]}" --all-features
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: chunked deflate without parallel-deflate (ADR-0030 D2)
@@ -112,10 +112,6 @@ jobs:
         run: cargo xtask codegen --check
       - name: cargo xtask pptx-template --check
         run: cargo xtask pptx-template --check
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cargo-test-timings
-          path: target/cargo-timings/cargo-timing.html
 
   xlsx-types:
     needs: changes
