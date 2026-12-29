@@ -376,3 +376,31 @@ fn section_settings_without_a_trailing_body_section_are_refused_without_change()
     plan["sections"][0] = json!({"blocks":[]});
     assert!(build(Some(&base), &plan.to_string()).is_ok());
 }
+
+#[test]
+fn a_plan_without_section_settings_needs_no_section_properties() {
+    // m1 (PR #846): a base whose body has no w:sectPr at all still takes content.
+    let base = rewritten(|name, text| {
+        if name != "word/document.xml" {
+            return text;
+        }
+        let start = text.find("<w:sectPr>").unwrap();
+        let end = text.find("</w:sectPr>").unwrap() + "</w:sectPr>".len();
+        let mut now = text.clone();
+        now.replace_range(start..end, "");
+        now
+    });
+    let sha = inspect(&base).unwrap().sha256;
+    let plan = json!({"version":1,"base":{"sha256":sha},"created":CREATED,
+        "sections":[{"blocks":[para(json!({}), json!([run("x", json!({}))]))]}]});
+    assert!(build(Some(&base), &plan.to_string()).is_ok());
+}
+
+#[test]
+fn version_is_checked_before_unknown_fields() {
+    // m2 (PR #846): a later version's fields must not hide the version refusal.
+    let mut plan = empty();
+    plan["version"] = json!(2);
+    plan["styles"] = json!({});
+    refused(&plan, "UnsupportedVersion", "/version");
+}

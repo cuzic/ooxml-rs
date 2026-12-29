@@ -451,14 +451,15 @@ pub fn parse(text: &str) -> Result<Plan> {
     }
     let json: Option<Value> = serde_json::from_str(text).ok();
     if let Some(value) = &json {
-        check_unsupported(value, "")?;
-        check_json(value, "")?;
+        // m2 (PR #846): the version decides which fields exist, so it is checked first.
         if let Some(version) = value.get("version")
             && version.as_i64() != Some(1)
             && (version.is_number() || version.is_string())
         {
             return Err(error("UnsupportedVersion", "/version", "expected plan version 1"));
         }
+        check_unsupported(value, "")?;
+        check_json(value, "")?;
     }
     let mut de = serde_json::Deserializer::from_str(text);
     let plan: Plan = serde_path_to_error::deserialize(&mut de).map_err(|e| {

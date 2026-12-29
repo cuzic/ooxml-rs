@@ -210,7 +210,10 @@ pub fn build(base: Option<&[u8]>, plan_text: &str) -> Result<Vec<u8>> {
     if base.is_none() || !assigned.is_empty() {
         at(doc.set_core_text_property("modified", &plan.created), "/created")?;
     }
-    at(doc.format_section(0, &prepared.format), "/sections/0")?;
+    // m1 (PR #846): a plan without section settings must not need a body-level w:sectPr.
+    if section.page.is_some() || section.kind.is_some() || section.title_page.is_some() {
+        at(doc.format_section(0, &prepared.format), "/sections/0")?;
+    }
     for (path, style, paragraph) in &prepared.paragraphs {
         let index = at(doc.append_paragraph(""), path)?;
         let p: ParaRef = doc.paragraph(index).expect("just appended").para_ref();
