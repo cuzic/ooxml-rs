@@ -250,10 +250,12 @@ impl Worksheet<'_> {
                 .and_then(|e| e.attr(QName::new("", "name")).map(str::to_owned))
         }))
     }
+}
 
+impl crate::Workbook {
     /// The names in `cellStyles`, in table order.
     pub(crate) fn named_style_names(&mut self) -> Result<Vec<String>> {
-        let wb = &mut *self.wb;
+        let wb = self;
         let Some(part) = crate::registry::styles::styles_part(wb)? else { return Ok(Vec::new()) };
         let root = wb.pkg.xml_part(&part)?.root();
         Ok(root

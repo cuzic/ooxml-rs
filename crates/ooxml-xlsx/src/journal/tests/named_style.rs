@@ -105,11 +105,73 @@ fn n03_a_missing_or_empty_table_refuses() {
     let empty_csx = styles.replace(r#"<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#, r#"<cellStyleXfs count="0"/>"#);
     let no_cs = styles.replace(r#"<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>"#, "");
     let empty_cs = styles.replace(r#"<cellStyle name="Normal" xfId="0" builtinId="0"/>"#, "").replace(r#"<cellStyles count="1">"#, r#"<cellStyles count="0">"#);
-    for (what, s) in [("empty cellStyleXfs", empty_csx), ("no cellStyles", no_cs), ("empty cellStyles", empty_cs)] {
+    let no_csx = styles.replace(r#"<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#, "");
+    let ac = styles.replace(
+        r#"<cellStyles count="1">"#,
+        r#"<cellStyles count="1"><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="x"/></mc:AlternateContent>"#,
+    );
+    for (what, s) in [
+        ("empty cellStyleXfs", empty_csx),
+        ("no cellStyleXfs", no_csx),
+        ("no cellStyles", no_cs),
+        ("empty cellStyles", empty_cs),
+        ("cellStyles with mc:AlternateContent", ac),
+    ] {
         assert_ne!(s, styles, "{what}: the replacement matched");
         let mut p = Pair::new(&base_with(&s));
         assert!(matches!(refuse(&mut p, add(bold_style("Gen0"))), Error::NotExpressible(_)), "{what}");
     }
+}
+
+/// A Base `xfId` past `cellStyleXfs` (the file's own dangling reference): the add is refused.
+#[test]
+fn n03b_a_dangling_base_xf_id_refuses() {
+    let styles = custom_styles(false).replace(r#"borderId="0" xfId="0" applyNumberFormat="1""#, r#"borderId="0" xfId="3" applyNumberFormat="1""#);
+    assert_ne!(styles, custom_styles(false), "the replacement matched");
+    let mut p = Pair::new(&base_with(&styles));
+    assert!(matches!(refuse(&mut p, add(bold_style("Gen0"))), Error::DanglingReference { .. }));
+}
+
+/// A name XML cannot carry is refused.
+#[test]
+fn n03c_an_xml_invalid_name_refuses() {
+    let mut p = Pair::new(&base());
+    refuse(&mut p, add(bold_style("a\u{1}b")));
+}
+
+/// `cellXfs` + `cellStyleXfs` exactly at the limit: one more entry is refused.
+#[test]
+fn n03d_the_combined_table_limit_refuses() {
+    let xfs = r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>"#.repeat(65_489);
+    let styles = custom_styles(false);
+    let from = styles.find("<cellXfs").unwrap();
+    let to = styles.find("</cellXfs>").unwrap();
+    let full = format!(r#"{}<cellXfs count="65489">{xfs}{}"#, &styles[..from], &styles[to..]);
+    let mut p = Pair::new(&base_with(&full));
+    assert!(matches!(refuse(&mut p, add(spec("Gen0"))), Error::StyleTableFull { .. }));
+}
+
+/// Two saves: a session entry becomes a Base entry after the first, so the second save counts it as
+/// Base (`base_style_counts` reads `cellStyleXfs` again) and its font does not move.
+#[test]
+fn n10_a_session_entry_is_base_after_a_save() {
+    let mut j = Journal::open(base()).unwrap();
+    run_ops(&mut j, &[add(bold_style("Gen0"))]);
+    let first = j.save().unwrap();
+    let s = styles_of(&first);
+    assert!(s.contains(r#"<cellStyleXfs count="2">"#) && fonts(&s).len() == 3, "{s}");
+    run_ops(&mut j, &[add(italic_style("Gen1")), named("A1", "Gen1"), named("B1", "Gen0")]);
+    let second = j.save().unwrap();
+    let s = styles_of(&second);
+    let f = fonts(&s);
+    assert!(f.len() == 4 && f[2].contains("<b/>") && f[3].contains("<i/>"), "Gen0's font stays, Gen1's is appended: {s}");
+    assert!(s.contains(r#"<cellStyleXfs count="3">"#) && s.contains(r#"fontId="2""#) && s.contains(r#"fontId="3""#), "{s}");
+    assert_eq!(j.save().unwrap(), second, "an empty save is the same bytes");
+    run_ops(&mut j, &[c1("A1", CellCall::StyleIndex(0))]);
+    let third = j.save().unwrap();
+    let s = styles_of(&third);
+    assert!(s.contains(r#"<cellStyle name="Gen1" xfId="2"/>"#) && fonts(&s).len() == 4, "{s}");
+    assert_eq!(j.with_sheet(0, |w| w.cell_style_name(at("B1").row, at("B1").col)).unwrap().as_deref(), Some("Gen0"));
 }
 
 /// Fixed case 1: add and save without use. The entry, its font and the counts survive.
@@ -164,7 +226,7 @@ fn n07_truncating_the_add_restores_the_base_styles() {
     run_ops(&mut j, &[num("C3", 1.0), add(bold_style("Gen0")), named("A1", "Gen0")]);
     let cut = j.log()[0].seq; // truncate keeps ops up to and including `seq`
     j.truncate(cut).unwrap();
-    assert_eq!(j.with_sheet(0, |w| w.named_style_names()).unwrap(), vec!["Normal".to_owned()]);
+    assert_eq!(j.with_workbook(|w| w.named_style_names()).unwrap(), vec!["Normal".to_owned()]);
     let out = j.save().unwrap();
     assert_eq!(styles_of(&out), styles_of(&base));
 }
@@ -173,7 +235,7 @@ fn n07_truncating_the_add_restores_the_base_styles() {
 fn n08_reads() {
     let mut j = Journal::open(base()).unwrap();
     run_ops(&mut j, &[add(bold_style("Gen0")), named("A1", "Gen0")]);
-    assert_eq!(j.with_sheet(0, |w| w.named_style_names()).unwrap(), ["Normal", "Gen0"]);
+    assert_eq!(j.with_workbook(|w| w.named_style_names()).unwrap(), ["Normal", "Gen0"]);
     let name = |j: &mut Journal, a1: &str| j.with_sheet(0, |w| w.cell_style_name(at(a1).row, at(a1).col)).unwrap();
     assert_eq!(name(&mut j, "A1").as_deref(), Some("Gen0"));
     assert_eq!(name(&mut j, "B1").as_deref(), Some("Normal"));

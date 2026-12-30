@@ -92,3 +92,13 @@ def test_reading_a_file_with_named_styles():
     assert isinstance(ws["A1"].style, str)
     ws["A3"].style = ws["A1"].style
     assert ws["A3"].style == ws["A1"].style
+
+
+def test_an_equal_style_object_assigned_twice_is_applied_by_name():
+    wb = Workbook()
+    ws = wb.active
+    for a1 in ("A1", "A2"):  # upstream compares by value, so a fresh equal object is not added again
+        ws[a1].style = NamedStyle(name="h", font=Font(bold=True))
+    assert wb.named_styles == ["Normal", "h"] and ws["A2"].style == "h"
+    with pytest.raises(ValueError, match="exists already"):
+        ws["A3"].style = NamedStyle(name="h", hidden=True)

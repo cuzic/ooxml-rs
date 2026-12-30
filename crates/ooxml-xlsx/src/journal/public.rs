@@ -724,7 +724,7 @@ impl Journal {
     /// The names in `cellStyles`, in table order.
     pub fn named_style_names(&mut self) -> Result<Vec<String>> {
         self.enter()?;
-        self.run(|j| j.with_sheet(0, |w| w.named_style_names()))
+        self.run(|j| j.with_workbook(|w| w.named_style_names()))
     }
 }
 

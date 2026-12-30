@@ -222,8 +222,9 @@ class Cell:
         ws = self._ws
         wb = ws._wb
         if isinstance(value, NamedStyle):
-            if wb._named_objs.get(value.name) is not value:  # upstream: `style not in coll` adds it (a same name raises)
-                wb.add_named_style(value)
+            have = wb._named_objs.get(value.name)  # upstream's `style not in coll` compares name, builtinId and hidden
+            if have is None or (have.builtinId, have.hidden) != (value.builtinId, value.hidden):
+                wb.add_named_style(value)  # a same name with other values raises, as upstream's append does
             name = value.name
         else:
             name = value
