@@ -209,8 +209,6 @@ pub mod test_support {
         pub mod structural { pub use crate::journal::structural::*; }
         pub mod view { pub use crate::journal::view::*; }
         pub mod normalized { pub use crate::journal::normalized::*; }
-        pub mod extent { pub use crate::journal::extent::*; }
-        pub mod read_range { pub use crate::journal::read_range::*; }
         pub mod range_writes { pub use crate::journal::range_writes::*; }
     }
 }

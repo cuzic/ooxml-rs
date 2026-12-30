@@ -1,8 +1,7 @@
 // Imports of the library module these tests used to sit in (unused ones are removed by cargo fix).
 use crate::lib_journal::{Journal, JournalError};
-use crate::{CellRange, UsedRange};
+use crate::UsedRange;
 
-use crate::lib_journal::extent::*;
 use crate::{
     CellValue, Workbook,
     journal::{at, c1, fixtures::oracle_workbook, num},

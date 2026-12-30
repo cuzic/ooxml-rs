@@ -1,16 +1,11 @@
 // Imports of the library module these tests used to sit in (unused ones are removed by cargo fix).
-use std::path::Path;
-use std::sync::Arc;
-use crate::lib_journal::ids::{Axis, StepKind};
 use crate::lib_journal::op::{
-    Api, BarrierCall, CellCall, ColCall, DeleteMode, NameCall, NameEdit, OpInput, OpKind, RowCall, SheetCall, TableCall,
+    Api, BarrierCall, CellCall, OpInput, OpKind,
 };
-use crate::lib_journal::range_writes::write_value;
-use crate::lib_journal::{Journal as Inner, JournalError};
-use crate::error::{Error, Result, TruncateRefusal};
+use crate::lib_journal::JournalError;
+use crate::error::{Error, TruncateRefusal};
 use crate::{
-    Alignment, Border, CellIndex, Protection, CellRange, CellWrite, DefinedName, ExcelDateTime, Fill, Font, RangeRead, ReadOptions,
-    ResolvedName, SheetRef, UsedRange,
+    CellIndex, CellRange, CellWrite, ReadOptions, SheetRef, UsedRange,
     Workbook,
 };
 

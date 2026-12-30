@@ -14,7 +14,7 @@
 #![cfg_attr(test, allow(dead_code))]
 
 pub(crate) mod commit;
-pub(crate) mod extent;
+mod extent;
 pub(crate) mod copy;
 mod names;
 mod tables;
@@ -24,7 +24,7 @@ pub(crate) mod op;
 pub(crate) mod normalized;
 pub(crate) mod public;
 pub(crate) mod range_writes;
-pub(crate) mod read_range;
+mod read_range;
 pub(crate) mod rebase;
 pub(crate) mod replay;
 pub(crate) mod truncate;

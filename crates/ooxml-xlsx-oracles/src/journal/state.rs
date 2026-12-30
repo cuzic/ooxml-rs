@@ -1,11 +1,7 @@
 // Imports of the library module these tests used to sit in (unused ones are removed by cargo fix).
-use std::collections::{BTreeMap, HashMap, HashSet};
-use ooxml_core::{QName, RawItem, RawNode};
-use crate::cell_state::{FormulaState, RichRun, StringState};
-use crate::formula::translate::translate;
-use crate::error::Result;
+use ooxml_core::{QName, RawNode};
 use crate::reference::CellIndex;
-use crate::workbook::{REL_SHARED_STRINGS, Workbook};
+use crate::workbook::Workbook;
 
 use crate::lib_journal::state::*;
 

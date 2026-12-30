@@ -1,15 +1,12 @@
 // Imports of the library module these tests used to sit in (unused ones are removed by cargo fix).
-use std::sync::Arc;
-use crate::lib_journal::ids::{ColId, HandleId, RowId, SheetId};
-use crate::lib_journal::op::{Op, OpInput, OpKind, SheetCall, SheetLogged};
-use crate::error::{Error, Result};
+use crate::lib_journal::op::{OpInput, OpKind};
+use crate::error::Error;
 use crate::reference::CellIndex;
-use crate::workbook::{CalcPolicy, Workbook};
+use crate::workbook::Workbook;
 
 #[cfg(feature = "fault-injection")]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::lib_journal::replay::*;
 use crate::lib_journal::state::{CellState, Tree};
 use crate::lib_journal::CellKey;
 use crate::lib_journal::op::{Api, CellCall, ColCall, RowCall, WriteValue};

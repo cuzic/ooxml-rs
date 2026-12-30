@@ -2,9 +2,8 @@
 use crate::lib_journal::{Journal, JournalError};
 use crate::edit::CalcInputs;
 use crate::read_range::PendingCacheMask;
-use crate::{CellRange, RangeRead, ReadOptions, Workbook};
+use crate::{CellRange, ReadOptions, Workbook};
 
-use crate::lib_journal::read_range::*;
 use crate::lib_journal::op::Api;
 use crate::journal::{
     Pair,

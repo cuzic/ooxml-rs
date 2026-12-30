@@ -1,6 +1,10 @@
 //! Journal tests: oracle 1 before save (J0a), the fixed cases, R2 and key
 //! white-box tests, oracle 10's append cost.
 
+// As in the library before the move (`cfg_attr(test, allow(dead_code))` on `journal`): the shared `p4`/`adr14_rows`
+// helper files and some fixtures are only partly used by these tests.
+#![allow(dead_code)]
+
 pub(crate) mod barrier;
 mod barrier2;
 mod chunked;
