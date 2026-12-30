@@ -54,6 +54,7 @@
 - Accepted (2026-12-27): owner answered Q1–Q4 with the recommended options (§ "Owner decisions",
   9–12); no section changed.
 - **M2 scope** (2026-12-29): owner asked for M2 = the M1 corpus's fail-closed features ranked by known differences removed, plus the style-read gap; § "M2 scope" under Milestones. The former M2/M3 rows become M3/M4.
+- **M3 scope** (2026-12-30): owner asked for the M3 revision; § "M3 scope" under Milestones (hyperlinks, comments, defined names, rich text, data validation, conditional formatting, images, then `move_range` after its own ADR).
 
 ## Post-acceptance notes
 
@@ -625,7 +626,7 @@ characters raise `IllegalCharacterError` (§ 3).
 | --- | --- | --- |
 | **M1** | § 1–§ 10: values, formulas, dates, number formats, font/fill/border/alignment, merges, widths/heights, freeze panes, sheet operations, structural edits | every M1 corpus case is pass or pass (known difference) on the scoreboard, and the tracking issue is closed |
 | **M2** (§ "M2 scope", owner 2026-12-29) | style reads (the M1 gap), the M1 corpus's fail-closed features (most need Journal and binding exposure of existing Rust readers/writers): `FORMULAE`/`Tokenizer`/`Translator`, `Color` objects, cell `Protection`, `GradientFill`, row/column styles, `NamedStyle`, page setup, `ArrayFormula`; #824 | every M2 unit merged with its corpus cases; the scoreboard's known count reduced as listed; tracking issue closed |
-| M3 (later ADR revision) | defined names, hyperlinks, comments, data validation, conditional formatting, images, `rich_text`; `move_range` (ADR-0024 P6) | — |
+| **M3** (§ "M3 scope", owner 2026-12-30) | hyperlinks, comments, defined names, `rich_text`, data validation and conditional formatting (written and read), images (no Pillow); `move_range` last, after its own ADR (ADR-0024 P6) | every M3 unit merged with its vendored upstream examples and own cases; no fail on the scoreboard; tracking issue closed |
 | M4 (later) | charts, pivots, `write_only` streaming | — |
 
 ### M2 scope (owner 2026-12-29)
@@ -662,6 +663,50 @@ Units 6 (D), 7 (N) and 9 (A-write) need new Journal ops; their design is ADR-002
 Each unit follows the M1 pattern: Rust exposure (if any) in `journal/public.rs` + `workbook.rs` +
 `_native.pyi`, the python layer, a `test_openpyxl_compat_<unit>.py`, corpus cases, known-differences
 and scoreboard regenerated; `Err ⇒ byte-identical` for every refusal.
+
+### M3 scope (owner 2026-12-30)
+
+M2 closed with every targeted case but u15 passing (#835). M3 covers the sheet features scripts
+add around their data. The M1/M2 corpus exercises none of them except `move_range` (u20), so each
+unit **vendors the upstream documentation examples for its feature** (openpyxl 3.1.5 docs, MIT,
+same rules as § 9: fetched as untrusted input, rewritten to save to `OUT`, attributed in `NOTICE`)
+and adds own cases; the scoreboard's total grows and its fail count stays 0.
+
+Owner decisions (2026-12-30, all as recommended):
+
+1. `move_range` is the **last** M3 unit and needs its **own ADR** first (ADR-0024 P6, the reference
+   semantics of a move: what happens to formulas inside and outside the moved block, merges, and
+   the per-cell features below). It is still in M3's done-when.
+2. Images do **not** need Pillow: the native reads the pixel size from the image header
+   (`Image::natural_size`); a `PIL.Image.Image` is also accepted (its encoded bytes are used).
+3. Data validation and conditional formatting are **written and read**. Reads return snapshot
+   objects (changing a read object does not change the file, as § 4's style reads); a rule the
+   value classes cannot express raises `UnsupportedFeatureError` at the access, not at load.
+
+| Order | Unit | Upstream API | Rust needed | Notes |
+| --- | --- | --- | --- | --- |
+| 1 | **H hyperlinks** | `cell.hyperlink = "https://…"` or `Hyperlink(…)` (external `target`, internal `location`, `tooltip`, `display`); `= None` removes; read `cell.hyperlink` | Journal public methods over the existing barrier ops `SetHyperlink`/`RemoveHyperlink`; a Journal read over `Worksheet::hyperlinks` | upstream sets an empty cell's value to the target or location (`cell/cell.py` L245–246); the layer does the same in the same call. No automatic `"Hyperlink"` style (upstream sets none). |
+| 2 | **CM comments** | `cell.comment = Comment(text, author, height=79, width=144)`; `= None` removes; read `.text`, `.author`, `.width`, `.height` | Journal public methods over `AddNote`/`SetNoteText`/`RemoveNote` (with the note box for width and height); reads over `note_text`/`cell_notes`/`note_box_fields` | a `Comment` already bound to a cell is copied (`cell/cell.py` L291–294). A cell with a threaded comment reads its legacy note when the file has one, else raises. |
+| 3 | **DN defined names** | `wb.defined_names[name] = DefinedName(name, attr_text=…, comment=…, hidden=…)`, `.add`, `del`; `ws.defined_names` (sheet scope); `DefinedName.destinations`; reads of the file's names | Journal `set_defined_names` exists; a removal if it cannot express one, and `hidden` if the native has no field | `_xlnm.*` names (print titles, print area, filter database) stay with their own APIs (print titles are § 5's); writing one through `defined_names` raises. |
+| 4 | **RT rich text** | `cell.value = CellRichText([TextBlock(InlineFont(b=True), "a"), "b"])`; `load_workbook(rich_text=True)` reads runs | Journal public method over `CellCall::RichString`; a per-cell run read over `Worksheet::rich_text` | `InlineFont` fields map to the native run font; a field it cannot write raises (as `Font(bold=False)`, #873). |
+| 5 | **DV data validation** | `DataValidation(type, operator, formula1, formula2, allow_blank, showDropDown, prompt/error fields, sqref)`, `ws.add_data_validation(dv)`, `dv.add(cell_or_range)`; read `ws.data_validations.dataValidation` | Journal public methods over `AddValidation`/`RemoveValidation`; a typed read over `validation_rules` | **Written at save.** The documented pattern adds cells after `add_data_validation` (`worksheet/datavalidation.py` L143–147: upstream reads `sqref` at save), so the layer keeps the registered objects and writes them, in registration order, at the start of `save` as one call (`begin_call`/`end_call`); a refusal truncates the Journal back to before the flush, raises, and writes no file (`Err` ⇒ byte-identical, and the session stays usable). A DV with an empty `sqref` is dropped, as upstream drops it (L199). |
+| 6 | **CF conditional formatting** | `ws.conditional_formatting.add(range, rule)` with `CellIsRule`, `FormulaRule`, `ColorScaleRule`, `IconSetRule`, `DataBarRule`, `Rule(type=…, dxf=DifferentialStyle(font, fill, border, numFmt))`; read `ws.conditional_formatting` (ranges and rules) | Journal public method that logs `AddDxf` (when the rule has a `dxf`) and `AddConditionalFormat` with that index as one call; **a typed CF reader** (new: today only `conditional_format_blocks` returns raw nodes) | written at the call (rules are not changed after `add` in the documented examples; a later change does not reach the file, § 10, as row 3b). The `dxf` index stays inside Rust: `dxfs` are append-only and never compacted (ADR-0024 §7.1 R4), so the shadow's index is the saved one; no index reaches Python. Priorities: upstream numbers new rules after the sheet's highest (`formatting/formatting.py` L75–77); the native's numbering is compared by the harness and any difference listed. `x14` extension rules read as `UnsupportedFeatureError`. |
+| 7 | **IM images** | `Image(path_or_filelike_or_PIL)`, `img.width`/`img.height`, `ws.add_image(img, "B2")` | Journal public method over `InsertImage` (one-cell anchor, size in EMU from the pixel size at 96 dpi as upstream) | no Pillow (decision 2). Formats: what the native accepts (PNG, JPEG, GIF, …); others raise. Reading a file's images (upstream's private `ws._images`) is not provided. A later change to `img` does not reach the file (§ 10). |
+| 8 | **MR `move_range`** | `ws.move_range(cell_range, rows=0, cols=0, translate=False)` | per its ADR (ADR-0024 P6) | u20. Order: the P6 ADR can be written while units 1–7 are implemented. |
+
+**Structural edits and these features.** The native moves hyperlinks, notes, validations,
+conditional formats and image anchors with `insert_rows`/`delete_rows`/… (ADR-0018). Upstream
+moves the per-cell ones (hyperlink and comment live on the cell) but leaves data validations,
+conditional formats and image anchors where they were. The layer keeps the native behaviour (owner
+decision 4 of 2026-12-27: no silent inconsistency); each unit lists the difference in § 10 with a
+case. A data validation registered but not yet flushed is written at save with the `sqref` the
+script gave, so it is not moved, as upstream.
+
+**Done when:** units 1–8 are merged, each with its vendored upstream examples and own cases passing
+or listed as known differences, the scoreboard has no fail, and the M3 tracking issue is closed.
+Units 1–4 touch different features and can run in parallel (they share `journal/public.rs`,
+`workbook.rs`, `_native.pyi` and `_core.py`, so each keeps one marked block); 5 and 6 share the
+read/write pattern and follow; 7 is independent.
 
 ## Alternatives and consequences
 
