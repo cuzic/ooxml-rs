@@ -783,6 +783,13 @@ fn copy_preserves_people_and_rekeys_threads_and_vml() {
     let out_vml = String::from_utf8(wb.package().read_part(&vml).unwrap()).unwrap();
     assert!(out_vml.contains("_x0000_s2049"));
     assert!(!out_vml.contains("_x0000_s1025"));
+    // #867: only the shape's id and o:spid are rekeyed; the shapetype's o:spt stays
+    assert_eq!(
+        out_vml,
+        source_vml_text
+            .replace("_x0000_s1025", "_x0000_s2049")
+            .replace(r#"data="1""#, r#"data="2""#)
+    );
     for (part, bytes) in [&source_thread, &source_comment, &source_vml]
         .into_iter()
         .zip(originals)

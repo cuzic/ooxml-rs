@@ -610,3 +610,53 @@ fn grid_deletion_counts_surviving_breaks_with_xml_boolean_semantics() {
         assert_eq!(text(&out, SHEET), expected, "{tag}, custom view {custom_view}");
     }
 }
+
+/// #867 (`features.rs` row 21): deleting every row a sparkline's data range covers refuses
+/// instead of writing `Data!#REF!`.
+#[test]
+fn deleting_a_sparkline_data_range_refuses_atomically() {
+    let sparklines = r#"<extLst><ext uri="{05C60535-1F16-4fd2-B633-F4F36F0B64E0}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:sparklineGroups><x14:sparklineGroup><x14:sparklines><x14:sparkline><xm:f>Data!A5:C5</xm:f><xm:sqref>E1</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst>"#;
+    let input = data_with_features("<row r='1'/><row r='5'/>", "", sparklines);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    std::assert_matches!(
+        wb.worksheet().unwrap().delete_rows(4, 1),
+        Err(Error::ReferenceDeleted { part, .. }) if part == DATA_PART
+    );
+    assert_eq!(wb.to_bytes().unwrap(), input);
+}
+
+/// #867 (`Features::finish`): a `<col>` split and a `<col>` shifted past XFD in one `<cols>`.
+#[test]
+fn a_column_split_and_a_column_past_xfd_in_one_cols() {
+    let cols = r#"<cols><col min="1" max="3" width="11"/><col min="16384" max="16384" width="12"/></cols>"#;
+    let input = data_with_features("<row r='1'/>", cols, "");
+    let mut wb = Workbook::from_bytes(input).unwrap();
+    wb.worksheet().unwrap().insert_cols(1, 1).unwrap();
+    let xml = text(&wb.to_bytes().unwrap(), DATA_PART);
+    assert!(
+        xml.contains(r#"<cols><col min="1" max="1" width="11"/><col width="11" min="3" max="4"/></cols>"#),
+        "{xml}"
+    );
+}
+
+/// #867 (`scan.rs`, an empty element inside an extension): a self-closing child of an unknown
+/// `ext` keeps the extension open, so its later relative `xm:f` refuses; a self-closing `ext`
+/// closes its extension, so a later sibling's `sqref` outside any extension still shifts.
+#[test]
+fn empty_elements_open_and_close_unknown_extensions_as_written() {
+    let unknown = r#"<extLst><ext uri="{00000000-0000-0000-0000-000000000867}" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><xm:e/><xm:f>A1</xm:f></ext></extLst>"#;
+    let input = data_with_features("<row r='1'/>", "", unknown);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    std::assert_matches!(
+        wb.worksheet().unwrap().insert_rows(0, 1),
+        Err(Error::UnrewritableReference { part, .. }) if part == DATA_PART
+    );
+    assert_eq!(wb.to_bytes().unwrap(), input);
+
+    let closed = r#"<conditionalFormatting sqref="A1"><cfRule type="expression" priority="1"><formula>A1&gt;0</formula><extLst><ext uri="{00000000-0000-0000-0000-000000000867}"/></extLst></cfRule></conditionalFormatting><conditionalFormatting sqref="B2"><cfRule type="expression" priority="2"><formula>B2&gt;0</formula></cfRule></conditionalFormatting>"#;
+    let input = data_with_features("<row r='1'/>", "", closed);
+    let mut wb = Workbook::from_bytes(input).unwrap();
+    wb.worksheet().unwrap().insert_rows(0, 1).unwrap();
+    let xml = text(&wb.to_bytes().unwrap(), DATA_PART);
+    assert!(xml.contains(r#"sqref="B3""#), "{xml}");
+}
