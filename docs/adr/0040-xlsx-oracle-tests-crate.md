@@ -181,7 +181,7 @@ owner.
   (whole `mod tests`, and `mod m3_h_tests` of `public.rs`) now live in `crates/ooxml-xlsx-oracles/src/journal/`.
   The library keeps the rest of those files. No test was split: every item the tests need was widened or got an
   accessor, so there was no private-detail test to leave behind.
-- Test list: 1623 tests on main = 464 (library) + 1159 (oracles), identical after mapping `journal::tests::X` to
+- Test list: 1638 tests on main = 470 (library) + 1168 (oracles), identical after mapping `journal::tests::X` to
   `journal::X` (and `journal::<module>::tests::X` to `journal::<module>::X`).
 - Widening (D3.3): about 40 types and items from `pub(crate)` to `pub`, `pub(crate) mod` for the journal child
   modules the oracles name, and `ts_<field>()` / `ts_<field>_mut()` / `ts_new(..)` helpers, all
