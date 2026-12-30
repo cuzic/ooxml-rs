@@ -6,7 +6,7 @@
 use std::sync::LazyLock;
 
 /// A named-mutant enum and the full list of its variants (checked against the source by a test).
-pub(crate) trait Named: Copy + std::fmt::Debug + 'static {
+pub trait Named: Copy + std::fmt::Debug + 'static {
     const NAME: &'static str;
     const ALL: &'static [Self];
 }

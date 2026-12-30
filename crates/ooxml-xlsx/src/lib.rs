@@ -203,17 +203,14 @@ pub mod test_support {
         pub mod state { pub use crate::journal::state::*; }
         pub mod replay { pub use crate::journal::replay::*; }
         pub mod project { pub use crate::journal::project::*; }
-        pub mod read_range { pub use crate::journal::read_range::*; }
-        pub mod extent { pub use crate::journal::extent::*; }
-        pub mod names { pub use crate::journal::names::*; }
-        pub mod tables { pub use crate::journal::tables::*; }
-        pub mod tab_color { pub use crate::journal::tab_color::*; }
         pub mod truncate { pub use crate::journal::truncate::*; }
         pub mod sheets { pub use crate::journal::sheets::*; }
         pub mod splice { pub use crate::journal::splice::*; }
         pub mod structural { pub use crate::journal::structural::*; }
         pub mod view { pub use crate::journal::view::*; }
         pub mod normalized { pub use crate::journal::normalized::*; }
+        pub mod extent { pub use crate::journal::extent::*; }
+        pub mod read_range { pub use crate::journal::read_range::*; }
         pub mod range_writes { pub use crate::journal::range_writes::*; }
     }
 }

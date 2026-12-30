@@ -10,7 +10,7 @@ use crate::reference::{MAX_COLS, MAX_ROWS};
 
 /// Why a translation failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum TranslateError {
+pub enum TranslateError {
     Lex(String),
     OutOfBounds(String),
     NameCollision(String),

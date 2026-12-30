@@ -323,7 +323,7 @@ fn a_broken_journal_refuses_view_reads() {
 fn view_panic_probe(no_settle: bool) -> Result<Option<crate::CellRange>, JournalError> {
     use crate::workbook::ApplyStep;
     let mut j = open(&oracle_workbook("A1:C5"));
-    j.mutant_view_no_settle = no_settle;
+    *j.ts_mutant_view_no_settle_mut() = no_settle;
     let q = put(&mut j, num("A1", 5.0));
     j.shadow_mut().inject_apply_panic(ApplyStep::LaterTarget);
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

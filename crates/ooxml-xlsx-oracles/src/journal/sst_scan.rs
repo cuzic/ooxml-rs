@@ -125,10 +125,10 @@ fn a_failed_save_keeps_the_counts() {
         j.append(Api::Native, on(0, 0, 0, CellCall::Number(1.0))).unwrap();
         if fail {
             let before = j.base().clone();
-            j.save_fault = Some((SaveStep::Serialize, false));
+            *j.ts_save_fault_mut() = Some((SaveStep::Serialize, false));
             assert!(j.save().is_err());
             assert!(j.base() == &before, "Err => byte-identical");
-            assert!(!j.shadow.text_memo.is_empty());
+            assert!(!j.ts_shadow().ts_text_memo().is_empty());
         }
         let hits = SST_SCAN_HITS.get();
         let out = j.save().unwrap();

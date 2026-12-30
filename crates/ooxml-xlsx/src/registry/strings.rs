@@ -57,7 +57,7 @@ impl SharedStrings {
 /// One run of a rich string: its font (`None` = no `rPr`) and its text,
 /// already `_xHHHH_`-escaped.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct RichRun {
+pub struct RichRun {
     pub(crate) font: Option<Font>,
     pub(crate) escaped: String,
     /// The [`crate::DeclaredFont::fields`] bits that decide which of `font`'s `name`, `size`,
@@ -737,6 +737,7 @@ impl Workbook {
     /// digits.
     // The Journal's Commit (J1) is the first caller.
     #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the library's own unit tests call it"))]
     pub(crate) fn compact_sst(&mut self, base: &BaseSstCounts) -> Result<()> {
         self.compact_sst_with(base, false)
     }

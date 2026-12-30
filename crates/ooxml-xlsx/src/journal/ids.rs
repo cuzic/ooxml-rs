@@ -104,7 +104,7 @@ impl IdCounter {
 }
 
 /// An id of a line axis.
-pub(crate) trait AxisId: Copy + Eq + std::hash::Hash {
+pub trait AxisId: Copy + Eq + std::hash::Hash {
     fn base(n: u32) -> Self;
     fn new(n: u64) -> Self;
     fn as_base(self) -> Option<u32>;

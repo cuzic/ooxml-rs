@@ -391,10 +391,10 @@ fn run_fault(step: ApplyStep, panic: bool, fx: Fx, op: &GenOp) {
         p.j.shadow_mut().inject_apply_failure(step);
     }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| p.j.append(Api::Native, input.clone())));
-    p.j.shadow_mut().fault = None;
+    *p.j.shadow_mut().ts_fault_mut() = None;
     match (&result, panic) {
         (Err(_), true) => p.j.settle().expect("recovery by replay"),
-        (Ok(Err(JournalError::Internal { .. })), false) => assert!(!p.j.broken, "{tag}: the recovery failed"),
+        (Ok(Err(JournalError::Internal { .. })), false) => assert!(!p.j.ts_broken(), "{tag}: the recovery failed"),
         _ => panic!("{tag}: the fault did not fire as expected: {result:?}"),
     }
     let after = state_of_journal(&p.j);

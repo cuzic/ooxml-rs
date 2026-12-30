@@ -1087,14 +1087,14 @@ fn add_table_array_validation_excludes_recovered_writes() {
             pair.step(num("A2", 99.0)).unwrap();
         }
         let before = pair.j.shadow().to_bytes().unwrap();
-        let cutoff = pair.j.next_seq;
+        let cutoff = pair.j.ts_next_seq();
         pair.j.shadow_mut().inject_apply_failure(ApplyStep::Target);
         std::assert_matches!(
             pair.j.append(Api::Native, num("A2", 42.0)),
             Err(JournalError::Internal { seq, .. }) if seq == cutoff
         );
         assert_eq!(pair.j.shadow().to_bytes().unwrap(), before);
-        assert!(!pair.j.raw_input.contains_key(&cutoff));
+        assert!(!pair.j.ts_raw_input().contains_key(&cutoff));
         let result = pair.step(group_array_result_totals_table());
         if prefix {
             std::assert_matches!(result, Err(Error::ArrayResultCell { .. }));

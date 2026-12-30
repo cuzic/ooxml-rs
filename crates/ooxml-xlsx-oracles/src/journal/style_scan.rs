@@ -92,19 +92,19 @@ fn failed_save_keeps_the_text_memo(step: crate::lib_journal::commit::SaveStep) {
     let mut j = Journal::open(base()).unwrap();
     put(&mut j, on(0, 0, 0, CellCall::Font(bold())));
     j.save().unwrap();
-    let base_entries = |j: &Journal| j.shadow.text_memo.entries_of(j.base.1);
+    let base_entries = |j: &Journal| j.ts_shadow().ts_text_memo().entries_of(j.ts_base().1);
     let entries = base_entries(&j);
     assert!(entries > 0);
     put(&mut j, on(0, 1, 0, CellCall::Fill(red())));
     let before = j.base().clone();
-    j.save_fault = Some((step, false));
+    *j.ts_save_fault_mut() = Some((step, false));
     assert!(j.save().is_err());
     assert!(j.base() == &before, "Err => byte-identical");
     assert!(base_entries(&j) >= entries, "{step:?}: the failed save dropped the Base's entries");
     let hits = SCAN_MEMO_HITS.get();
     j.save().unwrap();
     assert!(SCAN_MEMO_HITS.get() > hits, "{step:?}: the save after the failure read every part");
-    assert_eq!(j.shadow.text_memo.archives(), std::collections::HashSet::from([j.base.1]), "{step:?}: publish prunes");
+    assert_eq!(j.ts_shadow().ts_text_memo().archives(), std::collections::HashSet::from([j.ts_base().1]), "{step:?}: publish prunes");
 }
 
 /// The session the mutants are run in (`Rebase`): a styled `Sheet1` saved, then `mid` (which
@@ -123,10 +123,10 @@ fn kept_registries_are_whole_scans(mutant: Option<SaveMutant>, fail_one: bool) -
     if fail_one {
         #[cfg(feature = "fault-injection")]
         {
-            j.save_fault = Some((crate::lib_journal::commit::SaveStep::Serialize, false));
+            *j.ts_save_fault_mut() = Some((crate::lib_journal::commit::SaveStep::Serialize, false));
             assert!(j.save().is_err());
             // back to the Base: `Sheet1` reads the Base's text again
-            let mark = j.commit_mark;
+            let mark = j.ts_commit_mark();
             j.truncate(mark).unwrap();
         }
         put(&mut j, on(1, 3, 0, CellCall::Number(3.0)));

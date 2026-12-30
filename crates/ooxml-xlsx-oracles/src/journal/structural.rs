@@ -474,7 +474,7 @@ mod faults {
             };
             assert!(matches!(source, Error::Poisoned(_)), "{step:?}: {source:?}");
             assert_eq!(seq, n + 1, "{step:?}");
-            assert!(!j.broken, "{step:?}");
+            assert!(!j.ts_broken(), "{step:?}");
             let mut t = twin(&base(), &ok);
             same(&mut j, &mut t);
             // the next op gets the seq the failed one would have had, and
@@ -495,7 +495,7 @@ mod faults {
             j.shadow_mut().inject_apply_panic(step);
             let r = catch_unwind(AssertUnwindSafe(|| j.append(Api::Native, del_rows(6, 2))));
             assert!(r.is_err(), "{step:?}: the injected panic got out");
-            assert!(j.stale.is_some());
+            assert!(j.ts_stale().is_some());
             let next = num("A12", 6.0);
             j.append(Api::Native, next.clone()).unwrap();
             let mut all = ok;

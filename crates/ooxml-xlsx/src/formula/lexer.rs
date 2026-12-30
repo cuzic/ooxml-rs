@@ -54,7 +54,7 @@ pub struct RefTok {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Op {
+pub enum Op {
     Add,
     Sub,
     Mul,

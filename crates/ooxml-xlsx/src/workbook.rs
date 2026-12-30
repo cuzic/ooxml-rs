@@ -2148,3 +2148,16 @@ impl Workbook {
         &mut self.views_only
     }
 }
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Workbook {
+    #[doc(hidden)]
+    pub fn ts_fault(&self) -> &Option<(ApplyStep, bool)> {
+        &self.fault
+    }
+    #[doc(hidden)]
+    pub fn ts_fault_mut(&mut self) -> &mut Option<(ApplyStep, bool)> {
+        &mut self.fault
+    }
+}

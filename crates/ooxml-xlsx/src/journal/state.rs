@@ -537,7 +537,7 @@ pub enum PContent {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum PKind {
+pub enum PKind {
     /// `normal` and `shared`: the group is storage.
     Plain,
     Array(String),

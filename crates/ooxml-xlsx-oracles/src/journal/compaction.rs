@@ -213,7 +213,7 @@ fn a_failed_save_leaves_the_records_keys_and_ends_unchanged() {
         put(&mut j, c1("A4", CellCall::Font(bold())));
         let before = echo_state(&j);
         let base = j.base().clone();
-        j.save_fault = Some((step, false));
+        *j.ts_save_fault_mut() = Some((step, false));
         assert!(j.save().is_err(), "{step:?}");
         assert_eq!(echo_state(&j), before, "{step:?}: Err changes no record, key or end");
         assert!(j.base() == &base, "{step:?}");

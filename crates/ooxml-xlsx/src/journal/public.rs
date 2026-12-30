@@ -624,7 +624,7 @@ impl Journal {
 
     /// Runs `f` (several `append`s) as one call: all of its ops or none stay, and the call's
     /// extent is recorded so that `truncate` cannot cut inside it. For batch helpers.
-    pub(crate) fn multi_op_call(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+    pub fn multi_op_call(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         let entry = self.inner.begin_call();
         if let Err(e) = f(self) {
             if self.current_seq() != entry {

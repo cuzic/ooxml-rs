@@ -226,11 +226,11 @@ fn panicked() -> Journal {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     let mut j = Journal::new().unwrap();
     j.add_sheet("Extra", 1).unwrap();
-    j.inner.shadow_mut().inject_apply_panic(ApplyStep::Target);
+    j.ts_inner_mut().shadow_mut().inject_apply_panic(ApplyStep::Target);
     let at = CellIndex { row: 0, col: 0 };
     let r = catch_unwind(AssertUnwindSafe(|| j.write_cells(SheetRef::Index(0), &[(at, CellWrite::Number(1.0))])));
     assert!(r.is_err(), "the injected panic got out");
-    assert!(j.inner.stale.is_some(), "the panicked call left its mark");
+    assert!(j.ts_inner().ts_stale().is_some(), "the panicked call left its mark");
     j
 }
 
@@ -254,7 +254,7 @@ fn a_panic_in_a_multi_op_call_undoes_the_whole_call() {
         j.multi_op_call(|j| {
             for k in 0..3 {
                 if k == 2 {
-                    j.inner.shadow_mut().inject_apply_panic(ApplyStep::Target);
+                    j.ts_inner_mut().shadow_mut().inject_apply_panic(ApplyStep::Target);
                 }
                 j.append(0, OpKind::Cell { at: at(k, 1), call: CellCall::NumFormat("0.0".into()) })?;
             }
@@ -265,7 +265,7 @@ fn a_panic_in_a_multi_op_call_undoes_the_whole_call() {
     // `to_bytes` settles the interrupted call first
     assert_eq!(j.to_bytes().unwrap(), before, "the saved output is the one before the batch");
     assert_eq!(j.current_seq(), seq, "none of the batch remains");
-    assert!(j.inner.calls.is_empty() && j.inner.open_call.is_none());
+    assert!(j.ts_inner().ts_calls().is_empty() && j.ts_inner().ts_open_call().is_none());
 }
 
 /// Round 1 M4: `sheet_names` settles first and reports the state after
@@ -275,7 +275,7 @@ fn a_panic_in_a_multi_op_call_undoes_the_whole_call() {
 fn sheet_names_settles_a_panicked_call() {
     let mut j = panicked();
     assert_eq!(j.sheet_names().unwrap(), ["Sheet1", "Extra"]);
-    assert!(j.inner.stale.is_none(), "settled");
+    assert!(j.ts_inner().ts_stale().is_none(), "settled");
     assert_eq!(j.current_seq(), 1, "the panicked write took no seq");
 }
 
@@ -285,9 +285,9 @@ fn sheet_names_settles_a_panicked_call() {
 #[cfg(feature = "fault-injection")]
 fn edit_refusal_settles_a_panicked_call() {
     let mut j = panicked();
-    assert!(j.inner.shadow().edit_refusal().is_some(), "the shadow is poisoned before the settle");
+    assert!(j.ts_inner().shadow().edit_refusal().is_some(), "the shadow is poisoned before the settle");
     assert!(j.edit_refusal().is_none());
-    assert!(j.inner.stale.is_none());
+    assert!(j.ts_inner().ts_stale().is_none());
 }
 
 /// A Journal whose replay failed (m1): the failing call reports it as
@@ -299,8 +299,8 @@ fn broken() -> (Journal, Error) {
     let at = |row, col| CellIndex { row, col };
     j.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
     j.write_cells(SheetRef::Index(0), &[(at(1, 0), CellWrite::Number(2.0))]).unwrap();
-    j.inner.replay_fault = Some((ApplyStep::Target, false));
-    j.inner.shadow_mut().inject_apply_failure(ApplyStep::Target);
+    *j.ts_inner_mut().ts_replay_fault_mut() = Some((ApplyStep::Target, false));
+    j.ts_inner_mut().shadow_mut().inject_apply_failure(ApplyStep::Target);
     let e = j.write_cells(SheetRef::Index(0), &[(at(2, 0), CellWrite::Number(3.0))]).unwrap_err();
     (j, e)
 }
@@ -331,7 +331,7 @@ fn inject_fault_fails_the_next_edit_and_undoes_it() {
 fn a_failed_replay_is_reported_as_broken() {
     let (j, e) = broken();
     assert!(matches!(e, Error::JournalBroken { at: 0 }), "{e:?}");
-    assert!(j.inner.broken);
+    assert!(j.ts_inner().ts_broken());
 }
 
 /// Round 1 m3: every public method of a broken Journal refuses with

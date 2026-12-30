@@ -655,12 +655,12 @@ fn a_fault_in_a_copy_is_undone_by_replay() {
             let Err(JournalError::Internal { seq, .. }) = j.append(Api::Native, op.clone()) else { continue };
             reached.push(step);
             assert_eq!(seq, n + 1, "{step:?}");
-            assert!(!j.broken, "{step:?}");
-            assert_eq!(j.shadow.guid_source, crate::workbook::GuidSource::Draw, "{step:?}");
+            assert!(!j.ts_broken(), "{step:?}");
+            assert_eq!(*j.ts_shadow().ts_guid_source(), crate::workbook::GuidSource::Draw, "{step:?}");
             let mut t = twin(&base, &ok);
             same(&mut j, &mut t);
             assert_eq!(j.append(Api::Native, op.clone()).unwrap(), n + 1, "{step:?}");
-            t.replay_guids = Some(guids_of(&j, n + 1));
+            *t.ts_replay_guids_mut() = Some(guids_of(&j, n + 1));
             t.append(Api::Native, op.clone()).unwrap();
             same(&mut j, &mut t);
         }

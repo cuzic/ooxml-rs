@@ -16,9 +16,9 @@
 pub(crate) mod commit;
 pub(crate) mod extent;
 pub(crate) mod copy;
-pub(crate) mod names;
-pub(crate) mod tables;
-pub(crate) mod tab_color;
+mod names;
+mod tables;
+mod tab_color;
 pub(crate) mod ids;
 pub(crate) mod op;
 pub(crate) mod normalized;
@@ -2656,5 +2656,76 @@ impl CellKey {
     #[doc(hidden)]
     pub fn ts_new(sheet: SheetId, row: RowId, col: ColId) -> Self {
         Self { sheet, row, col }
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Journal {
+    #[doc(hidden)]
+    pub fn ts_fast_fault(&self) -> &Option<(truncate::FastStep, bool)> {
+        &self.fast_fault
+    }
+    #[doc(hidden)]
+    pub fn ts_fast_fault_mut(&mut self) -> &mut Option<(truncate::FastStep, bool)> {
+        &mut self.fast_fault
+    }
+
+    #[doc(hidden)]
+    pub fn ts_mutant_view_no_settle(&self) -> &bool {
+        &self.mutant_view_no_settle
+    }
+    #[doc(hidden)]
+    pub fn ts_mutant_view_no_settle_mut(&mut self) -> &mut bool {
+        &mut self.mutant_view_no_settle
+    }
+
+    #[doc(hidden)]
+    pub fn ts_replay_fault(&self) -> &Option<(crate::workbook::ApplyStep, bool)> {
+        &self.replay_fault
+    }
+    #[doc(hidden)]
+    pub fn ts_replay_fault_mut(&mut self) -> &mut Option<(crate::workbook::ApplyStep, bool)> {
+        &mut self.replay_fault
+    }
+
+    #[doc(hidden)]
+    pub fn ts_save_fault(&self) -> &Option<(commit::SaveStep, bool)> {
+        &self.save_fault
+    }
+    #[doc(hidden)]
+    pub fn ts_save_fault_mut(&mut self) -> &mut Option<(commit::SaveStep, bool)> {
+        &mut self.save_fault
+    }
+
+    #[doc(hidden)]
+    pub fn ts_splice_fault_after_first(&self) -> &Option<(crate::workbook::ApplyStep, bool)> {
+        &self.splice_fault_after_first
+    }
+    #[doc(hidden)]
+    pub fn ts_splice_fault_after_first_mut(&mut self) -> &mut Option<(crate::workbook::ApplyStep, bool)> {
+        &mut self.splice_fault_after_first
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Journal {
+    #[doc(hidden)]
+    pub fn ts_calls(&self) -> &std::collections::BTreeMap<u64, u64> {
+        &self.calls
+    }
+    #[doc(hidden)]
+    pub fn ts_calls_mut(&mut self) -> &mut std::collections::BTreeMap<u64, u64> {
+        &mut self.calls
+    }
+
+    #[doc(hidden)]
+    pub fn ts_open_call(&self) -> &Option<Mark> {
+        &self.open_call
+    }
+    #[doc(hidden)]
+    pub fn ts_open_call_mut(&mut self) -> &mut Option<Mark> {
+        &mut self.open_call
     }
 }

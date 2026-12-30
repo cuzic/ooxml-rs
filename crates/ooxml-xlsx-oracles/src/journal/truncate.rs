@@ -301,11 +301,11 @@ fn a_journal_broken_by_a_replay_fault_recovers_by_truncate_at() {
     put(&mut j, num("A4", 44.0));
     // the truncation's own replay fails: eager, so `truncate` says so (the fast
     // path would not replay this cut at all: it is switched off here)
-    j.fast_off = true;
-    j.replay_fault = Some((ApplyStep::Target, false));
+    *j.ts_fast_off_mut() = true;
+    *j.ts_replay_fault_mut() = Some((ApplyStep::Target, false));
     let r = j.truncate(mark + 1);
     assert_matches!(r, Err(JournalError::Internal { .. }));
-    assert!(j.broken);
+    assert!(j.ts_broken());
     assert_matches!(j.append(Api::Native, num("A5", 1.0)), Err(JournalError::Broken { at }) if at == mark);
     // above `at`: refused, and nothing changes
     let before = frozen(&mut j);
@@ -317,7 +317,7 @@ fn a_journal_broken_by_a_replay_fault_recovers_by_truncate_at() {
     assert_eq!(frozen(&mut j), before);
     // at `at`: recovered, the session's ops are gone and the Journal works
     j.truncate(mark).unwrap();
-    assert!(!j.broken);
+    assert!(!j.ts_broken());
     assert_eq!(j.log().len(), 0);
     assert_eq!(put(&mut j, num("A3", 33.0)), mark + 1);
     let mut t = open(&oracle());
@@ -579,7 +579,7 @@ fn oracle8_generators_reach_every_kind_of_cut() {
 fn current_seq_after_a_panicked_call_is_the_settled_seq() {
     let mut j = open(&oracle());
     put(&mut j, num("A2", 9.0));
-    j.fail_restore_once = Some(true);
+    *j.ts_fail_restore_once_mut() = Some(true);
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j.append(Api::Native, num("A2", 2.0))));
     assert!(r.is_err());
     let begin = j.current_seq();
@@ -588,7 +588,7 @@ fn current_seq_after_a_panicked_call_is_the_settled_seq() {
     assert!(s > begin);
     j.truncate(begin).unwrap();
     assert_eq!(j.current_seq(), begin);
-    assert_eq!(j.read_normalized(0, at("B2")).unwrap().value, crate::CellValue::Empty);
+    assert_eq!(*j.read_normalized(0, at("B2")).unwrap().ts_value(), crate::CellValue::Empty);
     let mut t = open(&oracle());
     put(&mut t, num("A2", 9.0));
     same(&mut j, &mut t);
@@ -601,7 +601,7 @@ fn current_seq_after_a_panicked_call_is_the_settled_seq() {
 fn a_seq_that_was_never_logged_is_refused_after_a_panic() {
     let mut j = open(&oracle());
     put(&mut j, num("A2", 9.0));
-    j.fail_restore_once = Some(true);
+    *j.ts_fail_restore_once_mut() = Some(true);
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j.append(Api::Native, num("A2", 2.0))));
     assert!(r.is_err());
     // seq 2 was the panicked op's: the settle undoes it, so it is past the end

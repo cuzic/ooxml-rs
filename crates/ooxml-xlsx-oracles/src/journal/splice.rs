@@ -352,7 +352,7 @@ mod faults {
                 let before = fp(&mut j);
                 let out = bytes(&j);
                 // armed once the delete step has succeeded: fires in a later step
-                j.splice_fault_after_first = Some((step, panic));
+                *j.ts_splice_fault_after_first_mut() = Some((step, panic));
                 let op = splice(Axis::Row, 2, 1, vec![vec![(0, wn(1.0)), (1, wn(2.0))], vec![(0, wn(3.0))]]);
                 let r = if panic {
                     let r = catch(|| j.append(Api::Native, op.clone()));
@@ -365,7 +365,7 @@ mod faults {
                     Ok(())
                 };
                 let _ = r;
-                assert!(!j.broken, "{step:?}");
+                assert!(!j.ts_broken(), "{step:?}");
                 // the delete really was applied before the fault: ids were drawn
                 assert!(counter(&j) > 0);
                 assert_eq!(first_difference(&before, &fp(&mut j)), None, "{step:?} panic={panic}");

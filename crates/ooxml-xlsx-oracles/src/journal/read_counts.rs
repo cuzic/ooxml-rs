@@ -262,7 +262,7 @@ fn a_save_without_the_kept_entries_exceeds_the_pinned_counts() {
 fn save_after_a_failed_save() -> Counts {
     let mut j = open(&base(), None);
     run_ops(&mut j, &[num("A1", 7.0)]);
-    j.save_fault = Some((crate::lib_journal::commit::SaveStep::Serialize, false));
+    *j.ts_save_fault_mut() = Some((crate::lib_journal::commit::SaveStep::Serialize, false));
     let before = j.base().clone();
     assert!(j.save().is_err());
     assert!(j.base() == &before, "Err => byte-identical");

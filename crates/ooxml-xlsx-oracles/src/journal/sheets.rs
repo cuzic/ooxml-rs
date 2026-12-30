@@ -707,7 +707,7 @@ mod faults {
                     Err(JournalError::Internal { seq, .. }) => {
                         reached += 1;
                         assert_eq!(seq, n + 1);
-                        assert!(!j.broken);
+                        assert!(!j.ts_broken());
                         let mut t = twin(&book(), &ok);
                         same(&mut j, &mut t);
                         assert_eq!(j.append(Api::Native, op.clone()).unwrap(), n + 1);

@@ -292,10 +292,10 @@ fn style_comparison_retains_chart_prefixes_and_resets_after_r4() {
         use crate::lib_journal::JournalError;
         use crate::lib_journal::commit::SaveStep;
 
-        journal.save_fault = Some((SaveStep::Compact, false));
+        *journal.ts_save_fault_mut() = Some((SaveStep::Compact, false));
         std::assert_matches!(journal.save(), Err(JournalError::Internal { .. }));
         assert_eq!(journal.shadow().to_bytes().unwrap(), reference.shadow().to_bytes().unwrap());
-        assert!(journal.style_comparison.by_index.is_empty());
+        assert!(journal.ts_style_comparison().ts_by_index().is_empty());
     }
 
     reference.ts_style_comparison_mut().reset();

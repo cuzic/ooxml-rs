@@ -81,7 +81,7 @@ type StaleSheetIds = ();
 /// the next).
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SaveStep {
+pub enum SaveStep {
     FinishCalc,
     Compact,
     Dimension,

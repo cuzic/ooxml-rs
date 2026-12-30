@@ -436,17 +436,17 @@ fn a_failed_or_panicking_save_changes_nothing_and_a_retry_gives_the_same_bytes()
             let mut j = open(&base, None);
             run_ops(&mut j, &ops);
             let log_before = j.log().len();
-            j.save_fault = Some((step, panic));
+            *j.ts_save_fault_mut() = Some((step, panic));
             let r = catch_unwind(AssertUnwindSafe(|| j.save()));
             if panic {
                 assert!(r.is_err(), "{step:?}: the panic got out");
-                assert!(j.stale.is_some(), "{step:?}: a panic leaves the stale mark");
+                assert!(j.ts_stale().is_some(), "{step:?}: a panic leaves the stale mark");
             } else {
                 assert!(
                     matches!(r, Ok(Err(JournalError::Internal { .. }))),
                     "{step:?}: {r:?}"
                 );
-                assert!(j.stale.is_none() && !j.broken, "{step:?}");
+                assert!(j.ts_stale().is_none() && !j.ts_broken(), "{step:?}");
             }
             assert!(
                 **j.base() == *base.as_slice(),
@@ -477,13 +477,13 @@ fn a_fault_in_the_replay_of_a_failed_save_breaks_the_journal() {
     use crate::workbook::ApplyStep;
     let mut j = open(&oracle(), None);
     run_ops(&mut j, &fault_ops());
-    j.save_fault = Some((SaveStep::Compact, false));
-    j.replay_fault = Some((ApplyStep::Target, false));
-    j.shadow_mut().fault = None;
+    *j.ts_save_fault_mut() = Some((SaveStep::Compact, false));
+    *j.ts_replay_fault_mut() = Some((ApplyStep::Target, false));
+    *j.shadow_mut().ts_fault_mut() = None;
     // the replay's first op fails: the save's recovery fails
     let r = j.save();
     assert!(matches!(r, Err(JournalError::Internal { .. })), "{r:?}");
-    assert!(j.broken);
+    assert!(j.ts_broken());
     assert!(matches!(j.save(), Err(JournalError::Broken { .. })));
 }
 
@@ -495,10 +495,10 @@ fn mutant_stale_mark_after_step_2_is_killed() {
         let base = oracle();
         let mut j = open(&base, m);
         run_ops(&mut j, &fault_ops());
-        j.save_fault = Some((SaveStep::FinishCalc, true));
+        *j.ts_save_fault_mut() = Some((SaveStep::FinishCalc, true));
         let r = catch_unwind(AssertUnwindSafe(|| j.save()));
         assert!(r.is_err());
-        assert!(j.stale.is_some(), "a panic after step 2 leaves the mark");
+        assert!(j.ts_stale().is_some(), "a panic after step 2 leaves the mark");
     };
     scenario(None);
     assert!(
@@ -514,7 +514,7 @@ fn mutant_publish_before_serialization_is_killed() {
         let base = oracle();
         let mut j = open(&base, m);
         run_ops(&mut j, &fault_ops());
-        j.save_fault = Some((SaveStep::Serialize, false));
+        *j.ts_save_fault_mut() = Some((SaveStep::Serialize, false));
         assert!(j.save().is_err());
         assert_eq!(
             j.log().len(),

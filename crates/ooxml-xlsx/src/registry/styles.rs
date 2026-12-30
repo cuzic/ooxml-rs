@@ -2586,6 +2586,7 @@ impl Workbook {
     /// and attribute values are writer-produced digits.
     // The Journal's Commit (J1) is the first caller.
     #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the library's own unit tests call it"))]
     pub(crate) fn compact_styles(&mut self, base: &BaseStyleCounts) -> Result<()> {
         self.compact_styles_deferred(base)?;
         self.refresh_styles_registry(false)

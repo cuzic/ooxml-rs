@@ -84,7 +84,7 @@ crate::mutant_env::named_mutant!(TruncMutant, "truncate.rs", [
 /// (`tests/fast.rs`).
 #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FastStep {
+pub enum FastStep {
     Restore = 0,
     Reapply = 1,
     Keys = 2,

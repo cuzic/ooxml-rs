@@ -1635,7 +1635,7 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
                 let rj = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     p.j.append(Api::Native, input.clone())
                 }));
-                p.j.shadow_mut().fault = None;
+                *p.j.shadow_mut().ts_fault_mut() = None;
                 let internal = match &rj {
                     Err(_) => {
                         // the next call would recover; do it now (a hook
@@ -1650,7 +1650,7 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
                         true
                     }
                     Ok(Err(JournalError::Internal { .. })) => {
-                        assert!(!p.j.broken, "{input:?}: the recovery failed");
+                        assert!(!p.j.ts_broken(), "{input:?}: the recovery failed");
                         true
                     }
                     Ok(_) => false,

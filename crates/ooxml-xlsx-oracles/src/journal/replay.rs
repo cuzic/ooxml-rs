@@ -266,7 +266,7 @@ fn poison_recovers_without_the_op() {
         };
         assert!(matches!(source, Error::Poisoned(_)), "{step:?}: {source:?}");
         assert_eq!(seq, n + 1, "{step:?}");
-        assert!(!j.broken, "{step:?}");
+        assert!(!j.ts_broken(), "{step:?}");
         let mut t = twin(&base, &ok);
         same(&mut j, &mut t);
         // the next op is Ok with the seq the failed one would have had
@@ -285,7 +285,7 @@ fn panic_recovers_on_the_next_call() {
     j.shadow_mut().inject_apply_panic(ApplyStep::Target);
     let r = catch_unwind(AssertUnwindSafe(|| j.append(Api::Native, num("A2", 5.0))));
     assert!(r.is_err(), "the injected panic got out");
-    assert!(j.stale.is_some(), "a call that panicked leaves its mark");
+    assert!(j.ts_stale().is_some(), "a call that panicked leaves its mark");
     let next = num("A3", 6.0);
     let seq = j.append(Api::Native, next.clone()).unwrap();
     assert_eq!(seq, ok.len() as u64 + 1);
@@ -344,11 +344,11 @@ fn replay_failure_breaks() {
     let mut j = Journal::open(oracle()).unwrap();
     feed(&mut j, &[num("A1", 9.0), num("A2", 1.0)]);
     // the first replayed op fails, so the recovery fails
-    j.replay_fault = Some((ApplyStep::Target, false));
+    *j.ts_replay_fault_mut() = Some((ApplyStep::Target, false));
     j.shadow_mut().inject_apply_failure(ApplyStep::Target);
     let r = j.append(Api::Native, num("A3", 4.0));
     assert!(matches!(r, Err(JournalError::Internal { .. })), "{r:?}");
-    assert!(j.broken);
+    assert!(j.ts_broken());
     let r = j.append(Api::Native, num("A3", 4.0));
     assert!(matches!(r, Err(JournalError::Broken { .. })), "{r:?}");
 }
@@ -361,12 +361,12 @@ fn replay_failure_breaks() {
 fn a_panic_during_replay_leaves_the_journal_broken() {
     let mut j = Journal::open(oracle()).unwrap();
     feed(&mut j, &[num("A1", 9.0), num("A1", 1.0), num("B1", 5.0)]);
-    j.fail_restore_once = Some(true);
+    *j.ts_fail_restore_once_mut() = Some(true);
     j.shadow_mut().inject_apply_failure(ApplyStep::Target);
     // the apply fails, recover replays, and the replay's restore panics
     let r = catch_unwind(AssertUnwindSafe(|| j.append(Api::Native, num("A2", 5.0))));
     assert!(r.is_err(), "the panic got out of the replay");
-    assert!(j.broken, "a replay that did not finish keeps the mark");
+    assert!(j.ts_broken(), "a replay that did not finish keeps the mark");
     let r = j.append(Api::Native, c1("C1", CellCall::Number(2.0)));
     assert!(matches!(r, Err(JournalError::Broken { .. })), "{r:?}");
     // an explicit rebuild succeeds and equals the twin

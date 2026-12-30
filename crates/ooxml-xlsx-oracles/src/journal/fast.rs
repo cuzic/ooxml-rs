@@ -667,11 +667,11 @@ fn a_stale_shadow_after_a_panicked_call_is_settled_then_cut_fast() {
     let mut a = open(&oracle());
     let q1 = put(&mut a, num("A2", 9.0));
     put(&mut a, num("B2", 2.0));
-    a.fail_restore_once = Some(true);
+    *a.ts_fail_restore_once_mut() = Some(true);
     // back to the Base's value: a restore, which panics
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.append(Api::Native, num("A2", 2.0))));
     assert!(r.is_err());
-    assert!(a.stale.is_some());
+    assert!(a.ts_stale().is_some());
     a.truncate(q1).unwrap();
     assert_eq!(stats(&a), (1, 0, 0));
     let mut t = open(&oracle());
@@ -699,16 +699,16 @@ fn fault_ops() -> Vec<OpInput> {
 fn a_fault_in_each_step_falls_back_to_replay() {
     for step in STEPS {
         let (mut a, mut b) = (open(&oracle()), open(&oracle()));
-        b.fast_off = true;
+        *b.ts_fast_off_mut() = true;
         for op in fault_ops() {
             put(&mut a, op.clone());
             put(&mut b, op);
         }
-        a.fast_fault = Some((step, false));
+        *a.ts_fast_fault_mut() = Some((step, false));
         a.truncate(2).unwrap();
         b.truncate(2).unwrap();
         assert_eq!(stats(&a), (0, 0, 1), "{step:?}");
-        assert!(!a.broken);
+        assert!(!a.ts_broken());
         compare(&mut a, &mut b).unwrap_or_else(|e| panic!("{step:?}: {e}"));
         assert_eq!(put(&mut a, num("B2", 4.0)), put(&mut b, num("B2", 4.0)));
         assert!(a.save().unwrap() == b.save().unwrap(), "{step:?}");
@@ -722,19 +722,19 @@ fn a_fault_in_each_step_falls_back_to_replay() {
 fn a_panic_in_each_step_is_settled_by_the_next_call() {
     for step in STEPS {
         let (mut a, mut b) = (open(&oracle()), open(&oracle()));
-        b.fast_off = true;
+        *b.ts_fast_off_mut() = true;
         for op in fault_ops() {
             put(&mut a, op.clone());
             put(&mut b, op);
         }
-        a.fast_fault = Some((step, true));
+        *a.ts_fast_fault_mut() = Some((step, true));
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| a.truncate(2)));
         assert!(r.is_err(), "{step:?}");
         b.truncate(2).unwrap();
         assert_eq!(a.current_seq(), 2, "{step:?}");
         // a read settles
-        assert_eq!(a.read_normalized(0, at("A1")).unwrap().value, b.read_normalized(0, at("A1")).unwrap().value);
-        assert!(!a.broken);
+        assert_eq!(a.read_normalized(0, at("A1")).unwrap().ts_value(), b.read_normalized(0, at("A1")).unwrap().ts_value());
+        assert!(!a.ts_broken());
         compare(&mut a, &mut b).unwrap_or_else(|e| panic!("{step:?}: {e}"));
         assert!(a.save().unwrap() == b.save().unwrap(), "{step:?}");
     }
@@ -747,7 +747,7 @@ fn a_panic_in_each_step_is_settled_by_the_next_call() {
 fn a_poisoned_shadow_in_the_fast_path_falls_back() {
     use crate::workbook::ApplyStep;
     let (mut a, mut b) = (open(&oracle()), open(&oracle()));
-    b.fast_off = true;
+    *b.ts_fast_off_mut() = true;
     for op in fault_ops() {
         put(&mut a, op.clone());
         put(&mut b, op);
@@ -818,10 +818,10 @@ fn the_fast_path_mutants_are_killed() {
         for op in fault_ops() {
             put(&mut a, op);
         }
-        a.trunc_mutant = m;
-        a.fast_fault = Some((crate::lib_journal::truncate::FastStep::Restore, false));
+        *a.ts_trunc_mutant_mut() = m;
+        *a.ts_fast_fault_mut() = Some((crate::lib_journal::truncate::FastStep::Restore, false));
         a.truncate(2).unwrap();
-        assert!(!a.broken);
+        assert!(!a.ts_broken());
     });
 }
 
@@ -1339,7 +1339,7 @@ fn a_fault_in_a_cold_value_write_after_an_insert_recovers_without_activating_sty
         let (mut faulted, mut twin) = pair(&oracle());
         for j in [&mut faulted, &mut twin] {
             insert_first_row_cold(j);
-            assert!(j.shadow().registries.styles.is_none());
+            assert!(j.shadow().ts_registries().ts_styles().is_none());
         }
         let starts = activation_count();
         faulted.shadow_mut().inject_apply_failure(step);
@@ -1350,7 +1350,7 @@ fn a_fault_in_a_cold_value_write_after_an_insert_recovers_without_activating_sty
         assert_eq!(faulted.current_seq(), twin.current_seq());
         let next = num("A2", 52.0);
         assert_eq!(put(&mut faulted, next.clone()), put(&mut twin, next));
-        assert!(faulted.shadow().registries.styles.is_none());
+        assert!(faulted.shadow().ts_registries().ts_styles().is_none());
         assert_eq!(activation_count(), starts);
         assert!(compare_saved_bytes(faulted.save(), twin.save()).unwrap());
     }
@@ -1484,26 +1484,26 @@ fn a_fast_path_and_a_replay_that_both_fail_leave_the_journal_broken_and_recovera
             put(&mut j, op);
         }
         // the fast path fails in its first step; the replay's first apply fails
-        j.fast_fault = Some((crate::lib_journal::truncate::FastStep::Restore, false));
-        j.replay_fault = Some((ApplyStep::Target, false));
+        *j.ts_fast_fault_mut() = Some((crate::lib_journal::truncate::FastStep::Restore, false));
+        *j.ts_replay_fault_mut() = Some((ApplyStep::Target, false));
         // keep one op, so the replay has something to apply
         let cut = at + 1;
         let e = j.truncate(cut).expect_err("the replay failed");
         assert_matches!(e, JournalError::Internal { .. });
         assert_eq!(stats(&j).2, 1, "the fast path was tried and fell back");
-        assert!(j.broken, "save_first = {save_first}");
+        assert!(j.ts_broken(), "save_first = {save_first}");
         // refused with the defined error, and nothing changes
         let r = j.append(Api::Native, num("C1", 1.0));
-        assert_matches!(r, Err(JournalError::Broken { at: a }) if a == j.commit_mark);
+        assert_matches!(r, Err(JournalError::Broken { at: a }) if a == j.ts_commit_mark());
         assert_matches!(j.save(), Err(JournalError::Broken { .. }));
         // above the mark: refused
         let r = j.truncate(cut);
         // `cut = at + 1 > commit_mark` always
-        assert_matches!(r, Err(JournalError::Broken { at: a }) if a == j.commit_mark, "save_first = {save_first}");
+        assert_matches!(r, Err(JournalError::Broken { at: a }) if a == j.ts_commit_mark(), "save_first = {save_first}");
         // recoverable by truncate(at)
-        j.truncate(j.commit_mark).unwrap();
-        assert!(!j.broken);
-        assert_eq!(j.current_seq(), j.commit_mark);
+        j.truncate(j.ts_commit_mark()).unwrap();
+        assert!(!j.ts_broken());
+        assert_eq!(j.current_seq(), j.ts_commit_mark());
         same_as(&mut j, &mut twin);
         assert!(j.save().unwrap() == twin.save().unwrap(), "save_first = {save_first}");
         // and takes calls again

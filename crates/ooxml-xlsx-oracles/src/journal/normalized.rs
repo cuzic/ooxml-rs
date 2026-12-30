@@ -139,14 +139,14 @@ pub(super) fn law_case_with(case: &super::oracle1::Case, step: usize, panic: boo
     // replay clause: a failed save
     #[cfg(feature = "fault-injection")]
     if !j.log().is_empty() {
-        j.save_fault = Some((STEPS[step], false));
+        *j.ts_save_fault_mut() = Some((STEPS[step], false));
         assert!(j.save().is_err(), "an injected fault fails the save");
         let after = read_grid(j);
         if let Some(d) = first_diff_grid(&before, &after) {
             panic!("a failed save at {:?} changed a read: {d}", STEPS[step]);
         }
         if panic {
-            j.save_fault = Some((STEPS[step], true));
+            *j.ts_save_fault_mut() = Some((STEPS[step], true));
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| j.save()));
             assert!(r.is_err(), "an injected panic unwinds");
             // read first: the read settles the stale shadow itself
@@ -407,11 +407,11 @@ fn panic_probe(norm: Option<NormMutant>) -> Result<NormalizedCell, JournalError>
 #[test]
 fn a_read_after_a_panicked_write_is_the_pre_panic_read() {
     let a1 = panic_probe(None).expect("the read settles");
-    assert_eq!(a1.value, CellValue::Number(1.0));
+    assert_eq!(*a1.ts_value(), CellValue::Number(1.0));
     // the mutant (no settle) reads the poisoned shadow
     let m = panic_probe(Some(NormMutant::NoSettle));
     assert!(
-        !matches!(&m, Ok(c) if c.value == CellValue::Number(1.0)),
+        !matches!(&m, Ok(c) if *c.ts_value() == CellValue::Number(1.0)),
         "NoSettle survived: {m:?}"
     );
 }

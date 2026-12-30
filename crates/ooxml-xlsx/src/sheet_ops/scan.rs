@@ -219,6 +219,7 @@ fn scan(part: &str, bytes: &[u8], kind: PartKind, name: &str, edit: Option<&Pref
 /// (`fold` of one character is `perchar` of it, up to `ς`: tested for every
 /// character). The raw text can only contain more than any one value.
 #[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "only the library's own unit tests call it"))]
 pub(super) fn cannot_mention(bytes: &[u8], name: &str) -> bool {
     Needle::new(name).part_cannot_mention(bytes)
 }

@@ -885,7 +885,7 @@ fn a_fault_in_a_table_rename_is_undone_by_replay() {
             let Err(JournalError::Internal { seq, .. }) = j.append(Api::Native, op.clone()) else { continue };
             reached.push((which, step));
             assert_eq!(seq, n + 1, "{op:?} at {step:?}");
-            assert!(!j.broken, "{op:?} at {step:?}");
+            assert!(!j.ts_broken(), "{op:?} at {step:?}");
             let mut t = twin(&base, &ok);
             same(&mut j, &mut t);
             assert_eq!(j.append(Api::Native, op.clone()).unwrap(), n + 1, "{op:?} at {step:?}");
