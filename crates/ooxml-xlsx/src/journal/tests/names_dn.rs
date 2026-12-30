@@ -76,3 +76,33 @@ fn a_refused_replace_changes_nothing() {
     }
     assert_eq!((j.to_bytes().unwrap(), j.current_seq()), (bytes, seq), "Err => byte-identical, nothing logged");
 }
+
+#[test]
+fn replace_is_in_place_and_keeps_attributes_the_native_cannot_read() {
+    use super::fixed::rezip_replace;
+    let mut j = two_sheets();
+    j.set_global_defined_names([("First", "Sheet1!$A$1"), ("Macro", "Sheet1!$A$2"), ("Last", "Sheet1!$A$3")]).unwrap();
+    let base = rezip_replace(
+        &j.to_bytes().unwrap(),
+        "xl/workbook.xml",
+        "<definedName name=\"Macro\"",
+        "<definedName name=\"Macro\" function=\"1\" vbProcedure=\"1\" description=\"d\"",
+    );
+    let part = |bytes: &[u8]| {
+        let pkg = ooxml_core::Package::from_bytes(bytes.to_vec()).unwrap();
+        String::from_utf8(pkg.read_part("xl/workbook.xml").unwrap().to_vec()).unwrap()
+    };
+    for (comment, hidden) in [(Some("note"), true), (None, false)] {
+        let mut j = Journal::from_bytes(base.clone()).unwrap();
+        j.replace_defined_name("Macro", "Sheet1!$A$2", None, Some("first"), true).unwrap();
+        j.replace_defined_name("Macro", "Sheet1!$B$2", None, comment, hidden).unwrap();
+        let xml = part(&j.to_bytes().unwrap());
+        for kept in ["function=\"1\"", "vbProcedure=\"1\"", "description=\"d\""] {
+            assert!(xml.contains(kept), "{kept} survives: {xml}");
+        }
+        let at = |n: &str| xml.find(&format!("name=\"{n}\"")).unwrap();
+        assert!(at("First") < at("Macro") && at("Macro") < at("Last"), "position kept");
+        assert_eq!(xml.contains("comment="), comment.is_some(), "comment {comment:?}");
+        assert_eq!(xml.contains("hidden="), hidden, "hidden {hidden}");
+    }
+}

@@ -431,6 +431,7 @@ impl Journal {
                 scope: scope.map(|s| usize::try_from(s).unwrap_or(usize::MAX)),
                 comment: comment.map(Into::into),
                 hidden: None,
+                clear_comment: false,
             })
             .collect();
         self.append(0, OpKind::Names(NameCall::Set { edits }))
@@ -801,8 +802,8 @@ impl Journal {
     }
 
     /// Makes the name `name` of the scope `sheet` exactly `formula` with `comment` and `hidden`
-    /// (`Some(false)` and `None` both write no `hidden` attribute on a new name), as one op: what
-    /// the name had before (comment, hidden) is replaced, not kept. An equal name logs nothing.
+    /// (`false` writes no `hidden` attribute), as one op, in place: the comment and `hidden` it had
+    /// are replaced (removed when not given), attributes and position the native cannot express stay. An equal name logs nothing.
     /// A name that differs from an existing one of the same scope only in case, and an empty
     /// `formula`, are refused (nothing changes).
     pub fn replace_defined_name(
@@ -819,32 +820,24 @@ impl Journal {
                     crate::NameScope::Invalid(t) => sheet == t.trim().parse().ok(),
                 }
         });
-        let set = (name, formula, sheet, comment, hidden.then_some(true));
-        let mut edits = Vec::new();
-        match old {
-            Some(old) if old.name != name => {
+        if let Some(old) = &old {
+            if old.name != name {
                 return Err(Error::invalid_argument(None, "defined name differs from an existing one only in case".into()));
             }
-            Some(old) if old.comment.as_deref() == comment && old.hidden == hidden => {
-                if old.formula == formula {
-                    return Ok(());
-                }
-                edits.push(set);
+            if old.formula == formula && old.comment.as_deref() == comment && old.hidden == hidden {
+                return Ok(());
             }
-            // an attribute the new name lacks must go: remove, then add, in the one call
-            Some(_) => edits.extend([(name, "", sheet, None, None), set]),
-            None => edits.push(set),
         }
-        let edits = edits
-            .into_iter()
-            .map(|(name, formula, scope, comment, hidden)| NameEdit {
-                name: name.into(),
-                formula: formula.into(),
-                scope: scope.map(|s| usize::try_from(s).unwrap_or(usize::MAX)),
-                comment: comment.map(Into::into),
-                hidden,
-            })
-            .collect();
+        // always in place: attributes and position the native cannot express survive (M1 of PR #881)
+        let edit = NameEdit {
+            name: name.into(),
+            formula: formula.into(),
+            scope: sheet.map(|s| usize::try_from(s).unwrap_or(usize::MAX)),
+            comment: comment.map(Into::into),
+            hidden: old.is_some().then_some(hidden).or(hidden.then_some(true)),
+            clear_comment: comment.is_none(),
+        };
+        let edits = vec![edit];
         self.append(0, OpKind::Names(NameCall::Set { edits }))
     }
 }
