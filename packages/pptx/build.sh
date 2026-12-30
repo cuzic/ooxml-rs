@@ -14,7 +14,7 @@ build_wasm() {
     CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
         CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
         cargo build --release --target wasm32-unknown-unknown -p ooxml-pptx-wasm "$@"
-    wasm-bindgen --target web --out-dir "$out_dir" \
+    wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir "$out_dir" \
         "$target_dir/wasm32-unknown-unknown/release/ooxml_pptx_wasm.wasm"
 }
 
@@ -22,4 +22,5 @@ build_wasm "$package_dir/wasm"
 template_dir="$target_dir/pptx-template-wasm"
 build_wasm "$template_dir" --no-default-features
 node "$package_dir/build-bundle.mjs" "$template_dir"
+node "$package_dir/test/build-pptxgenjs-bundle.mjs"
 cp LICENSE-MIT LICENSE-APACHE "$package_dir/"

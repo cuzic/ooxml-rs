@@ -808,12 +808,12 @@ impl Workbook {
     }
 
     /// The active style tables' sizes, without activating the registry.
-    pub(crate) fn cached_style_growth_mark(&self) -> Option<[u32; 7]> {
+    pub(crate) fn cached_style_growth_mark(&self) -> Option<[u32; 9]> {
         self.registries.styles.as_ref().map(Styles::growth_mark)
     }
 
     #[cfg(test)]
-    pub(crate) fn style_growth_mark(&mut self) -> Option<[u32; 7]> {
+    pub(crate) fn style_growth_mark(&mut self) -> Option<[u32; 9]> {
         self.styles().ok().map(Styles::growth_mark)
     }
 
@@ -1443,6 +1443,48 @@ impl Workbook {
                 Err(Error::Poisoned(msg))
             }
         }
+    }
+
+    /// ADR-0039 D: plans each `(request, current xf)` in turn on one staged `styles.xml` and
+    /// returns the planned indexes. Changes nothing until [`Self::apply_style_plan`].
+    pub(crate) fn plan_line_styles(&mut self, reqs: &[(StyleRequest, u32)]) -> Result<(Vec<u32>, Option<StylePlan>)> {
+        self.styles()?;
+        let st = self.registries.styles.take().expect("activated");
+        let mut acc: Option<StylePlan> = None;
+        let mut ids = Vec::with_capacity(reqs.len());
+        let mut failed = None;
+        for (req, cur) in reqs {
+            let (base, staged) = match &acc {
+                Some(p) => (&p.next, p.staged.as_ref()),
+                None => (&st, None),
+            };
+            match base.plan(self, req, *cur, staged) {
+                Ok(p) => {
+                    ids.push(p.s);
+                    acc = Some(p);
+                }
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+        self.registries.styles = Some(st);
+        match failed {
+            Some(e) => Err(e),
+            None => Ok((ids, acc)),
+        }
+    }
+
+    /// Installs the registry change of [`Self::plan_line_styles`].
+    pub(crate) fn apply_style_plan(&mut self, plan: Option<StylePlan>) -> Result<()> {
+        if let Some(p) = plan {
+            if let Some(doc) = p.staged {
+                *self.pkg.xml_part_mut(&p.next.part)? = doc;
+            }
+            self.registries.styles = Some(p.next);
+        }
+        Ok(())
     }
 
     /// Plans the registry side of an edit: the style (on a staged clone of

@@ -1822,7 +1822,7 @@ impl Journal {
                 Op::Row {
                     sheet,
                     id: rows.id_at(*row),
-                    call: *call,
+                    call: call.clone(),
                 }
             }
             OpKind::Cols { first, last, call } => {
@@ -1834,7 +1834,7 @@ impl Journal {
                     sheet,
                     first: cols.id_at(*first),
                     last: cols.id_at(*last),
-                    call: *call,
+                    call: call.clone(),
                 }
             }
         })

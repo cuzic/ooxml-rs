@@ -1505,3 +1505,9 @@ opt-in itself still checks only W1 and W3 and writes explicit true.
 visibility for headers and footers. `default_tab_stop` reads twips and
 the setter writes decimal values across the full u32 range. Absent
 settings return `None` without synthesizing defaults.
+
+### Post-acceptance note — default tab stop range (owner 2026-12-29)
+
+`Document::set_default_tab_stop` accepts any `u32` twips, because ECMA-376 `ST_TwipsMeasure` has no
+upper bound. The Open XML SDK and our generated reader expect at most 32767, so the SDK's validator
+reports larger values. Nothing refuses them (owner decision 2026-12-29, PR #801 review m1).

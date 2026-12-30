@@ -204,6 +204,8 @@ pub(crate) struct Doc {
     cell_xfs: usize,
     /// `(numFmtId, fontId, fillId, borderId)` of each `cellXfs/xf`.
     xfs: Vec<(u32, u32, u32, u32)>,
+    /// ADR-0039 N: the `cellStyleXfs` entries' ids, which are roots of R4.
+    csx_xfs: Vec<(u32, u32, u32, u32)>,
     fonts: usize,
     fills: usize,
     borders: usize,
@@ -297,6 +299,7 @@ impl Doc {
             has_styles: false,
             cell_xfs: 0,
             xfs: Vec::new(),
+            csx_xfs: Vec::new(),
             fonts: 0,
             fills: 0,
             borders: 0,
@@ -351,6 +354,11 @@ impl Doc {
                     ));
                 }
                 d.cell_xfs = d.xfs.len();
+            }
+            if let Some(x) = local(&root, "cellStyleXfs") {
+                for xf in x.elements() {
+                    d.csx_xfs.push((num(xf, "numFmtId").unwrap_or(0), num(xf, "fontId").unwrap_or(0), num(xf, "fillId").unwrap_or(0), num(xf, "borderId").unwrap_or(0)));
+                }
             }
             if let Some(n) = local(&root, "numFmts") {
                 d.num_fmts = n.elements().filter_map(|e| num(e, "numFmtId")).collect();
@@ -922,7 +930,7 @@ fn unreferenced_session_items(base: &Doc, out: &Doc) -> Res {
             }
         }
         let by = |pick: fn(&(u32, u32, u32, u32)) -> u32| -> BTreeSet<u32> {
-            out.xfs.iter().map(pick).collect()
+            out.xfs.iter().chain(out.csx_xfs.iter()).map(pick).collect()
         };
         for (name, from, to, used) in [
             ("fonts", base.fonts, out.fonts, by(|x| x.1)),
@@ -936,7 +944,7 @@ fn unreferenced_session_items(base: &Doc, out: &Doc) -> Res {
             }
         }
         for id in out.num_fmts.difference(&base.num_fmts) {
-            if !out.num_fmt_refs.contains(id) && !out.xfs.iter().any(|x| x.0 == *id) {
+            if !out.num_fmt_refs.contains(id) && !out.xfs.iter().chain(out.csx_xfs.iter()).any(|x| x.0 == *id) {
                 return Err(format!("unreferenced: numFmt {id} (a session item)"));
             }
         }

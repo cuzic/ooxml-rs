@@ -1,18 +1,25 @@
-const frame = ['x', 'y', 'w', 'h', 'objectName', 'fill', 'line'];
+const frame = ['x', 'y', 'w', 'h', 'objectName', 'fill', 'line', 'rectRadius', 'rotate', 'flipH', 'flipV', 'shadow', 'hyperlink'];
 const style = ['fontSize', 'fontFace', 'bold', 'italic', 'underline', 'color', 'transparency', 'align'];
 const paragraph = ['bullet', 'paraSpaceBefore', 'paraSpaceAfter', 'lineSpacing', 'lineSpacingMultiple', 'tabStops', 'indentLevel'];
 
 export const contracts = {
   'pres.defineLayout': ['name', 'width', 'height'],
-  'pres.addSlide': [],
+  'pres.addSection': ['title', 'order'],
+  'pres.addSlide': ['sectionTitle'],
+  // Extension options of a deck made by `load` (ADR-0037 §4).
+  'pres.addSlide.loaded': ['sectionTitle', 'masterName', 'layoutPart'],
   'pres.write': ['outputType', 'compression'],
+  'slide.background': ['color', 'transparency'],
+  'slide.slideNumber': ['x', 'y', 'w', 'h', 'align', 'bold', 'color', 'fontFace', 'fontSize', 'margin', 'valign'],
   'slide.addShape': frame,
-  'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap', ...paragraph],
+  'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap', 'placeholder', ...paragraph],
   run: ['text', 'options'],
-  runOptions: [...style, 'breakLine', ...paragraph],
+  runOptions: [...style, 'breakLine', ...paragraph, 'hyperlink'],
+  hyperlink: ['url', 'slide', 'tooltip'],
   underline: ['style'],
   fill: ['color', 'transparency'],
-  line: ['color', 'width'],
+  line: ['color', 'width', 'dashType', 'beginArrowType', 'endArrowType'],
+  shadow: ['type', 'blur', 'offset', 'angle', 'opacity', 'color'],
   bullet: ['type', 'style', 'startAt', 'code', 'characterCode', 'indent'],
   tabStop: ['position', 'alignment'],
 };

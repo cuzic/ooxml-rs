@@ -580,8 +580,17 @@ fn read(bytes: &[u8]) -> (Model, Vec<BaseCell>) {
             format!("{t:?}")
         } else if Some(name) == styles_part.as_ref() {
             let mut t = tree(pkg.xml_part(name).expect("part").root());
-            if matches!(styles, StyleTable::Table(_)) {
-                drop_children(&mut t, &["numFmts", "fonts", "fills", "borders", "cellXfs"]);
+            if let StyleTable::Table(st) = &styles {
+                // ADR-0039 N: `cellStyleXfs` entries compare resolved, as `cellXfs` do (a session entry's
+                // font number follows the canonical order)
+                drop_children(&mut t, &["numFmts", "fonts", "fills", "borders", "cellXfs", "cellStyleXfs"]);
+                if let Tree::El { children, .. } = &mut t {
+                    children.push(Tree::El {
+                        name: "resolved-cellStyleXfs".into(),
+                        attrs: BTreeMap::new(),
+                        children: st.style_xfs.iter().map(|x| st.resolve_xf(x, false)).collect(),
+                    });
+                }
             }
             format!("{t:?}")
         } else if name == "docProps/app.xml" {
@@ -681,8 +690,12 @@ fn sheet_items(
             .any(|row| attr(row, "r").is_none() || row.elements().any(|c| attr(c, "r").is_none()))
     {
         let mut t = tree(root);
-        drop_children(&mut t, &["dimension"]);
+        // ADR-0039 D: `cols` by content like the modelled path, since a column style may be a session `xf`
+        drop_children(&mut t, &["dimension", "cols"]);
         m.insert(format!("{part}/tree"), format!("{t:?}"));
+        if let Some(cols) = cols_model(root, styles) {
+            m.insert(format!("{part}/cols"), cols);
+        }
         return;
     }
     if let Some(sd) = local(root, "sheetData") {

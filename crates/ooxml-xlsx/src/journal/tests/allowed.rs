@@ -351,6 +351,7 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
     let (mut panes, mut view, mut view_display, mut breaks) = (false, false, false, false);
     let mut tab_color = false;
     let mut page_setup = false; // ADR-0039 M2 L
+    let mut named_style = false; // ADR-0039 N
     let mut active = false;
     let mut state: Vec<usize> = Vec::new();
     let (mut spark, mut notes, mut threads, mut images, mut tables) = (false, false, false, false, false);
@@ -450,6 +451,7 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
                     B::RemoveTable(_) | B::SetTableStyle(..) | B::SetTableFilterButton(..) => tables = true,
                     B::SetTabColor(_) => tab_color = true,
                     B::PageSetup(_) => page_setup = true,
+                    B::AddNamedStyle(_) => named_style = true,
                     B::Unsupported(_) => panic!("oracle 4 does not cover {call:?}"),
                 }
             }
@@ -603,6 +605,13 @@ pub(crate) fn expected(wb: &mut Workbook, base: &BaseScan, ops: &[&OpInput]) -> 
     }
     if tables {
         x.extend_from_slice(TABLES);
+    }
+    if named_style {
+        // ADR-0039 N: appended to `cellStyleXfs` and `cellStyles`, counts updated
+        x.push(named(STYLES, "cellStyleXfs", COUNT));
+        x.push(named(STYLES, "cellStyleXfs/xf", Kind::Create));
+        x.push(named(STYLES, "cellStyles", COUNT));
+        x.push(named(STYLES, "cellStyles/cellStyle", Kind::Create));
     }
     if dxf || cf_add || cf_first || !cf_append.is_empty() {
         // `dxfs` is append-only

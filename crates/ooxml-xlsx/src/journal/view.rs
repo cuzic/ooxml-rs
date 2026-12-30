@@ -71,8 +71,8 @@ impl From<Echo<'_>> for EchoValue {
         match e {
             Echo::Cell(c) => EchoValue::Cell(Box::new(c.clone())),
             Echo::Write(w) => EchoValue::Write(w.clone()),
-            Echo::Row(r) => EchoValue::Row(*r),
-            Echo::Col(c) => EchoValue::Col(*c),
+            Echo::Row(r) => EchoValue::Row(r.clone()),
+            Echo::Col(c) => EchoValue::Col(c.clone()),
         }
     }
 }
@@ -454,6 +454,32 @@ impl Journal {
     pub(crate) fn default_cell_style(&mut self, sheet: usize) -> std::result::Result<crate::CellStyleRead, JournalError> {
         self.enter_read()?;
         (|| self.shadow.worksheet_by_index(sheet)?.style_read_of(0))().map_err(JournalError::Op)
+    }
+
+    /// ADR-0039 D: the row's default format per group; `None` without `customFormat`.
+    pub(crate) fn row_style(&mut self, sheet: usize, row: u32) -> std::result::Result<Option<crate::CellStyleRead>, JournalError> {
+        self.enter_read()?;
+        (|| {
+            let mut ws = self.shadow.worksheet_by_index(sheet)?;
+            match ws.row_style_index(row)? {
+                Some(i) => ws.style_read_of(i).map(Some),
+                None => Ok(None),
+            }
+        })()
+        .map_err(JournalError::Op)
+    }
+
+    /// ADR-0039 D: the column's default format per group; `None` without a `style`.
+    pub(crate) fn column_style(&mut self, sheet: usize, col: u32) -> std::result::Result<Option<crate::CellStyleRead>, JournalError> {
+        self.enter_read()?;
+        (|| {
+            let mut ws = self.shadow.worksheet_by_index(sheet)?;
+            match ws.column_style_index(col)? {
+                0 => Ok(None),
+                i => ws.style_read_of(i).map(Some),
+            }
+        })()
+        .map_err(JournalError::Op)
     }
 
     /// §6.1: the `dimension` the next save writes, by C5's own rule (the

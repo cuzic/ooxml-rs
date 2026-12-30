@@ -232,7 +232,6 @@ pub(crate) enum CfMode {
 /// One barrier-op call with its non-range arguments (§4.1 part A, first half
 /// of the barrier class: J1c1).
 #[derive(Clone, Debug)]
-#[expect(clippy::large_enum_variant, reason = "ops are few and short-lived")]
 pub(crate) enum BarrierCall {
     Merge,
     MergeClearing,
@@ -297,6 +296,8 @@ pub(crate) enum BarrierCall {
     UnprotectWorkbook,
     /// ADR-0039 M2 L: `set_page_setup` of the op's sheet.
     PageSetup(crate::PageSetup),
+    /// ADR-0039 N: workbook-scoped; a barrier, ordered and never folded.
+    AddNamedStyle(crate::NamedStyleSpec),
     /// A call the Journal does not take (J1c2): `append` refuses it with
     /// [`super::JournalError::Unsupported`] before anything is touched. It is
     /// never logged. The name is one of [`UNSUPPORTED`].
@@ -335,7 +336,7 @@ impl BarrierCall {
     pub(crate) fn workbook_scoped(&self) -> bool {
         matches!(
             self,
-            BarrierCall::AddDxf(_) | BarrierCall::ProtectWorkbook(_) | BarrierCall::UnprotectWorkbook
+            BarrierCall::AddDxf(_) | BarrierCall::ProtectWorkbook(_) | BarrierCall::UnprotectWorkbook | BarrierCall::AddNamedStyle(_)
         )
     }
 
@@ -399,19 +400,23 @@ pub(crate) fn parse_ranges(text: &str) -> Option<Vec<CellRange>> {
 }
 
 /// One row-property setter with its argument.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum RowCall {
     Height(f64),
     Hidden(bool),
     Outline(u8),
+    /// ADR-0039 D: a style patch for the row's default format, logged by content.
+    Style(Box<crate::LineStyle>),
 }
 
 /// One column-property setter with its argument.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum ColCall {
     Width(f64),
     Hidden(bool),
     Outline(u8),
+    /// ADR-0039 D: as [`RowCall::Style`], for the columns.
+    Style(Box<crate::LineStyle>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -419,6 +424,7 @@ pub(crate) enum RowProp {
     Height,
     Hidden,
     Outline,
+    Style(StyleGroup),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -426,6 +432,7 @@ pub(crate) enum ColProp {
     Width,
     Hidden,
     Outline,
+    Style(StyleGroup),
 }
 
 pub(crate) fn row_prop(c: &RowCall) -> RowProp {
@@ -433,6 +440,7 @@ pub(crate) fn row_prop(c: &RowCall) -> RowProp {
         RowCall::Height(_) => RowProp::Height,
         RowCall::Hidden(_) => RowProp::Hidden,
         RowCall::Outline(_) => RowProp::Outline,
+        RowCall::Style(l) => RowProp::Style(line_group(l)),
     }
 }
 
@@ -441,6 +449,20 @@ pub(crate) fn col_prop(c: &ColCall) -> ColProp {
         ColCall::Width(_) => ColProp::Width,
         ColCall::Hidden(_) => ColProp::Hidden,
         ColCall::Outline(_) => ColProp::Outline,
+        ColCall::Style(l) => ColProp::Style(line_group(l)),
+    }
+}
+
+/// ADR-0039 D: the one group a line style patch sets.
+fn line_group(l: &crate::LineStyle) -> StyleGroup {
+    use crate::LineStyle as L;
+    match l {
+        L::NumFormat(_) => StyleGroup::NumFmt,
+        L::Font(_) | L::DeclaredFont(_) => StyleGroup::Font,
+        L::Fill(_) => StyleGroup::Fill,
+        L::Border(_) => StyleGroup::Border,
+        L::Alignment(_) => StyleGroup::Alignment,
+        L::Protection(_) => StyleGroup::Protection,
     }
 }
 
@@ -865,6 +887,7 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 RowCall::Height(h) => ws.set_row_height(*row, *h),
                 RowCall::Hidden(b) => ws.set_row_hidden(*row, *b),
                 RowCall::Outline(l) => ws.set_row_outline(*row, *l),
+                RowCall::Style(l) => ws.set_row_style(*row, l),
             }
         }
         OpKind::Cols { first, last, call } => {
@@ -873,6 +896,7 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 ColCall::Width(w) => ws.set_column_width(*first, *last, *w),
                 ColCall::Hidden(b) => ws.set_column_hidden(*first, *last, *b),
                 ColCall::Outline(l) => ws.set_column_outline(*first, *last, *l),
+                ColCall::Style(l) => ws.set_column_style(*first, *last, l),
             }
         }
         OpKind::Barrier { range, call } => apply_barrier(wb, input.sheet, range.as_deref(), call),
@@ -1010,6 +1034,7 @@ fn apply_barrier(
 ) -> Result<()> {
     match call {
         BarrierCall::AddDxf(d) => return wb.add_differential_format(d).map(drop),
+        BarrierCall::AddNamedStyle(spec) => return wb.add_named_style(spec), // ADR-0039 N
         BarrierCall::ProtectWorkbook(p) => return wb.protect_workbook(p),
         BarrierCall::UnprotectWorkbook => return wb.unprotect_workbook().map(drop),
         BarrierCall::SetSheetState(state) => {

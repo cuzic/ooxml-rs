@@ -719,6 +719,34 @@ impl Journal {
     }
 }
 
+// ADR-0039 N
+impl Journal {
+    /// As `Workbook::add_named_style`, logged as a workbook-scoped barrier op. A refusal leaves
+    /// the Journal and the saved bytes unchanged.
+    pub fn add_named_style(&mut self, spec: &crate::NamedStyleSpec) -> Result<()> {
+        self.enter()?;
+        self.append(0, OpKind::Barrier { range: None, call: BarrierCall::AddNamedStyle(spec.clone()) })
+    }
+
+    /// As `CellMut::set_named_style` on every cell of `cells`: a refusal leaves nothing applied.
+    pub fn set_named_style(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], name: &str) -> Result<()> {
+        self.style_cells(sheet, cells, CellCall::NamedStyle(name.to_owned()))
+    }
+
+    /// The name of the cell style the cell is under (`None` when no `cellStyle` names its `xfId`).
+    /// No `xf` index is exposed.
+    pub fn cell_style_name(&mut self, sheet: SheetRef<'_>, at: CellIndex) -> Result<Option<String>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.cell_style_name(at.row, at.col)))
+    }
+
+    /// The names in `cellStyles`, in table order.
+    pub fn named_style_names(&mut self) -> Result<Vec<String>> {
+        self.enter()?;
+        self.run(|j| j.with_workbook(|w| w.named_style_names()))
+    }
+}
+
 // ADR-0039 M2 S-R
 impl Journal {
     /// The style of `cellXfs[0]` per group, as `cell_styles` reads a cell: what a
@@ -726,6 +754,34 @@ impl Journal {
     pub fn default_cell_style(&mut self, sheet: SheetRef<'_>) -> Result<crate::CellStyleRead> {
         let sheet = self.resolve(sheet)?;
         self.run(|j| j.default_cell_style(sheet))
+    }
+}
+
+// ADR-0039 D
+impl Journal {
+    /// As `Worksheet::set_row_style` (`row` 0-based). A refusal changes nothing.
+    pub fn set_row_style(&mut self, sheet: SheetRef<'_>, row: u32, style: &crate::LineStyle) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Row { row, call: RowCall::Style(Box::new(style.clone())) })
+    }
+
+    /// As `Worksheet::set_column_style` (columns `first..=last`, 0-based).
+    pub fn set_column_style(&mut self, sheet: SheetRef<'_>, first: u32, last: u32, style: &crate::LineStyle) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Cols { first, last, call: ColCall::Style(Box::new(style.clone())) })
+    }
+
+    /// The row's default format per group, as `cell_styles` reads a cell; `None` when the row has
+    /// no `customFormat` style. Never the index.
+    pub fn row_style(&mut self, sheet: SheetRef<'_>, row: u32) -> Result<Option<crate::CellStyleRead>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.row_style(sheet, row))
+    }
+
+    /// The column's default format per group; `None` when the column has no `style`.
+    pub fn column_style(&mut self, sheet: SheetRef<'_>, col: u32) -> Result<Option<crate::CellStyleRead>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.column_style(sheet, col))
     }
 }
 

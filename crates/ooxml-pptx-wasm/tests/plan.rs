@@ -1,9 +1,26 @@
 use std::{fs, path::Path, sync::LazyLock};
-use ooxml_pptx::Presentation;
+use ooxml_pptx::{NewOptions, Presentation};
 use ooxml_pptx_wasm::{build, inspect};
 use serde_json::{Value, json};
 
 const CREATED: &str = "2024-02-29T23:59:59Z";
+
+fn created_time() -> std::time::SystemTime {
+    let y = CREATED[0..4].parse::<i64>().unwrap();
+    let m = CREATED[5..7].parse::<i64>().unwrap();
+    let d = CREATED[8..10].parse::<i64>().unwrap();
+    let hh = CREATED[11..13].parse::<u64>().unwrap();
+    let mm = CREATED[14..16].parse::<u64>().unwrap();
+    let ss = CREATED[17..19].parse::<u64>().unwrap();
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    std::time::UNIX_EPOCH + std::time::Duration::from_secs(days as u64 * 86400 + hh * 3600 + mm * 60 + ss)
+}
 const OBJ: &str = "/slides/0/objects/0";
 const RUN: &str = "/slides/0/objects/0/paragraphs/0/runs/0";
 
@@ -40,6 +57,17 @@ fn ph(i: usize, selector: Value) -> Value {
     let mut p = plan();
     p["slides"][0] = slide(&INFO, i, json!([{"kind":"shape","placeholder":selector,
         "paragraphs":[{"runs":[{"text":"A title"}]}]}]));
+    p
+}
+
+fn shadow_body() -> Value {
+    json!({"blur":101600,"distance":50800,"direction":16200000,
+        "color":{"rgb":"000000"},"alpha":75000})
+}
+
+fn with_shadow(shadow: Value) -> Value {
+    let mut p = plan();
+    p.pointer_mut(OBJ).unwrap()["shadow"] = shadow;
     p
 }
 
@@ -174,6 +202,7 @@ fn invalid_plan() {
         ("body/anchor", json!("left")), ("body/autofit", json!("bad")), ("body/wrap", json!("bad")),
         ("body/wrap", json!({"square":null})), ("body/autofit", json!({"normal":null})),
         ("fill/none", json!(false)), ("line/solid/scheme", json!("bad")),
+        ("line/dash", json!("dotted")), ("line/head", json!("square")), ("line/tail", json!("round")),
         ("paragraphs/0/align", json!("bad")), ("paragraphs/0/runs/0/u", json!("bad")),
         ("paragraphs/0/runs/0/color/rgb", json!("12345G")),
         ("paragraphs/0/runs/0/color/rgb", json!("abc")),
@@ -264,6 +293,12 @@ fn unsupported_in_unit() {
     for key in ["rect","fill","line","geometry","textBox"] {
         let mut p = ph(1, json!({"type":"title"}));
         p.pointer_mut(OBJ).unwrap()[key] = shape()[key].take();
+        reject(p, "UnsupportedInUnit", &format!("{OBJ}/{key}"));
+    }
+    for (key, value) in [("rot", json!(1)), ("flipH", json!(true)), ("flipV", json!(false)),
+        ("shadow", json!({"outer":shadow_body()}))] {
+        let mut p = ph(1, json!({"type":"title"}));
+        p.pointer_mut(OBJ).unwrap()[key] = value;
         reject(p, "UnsupportedInUnit", &format!("{OBJ}/{key}"));
     }
     reject(ph(1, json!({"type":"dt"})), "UnsupportedInUnit", &format!("{OBJ}/placeholder"));
@@ -366,6 +401,65 @@ fn no_clock() {
 }
 
 #[test]
+fn shape_formatting() {
+    let mut p = plan();
+    p["base"] = Value::Null;
+    let obj = p.pointer_mut(OBJ).unwrap();
+    obj["rot"] = json!(2700000);
+    obj["flipH"] = json!(true);
+    obj["flipV"] = json!(false);
+    obj["geometry"] = json!({"preset":"roundRect","adj":[["adj",16667]]});
+    obj["line"] = json!({"w":12700,"solid":{"rgb":"112233"},"dash":"dash",
+        "head":"triangle","tail":"oval"});
+    obj["shadow"] = json!({"outer":shadow_body()});
+    let mut inner = obj.clone();
+    inner["rot"] = json!(-5400000);
+    inner["shadow"] = json!({"inner":{"blur":0,"distance":0,"direction":0,
+        "color":{"rgb":"FF0000"},"alpha":100000}});
+    p["slides"][0]["objects"].as_array_mut().unwrap().push(inner);
+    let bytes = build(None, &p.to_string(), None).unwrap();
+    let pres = Presentation::from_bytes(bytes).unwrap();
+    let xml = String::from_utf8(pres.package().read_part("ppt/slides/slide1.xml").unwrap()).unwrap();
+    for token in ["rot=\"2700000\"", "flipH=\"1\"", "name=\"adj\" fmla=\"val 16667\"",
+        "prstDash val=\"dash\"", "headEnd type=\"triangle\"", "tailEnd type=\"oval\"",
+        "outerShdw", "algn=\"bl\" rotWithShape=\"0\"", "blurRad=\"101600\"", "dist=\"50800\"",
+        "dir=\"16200000\"", "srgbClr val=\"000000\"", "alpha val=\"75000\"",
+        "innerShdw", "rot=\"-5400000\""] {
+        assert!(xml.contains(token), "{token}: {xml}");
+    }
+    assert!(!xml.contains("flipV="), "{xml}");
+}
+
+#[test]
+fn shadow_refusals() {
+    reject(with_shadow(json!({"none":true})), "InvalidPlan", &format!("{OBJ}/shadow"));
+    let mut scheme = shadow_body();
+    scheme["color"] = json!({"scheme":"accent1"});
+    reject(with_shadow(json!({"outer":scheme})), "InvalidPlan", &format!("{OBJ}/shadow/outer/color/scheme"));
+    let mut hex = shadow_body();
+    hex["color"] = json!({"rgb":"xyz"});
+    reject(with_shadow(json!({"inner":hex})), "InvalidPlan", &format!("{OBJ}/shadow/inner/color/rgb"));
+    for (field, min, max) in [("blur", 0i64, 27_273_042_316_900i64),
+        ("distance", 0, 27_273_042_316_900), ("direction", 0, 21_599_999), ("alpha", 0, 100_000)] {
+        for n in [min - 1, max + 1] {
+            let mut body = shadow_body();
+            body[field] = json!(n);
+            reject(with_shadow(json!({"outer":body})), "ValueOutOfRange",
+                &format!("{OBJ}/shadow/outer/{field}"));
+        }
+    }
+    for n in [-2_147_483_649i64, 2_147_483_648] {
+        change(&format!("{OBJ}/rot"), json!(n), "ValueOutOfRange");
+    }
+    let mut p = plan();
+    p.pointer_mut(OBJ).unwrap()["geometry"]["adj"] = json!([["nope", 1]]);
+    reject(p, "UnknownAdjustment", &format!("{OBJ}/geometry/adj/0"));
+    let mut p = plan();
+    p.pointer_mut(OBJ).unwrap()["geometry"]["adj"] = json!([["adj", 1], ["adj", 2]]);
+    reject(p, "InvalidPlan", &format!("{OBJ}/geometry/adj/1"));
+}
+
+#[test]
 fn ordinary_shape_and_index_selection() {
     let mut p = ph(3, json!({"idx":2}));
     let mut obj = shape();
@@ -388,6 +482,133 @@ fn validation_precedes_application() {
     later["layout"]["existing"]["layout"] = json!(11);
     p["slides"].as_array_mut().unwrap().push(later);
     reject(p, "LayoutMismatch", "/slides/1/layout/existing/layout");
+}
+
+const LINK: &str = "/slides/0/objects/0/link";
+const RUN_LINK: &str = "/slides/0/objects/0/paragraphs/0/runs/0/link";
+
+#[test]
+fn links() {
+    let mut first = slide(&INFO, 6, json!([]));
+    let mut url_shape = shape();
+    url_shape["paragraphs"] = json!([]);
+    url_shape["link"] = json!({"url": "https://example.com/docs", "tooltip": "Read the docs"});
+    let mut jump_shape = shape();
+    jump_shape["paragraphs"] = json!([]);
+    jump_shape["link"] = json!({"slide": 2});
+    let mut runs = shape();
+    runs["paragraphs"] = json!([{"runs": [{"text": "Docs", "link": {"url": "https://example.com/run"}},
+        {"text": "Next", "link": {"slide": 2, "tooltip": "Go"}}]}]);
+    first["objects"] = json!([url_shape, jump_shape, runs]);
+    let mut p = empty();
+    p["slides"] = json!([first, slide(&INFO, 6, json!([shape()]))]);
+    let pres = Presentation::from_bytes(build(None, &p.to_string(), None).unwrap()).unwrap();
+    let xml = String::from_utf8(pres.package().read_part("ppt/slides/slide1.xml").unwrap()).unwrap();
+    assert_eq!(xml.matches("<a:hlinkClick").count(), 4, "{xml}");
+    assert!(xml.contains("tooltip=\"Read the docs\""), "{xml}");
+    assert!(xml.contains("tooltip=\"Go\""), "{xml}");
+    assert_eq!(xml.matches("ppaction://hlinksldjump").count(), 2, "{xml}");
+    // Only run links keep the run color (ahyp:hlinkClr val="tx").
+    assert_eq!(xml.matches("hlinkClr").count(), 2, "{xml}");
+    let rels = String::from_utf8(pres.package().read_part("ppt/slides/_rels/slide1.xml.rels").unwrap()).unwrap();
+    assert!(rels.contains("relationships/hyperlink\" Target=\"https://example.com/docs\" TargetMode=\"External\""), "{rels}");
+    assert!(rels.contains("relationships/hyperlink\" Target=\"https://example.com/run\" TargetMode=\"External\""), "{rels}");
+    assert!(rels.contains("relationships/slide\" Target=\"slide2.xml\""), "{rels}");
+    let xml2 = String::from_utf8(pres.package().read_part("ppt/slides/slide2.xml").unwrap()).unwrap();
+    assert!(!xml2.contains("hlinkClick"), "{xml2}");
+}
+
+#[test]
+fn link_slide_out_of_range() {
+    for n in [0, -1, 2, 99] {
+        let mut p = plan();
+        p.pointer_mut(OBJ).unwrap()["link"] = json!({"slide": n});
+        reject(p, "LinkSlideNotFound", &format!("{LINK}/slide"));
+        let mut p = plan();
+        p.pointer_mut(RUN).unwrap()["link"] = json!({"slide": n});
+        reject(p, "LinkSlideNotFound", &format!("{RUN_LINK}/slide"));
+    }
+}
+
+#[test]
+fn link_empty_run_out_of_range() {
+    // JS keeps linked empty runs (text "" or numeric 0) in the plan so that
+    // the slide target is validated here instead of being dropped silently.
+    let mut p = plan();
+    p.pointer_mut(RUN).unwrap()["text"] = json!("");
+    p.pointer_mut(RUN).unwrap()["link"] = json!({"slide": 99});
+    reject(p, "LinkSlideNotFound", &format!("{RUN_LINK}/slide"));
+}
+
+#[test]
+fn link_shape() {
+    for link in [json!({}), json!({"tooltip": "x"}), json!({"url": "https://example.com", "slide": 1})] {
+        let mut p = plan();
+        p.pointer_mut(OBJ).unwrap()["link"] = link.clone();
+        reject(p, "InvalidPlan", LINK);
+        let mut p = plan();
+        p.pointer_mut(RUN).unwrap()["link"] = link;
+        reject(p, "InvalidPlan", RUN_LINK);
+    }
+    for slide in [json!(1.5), json!("2")] {
+        let mut p = plan();
+        p.pointer_mut(OBJ).unwrap()["link"] = json!({"slide": slide});
+        reject(p, "InvalidPlan", &format!("{LINK}/slide"));
+    }
+    let mut p = plan();
+    p.pointer_mut(OBJ).unwrap()["link"] = json!({"url": "https://example.com", "target": "_blank"});
+    reject(p, "InvalidPlan", &format!("{LINK}/target"));
+}
+
+#[test]
+fn link_url_rejected() {
+    for (url, code) in [("javascript:alert(1)", "UnsafeLinkScheme"), ("javaScript:alert(1)", "UnsafeLinkScheme"),
+        ("https://exa mple.com", "InvalidLinkUrl"), ("", "InvalidLinkUrl")] {
+        let mut p = plan();
+        p.pointer_mut(OBJ).unwrap()["link"] = json!({"url": url});
+        reject(p, code, LINK);
+        let mut p = plan();
+        p.pointer_mut(RUN).unwrap()["link"] = json!({"url": url});
+        reject(p, code, RUN_LINK);
+    }
+}
+
+#[test]
+fn link_slide_on_loaded_deck() {
+    let mut b = empty();
+    b["slides"] = json!([slide(&INFO, 6, json!([]))]);
+    let base = build(None, &b.to_string(), None).unwrap();
+    let info = json!(inspect(&base).unwrap());
+    let mut obj = shape();
+    obj["link"] = json!({"slide": 1});
+    obj["paragraphs"] = json!([{"runs": [{"text": "Self", "link": {"slide": 2}}]}]);
+    let mut p = empty();
+    p["base"] = json!({"sha256": info["sha256"]});
+    p["slides"] = json!([slide(&info, 6, json!([obj]))]);
+    let pres = Presentation::from_bytes(build(Some(&base), &p.to_string(), None).unwrap()).unwrap();
+    let xml = String::from_utf8(pres.package().read_part("ppt/slides/slide2.xml").unwrap()).unwrap();
+    assert_eq!(xml.matches("<a:hlinkClick").count(), 2, "{xml}");
+    let rels = String::from_utf8(pres.package().read_part("ppt/slides/_rels/slide2.xml.rels").unwrap()).unwrap();
+    assert!(rels.contains("Target=\"slide1.xml\""), "{rels}");
+    assert!(rels.contains("Target=\"slide2.xml\""), "{rels}");
+    let mut bad = p.clone();
+    *bad.pointer_mut("/slides/0/objects/0/paragraphs/0/runs/0/link/slide").unwrap() = json!(3);
+    let before = base.clone();
+    let err = build(Some(&base), &bad.to_string(), None).expect_err("unexpected success");
+    assert_eq!((err.code, err.path.as_str()),
+        ("LinkSlideNotFound", "/slides/0/objects/0/paragraphs/0/runs/0/link/slide"));
+    assert_eq!(base, before);
+}
+
+#[test]
+fn link_on_placeholder() {
+    let mut p = ph(1, json!({"type": "title"}));
+    let obj = p.pointer_mut(OBJ).unwrap();
+    obj["link"] = json!({"url": "https://example.com/ph"});
+    obj["paragraphs"] = json!([{"runs": [{"text": "A title", "link": {"slide": 1}}]}]);
+    let pres = Presentation::from_bytes(build(Some(&BASE), &p.to_string(), None).unwrap()).unwrap();
+    let xml = String::from_utf8(pres.package().read_part("ppt/slides/slide1.xml").unwrap()).unwrap();
+    assert_eq!(xml.matches("<a:hlinkClick").count(), 2, "{xml}");
 }
 
 #[test]
@@ -510,6 +731,122 @@ fn theme_typeface_prefix_refused() {
         p["presentation"]["themeFonts"] = json!({"major": prefix});
         refuse(&p.to_string(), false, "ValueOutOfRange", "/presentation/themeFonts/major");
     }
+}
+
+fn master_xml(bytes: &[u8]) -> String {
+    let pres = Presentation::from_bytes(bytes.to_vec()).unwrap();
+    String::from_utf8(pres.package().read_part("ppt/slideMasters/slideMaster1.xml").unwrap()).unwrap()
+}
+
+#[test]
+fn blank_matches_pptxgenjs_theme_and_body_sizes() {
+    let bytes = build(None, &empty().to_string(), None).unwrap();
+    let theme = theme_xml(&bytes);
+    for slot in [
+        "<a:dk1><a:sysClr val=\"windowText\" lastClr=\"000000\"/></a:dk1>",
+        "<a:lt1><a:sysClr val=\"window\" lastClr=\"FFFFFF\"/></a:lt1>",
+        "<a:dk2><a:srgbClr val=\"44546A\"/></a:dk2>",
+        "<a:lt2><a:srgbClr val=\"E7E6E6\"/></a:lt2>",
+        "<a:accent1><a:srgbClr val=\"4472C4\"/></a:accent1>",
+        "<a:accent2><a:srgbClr val=\"ED7D31\"/></a:accent2>",
+        "<a:accent3><a:srgbClr val=\"A5A5A5\"/></a:accent3>",
+        "<a:accent4><a:srgbClr val=\"FFC000\"/></a:accent4>",
+        "<a:accent5><a:srgbClr val=\"5B9BD5\"/></a:accent5>",
+        "<a:accent6><a:srgbClr val=\"70AD47\"/></a:accent6>",
+        "<a:hlink><a:srgbClr val=\"0563C1\"/></a:hlink>",
+        "<a:folHlink><a:srgbClr val=\"954F72\"/></a:folHlink>",
+    ] {
+        assert!(theme.contains(slot), "{slot}: {theme}");
+    }
+    let master = master_xml(&bytes);
+    let body = &master[master.find("<p:bodyStyle>").unwrap()..master.find("</p:bodyStyle>").unwrap()];
+    let mut last = 0;
+    for (level, size) in [
+        (1, 3200),
+        (2, 2800),
+        (3, 2400),
+        (4, 2000),
+        (5, 2000),
+        (6, 2000),
+        (7, 2000),
+        (8, 2000),
+        (9, 2000),
+    ] {
+        let tag = format!("<a:lvl{level}pPr");
+        assert_eq!(body.matches(&tag).count(), 1, "{tag}: {body}");
+        let start = body.find(&tag).unwrap();
+        assert!(last < start, "lvl{level} out of order: {body}");
+        last = start;
+        let next = body[start + tag.len()..].find("<a:lvl")
+            .map(|i| start + tag.len() + i).unwrap_or(body.len());
+        let element = &body[start..next];
+        assert!(element.contains(&format!("sz=\"{size}\"")), "lvl{level}: {element}");
+    }
+    let title = &master[master.find("<p:titleStyle>").unwrap()..master.find("</p:titleStyle>").unwrap()];
+    assert!(title.contains("sz=\"4400\""), "{title}");
+    assert!(!title.contains("<a:lvl2pPr"), "{title}");
+    let other = &master[master.find("<p:otherStyle>").unwrap()..master.find("</p:otherStyle>").unwrap()];
+    assert!(other.contains("sz=\"1800\""), "{other}");
+    assert!(!other.contains("<a:lvl2pPr"), "{other}");
+}
+
+#[test]
+fn loaded_theme_and_master_are_byte_identical() {
+    let base = BASE.clone();
+    let before = Presentation::from_bytes(base.clone()).unwrap();
+    let theme = before.package().read_part("ppt/theme/theme1.xml").unwrap();
+    let master = before.package().read_part("ppt/slideMasters/slideMaster1.xml").unwrap();
+    let after = Presentation::from_bytes(build(Some(base.as_slice()), &plan().to_string(), None).unwrap()).unwrap();
+    assert_eq!(after.package().read_part("ppt/theme/theme1.xml").unwrap(), theme);
+    assert_eq!(after.package().read_part("ppt/slideMasters/slideMaster1.xml").unwrap(), master);
+    let mut p = empty();
+    p["base"] = json!({"sha256": INFO["sha256"]});
+    assert_eq!(build(Some(base.as_slice()), &p.to_string(), None).unwrap(), base.as_slice());
+
+    // An unadjusted deck keeps the template values, which differ from the
+    // blank-deck defaults: applying blank_defaults on load would rewrite
+    // these parts, so a no-op setter cannot hide the mutation.
+    let raw = Presentation::new_with(NewOptions { created: created_time(), slide_size: None })
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let raw_theme = theme_xml(&raw);
+    for (template, pptxgenjs) in [
+        ("<a:dk2><a:srgbClr val=\"1F2A44\"/></a:dk2>", "44546A"),
+        ("<a:lt2><a:srgbClr val=\"EDEFF2\"/></a:lt2>", "E7E6E6"),
+        ("<a:accent1><a:srgbClr val=\"2F6DB5\"/></a:accent1>", "4472C4"),
+        ("<a:accent2><a:srgbClr val=\"E07B39\"/></a:accent2>", "ED7D31"),
+        ("<a:accent3><a:srgbClr val=\"8C8C8C\"/></a:accent3>", "A5A5A5"),
+        ("<a:accent4><a:srgbClr val=\"E8B931\"/></a:accent4>", "FFC000"),
+        ("<a:accent5><a:srgbClr val=\"4A90C9\"/></a:accent5>", "5B9BD5"),
+        ("<a:accent6><a:srgbClr val=\"5BA35B\"/></a:accent6>", "70AD47"),
+        ("<a:hlink><a:srgbClr val=\"1F5FBF\"/></a:hlink>", "0563C1"),
+        ("<a:folHlink><a:srgbClr val=\"7A4FA0\"/></a:folHlink>", "954F72"),
+    ] {
+        assert!(raw_theme.contains(template), "{template}: {raw_theme}");
+        assert!(!raw_theme.contains(pptxgenjs), "{pptxgenjs}: {raw_theme}");
+    }
+    let raw_master = master_xml(&raw);
+    let raw_body = &raw_master[raw_master.find("<p:bodyStyle>").unwrap()..raw_master.find("</p:bodyStyle>").unwrap()];
+    assert!(raw_body.contains("sz=\"2800\""), "{raw_body}");
+    assert!(!raw_body.contains("sz=\"3200\""), "{raw_body}");
+    assert!(!raw_body.contains("<a:lvl2pPr"), "{raw_body}");
+    let raw_info = json!(inspect(&raw).unwrap());
+    assert_eq!(raw_info["masters"][0]["layouts"][6]["name"], "Blank");
+    let mut p = empty();
+    p["base"] = json!({"sha256": raw_info["sha256"]});
+    p["slides"] = json!([slide(&raw_info, 6, json!([shape()]))]);
+    let before = Presentation::from_bytes(raw.clone()).unwrap();
+    let theme = before.package().read_part("ppt/theme/theme1.xml").unwrap();
+    let master = before.package().read_part("ppt/slideMasters/slideMaster1.xml").unwrap();
+    let out = build(Some(raw.as_slice()), &p.to_string(), None).unwrap();
+    let after = Presentation::from_bytes(out).unwrap();
+    assert_eq!(after.slide_count(), 1);
+    assert_eq!(after.package().read_part("ppt/theme/theme1.xml").unwrap(), theme);
+    assert_eq!(after.package().read_part("ppt/slideMasters/slideMaster1.xml").unwrap(), master);
+    let mut q = empty();
+    q["base"] = json!({"sha256": raw_info["sha256"]});
+    assert_eq!(build(Some(raw.as_slice()), &q.to_string(), None).unwrap(), raw.as_slice());
 }
 
 fn zip_methods(bytes: &[u8]) -> Vec<(String, zip::CompressionMethod)> {

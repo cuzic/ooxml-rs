@@ -77,7 +77,7 @@ pub(super) struct StyleSeedCandidate {
 /// replaces the shadow or exits a save that may have compacted its styles.
 #[derive(Default)]
 pub(super) struct StyleComparison {
-    growth: Option<[u32; 7]>,
+    growth: Option<[u32; 9]>,
     registry_revision: u64,
     by_index: HashMap<u32, Option<usize>>,
     classes: HashMap<CalcCellXf, usize>,
