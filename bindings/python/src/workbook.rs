@@ -1049,6 +1049,12 @@ impl Workbook {
         let read = self.on_sheet(py, &sheet, |j| j.conditional_formats(sheet.as_ref()))?;
         crate::cf::read_dict(py, &read)
     }
+
+    // ADR-0039 M3 CF: `(used_priorities, rule_count)` of the sheet, without reading any rule or format.
+    fn conditional_format_priorities(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>) -> PyResult<(Vec<u32>, usize)> {
+        let sheet = SheetArg::parse(sheet)?;
+        self.on_sheet(py, &sheet, |j| j.conditional_format_priorities(sheet.as_ref()))
+    }
 }
 
 impl Workbook {

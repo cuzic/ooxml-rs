@@ -212,6 +212,7 @@ fn rule_dict<'py>(py: Python<'py>, r: &CfRuleRead) -> PyResult<Bound<'py, PyDict
     let d = PyDict::new(py);
     d.set_item("type", &r.kind)?;
     d.set_item("priority", r.priority)?;
+    d.set_item("dxf_missing", r.dxf_missing)?;
     d.set_item("operator", &r.operator)?;
     d.set_item("text", &r.text)?;
     d.set_item("time_period", &r.time_period)?;

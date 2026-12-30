@@ -118,6 +118,9 @@ class ConditionalFormattingList:
         read = ws._wb._native.conditional_formats(ws._name)
         if read["standalone_x14"]:
             raise unsupported("reading a worksheet that has x14 conditional formatting rules")
+        for b in read["blocks"]:
+            if any(r["dxf_missing"] for r in b["rules"]):  # upstream: IndexError on `_differential_styles[rule.dxfId]`
+                raise unsupported("reading a conditional format whose dxfId names no differential style")
         groups = {}
         for b in read["blocks"]:
             cf = groups.setdefault(b["sqref"], ConditionalFormatting(b["sqref"], b["pivot"] or None))
@@ -141,11 +144,11 @@ class ConditionalFormattingList:
             ws._check()
             ws._writable()
             native = ws._wb._native
-            read = native.conditional_formats(ws._name)
-            taken = set(read["used_priorities"])
+            used, count = native.conditional_format_priorities(ws._name)
+            taken = set(used)
             rule = cfRule
             # upstream: max_priority counts every rule of the list, loaded ones included, and is used when the rule has none
-            wanted = rule.priority or sum(len(b["rules"]) for b in read["blocks"]) + 1
+            wanted = rule.priority or count + 1
             priority = wanted
             while priority in taken:  # upstream writes the duplicate; the native refuses it (§ 10)
                 priority += 1

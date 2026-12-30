@@ -179,3 +179,26 @@ def test_a_structural_edit_moves_the_format_with_its_cells():
     ws.conditional_formatting.add("A3:A5", CellIsRule(operator="greaterThan", formula=["3"], fill=RED))
     ws.insert_rows(1, 2)
     assert [str(cf.sqref) for cf in ws.conditional_formatting] == ["A5:A7"]
+
+
+def test_a_dxf_id_naming_no_format_raises_at_the_read_and_add_still_works():
+    wb = Workbook()
+    ws = wb.active
+    ws.conditional_formatting.add("A1", CellIsRule(operator="equal", formula=["1"], font=Font(bold=True)))
+    raw = _bytes(wb)
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw)) as zin, zipfile.ZipFile(out, "w") as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "xl/styles.xml":
+                s = data.decode()
+                a = s.index("<dxfs")
+                b = s.index("</dxfs>") + len("</dxfs>")
+                data = (s[:a] + '<dxfs count="0"/>' + s[b:]).encode()
+            zout.writestr(item, data)
+    ws2 = load_workbook(io.BytesIO(out.getvalue())).active
+    with pytest.raises(UnsupportedFeatureError):
+        list(ws2.conditional_formatting)  # upstream: IndexError
+    rule = FormulaRule(formula=["C1>0"])
+    ws2.conditional_formatting.add("C1:C3", rule)  # the cheap read does not resolve formats
+    assert rule.priority == 2

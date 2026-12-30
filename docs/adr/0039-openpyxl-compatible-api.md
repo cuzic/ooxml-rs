@@ -646,6 +646,7 @@ fields; a difference without an entry is a harness `fail`.
 | `numFmt=NumberFormat(numFmtId=n, formatCode=…)` in a `DifferentialStyle` (CF) | written with that id | the code is written; the registry allocates the id (`numFmtId` is not kept) | an id is a registry detail; `formatCode` is what the cell shows |
 | A conditional format after `insert_rows`/`delete_rows`/`insert_cols`/`delete_cols` (CF, c105) | stays at its cells' old addresses | moves with its cells (the native, ADR-0018; owner decision 4 of 2026-12-27) | the "Structural edits and these features" rule |
 | `del ws.conditional_formatting[rng]`; a sheet with an x14 conditional format (an icon set with custom icons, a standalone data bar) read through `ws.conditional_formatting` (CF) | `del` removes the range; upstream drops the x14 rules on load | `UnsupportedFeatureError` at the access (the read, not the add, and not load) | no Journal op removes a rule yet; an x14 rule has no `Rule` form. A 2007 `dataBar` with an x14 extension reads as its base rule |
+| A conditional format whose `dxfId` names no differential style, from a file (CF) | `IndexError` at load | `UnsupportedFeatureError` at the first read of the sheet's conditional formatting (`add` still works) | the native reads such a rule as one with no format; the layer refuses to return it silently as unformatted |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
 (the layer renames the Journal's default sheet at creation); `create_sheet()` names `Sheet1`,

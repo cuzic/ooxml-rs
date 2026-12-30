@@ -1181,6 +1181,13 @@ impl Journal {
         let sheet = self.resolve(sheet)?;
         self.run(|j| j.with_sheet(sheet, |w| w.conditional_formats()))
     }
+
+    /// The priorities in use (x14 included) and the number of standard rules of the sheet, read without
+    /// resolving any rule or format (what an `add` needs to number its rule).
+    pub fn conditional_format_priorities(&mut self, sheet: SheetRef<'_>) -> Result<(Vec<u32>, usize)> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.conditional_format_priorities()))
+    }
 }
 
 #[cfg(test)]

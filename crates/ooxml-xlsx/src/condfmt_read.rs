@@ -118,6 +118,8 @@ pub struct CfRuleRead {
     pub equal_average: Option<bool>,
     /// The differential format `dxfId` names (`None` without one, or when it names none).
     pub dxf: Option<DxfRead>,
+    /// The rule has a `dxfId` that names no differential format of the workbook (a broken file).
+    pub dxf_missing: bool,
     /// `colorScale`.
     pub color_scale: Option<CfColorScaleRead>,
     /// `dataBar`.
@@ -230,6 +232,7 @@ impl Worksheet<'_> {
                     std_dev: int(r, "stdDev"),
                     equal_average: flag(r, "equalAverage"),
                     dxf: None,
+                    dxf_missing: false,
                     color_scale: sub(sml::ColorScale::QNAME).map(|n| CfColorScaleRead {
                         cfvo: cfvos(n),
                         colors: n.elements().filter(|e| e.is(sml::Color::QNAME)).map(color_from_node).collect(),
@@ -268,11 +271,27 @@ impl Worksheet<'_> {
                 pivot,
                 rules: rules.into_iter().map(|(id, mut r)| {
                     r.dxf = id.and_then(read_dxf);
+                    r.dxf_missing = id.is_some() && r.dxf.is_none();
                     r
                 }).collect(),
             })
             .collect();
         Ok(CfRead { blocks, used_priorities: used.into_iter().flatten().collect(), standalone_x14 })
+    }
+}
+
+impl Worksheet<'_> {
+    /// The priorities in use (x14 included) and the number of standard rules: all `add` needs, without
+    /// reading any rule or format.
+    pub fn conditional_format_priorities(&mut self) -> Result<(Vec<u32>, usize)> {
+        let part = self.wb.sheets[self.sheet].part.clone().expect("worksheet");
+        let root = self.wb.pkg.xml_part(&part)?.root().clone();
+        let count = root
+            .elements()
+            .filter(|e| e.is(sml::ConditionalFormatting::QNAME))
+            .map(|b| b.elements().filter(|e| e.is(sml::ConditionalFormattingRule::QNAME)).count())
+            .sum();
+        Ok((priorities(&root).0.into_iter().flatten().collect(), count))
     }
 }
 
@@ -357,8 +376,46 @@ mod tests {
         assert!(err.is_err());
         assert_eq!(j.to_bytes().unwrap(), before);
         // and the session is usable
+        assert_eq!(dxf_count(&mut j), 0);
         j.add_conditional_format(SheetRef::Index(0), "B1", &cell_is(2, "2"), Some(DxfFormat::new().set_bold())).unwrap();
         assert_eq!(dxf_count(&mut j), 1);
+    }
+
+    #[test]
+    fn priorities_and_count_without_reading_rules() {
+        let mut j = Journal::new().unwrap();
+        j.add_conditional_format(SheetRef::Index(0), "A1", &cell_is(1, "1"), Some(DxfFormat::new().set_bold())).unwrap();
+        j.add_conditional_format(SheetRef::Index(0), "B1", &cell_is(5, "2"), None).unwrap();
+        assert_eq!(j.conditional_format_priorities(SheetRef::Index(0)).unwrap(), (vec![1, 5], 2));
+    }
+
+    #[test]
+    fn a_dxf_id_naming_no_format_is_marked() {
+        let mut j = Journal::new().unwrap();
+        j.add_conditional_format(SheetRef::Index(0), "A1", &cell_is(1, "1"), Some(DxfFormat::new().set_bold())).unwrap();
+        let ok = reopened(&mut j).conditional_formats(SheetRef::Index(0)).unwrap();
+        assert!(!ok.blocks[0].rules[0].dxf_missing);
+        // the same file with the format list emptied: the rule still names dxf 0
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(j.to_bytes().unwrap())).unwrap();
+        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for i in 0..z.len() {
+            use std::io::{Read, Write};
+            let mut f = z.by_index(i).unwrap();
+            let mut b = Vec::new();
+            f.read_to_end(&mut b).unwrap();
+            let name = f.name().unwrap().into_owned();
+            if name == "xl/styles.xml" {
+                let s = String::from_utf8(b).unwrap();
+                let (a, rest) = s.split_once("<dxfs").unwrap();
+                let end = rest.find("</dxfs>").map_or_else(|| rest.find("/>").unwrap() + 2, |e| e + 7);
+                b = format!("{a}<dxfs count=\"0\"/>{}", &rest[end..]).into_bytes();
+            }
+            out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            out.write_all(&b).unwrap();
+        }
+        let mut broken = Journal::from_bytes(out.finish().unwrap().into_inner()).unwrap();
+        let read = broken.conditional_formats(SheetRef::Index(0)).unwrap();
+        assert!(read.blocks[0].rules[0].dxf_missing && read.blocks[0].rules[0].dxf.is_none());
     }
 
     #[test]
