@@ -145,6 +145,8 @@ class Workbook:
         self, sheet: _Sheet, *, orientation: str | None = ..., paper_size: int | None = ..., scale: int | None = ...,
         fit_to_width: int | None = ..., fit_to_height: int | None = ..., fit_to_page: bool | None = ...,
     ) -> None: ...
+    # ADR-0039 A-write: a static array formula; `cell` must be the first cell of `range`
+    def set_array_formula(self, sheet: _Sheet, cell: Any, range: Any, text: str) -> None: ...
     # ADR-0039 N: group dicts are the keywords of set_declared_font / set_fill / set_border / set_alignment / set_protection
     def add_named_style(
         self, name: str, builtin_id: int | None = ..., hidden: bool = ..., number_format: str | None = ...,

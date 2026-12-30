@@ -54,6 +54,7 @@ mod style_scan;
 mod views_only;
 mod sheets;
 mod oracle_strength;
+mod array_write; // ADR-0039 A-write
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem::discriminant;
@@ -341,6 +342,13 @@ fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Planned {
                 CellIndex::new(at.row, at.col)?;
                 wb.plan_dynamic_formula(input.sheet, *at, t)?.1.report(wb)?
             }
+            // ADR-0039 A-write
+            OpKind::Cell { at, call: CellCall::ArrayFormula { text, rows, cols } } => {
+                CellIndex::new(at.row, at.col)?;
+                let range = crate::journal::op::array_range(*at, *rows, *cols);
+                let (op, extra) = wb.plan_array_formula(input.sheet, *at, text, range, None)?;
+                wb.plan_with_headers(vec![(input.sheet, *at, op, extra)])?.1.report(wb)?
+            }
             OpKind::Cell { at, call } => {
                 let (op, extra) = plan_call(wb, *at, call)?;
                 wb.plan_with_headers(vec![(input.sheet, *at, op, extra)])?
@@ -530,6 +538,9 @@ fn journal_record_in(j: &Journal, model: &Model) -> SideRecord {
                 if l.applied && crate::journal::op::writes_content(call) {
                     rec.content_written.insert(key(*sheet, *row, *col));
                 }
+                if l.applied && matches!(call, CellCall::ArrayFormula { .. }) {
+                    rec.array_anchors.insert(key(*sheet, *row, *col));
+                }
                 let dynamic = l.applied && matches!(call, CellCall::DynamicFormula(_));
                 rec.dynamic_formula |= dynamic;
             }
@@ -628,7 +639,7 @@ impl Pair {
             self.seq_rec.formula_set_changed |= before != holds(&self.seq)
                 || matches!(
                     &input.kind,
-                    OpKind::Cell { call: CellCall::DynamicFormula(_), .. }
+                    OpKind::Cell { call: CellCall::DynamicFormula(_) | CellCall::ArrayFormula { .. }, .. }
                 );
             // a new table sets the flag by itself (`plan_cell_writes`: `new_table`)
             let new_table = matches!(

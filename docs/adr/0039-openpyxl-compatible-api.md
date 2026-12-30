@@ -374,7 +374,8 @@ values), so:
   reading such a cell's `.value` under `data_only=False` (writing `ArrayFormula` likewise).
   Post-acceptance (M2 A-read): the read returns `worksheet.formula.ArrayFormula(ref, "=text")`
   (the other cells of the ref read as stored, as upstream); a data-table anchor still raises;
-  writing `ArrayFormula` stays refused (A-write). Dates:
+  `ws["E2"] = ArrayFormula(ref, "=text")` writes a static array (M2 A-write; ADR-0024, "Three ops for
+  ADR-0039 M2" (c)). Dates:
   `datetime`/`time`/`timedelta` per ADR-0023 §11.4; upstream's classification (`is_date_format`)
   is compared by the harness (§ 9) and differences are listed (§ 10).
 - **Write** follows upstream's `_bind_value` (not ADR-0023 Q8, which stays for the native API):
@@ -605,6 +606,8 @@ fields; a difference without an entry is a harness `fail`.
 | `GradientFill` with fewer than two stops, a first stop not at 0 or a last stop not at 1, stops out of order, a fractional or ≥ 360 `degree`, path offsets on a linear fill, or a `degree` on a path fill (G) | written as given | `RefusedError` (stops) or `UnsupportedFeatureError` (the rest), nothing changed | the native gradient model has integral degrees and the Excel stop rules; c63, `test_openpyxl_compat_g.py` |
 | A colour typed in lowercase hex (`Side(color="ff0000")`) (u15) | stored as typed | stored uppercase | the native writer; the harness compares the stored string |
 | `wb.save(path)` while a handle is open on the target file (the tutorial's `NamedTemporaryFile` example, u05) | the file is truncated and rewritten in place; the handle reads the new bytes | the file is replaced (temporary file and rename); the handle reads nothing | the native atomic save (ADR-0023); no partial file is ever visible |
+| `ws["E3"] = ArrayFormula("E2:E11", …)` (the anchor is not the ref's first cell) (A-write, c78) | written as given | `RefusedError`, nothing changed | the native array write needs the anchor at the range's first cell |
+| Constants already in the result cells of an `ArrayFormula` (A-write, c77) | read back as constants | kept and read as cached results while the array's inputs are not written in the session; if an input was written first (c77), the save strips them and they are gone from the file | R3 strips the result range of a new array whose input changed in the session (the sequential call, which wrote the input before the anchor existed, would keep them; history independence) |
 | Upstream documentation examples using features outside M1: `Workbook.template`, `Workbook.iso_dates` (u04, u10) | work | `UnsupportedFeatureError`, nothing changed | § 6 fail closed; candidates for M2 |
 | `NamedStyle(name="X")` added when a style `"x"` exists (N) | accepted (names compared exactly) | `ValueError` ("exists already"), nothing changed | the registry folds case, as Excel does (ADR-0024 note "Three ops", (b)) |
 | A `NamedStyle` changed after `add_named_style` (`ns.font = …`) (N) | the change reaches the saved style | `UnsupportedFeatureError` | a named style is written when added (a snapshot, as row 3b) |

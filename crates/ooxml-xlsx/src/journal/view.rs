@@ -239,7 +239,7 @@ impl Journal {
         matches!(
             self.echo_settled(key),
             Some(
-                Echo::Cell(CellCall::Formula(_) | CellCall::DynamicFormula(_) | CellCall::FormulaWithFormat(..))
+                Echo::Cell(CellCall::Formula(_) | CellCall::DynamicFormula(_) | CellCall::ArrayFormula { .. } | CellCall::FormulaWithFormat(..))
                     | Echo::Write(WriteValue::Formula(_))
             )
         )
@@ -495,7 +495,7 @@ impl Journal {
 
     fn dimension_settled(&mut self, sheet: usize) -> Result<Option<CellRange>> {
         self.shadow.worksheet_by_index(sheet)?;
-        let cells = self.changed_by_sheet(self.mutant_dimension_by_tracked()).remove(&sheet).unwrap_or_default();
+        let cells = self.dimension_cells(self.mutant_dimension_by_tracked()).remove(&sheet).unwrap_or_default();
         Ok(self
             .shadow
             .grown_dimension(sheet, cells)?

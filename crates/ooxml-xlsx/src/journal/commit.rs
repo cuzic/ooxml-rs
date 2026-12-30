@@ -156,6 +156,8 @@ pub(crate) enum SaveMutant {
     NoC7,
     /// `dimension` grown by every tracked cell, restored ones included.
     DimensionByTracked,
+    /// ADR-0039 A-write: `dimension` ignores an array write's result range.
+    DimensionIgnoresArrayRange,
     /// The stale mark is set after step 2 instead of before it.
     StaleAfterStep2,
     /// An empty-log save keeps the shadow a fast truncate restored (PR #535 M2).
@@ -291,6 +293,7 @@ crate::mutant_env::named_mutant!(SaveMutant, "commit.rs", [
     NoR4,
     NoC7,
     DimensionByTracked,
+    DimensionIgnoresArrayRange,
     StaleAfterStep2,
     EmptyLogKeepsRestoredShadow,
     DeclineKeepsShadow,
@@ -668,6 +671,33 @@ impl Journal {
         Ok(())
     }
 
+    /// ADR-0039 A-write: C5's cells: the changed set plus the far corner of
+    /// the `result_range()` of each anchor this session's array write changed
+    /// (not a Base array anchor with a style-only change), as the sequential
+    /// call extends `dimension` to `range.last`.
+    pub(super) fn dimension_cells(&self, all_tracked: bool) -> BTreeMap<usize, Vec<CellIndex>> {
+        use super::op::{CellCall, Op};
+        let mut by = self.changed_by_sheet(all_tracked);
+        for l in &self.log {
+            let Op::Cell { sheet, row, col, call: CellCall::ArrayFormula { .. } } = &l.op else { continue };
+            let key = CellKey { sheet: *sheet, row: *row, col: *col };
+            // (an epoch's close moves a changed cell to `carried`)
+            if !self.tracked.get(&key).is_some_and(|t| t.differs) && !self.carried.contains_key(&key) {
+                continue;
+            }
+            #[cfg(test)]
+            if self.is_mutant(SaveMutant::DimensionIgnoresArrayRange) {
+                continue;
+            }
+            if let Some((s, at)) = self.cell_index(&key)
+                && let Some(last) = self.shadow.census.at(s, at).and_then(|f| self.shadow.census.get(f)).and_then(|c| c.result_range())
+            {
+                by.entry(s).or_default().push(last.last);
+            }
+        }
+        by
+    }
+
     /// The changed cells (§4.4: `differs`) per sheet index.
     pub(super) fn changed_by_sheet(&self, all_tracked: bool) -> BTreeMap<usize, Vec<CellIndex>> {
         let mut by: BTreeMap<usize, Vec<CellIndex>> = BTreeMap::new();
@@ -938,7 +968,7 @@ impl Journal {
         let all_tracked = self.is_mutant(SaveMutant::DimensionByTracked);
         #[cfg(not(test))]
         let all_tracked = false;
-        for (sheet, cells) in self.changed_by_sheet(all_tracked) {
+        for (sheet, cells) in self.dimension_cells(all_tracked) {
             self.shadow.grow_dimension(sheet, cells)?;
         }
         #[cfg(test)]

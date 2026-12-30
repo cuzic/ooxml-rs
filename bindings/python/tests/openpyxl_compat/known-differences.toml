@@ -310,6 +310,32 @@ upstream = "styles/colors.py Color (the string is stored as given)"
 "cached|Sheet|cells|B2|border" = [["thin", "rgb:00000000"], ["thin", "rgb:00000000"], ["double", "rgb:00FF0000"], ["double", "rgb:00FF0000"], { "$null" = true }, false, false]
 
 [[difference]]
+case = "c77_array_write_over_constants"
+reason = "the constant in A2 is stripped from the file: B1 and B2, the array's inputs, were written first, so the save strips the new array's result range (ADR-0039 section 10); upstream keeps it"
+upstream = "worksheet/formula.py (ArrayFormula); the cell keeps its own value"
+
+[difference.expect]
+"record|0|A2" = { "$null" = true }
+"record|2|A2 reloaded" = { "$null" = true }
+"formulas|Sheet|cells|A2|dt" = "<absent>"
+"formulas|Sheet|cells|A2|nf" = "<absent>"
+"formulas|Sheet|cells|A2|v" = "<absent>"
+"cached|Sheet|cells|A2|dt" = "<absent>"
+"cached|Sheet|cells|A2|nf" = "<absent>"
+"cached|Sheet|cells|A2|v" = "<absent>"
+
+[[difference]]
+case = "c78_array_write_anchor_not_first"
+reason = "an ArrayFormula whose anchor is not the first cell of its ref is refused (ADR-0039 section 10); upstream writes it as given"
+upstream = "worksheet/formula.py (ArrayFormula.ref is not checked against the cell)"
+
+[difference.expect]
+"record|length" = 1
+"formulas|Sheet|cells|E3|dt" = "<absent>"
+"formulas|Sheet|cells|E3|nf" = "<absent>"
+"formulas|Sheet|cells|E3|v" = "<absent>"
+
+[[difference]]
 case = "c72_named_style_add_apply"
 reason = "a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes bgColor rgb 00000000 (ADR-0039 M2 N: the named-style cells)"
 upstream = "styles/fills.py PatternFill.to_tree"

@@ -700,6 +700,29 @@ impl Journal {
     }
 }
 
+// ADR-0039 A-write
+impl Journal {
+    /// As `CellMut::set_array_formula(text, range, false)` at `at`, which must be the first
+    /// cell of `range`: logged on the anchor with the range's extent relative to it (ADR-0024,
+    /// "Three ops for ADR-0039 M2" (c)). A refusal leaves the bytes and the log as they were.
+    pub fn set_array_formula(&mut self, sheet: SheetRef<'_>, at: CellIndex, range: CellRange, text: &str) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        if range.first != at || !range.contains(at) {
+            // the extent below is relative to the anchor: refuse here with the sequential call's
+            // own error and order (editable, references, then the anchor check)
+            self.enter()?;
+            self.run(|j| j.with_workbook(|w| w.plan_array_formula(sheet, at, text, range, None).map(drop)))?;
+            return Err(Error::invalid_argument(Some(at.to_string()), "array formula must start at its anchor".into()));
+        }
+        let call = CellCall::ArrayFormula {
+            text: text.to_owned(),
+            rows: range.last.row - at.row,
+            cols: range.last.col - at.col,
+        };
+        self.append(sheet, OpKind::Cell { at, call })
+    }
+}
+
 // ADR-0039 N
 impl Journal {
     /// As `Workbook::add_named_style`, logged as a workbook-scoped barrier op. A refusal leaves
@@ -1204,5 +1227,65 @@ mod tests {
         assert!(matches!(j.set_page_setup(SheetRef::Index(0), &bad), Err(Error::InvalidSetting { .. })));
         assert_eq!(j.to_bytes().unwrap(), before);
         assert_eq!(j.current_seq(), seq, "nothing logged");
+    }
+
+    // ADR-0039 A-write
+    fn array_base() -> Vec<u8> {
+        let s1 = r#"<dimension ref="A1:C2"/><sheetData><row r="1"><c r="A1"><f>X1+1</f><v>1</v></c><c r="C1"><f>A2*2</f><v>10</v></c></row><row r="2"><c r="A2"><v>5</v></c></row></sheetData>"#;
+        crate::journal::tests::fixtures::package(&[("Sheet1", s1.to_owned())], &[], None, &crate::journal::tests::fixtures::custom_styles(false))
+    }
+
+    fn rng(a: &str, z: &str) -> CellRange {
+        CellRange { first: CellIndex::parse(a).unwrap(), last: CellIndex::parse(z).unwrap() }
+    }
+
+    /// The anchor must be the range's first cell: refused, bytes and log untouched.
+    #[test]
+    fn array_formula_refusals_are_byte_identical() {
+        let mut j = Journal::from_bytes(array_base()).unwrap();
+        let (before, seq) = (j.to_bytes().unwrap(), j.current_seq());
+        let at = |a: &str| CellIndex::parse(a).unwrap();
+        assert!(j.set_array_formula(SheetRef::Index(0), at("B2"), rng("A1", "A2"), "1+1").is_err());
+        assert!(j.set_array_formula(SheetRef::Index(0), at("A5"), rng("A5", "A1"), "1+1").is_err());
+        assert!(j.set_array_formula(SheetRef::Index(0), at("A1"), rng("A1", "A2"), "1+").is_err());
+        assert_eq!(j.to_bytes().unwrap(), before);
+        assert_eq!(j.current_seq(), seq);
+    }
+
+    /// A truncate replays the logged array: the result equals a Journal that never wrote the cut op.
+    #[test]
+    fn array_formula_survives_truncate_replay() {
+        let at = |a: &str| CellIndex::parse(a).unwrap();
+        let mut j = Journal::from_bytes(array_base()).unwrap();
+        j.set_array_formula(SheetRef::Index(0), at("E1"), rng("E1", "E3"), "X1:X3+1").unwrap();
+        let seq = j.current_seq();
+        j.write_cells(SheetRef::Index(0), &[(at("A2"), CellWrite::Number(6.0))]).unwrap();
+        j.truncate(seq).unwrap();
+        let mut direct = Journal::from_bytes(array_base()).unwrap();
+        direct.set_array_formula(SheetRef::Index(0), at("E1"), rng("E1", "E3"), "X1:X3+1").unwrap();
+        assert_eq!(j.to_bytes().unwrap(), direct.to_bytes().unwrap());
+        // a write into a result cell is refused
+        assert!(matches!(
+            j.write_cells(SheetRef::Index(0), &[(at("E2"), CellWrite::Number(1.0))]),
+            Err(Error::ArrayResultCell { .. })
+        ));
+    }
+
+    /// m3: a truncate across the array op leaves its result cells writable again, and the bytes are a
+    /// fresh run's. Flipping `one_cell_call` to true for the array op (so `truncate` may take the fast
+    /// path) is an equivalent mutant: `truncate_fast`'s restore rebuilds the census, so this passes
+    /// either way; the `Fast.eligible = false` branch stays because the ADR-0024 note requires it.
+    #[test]
+    fn truncate_across_the_array_op_frees_the_result_cells() {
+        let at = |a: &str| CellIndex::parse(a).unwrap();
+        let mut j = Journal::from_bytes(array_base()).unwrap();
+        let cut = j.current_seq();
+        j.write_cells(SheetRef::Index(0), &[(at("A2"), CellWrite::Number(6.0))]).unwrap();
+        j.set_array_formula(SheetRef::Index(0), at("E1"), rng("E1", "E3"), "X1:X3+1").unwrap();
+        j.truncate(cut).unwrap();
+        j.write_cells(SheetRef::Index(0), &[(at("E2"), CellWrite::Number(1.0))]).unwrap();
+        let mut fresh = Journal::from_bytes(array_base()).unwrap();
+        fresh.write_cells(SheetRef::Index(0), &[(at("E2"), CellWrite::Number(1.0))]).unwrap();
+        assert_eq!(j.to_bytes().unwrap(), fresh.to_bytes().unwrap());
     }
 }

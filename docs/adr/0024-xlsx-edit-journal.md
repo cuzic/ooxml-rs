@@ -1696,8 +1696,12 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `Rect::cell` only" fails it. Dynamic arrays (sequential seeds anchor to the sheet's end) have
   the same seed gap today; that is #845, not this op. The Journal supplies no cache
   (J1a (a)), so the `with_result` form stays `Unsupported`; constants already in the result
-  cells stay as the sequential call leaves them (they read as the array's cached results until
-  Excel recalculates; ADR-0039 § 10 lists it).
+  cells stay while neither the array's inputs nor its range change in the session, and read as
+  the array's cached results until Excel recalculates. If an input was written in the session
+  before the array, the save and the normalized read strip them (R3 sees the new anchor in the
+  final census as a dependent of that seed; the sequential call, which wrote the input before the
+  anchor existed, keeps them; writing the input after the array makes the sequential call strip
+  too: history independence). ADR-0039 § 10 lists it.
   Order of work: the ADR-0039 M2 units D, N and A-write each land their Part A method, Journal
   op, registry or calc changes above, oracle 1 generator entry, public method and binding in one
   PR; D and N in parallel, A-write after either (they share `op.rs`).
