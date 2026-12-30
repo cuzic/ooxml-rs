@@ -192,6 +192,8 @@ impl Shape {
         }
         match self.media {
             None => return Err(invalid(&format!("{path}/media"), "required on a picture")),
+            Some(m) if self.svg.is_none() && media.get(m) == Some(&MediaKind::Svg) =>
+                return Err(error("UnsupportedImage", &format!("{path}/media"), "svg requires a PNG fallback and picture.svg")),
             Some(m) if m >= media.len() => return Err(invalid(&format!("{path}/media"), "media index out of range")),
             _ => {}
         }
@@ -596,6 +598,8 @@ fn resolve<'a>(info: &'a DeckInfo, total: usize, media: &[MediaKind], slide: &Sl
     if layout.part != e.part { return Err(mismatch("part")); }
     match &slide.background {
         Some(Background::Solid(c)) => { c.spec(&format!("{path}/background/solid"))?; }
+        Some(Background::Image(m)) if media.get(m.media) == Some(&MediaKind::Svg) =>
+            return Err(error("UnsupportedImage", &format!("{path}/background/image/media"), "svg backgrounds are unsupported")),
         Some(Background::Image(m)) if m.media >= media.len() =>
             return Err(invalid(&format!("{path}/background/image/media"), "media index out of range")),
         _ => {}
@@ -784,6 +788,20 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
     }
     let layouts = plan.slides.iter().enumerate().map(|(i, s)| resolve(&info, total, &kinds, s, &format!("/slides/{i}")))
         .collect::<Result<Vec<_>>>()?;
+
+    // resolve checked every svg index and restricted it to pictures. Only
+    // apply_picture runs the full SVG checks, so every SVG must reach it.
+    if kinds.contains(&MediaKind::Svg) {
+        let mut referenced = vec![false; kinds.len()];
+        for index in plan.slides.iter().flat_map(|s| &s.objects).filter_map(|o| o.svg) {
+            referenced[index] = true;
+        }
+        for (i, kind) in kinds.iter().enumerate() {
+            if *kind == MediaKind::Svg && !referenced[i] {
+                return Err(invalid(&format!("/media/{i}"), "unreferenced svg media item"));
+            }
+        }
+    }
 
     let props = plan.presentation.props;
     let mut assigned = false;

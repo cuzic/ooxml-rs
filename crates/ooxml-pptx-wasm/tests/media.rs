@@ -77,13 +77,14 @@ fn pictures_and_background_round_trip() {
     assert_eq!(names.len(), 3, "{names:?}");
 }
 
-fn refuse(p: Value, blob: &[u8], code: &str, path: &str) {
+fn refuse(mut p: Value, blob: &[u8], code: &str, path: &str) {
     let err = build_with_media(None, &p.to_string(), None, blob).expect_err("unexpected success");
     assert_eq!((err.code, err.path.as_str()), (code, path), "{err:?}");
     // A refusal produces no output; the loaded base is never touched.
     let base = BASE.clone();
-    let err = build_with_media(Some(&base), &p.to_string(), None, blob);
-    assert!(err.is_err());
+    p["base"] = json!({"sha256": INFO["sha256"]});
+    let err = build_with_media(Some(&base), &p.to_string(), None, blob).expect_err("unexpected success");
+    assert_eq!((err.code, err.path.as_str()), (code, path), "{err:?}");
     assert_eq!(base, *BASE);
 }
 
@@ -284,5 +285,32 @@ fn svg_and_crop_refusals_produce_no_output() {
         shape[field] = value;
         let (p, blob) = plan(&[("svg", SVG)], json!({"objects":[shape]}));
         refuse(p, &blob, "InvalidPlan", &format!("/slides/0/objects/0/{field}"));
+    }
+}
+
+#[test]
+fn svg_role_requires_each_index_to_be_used() {
+    for bytes in [b"not xml".as_slice(), b"<!DOCTYPE svg><svg/>", SVG] {
+        let (mut p, blob) = plan(&[("svg", bytes)], json!({"objects":[]}));
+        p["slides"] = json!([]);
+        refuse(p, &blob, "InvalidPlan", "/media/0");
+    }
+    let (p, blob) = plan(&[("svg", SVG), ("png", &png()), ("svg", SVG)],
+        json!({"objects":[svg_picture(0, 1)]}));
+    refuse(p, &blob, "InvalidPlan", "/media/2");
+}
+
+// A GIF can pass the preliminary UTF-8 check and the raster writer's sniffer.
+#[test]
+fn svg_role_excludes_plain_pictures() {
+    let (p, blob) = plan(&[("svg", &gif())], json!({"objects":[picture()]}));
+    refuse(p, &blob, "UnsupportedImage", "/slides/0/objects/0/media");
+}
+
+#[test]
+fn svg_role_excludes_backgrounds() {
+    for bytes in [gif().as_slice(), SVG] {
+        let (p, blob) = plan(&[("svg", bytes)], json!({"objects":[], "background":{"image":{"media":0}}}));
+        refuse(p, &blob, "UnsupportedImage", "/slides/0/background/image/media");
     }
 }

@@ -1474,4 +1474,7 @@ Unit 10 refused these; this unit supports them (owner decision 2026-12-30: SVG f
 - **SVG reference policy** (review round fix): Rust refuses an `href`/`src` that starts with `data:` (`UnsupportedImage` at `…/svg`)
   before calling ooxml-pptx, which alone accepts it (§2). ooxml-pptx still refuses a same-document `#fragment` href and `url(#id)`,
   which §2 permits: a known difference that is stricter than §2 (fail closed). Unit 12 retains the public ooxml-pptx validator’s stricter behavior.
+- Every SVG media index must occur in a picture’s `svg` field so the writer checks its XML and references.
+  Unused SVG entries give `InvalidPlan` at `/media/{i}`. An SVG in a plain picture or background gives
+  `UnsupportedImage` at the offending `media` field, even if the bytes also pass raster detection.
 - Background images still refuse SVG (`UNSUPPORTED_OPTION`).
