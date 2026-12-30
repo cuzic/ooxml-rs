@@ -630,7 +630,7 @@ fields; a difference without an entry is a harness `fail`.
 | `Image(pil_image)` for an in-memory `PIL.Image` (no source file), or one whose file is closed (IM) | saved by re-encoding or re-reading the file at save | `UnsupportedFeatureError` | the bytes are read when `Image(...)` is built; a PIL image is detected by its `fp`, Pillow is never imported |
 | `img.width`/`img.height`/`img.anchor` changed after `ws.add_image(img, …)` (IM) | the change reaches the saved file (the sheet holds the same object) | the picture is written at `add_image` with the size and cell as they were; the change does not reach the file | a snapshot, the rule of § "M2 scope" row 3b |
 | `ws.add_image` with an `img.width`/`img.height` that is `0`, negative, not a number, or past the EMU limit (IM) | written as typed (negative sizes too) | `UnsupportedFeatureError` (negative, not a number) or `InvalidInputError` (0, past the limit), nothing changed | the native refuses an empty or invalid extent |
-| Rows or columns inserted or deleted at or above (left of) an added picture's cell (IM, c108) | the anchor stays at its cell; the save works | `RefusedError`, nothing changed | the native does not move a one-cell drawing anchor (ADR-0018 moves two-cell anchors only), so the layer cannot keep the picture where the cell went; below (right of) the picture the edit works in both. Supersedes the "image anchors move" sentence of § "M3 scope" for one-cell anchors |
+| Rows or columns inserted or deleted at or above (left of) an added picture's cell (IM, c108) | the anchor stays at its cell; the save works | `RefusedError`, nothing changed | the native does not move a one-cell drawing anchor yet (ADR-0018 §3.6.3 designs it, the implementation still refuses with `StructureBlocked`; Issue #893), so the layer cannot keep the picture where the cell went; below (right of) the picture the edit works in both. Supersedes the "image anchors move" sentence of § "M3 scope" for one-cell anchors |
 | `ws._images` and the pictures of a loaded file (IM) | a loaded file's pictures are listed and saved again | not provided (`UnsupportedFeatureError`); the native keeps a loaded file's pictures untouched | § "M3 scope" row 7 |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
@@ -722,8 +722,10 @@ as class-level `None`, `cell/cell.py` L313–314; writing to it is not a support
 | 7 | **IM images** | `Image(path_or_filelike_or_PIL)`, `img.width`/`img.height`, `ws.add_image(img, "B2")` (no doc page with a runnable example: own cases) | **a pixel-size read** (today `natural_size` returns EMU at the image's own DPI, so a 72-dpi PNG would come out 4/3 too large); a Journal public method over `InsertImage` with a one-cell anchor and size `width × 9525` by `height × 9525` EMU from `img.width`/`img.height` as they are at `add_image` (upstream's pixel conversion) | no Pillow (decision 2). PNG, JPEG and GIF are stored as given; BMP, EMF and WMF (which upstream converts to PNG through Pillow) and other formats raise `UnsupportedFeatureError`; an in-memory `PIL.Image` with no source bytes raises. Reading a file's images (upstream's private `ws._images`) is not provided. A later change to `img` does not reach the file (§ 10). |
 | 8 | **MR `move_range`** | `ws.move_range(cell_range, rows=0, cols=0, translate=False)` | per its ADR (ADR-0024 P6) | u20. The P6 ADR can be written while units 1–7 are implemented. |
 
-**Structural edits and these features.** The native moves hyperlinks, notes, validations,
-conditional formats and image anchors with `insert_rows`/`delete_rows`/… (ADR-0018). Upstream
+**Structural edits and these features.** The native moves hyperlinks, notes, validations
+and conditional formats with `insert_rows`/`delete_rows`/… (ADR-0018). It also moves two-cell image
+anchors; one-cell image anchors are refused for now (ADR-0018 §3.6.3 designs their move, the
+implementation still refuses with `StructureBlocked`; Issue #893 will implement it; § 10, c108). Upstream
 moves comments with their cells but writes a hyperlink at the `ref` fixed when it was assigned,
 and leaves data validations, conditional formats and image anchors where they were. The layer
 keeps the native behaviour (owner decision 4 of 2026-12-27: no silent inconsistency); each unit
