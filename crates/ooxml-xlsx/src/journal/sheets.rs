@@ -12,7 +12,7 @@
 //! the echoes of what died or was rewritten (the J2d hooks), and records
 //! the op's `StructuralCalc` by id, for J2b to apply at the save.
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::collections::BTreeMap;
 
 use super::ids::{AxisVec, Epoch, Run, SheetId};
@@ -35,7 +35,7 @@ pub(crate) struct LoggedCalc {
 }
 
 /// Hand mutants of the sheet ops (`tests/sheets.rs`).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SheetMutant {
     /// A sheet op logs no strips (round 8, m1).
@@ -95,7 +95,7 @@ pub(crate) enum SheetMutant {
     CopyMapsFutureStrips,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 crate::mutant_env::named_mutant!(SheetMutant, "sheets.rs", [
     NoStrips,
     ChartReadsStaleCache,
@@ -129,7 +129,7 @@ impl Journal {
     /// The records the sheet ops logged, by `seq`.
     /// `save_inner` reads these through `structural_inputs` (J2b), with the
     /// row/column ops' own records, which are logged in the op.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn structural_calcs(&self) -> &BTreeMap<u64, LoggedCalc> {
         &self.calcs
     }
@@ -137,9 +137,9 @@ impl Journal {
     /// `calc` with its cells named by id, with the vectors as they are now
     /// (before the op's own update).
     pub(super) fn calc_by_id(&self, calc: StructuralCalc) -> LoggedCalc {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let no_strips = self.sheet_mutant() == Some(SheetMutant::NoStrips);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let no_strips = false;
         LoggedCalc {
             strips: if no_strips {
@@ -199,9 +199,9 @@ impl Journal {
         let replay_guids = self.replay_guids.take();
         let copy_inputs = match call {
             SheetCall::Copy { source, .. } => {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 let redraw = self.sheet_mutant() == Some(SheetMutant::CopyRedrawsGuids);
-                #[cfg(not(test))]
+                #[cfg(not(any(test, feature = "test-support")))]
                 let redraw = false;
                 self.shadow.guid_source = match &replay_guids {
                     Some(g) if !redraw => crate::workbook::GuidSource::Replay(g.iter().cloned().collect()),
@@ -222,19 +222,19 @@ impl Journal {
         let projection_failed = std::cell::Cell::new(false);
         let applied = match call {
             SheetCall::AddChart { name, chart, position } => {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 let unmasked = self.sheet_mutant() == Some(SheetMutant::ChartReadsStaleCache);
-                #[cfg(not(test))]
+                #[cfg(not(any(test, feature = "test-support")))]
                 let unmasked = false;
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 let includes_future = self.sheet_mutant() == Some(SheetMutant::ChartReadsFutureStrips);
-                #[cfg(not(test))]
+                #[cfg(not(any(test, feature = "test-support")))]
                 let includes_future = false;
                 let before = (!includes_future).then_some(seq);
                 let inputs = (!unmasked).then(|| {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     let fail_projection = self.sheet_mutant() == Some(SheetMutant::ChartProjectionFails);
-                    #[cfg(not(test))]
+                    #[cfg(not(any(test, feature = "test-support")))]
                     let fail_projection = false;
                     let inputs = if fail_projection {
                         Err(Error::Malformed("injected chart projection failure".into()))
@@ -317,7 +317,7 @@ impl Journal {
             }
             SheetCall::Copy { new_name, position, .. } => {
                 let source = source_id.ok_or_else(vec_err).map_err(internal)?;
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 let fresh = fresh.filter(|_| self.sheet_mutant() != Some(SheetMutant::CopyFreshRedrawn));
                 let (sid, ids) = self.new_sheet_ids(fresh);
                 self.add_sheet_vectors(*position, sid, ids);
@@ -341,7 +341,7 @@ impl Journal {
         }
         self.end_rewritten_echoes(&formula_before, seq).map_err(internal)?;
         let mut calc = calc;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.sheet_mutant() == Some(SheetMutant::DeleteKeepsChain)
             && matches!(call, SheetCall::Delete { .. })
             && let Some(c) = &mut calc
@@ -351,9 +351,9 @@ impl Journal {
         // a copy's record also names its own strips and the source's recorded strips, by the
         // copy's ids (§6.2, B1); its inherited marks are carried
         if let (SheetCall::Copy { position, .. }, Some(inputs)) = (call, &copy_inputs) {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let own_strips = self.sheet_mutant() != Some(SheetMutant::CopyStripsDropped);
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let own_strips = true;
             let mapped: Vec<CellKey> = copy_strips
                 .iter()
@@ -361,7 +361,7 @@ impl Journal {
                 .chain(&inputs.pending)
                 .map(|&at| self.cell_key(*position, at))
                 .collect();
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             super::copy::COPIES.with(|c| {
                 let (n, p, m) = c.get();
                 c.set((n, p + u32::from(!inputs.pending.is_empty()), m));
@@ -374,9 +374,9 @@ impl Journal {
             self.calcs.insert(seq, c);
         }
         self.dead_fx_changed |= dying_fx;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let no_epoch = self.sheet_mutant() == Some(SheetMutant::CopyNoEpoch) && matches!(call, SheetCall::Copy { .. });
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let no_epoch = false;
         if !no_epoch {
             self.close_epoch(own);
@@ -409,7 +409,7 @@ impl Journal {
         let Run::New { first, .. } = ids[0] else {
             unreachable!("a new sheet's id is a `New` id");
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if fresh.is_none()
             && self.sheet_mutant() == Some(SheetMutant::ReuseDeadId)
             && let Some(dead) = self.dead_sheets.last().copied()
@@ -427,7 +427,7 @@ impl Journal {
 
     /// The echoes of every key of a deleted sheet end with op `by` (§6.1).
     fn end_dead_sheet_echoes(&mut self, sheet: SheetId, by: u64) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.sheet_mutant() == Some(SheetMutant::EchoKeptOnDelete) {
             return;
         }

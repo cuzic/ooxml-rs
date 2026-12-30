@@ -36,7 +36,7 @@ impl std::fmt::Debug for ColumnSpan {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Full passes of [`SheetIndex::stored_columns`] on this thread (a
     /// regression test counts them; a plan must not run one per cell).
@@ -97,7 +97,7 @@ pub(crate) struct SheetIndex {
     columns: ColumnSpan,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl SheetIndex {
     /// Everything but the lazily cached column span (a read may fill it, the
     /// state does not depend on it): what a rebase must leave equal to a
@@ -177,7 +177,7 @@ impl SheetIndex {
     /// One pass over the sheet (ADR-0002 §4.2 rules, Phase0 review F6/N3
     /// alternate-content refusals).
     pub(crate) fn build(doc: &XmlDocument) -> Self {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::read_counts::note(crate::read_counts::Read::Index);
         let root = doc.root();
         let mut grids = root.elements().filter(|e| e.is(sml::SheetData::QNAME));
@@ -279,7 +279,7 @@ impl SheetIndex {
         if let Some(span) = self.columns.0.get() {
             return Ok(*span);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         STORED_COLUMN_PASSES.with(|n| n.set(n.get() + 1));
         let mut span: Option<(u32, u32)> = None;
         for row in rows {
@@ -391,7 +391,7 @@ impl SheetIndex {
     }
 
     /// The kept column span, if a pass has filled it (`VERIFY_ROW_SHIFT`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn kept_columns(&self) -> Option<Option<(u32, u32)>> {
         self.columns.0.get().copied()
     }

@@ -7,6 +7,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// The ADR-0040 gate for test-only library items.
+const TEST_GATE: &str = "#[cfg(any(test, feature = \"test-support\"))]";
 const NEEDLES: [&str; 2] = ["Instant::now", "SystemTime::now"];
 
 /// Pre-existing library uses (clock-reading constructors), outside the phase timers:
@@ -80,7 +82,7 @@ fn library_lines(src: &str) -> Vec<(usize, String)> {
         let code = code_of(raw);
         let t = code.trim();
         if skipping.is_none() {
-            if t.starts_with("#[cfg(test)]") || t == "#![cfg(test)]" {
+            if t.starts_with("#[cfg(test)]") || t.starts_with(TEST_GATE) || t == "#![cfg(test)]" {
                 skipping = Some(0);
                 opened = false;
             } else {
@@ -132,7 +134,7 @@ fn test_only(files: &[PathBuf], root: &Path) -> Vec<PathBuf> {
         let src = fs::read_to_string(f).unwrap();
         let lines: Vec<&str> = src.lines().collect();
         for (i, l) in lines.iter().enumerate() {
-            if l.trim() != "#[cfg(test)]" {
+            if l.trim() != "#[cfg(test)]" && l.trim() != TEST_GATE {
                 continue;
             }
             let Some(next) = lines[i + 1..].iter().map(|l| l.trim()).find(|l| !l.starts_with("#[")) else { continue };

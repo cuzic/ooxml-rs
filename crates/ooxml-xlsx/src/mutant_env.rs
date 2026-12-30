@@ -52,6 +52,7 @@ macro_rules! named_mutant {
             const NAME: &'static str = stringify!($e);
             const ALL: &'static [Self] = &[$(Self::$v),*];
         }
+        #[cfg(test)]
         mod named_mutant_tests {
             #[test]
             fn all_variants_are_listed() {

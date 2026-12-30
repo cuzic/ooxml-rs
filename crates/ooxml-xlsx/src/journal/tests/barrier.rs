@@ -5,43 +5,12 @@
 
 use super::fixtures::{custom_styles, group_workbook, oracle_workbook, package, plain};
 use super::*;
+pub(crate) use crate::journal::BarrierMutant;
 use crate::journal::op::{BarrierCall, CfMode, Op};
 use crate::{
     CfOperator, DxfFormat, DxfFont, Link, LinkOptions, Rule, RuleKind, Validation,
 };
 
-/// A hand mutant of the barrier ops, switched on a `Journal` (`barrier_mutant`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BarrierMutant {
-    /// No cell is a target of a barrier op.
-    NoTargets,
-    /// The first hidden cell of a `merge_clearing` is not a target.
-    DropFirstHidden,
-    /// A hyperlink's text target is the range's last cell, not its anchor.
-    LinkTargetLast,
-    /// A barrier op pushes no key.
-    NoKey,
-    /// Replay writes ranges from their ids, not from the text as given.
-    ReplayCanonical,
-    /// `add_table` has no target (J1c2).
-    TableNoTargets,
-    /// Constructing the ordinary input prefix for add_table fails.
-    TableProjectionFails,
-    /// A salted-by-the-OS password protection is accepted (J1c2).
-    AllowUnsalted,
-}
-
-#[cfg(test)]
-crate::mutant_env::named_mutant!(BarrierMutant, "barrier.rs", [
-    NoTargets,
-    DropFirstHidden,
-    LinkTargetLast,
-    NoKey,
-    ReplayCanonical,
-    TableNoTargets,
-    TableProjectionFails,
-    AllowUnsalted,
-]);
 
 pub(crate) fn barrier(sheet: usize, range: Option<&str>, call: BarrierCall) -> OpInput {
     OpInput {

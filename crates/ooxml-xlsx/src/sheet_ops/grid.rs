@@ -531,7 +531,7 @@ impl GridPlan {
         if self.rows.is_empty() && self.spans.is_empty() && self.cells.is_empty() {
             return Ok(());
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let expected = VERIFY_RENUMBER.get().then(|| {
             let mut copy = doc.clone();
             self.renumber_by_search(&mut copy).map(|()| format!("{:?}", copy.root()))
@@ -562,7 +562,7 @@ impl GridPlan {
             write!(text, "{value}").expect("a String takes any text");
             cell.set_attr(attr("r"), &text)?;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(expected) = expected {
             let expected = expected.expect("the search finds every planned row and cell");
             assert_eq!(format!("{:?}", doc.root()), expected, "renumber by path != by search");
@@ -572,7 +572,7 @@ impl GridPlan {
 
     /// The renumbering as it was: `sheetData` found again for every row and cell (the
     /// comparison of `VERIFY_RENUMBER`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn renumber_by_search(&self, doc: &mut XmlDocument) -> Result<()> {
         for (ri, value) in &self.rows {
             let mut row = sheet_data(doc)?.into_child_at::<sml::Row>(*ri).expect("planned row");
@@ -636,7 +636,7 @@ impl GridPlan {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// `renumber` also runs the old per-row-and-cell search on a copy of the tree and asserts
     /// the same tree, dirty flags included (on in tests; the measurements turn it off).
@@ -1145,13 +1145,13 @@ impl Workbook {
             let doc = self.pkg.xml_part(&name)?;
             // the edited sheet's formula cells were found by `validate`'s walk of the same tree
             let formula = if index == sheet {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 let expected = VERIFY_FORMULA_PATHS.get().then(|| {
                     let mut rest = formulas.clone();
                     (formula_paths(doc, index, &mut rest), rest)
                 });
                 let paths = grid.formula_paths(index, &mut formulas, &mut edited_ats);
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 if let Some((paths_by_walk, rest)) = expected {
                     assert_eq!(paths, paths_by_walk, "formula paths from the validate walk != a second walk");
                     assert_eq!(formulas, rest, "formula edits left by the validate walk != a second walk");
@@ -1210,10 +1210,10 @@ impl Workbook {
         prof("grid: retain + check + plan_strip", t);
         let t = tick();
         let deleted_strings = grid.deleted_strings;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let forgets = crate::sheet_ops::DELETE_FORGETS_STRIPPED_USES.with(std::cell::Cell::get) && matches!(shift, Shift::Delete { .. })
             || crate::sheet_ops::STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get) && matches!(shift, Shift::Insert { .. });
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let forgets = false;
         let delta = -(deleted_strings + if forgets { 0 } else { strip.shared_refs });
         // under Deferred the strip is not applied, but the sequential op reads
@@ -1236,7 +1236,7 @@ impl Workbook {
                 grid.deleted_string_cells.iter().any(|at| stripped.contains(at))
             }
         });
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let deleted_cell_is_stripped =
             deleted_cell_is_stripped && !crate::sheet_ops::DELETE_IGNORES_OVERLAP.with(std::cell::Cell::get);
         // the cached values the strip clears are text a style scan reads too
@@ -1283,7 +1283,7 @@ impl Workbook {
             // an insert removes the strip's cached values only
             Keep { styles: keep.styles && self.registries.styles.as_ref().is_none_or(|st| st.survives_removal(&removed_uses)), ..keep }
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let keep = if crate::sheet_ops::STRUCTURAL_DROPS_REGISTRIES.with(std::cell::Cell::get) {
             Keep::NONE
         } else if matches!(shift, Shift::Delete { .. }) && crate::sheet_ops::DELETING_OPS_KEEP.with(std::cell::Cell::get) {
@@ -1318,7 +1318,7 @@ impl Workbook {
         });
         let old_of: Vec<Option<usize>> = (0..self.sheets.len()).map(Some).collect();
         // ADR-0032 §5, M6's check: the census sheets' revisions when the apply begins
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let (before, views) = (self.census_revs(), HashSet::new());
         prof("grid: registry plan", t);
         let t = tick();
@@ -1350,7 +1350,7 @@ impl Workbook {
                 m.removed = removed;
             }
             SharedStrings::apply(wb, &[], delta, delta != 0)?;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if crate::sheet_ops::DELETE_SUBTRACTS_TWICE.with(std::cell::Cell::get) && matches!(shift, Shift::Delete { .. }) {
                 SharedStrings::apply(wb, &[], delta, delta != 0)?;
             }
@@ -1360,7 +1360,7 @@ impl Workbook {
             let narrow = row_move.as_ref().map(|m| crate::workbook::Narrow {
                 old_of: &old_of,
                 touched: &touched,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 before: Some((&before, &views)),
                 rows: Some(m),
             });

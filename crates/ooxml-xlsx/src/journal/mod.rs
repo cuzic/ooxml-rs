@@ -39,6 +39,40 @@ mod project;
 #[cfg(test)]
 mod tests;
 
+/// A hand mutant of the barrier ops, switched on a `Journal` (`barrier_mutant`).
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BarrierMutant {
+    /// No cell is a target of a barrier op.
+    NoTargets,
+    /// The first hidden cell of a `merge_clearing` is not a target.
+    DropFirstHidden,
+    /// A hyperlink's text target is the range's last cell, not its anchor.
+    LinkTargetLast,
+    /// A barrier op pushes no key.
+    NoKey,
+    /// Replay writes ranges from their ids, not from the text as given.
+    ReplayCanonical,
+    /// `add_table` has no target (J1c2).
+    TableNoTargets,
+    /// Constructing the ordinary input prefix for add_table fails.
+    TableProjectionFails,
+    /// A salted-by-the-OS password protection is accepted (J1c2).
+    AllowUnsalted,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+crate::mutant_env::named_mutant!(BarrierMutant, "mod.rs", [
+    NoTargets,
+    DropFirstHidden,
+    LinkTargetLast,
+    NoKey,
+    ReplayCanonical,
+    TableNoTargets,
+    TableProjectionFails,
+    AllowUnsalted,
+]);
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -240,57 +274,57 @@ pub(crate) struct Journal {
     /// The GUIDs of the copy op being replayed (ADR-0031 §6.3), set by the replay for that
     /// op and taken by `accept_sheet`; `None` live.
     replay_guids: Option<Vec<String>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     stats: RestoreStats,
     /// Test hooks (`replay.rs`).
-    #[cfg(all(test, feature = "fault-injection"))]
+    #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
     replay_fault: Option<(crate::workbook::ApplyStep, bool)>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     /// `Some(panic)`: the next restore fails (or panics).
     fail_restore_once: Option<bool>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     drop_fresh_once: bool,
     /// Hand mutants of the barrier ops (`tests/barrier.rs`).
-    #[cfg(test)]
-    barrier_mutant: Option<tests::barrier::BarrierMutant>,
+    #[cfg(any(test, feature = "test-support"))]
+    barrier_mutant: Option<BarrierMutant>,
     /// Test hooks (`commit.rs`).
-    #[cfg(all(test, feature = "fault-injection"))]
+    #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
     save_fault: Option<(commit::SaveStep, bool)>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     mutant: Option<commit::SaveMutant>,
     /// Cells R1 skipped (read only by the `SkipGrowsDimension` mutant).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     skipped: Vec<(usize, CellIndex)>,
     /// View mutants (view.rs tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     mutant_echo_per_cell: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     mutant_expose_session_xf: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     mutant_dimension_by_tracked: bool,
     /// How many times `refresh_inputs` rebuilt the calc inputs (#745).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     calc_inputs_built: u64,
     /// A View read that skips `enter_read` (no broken check, no settle).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     mutant_view_no_settle: bool,
     /// A barrier op that ends no echo of the cells it changed.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     mutant_barrier_keeps_echo: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     norm_mutant: Option<normalized::NormMutant>,
     /// Hand mutants of the structural ops (`tests/structural.rs`).
-    #[cfg(test)]
-    structural_mutant: Option<tests::structural::StructuralMutant>,
+    #[cfg(any(test, feature = "test-support"))]
+    structural_mutant: Option<structural::StructuralMutant>,
     /// Hand mutants of the sheet ops (`tests/sheets.rs`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     sheet_mutant: Option<sheets::SheetMutant>,
     /// Hand mutants of splice and echo ends (`tests/splice.rs`).
-    #[cfg(test)]
-    splice_mutant: Option<tests::splice::SpliceMutant>,
+    #[cfg(any(test, feature = "test-support"))]
+    splice_mutant: Option<splice::SpliceMutant>,
     /// Test hook: arm this fault on the shadow right after a splice's first
     /// structural step succeeded (so it fires in the second step).
-    #[cfg(all(test, feature = "fault-injection"))]
+    #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
     splice_fault_after_first: Option<(crate::workbook::ApplyStep, bool)>,
     /// A fast truncate put the shadow back by cell restores, which is not a
     /// fresh open (a restore rewrites `sst/@count`, the string cache keeps the
@@ -299,20 +333,20 @@ pub(crate) struct Journal {
     /// round 1 M2).
     shadow_restored: bool,
     /// Hand mutants of `truncate` (`tests/truncate.rs`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     trunc_mutant: Option<truncate::TruncMutant>,
     /// `truncate` always replays (the reference side of oracle 14).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fast_off: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fast_stats: truncate::FastStats,
     /// Test hook: fail (or panic in) a step of `truncate_fast`.
-    #[cfg(all(test, feature = "fault-injection"))]
+    #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
     fast_fault: Option<(truncate::FastStep, bool)>,
 }
 
 /// R2's restores by kind of the snapshot's content (test coverage only).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Default, Clone)]
 pub(crate) struct RestoreStats {
     pub(crate) full: HashMap<&'static str, u32>,
@@ -347,9 +381,9 @@ impl Staged {
 }
 
 /// The mutants in force: the one a test set on this journal, else `OOXML_MUTANT`'s (`mutant_env`).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Journal {
-    fn barrier_mutant(&self) -> Option<tests::barrier::BarrierMutant> {
+    fn barrier_mutant(&self) -> Option<BarrierMutant> {
         self.barrier_mutant.or_else(crate::mutant_env::default)
     }
     fn mutant(&self) -> Option<commit::SaveMutant> {
@@ -358,13 +392,13 @@ impl Journal {
     fn norm_mutant(&self) -> Option<normalized::NormMutant> {
         self.norm_mutant.or_else(crate::mutant_env::default)
     }
-    fn structural_mutant(&self) -> Option<tests::structural::StructuralMutant> {
+    fn structural_mutant(&self) -> Option<structural::StructuralMutant> {
         self.structural_mutant.or_else(crate::mutant_env::default)
     }
     fn sheet_mutant(&self) -> Option<sheets::SheetMutant> {
         self.sheet_mutant.or_else(crate::mutant_env::default)
     }
-    fn splice_mutant(&self) -> Option<tests::splice::SpliceMutant> {
+    fn splice_mutant(&self) -> Option<splice::SpliceMutant> {
         self.splice_mutant.or_else(crate::mutant_env::default)
     }
     fn trunc_mutant(&self) -> Option<truncate::TruncMutant> {
@@ -440,52 +474,52 @@ impl Journal {
             stale: None,
             quiet_keys: false,
             replay_guids: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             stats: RestoreStats::default(),
-            #[cfg(all(test, feature = "fault-injection"))]
+            #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
             replay_fault: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             fail_restore_once: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             drop_fresh_once: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             barrier_mutant: None,
-            #[cfg(all(test, feature = "fault-injection"))]
+            #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
             save_fault: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             mutant: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             skipped: Vec::new(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             mutant_echo_per_cell: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             mutant_expose_session_xf: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             mutant_dimension_by_tracked: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             calc_inputs_built: 0,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             mutant_view_no_settle: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             mutant_barrier_keeps_echo: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             norm_mutant: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             structural_mutant: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             sheet_mutant: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             splice_mutant: None,
-            #[cfg(all(test, feature = "fault-injection"))]
+            #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
             splice_fault_after_first: None,
             shadow_restored: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             trunc_mutant: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             fast_off: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             fast_stats: truncate::FastStats::default(),
-            #[cfg(all(test, feature = "fault-injection"))]
+            #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
             fast_fault: None,
         })
     }
@@ -722,9 +756,9 @@ impl Journal {
         seq: u64,
         fresh: Option<&[Run]>,
     ) -> std::result::Result<Accepted, JournalError> {
-        #[cfg(test)]
-        let allow_unsalted = self.barrier_mutant() == Some(tests::barrier::BarrierMutant::AllowUnsalted);
-        #[cfg(not(test))]
+        #[cfg(any(test, feature = "test-support"))]
+        let allow_unsalted = self.barrier_mutant() == Some(BarrierMutant::AllowUnsalted);
+        #[cfg(not(any(test, feature = "test-support")))]
         let allow_unsalted = false;
         if let OpKind::Barrier { call, .. } = &input.kind
             && let Some(op) = call.unsupported()
@@ -837,7 +871,7 @@ impl Journal {
     }
 
     /// Forgets a fresh string activation (a skipped or refused op leaves none).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn forget_fresh_activation(&mut self, was_active: bool) {
         self.forget_activation(was_active);
     }
@@ -873,7 +907,7 @@ impl Journal {
         let (staged, plan) = match self.shadow.plan_with_headers_clearing(prepared, clearing) {
             Ok(p) => p,
             Err(e) => {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 if self.is_mutant(commit::SaveMutant::R1BeforeValidation)
                     && matches!(e, Error::MergedCell { .. } | Error::ArrayResultCell { .. })
                 {
@@ -937,7 +971,7 @@ impl Journal {
             .report(&mut self.shadow)
             .map_err(|source| JournalError::Internal { seq, source })?;
         // the hand mutants of R1's conjuncts (J1g, oracle 9)
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let (m_missing, m_group, m_any, m_no_r1) = {
             use commit::SaveMutant as M;
             (
@@ -947,7 +981,7 @@ impl Journal {
                 self.is_mutant(M::NoR1),
             )
         };
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let (m_missing, m_group, m_any, m_no_r1) = (false, false, false, false);
         let skippable = |t: &crate::edit::TargetReport| {
             (t.exists || m_missing)
@@ -965,7 +999,7 @@ impl Journal {
             // branch inlined: the plan and the report only read, so the
             // shadow cannot have poisoned here and its guard is vacuous.
             self.forget_activation(was_active);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             self.skipped.extend(report.iter().map(|t| (t.sheet, t.at)));
             let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
             for key in self.keys_of(&op) {
@@ -981,9 +1015,9 @@ impl Journal {
                 style_sensitive: false,
             });
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let own_only = self.is_mutant(commit::SaveMutant::OwnCellSnapshots);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let own_only = false;
         // (the `OwnCellSnapshots` mutant keeps only the cells the op names, not a hand-off's new master)
         let targets: Vec<Target> = report
@@ -1093,7 +1127,7 @@ impl Journal {
                 return Err(JournalError::Internal { seq, source });
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if std::mem::take(&mut self.drop_fresh_once) {
             fresh.clear();
         }
@@ -1104,11 +1138,11 @@ impl Journal {
             .then(|| self.shadow.cached_style_growth_mark())
             .flatten();
         let grew_styles = has_style_plan && (styles_before.is_none() || styles_after != styles_before);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let (Some(before), Some(after)) = (styles_before, styles_after) {
             assert_eq!(grew_styles, before != after);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let grew_styles = (grew_styles && self.trunc_mutant() != Some(truncate::TruncMutant::FastNoGrowthMark))
             || (self.quiet_keys && self.trunc_mutant() == Some(truncate::TruncMutant::ForceKeptStyleGrowth));
         self.tracked.extend(fresh);
@@ -1284,9 +1318,9 @@ impl Journal {
                 last: corner(r.last)?,
             });
         }
-        #[cfg(test)]
-        let keep_text = self.barrier_mutant() != Some(tests::barrier::BarrierMutant::ReplayCanonical);
-        #[cfg(not(test))]
+        #[cfg(any(test, feature = "test-support"))]
+        let keep_text = self.barrier_mutant() != Some(BarrierMutant::ReplayCanonical);
+        #[cfg(not(any(test, feature = "test-support")))]
         let keep_text = true;
         if keep_text && parse_ranges(&spec.text).as_deref() == Some(now.as_slice()) {
             return Ok(spec.text.clone());
@@ -1306,8 +1340,8 @@ impl Journal {
         let parsed = || range.and_then(|t| crate::CellRange::parse(t).ok());
         let listed: Result<Vec<CellIndex>> = match call {
             BarrierCall::SetHyperlink(_, opts) if opts.text.is_some() => {
-                #[cfg(test)]
-                if self.barrier_mutant() == Some(tests::barrier::BarrierMutant::LinkTargetLast) {
+                #[cfg(any(test, feature = "test-support"))]
+                if self.barrier_mutant() == Some(BarrierMutant::LinkTargetLast) {
                     return Ok(parsed().map(|r| r.last).into_iter().collect());
                 }
                 Ok(parsed().map(|r| r.first).into_iter().collect())
@@ -1324,8 +1358,8 @@ impl Journal {
             // the cells `add_table` writes (§4.4 "targets"); a superset, see
             // `Table::write_candidates`
             BarrierCall::AddTable(t) => {
-                #[cfg(test)]
-                if self.barrier_mutant() == Some(tests::barrier::BarrierMutant::TableNoTargets) {
+                #[cfg(any(test, feature = "test-support"))]
+                if self.barrier_mutant() == Some(BarrierMutant::TableNoTargets) {
                     return Ok(Vec::new());
                 }
                 Ok(t.write_candidates())
@@ -1344,7 +1378,7 @@ impl Journal {
         // oracle 11's 20,000-case run: a hyperlink's text over a hand-off
         // master rewrote a node outside the changed set).
         let mut cells = listed?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.is_mutant(commit::SaveMutant::NoHandOffTargets) {
             return Ok(cells);
         }
@@ -1422,12 +1456,12 @@ impl Journal {
         let targets_read = cells.is_ok();
         #[allow(unused_mut)]
         let mut cells = cells.unwrap_or_default();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         match self.barrier_mutant() {
             // no target at all: nothing is snapshotted, tracked or restored
-            Some(tests::barrier::BarrierMutant::NoTargets) => cells.clear(),
+            Some(BarrierMutant::NoTargets) => cells.clear(),
             // a merge_clearing that forgets the first hidden cell
-            Some(tests::barrier::BarrierMutant::DropFirstHidden) if !cells.is_empty() => {
+            Some(BarrierMutant::DropFirstHidden) if !cells.is_empty() => {
                 cells.remove(0);
             }
             _ => {}
@@ -1457,8 +1491,8 @@ impl Journal {
                 let mut cache_mask = |at| {
                     let result = (|| {
                         if prefix.is_none() {
-                            #[cfg(test)]
-                            if self.barrier_mutant.or_else(crate::mutant_env::default) == Some(tests::barrier::BarrierMutant::TableProjectionFails) {
+                            #[cfg(any(test, feature = "test-support"))]
+                            if self.barrier_mutant.or_else(crate::mutant_env::default) == Some(BarrierMutant::TableProjectionFails) {
                                 return Err(Error::Malformed("injected table projection failure".into()));
                             }
                             prefix = Some(Self::table_validation_prefix(
@@ -1512,9 +1546,9 @@ impl Journal {
         // it redefines `_xlnm._FilterDatabase`, which a formula can read: epoch-closing like a
         // name op (ADR-0031 §3 "Interactions", Q5); it has no targets for R2 to restore. A call
         // that staged nothing changed no value: it keeps the epoch, as a name no-op (§2.5)
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let filter_epoch = self.sheet_mutant() != Some(sheets::SheetMutant::AutofilterNoEpoch);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let filter_epoch = true;
         if filter_epoch && filter_staged {
             debug_assert!(cells.is_empty() && fresh.is_empty(), "set_autofilter targets no cell");
@@ -1522,15 +1556,15 @@ impl Journal {
             self.epoch = Epoch(self.epoch.0 + 1);
         }
         self.tracked.extend(fresh);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let echoed = if self.mutant_barrier_keeps_echo { Vec::new() } else { echoed };
         self.end_changed_echoes(input.sheet, echoed, seq);
         let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let op = self.tab_color_mutant(input, op);
-        #[cfg(test)]
-        let keyed = self.barrier_mutant() != Some(tests::barrier::BarrierMutant::NoKey);
-        #[cfg(not(test))]
+        #[cfg(any(test, feature = "test-support"))]
+        let keyed = self.barrier_mutant() != Some(BarrierMutant::NoKey);
+        #[cfg(not(any(test, feature = "test-support")))]
         let keyed = true;
         if keyed {
             self.keys.entry(Key::Barrier(seq)).or_default().push(seq);
@@ -1646,9 +1680,9 @@ impl Journal {
         let cur = cur?;
         // R3's content seed (§7.1): content compared as P compares it
         let cur_p = content_written.then(|| p_content(&self.shadow, sheet, at, &cur));
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let no_r2 = self.is_mutant(commit::SaveMutant::NoR2);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let no_r2 = false;
         let t = self.tracked.get_mut(&key).expect("a target is tracked");
         let r = if no_r2 {
@@ -1665,8 +1699,8 @@ impl Journal {
         } else if cur == t.state {
             // a restore ends the current difference only: a carried mark
             // stays (§4.4, review round 8 M3)
-            #[cfg(test)]
-            if self.structural_mutant.or_else(crate::mutant_env::default) == Some(tests::structural::StructuralMutant::RestoreClearsCarried) {
+            #[cfg(any(test, feature = "test-support"))]
+            if self.structural_mutant.or_else(crate::mutant_env::default) == Some(structural::StructuralMutant::RestoreClearsCarried) {
                 self.carried.remove(&key);
             }
             t.differs = false;
@@ -1682,7 +1716,7 @@ impl Journal {
                 t.style_seqs.clear();
             }
             if cur.present || t.state.present {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     *self
                         .stats
@@ -1692,7 +1726,7 @@ impl Journal {
                 }
                 restore(
                     &mut self.shadow,
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     &mut self.fail_restore_once,
                     sheet,
                     at,
@@ -1709,13 +1743,13 @@ impl Journal {
                 t.style_seqs.push(seq);
             }
             if content_written {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     self.stats.content += 1;
                 }
                 restore(
                     &mut self.shadow,
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     &mut self.fail_restore_once,
                     sheet,
                     at,
@@ -1730,7 +1764,7 @@ impl Journal {
             }
         } else {
             t.differs = true;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if self.mutant.or_else(crate::mutant_env::default) == Some(commit::SaveMutant::R3MissingIsContent)
                 && !content_written
                 && !t.state.present
@@ -1742,13 +1776,13 @@ impl Journal {
             if let Some(p) = &cur_p {
                 // a hand-off's new master is written without being named:
                 // it keeps the seq of its own last content write
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 let seeded_by_mutant = {
                     use commit::SaveMutant as M;
                     *p == t.base_p
                         && ((self.mutant.or_else(crate::mutant_env::default) == Some(M::R3HandoffSeeded) && !named) || (self.mutant.or_else(crate::mutant_env::default) == Some(M::R3SeedRaw) && named))
                 };
-                #[cfg(not(test))]
+                #[cfg(not(any(test, feature = "test-support")))]
                 let seeded_by_mutant = false;
                 t.content_seq = if seeded_by_mutant {
                     Some(seq)
@@ -1849,13 +1883,13 @@ fn part_unchanged(before: &Option<String>, after: &Option<String>) -> bool {
 
 fn restore(
     wb: &mut Workbook,
-    #[cfg(test)] fail_once: &mut Option<bool>,
+    #[cfg(any(test, feature = "test-support"))] fail_once: &mut Option<bool>,
     sheet: usize,
     at: CellIndex,
     snap: &CellSnapshot,
     style: RestoreStyle,
 ) -> Result<()> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(panic) = fail_once.take() {
         assert!(!panic, "injected panic in a restore");
         return Err(Error::Malformed("injected restore failure".into()));
@@ -1928,7 +1962,7 @@ fn sheet_ids(wb: &mut Workbook) -> Result<Vec<SheetId>> {
     Ok(ids)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn content_kind(c: &state::Content) -> &'static str {
     use state::Content;
     match c {
@@ -1940,7 +1974,7 @@ fn content_kind(c: &state::Content) -> &'static str {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Journal {
     pub(crate) fn stats(&self) -> &RestoreStats {
         &self.stats

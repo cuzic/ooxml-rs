@@ -89,7 +89,7 @@ pub(crate) struct RegistryApply {
     patched_styles: HashMap<(usize, u32), (std::sync::Arc<crate::Format>, u32)>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// `dependents_of_seeds` also dedups its seed formulas by searching the walk's list (the
     /// old way) and asserts the same list (on in tests; the measurements turn it off).
@@ -228,7 +228,7 @@ pub(crate) struct StripPlan {
 /// the seed itself. R3's `fullCalcOnLoad` clause counts such a dependent or strip (an array whose
 /// formula reads its own range) as a changed cell, not as one beyond the written cells (#878).
 fn in_seed_results(rects: &[((usize, CellIndex), Rect)], (s, at): (usize, CellIndex)) -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if crate::mutant_hooks::on(crate::mutant_hooks::Hook::ArrayResultsStripCounts) {
         return false;
     }
@@ -743,7 +743,7 @@ impl Workbook {
         };
         // the seeds not found by the walk, in order: a mark per id, not a search of
         // `d.formulas` per seed (a row op seeds every formula it rewrites)
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let expected = VERIFY_SEED_DEDUP.get().then(|| {
             let mut f = d.formulas.clone();
             for &fid in fids {
@@ -766,7 +766,7 @@ impl Workbook {
                 }
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(expected) = expected {
             assert_eq!(d.formulas, expected, "seed dedup by mark != by search");
         }
@@ -791,9 +791,9 @@ impl Workbook {
         self.check_poisoned()?;
         if self.registries.strings.is_none() {
             // parked at this generation: nothing has changed the document since (ADR-0032 §5, M10)
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let any_generation = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ParkedIgnoresGeneration);
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let any_generation = false;
             if let Some((generation, parked)) = self.parked_strings.take()
                 && (generation == self.pkg.generation() || any_generation)
@@ -801,7 +801,7 @@ impl Workbook {
                 self.registries.strings = Some(parked);
                 return Ok(true);
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 self.string_activations += 1;
             }
@@ -825,7 +825,7 @@ impl Workbook {
         self.registries.styles.as_ref().map(Styles::growth_mark)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn style_growth_mark(&mut self) -> Option<[u32; 9]> {
         self.styles().ok().map(Styles::growth_mark)
     }
@@ -1371,7 +1371,7 @@ impl Workbook {
         insert: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<()> {
         // M6's check (ADR-0032 §5): the planning above borrows but does not edit
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let before = self.census_revs();
         if plan.full_calc_on_load {
             let doc = match &mut staged_workbook {
@@ -1399,12 +1399,12 @@ impl Workbook {
                 match touched {
                     Some(touched) => {
                         let old_of: Vec<Option<usize>> = (0..wb.sheets.len()).map(Some).collect();
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         let views = HashSet::new();
                         let narrow = crate::workbook::Narrow {
                             old_of: &old_of,
                             touched: &touched,
-                            #[cfg(test)]
+                            #[cfg(any(test, feature = "test-support"))]
                             before: Some((&before, &views)),
                             rows: None,
                         };
@@ -1716,9 +1716,9 @@ impl Workbook {
     /// result range of an array or data-table anchor in the current census
     /// (sequential `plan_writes` seeds `anchor..range.last`), else the cell.
     fn content_seed_rect(&self, sheet: usize, at: CellIndex) -> Rect {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let cell_only = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ArraySeedCellOnly);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let cell_only = false;
         match self.census.at(sheet, at).and_then(|f| self.census.get(f)).and_then(|c| c.result_range()).filter(|_| !cell_only) {
             Some(r) => Rect { sheet, r1: r.first.row, c1: r.first.col, r2: r.last.row, c2: r.last.col },
@@ -1962,9 +1962,9 @@ impl Workbook {
                 plan.fids.push(fid);
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let formula_only = crate::mutant_hooks::on(crate::mutant_hooks::Hook::FormulaOnly);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let formula_only = false;
         for &(fid, r) in deps.results.iter().filter(|_| !formula_only) {
             if !self.census.get(fid).expect("alive").results_stripped {

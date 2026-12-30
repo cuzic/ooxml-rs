@@ -13,17 +13,17 @@ use super::ids::Epoch;
 use super::op::{Key, Op, OpInput, OpKind, TableCall};
 use super::{Accepted, Fast, Journal, JournalError};
 use crate::error::Error;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use super::sheets::SheetMutant;
 
 /// A mutant switch of unit R: the variant under test, `()` otherwise (where `on` is `false`).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 macro_rules! mutant {
     ($v:ident) => {
         SheetMutant::$v
     };
 }
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 macro_rules! mutant {
     ($v:ident) => {
         ()
@@ -38,11 +38,11 @@ impl Journal {
             unreachable!("accept_table is called for table ops");
         };
         let internal = |source| JournalError::Internal { seq, source };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let m = self.sheet_mutant();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let on = |x: SheetMutant| m == Some(x);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let on = |()| false;
         // the header cell the call will write, found as the call finds it (round 1 m5)
         let target = match call {
