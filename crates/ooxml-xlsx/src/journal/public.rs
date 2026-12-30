@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use super::ids::{Axis, StepKind};
 use super::op::{
-    Api, BarrierCall, CellCall, ColCall, DeleteMode, NameCall, NameEdit, OpInput, OpKind, RowCall, SheetCall, TableCall,
+    Api, BarrierCall, CellCall, CfMode, ColCall, DeleteMode, NameCall, NameEdit, OpInput, OpKind, RowCall, SheetCall, TableCall,
 };
 use super::range_writes::write_value;
 use super::{Journal as Inner, JournalError};
@@ -1170,6 +1170,94 @@ impl Journal {
         let anchor = crate::Anchor::one_cell(crate::Marker::from(at), size);
         let sheet = self.resolve(sheet)?;
         self.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::InsertImage(anchor, image) })
+    }
+}
+
+// ADR-0039 M3 DV
+impl Journal {
+    /// Replaces the validation whose `sqref` is exactly `old_sqref` (a validation that is not there,
+    /// or `None`, is skipped) by `validation` on `new_sqref`, as one call; an empty `new_sqref`
+    /// only removes. The new rule goes to the end of the sheet's list. Refused, with the Journal
+    /// and the bytes unchanged, whatever `Worksheet::add_validation` refuses (overlap with another
+    /// validation, a list over 255 characters, a formula on another sheet, ...); the removal is
+    /// then undone too. Upstream writes overlapping validations; this does not.
+    pub fn replace_validation(
+        &mut self, sheet: SheetRef<'_>, old_sqref: Option<&str>, new_sqref: &str, validation: &crate::Validation,
+    ) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        let parse = |text: &str| text.split_ascii_whitespace().map(CellRange::parse).collect::<Result<Vec<_>>>();
+        let stored = match old_sqref {
+            None => None,
+            Some(old) => {
+                let want = parse(old)?;
+                self.run(|j| {
+                    j.with_sheet(sheet, |w| {
+                        Ok(w.validation_rules()?.into_iter().find(|r| parse(&r.reference).is_ok_and(|have| have == want)).map(|r| r.reference))
+                    })
+                })?
+            }
+        };
+        let add = !new_sqref.trim().is_empty();
+        if stored.is_none() && !add {
+            return Ok(());
+        }
+        self.multi_op_call(|j| {
+            if let Some(reference) = stored {
+                j.append(sheet, OpKind::Barrier { range: Some(reference), call: BarrierCall::RemoveValidation })?;
+            }
+            if add {
+                j.append(sheet, OpKind::Barrier { range: Some(new_sqref.into()), call: BarrierCall::AddValidation(validation.clone()) })?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The sheet's validations as typed values, file order (see [`crate::ValidationRead`]).
+    pub fn validations(&mut self, sheet: SheetRef<'_>) -> Result<Vec<crate::ValidationRead>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.validations()))
+    }
+}
+
+// ADR-0039 M3 CF
+impl Journal {
+    /// Adds the rule `rule` on `range` (A1 refs separated by spaces) with the lowest priority the rule
+    /// carries (`Rule::with_priority`), formatted by `dxf` when given. One call: the differential format
+    /// (`dxfs` only ever grows, so an equal one is reused and its index is the saved one) and the rule
+    /// stay together or neither does. No `dxfs` index is exposed. Refused with the Journal and the bytes
+    /// unchanged: what `Worksheet::add_conditional_format` refuses (a formula that does not lex, another
+    /// sheet in a formula, a taken priority, a pivot block) and what `add_differential_format` refuses.
+    pub fn add_conditional_format(
+        &mut self, sheet: SheetRef<'_>, range: &str, rule: &crate::Rule, dxf: Option<crate::DxfFormat>,
+    ) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        let index = match &dxf {
+            Some(d) => Some(self.run(|j| j.with_workbook(|w| w.planned_dxf_index(d)))?),
+            None => None,
+        };
+        let rule = match index {
+            Some(i) => rule.clone().with_dxf(i),
+            None => rule.clone(),
+        };
+        self.multi_op_call(|j| {
+            if let Some(d) = dxf {
+                j.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::AddDxf(d) })?;
+            }
+            j.append(sheet, OpKind::Barrier { range: Some(range.to_owned()), call: BarrierCall::AddConditionalFormat(rule, CfMode::Add) })
+        })
+    }
+
+    /// The sheet's standard conditional formats, typed (see [`crate::CfRead`]).
+    pub fn conditional_formats(&mut self, sheet: SheetRef<'_>) -> Result<crate::CfRead> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.conditional_formats()))
+    }
+
+    /// The priorities in use (x14 included) and the number of standard rules of the sheet, read without
+    /// resolving any rule or format (what an `add` needs to number its rule).
+    pub fn conditional_format_priorities(&mut self, sheet: SheetRef<'_>) -> Result<(Vec<u32>, usize)> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.conditional_format_priorities()))
     }
 }
 

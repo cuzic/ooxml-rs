@@ -1321,3 +1321,5 @@ pub(crate) fn probe_report() -> (u32, u32) {
 }
 mod rich_declared; // ADR-0039 M3 RT
 mod names_dn; // ADR-0039 M3 DN
+
+mod validation_dv; // ADR-0039 M3 DV

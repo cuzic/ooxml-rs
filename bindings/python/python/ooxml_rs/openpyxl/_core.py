@@ -889,6 +889,26 @@ class Worksheet:
             self._writable()
             self._wb._native.insert_image(self._name, row, col, img._data(), *emu)
 
+    # ADR-0039 M3 DV
+    @property
+    def data_validations(self):
+        from .worksheet.datavalidation import _read
+
+        return _read(self)
+
+    def add_data_validation(self, data_validation):
+        from .worksheet.datavalidation import _register
+
+        _register(self, data_validation)
+
+    # ADR-0039 M3 CF
+    @property
+    def conditional_formatting(self):
+        from .formatting.formatting import ConditionalFormattingList
+
+        self._check()
+        return ConditionalFormattingList(self)
+
 
 @_guarded
 class Workbook:
