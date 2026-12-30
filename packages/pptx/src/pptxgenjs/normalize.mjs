@@ -633,7 +633,10 @@ function tableCell(input, base, defaults) {
     const token = r.align === undefined ? align : choice(alignments, r.align, key + 'align', tableApi);
     const own = { bullet: bullet(r.bullet, key, tableApi) };
     if (paragraph?.align !== token || (own.bullet && !own.bullet.value.none)) paragraph = undefined;
-    const lines = String(raw).split(/\r*\n|\r/);
+    // src/gen-xml.ts:1214-1222: a trailing newline is neither split nor given breakLine; drop it
+    // (Rust refuses line breaks inside a run).
+    const trailing = /\n$/.test(String(raw));
+    const lines = trailing ? [String(raw).replace(/\r*\n$/, '')] : String(raw).split(/\r*\n|\r/);
     for (const [j, line] of lines.entries()) {
       if (j || !paragraph) {
         paragraph = { align: token, runs: [] };

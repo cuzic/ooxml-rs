@@ -486,6 +486,14 @@ async function table(rows, opts = TABLE_OPTS, layout = 'LAYOUT_WIDE') {
   return (await plan()).slides[0].objects[0];
 }
 
+// src/gen-xml.ts:1214-1222: a trailing newline is not split, so no empty paragraph appears.
+test('table cell run ending in a newline adds no empty paragraph', async () => {
+  const cell = async text => (await table([[{ text }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0];
+  const trailing = await cell([{ text: 'A\n' }, { text: 'B' }]);
+  assert.equal(trailing.paragraphs.length, 1);
+  assert.equal((await cell([{ text: 'A\nB' }])).paragraphs.length, 2);
+});
+
 // src/gen-xml.ts:109,180,195; src/gen-objects.ts:806-813,826-828
 test('heading table frame and grid on LAYOUT_WIDE', async () => {
   const bottom = { w: 12700, solid: { rgb: 'CFCFCF' } };
