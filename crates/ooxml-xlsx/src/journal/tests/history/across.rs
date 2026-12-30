@@ -395,7 +395,7 @@ fn f_slots(case: &ACase) -> Vec<Vec<Step>> {
         let mut steps: Vec<Step> = items
             .into_iter()
             .map(|it| match it {
-                It::Pre(op) => Step::Pre(i, op),
+                It::Pre(_, op) => Step::Pre(i, op),
                 it => Step::It(it),
             })
             .collect();
