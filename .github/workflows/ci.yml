@@ -398,7 +398,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then bindir=Scripts; else bindir=bin; fi
           # pytest pin mirrors requirements-ci.txt (kept in sync by hand).
           python -m venv .venv-rel
-          .venv-rel/$bindir/python -m pip install dist/*.whl "pytest==9.2.0" "openpyxl==3.1.5" "pillow==13.0.0" "tomli==2.2.1; python_version < '3.11'"
+          .venv-rel/$bindir/python -m pip install dist/*.whl "pytest==9.2.0" "openpyxl==3.1.5" "pillow==12.3.0" "tomli==2.2.1; python_version < '3.11'"
           .venv-rel/$bindir/python -I -m pytest tests -m "not fault_injection"
       - name: openpyxl compat harness (ADR-0039 §9; any fail fails the job)
         if: runner.os == 'Linux'
