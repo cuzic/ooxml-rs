@@ -901,7 +901,7 @@ impl Workbook {
 
     // ADR-0039 M3 CM
     /// Replaces the cell's note with `text` by `author`, a box of `width` by `height` px; one call.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn set_comment(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>, text: String, author: String, width: u32, height: u32) -> PyResult<()> {
         let sheet = SheetArg::parse(sheet)?;
         let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
@@ -916,7 +916,7 @@ impl Workbook {
     }
 
     // ADR-0039 M3 CM: `(author, text, width, height)` of the cell's note (the size `None` when its shape declares none), or None.
-    #[allow(clippy::type_complexity)]
+    #[expect(clippy::type_complexity)]
     fn comment(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>) -> PyResult<Option<(String, String, Option<u32>, Option<u32>)>> {
         let sheet = SheetArg::parse(sheet)?;
         let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };

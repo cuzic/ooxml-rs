@@ -15,6 +15,11 @@ ws = wb.worksheets[0]
 for ref in ("B3", "C2"):
     c = ws[ref].comment
     record(ref, [c.author, c.text])
+try:  # a threaded cell: upstream overwrites the legacy note, ooxml-rs refuses (the thread would be lost)
+    ws["C2"].comment = Comment("over", "Ann")
+    record("threaded", "written")
+except Exception as e:
+    record("threaded", type(e).__name__)
 ws["B3"].comment = None  # removes a loaded note
 ws["E5"].comment = Comment("added", "Ann")
 wb.save(OUT)

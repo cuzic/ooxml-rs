@@ -61,3 +61,26 @@ fn refusals_leave_the_bytes_and_the_log_alone() {
     assert_eq!(e.kind(), "MergedCell");
     assert_eq!(part(&j.to_bytes().unwrap(), "[Content_Types].xml"), part(&bytes, "[Content_Types].xml"));
 }
+
+/// The eight numbers of the note's `x:Anchor`.
+fn anchor(j: &mut Journal) -> [u32; 8] {
+    let v = vml(j);
+    let a = v.split("<x:Anchor>").nth(1).unwrap().split("</x:Anchor>").next().unwrap();
+    let n: Vec<u32> = a.split(',').map(|x| x.trim().parse().unwrap()).collect();
+    n.try_into().unwrap()
+}
+
+/// At the sheet's edges the box keeps its size and the anchor's end stays inside the grid.
+#[test]
+fn the_anchor_end_stays_inside_the_grid_at_the_edges() {
+    for (cell, w, h) in [("XFD1", 300, 79), ("A1048576", 144, 300), ("XFD1048576", 300, 100), ("XFC1048575", 100_000, 100_000)] {
+        let mut j = Journal::new().unwrap();
+        j.set_comment(S, at(cell), "t", "a", w, h).unwrap();
+        let a = anchor(&mut j);
+        assert!(a[4] <= 16383 && a[6] <= 1_048_575, "{cell}: {a:?}");
+        let (x0, x1) = (a[0] * 64 + a[1], a[4] * 64 + a[5]);
+        let (y0, y1) = (a[2] * 20 + a[3], a[6] * 20 + a[7]);
+        assert_eq!((x1 - x0, y1 - y0), (w, h), "{cell}: the box keeps its size, {a:?}");
+        assert!(vml(&mut j).contains(&format!("width:{w}px;height:{h}px")));
+    }
+}

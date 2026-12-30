@@ -170,3 +170,16 @@ def test_a_loaded_note_reads_its_declared_size_and_other_parts_stay_identical():
 def test_units_helpers_of_the_page():
     assert units.points_to_pixels(300) == 400
     assert units.pixels_to_points(96) == 72
+
+
+def test_none_on_a_merged_non_anchor_cell_with_a_loaded_note_is_refused():
+    wb = load_workbook(FIX / "51850.xlsx")
+    ws = wb["more comments"]
+    ws.merge_cells("A1:C1")  # B1 holds a note from the file
+    before = _bytes(wb)
+    with pytest.raises(RefusedError):
+        ws["B1"].comment = None
+    assert _bytes(wb) == before
+    assert ws["B1"].comment.text == "Bob's my best friend"
+    ws["C1"].comment = None  # nothing there: a no-op
+    assert _bytes(wb) == before

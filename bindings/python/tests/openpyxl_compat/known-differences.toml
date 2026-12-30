@@ -361,12 +361,15 @@ upstream = "styles/fills.py PatternFill.to_tree"
 
 [[difference]]
 case = "c84_comment_loaded_threaded_fixture"
-reason = "a loaded note's box keeps the size its shape declares (ooxml-rs edits only the touched note); upstream rewrites every loaded comment at the default 144 x 79 (ADR-0039 M3 CM)"
+reason = "a loaded note's box keeps the size its shape declares (ooxml-rs edits only the touched note); upstream rewrites every loaded comment at the default 144 x 79. A write to a threaded cell is refused (RefusedError, the thread is not lost silently); upstream overwrites the legacy note (ADR-0039 M3 CM)"
 upstream = "comments/comment_sheet.py CommentRecord.from_cell; comments/comments.py Comment.__init__"
 
 [difference.expect]
 "formulas|File|boxes|C2" = [139, 92]
 "cached|File|boxes|C2" = [139, 92]
+"record|2|threaded" = "RefusedError"
+"formulas|File|comments|C2" = ["[Threaded comment]\n\nYour version of Excel allows you to read this threaded comment; however, any edits to it will get removed if the file is opened in a newer version of Excel. Learn more: https://go.microsoft.com/fwlink/?linkid=870924\n\nComment:\n    testing\n", "tc={9FE0EFFC-F649-7D41-B909-522703F4B7ED}"]
+"cached|File|comments|C2" = ["[Threaded comment]\n\nYour version of Excel allows you to read this threaded comment; however, any edits to it will get removed if the file is opened in a newer version of Excel. Learn more: https://go.microsoft.com/fwlink/?linkid=870924\n\nComment:\n    testing\n", "tc={9FE0EFFC-F649-7D41-B909-522703F4B7ED}"]
 
 [[difference]]
 case = "c85_comment_merged_non_anchor"

@@ -823,10 +823,21 @@ impl Journal {
     }
 
     /// Removes the legacy note of `at`; a no-op without one (upstream's `cell.comment = None`).
-    /// A threaded comment is refused ([`Error::ThreadedComment`]).
+    /// A threaded comment ([`Error::ThreadedComment`]) and a note on a non-anchor cell of a merged
+    /// range ([`Error::MergedCell`]) are refused.
     pub fn remove_comment(&mut self, sheet: SheetRef<'_>, at: CellIndex) -> Result<()> {
         let sheet = self.resolve(sheet)?;
-        if self.run(|j| j.with_sheet(sheet, |w| Ok(w.stored_note(at)?.is_some())))? {
+        let (merge, had) = self.run(|j| {
+            j.with_sheet(sheet, |w| {
+                let merge = w.merged_ranges().into_iter().find(|m| m.contains(at) && m.first != at);
+                Ok((merge, w.stored_note(at)?.is_some()))
+            })
+        })?;
+        if had {
+            // a note on a non-anchor cell (it came from a file) is refused like every write there
+            if let Some(m) = merge {
+                return Err(Error::MergedCell { cell: at.to_string(), range: m.to_string() });
+            }
             self.append(sheet, OpKind::Barrier { range: Some(at.to_string()), call: BarrierCall::RemoveNote })?;
         }
         Ok(())

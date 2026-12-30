@@ -285,6 +285,16 @@ fn shape(
     // Default cells are 64 by 20 px. VML offsets are in pixels. The default box is 128 by 74 px;
     // a declared size (ADR-0039 M3 CM) moves the end of the anchor, which Excel draws from.
     let (width_px, height_px) = size.unwrap_or((128, 74));
+    // A declared size may not reach past the last column or row: keep the size and move the start
+    // left (up) so the end stays inside the grid (the 100000 px cap on a size keeps it inside the grid, so a start never goes below A1).
+    let (left, x_offset) = {
+        let start = (left * 64 + x_offset).min((MAX_COLS * 64 - 1).saturating_sub(width_px));
+        (start / 64, start % 64)
+    };
+    let (top, y_offset) = {
+        let start = (top * 20 + y_offset).min((MAX_ROWS * 20 - 1).saturating_sub(height_px));
+        (start / 20, start % 20)
+    };
     let end_col = left + (x_offset + width_px) / 64;
     let end_x = (x_offset + width_px) % 64;
     let end_row = top + (y_offset + height_px) / 20;

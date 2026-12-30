@@ -88,7 +88,7 @@ pass=73, known=38, unsupported=0, fail=0 (total 111)
 | c77_array_write_over_constants | known | the constant in A2 is stripped from the file: B1 and B2, the array's inputs, were written first, so the save strips the new array's result range (ADR-0039 secti |
 | c78_array_write_anchor_not_first | known | an ArrayFormula whose anchor is not the first cell of its ref is refused (ADR-0039 section 10); upstream writes it as given |
 | c83_comment_assign_read | pass |  |
-| c84_comment_loaded_threaded_fixture | known | a loaded note's box keeps the size its shape declares (ooxml-rs edits only the touched note); upstream rewrites every loaded comment at the default 144 x 79 (AD |
+| c84_comment_loaded_threaded_fixture | known | a loaded note's box keeps the size its shape declares (ooxml-rs edits only the touched note); upstream rewrites every loaded comment at the default 144 x 79. A  |
 | c85_comment_merged_non_anchor | known | a comment on a non-anchor cell of a merged range is refused (RefusedError); upstream raises AttributeError (MergedCell.comment is a class attribute) |
 | c86_comment_bound_object | known | a Comment changed after it was assigned does not reach the file (a snapshot, ADR-0039 section 10); upstream holds the object and saves the change |
 | u01_tutorial_create_sheets | pass |  |
