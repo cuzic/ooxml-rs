@@ -445,33 +445,37 @@ function inch2Emu(n, key) {
 }
 
 // src/gen-objects.ts:826-828 (STEP 3: the ordinary 100 rule at add time
-// against the captured layout) and :906-909 (STEP 4: a truthy result below
-// 20 is inches again). Omitted coordinates default to EMU / 2.
+// against the captured layout), :906-909 (STEP 4: a truthy result below 20
+// is inches again) and src/gen-xml.ts:136-137 (the write-time
+// getSmartParseNumber: a stored value below 100 is inches once more). The
+// last pass is `coordinate` on the stored number, so a result outside the
+// valid coordinate range is refused. Omitted coordinates default to EMU / 2.
 function tableCoordinate(value, axis, key) {
   if (value === undefined) return 457200;
-  const emu = coordinate(value, axis, tableApi, key);
-  if (!emu || emu >= 20) return emu;
-  const inches = Math.round(emu * 914400);
-  check(inches >= -27273042329600 && inches <= 27273042316900, tableApi, key, value);
-  return inches;
+  let emu = coordinate(value, axis, tableApi, key);
+  if (emu && emu < 20) emu = Math.round(emu * 914400);
+  return coordinate(emu, axis, tableApi, key);
+}
+
+// src/gen-objects.ts:906-909 (STEP 4: a truthy width below 20 is inches),
+// then src/gen-xml.ts:138,203-210: the frame goes through smart parsing
+// again while the grid divides the stored width directly.
+function storedWidth(stored, ncols, slideWidth) {
+  const width = stored && stored < 20 ? Math.round(stored * 914400) : stored;
+  const frameCx = coordinate(width, slideWidth, tableApi, 'w');
+  const column = width ? Math.round(width / ncols) : 914400;
+  check(column <= 2147483647, tableApi, 'w', width);
+  return { frameCx, grid: Array(ncols).fill(column) };
 }
 
 // src/gen-objects.ts:877-904; each grid column is inch2Emu(colW[i])
-// (src/gen-xml.ts:195). A one-item array means that width for every column
-// (:891-894); any other length mismatch warns and drops colW upstream
-// (:895-898), which M1 refuses instead (known difference).
+// (src/gen-xml.ts:195). Any length mismatch other than a one-item array
+// warns and drops colW upstream (:895-898), which M1 refuses instead
+// (known difference).
 function tableGrid(opts, ncols, slideWidth) {
   // src/core-enums.ts:30, src/gen-objects.ts:859,903,909. Without
   // colW, subtract two half-inch slide margins before flooring.
-  if (!Object.hasOwn(opts, 'colW')) {
-    const inches = Math.floor(slideWidth / 914400 - 1);
-    const width = inches < 20 ? inches * 914400 : inches;
-    // src/gen-xml.ts:138,203-210. The frame goes through smart parsing
-    // again, while the grid divides the stored width directly.
-    const frameCx = coordinate(width, slideWidth, tableApi, 'w');
-    const column = width ? Math.round(width / ncols) : 914400;
-    return { frameCx, grid: Array(ncols).fill(column) };
-  }
+  if (!Object.hasOwn(opts, 'colW')) return storedWidth(Math.floor(slideWidth / 914400 - 1), ncols, slideWidth);
   const { colW } = opts;
   if (colW === undefined || colW === null) {
     throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, 'colW', colW);
@@ -494,11 +498,12 @@ function tableGrid(opts, ncols, slideWidth) {
     return { frameCx: undefined, grid };
   }
   if (colW.length === 1 && ncols > 1) {
-    // src/gen-objects.ts:891-894: one item means that width for every
-    // column, each through inch2Emu (src/gen-xml.ts:195). The frame stays
-    // the 75 % width of the colW case (src/gen-xml.ts:109).
-    const emu = inch2Emu(colW[0], 'colW[0]');
-    return { frameCx: undefined, grid: Array(ncols).fill(emu) };
+    // src/gen-objects.ts:891-894: `opt.w = Math.floor(colW * n)` and colW is
+    // unset, so the frame and the grid come from that stored width exactly
+    // as when colW is omitted (src/gen-xml.ts:203-210). The stored width is
+    // in inches, or in EMU from 20 up.
+    check(Number.isFinite(colW[0]), tableApi, 'colW[0]', colW[0]);
+    return storedWidth(Math.floor(colW[0] * ncols), ncols, slideWidth);
   }
   throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, 'colW', colW);
 }

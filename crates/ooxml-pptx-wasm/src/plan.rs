@@ -267,7 +267,7 @@ impl<'de> Deserialize<'de> for Object {
 
 /// A slide object decoded against its own schema.
 pub enum TypedObject {
-    Shape(Shape),
+    Shape(Box<Shape>),
     Table(Table),
 }
 
@@ -296,7 +296,7 @@ impl Object {
     pub fn typed_mut(&mut self, path: &str) -> Result<&mut TypedObject> {
         if self.typed.is_none() {
             self.typed = Some(match self.kind.as_str() {
-                Some("shape" | "picture") => decode_raw(&self.raw, path).map(TypedObject::Shape)?,
+                Some("shape" | "picture") => decode_raw(&self.raw, path).map(|s| TypedObject::Shape(Box::new(s)))?,
                 Some("table") => decode_raw(&self.raw, path).map(TypedObject::Table)?,
                 _ => return Err(invalid(&format!("{path}/kind"), "expected shape, picture or table")),
             });

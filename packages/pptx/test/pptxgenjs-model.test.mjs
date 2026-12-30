@@ -511,6 +511,22 @@ test('table coordinates use the 100 rule then the 20 test', async () => {
   assert.equal((await table(headingRows(), { ...TABLE_OPTS, x: 0 })).rect.x, 0);
 });
 
+// src/gen-xml.ts:136-137 parses the stored coordinate once more at write time:
+// a stored value below 100 is inches again (PptxGenJS 4.0.1: x 0.00003 writes
+// 24688800), and a result outside the coordinate range is refused.
+test('table coordinates get the write-time smart parse', async () => {
+  assert.equal((await table(headingRows(), { ...TABLE_OPTS, x: 0.00003 })).rect.x, 24688800);
+  assert.equal((await table(headingRows(), { ...TABLE_OPTS, y: 0.00003 })).rect.y, 24688800);
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  const before = await plan();
+  for (const key of ['x', 'y']) {
+    assert.throws(() => slide.addTable(headingRows(), { ...TABLE_OPTS, [key]: -1 }),
+      refusal('INVALID_VALUE', 'slide.addTable', key));
+  }
+  assert.deepEqual(await plan(), before);
+});
+
 // src/slide.ts:231; src/gen-objects.ts:826-828
 test('table percentages use the captured layout', async () => {
   const { pres, plan } = fixture();
@@ -525,17 +541,20 @@ test('table percentages use the captured layout', async () => {
 test('colW follows inch2Emu with one-item expansion', async () => {
   assert.deepEqual((await table(headingRows(), { ...TABLE_OPTS, colW: [100, 0.5] })).grid, [91440000, 457200]);
   assert.deepEqual((await table(headingRows(), { ...TABLE_OPTS, colW: [150, 200] })).grid, [150, 200]);
+  // src/gen-objects.ts:891-894: opt.w = floor(colW[0] * n), then the omitted-colW
+  // path (frame from the smart-parsed width, grid = round(w / n)). Values are
+  // from PptxGenJS 4.0.1 on LAYOUT_WIDE with two cells.
   const one = await table(headingRows(), { ...TABLE_OPTS, colW: [9] });
-  assert.equal(one.rect.cx, 9144000);
+  assert.equal(one.rect.cx, 16459200);
   assert.deepEqual(one.grid, [8229600, 8229600]);
+  const upstream = await table(headingRows(), { ...TABLE_OPTS, colW: [3.33] });
+  assert.equal(upstream.rect.cx, 5486400);
+  assert.deepEqual(upstream.grid, [2743200, 2743200]);
   const wide = await table(headingRows(), { ...TABLE_OPTS, colW: [30] });
-  assert.equal(wide.rect.cx, 9144000);
-  assert.deepEqual(wide.grid, [27432000, 27432000]);
-  const quarter = await table(headingRows(), { ...TABLE_OPTS, colW: [0.25] });
-  assert.equal(quarter.rect.cx, 9144000);
-  assert.deepEqual(quarter.grid, [228600, 228600]);
+  assert.equal(wide.rect.cx, 54864000);
+  assert.deepEqual(wide.grid, [30, 30]);
   const emu = await table(headingRows(), { ...TABLE_OPTS, colW: [150] });
-  assert.equal(emu.rect.cx, 9144000);
+  assert.equal(emu.rect.cx, 300);
   assert.deepEqual(emu.grid, [150, 150]);
   const single = await table([[headingRows()[0][0]]], { ...TABLE_OPTS, colW: [9] });
   assert.equal(single.rect.cx, 9144000);
@@ -727,11 +746,21 @@ test('addTable respects the add_table limit of 1000 columns before recording', a
   assert.deepEqual(await plan(), before);
 });
 
+// src/gen-objects.ts:891-894,906: floor(0.25 * 2) is 0, so the frame is empty.
+test('a one-item colW that floors to a zero frame is refused before recording', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  const before = await plan();
+  assert.throws(() => slide.addTable(headingRows(), { colW: [0.25] }),
+    refusal('INVALID_VALUE', 'slide.addTable', 'w'));
+  assert.deepEqual(await plan(), before);
+});
+
 test('addTable rejects a zero default frame before recording (src/gen-objects.ts:903)', async () => {
   const { pres, plan } = fixture();
   pres.defineLayout({ name: 'narrow', width: 1, height: 3 });
   pres.layout = 'narrow';
-  const slide = pres.addSlide().addTable(headingRows(), { colW: [0.25] });
+  const slide = pres.addSlide().addTable(headingRows(), { colW: [0.25, 0.25] });
   const before = await plan();
   assert.equal(before.slides[0].objects[0].rect.cx, 685800);
   assert.throws(() => slide.addTable(headingRows()),
