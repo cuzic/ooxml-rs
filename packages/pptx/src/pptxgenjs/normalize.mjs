@@ -143,6 +143,24 @@ smileyFace snip1Rect star10 star12 star16 star24 star32 star4 star5 star6 star7 
 teardrop trapezoid triangle verticalScroll
 `.trim().split(/\s+/));
 
+// src/gen-utils.ts:97-99; src/gen-xml.ts:153-155. Falsy rotate writes no
+// attribute; larger than 360 gets one -360 correction, as upstream. Each
+// flip is written only when set (src/gen-xml.ts:153-154).
+function rotation(api, o) {
+  let rot;
+  if (o.rotate !== undefined) {
+    check(typeof o.rotate === 'number' && Number.isFinite(o.rotate), api, 'rotate', o.rotate);
+    if (o.rotate) {
+      rot = Math.round((o.rotate > 360 ? o.rotate - 360 : o.rotate) * 60000);
+      check(rot >= -2147483648 && rot <= 2147483647, api, 'rotate', o.rotate);
+    }
+  }
+  for (const key of ['flipH', 'flipV']) {
+    if (o[key] !== undefined) check(typeof o[key] === 'boolean', api, key, o[key]);
+  }
+  return rot;
+}
+
 // src/gen-objects.ts:671-701,1003,1030-1046,1062; src/gen-xml.ts:107-110,422,488,505-511
 function frame(api, preset, o, size, index) {
   const shape = api === 'slide.addShape';
@@ -165,20 +183,7 @@ function frame(api, preset, o, size, index) {
     fill = { solid };
   }
   const line = outline(api, o.line);
-  // src/gen-utils.ts:97-99; src/gen-xml.ts:153-155. Falsy rotate writes no
-  // attribute; larger than 360 gets one -360 correction, as upstream.
-  let rot;
-  if (o.rotate !== undefined) {
-    check(typeof o.rotate === 'number' && Number.isFinite(o.rotate), api, 'rotate', o.rotate);
-    if (o.rotate) {
-      rot = Math.round((o.rotate > 360 ? o.rotate - 360 : o.rotate) * 60000);
-      check(rot >= -2147483648 && rot <= 2147483647, api, 'rotate', o.rotate);
-    }
-  }
-  // src/gen-xml.ts:153-154 writes each flip only when set.
-  for (const key of ['flipH', 'flipV']) {
-    if (o[key] !== undefined) check(typeof o[key] === 'boolean', api, key, o[key]);
-  }
+  const rot = rotation(api, o);
   // src/gen-xml.ts:489-490. Inches times EMU, scaled by the smaller side.
   // Upstream always names the guide `adj`. Reject presets lacking that exact guide.
   let geometry = { preset };
@@ -206,15 +211,94 @@ export function shapeObject(preset, input, size, index) {
   return frame(api, preset, options(api, input), size, index);
 }
 
+// Media sources by plan object. JSON.stringify skips the WeakMap, so the plan
+// stays plain data; `write()` loads each source and fills in the plan index.
+export const mediaSources = new WeakMap();
+
+// Per-item limit, equal to the Rust side's provisional MAX_MEDIA (plan.rs).
+export const MAX_MEDIA = 16 * 1024 * 1024;
+
+// src/gen-objects.ts:395-398,419-433; src/gen-media.ts:54-102. `data` needs
+// a base64 header (upstream logs an error and drops the image, ours
+// refuses); the kind is the MIME type in `data` or the extension of `path`.
+// SVG is m1u12. `jpg` is `jpeg` (src/gen-objects.ts:1154).
+function mediaSource(api, o) {
+  const hasData = o.data !== undefined && o.data !== '', hasPath = o.path !== undefined && o.path !== '';
+  check(hasData !== hasPath, api, hasData ? 'path' : 'data', hasData ? o.path : o.data);
+  let extn, source;
+  if (hasData) {
+    check(typeof o.data === 'string' && /base64,/i.test(o.data), api, 'data', o.data);
+    const mime = /image\/(\w+);/.exec(o.data);
+    extn = mime ? mime[1] : o.data.toLowerCase().includes('image/svg+xml') ? 'svg' : undefined;
+    const payload = o.data.slice(o.data.search(/base64,/i) + 7).replace(/\s/g, '');
+    check(/^[A-Za-z0-9+/]*={0,2}$/.test(payload) && payload.length % 4 !== 1, api, 'data', o.data);
+    check(payload.length / 4 * 3 <= MAX_MEDIA, api, 'data', o.data);
+    source = { data: payload };
+  } else {
+    check(typeof o.path === 'string', api, 'path', o.path);
+    extn = (o.path.substring(o.path.lastIndexOf('/') + 1).split('?')[0].split('.').pop().split('#')[0] || 'png').toLowerCase();
+    check(!/^http:/i.test(o.path), api, 'path', o.path);
+    source = { path: o.path };
+  }
+  if (extn === 'svg') throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, hasData ? 'data' : 'path', hasData ? o.data : o.path);
+  if (extn === 'jpg') extn = 'jpeg';
+  check(extn === 'png' || extn === 'jpeg' || extn === 'gif', api, hasData ? 'data' : 'path', hasData ? o.data : o.path);
+  return { ...source, kind: extn };
+}
+
+const imageApi = 'slide.addImage';
+
+// src/gen-objects.ts:385-470; src/gen-xml.ts:556-628. `imageCount` is the
+// number of images already on the slide (the `Image N` default, :404).
+export function imageObject(input, size, imageCount) {
+  const o = options(imageApi, input);
+  const source = mediaSource(imageApi, o);
+  if (o.objectName !== undefined) check(typeof o.objectName === 'string', imageApi, 'objectName', o.objectName);
+  if (o.altText !== undefined) check(typeof o.altText === 'string', imageApi, 'altText', o.altText);
+  // src/gen-objects.ts:395-398,424-427: x, y default to 0; w, h to 1 inch when falsy.
+  const number = (value, axis, key, standard) => value === undefined || value === 0 || value === ''
+    ? standard : coordinate(value, axis, imageApi, key);
+  const rect = {
+    x: number(o.x, size.cx, 'x', 0), y: number(o.y, size.cy, 'y', 0),
+    cx: number(o.w, size.cx, 'w', 914400), cy: number(o.h, size.cy, 'h', 914400),
+  };
+  // src/gen-xml.ts:588-590 writes alphaModFix for it; ooxml-pptx has no picture
+  // transparency API yet (PR Open questions), so only zero is accepted.
+  if (o.transparency !== undefined) {
+    check(typeof o.transparency === 'number' && Number.isFinite(o.transparency), imageApi, 'transparency', o.transparency);
+    if (o.transparency) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', imageApi, 'transparency', o.transparency);
+  }
+  const object = {
+    kind: 'picture', name: o.objectName || 'Image ' + imageCount, rect,
+    rot: rotation(imageApi, o), flipH: o.flipH || undefined, flipV: o.flipV || undefined,
+    // src/gen-xml.ts:559: `altText || image`, where image is the path or 'preencoded.png'
+    // (src/gen-objects.ts:416).
+    altText: o.altText || source.path || 'preencoded.png',
+    shadow: shadow(imageApi, o.shadow),
+  };
+  mediaSources.set(object, source);
+  return object;
+}
+
 const backgroundApi = 'slide.background';
 
 // src/slide.ts:108-112; src/gen-objects.ts:1142-1176; src/gen-xml.ts:89-97
 export function backgroundProp(input) {
   const o = options(backgroundApi, input);
+  // src/gen-xml.ts:90-93: an image wins over a colour upstream, which drops the
+  // colour silently; ours refuses the combination (ADR-0037 §5).
+  if (o.data !== undefined || o.path !== undefined) {
+    for (const key of ['color', 'transparency']) {
+      if (o[key] !== undefined) throw new PptxGenJSCompatError('INVALID_VALUE', backgroundApi, key, o[key]);
+    }
+    const { kind, ...source } = mediaSource(backgroundApi, o);
+    const image = {};
+    mediaSources.set(image, { ...source, kind });
+    return { plan: { image }, src: { ...o } };
+  }
   // src/gen-utils.ts:188-214: without `color` upstream warns and writes
   // black; ours refuses (a missing value fails the string check below).
-  // `type`/`alpha`/`fill`/`src`/`path`/`data` are outside the M1 unit 6
-  // contract (image backgrounds are m1u10).
+  // `type`/`alpha`/`fill`/`src` are outside the contract.
   const solid = color(o.color, backgroundApi, '');
   if (o.transparency !== undefined) solid.alpha = alpha(o.transparency, backgroundApi, 'transparency');
   return { plan: { solid }, src: { ...o } };

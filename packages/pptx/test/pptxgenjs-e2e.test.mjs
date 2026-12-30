@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { inflateRawSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -342,4 +343,76 @@ test('compression and outputType matrix reaches the real ZIP entries', async t =
   const back = JSON.parse(execFileSync('python3', ['-I', reader, path, ...py]));
   assert.equal(back.slides.length, 1);
   assert.equal(back.slides[0].shapes[0].text, 'Matrix');
+});
+
+// M1 unit 10: pictures and image backgrounds through the real Wasm build.
+// The reader below needs no python-pptx: it lists the ZIP and inflates parts.
+function zipParts(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = bytes.byteLength - 22;
+  while (view.getUint32(eocd, true) !== 0x06054b50) eocd--;
+  const parts = new Map();
+  let offset = view.getUint32(eocd + 16, true);
+  for (let n = view.getUint16(eocd + 10, true); n > 0; n--) {
+    const method = view.getUint16(offset + 10, true);
+    const size = view.getUint32(offset + 20, true);
+    const [name, extra, comment] = [view.getUint16(offset + 28, true), view.getUint16(offset + 30, true), view.getUint16(offset + 32, true)];
+    const local = view.getUint32(offset + 42, true);
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    const data = Buffer.from(bytes.subarray(start, start + size));
+    parts.set(Buffer.from(bytes.subarray(offset + 46, offset + 46 + name)).toString(), method === 8 ? inflateRawSync(data) : data);
+    offset += 46 + name + extra + comment;
+  }
+  return parts;
+}
+
+const IMAGES = {
+  png: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'),
+  jpeg: Buffer.from([0xFF, 0xD8, 0xFF, 0xC0, 0, 11, 8, 0, 3, 0, 2, 1, 1, 0x11, 0]),
+  gif: Buffer.concat([Buffer.from('GIF89a'), Buffer.from([2, 0, 3, 0, 0, 0, 0])]),
+};
+
+test('addImage and image backgrounds write PNG, JPEG and GIF media', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-image-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const jpg = join(dir, 'photo.jpg');
+  await writeFile(jpg, IMAGES.jpeg);
+  const deck = new PptxGenJS();
+  const slide = deck.addSlide();
+  slide.background = { data: 'image/gif;base64,' + IMAGES.gif.toString('base64') };
+  slide.addImage({
+    data: 'image/png;base64,' + IMAGES.png.toString('base64'), x: 1, y: 1, w: 2, h: 1, altText: 'Pixel',
+    rotate: 15, flipV: true, shadow: { type: 'outer' },
+  });
+  slide.addImage({ path: jpg, x: 4, y: 1, w: 2, h: 1, objectName: 'Photo' });
+  const parts = zipParts(await deck.write({ outputType: 'uint8array' }));
+  const xml = parts.get('ppt/slides/slide1.xml').toString();
+  assert.equal(xml.match(/<p:pic>/g).length, 2, xml);
+  for (const token of [
+    'name="Image 0" descr="Pixel"', 'name="Photo" descr="' + jpg + '"', 'rot="900000"', 'flipV="1"',
+    '<a:ext cx="1828800" cy="914400"/>', '<a:outerShdw blurRad="101600" dist="50800" dir="16200000"', '<p:bg>',
+  ]) assert.ok(xml.includes(token), token + ' in ' + xml);
+  const media = [...parts].filter(([name]) => name.startsWith('ppt/media/'));
+  assert.deepEqual(media.map(([name]) => name.split('.').pop()).sort(), ['gif', 'jpeg', 'png']);
+  for (const [name, bytes] of media) assert.deepEqual(bytes, IMAGES[name.split('.').pop()], name);
+});
+
+test('addImage media that is not the declared kind or too large rejects the write', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-image-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const fake = join(dir, 'fake.png');
+  await writeFile(fake, IMAGES.jpeg);
+  const huge = join(dir, 'huge.png');
+  await writeFile(huge, Buffer.alloc(16 * 1024 * 1024 + 1));
+  for (const [options, check] of [
+    [{ data: 'image/png;base64,' + IMAGES.gif.toString('base64') },
+      e => e.code === 'BUILD' && e.rustCode === 'MediaKindMismatch' && e.path === '/media/0/kind'],
+    [{ path: fake }, e => e.code === 'BUILD' && e.rustCode === 'MediaKindMismatch'],
+    [{ path: huge }, e => e.code === 'INVALID_VALUE' && e.value === huge],
+    [{ path: join(dir, 'missing.png') }, e => e.code === 'MEDIA_LOAD'],
+  ]) {
+    const deck = new PptxGenJS();
+    deck.addSlide().addImage(options);
+    await assert.rejects(deck.write({ outputType: 'uint8array' }), e => e instanceof PptxGenJSCompatError && check(e), JSON.stringify(options));
+  }
 });

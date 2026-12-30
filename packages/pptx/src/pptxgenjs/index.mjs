@@ -1,4 +1,5 @@
-import { backgroundProp, check, options, PptxGenJSCompatError, shapeObject, slideNumberProp, textObject } from './normalize.mjs';
+import { loadMedia } from './media.mjs';
+import { backgroundProp, check, imageObject, mediaSources, options, PptxGenJSCompatError, shapeObject, slideNumberProp, textObject } from './normalize.mjs';
 import { ShapeType } from './presets.mjs';
 
 export { PptxGenJSCompatError };
@@ -75,6 +76,11 @@ function slideModel(record, size) {
     },
     addShape(name, opts = {}) {
       objects.push(shapeObject(name, opts, size, objects.length));
+      return this;
+    },
+    // src/gen-objects.ts:385-470. The `Image N` default counts the slide's images (:404).
+    addImage(opts = {}) {
+      objects.push(imageObject(opts, size, objects.filter(object => object.kind === 'picture').length));
       return this;
     },
     addText(text, opts = {}) {
@@ -356,13 +362,36 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
               ...(theme.bodyFontFace ? { minor: theme.bodyFontFace } : {}),
             };
           }
+          // Media are read at write time (src/gen-media.ts:54-102), one entry per
+          // distinct source in plan order; the bytes cross the boundary
+          // concatenated, next to the plan text (ADR-0037 S1b).
+          const entries = [], indexOf = new Map(), found = new Map();
+          const note = object => {
+            const source = mediaSources.get(object);
+            if (!source) return;
+            const key = source.kind + ' ' + (source.path ?? 'data:' + source.data);
+            if (!found.has(key)) found.set(key, entries.push(source) - 1);
+            indexOf.set(object, found.get(key));
+          };
+          for (const slide of slides) {
+            if (slide.background?.image) note(slide.background.image);
+            slide.objects.forEach(note);
+          }
+          const loaded = await Promise.all(entries.map(loadMedia));
+          const blob = new Uint8Array(loaded.reduce((n, bytes) => n + bytes.length, 0));
+          loaded.reduce((at, bytes) => (blob.set(bytes, at), at + bytes.length), 0);
           const plan = {
             version: 1, base: null, created, presentation,
+            ...(entries.length ? { media: entries.map(({ kind }, i) => ({ kind, len: loaded[i].length })) } : {}),
             sections: sections.map(({ title }) => ({ title })), slides,
           };
+          const text = JSON.stringify(plan, (key, value) => {
+            const source = value && typeof value === 'object' ? mediaSources.get(value) : undefined;
+            return source ? { ...value, media: indexOf.get(value) } : value;
+          });
           let bytes;
           try {
-            bytes = await backend.build(null, JSON.stringify(plan), compressed);
+            bytes = await backend.build(null, text, compressed, entries.length ? blob : undefined);
           } catch (cause) {
             throw buildError(cause);
           }

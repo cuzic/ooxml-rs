@@ -19,6 +19,10 @@ name = "plan"
 required-features = ["pptxgenjs"]
 
 [[test]]
+name = "media"
+required-features = ["pptxgenjs"]
+
+[[test]]
 name = "background_slide_number"
 required-features = ["pptxgenjs"]
 

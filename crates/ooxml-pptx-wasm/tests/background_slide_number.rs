@@ -118,9 +118,10 @@ fn background_and_slide_number() {
 
 #[test]
 fn background_and_slide_number_refusals() {
+    // Image backgrounds exist since m1u10; a dangling index is refused.
     let mut image = plan();
     image["slides"][0]["background"] = json!({"image":{"media":0}});
-    reject(image, "InvalidPlan", "/slides/0/background");
+    reject(image, "InvalidPlan", "/slides/0/background/image/media");
     for (bg, path) in [
         (json!({"solid":{}}), "/slides/0/background/solid"),
         (json!({"solid":{"rgb":"FFFFFF","scheme":"accent1"}}), "/slides/0/background/solid"),

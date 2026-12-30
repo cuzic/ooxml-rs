@@ -60,8 +60,42 @@ pub struct Plan {
     pub created: String,
     pub presentation: Settings,
     #[serde(default)]
+    pub media: Vec<MediaEntry>,
+    #[serde(default)]
     pub sections: Vec<NewSection>,
     pub slides: Vec<Slide>,
+}
+
+// shortcut: provisional per-item limit, ADR-0037 §8 sets the final one.
+pub const MAX_MEDIA: i64 = 16 * 1024 * 1024;
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaKind { Png, Jpeg, Gif }
+
+impl MediaKind {
+    /// Magic number of the declared kind (ADR-0037 §2).
+    pub fn matches(self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            Self::Jpeg => bytes.starts_with(b"\xff\xd8\xff"),
+            Self::Gif => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        }
+    }
+}
+
+/// One media item: its declared kind and its length in the concatenated byte buffer.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaEntry {
+    pub kind: MediaKind,
+    pub len: Number<0, MAX_MEDIA>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaRef {
+    pub media: usize,
 }
 
 #[derive(Deserialize)]
@@ -126,6 +160,7 @@ pub struct Slide {
 #[serde(deny_unknown_fields, rename_all = "lowercase")]
 pub enum Background {
     Solid(Color),
+    Image(MediaRef),
 }
 
 #[derive(Deserialize)]
@@ -194,8 +229,11 @@ pub struct Shape {
     pub fill: Option<Fill>,
     pub line: Option<Line>,
     pub shadow: Option<Shadow>,
+    pub media: Option<usize>,
+    pub alt_text: Option<String>,
     #[serde(default)]
     pub body: Body,
+    #[serde(default)]
     pub paragraphs: Vec<Paragraph>,
 }
 
@@ -434,7 +472,7 @@ fn check_json(value: &serde_json::Value, path: &str) -> Result<()> {
             let last = parts.next();
             // Geometry adjustments are pairs: [["adj", 16667]].
             let pair = parts.next() == Some("adj") && last.is_some_and(|s| !s.is_empty());
-            if !(pair || matches!(last, Some("slides" | "sections" | "objects" | "paragraphs" | "runs" | "insets" | "adj" | "tabStops"))) {
+            if !(pair || matches!(last, Some("slides" | "sections" | "objects" | "media" | "paragraphs" | "runs" | "insets" | "adj" | "tabStops"))) {
                 return Err(invalid(path, "unexpected array"));
             }
             for (i, child) in items.iter().enumerate() {

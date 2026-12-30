@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,7 +12,7 @@ const color = { rgb: true, scheme: true, alpha: true };
 const run = { text: true, sz: true, b: true, i: true, u: true, font: true, color };
 const shadowBody = { blur: true, distance: true, direction: true, color: { rgb: true }, alpha: true };
 const shape = {
-  kind: true, name: true, rect: { x: true, y: true, cx: true, cy: true },
+  kind: true, name: true, media: true, altText: true, rect: { x: true, y: true, cx: true, cy: true },
   rot: true, flipH: true, flipV: true,
   geometry: { preset: true, adj: [[true]] }, textBox: true, placeholder: { type: true, idx: true },
   fill: { none: true, solid: color }, line: { w: true, solid: color, dash: true, head: true, tail: true },
@@ -27,7 +27,7 @@ const shape = {
   }],
 };
 const schema = {
-  version: true, base: { sha256: true }, created: true,
+  version: true, base: { sha256: true }, created: true, media: [{ kind: true, len: true }],
   presentation: {
     slideSize: { cx: true, cy: true }, rtl: true,
     props: { author: true, company: true, subject: true, title: true, revision: true },
@@ -36,7 +36,7 @@ const schema = {
   sections: [{ title: true }],
   slides: [{
     layout: { existing: { master: true, layout: true, name: true, part: true } },
-    hidden: true, background: { solid: color },
+    hidden: true, background: { solid: color, image: { media: true } },
     slideNumber: {
       rect: { x: true, y: true, cx: true, cy: true }, align: true,
       body: { anchor: true, insets: [true] },
@@ -264,7 +264,7 @@ function refusal(code, api, option) {
 // src/pptxgen.ts:640,742; src/slide.ts:86-92,146-244
 for (const [scope, names] of [
   ['pres', ['defineSlideMaster']],
-  ['slide', ['bkgd', 'addImage', 'addTable', 'addChart', 'addMedia']],
+  ['slide', ['bkgd', 'addTable', 'addChart', 'addMedia']],
 ]) {
   for (const name of names) test('refuse ' + scope + '.' + name, async () => {
     const { pres, plan } = fixture();
@@ -481,7 +481,7 @@ test('slide background refusals record nothing', async () => {
   const slide = pres.addSlide().addText('kept');
   slide.background = { color: 'FF0000' };
   const before = await plan();
-  for (const key of ['path', 'data', 'type', 'alpha', 'fill', 'src']) {
+  for (const key of ['type', 'alpha', 'fill', 'src']) {
     assert.throws(() => { slide.background = { color: 'FF0000', [key]: 'x' }; },
       refusal('UNSUPPORTED_OPTION', 'slide.background', key));
   }
@@ -1361,4 +1361,117 @@ test('esbuild bundle of ./pptxgenjs excludes ./template JS and round-trips', asy
   await copyFile(join(packageDir, 'wasm', 'ooxml_pptx_wasm_bg.wasm'), join(project, 'wasm', 'ooxml_pptx_wasm_bg.wasm'));
   const { length } = await import(pathToFileURL(join(project, 'dist', 'bundle.mjs')));
   assert.ok(length > 0);
+});
+
+// M1 unit 10: addImage and image backgrounds. src/gen-objects.ts:385-470,
+// 1142-1176; src/gen-xml.ts:556-628; src/gen-media.ts:54-102.
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const png = 'image/png;base64,' + PNG;
+
+function mediaFixture() {
+  const calls = [];
+  const PptxGenJS = createPptxGenJS({
+    blankDeckInfo,
+    build(base, json, compressed, media) {
+      const plan = JSON.parse(json);
+      verify(plan, schema);
+      calls.push({ plan, media });
+      return Uint8Array.of(1);
+    },
+  }, () => new Date('2026-12-26T10:30:00.999+01:00'));
+  const pres = new PptxGenJS();
+  return { pres, calls, async last() { await pres.write('uint8array'); return calls.at(-1); } };
+}
+
+test('addImage records a picture and its media', async () => {
+  const { pres, last } = mediaFixture();
+  const slide = pres.addSlide();
+  slide.addShape('rect', {}).addImage({ data: png });
+  slide.addImage({
+    data: 'data:' + png, x: '10%', y: 1, w: 2, h: '50%', objectName: 'Logo <1>', altText: 'A logo',
+    rotate: 30, flipH: true, flipV: false, transparency: 0,
+    shadow: { type: 'outer', blur: 4, offset: 2, angle: 90, opacity: 0.5, color: '#ff0000' },
+  });
+  const { plan, media } = await last();
+  const [shape, first, second] = plan.slides[0].objects;
+  assert.equal(shape.kind, 'shape');
+  // `Image N` counts images only (src/gen-objects.ts:404); defaults at :395-398,424-427; descr at gen-xml.ts:559.
+  assert.deepEqual(first, {
+    kind: 'picture', name: 'Image 0', rect: { x: 0, y: 0, cx: 914400, cy: 914400 }, altText: 'preencoded.png', media: 0,
+  });
+  assert.deepEqual(second, {
+    kind: 'picture', name: 'Logo <1>', rect: { x: 914400, y: 914400, cx: 1828800, cy: 2571750 },
+    rot: 1800000, flipH: true, altText: 'A logo', media: 0,
+    shadow: { outer: { blur: 50800, distance: 25400, direction: 5400000, color: { rgb: 'FF0000' }, alpha: 50000 } },
+  });
+  // One media entry for both pictures, with the decoded bytes.
+  assert.deepEqual(plan.media, [{ kind: 'png', len: media.length }]);
+  assert.deepEqual(Buffer.from(media), Buffer.from(PNG, 'base64'));
+});
+
+test('addImage reads path at write time and shares one item per source', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-media-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'a.JPG');
+  const { pres, calls } = mediaFixture();
+  const slide = pres.addSlide();
+  // Nothing is read before the write (src/gen-media.ts:54).
+  slide.addImage({ path: file }).addImage({ path: file, x: 1 });
+  await writeFile(file, Buffer.from(PNG, 'base64'));
+  await pres.write('uint8array');
+  const { plan, media } = calls.at(-1);
+  // `jpg` is declared as jpeg (src/gen-objects.ts:1154); descr is the path (src/gen-xml.ts:559).
+  assert.deepEqual(plan.media, [{ kind: 'jpeg', len: media.length }]);
+  assert.deepEqual(plan.slides[0].objects.map(o => [o.media, o.altText]), [[0, file], [0, file]]);
+  await rm(file);
+  await assert.rejects(pres.write('uint8array'), e => e instanceof PptxGenJSCompatError && e.code === 'MEDIA_LOAD' && e.value === file);
+});
+
+test('addImage refusals record nothing', async () => {
+  const { pres, last } = mediaFixture();
+  const slide = pres.addSlide().addImage({ data: png });
+  const before = JSON.stringify((await last()).plan);
+  const fail = (code, option, input) => assert.throws(() => slide.addImage(input), refusal(code, 'slide.addImage', option));
+  for (const key of ['hyperlink', 'sizing', 'rounding', 'placeholder', 'svg']) fail('UNSUPPORTED_OPTION', key, { data: png, [key]: 1 });
+  fail('UNSUPPORTED_OPTION', 'transparency', { data: png, transparency: 10 });
+  fail('UNSUPPORTED_OPTION', 'data', { data: 'image/svg+xml;base64,PHN2Zy8+' });
+  fail('UNSUPPORTED_OPTION', 'path', { path: 'a/b.svg?x=1' });
+  fail('INVALID_VALUE', 'data', {});
+  fail('INVALID_VALUE', 'path', { data: png, path: 'a.png' });
+  fail('INVALID_VALUE', 'data', { data: 'image/png;base64' });
+  fail('INVALID_VALUE', 'data', { data: 'image/png;base64,@@@@' });
+  fail('INVALID_VALUE', 'data', { data: 'image/png;base64,' + 'A'.repeat(23 * 1024 * 1024) });
+  fail('INVALID_VALUE', 'data', { data: 'image/bmp;base64,' + PNG });
+  fail('INVALID_VALUE', 'data', { data: 42 });
+  fail('INVALID_VALUE', 'path', { path: 'http://example.test/a.png' });
+  fail('INVALID_VALUE', 'path', { path: 'a.webp' });
+  fail('INVALID_VALUE', 'objectName', { data: png, objectName: 1 });
+  fail('INVALID_VALUE', 'altText', { data: png, altText: 1 });
+  fail('INVALID_VALUE', 'rotate', { data: png, rotate: '5' });
+  fail('INVALID_VALUE', 'flipH', { data: png, flipH: 1 });
+  fail('INVALID_VALUE', 'w', { data: png, w: -1 });
+  fail('INVALID_VALUE', 'shadow.angle', { data: png, shadow: { type: 'outer', angle: 400 } });
+  assert.throws(() => slide.addImage(), refusal('INVALID_VALUE', 'slide.addImage', 'data'));
+  assert.equal(JSON.stringify((await last()).plan), before);
+});
+
+test('slide background image', async () => {
+  const { pres, last } = mediaFixture();
+  const slide = pres.addSlide();
+  slide.background = { data: png };
+  assert.deepEqual(slide.background, { data: png });
+  const { plan, media } = await last();
+  assert.deepEqual(plan.slides[0].background, { image: { media: 0 } });
+  assert.deepEqual(plan.media, [{ kind: 'png', len: media.length }]);
+  // An image wins over a colour upstream (src/gen-xml.ts:90-93); ours refuses the pair.
+  for (const key of ['color', 'transparency']) {
+    assert.throws(() => { slide.background = { data: png, [key]: key === 'color' ? 'FF0000' : 10 }; },
+      refusal('INVALID_VALUE', 'slide.background', key));
+  }
+  assert.throws(() => { slide.background = { data: 'image/svg+xml;base64,PHN2Zy8+' }; },
+    refusal('UNSUPPORTED_OPTION', 'slide.background', 'data'));
+  assert.throws(() => { slide.background = { data: png, path: 'a.png' }; }, refusal('INVALID_VALUE', 'slide.background', 'path'));
+  assert.deepEqual(slide.background, { data: png });
+  slide.background = null;
+  assert.equal((await last()).plan.media, undefined);
 });

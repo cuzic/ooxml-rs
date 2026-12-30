@@ -1288,3 +1288,37 @@ the shadow colour (ours does, and refuses out-of-range angles and opacities on a
 three paths); upstream's shape/text `a:innerShdw` is opened and closed with
 `</a:outerShdw>` (`gen-xml.ts:528,531`, broken XML), ours writes a correct
 `a:innerShdw`.
+
+### M1 unit 10 (addImage and image backgrounds)
+
+- **Plan v1** gains a top-level `media: [{ kind: "png" | "jpeg" | "gif", len }]`, a picture object
+  `{ kind: "picture", name, rect, rot, flipH, flipV, shadow, media, altText }` and slide
+  `background: { image: { media } }` (`media` indexes the list). Per the S1b result the plan stays JSON
+  text; the media bytes cross the boundary as one buffer, the items concatenated in plan order
+  (`build(base, plan, compressed, media)`; native `build_with_media`). The `media` plan key is omitted
+  when there is none.
+- **Rust checks** (before anything is applied): the lengths sum to the buffer length (`InvalidPlan`
+  at `/media`), each `len` is at most 16 MiB (`ValueOutOfRange`, provisional until §8 fixes the limit),
+  each item's magic number matches its declared kind (`MediaKindMismatch` at `/media/N/kind`), an
+  object's `media` and a background's `image/media` are in range (`InvalidPlan`), and a picture carries
+  no shape-only field. Undecodable images fail at apply time with `UnsupportedImage` at
+  `/slides/N/objects/M/media`. Pictures use `add_picture`, `set_name`, `set_rotation`/flips,
+  `set_alt_text` and `set_shadow`; backgrounds use `SlideBackground::Picture`.
+- **JS** (`slide.addImage`, `slide.background`): rules cite `src/gen-objects.ts:385-470`,
+  `src/gen-xml.ts:556-628`, `src/gen-media.ts:54-102`. `data` needs a base64 header and a valid base64
+  payload; the kind is the MIME type or, for `path`, the extension (`jpg` is `jpeg`). Defaults: `x`/`y`
+  0, `w`/`h` 1 inch when falsy, `objectName` `Image N` with N the images already on the slide, `descr`
+  `altText || path || 'preencoded.png'`. Rotation, flips and shadow follow the addText/addShape rules
+  (angle rounded first, as upstream does for pictures). Sources are read at `write()`: Node `fs`, Node
+  `https` (200 only, size-capped), browser `fetch`; a failed read rejects the write with `MEDIA_LOAD`.
+  A source used twice is one media item.
+- **Refused:** `hyperlink` (m1u9 for pictures), `sizing`, `rounding`, `placeholder` and SVG
+  (`UNSUPPORTED_OPTION`; SVG, `sizing` and `rounding` are m1u12); a nonzero `transparency`
+  (`UNSUPPORTED_OPTION`: `ooxml-pptx` has no picture `alphaModFix` API); `data` and `path` together,
+  neither, a missing base64 header, a bad payload, an unknown type, `http:` paths, and data over 16 MiB
+  (`INVALID_VALUE`). A background image together with `color` or `transparency` is `INVALID_VALUE`
+  (upstream drops the colour silently, `src/gen-xml.ts:90-93`).
+- **Known differences:** upstream drops an image with a missing source or header after a console
+  error (ours refuses); it checks no HTTP status on https and substitutes a placeholder image on a
+  failed read (ours rejects the write); `http://` paths go through `https.get` upstream and fail
+  there (ours refuses them in the call).
