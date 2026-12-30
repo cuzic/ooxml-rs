@@ -24,7 +24,8 @@ def norm(v):
 
 def dump(path, data_only):
     wb = openpyxl.load_workbook(path, data_only=data_only)
-    out = {"sheets": wb.sheetnames, "active": wb.active.title, "names": sorted(f"{n}={d.attr_text}" for n, d in wb.defined_names.items())}
+    out = {"sheets": wb.sheetnames, "active": wb.active.title, "names": sorted(f"{n}={d.attr_text}" for n, d in wb.defined_names.items()),
+           "names_full": sorted(f"{n}={d.attr_text}|{d.comment}|{bool(d.hidden)}" for n, d in wb.defined_names.items())}  # ADR-0039 M3 DN
     for ws in wb.worksheets:
         if not isinstance(ws, Worksheet):
             continue
@@ -49,6 +50,8 @@ def dump(path, data_only):
             "heights": {str(k): d.height for k, d in sorted(ws.row_dimensions.items()) if d.height},
             "freeze": ws.freeze_panes,
         }
+        if ws.defined_names:  # ADR-0039 M3 DN: only when there are some, so the other cases' paths are unchanged
+            out[ws.title]["names"] = sorted(f"{n}={d.attr_text}|{d.comment}|{bool(d.hidden)}" for n, d in ws.defined_names.items())
     return out
 
 

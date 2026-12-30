@@ -430,6 +430,7 @@ impl Journal {
                 // a scope past `usize` is past every sheet: the setter refuses it
                 scope: scope.map(|s| usize::try_from(s).unwrap_or(usize::MAX)),
                 comment: comment.map(Into::into),
+                hidden: None,
             })
             .collect();
         self.append(0, OpKind::Names(NameCall::Set { edits }))
@@ -786,6 +787,65 @@ impl Journal {
     pub fn column_style(&mut self, sheet: SheetRef<'_>, col: u32) -> Result<Option<crate::CellStyleRead>> {
         let sheet = self.resolve(sheet)?;
         self.run(|j| j.column_style(sheet, col))
+    }
+}
+
+// ADR-0039 M3 DN
+impl Journal {
+    /// Removes the name `name` of the scope `sheet` (0-based sheet, `None`: workbook-wide), in one op.
+    /// A name that is not there is not an error and logs nothing. A name that formulas use is
+    /// removed as `set_defined_names` with an empty formula does (the formulas that need it are
+    /// stripped, ADR-0031 §3).
+    pub fn remove_defined_name(&mut self, name: &str, sheet: Option<u32>) -> Result<()> {
+        self.set_defined_names([(name, "", sheet, None)])
+    }
+
+    /// Makes the name `name` of the scope `sheet` exactly `formula` with `comment` and `hidden`
+    /// (`Some(false)` and `None` both write no `hidden` attribute on a new name), as one op: what
+    /// the name had before (comment, hidden) is replaced, not kept. An equal name logs nothing.
+    /// A name that differs from an existing one of the same scope only in case, and an empty
+    /// `formula`, are refused (nothing changes).
+    pub fn replace_defined_name(
+        &mut self, name: &str, formula: &str, sheet: Option<u32>, comment: Option<&str>, hidden: bool,
+    ) -> Result<()> {
+        if formula.is_empty() {
+            return Err(Error::invalid_argument(None, "a defined name needs a formula".into()));
+        }
+        let old = self.defined_names()?.into_iter().find(|d| {
+            d.name.eq_ignore_ascii_case(name)
+                && match &d.scope {
+                    crate::NameScope::Workbook => sheet.is_none(),
+                    crate::NameScope::Sheet(i) => sheet == Some(*i),
+                    crate::NameScope::Invalid(t) => sheet == t.trim().parse().ok(),
+                }
+        });
+        let set = (name, formula, sheet, comment, hidden.then_some(true));
+        let mut edits = Vec::new();
+        match old {
+            Some(old) if old.name != name => {
+                return Err(Error::invalid_argument(None, "defined name differs from an existing one only in case".into()));
+            }
+            Some(old) if old.comment.as_deref() == comment && old.hidden == hidden => {
+                if old.formula == formula {
+                    return Ok(());
+                }
+                edits.push(set);
+            }
+            // an attribute the new name lacks must go: remove, then add, in the one call
+            Some(_) => edits.extend([(name, "", sheet, None, None), set]),
+            None => edits.push(set),
+        }
+        let edits = edits
+            .into_iter()
+            .map(|(name, formula, scope, comment, hidden)| NameEdit {
+                name: name.into(),
+                formula: formula.into(),
+                scope: scope.map(|s| usize::try_from(s).unwrap_or(usize::MAX)),
+                comment: comment.map(Into::into),
+                hidden,
+            })
+            .collect();
+        self.append(0, OpKind::Names(NameCall::Set { edits }))
     }
 }
 

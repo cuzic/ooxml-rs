@@ -1305,3 +1305,4 @@ pub(crate) fn probe_report() -> (u32, u32) {
     assert!(total < 20 || skipped * 2 <= total, "the probe clause is skipped in {skipped} of {total} cases ({} held to P)", held_to_p());
     (skipped, total)
 }
+mod names_dn; // ADR-0039 M3 DN

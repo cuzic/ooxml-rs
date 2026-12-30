@@ -428,12 +428,14 @@ impl Workbook {
     /// Existing names can still be updated or removed. Validation refusals
     /// leave the workbook unchanged.
     pub fn set_defined_names<'a>(&mut self, edits: impl IntoIterator<Item = (&'a str, &'a str, Option<u32>, Option<&'a str>)>) -> Result<()> {
-        self.set_defined_names_staged(edits).map(drop)
+        self.set_defined_names_staged(edits.into_iter().map(|(n, f, s, c)| (n, f, s, c, None))).map(drop)
     }
 
     /// [`Self::set_defined_names`], returning whether it changed the workbook (`false`: every
     /// edit was a no-op and nothing was staged; the Journal logs nothing, ADR-0031 §3).
-    pub(crate) fn set_defined_names_staged<'a>(&mut self, edits: impl IntoIterator<Item = (&'a str, &'a str, Option<u32>, Option<&'a str>)>) -> Result<bool> {
+    pub(crate) fn set_defined_names_staged<'a>(
+        &mut self, edits: impl IntoIterator<Item = (&'a str, &'a str, Option<u32>, Option<&'a str>, Option<bool>)>,
+    ) -> Result<bool> {
         self.check_editable()?;
         let part = self.workbook_part.clone();
         let doc = self.pkg.xml_part(&part)?;
@@ -442,7 +444,7 @@ impl Workbook {
         // the workbook part as it is, and every text the edits bring: the style scan reads text
         let mut texts: Vec<&str> = Vec::new();
         let before_text = doc.serialize();
-        for (name, formula, sheet, comment) in edits {
+        for (name, formula, sheet, comment, hidden) in edits {
             texts.extend([name, formula]);
             texts.extend(comment);
             if sheet.is_some_and(|index| index as usize >= self.sheets.len()) {
@@ -452,7 +454,9 @@ impl Workbook {
                 .into_iter()
                 .find(|(_, raw)| raw.name.eq_ignore_ascii_case(name) && raw.local_id() == sheet);
             if (old.is_none() && formula.is_empty()) ||
-                old.as_ref().is_some_and(|(_, raw)| !formula.is_empty() && comment.is_none() && raw.text == formula) {
+                old.as_ref().is_some_and(|(_, raw)| {
+                    !formula.is_empty() && comment.is_none() && raw.text == formula && hidden.is_none_or(|h| h == raw.hidden)
+                }) {
                 continue;
             }
             let old_index = old.map(|(index, _)| index);
@@ -479,6 +483,9 @@ impl Workbook {
                 if let Some(comment) = comment {
                     node.set_comment(comment)?;
                 }
+                if let Some(hidden) = hidden {
+                    node.set_hidden(hidden)?;
+                }
             } else {
                 let mut node = sml::DefinedNameViewMut(names.insert::<sml::DefinedName>()?);
                 node.set_name(name)?;
@@ -488,6 +495,9 @@ impl Workbook {
                 node.set_text(formula)?;
                 if let Some(comment) = comment {
                     node.set_comment(comment)?;
+                }
+                if let Some(hidden) = hidden {
+                    node.set_hidden(hidden)?;
                 }
             }
         }
