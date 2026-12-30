@@ -26,7 +26,9 @@ fn a1() -> CellIndex {
     CellIndex { row: 0, col: 0 }
 }
 
-fn read(j: &mut crate::Journal) -> Vec<(CellIndex, Vec<(String, Option<DeclaredFont>)>)> {
+type Runs = Vec<(String, Option<DeclaredFont>)>;
+
+fn read(j: &mut crate::Journal) -> Vec<(CellIndex, Runs)> {
     j.declared_rich_text(SheetRef::Index(0), CellRange { first: a1(), last: CellIndex { row: 9, col: 9 } }).unwrap()
 }
 

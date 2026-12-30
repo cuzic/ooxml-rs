@@ -526,7 +526,7 @@ impl Journal {
 
     /// The rich-text runs of the cells of `range` that have any, in document order, with fonts as
     /// written ([`crate::DeclaredFont`]); a plain string has none and is left out.
-    pub fn declared_rich_text(&mut self, sheet: SheetRef<'_>, range: CellRange) -> Result<Vec<(CellIndex, Vec<(String, Option<crate::DeclaredFont>)>)>> {
+    pub fn declared_rich_text(&mut self, sheet: SheetRef<'_>, range: CellRange) -> Result<Vec<(CellIndex, DeclaredRuns)>> {
         let sheet = self.resolve(sheet)?;
         self.run(|j| {
             j.with_sheet(sheet, |w| {
@@ -817,6 +817,10 @@ impl Journal {
         self.run(|j| j.column_style(sheet, col))
     }
 }
+
+// ADR-0039 M3 RT
+/// The runs of one rich-text cell, each with its font as written.
+type DeclaredRuns = Vec<(String, Option<crate::DeclaredFont>)>;
 
 #[cfg(test)]
 mod tests {
