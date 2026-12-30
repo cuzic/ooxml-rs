@@ -1307,3 +1307,5 @@ pub(crate) fn probe_report() -> (u32, u32) {
     (skipped, total)
 }
 mod names_dn; // ADR-0039 M3 DN
+
+mod validation_dv; // ADR-0039 M3 DV

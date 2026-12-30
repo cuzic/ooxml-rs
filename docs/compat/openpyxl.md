@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=79, known=40, unsupported=1, fail=0 (total 120)
+pass=83, known=45, unsupported=1, fail=0 (total 129)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -95,6 +95,10 @@ pass=79, known=40, unsupported=1, fail=0 (total 120)
 | c88_names_sheet_scope | known | a workbook-level name that points at a removed sheet is rewritten to #REF! (owner decision 4: references are rewritten on sheet deletion); upstream keeps the st |
 | c89_names_read_back | pass |  |
 | c90_names_refusals | known | a built-in `_xlnm.*` name, an invalid name, a DefinedName attribute the native cannot write, a missing attr_text and a name differing only in case are refused;  |
+| c96_dv_write_read | pass |  |
+| c97_dv_live_updates | known | a validation with no cell is not written, so the sheet's validation list read back holds one fewer; upstream keeps the empty validation in its list (ADR-0039 M3 |
+| c98_dv_refusals | known | an overlapping validation and a list validation with an operator are refused and the Python object keeps its sqref; upstream writes both (ADR-0039 M3 DV, § 10) |
+| c99_dv_structural | known | a structural edit moves the sheet's validations in the file and detaches the registered object (a later change raises UnsupportedFeatureError); upstream leaves  |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
@@ -129,12 +133,17 @@ pass=79, known=40, unsupported=1, fail=0 (total 120)
 | u32_defined_names_create_global | pass |  |
 | u33_defined_names_create_sheet | pass |  |
 | u34_defined_names_dynamic | unsupported | Worksheet.print_area (assignment) is not supported by ooxml_rs.openpyxl (M1) |
+| u40_validation_list | pass |  |
+| u41_validation_numbers | pass |  |
+| u42_validation_any_kind | known | compat raises UnsupportedFeatureError: without the formulas its type needs (ADR section 10) |
+| u43_validation_text_and_range | pass |  |
+| u44_validation_custom | known | the formula's leading '=' is dropped (the file holds the formula text without it); upstream writes it as typed (ADR-0039 M3 DV, § 10) |
 
 ## Supported attributes (M1, unit C1)
 
 | class | attributes |
 | --- | --- |
 | Workbook | `active`, `add_named_style`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `defined_names`, `index`, `move_sheet`, `named_styles`, `read_only`, `remove`, `save`, `sheetnames`, `style_names`, `worksheets` |
-| Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `append`, `cell`, `column_dimensions`, `columns`, `defined_names`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
+| Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `add_data_validation`, `append`, `cell`, `column_dimensions`, `columns`, `data_validations`, `defined_names`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
 | Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `comment`, `coordinate`, `data_type`, `fill`, `font`, `is_date`, `number_format`, `parent`, `protection`, `row`, `style`, `value` |
 | module | `load_workbook` |

@@ -952,6 +952,157 @@ impl Workbook {
             j.remove_defined_name(&name, scope)
         })
     }
+
+    // ADR-0039 M3 DV: removes the validation whose sqref is exactly `old` (if any) and adds `fields` on `new`, one call;
+    // an empty `new` only removes. `fields`: type, operator, formula1, formula2, allow_blank, hide_dropdown, show_input,
+    // show_error, error_style, error_title, error, prompt_title, prompt.
+    #[pyo3(signature = (sheet, old, new, fields))]
+    fn replace_validation(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, old: Option<String>, new: String, fields: &Bound<'_, PyDict>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let f = ValidationFields::extract(fields)?;
+        self.on_sheet(py, &sheet, |j| {
+            let v = f.build()?;
+            j.replace_validation(sheet.as_ref(), old.as_deref(), &new, &v)
+        })
+    }
+
+    // ADR-0039 M3 DV: the sheet's validations as dicts (the `fields` keys plus sqref and `unsupported`: a reason or None).
+    fn validations<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let rules = self.on_sheet(py, &sheet, |j| j.validations(sheet.as_ref()))?;
+        rules.into_iter().map(|r| {
+            use ooxml_xlsx::{ErrorStyle as E, ValidationOperator as O, ValidationType as T};
+            let d = PyDict::new(py);
+            d.set_item("sqref", r.sqref)?;
+            d.set_item("type", r.kind.map(|k| match k {
+                T::Any => "none", T::Whole => "whole", T::Decimal => "decimal", T::List => "list", T::Date => "date",
+                T::Time => "time", T::TextLength => "textLength", T::Custom => "custom",
+            }))?;
+            d.set_item("operator", r.operator.map(|o| match o {
+                O::Between => "between", O::NotBetween => "notBetween", O::Equal => "equal", O::NotEqual => "notEqual",
+                O::LessThan => "lessThan", O::LessThanOrEqual => "lessThanOrEqual", O::GreaterThan => "greaterThan",
+                O::GreaterThanOrEqual => "greaterThanOrEqual",
+            }))?;
+            d.set_item("formula1", r.formula1)?;
+            d.set_item("formula2", r.formula2)?;
+            d.set_item("allow_blank", r.allow_blank)?;
+            d.set_item("hide_dropdown", r.hide_dropdown)?;
+            d.set_item("show_input", r.show_input)?;
+            d.set_item("show_error", r.show_error)?;
+            d.set_item("error_style", r.error_style.map(|e| match e { E::Stop => "stop", E::Warning => "warning", E::Information => "information" }))?;
+            d.set_item("error_title", r.error_title)?;
+            d.set_item("error", r.error)?;
+            d.set_item("prompt_title", r.prompt_title)?;
+            d.set_item("prompt", r.prompt)?;
+            d.set_item("unsupported", r.unsupported)?;
+            Ok(d)
+        }).collect()
+    }
+}
+
+// ADR-0039 M3 DV: the keyword fields of a data validation, as the layer sends them.
+struct ValidationFields {
+    kind: Option<String>,
+    operator: Option<String>,
+    formula1: Option<String>,
+    formula2: Option<String>,
+    flags: [bool; 4], // allow_blank, hide_dropdown, show_input, show_error
+    error_style: Option<String>,
+    texts: [Option<String>; 4], // error_title, error, prompt_title, prompt
+}
+
+impl ValidationFields {
+    fn extract(d: &Bound<'_, PyDict>) -> PyResult<Self> {
+        fn text(d: &Bound<'_, PyDict>, k: &str) -> PyResult<Option<String>> {
+            match d.get_item(k)? {
+                Some(v) if !v.is_none() => v.extract::<String>().map(Some),
+                _ => Ok(None),
+            }
+        }
+        fn flag(d: &Bound<'_, PyDict>, k: &str) -> PyResult<bool> {
+            match d.get_item(k)? {
+                Some(v) if !v.is_none() => v.extract::<bool>(),
+                _ => Ok(false),
+            }
+        }
+        Ok(ValidationFields {
+            kind: text(d, "type")?,
+            operator: text(d, "operator")?,
+            formula1: text(d, "formula1")?,
+            formula2: text(d, "formula2")?,
+            flags: [flag(d, "allow_blank")?, flag(d, "hide_dropdown")?, flag(d, "show_input")?, flag(d, "show_error")?],
+            error_style: text(d, "error_style")?,
+            texts: [text(d, "error_title")?, text(d, "error")?, text(d, "prompt_title")?, text(d, "prompt")?],
+        })
+    }
+
+    /// The native validation; a combination the native does not write is `InvalidSetting` (nothing changes).
+    fn build(&self) -> Result<ooxml_xlsx::Validation, Error> {
+        use ooxml_xlsx::{ErrorStyle, Validation, ValidationOperator as O, ValidationType as T};
+        let bad = |what: &str, reason: &str| Error::InvalidSetting { what: what.into(), reason: reason.into() };
+        let (f1, f2) = (self.formula1.as_deref(), self.formula2.as_deref());
+        let operator = match self.operator.as_deref() {
+            None => None,
+            Some("between") => Some(O::Between),
+            Some("notBetween") => Some(O::NotBetween),
+            Some("equal") => Some(O::Equal),
+            Some("notEqual") => Some(O::NotEqual),
+            Some("lessThan") => Some(O::LessThan),
+            Some("lessThanOrEqual") => Some(O::LessThanOrEqual),
+            Some("greaterThan") => Some(O::GreaterThan),
+            Some("greaterThanOrEqual") => Some(O::GreaterThanOrEqual),
+            Some(_) => return Err(bad("validation operator", "unknown operator")),
+        };
+        let compared = |kind: T| match f1 {
+            Some(f1) => Ok(Validation::compare(kind, operator.unwrap_or(O::Between), f1, f2)),
+            None => Err(bad("validation formula1", "a comparison validation needs formula1")),
+        };
+        let mut v = match self.kind.as_deref() {
+            None => {
+                if f1.is_some() || f2.is_some() || operator.is_some() {
+                    return Err(bad("validation", "a validation without a type has no operator or formulas"));
+                }
+                Validation::any()
+            }
+            Some("whole") => compared(T::Whole)?,
+            Some("decimal") => compared(T::Decimal)?,
+            Some("date") => compared(T::Date)?,
+            Some("time") => compared(T::Time)?,
+            Some("textLength") => compared(T::TextLength)?,
+            Some(k @ ("list" | "custom")) => {
+                if f2.is_some() || operator.is_some() {
+                    return Err(bad("validation", "list and custom validations have no operator or formula2"));
+                }
+                let Some(f1) = f1 else { return Err(bad("validation formula1", "needs formula1")) };
+                match f1.strip_prefix('"').and_then(|t| t.strip_suffix('"')).filter(|_| k == "list") {
+                    // an inline list `"a,b,c"` (a quote inside an item is doubled)
+                    Some(inner) => {
+                        let items: Vec<String> = inner.replace("\"\"", "\"").split(',').map(str::to_owned).collect();
+                        Validation::list(&items.iter().map(String::as_str).collect::<Vec<_>>())
+                    }
+                    None if k == "list" => Validation::list_from(f1),
+                    None => Validation::custom(f1),
+                }
+            }
+            Some(_) => return Err(bad("validation type", "unknown type")),
+        };
+        let [allow_blank, hide, show_input, show_error] = self.flags;
+        v = v.allow_blank(allow_blank).hide_dropdown(hide);
+        let [error_title, error, prompt_title, prompt] = &self.texts;
+        let style = match self.error_style.as_deref() {
+            None | Some("stop") => ErrorStyle::Stop,
+            Some("warning") => ErrorStyle::Warning,
+            Some("information") => ErrorStyle::Information,
+            Some(_) => return Err(bad("validation errorStyle", "unknown style")),
+        };
+        if error_title.is_some() || error.is_some() || self.error_style.is_some() {
+            v = v.error_message(error_title.as_deref().unwrap_or(""), error.as_deref().unwrap_or(""), style);
+        }
+        if prompt_title.is_some() || prompt.is_some() {
+            v = v.input_message(prompt_title.as_deref().unwrap_or(""), prompt.as_deref().unwrap_or(""));
+        }
+        Ok(v.show_messages(show_input, show_error))
+    }
 }
 
 impl Workbook {

@@ -92,6 +92,42 @@ pub enum ErrorStyle {
     Information,
 }
 
+// ADR-0039 M3 DV
+/// A data validation as a sheet holds it ([`crate::Worksheet::validations`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValidationRead {
+    /// The space-separated ranges, as the file has them.
+    pub sqref: String,
+    /// The type; `None` when the file has none (or `none`).
+    pub kind: Option<ValidationType>,
+    /// The operator as written; `None` when absent (which means between).
+    pub operator: Option<ValidationOperator>,
+    /// The first formula's text.
+    pub formula1: Option<String>,
+    /// The second formula's text.
+    pub formula2: Option<String>,
+    /// `allowBlank`.
+    pub allow_blank: bool,
+    /// `showDropDown` (true hides the list's arrow, ECMA-376's naming).
+    pub hide_dropdown: bool,
+    /// `showInputMessage`.
+    pub show_input: bool,
+    /// `showErrorMessage`.
+    pub show_error: bool,
+    /// `errorStyle` as written; `None` when absent.
+    pub error_style: Option<ErrorStyle>,
+    /// `errorTitle`.
+    pub error_title: Option<String>,
+    /// `error`.
+    pub error: Option<String>,
+    /// `promptTitle`.
+    pub prompt_title: Option<String>,
+    /// `prompt`.
+    pub prompt: Option<String>,
+    /// Why the typed fields do not express the rule, if they do not.
+    pub unsupported: Option<&'static str>,
+}
+
 /// A 2007-form data validation (ADR-0014 §5).
 #[derive(Clone, Debug)]
 pub struct Validation {
@@ -562,6 +598,82 @@ impl Worksheet<'_> {
                 .is_some_and(|ranges| matches(&ranges))
         }) else { return Ok(Vec::new()) };
         Ok(rule_attributes(rule))
+    }
+
+    // ADR-0039 M3 DV
+    /// Every validation of the sheet as typed values, in file order: the standard rules, then the
+    /// x14 ones. A rule the typed value cannot express (an unknown type, operator or error style,
+    /// an `imeMode`, an x14 rule) has [`ValidationRead::unsupported`] set; its other fields are
+    /// what could be read.
+    pub fn validations(&self) -> Result<Vec<ValidationRead>> {
+        let doc = self.wb.pkg.parsed_part(self.part_name()).expect("worksheet is parsed");
+        let root = doc.root();
+        let flag = |rule: &RawNode, key| rule.attr(q(key)).is_some_and(|v| v == "1" || v == "true");
+        let text = |rule: &RawNode, key| rule.attr(q(key)).map(str::to_owned);
+        let mut out = Vec::new();
+        for rule in root.elements().filter(|n| n.is(sml::DataValidations::QNAME))
+            .flat_map(|rules| rules.elements().filter(|n| n.is(sml::DataValidation::QNAME)))
+        {
+            let mut unsupported = None;
+            let kind = match rule.attr(q("type")) {
+                None | Some("none") => None,
+                Some("whole") => Some(ValidationType::Whole),
+                Some("decimal") => Some(ValidationType::Decimal),
+                Some("list") => Some(ValidationType::List),
+                Some("date") => Some(ValidationType::Date),
+                Some("time") => Some(ValidationType::Time),
+                Some("textLength") => Some(ValidationType::TextLength),
+                Some("custom") => Some(ValidationType::Custom),
+                Some(_) => { unsupported = Some("a validation type outside ECMA-376"); None }
+            };
+            let operator = match rule.attr(q("operator")) {
+                None => None,
+                Some("between") => Some(ValidationOperator::Between),
+                Some("notBetween") => Some(ValidationOperator::NotBetween),
+                Some("equal") => Some(ValidationOperator::Equal),
+                Some("notEqual") => Some(ValidationOperator::NotEqual),
+                Some("lessThan") => Some(ValidationOperator::LessThan),
+                Some("lessThanOrEqual") => Some(ValidationOperator::LessThanOrEqual),
+                Some("greaterThan") => Some(ValidationOperator::GreaterThan),
+                Some("greaterThanOrEqual") => Some(ValidationOperator::GreaterThanOrEqual),
+                Some(_) => { unsupported = Some("a validation operator outside ECMA-376"); None }
+            };
+            let error_style = match rule.attr(q("errorStyle")) {
+                None => None,
+                Some("stop") => Some(ErrorStyle::Stop),
+                Some("warning") => Some(ErrorStyle::Warning),
+                Some("information") => Some(ErrorStyle::Information),
+                Some(_) => { unsupported = Some("an error style outside ECMA-376"); None }
+            };
+            if rule.attr(q("imeMode")).is_some() {
+                unsupported = Some("imeMode");
+            }
+            let formula = |tag| rule.elements().find(|c| c.is(tag)).map(|c| c.text().into_owned());
+            out.push(ValidationRead {
+                sqref: rule.attr(q("sqref")).unwrap_or_default().to_owned(),
+                kind, operator,
+                formula1: formula(sml::Formula1::QNAME), formula2: formula(sml::Formula2::QNAME),
+                allow_blank: flag(rule, "allowBlank"), hide_dropdown: flag(rule, "showDropDown"),
+                show_input: flag(rule, "showInputMessage"), show_error: flag(rule, "showErrorMessage"),
+                error_style,
+                error_title: text(rule, "errorTitle"), error: text(rule, "error"),
+                prompt_title: text(rule, "promptTitle"), prompt: text(rule, "prompt"),
+                unsupported,
+            });
+        }
+        for (_, ext) in x14::exts(root, x14::URI_DV) {
+            for rule in ext.elements().filter(|n| n.is(x14::DataValidations::QNAME))
+                .flat_map(|rules| rules.elements().filter(|n| n.is(x14::DV_RULE)))
+            {
+                out.push(ValidationRead {
+                    sqref: x14::sqref(rule).unwrap_or_default(), kind: None, operator: None, formula1: None, formula2: None,
+                    allow_blank: false, hide_dropdown: false, show_input: false, show_error: false, error_style: None,
+                    error_title: None, error: None, prompt_title: None, prompt: None,
+                    unsupported: Some("an x14 data validation"),
+                });
+            }
+        }
+        Ok(out)
     }
 
     /// Lists standard validation rules in worksheet order, omitting invalid references.

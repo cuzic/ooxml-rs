@@ -626,6 +626,13 @@ fields; a difference without an entry is a harness `fail`.
 | A `DefinedName` with `description`, `help`, `customMenu`, `statusBar`, `function`, `vbProcedure`, `xlm`, `functionGroupId`, `shortcutKey`, `publishToServer`, `workbookParameter`, or a `localSheetId` on a workbook-level name (DN, c90) | written | `UnsupportedFeatureError` at the assignment | the native writes name, formula, comment and hidden only; a name read from a file has these as `None` |
 | A `DefinedName` (or `wb.defined_names` itself) changed after assignment or read (DN) | the change reaches the saved file; `wb.defined_names["x"] is defn` | a snapshot: the change does not reach the file; a new object each read | the rule of § "M2 scope" row 3b; assign again to change a name |
 | `hidden=False`; a file's `hidden="0"`; `del` of a name that formulas use (DN) | `hidden="0"` written; a file's `hidden="0"` reads as `False` | no attribute for `hidden=False`; a file's `hidden="0"` reads as `None`; the formulas that need a deleted name are stripped | the native holds `hidden` as a flag; the native strips what a removed name leaves undefined (ADR-0031 §3). A replace is in place, so the name keeps its position and its other attributes; names are written in the order the file has, not globals first |
+| A `DataValidation` that overlaps another one of the sheet (at registration, `dv.add` or an assignment) (DV, c98) | both are written | `RefusedError` (`ValidationOverlap`), nothing changed, the Python object keeps its `sqref` | Excel repairs overlapping validations; the native refuses them (ADR-0014 §5) |
+| A `DataValidation` of a kind the native does not write: a `whole`/`decimal`/`date`/`time`/`textLength` type with no `formula1` (u42), a `list` or `custom` with an `operator` or `formula2`, a type-less one with a formula, an `imeMode` (DV, c98) | written as given | `UnsupportedFeatureError`, nothing changed | the native writes the forms Excel accepts; `between`/`notBetween` without `formula2` (and the reverse) is `InvalidInputError` |
+| `formula1="=X"` (a custom rule, u44); `operator="between"`; `errorStyle="stop"` (DV) | the text, the attributes as typed | the leading `=` is dropped (the file holds `X`); the attributes of the default value are not written | the native writes formulas without `=` and no attribute for a default; the harness reads `operator` and `errorStyle` with their defaults |
+| A list longer than 255 characters, an item with a comma, a message over 255 characters, a formula on another sheet (DV) | written | refused, nothing changed | Excel's limits; the native checks them (ADR-0014 §5) |
+| `insert_rows`/`delete_rows`/`insert_cols`/`delete_cols` on a sheet with validations (DV, c99) | the validations stay where they were | the native moves them (ADR-0018); a `DataValidation` registered before the edit is detached: a later `add` or assignment raises `UnsupportedFeatureError` (register a new one) | owner decision 4 of 2026-12-27 (no silent inconsistency); `move_range` will detach the same way |
+| Order of validations in the file; `ws.data_validations` of a loaded sheet (DV) | registration order; a live list | a validation that is rewritten moves to the end; the read is a snapshot list of new objects (changing one does not reach the file); a rule with an `imeMode`, an x14 rule or a value outside ECMA-376 raises `UnsupportedFeatureError` at the read | the harness does not compare the order; § "M3 scope" decision 3 |
+| A `DataValidation` changed after `ws.add_data_validation` (DV, c97) | the change reaches the saved file | the same: the object is live (written at each change); a refused change leaves the object as it was | § "M3 scope" row 5 |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
 (the layer renames the Journal's default sheet at creation); `create_sheet()` names `Sheet1`,
@@ -871,6 +878,17 @@ texts are kept below for the record.
   formula; a missing name is a no-op). `NameEdit` gained `hidden: Option<bool>` (no new op kind; the `Names` op
   records it). Deleting a name that is not there raises `KeyError`, as the upstream dict does. Differences are
   in § 10 (c87-c90, u30-u34).
+
+- **M3 DV (data validation).** `ws.add_data_validation(dv)`, `dv.add(...)`, `ws.data_validations.dataValidation` and the
+  `DataValidation` attributes (`worksheet/datavalidation.py`). Rust: `Journal::replace_validation(sheet, old_sqref,
+  new_sqref, validation)` (removes the validation whose `sqref` is exactly `old_sqref` if there is one, adds the new one
+  at the end of the list, one call; an empty `new_sqref` only removes; overlap and the other refusals of
+  `add_validation` undo the removal, `Err` is byte-identical) and `Journal::validations(sheet)`
+  (`ValidationRead`: typed fields; `unsupported` names why a rule cannot be a `DataValidation`). No new op kind
+  (`RemoveValidation` plus `AddValidation` in one call). The binding takes a dict of fields; an inline list
+  `'"a,b"'` is split to items and written as the native writes lists. A registered `DataValidation` is detached
+  when its sheet's `_sgen` moved (a structural edit): the layer compares the generation at each change. Differences
+  are in § 10 (c96-c99, u40-u44).
 
 ## Sources
 
