@@ -740,6 +740,9 @@ value rules, each citing upstream `src/<file>:<line>`) and `index.mjs` (`Documen
   One break is at least 31 bytes of plan, so more than 541,187 always exceeds the 16 MiB plan
   limit; without a cap `break: 1e9` exhausts the heap before the plan exists. Upstream loops
   without a cap and would also fail; the cap makes the refusal immediate and catchable.
+  The total over the document is capped at 541,187 too (round 3 M1; a reused run counts every
+  time): runs keep a break count, `toPlan` sums the counts and refuses (`INVALID_VALUE`, `break`)
+  before it creates any break object.
 - **Empty `creator`/`lastModifiedBy`/`title`/`subject`/`keywords`/`description`** are left out of
   the plan, so core.xml has no element (`properties.ts:182-203` tests truthiness). The exported
   enum objects are frozen.

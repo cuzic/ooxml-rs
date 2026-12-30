@@ -89,6 +89,8 @@ function runProperties(o, api) {
 }
 
 const MAX_BREAKS = 100_000;
+// M1: 1 break is >= 31 bytes of plan, so more than 541,187 breaks in one document always exceed the 16 MiB plan limit
+const MAX_TOTAL_BREAKS = 541_187;
 
 export function textRun(input) {
   const api = 'TextRun';
@@ -103,7 +105,8 @@ export function textRun(input) {
     check(Number.isFinite(n), api, 'break', o.break);
     // M1: 1 break is >= 31 bytes of plan, so > 541,187 always exceeds the 16 MiB plan limit; refuse before the loop
     check(n <= MAX_BREAKS, api, 'break', o.break);
-    for (let i = 0; i < n; i++) inlines.push({ kind: 'break', type: 'line' });
+    // kept as a count and expanded by toPlan after the document total is checked
+    if (n > 0) inlines.push({ kind: 'breaks', count: Math.ceil(n) });
   }
   // run.ts:206 (`children`) and 247 (`else if`): `children` wins over `text`
   if (o.children) {
@@ -244,9 +247,24 @@ export function document(input) {
   return { props, section: { ...sectionProperties(s.properties, api), blocks } };
 }
 
+// Sums the break counts (a reused run counts every time) before any break object exists.
+export function countBreaks(blocks) {
+  let total = 0;
+  for (const b of blocks) {
+    for (const i of b.inlines) {
+      if (i.kind !== 'breaks') continue;
+      total += i.count;
+      if (total > MAX_TOTAL_BREAKS) throw new DocxJSCompatError('INVALID_VALUE', 'TextRun', 'break', total);
+    }
+  }
+  return total;
+}
+
 // The document plan (plan.schema.json). `created` is `YYYY-MM-DDTHH:MM:SSZ`, supplied by the Packer.
 export function toPlan(doc, created) {
   const { props, section } = recordOf(doc, 'Document');
   // m2: a copy, so changing the returned plan never changes the record behind the next toPlan
-  return structuredClone({ version: 1, base: null, created, props, sections: [section] });
+  countBreaks(section.blocks);
+  const blocks = section.blocks.map(b => ({ ...b, inlines: b.inlines.flatMap(i => i.kind === 'breaks' ? Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' })) : [i]) }));
+  return structuredClone({ version: 1, base: null, created, props, sections: [{ ...section, blocks }] });
 }

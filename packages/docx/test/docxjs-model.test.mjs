@@ -83,6 +83,17 @@ test('break count is capped before any loop (M1) and enums are frozen (n1)', () 
   for (const b of [1e9, '1e9', 100_001]) refused(() => new TextRun({ text: 'x', break: b }), 'INVALID_VALUE', 'break');
   assert.ok(Date.now() - t0 < 1000);
   assert.doesNotThrow(() => new TextRun({ text: 'x', break: 100_000 }));
+  // M1 (round 3): the total over the document is capped, for distinct runs and for one reused run
+  const t1 = Date.now();
+  const para = runs => new Paragraph({ children: runs });
+  const six = Array.from({ length: 6 }, () => new TextRun({ text: 'a', break: 100_000 }));
+  refused(() => toPlan(new Document({ sections: [{ children: [para(six)] }] }), created), 'INVALID_VALUE', 'break');
+  const same = new TextRun({ text: 'a', break: 100_000 });
+  refused(() => toPlan(new Document({ sections: [{ children: [para(Array(6).fill(same))] }] }), created), 'INVALID_VALUE', 'break');
+  refused(() => toPlan(new Document({ sections: [{ children: six.map(r => para([r])) }] }), created), 'INVALID_VALUE', 'break');
+  assert.ok(Date.now() - t1 < 1000);
+  const five = toPlan(new Document({ sections: [{ children: [para(six.slice(0, 5))] }] }), created);
+  assert.equal(five.sections[0].blocks[0].inlines.filter(i => i.kind === 'break').length, 500_000);
   assert.ok(Object.isFrozen(AlignmentType));
   assert.throws(() => { 'use strict'; AlignmentType.FOO = 'weird'; }, TypeError);
 });
