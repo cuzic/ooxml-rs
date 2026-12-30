@@ -360,6 +360,14 @@ upstream = "styles/fills.py PatternFill.to_tree"
 "cached|Sheet|cells|A3|fill" = ["solid", "rgb:FFFFEB9C", "indexed:64"]
 
 [[difference]]
+case = "c93_rich_text_structural"
+reason = "a structural edit drops the layer's record of the sheet's CellRichText cells (the native moves the cell, the layer does not move its record), so the moved cell reads as its plain text in the session; upstream moves the object (ADR-0039 M3 RT; after a reload the rich_text flag decides)"
+upstream = "worksheet/worksheet.py L689-760 (cells move with their values)"
+
+[difference.expect]
+"record|1|A2 in session" = ["str", "moves"]
+
+[[difference]]
 case = "c84_comment_loaded_threaded_fixture"
 reason = "a loaded note's box keeps the size its shape declares (ooxml-rs edits only the touched note); upstream rewrites every loaded comment at the default 144 x 79. A write to a threaded cell is refused (RefusedError, the thread is not lost silently); upstream overwrites the legacy note (ADR-0039 M3 CM)"
 upstream = "comments/comment_sheet.py CommentRecord.from_cell; comments/comments.py Comment.__init__"

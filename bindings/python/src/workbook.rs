@@ -899,6 +899,41 @@ impl Workbook {
         crate::cell_styles::to_py(py, &st)
     }
 
+    // ADR-0039 M3 RT
+    /// Writes one cell as rich text: `runs` is a list of `(text, fields | None)`, a run's `fields`
+    /// the keywords of `set_declared_font` (`None`: no run properties). One call, all or nothing.
+    fn set_rich_text(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cell: &Bound<'_, PyAny>, runs: &Bound<'_, PyAny>) -> PyResult<()> {
+        let (sheet, at) = (SheetArg::parse(sheet)?, cell_arg(py, cell)?);
+        let mut parsed = Vec::new();
+        for run in runs.try_iter()? {
+            let run = run?;
+            let (text, fields): (String, Option<Bound<'_, PyDict>>) = run.extract()?;
+            let font = fields.as_ref().map(|f| declared_font_arg(Some(f))).transpose()?;
+            parsed.push((font, text));
+        }
+        self.on_sheet(py, &sheet, |j| j.set_rich_string_declared(sheet.as_ref(), at, &parsed))
+    }
+
+    /// The rich-text cells of `ref`: `{(row, column): [(text, fields | None)]}` (1-based); a plain
+    /// string is not in it. `fields` holds what the run declares (`bold`, `italic`, ... as `True`).
+    fn rich_text<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>, r#ref: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
+        let (sheet, rng) = (SheetArg::parse(sheet)?, RefArg::parse(py, r#ref)?);
+        let found = self.on_sheet(py, &sheet, |j| {
+            let Some(range) = rng.clip(|| j.used_range(sheet.as_ref(), UsedRange::Stored))? else { return Ok(Vec::new()) };
+            j.declared_rich_text(sheet.as_ref(), range)
+        })?;
+        let out = PyDict::new(py);
+        for (at, runs) in found {
+            let list = PyList::empty(py);
+            for (text, font) in runs {
+                let font = font.as_ref().map(|f| crate::cell_styles::declared_font_dict(py, f)).transpose()?;
+                list.append((text, font))?;
+            }
+            out.set_item((at.row + 1, at.col + 1), list)?;
+        }
+        Ok(out)
+    }
+
     // ADR-0039 M3 CM
     /// Replaces the cell's note with `text` by `author`, a box of `width` by `height` px; one call.
     #[expect(clippy::too_many_arguments)]
@@ -1202,6 +1237,19 @@ fn font_parts(fields: Option<&Bound<'_, PyDict>>, declared: bool) -> PyResult<(F
         }
     }
     Ok((f, name, size))
+}
+
+// ADR-0039 M3 RT: the declared font of `set_declared_font`'s keywords.
+fn declared_font_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<DeclaredFont> {
+    let (mut font, name, size) = font_parts(fields, true)?;
+    let mut declared = if font.condense { DECLARED_FONT_CONDENSE } else { 0 } | if font.extend { DECLARED_FONT_EXTEND } else { 0 };
+    if let Some(name) = name {
+        (font.name, declared) = (name, declared | DECLARED_FONT_NAME);
+    }
+    if let Some(size) = size {
+        (font.size, declared) = (font_size(size)?, declared | DECLARED_FONT_SIZE);
+    }
+    Ok(DeclaredFont { font, fields: declared })
 }
 
 fn fill_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Fill> {

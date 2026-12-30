@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=79, known=40, unsupported=1, fail=0 (total 120)
+pass=87, known=41, unsupported=1, fail=0 (total 129)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -95,6 +95,10 @@ pass=79, known=40, unsupported=1, fail=0 (total 120)
 | c88_names_sheet_scope | known | a workbook-level name that points at a removed sheet is rewritten to #REF! (owner decision 4: references are rewritten on sheet deletion); upstream keeps the st |
 | c89_names_read_back | pass |  |
 | c90_names_refusals | known | a built-in `_xlnm.*` name, an invalid name, a DefinedName attribute the native cannot write, a missing attr_text and a name differing only in case are refused;  |
+| c91_rich_text_write_read | pass |  |
+| c92_rich_text_rewrite | pass |  |
+| c93_rich_text_structural | known | a structural edit drops the layer's record of the sheet's CellRichText cells (the native moves the cell, the layer does not move its record), so the moved cell  |
+| c94_rich_text_fixture | pass |  |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
@@ -129,6 +133,11 @@ pass=79, known=40, unsupported=1, fail=0 (total 120)
 | u32_defined_names_create_global | pass |  |
 | u33_defined_names_create_sheet | pass |  |
 | u34_defined_names_dynamic | unsupported | Worksheet.print_area (assignment) is not supported by ooxml_rs.openpyxl (M1) |
+| u35_rich_text_intro | pass |  |
+| u36_rich_text_from_font | pass |  |
+| u37_rich_text_reusable_fonts | pass |  |
+| u38_rich_text_whitespace_edit | pass |  |
+| u39_rich_text_assignment | pass |  |
 
 ## Supported attributes (M1, unit C1)
 

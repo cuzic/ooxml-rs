@@ -258,8 +258,7 @@ def test_read_only():
 def test_flags():
     with pytest.raises(UnsupportedFeatureError):
         Workbook(write_only=True)
-    with pytest.raises(UnsupportedFeatureError):
-        load_workbook(io.BytesIO(_save(Workbook())), rich_text=True)
+    load_workbook(io.BytesIO(_save(Workbook())), rich_text=True)  # ADR-0039 M3 RT
     load_workbook(io.BytesIO(_save(Workbook())), keep_vba=True, keep_links=False)
 
 

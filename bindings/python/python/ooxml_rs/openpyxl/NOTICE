@@ -29,6 +29,11 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+cell/rich_text.py (ADR-0039 M3 RT)
+-----------------------------------
+
+`CellRichText` and `TextBlock` follow openpyxl 3.1.5's `cell/rich_text.py` (MIT, as above), without its XML helpers.
+
 styles/_builtin_data.py (ADR-0039 N)
 ------------------------------------
 

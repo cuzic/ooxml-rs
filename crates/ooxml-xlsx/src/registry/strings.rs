@@ -60,6 +60,9 @@ impl SharedStrings {
 pub(crate) struct RichRun {
     pub(crate) font: Option<Font>,
     pub(crate) escaped: String,
+    /// The [`crate::DeclaredFont::fields`] bits that decide which of `font`'s `name`, `size`,
+    /// `condense` and `extend` are written (`u8::MAX`: all, as a full [`Font`]; ADR-0039 RT).
+    pub(crate) fields: u8,
 }
 
 /// The content of a new `si` (ADR-0006 §4.2): plain text or runs. The two
@@ -128,7 +131,7 @@ where
 {
     let mut r = parent.insert::<sml::Run>()?;
     if let Some(f) = &run.font {
-        build_rpr(&mut r, f)?;
+        build_rpr(&mut r, f, run.fields)?;
     }
     r.insert::<sml::Text>()?.set_text(&run.escaped)?;
     Ok(())
@@ -137,7 +140,8 @@ where
 /// The run properties of a font (`CT_RPrElt`), in Excel's and
 /// rust_xlsxwriter's order: `b`, `i`, `strike`, `condense`, `extend`, `u`,
 /// `vertAlign`, `sz`, `color`, `rFont`, `family`, `charset`, `scheme`.
-fn build_rpr(r: &mut LensMut<'_, sml::Run>, f: &Font) -> Result<()> {
+fn build_rpr(r: &mut LensMut<'_, sml::Run>, f: &Font, fields: u8) -> Result<()> {
+    use super::read::{DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DECLARED_FONT_NAME, DECLARED_FONT_SIZE};
     let mut p = r.insert::<sml::RunProperties>()?;
     let val = QName::new("", "val");
     if f.bold {
@@ -149,10 +153,10 @@ fn build_rpr(r: &mut LensMut<'_, sml::Run>, f: &Font) -> Result<()> {
     if f.strike {
         p.insert::<sml::Strike>()?;
     }
-    if f.condense {
+    if f.condense && fields & DECLARED_FONT_CONDENSE != 0 {
         p.insert::<sml::Condense>()?;
     }
-    if f.extend {
+    if f.extend && fields & DECLARED_FONT_EXTEND != 0 {
         p.insert::<sml::Extend>()?;
     }
     if let Some(u) = f.underline {
@@ -167,14 +171,18 @@ fn build_rpr(r: &mut LensMut<'_, sml::Run>, f: &Font) -> Result<()> {
     if let Some(v) = f.vert_align {
         p.insert::<sml::VerticalTextAlignment>()?.set_attr(val, v.as_str())?;
     }
-    p.insert::<sml::FontSize>()?.set_attr(val, &f.size.to_string())?;
+    if fields & DECLARED_FONT_SIZE != 0 {
+        p.insert::<sml::FontSize>()?.set_attr(val, &f.size.to_string())?;
+    }
     if let Some(c) = &f.color {
         let mut e = p.insert::<sml::Color>()?;
         for (k, v) in c.attrs() {
             e.set_attr(QName::new("", k), &v)?;
         }
     }
-    p.insert::<sml::RunFont>()?.set_attr(val, &f.name)?;
+    if fields & DECLARED_FONT_NAME != 0 {
+        p.insert::<sml::RunFont>()?.set_attr(val, &f.name)?;
+    }
     if let Some(fam) = f.family {
         p.insert::<sml::FontFamily>()?.set_attr(val, &fam.to_string())?;
     }
