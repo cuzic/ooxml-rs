@@ -430,6 +430,8 @@ impl Journal {
                 // a scope past `usize` is past every sheet: the setter refuses it
                 scope: scope.map(|s| usize::try_from(s).unwrap_or(usize::MAX)),
                 comment: comment.map(Into::into),
+                hidden: None,
+                clear_comment: false,
             })
             .collect();
         self.append(0, OpKind::Names(NameCall::Set { edits }))
@@ -512,6 +514,35 @@ impl Journal {
     /// As `CellMut::set_declared_font` on every cell of `cells`: a refusal leaves nothing applied.
     pub fn set_declared_font(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], font: &crate::DeclaredFont) -> Result<()> {
         self.style_cells(sheet, cells, CellCall::DeclaredFont(font.clone()))
+    }
+
+    // ADR-0039 M3 RT: a rich string over declared run fonts.
+
+    /// Writes `cell` as a rich string whose runs declare only the font fields they set
+    /// (`None`: no `rPr`). One content op with the rules of `CellMut::set_rich_string`; a refusal
+    /// leaves the workbook as it was.
+    pub fn set_rich_string_declared(&mut self, sheet: SheetRef<'_>, cell: CellIndex, runs: &[(Option<crate::DeclaredFont>, String)]) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Cell { at: cell, call: CellCall::RichStringDeclared(runs.to_vec()) })
+    }
+
+    /// The rich-text runs of the cells of `range` that have any, in document order, with fonts as
+    /// written ([`crate::DeclaredFont`]); a plain string has none and is left out.
+    pub fn declared_rich_text(&mut self, sheet: SheetRef<'_>, range: CellRange) -> Result<Vec<(CellIndex, DeclaredRuns)>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| {
+            j.with_sheet(sheet, |w| {
+                let mut out = Vec::new();
+                for cell in w.cells_in_range(range) {
+                    let cell = cell?;
+                    let runs = cell.declared_rich_text()?;
+                    if !runs.is_empty() {
+                        out.push((cell.index(), runs));
+                    }
+                }
+                Ok(out)
+            })
+        })
     }
 
     // ADR-0039 G-W2: merges.
@@ -993,6 +1024,127 @@ mod m3_h_tests {
         let before = j.to_bytes().unwrap();
         assert!(matches!(j.set_hyperlink(s, at("A2"), &url("https://x.example/"), None, None, None), Err(Error::HyperlinkOverlap { .. })));
         assert_eq!(j.to_bytes().unwrap(), before);
+    }
+}
+
+// ADR-0039 M3 RT
+/// The runs of one rich-text cell, each with its font as written.
+type DeclaredRuns = Vec<(String, Option<crate::DeclaredFont>)>;
+// ADR-0039 M3 CM
+/// `(author, text, box size in px)` of a note.
+type StoredComment = (String, String, Option<(u32, u32)>);
+
+impl Journal {
+    /// Sets the legacy note of `at` to `text` by `author`, replacing any note there (upstream's
+    /// `cell.comment = Comment(...)`), with a box of `width` by `height` pixels. One call: the
+    /// removal and the addition stay together or neither does. Refused, with the Journal and the
+    /// bytes unchanged: a non-anchor cell of a merged range ([`Error::MergedCell`]), a cell with a
+    /// threaded comment ([`Error::ThreadedComment`]), a size outside 1..=100000.
+    pub fn set_comment(
+        &mut self, sheet: SheetRef<'_>, at: CellIndex, text: &str, author: &str, width: u32, height: u32,
+    ) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        let (merge, had) = self.run(|j| {
+            j.with_sheet(sheet, |w| {
+                let merge = w.merged_ranges().into_iter().find(|m| m.contains(at) && m.first != at);
+                Ok((merge, w.stored_note(at)?.is_some()))
+            })
+        })?;
+        if let Some(m) = merge {
+            return Err(Error::MergedCell { cell: at.to_string(), range: m.to_string() });
+        }
+        let note = crate::Note::new(text).author(author).size(width, height);
+        let range = Some(at.to_string());
+        self.multi_op_call(|j| {
+            if had {
+                j.append(sheet, OpKind::Barrier { range: range.clone(), call: BarrierCall::RemoveNote })?;
+            }
+            j.append(sheet, OpKind::Barrier { range, call: BarrierCall::AddNote(note) })
+        })
+    }
+
+    /// Removes the legacy note of `at`; a no-op without one (upstream's `cell.comment = None`).
+    /// A threaded comment ([`Error::ThreadedComment`]) and a note on a non-anchor cell of a merged
+    /// range ([`Error::MergedCell`]) are refused.
+    pub fn remove_comment(&mut self, sheet: SheetRef<'_>, at: CellIndex) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        let (merge, had) = self.run(|j| {
+            j.with_sheet(sheet, |w| {
+                let merge = w.merged_ranges().into_iter().find(|m| m.contains(at) && m.first != at);
+                Ok((merge, w.stored_note(at)?.is_some()))
+            })
+        })?;
+        if had {
+            // a note on a non-anchor cell (it came from a file) is refused like every write there
+            if let Some(m) = merge {
+                return Err(Error::MergedCell { cell: at.to_string(), range: m.to_string() });
+            }
+            self.append(sheet, OpKind::Barrier { range: Some(at.to_string()), call: BarrierCall::RemoveNote })?;
+        }
+        Ok(())
+    }
+
+    /// The note of `at` as `(author, text, size)`, a threaded comment's fallback note included
+    /// (upstream loads it as a comment); `size` is the box in pixels its VML shape declares.
+    pub fn comment(&mut self, sheet: SheetRef<'_>, at: CellIndex) -> Result<Option<StoredComment>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| {
+            j.with_sheet(sheet, |w| {
+                let Some((author, text)) = w.stored_note(at)? else { return Ok(None) };
+                Ok(Some((author, text, w.note_size(at)?)))
+            })
+        })
+    }
+}
+
+// ADR-0039 M3 DN
+impl Journal {
+    /// Removes the name `name` of the scope `sheet` (0-based sheet, `None`: workbook-wide), in one op.
+    /// A name that is not there is not an error and logs nothing. A name that formulas use is
+    /// removed as `set_defined_names` with an empty formula does (the formulas that need it are
+    /// stripped, ADR-0031 §3).
+    pub fn remove_defined_name(&mut self, name: &str, sheet: Option<u32>) -> Result<()> {
+        self.set_defined_names([(name, "", sheet, None)])
+    }
+
+    /// Makes the name `name` of the scope `sheet` exactly `formula` with `comment` and `hidden`
+    /// (`false` writes no `hidden` attribute), as one op, in place: the comment and `hidden` it had
+    /// are replaced (removed when not given), attributes and position the native cannot express stay. An equal name logs nothing.
+    /// A name that differs from an existing one of the same scope only in case, and an empty
+    /// `formula`, are refused (nothing changes).
+    pub fn replace_defined_name(
+        &mut self, name: &str, formula: &str, sheet: Option<u32>, comment: Option<&str>, hidden: bool,
+    ) -> Result<()> {
+        if formula.is_empty() {
+            return Err(Error::invalid_argument(None, "a defined name needs a formula".into()));
+        }
+        let old = self.defined_names()?.into_iter().find(|d| {
+            d.name.eq_ignore_ascii_case(name)
+                && match &d.scope {
+                    crate::NameScope::Workbook => sheet.is_none(),
+                    crate::NameScope::Sheet(i) => sheet == Some(*i),
+                    crate::NameScope::Invalid(t) => sheet == t.trim().parse().ok(),
+                }
+        });
+        if let Some(old) = &old {
+            if old.name != name {
+                return Err(Error::invalid_argument(None, "defined name differs from an existing one only in case".into()));
+            }
+            if old.formula == formula && old.comment.as_deref() == comment && old.hidden == hidden {
+                return Ok(());
+            }
+        }
+        // always in place: attributes and position the native cannot express survive (M1 of PR #881)
+        let edit = NameEdit {
+            name: name.into(),
+            formula: formula.into(),
+            scope: sheet.map(|s| usize::try_from(s).unwrap_or(usize::MAX)),
+            comment: comment.map(Into::into),
+            hidden: old.is_some().then_some(hidden).or(hidden.then_some(true)),
+            clear_comment: comment.is_none(),
+        };
+        let edits = vec![edit];
+        self.append(0, OpKind::Names(NameCall::Set { edits }))
     }
 }
 

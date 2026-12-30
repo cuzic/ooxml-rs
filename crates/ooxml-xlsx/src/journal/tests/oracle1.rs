@@ -83,6 +83,8 @@ enum Lit {
     Str(&'static str),
     Inline(&'static str),
     Rich(bool),
+    /// ADR-0039 RT: `CellCall::RichStringDeclared`.
+    RichDecl(bool),
     Bool(bool),
     Error(&'static str),
     DateTime,
@@ -267,6 +269,12 @@ impl NameG {
             formula: NAME_FORMULAS[(k / 5) % NAME_FORMULAS.len()].to_owned(),
             scope,
             comment: (k % 7 == 3).then(|| "c".to_owned()),
+            hidden: match k % 11 {
+                4 => Some(true),
+                8 => Some(false),
+                _ => None,
+            },
+            clear_comment: k % 13 == 5,
         };
         match self.kind % 6 {
             0..=2 => OpInput { sheet: 0, kind: OpKind::Names(NameCall::Set { edits: vec![edit(w)] }) },
@@ -544,7 +552,7 @@ fn lit_s() -> impl Strategy<Value = Lit> {
         15 => prop::sample::select(vec![1.0, 2.0, 3.0, 7.0, 5.0, 0.5, -3.25, 1e10, 100.0]).prop_map(Lit::Number),
         8 => prop::sample::select(vec!["x", "m", "y", "abc", "  pad ", "é"]).prop_map(Lit::Str),
         3 => prop::sample::select(vec!["x", "  pad "]).prop_map(Lit::Inline),
-        3 => any::<bool>().prop_map(Lit::Rich),
+        3 => (0u8..4).prop_map(|k| if k < 2 { Lit::Rich(k == 1) } else { Lit::RichDecl(k == 3) }),
         3 => any::<bool>().prop_map(Lit::Bool),
         3 => prop::sample::select(vec!["#N/A", "#DIV/0!", "#BAD"]).prop_map(Lit::Error),
         3 => Just(Lit::DateTime),
@@ -1190,6 +1198,7 @@ impl Resolver {
             Lit::Rich(true) => {
                 CellCall::RichString(vec![(bold(), "a".into()), (italic(), "bc".into())])
             }
+            Lit::RichDecl(b) => CellCall::RichStringDeclared(declared_rich_runs(*b)),
             Lit::Bool(b) => CellCall::Bool(*b),
             Lit::Error(e) => CellCall::Error((*e).into()),
             Lit::DateTime => CellCall::DateTime(date()),
@@ -2808,6 +2817,7 @@ fn range_case_s() -> impl Strategy<Value = Case> {
             Lit::Str(_) => Lit::Str("new shared string"),
             Lit::Inline(_) => Lit::Inline("new inline string"),
             Lit::Rich(_) => Lit::Rich(true),
+            Lit::RichDecl(_) => Lit::RichDecl(true),
             Lit::Bool(_) => Lit::Bool(false),
             Lit::Error(error) => Lit::Error(error),
             Lit::DateTime => Lit::DateTime,

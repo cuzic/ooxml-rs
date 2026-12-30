@@ -128,6 +128,8 @@ pub(crate) enum Hook {
     RowDisturbedOrderKept,
     /// ADR-0024 A-write (ADR-0039): R3 seeds `Rect::cell` of an array anchor, not its result range.
     ArraySeedCellOnly,
+    /// #878: R3's `fullCalcOnLoad` counts a strip inside a written array's own result rect as one beyond the written cells.
+    ArrayResultsStripCounts,
 }
 
 #[cfg(test)]
@@ -187,6 +189,7 @@ crate::mutant_env::named_mutant!(Hook, "mutant_hooks.rs", [
     SstDeltaAnyDepth,
     TreeScanIgnoresRowS,
     ArraySeedCellOnly,
+    ArrayResultsStripCounts,
 ]);
 
 thread_local! {

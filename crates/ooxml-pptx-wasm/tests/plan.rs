@@ -911,3 +911,48 @@ fn compression_loaded() {
     let slide = after.iter().find(|(n, _)| n == "ppt/slides/slide1.xml").unwrap();
     assert_eq!(slide.1, zip::CompressionMethod::Deflated);
 }
+
+#[test]
+fn defined_layout_and_refusals() {
+    let mut p = ph(6, json!({"name":"topic"}));
+    p["layouts"] = json!([{"name":"Custom","objects":[shape()],"placeholders":[{
+        "name":"topic","kind":"body","rect":{"x":0,"y":0,"cx":100,"cy":200},"prompt":"Prompt"
+    }]}]);
+    p["slides"][0]["layout"] = json!({"defined":0});
+    let bytes = build(Some(&BASE), &p.to_string(), None).unwrap();
+    let info = json!(inspect(&bytes).unwrap());
+    assert_eq!(info["masters"][0]["layouts"][11]["placeholders"][0]["name"], "topic");
+    for (path, v) in [
+        ("/layouts/0/name", json!("Blank")),
+        ("/layouts/0/name", json!("")),
+        ("/layouts/0/placeholders/0/kind", json!("unknown")),
+        ("/layouts/0/placeholders/0/name", json!("")),
+        ("/slides/0/layout/defined", json!(1)),
+    ] {
+        let mut bad = p.clone();
+        *bad.pointer_mut(path).unwrap() = v;
+        reject(bad, "InvalidPlan", path);
+    }
+    let mut bad = p.clone();
+    bad["slides"][0]["objects"][0]["placeholder"]["type"] = json!("body");
+    reject(bad, "InvalidPlan", "/slides/0/objects/0/placeholder/name");
+    let mut bad = p.clone();
+    bad["slides"][0]["objects"][0]["placeholder"]["name"] = json!("missing");
+    reject(bad, "PlaceholderNotFound", "/slides/0/objects/0/placeholder/name");
+    let mut bad = p.clone();
+    bad["layouts"].as_array_mut().unwrap().push(p["layouts"][0].clone());
+    reject(bad, "InvalidPlan", "/layouts/1/name");
+    let mut bad = p.clone();
+    bad["layouts"][0]["background"] = json!({"image":{"media":0}});
+    reject(bad, "InvalidPlan", "/layouts/0/background/image/media");
+    let mut bad = p.clone();
+    bad["layouts"][0]["objects"] = p["slides"][0]["objects"].clone();
+    bad["layouts"][0]["objects"][0]["placeholder"] = json!({"type":"body"});
+    reject(bad, "InvalidPlan", "/layouts/0/objects/0/placeholder");
+    let mut bad = p.clone();
+    bad["layouts"][0]["placeholders"].as_array_mut().unwrap().push(p["layouts"][0]["placeholders"][0].clone());
+    reject(bad, "InvalidPlan", "/layouts/0/placeholders/1/name");
+    p["slides"] = json!([]);
+    let bytes = build(Some(&BASE), &p.to_string(), None).unwrap();
+    assert_eq!(inspect(&bytes).unwrap().masters[0].layouts.len(), 12);
+}

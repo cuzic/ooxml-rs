@@ -86,6 +86,8 @@ pub struct Plan {
     pub media: Vec<MediaEntry>,
     #[serde(default)]
     pub sections: Vec<NewSection>,
+    #[serde(default)]
+    pub layouts: Vec<Definition>,
     pub slides: Vec<Slide>,
 }
 
@@ -181,6 +183,10 @@ pub struct NewSection {
     pub title: String,
 }
 
+fn number_override<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Option<SlideNumber>>, D::Error> {
+    Option::deserialize(d).map(Some)
+}
+
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -188,7 +194,10 @@ pub struct Slide {
     pub layout: Layout,
     pub hidden: bool,
     pub background: Option<Background>,
-    pub slide_number: Option<SlideNumber>,
+    // Missing inherits the layout, explicit null clears it.
+    #[serde(default, deserialize_with = "number_override")]
+    #[cfg_attr(test, schemars(with = "Option<SlideNumber>"))]
+    pub slide_number: Option<Option<SlideNumber>>,
     pub notes: Option<String>,
     pub section: Option<SlideSection>,
     pub objects: Vec<Shape>,
@@ -245,8 +254,32 @@ pub struct SlideSection {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Layout {
-    pub existing: Existing,
+pub enum Layout {
+    #[serde(rename = "existing")]
+    Existing(Existing),
+    #[serde(rename = "defined")]
+    Defined(usize),
+}
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Definition {
+    pub name: String,
+    pub background: Option<Background>,
+    pub slide_number: Option<SlideNumber>,
+    pub objects: Vec<Shape>,
+    pub placeholders: Vec<Slot>,
+}
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Slot {
+    pub name: String,
+    pub kind: String,
+    pub rect: BoxRect,
+    pub prompt: Option<String>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -306,6 +339,7 @@ pub struct Geometry {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Placeholder {
+    pub name: Option<String>,
     pub r#type: Option<Token<pml::PlaceholderValues>>,
     pub idx: Option<u32>,
 }
@@ -548,7 +582,7 @@ fn check_json(value: &serde_json::Value, path: &str) -> Result<()> {
             let last = parts.next();
             // Geometry adjustments are pairs: [["adj", 16667]].
             let pair = parts.next() == Some("adj") && last.is_some_and(|s| !s.is_empty());
-            if !(pair || matches!(last, Some("slides" | "sections" | "objects" | "media" | "paragraphs" | "runs" | "insets" | "adj" | "tabStops"))) {
+            if !(pair || matches!(last, Some("slides" | "layouts" | "placeholders" | "sections" | "objects" | "media" | "paragraphs" | "runs" | "insets" | "adj" | "tabStops"))) {
                 return Err(invalid(path, "unexpected array"));
             }
             for (i, child) in items.iter().enumerate() {

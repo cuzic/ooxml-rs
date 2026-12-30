@@ -224,6 +224,19 @@ pub(crate) struct StripPlan {
     anchors: Vec<usize>,
 }
 
+/// Whether a cell is a result cell of a written array: inside a content seed's rectangle but not
+/// the seed itself. R3's `fullCalcOnLoad` clause counts such a dependent or strip (an array whose
+/// formula reads its own range) as a changed cell, not as one beyond the written cells (#878).
+fn in_seed_results(rects: &[((usize, CellIndex), Rect)], (s, at): (usize, CellIndex)) -> bool {
+    #[cfg(test)]
+    if crate::mutant_hooks::on(crate::mutant_hooks::Hook::ArrayResultsStripCounts) {
+        return false;
+    }
+    rects.iter().any(|(k, r)| {
+        *k != (s, at) && r.sheet == s && (r.r1..=r.r2).contains(&at.row) && (r.c1..=r.c2).contains(&at.col)
+    })
+}
+
 /// A strip by position (a result rect of another anchor) can clear a formula cell that is not a
 /// dependent itself; its census entry must then read `has_cache` false, as a scan does (#575 m1).
 fn lower_stripped_caches(census: &mut Census, cells: &[(usize, CellIndex)]) {
@@ -1687,8 +1700,16 @@ impl Workbook {
         deps.results.retain(|(fid, _)| {
             !self.census.get(*fid).is_some_and(|c| exclusion.contains(&(c.sheet, c.at)))
         });
-        let others = deps.cells.iter().any(|k| !written_keys.contains(k));
+        let rects = self.seed_result_rects(inputs);
+        let others = deps.cells.iter().any(|k| !written_keys.contains(k) && !in_seed_results(&rects, *k));
         (deps, exclusion, others)
+    }
+
+    /// Each content seed with a rectangle of more than one cell ([`content_seed_rect`](Self::content_seed_rect)).
+    fn seed_result_rects(&self, inputs: &CalcInputs) -> Vec<((usize, CellIndex), Rect)> {
+        let rects = inputs.seeds.iter().map(|&k| (k, self.content_seed_rect(k.0, k.1)));
+        // (n1: a one-cell rect exempts nothing)
+        rects.filter(|(_, r)| (r.r1, r.c1) != (r.r2, r.c2)).collect()
     }
 
     /// ADR-0039 A-write: a content seed's rectangle for both R3 walks: the
@@ -1799,7 +1820,8 @@ impl Workbook {
         let decided = self.plan_calc_strips(inputs)?;
         let strip = decided.plan;
         let others = decided.others;
-        let stripped = strip.sheets.iter().any(|(_, positions)| !positions.is_empty());
+        let rects = self.seed_result_rects(inputs);
+        let stripped = strip.cells.iter().any(|&k| !in_seed_results(&rects, k));
         let staged_workbook = if !self.calc.manual
             && !self.calc.full_calc_on_load
             && (others || stripped || formula_set_changed || inputs.structural_full_calc)
@@ -2290,6 +2312,7 @@ mod tests {
                 (sheet, at("E1"), CellOp::InlineRich(vec![crate::registry::strings::RichRun {
                     font: None,
                     escaped: "rich".into(),
+                    fields: u8::MAX,
                 }]), Extra::default()),
             ]
         };
@@ -2886,10 +2909,12 @@ mod tests {
             PlannedRichRun {
                 font: Some(bold.clone()),
                 escaped: "ab".into(),
+                fields: u8::MAX,
             },
             PlannedRichRun {
                 font: None,
                 escaped: "c".into(),
+                fields: u8::MAX,
             },
         ];
         wb.edit_cell(sheet, at("A1"), CellOp::InlineRich(runs.clone()))
@@ -2905,6 +2930,7 @@ mod tests {
         let other = vec![PlannedRichRun {
             font: None,
             escaped: "abc".into(),
+            fields: u8::MAX,
         }];
         let t = single(report_of(
             &wb,
@@ -2923,10 +2949,12 @@ mod tests {
             PlannedRichRun {
                 font: Some(italic),
                 escaped: "ab".into(),
+                fields: u8::MAX,
             },
             PlannedRichRun {
                 font: None,
                 escaped: "c".into(),
+                fields: u8::MAX,
             },
         ];
         let t = single(report_of(
@@ -2958,10 +2986,12 @@ mod tests {
             PlannedRichRun {
                 font: None,
                 escaped: crate::escape::encode("x\x01y").into_owned(),
+                fields: u8::MAX,
             },
             PlannedRichRun {
                 font: None,
                 escaped: crate::escape::encode("_x0001_").into_owned(),
+                fields: u8::MAX,
             },
         ];
         wb.edit_cell(sheet, at("A1"), CellOp::InlineRich(runs.clone()))
@@ -2980,10 +3010,12 @@ mod tests {
             PlannedRichRun {
                 font: None,
                 escaped: crate::escape::encode("x\x01y").into_owned(),
+                fields: u8::MAX,
             },
             PlannedRichRun {
                 font: None,
                 escaped: "_x0001_".into(),
+                fields: u8::MAX,
             },
         ];
         let t = single(report_of(
@@ -3467,6 +3499,7 @@ mod tests {
                 CellOp::InlineRich(vec![PlannedRichRun {
                     font: None,
                     escaped: "r".into(),
+                    fields: u8::MAX,
                 }]),
                 Extra::default(),
                 "B6",

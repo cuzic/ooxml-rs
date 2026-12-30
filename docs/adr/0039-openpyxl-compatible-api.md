@@ -472,7 +472,7 @@ values), so:
   allowed); every cell write raises `AttributeError` as upstream's read-only cells do, and
   `wb.save` raises `TypeError("Workbook is read-only")` as upstream. `write_only=True` on
   `Workbook`: `UnsupportedFeatureError` (Q2). `keep_vba`, `keep_links`: accepted and ignored
-  (ooxml-rs keeps everything). `rich_text=True`: `UnsupportedFeatureError` in M1.
+  (ooxml-rs keeps everything). `rich_text=True`: `UnsupportedFeatureError` in M1 (implemented in M3 RT, see its note).
 - **File-like objects:** `load_workbook(f)` and `wb.save(f)` accept a path or a binary file-like
   object as upstream; file-like objects go through the native `from_bytes`/`to_bytes`.
 - **Unsupported submodules:** the layer ships a module object for every public upstream
@@ -619,7 +619,26 @@ fields; a difference without an entry is a harness `fail`.
 | `cell.hyperlink = "#"` or `"#…"` that is not a formula reference (`"#Sheet 2!A1"`) (H) | written as the relationship target | `InvalidInputError` (`InvalidFormula`), nothing changed | the location is parsed as a reference (`check_location`); Excel cannot open such a link either |
 | A replaced or removed external link (H) | the saved file has no relationship for it | the relationship stays in the sheet's `.rels` (several links may share it) | ADR-0014 §4: relationships are not deleted; Excel drops the unused one at its next save |
 | `cell.style` on a cell whose `xfId` names no `cellStyle` (N) | `"Normal"` or the index's fallback | `UnsupportedFeatureError` | the layer does not guess a name (§ 6) |
+| `CellRichText` with an empty string, or no element (RT, c91) | written (`<t/>`, `<is/>`) | `RefusedError` (`InvalidInputError`), nothing changed | the native refuses an empty run and an empty rich string, as Excel does |
+| A control character inside a `CellRichText` string (RT) | written raw (an invalid file) | escaped as `_x0001_` | the native string writer; upstream's `cell.value` check (`IllegalCharacterError`) does not apply to rich text either |
+| `InlineFont(outline=…)`, `shadow=…`, or `strike`/`condense`/`extend` = `False` (written as `val="0"`); a number inside a `CellRichText` (RT) | written (the number is not: `to_tree` fails) | `UnsupportedFeatureError`, nothing changed | the native run font has no `outline`/`shadow` and writes no `val="0"` (as `Font(bold=False)`, #873) |
+| `b=False` or `i=False` of an `InlineFont` (RT) | not written (upstream's `b`, `i` default to `False`) | not written | the same file; an explicit `False` reads back as an unset field, both read `False` |
+| A `CellRichText`, `TextBlock` or `InlineFont` changed after the cell was assigned (RT; the documentation's `rich_string1[3].text = "fun"` is before the assignment) | the change reaches the saved file | the file keeps the value as assigned; the session still reads the same object, so it then disagrees with the file | the rule of § "M2 scope" row 3b: the write is one native call at the assignment |
+| A structural edit (`insert_rows` …) after a `CellRichText` assignment (RT, c93) | the moved cell reads the same `CellRichText` | the sheet's record is dropped, so the moved cell reads its plain text until a reload with `rich_text=True` | the layer's record is by coordinate and is not moved (§ "M3 scope" row 4) |
+| Rich runs of a file the loader reads with `rich_text=True` (RT) | `b="0"`, `i="0"` read as `False`, an absent flag as `False` | the same; `outline`/`shadow` read `True` when present, `strike`, `condense`, `extend` `True` or `None` (`val="0"` reads as absent) | `declared_rich_text` reads presence, not `val` |
+| A `Comment` changed after `cell.comment = c` (`c.text = …`, `c.width = …`) (CM, c86) | the cell holds the same object: the save writes the change | the note is written at the assignment; the change does not reach the file | a snapshot, the rule of § "M2 scope" row 3b; assign again to change it |
+| `ws["A1"].comment is c` after `ws["A1"].comment = c` (CM, u26) | `True` (the cell holds `c`) | `False`: every read of `cell.comment` builds a new `Comment` from the file | no object is kept for a note; `==` (text and author) holds |
+| `.width`/`.height` of a comment read from a file (CM) | `144` / `79` (the dimensions are lost upon reading, the page says so) | the size its VML shape declares in px (the default only when it declares none) | the native reads the shape; a script that wrote a size reads it back |
+| `cell.comment = c` on a non-anchor cell of a merged range (CM, c85) | `AttributeError` (`MergedCell.comment` is a class attribute) | `RefusedError`, nothing changed; `= None` on such a cell is refused the same way when a note from a file is there (a no-op when none is), and reading it returns that note (upstream: `None`) | the layer's merged-cell rule (§ "M3 scope" common rules) |
+| `cell.comment = c` or `= None` on a cell with a threaded comment (CM, c84) | the legacy note is overwritten or dropped, and the thread is lost at save | `RefusedError`, nothing changed | the thread is not lost silently (§ 6); reading gives the fallback note, as upstream |
+| The note box of a comment written (CM) | no `x:Anchor`; Excel places the box itself | the shape also carries an `x:Anchor` whose end is computed from the same size | the native shape writer always writes one; Excel draws the box from it |
+| `cell.comment = c` with a `width`/`height` that is not a non-negative `int` (a `float`, a negative), or is `0` or over 100000 (CM) | written as typed | `UnsupportedFeatureError` (not a non-negative `int`) or `InvalidInputError` (0 or over 100000 px), nothing changed | the native size is whole pixels in 1..=100000 |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
+| `wb.defined_names["x"] = DefinedName("_xlnm.Print_Area", …)` (DN, c90) | written as given | `UnsupportedFeatureError`, nothing changed | built-in names keep their own APIs; `defined_names` lists no `_xlnm.*` name (upstream lists the global ones other than three) |
+| A `DefinedName` with an invalid name (`"1bad"`), one that differs from an existing name of the scope only in case, or an empty or missing `attr_text` (DN, c90) | written | refused (`RefusedError`/`InvalidInputError`, or `UnsupportedFeatureError` for the text), nothing changed | the native validates new names and finds names case-insensitively, as Excel does |
+| A `DefinedName` with `description`, `help`, `customMenu`, `statusBar`, `function`, `vbProcedure`, `xlm`, `functionGroupId`, `shortcutKey`, `publishToServer`, `workbookParameter`, or a `localSheetId` on a workbook-level name (DN, c90) | written | `UnsupportedFeatureError` at the assignment | the native writes name, formula, comment and hidden only; a name read from a file has these as `None` |
+| A `DefinedName` (or `wb.defined_names` itself) changed after assignment or read (DN) | the change reaches the saved file; `wb.defined_names["x"] is defn` | a snapshot: the change does not reach the file; a new object each read | the rule of § "M2 scope" row 3b; assign again to change a name |
+| `hidden=False`; a file's `hidden="0"`; `del` of a name that formulas use (DN) | `hidden="0"` written; a file's `hidden="0"` reads as `False` | no attribute for `hidden=False`; a file's `hidden="0"` reads as `None`; the formulas that need a deleted name are stripped | the native holds `hidden` as a flag; the native strips what a removed name leaves undefined (ADR-0031 §3). A replace is in place, so the name keeps its position and its other attributes; names are written in the order the file has, not globals first |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
 (the layer renames the Journal's default sheet at creation); `create_sheet()` names `Sheet1`,
@@ -845,6 +864,48 @@ texts are kept below for the record.
   any field to `None` or `orientation = "default"` (the native cannot remove an attribute), every other
   `PrintPageSetup` field (`copies`, DPI, `pageOrder`, ...), `ws.page_setup = ...` and a detached
   `PrintPageSetup()`. A stored `orientation="default"` reads as `None`. Upstream's `fitToPage` raises `AttributeError` on a loaded sheet (its `page_setup` has no parent worksheet); here it works. u17 passes; its `KNOWN_UNSUPPORTED` is removed.
+- **M3 CM (comments):** `Note::size(width, height)` (px) is a field of the existing `AddNote` op's
+  payload, not a new op kind: it is written into the VML shape's `style` (`width:Npx;height:Npx`,
+  as upstream) and into the end of `x:Anchor`; a note without a size keeps the old fixed shape byte
+  for byte. `Worksheet::stored_note` and `note_size` are the reads (the fallback note of a threaded
+  comment included; a thread with no note raises `ThreadedComment`). `Journal::set_comment`
+  (remove the cell's note if any, then add, one call), `remove_comment` (no-op without a note) and
+  `comment` are the public methods. `ooxml_rs.openpyxl.comments.Comment` and
+  `utils.units` (upstream's module, MIT) are the Python side; `cell.comment` reads build a new
+  snapshot `Comment` bound to the cell proxy. The harness `dump.py` now also reads `comments`
+  (text, author) and `boxes` (px size from the legacy drawing) per sheet.
+
+- **M3 DN (defined names).** `wb.defined_names` and `ws.defined_names` are live mappings (`workbook/defined_name.py`,
+  a `MutableMapping` over the native names; `DefinedName`, `.destinations`, `.type`, `.is_reserved`, `.is_external`
+  as upstream). Rust: `Journal::replace_defined_name(name, formula, scope, comment, hidden)` (one op; the name becomes
+  exactly what was given, in place (a comment or `hidden` it had is removed when not given; attributes the native cannot read, and the position, stay); an
+  equal name logs nothing; an empty formula and a name differing only in case are refused) and
+  `Journal::remove_defined_name(name, scope)` (removal already existed as `set_defined_names` with an empty
+  formula; a missing name is a no-op). `NameEdit` gained `hidden: Option<bool>` (no new op kind; the `Names` op
+  records it). Deleting a name that is not there raises `KeyError`, as the upstream dict does. Differences are
+  in § 10 (c87-c90, u30-u34).
+
+- **M3 RT (rich text).** `from openpyxl.cell.rich_text import CellRichText, TextBlock` and
+  `from openpyxl.cell.text import InlineFont` (defined in `_rich.py`; `cell/` imports `_core`, so the
+  submodules re-export). `CellRichText` is upstream's list subclass; `TextBlock` and `InlineFont` check their
+  fields as upstream. `cell.value = CellRichText(...)` and `ws.append([... CellRichText ...])` make one native
+  call `set_rich_text(sheet, cell, runs)`; `load_workbook(rich_text=True)` reads the cells that have runs
+  through `rich_text(sheet, ref)` (one call per range read, so `iter_rows` stays chunked) and returns a
+  `CellRichText`, or the string when there is a single run with no font (the loader's rule,
+  `reader/strings.py`). Rust: `CellMut::set_rich_string_declared`, `CellCall::RichStringDeclared`
+  (a content op: the rules of `RichString`, so `CellCall` gets one more variant and
+  `Lit::RichDecl` in oracle 1 and the POI generator), `Journal::set_rich_string_declared` and
+  `Journal::declared_rich_text(sheet, range)`; a run's `RichRun` carries the `DeclaredFont::fields` bits, so a
+  run writes `sz`, `rFont`, `condense`, `extend` only when declared (a run with no font has no `rPr`, an empty
+  `InlineFont()` has an empty one, as upstream). The session's record is `Worksheet._rich`
+  (coordinate to the assigned object): dropped by a later value write to the cell (assignment, `append`), an
+  array-formula write and a structural edit (the sheet); `merge_cells` drops the covered cells' records and keeps
+  the anchor's; a style write and a rename keep it. The record is dropped only after the native call succeeds (a refused
+  edit keeps it, review m3); `copy_worksheet` deep-copies it to the new sheet (m4). With `rich_text=True`, a cell whose
+  run font the native cannot read (an `rPr` child it has no field for) reads as its plain text, and the other cells of
+  the range still read as rich (m2; upstream reads any `rPr`; the retry is one call per cell, only on that error).
+  `move_range` (unit 8) must clear it as a structural edit.
+  Known differences are in § 10.
 
 ## Sources
 

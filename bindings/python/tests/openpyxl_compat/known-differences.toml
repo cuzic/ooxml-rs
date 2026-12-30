@@ -381,3 +381,84 @@ upstream = "worksheet/_writer.py write_hyperlinks (target as given)"
 [difference.expect]
 "record|1|A1" = [{ "$null" = true }, "Sheet2!A1"]
 "record|2|A2" = ["https://example.com/p", "sec"]
+
+[[difference]]
+case = "c93_rich_text_structural"
+reason = "a structural edit drops the layer's record of the sheet's CellRichText cells (the native moves the cell, the layer does not move its record), so the moved cell reads as its plain text in the session; upstream moves the object (ADR-0039 M3 RT; after a reload the rich_text flag decides)"
+upstream = "worksheet/worksheet.py L689-760 (cells move with their values)"
+
+[difference.expect]
+"record|1|A2 in session" = ["str", "moves"]
+
+[[difference]]
+case = "c84_comment_loaded_threaded_fixture"
+reason = "a loaded note's box keeps the size its shape declares (ooxml-rs edits only the touched note); upstream rewrites every loaded comment at the default 144 x 79. A write to a threaded cell is refused (RefusedError, the thread is not lost silently); upstream overwrites the legacy note (ADR-0039 M3 CM)"
+upstream = "comments/comment_sheet.py CommentRecord.from_cell; comments/comments.py Comment.__init__"
+
+[difference.expect]
+"formulas|File|boxes|C2" = [139, 92]
+"cached|File|boxes|C2" = [139, 92]
+"record|2|threaded" = "RefusedError"
+"formulas|File|comments|C2" = ["[Threaded comment]\n\nYour version of Excel allows you to read this threaded comment; however, any edits to it will get removed if the file is opened in a newer version of Excel. Learn more: https://go.microsoft.com/fwlink/?linkid=870924\n\nComment:\n    testing\n", "tc={9FE0EFFC-F649-7D41-B909-522703F4B7ED}"]
+"cached|File|comments|C2" = ["[Threaded comment]\n\nYour version of Excel allows you to read this threaded comment; however, any edits to it will get removed if the file is opened in a newer version of Excel. Learn more: https://go.microsoft.com/fwlink/?linkid=870924\n\nComment:\n    testing\n", "tc={9FE0EFFC-F649-7D41-B909-522703F4B7ED}"]
+
+[[difference]]
+case = "c85_comment_merged_non_anchor"
+reason = "a comment on a non-anchor cell of a merged range is refused (RefusedError); upstream raises AttributeError (MergedCell.comment is a class attribute)"
+upstream = "cell/cell.py L313-314"
+
+[difference.expect]
+"record|0|write" = "RefusedError"
+
+[[difference]]
+case = "c86_comment_bound_object"
+reason = "a Comment changed after it was assigned does not reach the file (a snapshot, ADR-0039 section 10); upstream holds the object and saves the change"
+upstream = "cell/cell.py L285-297"
+
+[difference.expect]
+"formulas|Sheet|comments|A1" = ["orig", "Ann"]
+"cached|Sheet|comments|A1" = ["orig", "Ann"]
+
+[[difference]]
+case = "u26_comments_copies"
+reason = "cell.comment reads a new Comment from the file, so `ws['A1'].comment is comment` is False; upstream holds the assigned object (ADR-0039 section 10)"
+upstream = "cell/cell.py L275-282"
+
+[difference.expect]
+"record|0|print" = [false]
+
+[[difference]]
+case = "u29_comments_load_save"
+reason = "a loaded comment is saved back with the size its shape declares; upstream loses the dimensions on load and writes the default 144 x 79 (ADR-0039 M3 CM)"
+upstream = "comments/comment_sheet.py CommentRecord.from_cell"
+
+[difference.expect]
+"formulas|Sheet|boxes|B3" = [200, 60]
+"cached|Sheet|boxes|B3" = [200, 60]
+
+[[difference]]
+case = "c88_names_sheet_scope"
+reason = "a workbook-level name that points at a removed sheet is rewritten to #REF! (owner decision 4: references are rewritten on sheet deletion); upstream keeps the stale text (ADR-0039 M3 DN)"
+upstream = "workbook/workbook.py remove (names are not touched)"
+
+[difference.expect]
+"formulas|names" = ["n=#REF!"]
+"formulas|names_full" = ["n=#REF!|None|False"]
+"cached|names" = ["n=#REF!"]
+"cached|names_full" = ["n=#REF!|None|False"]
+
+[[difference]]
+case = "c90_names_refusals"
+reason = "a built-in `_xlnm.*` name, an invalid name, a DefinedName attribute the native cannot write, a missing attr_text and a name differing only in case are refused; upstream writes them all (ADR-0039 M3 DN, § 10)"
+upstream = "workbook/defined_name.py DefinedNameDict.__setitem__; workbook/_writer.py write_names"
+
+[difference.expect]
+"record|0|builtin" = "refused"
+"record|1|invalid name" = "refused"
+"record|2|description" = "refused"
+"record|3|no attr_text" = "refused"
+"record|5|case-only" = "refused"
+"formulas|names" = ["Mixed=Sheet!$A$1"]
+"formulas|names_full" = ["Mixed=Sheet!$A$1|None|False"]
+"cached|names" = ["Mixed=Sheet!$A$1"]
+"cached|names_full" = ["Mixed=Sheet!$A$1|None|False"]

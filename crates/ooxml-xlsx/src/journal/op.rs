@@ -114,6 +114,10 @@ pub(crate) struct NameEdit<S> {
     pub(crate) formula: String,
     pub(crate) scope: Option<S>,
     pub(crate) comment: Option<String>,
+    /// The `hidden` attribute to set (`None`: leave it, or write none on a new name).
+    pub(crate) hidden: Option<bool>,
+    /// Remove the `comment` attribute of an existing name when `comment` is `None`.
+    pub(crate) clear_comment: bool,
 }
 
 /// A name call as the caller gives it (ADR-0031 §3).
@@ -473,6 +477,8 @@ pub(crate) enum CellCall {
     String(String),
     StringInline(String),
     RichString(Vec<(Font, String)>),
+    /// `CellMut::set_rich_string_declared` (ADR-0039 RT): run fonts declare only some fields.
+    RichStringDeclared(Vec<(Option<crate::DeclaredFont>, String)>),
     Bool(bool),
     Error(String),
     DateTime(ExcelDateTime),
@@ -701,7 +707,7 @@ const PROTECTION: [Field; 1] = [Field::Style(StyleGroup::Protection)];
 pub(crate) fn fields(call: &CellCall) -> &'static [Field] {
     use CellCall::*;
     match call {
-        Number(_) | String(_) | StringInline(_) | RichString(_) | Bool(_) | Error(_)
+        Number(_) | String(_) | StringInline(_) | RichString(_) | RichStringDeclared(_) | Bool(_) | Error(_)
         | IsoDate(_) | Formula(_) | RemoveFormula | ClearValue | DynamicFormula(_) | ArrayFormula { .. } => &CONTENT,
         DateTime(_) | DateTimeKind(..) | Duration(_) | DateTimeNumFormat(..) | DurationNumFormat(..) => &DATE,
         NumberWithFormat(..)
@@ -799,6 +805,10 @@ pub(crate) fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Re
         RichString(runs) => {
             let rs: Vec<(&crate::Font, &str)> = runs.iter().map(|(f, t)| (f, t.as_str())).collect();
             wb.plan_rich_write(at, &rs)?
+        }
+        RichStringDeclared(runs) => {
+            let rs: Vec<(Option<&crate::DeclaredFont>, &str)> = runs.iter().map(|(f, t)| (f.as_ref(), t.as_str())).collect();
+            wb.plan_declared_rich_write(at, &rs)?
         }
         Bool(b) => (CellOp::Bool(*b), Extra::default()),
         Error(e) => (CellOp::Error(error_value(at, e)?), Extra::default()),
@@ -958,9 +968,11 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
             }
             wb.worksheet_by_index(input.sheet)?.write_cells(&writes)
         }
-        OpKind::Names(NameCall::Set { edits }) => wb.set_defined_names(
-            edits.iter().map(|e| (e.name.as_str(), e.formula.as_str(), e.scope.map(|s| u32::try_from(s).unwrap_or(u32::MAX)), e.comment.as_deref())),
-        ),
+        OpKind::Names(NameCall::Set { edits }) => wb
+            .set_defined_names_staged(edits.iter().map(|e| {
+                (e.name.as_str(), e.formula.as_str(), e.scope.map(|s| u32::try_from(s).unwrap_or(u32::MAX)), e.comment.as_deref(), e.hidden, e.clear_comment)
+            }))
+            .map(drop),
         OpKind::Names(NameCall::PrintRefs { titles, formulas }) => {
             wb.worksheet_by_index(input.sheet)?.set_print_references(*titles, formulas)
         }
@@ -985,6 +997,10 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                     let runs: Vec<(&Font, &str)> =
                         runs.iter().map(|(f, t)| (f, t.as_str())).collect();
                     c.set_rich_string(&runs)
+                }
+                CellCall::RichStringDeclared(runs) => {
+                    let runs: Vec<(Option<&crate::DeclaredFont>, &str)> = runs.iter().map(|(f, t)| (f.as_ref(), t.as_str())).collect();
+                    c.set_rich_string_declared(&runs)
                 }
                 CellCall::Bool(b) => c.set_bool(*b),
                 CellCall::Error(e) => c.set_error(e),
