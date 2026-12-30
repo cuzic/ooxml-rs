@@ -672,15 +672,16 @@ ooxml-docx's public API is used, so no ooxml-docx change.
   carry ooxml-docx's `Error::kind()` as the code (for example `UnknownStyle` at `…/style`).
 - **Dates**: a blank document gets `created` as both `dcterms:created` and `dcterms:modified`; a
   loaded base only gets `modified`, and only when a property was assigned (§ 4).
-- **`inspect`** returns `sha256`, `styles[{id,type,name}]`, `numIds` (empty for now, Open question
-  below), the last section's `page` (`null` for now, Open question below) and `headers`/`footers` kinds
-  (after inheritance, from public `SectionUse`), `bookmarks` (empty for now, Open question below),
+- **`inspect`** returns `sha256`, `styles[{id,type,name}]`, `numIds` (`Document::numbering_ids`,
+  dg13), the last section's `page` (`Section::format`, dg13; `null` when the base has no body-level
+  section) and `headers`/`footers` kinds (after inheritance, from public `SectionUse`), `bookmarks`
+  (`Document::bookmark_names`, dg13; every story, hidden `_GoBack`/`_Toc…` names included),
   `footnoteCount` (distinct non-separator notes of the footnotes story, through public paragraph
   containers; a paragraph-less note is not counted) and `writeGate {ok, errors[{code,message}]}`.
-- **Open questions**: ooxml-docx has no public read API for numbering ids, bookmark names, or a
-  section's page size and margins, so `inspect` reports the empty value for those (§6 forbids
-  interpreting the parts here). Each needs a follow-up read API (a paragraph-less footnote needs one
-  too, for an exact count).
+- **Open questions**: numbering ids, bookmark names and the page settings now come from the dg13
+  readers (PR #857). A paragraph-less footnote still needs a read API for an exact count. `inspect`
+  reports what the base holds, which can lie outside the plan's ranges (for example `w:w="0"`, or
+  explicit `w:cols` without `w:equalWidth`); du13 must not copy `page` into a plan unchanged.
 - **Known differences**: a run with empty `text` is refused (upstream writes an empty run);
   `\n` and `\t` inside `text` become `w:br` and `w:tab`, as ooxml-docx does everywhere.
 - **Wasm size** (S1 item 5, `cargo build --release --target wasm32-unknown-unknown -p
