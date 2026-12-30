@@ -60,7 +60,8 @@ BOXES = len(sys.argv) > 3 and sys.argv[3] == "boxes"  # a case sets BOXES = True
 
 def dump(path, data_only):
     wb = openpyxl.load_workbook(path, data_only=data_only)
-    out = {"sheets": wb.sheetnames, "active": wb.active.title, "names": sorted(f"{n}={d.attr_text}" for n, d in wb.defined_names.items())}
+    out = {"sheets": wb.sheetnames, "active": wb.active.title, "names": sorted(f"{n}={d.attr_text}" for n, d in wb.defined_names.items()),
+           "names_full": sorted(f"{n}={d.attr_text}|{d.comment}|{bool(d.hidden)}" for n, d in wb.defined_names.items())}  # ADR-0039 M3 DN
     box = boxes(path) if BOXES else {}  # ADR-0039 M3 CM
     for ws in wb.worksheets:
         if not isinstance(ws, Worksheet):
@@ -89,6 +90,8 @@ def dump(path, data_only):
             "comments": {c.coordinate: [c.comment.text, c.comment.author] for c in ws._cells.values() if c.comment},
             "boxes": box.get(ws.title, {}),
         }
+        if ws.defined_names:  # ADR-0039 M3 DN: only when there are some, so the other cases' paths are unchanged
+            out[ws.title]["names"] = sorted(f"{n}={d.attr_text}|{d.comment}|{bool(d.hidden)}" for n, d in ws.defined_names.items())
     return out
 
 

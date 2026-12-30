@@ -1447,3 +1447,8 @@ Not committed. On `8f159641`:
 - `measure::structural_ops_cost` unchanged, run with
   `OOXML_KR_ONLY=add_sheet,set_tab_color,set_defined_name,set_print_references,rename_table,rename_table_column`
   and `OOXML_PHASES=1` (S3).
+- **ADR-0039 M3 DN (§3 `NameEdit`).** `NameEdit` gained `hidden: Option<bool>` (`None`: leave it, or write none on
+  a new name; `Some(true)`: set; `Some(false)`: remove the attribute on an existing name) and `clear_comment: bool`
+  (remove the `comment` attribute of an existing name when `comment` is `None`). Both are logged and replayed as
+  part of the edit; no new op kind. `Journal::replace_defined_name` uses them to replace a name in place, so
+  attributes the native cannot read and the name's position stay. Oracle 1's `NameG` draws both.

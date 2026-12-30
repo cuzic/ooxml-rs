@@ -265,7 +265,7 @@ def test_flags():
 
 # ---- criterion 3: unsupported attributes fail at the access, naming the upstream attribute
 UNSUPPORTED = {
-    "Workbook": ["defined_names", "properties", "create_chartsheet", "calculation", "security"],
+    "Workbook": ["properties", "create_chartsheet", "calculation", "security"],
     "Worksheet": [
         "move_range", "add_chart", "add_image", "conditional_formatting", "data_validations", "add_data_validation",
         "auto_filter", "print_area", "sheet_properties", "protection", "sheet_view", "add_table",

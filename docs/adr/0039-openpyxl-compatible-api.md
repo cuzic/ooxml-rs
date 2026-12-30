@@ -621,6 +621,11 @@ fields; a difference without an entry is a harness `fail`.
 | The note box of a comment written (CM) | no `x:Anchor`; Excel places the box itself | the shape also carries an `x:Anchor` whose end is computed from the same size | the native shape writer always writes one; Excel draws the box from it |
 | `cell.comment = c` with a `width`/`height` that is not a non-negative `int` (a `float`, a negative), or is `0` or over 100000 (CM) | written as typed | `UnsupportedFeatureError` (not a non-negative `int`) or `InvalidInputError` (0 or over 100000 px), nothing changed | the native size is whole pixels in 1..=100000 |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
+| `wb.defined_names["x"] = DefinedName("_xlnm.Print_Area", …)` (DN, c90) | written as given | `UnsupportedFeatureError`, nothing changed | built-in names keep their own APIs; `defined_names` lists no `_xlnm.*` name (upstream lists the global ones other than three) |
+| A `DefinedName` with an invalid name (`"1bad"`), one that differs from an existing name of the scope only in case, or an empty or missing `attr_text` (DN, c90) | written | refused (`RefusedError`/`InvalidInputError`, or `UnsupportedFeatureError` for the text), nothing changed | the native validates new names and finds names case-insensitively, as Excel does |
+| A `DefinedName` with `description`, `help`, `customMenu`, `statusBar`, `function`, `vbProcedure`, `xlm`, `functionGroupId`, `shortcutKey`, `publishToServer`, `workbookParameter`, or a `localSheetId` on a workbook-level name (DN, c90) | written | `UnsupportedFeatureError` at the assignment | the native writes name, formula, comment and hidden only; a name read from a file has these as `None` |
+| A `DefinedName` (or `wb.defined_names` itself) changed after assignment or read (DN) | the change reaches the saved file; `wb.defined_names["x"] is defn` | a snapshot: the change does not reach the file; a new object each read | the rule of § "M2 scope" row 3b; assign again to change a name |
+| `hidden=False`; a file's `hidden="0"`; `del` of a name that formulas use (DN) | `hidden="0"` written; a file's `hidden="0"` reads as `False` | no attribute for `hidden=False`; a file's `hidden="0"` reads as `None`; the formulas that need a deleted name are stripped | the native holds `hidden` as a flag; the native strips what a removed name leaves undefined (ADR-0031 §3). A replace is in place, so the name keeps its position and its other attributes; names are written in the order the file has, not globals first |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
 (the layer renames the Journal's default sheet at creation); `create_sheet()` names `Sheet1`,
@@ -856,6 +861,16 @@ texts are kept below for the record.
   `utils.units` (upstream's module, MIT) are the Python side; `cell.comment` reads build a new
   snapshot `Comment` bound to the cell proxy. The harness `dump.py` now also reads `comments`
   (text, author) and `boxes` (px size from the legacy drawing) per sheet.
+
+- **M3 DN (defined names).** `wb.defined_names` and `ws.defined_names` are live mappings (`workbook/defined_name.py`,
+  a `MutableMapping` over the native names; `DefinedName`, `.destinations`, `.type`, `.is_reserved`, `.is_external`
+  as upstream). Rust: `Journal::replace_defined_name(name, formula, scope, comment, hidden)` (one op; the name becomes
+  exactly what was given, in place (a comment or `hidden` it had is removed when not given; attributes the native cannot read, and the position, stay); an
+  equal name logs nothing; an empty formula and a name differing only in case are refused) and
+  `Journal::remove_defined_name(name, scope)` (removal already existed as `set_defined_names` with an empty
+  formula; a missing name is a no-op). `NameEdit` gained `hidden: Option<bool>` (no new op kind; the `Names` op
+  records it). Deleting a name that is not there raises `KeyError`, as the upstream dict does. Differences are
+  in § 10 (c87-c90, u30-u34).
 
 ## Sources
 

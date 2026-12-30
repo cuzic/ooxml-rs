@@ -404,3 +404,29 @@ upstream = "comments/comment_sheet.py CommentRecord.from_cell"
 [difference.expect]
 "formulas|Sheet|boxes|B3" = [200, 60]
 "cached|Sheet|boxes|B3" = [200, 60]
+
+case = "c88_names_sheet_scope"
+reason = "a workbook-level name that points at a removed sheet is rewritten to #REF! (owner decision 4: references are rewritten on sheet deletion); upstream keeps the stale text (ADR-0039 M3 DN)"
+upstream = "workbook/workbook.py remove (names are not touched)"
+
+[difference.expect]
+"formulas|names" = ["n=#REF!"]
+"formulas|names_full" = ["n=#REF!|None|False"]
+"cached|names" = ["n=#REF!"]
+"cached|names_full" = ["n=#REF!|None|False"]
+
+[[difference]]
+case = "c90_names_refusals"
+reason = "a built-in `_xlnm.*` name, an invalid name, a DefinedName attribute the native cannot write, a missing attr_text and a name differing only in case are refused; upstream writes them all (ADR-0039 M3 DN, § 10)"
+upstream = "workbook/defined_name.py DefinedNameDict.__setitem__; workbook/_writer.py write_names"
+
+[difference.expect]
+"record|0|builtin" = "refused"
+"record|1|invalid name" = "refused"
+"record|2|description" = "refused"
+"record|3|no attr_text" = "refused"
+"record|5|case-only" = "refused"
+"formulas|names" = ["Mixed=Sheet!$A$1"]
+"formulas|names_full" = ["Mixed=Sheet!$A$1|None|False"]
+"cached|names" = ["Mixed=Sheet!$A$1"]
+"cached|names_full" = ["Mixed=Sheet!$A$1|None|False"]
