@@ -1469,3 +1469,6 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
   `masters[].placeholderIndices` so synchronous selectors can mirror ADR-0036
   before writing (title has no idx, other slots take free indices from 10).
   Rust still checks selectors against the created layout.
+- `addText` rejects `pic`, `chart`, `tbl` and `media` placeholders with
+  `UNSUPPORTED_OPTION` before recording, whether selected by name, type
+  or index. A layout prompt does not enable text editing.

@@ -605,3 +605,20 @@ test('defineSlideMaster resolves body idx before and after load, skipping master
     for (const n of [1, 2]) assert.match(parts.get('ppt/slides/slide' + n + '.xml').toString(), /Filled/);
   }
 });
+
+test('a rejected non-text placeholder fill leaves the slide writable with or without a prompt', async () => {
+  for (const text of ['', 'Prompt']) {
+    const pres = new PptxGenJS();
+    pres.defineSlideMaster({ title: 'Photo', objects: [
+      { placeholder: { text, options: { name: 'photo', type: 'pic', w: 2, h: 1 } } },
+    ] });
+    const slide = pres.addSlide({ masterName: 'Photo' });
+    for (const placeholder of ['photo', { type: 'pic', idx: 10 }]) {
+      assert.throws(() => slide.addText('Rejected', { placeholder }), { code: 'UNSUPPORTED_OPTION' });
+    }
+    slide.addText('Accepted');
+    const xml = zipParts(await pres.write('uint8array')).get('ppt/slides/slide1.xml').toString();
+    assert.match(xml, /Accepted/);
+    assert.doesNotMatch(xml, /Rejected/);
+  }
+});

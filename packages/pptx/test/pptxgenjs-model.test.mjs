@@ -1925,3 +1925,18 @@ test('defineSlideMaster keeps inherited options separate from explicit null and 
   assert.equal(Object.hasOwn(slides[0], 'slideNumber'), false);
   assert.equal(slides[1].slideNumber, null);
 });
+
+test('addText refuses non-text master slots without recording an object', async () => {
+  const { pres, plan } = fixture();
+  const kinds = ['pic', 'chart', 'tbl', 'media'];
+  pres.defineSlideMaster({ title: 'Media', objects: kinds.map(type =>
+    ({ placeholder: { options: { type, name: type } } })) });
+  const slide = pres.addSlide({ masterName: 'Media' });
+  const before = await plan();
+  for (const [i, type] of kinds.entries()) {
+    for (const placeholder of [type, { type, idx: 10 + i }, { idx: 10 + i }]) {
+      assert.throws(() => slide.addText('bad', { placeholder }), { code: 'UNSUPPORTED_OPTION' });
+    }
+  }
+  assert.deepEqual(await plan(), before);
+});

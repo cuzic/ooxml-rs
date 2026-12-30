@@ -615,7 +615,8 @@ const NO_BULLET = { value: { none: true }, indentEmu: 0, rawIndent: undefined };
 // one of the chosen layout's placeholders (PptxGenJS: `src/gen-objects.ts`
 // placeholder text via its own layouts). Returns the placeholder's index in
 // `layout.placeholders` and the selector the plan carries.
-const unfilled = ['dt', 'ftr', 'sldNum'];
+// ADR-0036: a prompt does not make a picture, chart, table or media slot text-editable.
+const unfilled = ['dt', 'ftr', 'sldNum', 'pic', 'chart', 'tbl', 'media'];
 function placeholderOf(value, layout) {
   const list = layout.placeholders;
   let hits, selector;
@@ -623,11 +624,14 @@ function placeholderOf(value, layout) {
     hits = list.flatMap((p, i) => (p.name === value ? [i] : []));
     if (hits.length === 1) {
       const { type, idx } = list[hits[0]];
-      if (layout.defined) return { index: hits[0], selector: { name: value } };
-      selector = idx === null || idx === undefined ? { type } : { type, idx };
-      // The plan carries `{ type, idx }`, so the name is only usable when that selector is as unique as the name (§5).
-      if (list.filter(p => p.type === type && (selector.idx === undefined || p.idx === idx)).length > 1) {
-        throw new PptxGenJSCompatError('AMBIGUOUS', api, 'placeholder', value);
+      if (layout.defined) {
+        selector = { name: value };
+      } else {
+        selector = idx === null || idx === undefined ? { type } : { type, idx };
+        // The plan carries `{ type, idx }`, so the name is only usable when that selector is as unique as the name (§5).
+        if (list.filter(p => p.type === type && (selector.idx === undefined || p.idx === idx)).length > 1) {
+          throw new PptxGenJSCompatError('AMBIGUOUS', api, 'placeholder', value);
+        }
       }
     }
   } else {
