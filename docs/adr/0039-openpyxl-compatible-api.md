@@ -639,6 +639,14 @@ fields; a difference without an entry is a harness `fail`.
 | A `DefinedName` with `description`, `help`, `customMenu`, `statusBar`, `function`, `vbProcedure`, `xlm`, `functionGroupId`, `shortcutKey`, `publishToServer`, `workbookParameter`, or a `localSheetId` on a workbook-level name (DN, c90) | written | `UnsupportedFeatureError` at the assignment | the native writes name, formula, comment and hidden only; a name read from a file has these as `None` |
 | A `DefinedName` (or `wb.defined_names` itself) changed after assignment or read (DN) | the change reaches the saved file; `wb.defined_names["x"] is defn` | a snapshot: the change does not reach the file; a new object each read | the rule of § "M2 scope" row 3b; assign again to change a name |
 | `hidden=False`; a file's `hidden="0"`; `del` of a name that formulas use (DN) | `hidden="0"` written; a file's `hidden="0"` reads as `False` | no attribute for `hidden=False`; a file's `hidden="0"` reads as `None`; the formulas that need a deleted name are stripped | the native holds `hidden` as a flag; the native strips what a removed name leaves undefined (ADR-0031 §3). A replace is in place, so the name keeps its position and its other attributes; names are written in the order the file has, not globals first |
+| A rule whose priority is taken: `Rule(priority=n)` with `n` used on the sheet, or the number upstream computes (`max_priority`: the count of the sheet's rules, loaded ones included, plus 1) when an explicit one holds it (CF, c103) | the duplicate is written | the next free number is used and set on the rule (`rule.priority` reads it) | the native refuses duplicate priorities (its rules and x14 rules share one number space) |
+| A rule changed after `conditional_formatting.add` (`rule.formula = …`, `rule.dxf.fill = …`), and any object read from `ws.conditional_formatting` (CF) | the change reaches the saved file (the list holds the objects) | the rule is written at the call; reads are snapshots | as row 3b; `ws.conditional_formatting[rng][0] is rule` is `False` |
+| A rule with a formula on another sheet, a `DifferentialStyle` with `alignment`, `protection` or `extLst`, `Rule.dxfId`, `extLst`, an attribute the rule's type does not write (`rank` on a `cellIs`), a `cellIs` without `operator`, a `containsText`/`beginsWith`/… or blank/error rule without exactly one formula, an `iconSet` with `percent`, `reverse=False` or `showValue=True`, a `dataBar` without a colour, a `colorScale` without one colour per threshold, `stopIfTrue=False`, a threshold whose `val` is a cell reference or that has `gte` (CF, c104) | written | `InvalidInputError` (other sheet) or `UnsupportedFeatureError`, nothing changed | the native writes the 2007 forms from its own model (it writes the text rules' formula itself, writes no `percent`, `reverse="0"` or explicit booleans) and refuses a formula on another sheet |
+| `PatternFill(fill_type='solid', …)` in a `DifferentialStyle` (CF, c100, c102, u52) | written as `patternType="solid"`; reads back `fill_type='solid'` | written without `patternType` (Excel's own form for a `dxf`: the native has no explicit-solid dxf fill); reads back `fill_type=None`, colours equal. A solid fill whose `fgColor` is not its `bgColor` raises `UnsupportedFeatureError` | Excel paints a patternless `dxf` fill from `bgColor`, so a different `fgColor` would show another colour than upstream's explicit `solid` |
+| `numFmt=NumberFormat(numFmtId=n, formatCode=…)` in a `DifferentialStyle` (CF) | written with that id | the code is written; the registry allocates the id (`numFmtId` is not kept) | an id is a registry detail; `formatCode` is what the cell shows |
+| A conditional format after `insert_rows`/`delete_rows`/`insert_cols`/`delete_cols` (CF, c105) | stays at its cells' old addresses | moves with its cells (the native, ADR-0018; owner decision 4 of 2026-12-27) | the "Structural edits and these features" rule |
+| `del ws.conditional_formatting[rng]`; a sheet with an x14 conditional format (an icon set with custom icons, a standalone data bar) read through `ws.conditional_formatting` (CF) | `del` removes the range; upstream drops the x14 rules on load | `UnsupportedFeatureError` at the access (the read, not the add, and not load) | no Journal op removes a rule yet; an x14 rule has no `Rule` form. A 2007 `dataBar` with an x14 extension reads as its base rule |
+| A conditional format whose `dxfId` names no differential style, from a file (CF) | `IndexError` at load | `UnsupportedFeatureError` at the first read of the sheet's conditional formatting (`add` still works) | the native reads such a rule as one with no format; the layer refuses to return it silently as unformatted |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
 (the layer renames the Journal's default sheet at creation); `create_sheet()` names `Sheet1`,
@@ -906,6 +914,17 @@ texts are kept below for the record.
   the range still read as rich (m2; upstream reads any `rPr`; the retry is one call per cell, only on that error).
   `move_range` (unit 8) must clear it as a structural edit.
   Known differences are in § 10.
+
+- **M3 CF (conditional formatting).** `ws.conditional_formatting` is a live view (`formatting/formatting.py`: `add`,
+  iteration, `[range]`, `len`, `bool`; `del` is unsupported); `ooxml_rs.openpyxl.formatting.rule` has upstream's `Rule`,
+  `FormatObject`, `ColorScale`, `DataBar`, `IconSet`, `ColorScaleRule`, `CellIsRule`, `FormulaRule`, `IconSetRule`,
+  `DataBarRule`, and `styles.differential.DifferentialStyle` (with `styles.numbers.NumberFormat`). Rust:
+  `Journal::add_conditional_format(sheet, range, &Rule, Option<DxfFormat>)` (the format's index is planned on the shadow before the
+  call; `AddDxf` and `AddConditionalFormat` are then logged as one call with that index, so an equal format is reused and a
+  refusal removes both) and `Journal::conditional_formats(sheet)` (typed: `CfRead`/`CfBlockRead`/`CfRuleRead`/`DxfRead`, each
+  rule's `dxfId` already resolved; no index leaves the crate's Python surface). No new Journal op kind. The priority is
+  upstream's number (`count of the sheet's standard rules + 1`, or the rule's own) moved to the next number no rule (x14
+  included) uses, and set on the rule. Differences are in § 10 (c100-c105, u45-u54).
 
 ## Sources
 

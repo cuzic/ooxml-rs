@@ -5,6 +5,7 @@
 //! locked with the GIL released (§11.1).
 
 mod cell_styles;
+mod cf; // ADR-0039 M3 CF
 mod document;
 mod errors;
 mod handles;
