@@ -16,6 +16,8 @@ default = ["parallel-deflate"]
 parallel-deflate = ["ooxml-core/parallel-deflate"]
 # Test hook for ADR-0003 §7.3: make an edit fail inside its apply phase.
 fault-injection = []
+# ADR-0040: internals and mutant switches for ooxml-xlsx-oracles. Not a stable API; never in a release build.
+test-support = []
 
 [dependencies]
 ooxml-core = { workspace = true }

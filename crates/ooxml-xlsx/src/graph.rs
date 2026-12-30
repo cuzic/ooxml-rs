@@ -14,7 +14,7 @@ const BUCKET_ROWS: u32 = 64;
 const MAX_BUCKETS: u32 = 64;
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Graph {
+pub struct Graph {
     /// The closure of the `Everything` formulas: the same for every edit, so
     /// it is computed once and reused until a formula is added (review
     /// R3-m4: a dependent spill anchor at the top-left otherwise makes every
@@ -45,7 +45,7 @@ pub(crate) struct Reverse {
     wide: Vec<(Rect, usize)>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Test-only work counter for `would_strip` (C3b): formulas the
     /// backward walk visits, writer-index entries it examines, and formulas
@@ -55,7 +55,7 @@ thread_local! {
 
 #[inline]
 fn count_work(_n: usize) {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     CONE_WORK.with(|w| w.set(w.get() + _n));
 }
 
@@ -191,8 +191,8 @@ pub(crate) fn precedents_of(
 impl Graph {
     /// Every edge by the formula's position (dead formulas skipped), sorted:
     /// the dependency graph as oracle 13 compares it, whole.
-    #[cfg(test)]
-    pub(crate) fn dump(&self, census: &Census) -> String {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn dump(&self, census: &Census) -> String {
         let at = |fid: usize| census.get(fid).map(|c| format!("{}!{}", c.sheet, c.at));
         let mut edges: Vec<String> = Vec::new();
         for (r, fid) in self.buckets.values().flatten().chain(self.wide.iter()) {

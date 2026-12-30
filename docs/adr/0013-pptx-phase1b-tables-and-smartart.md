@@ -141,6 +141,15 @@
     empty runs ignored on both sides; 587 node edits succeed and leave the
     cache consistent, every refusal leaves the package unchanged.
 
+- **Post-acceptance note (pg1, `set_cell_edge`):** `TableMut::set_cell_edge(r,
+  c, edge, &Line)` writes `edge` only on the cells of (r, c) — or of its
+  merged range — along that edge and leaves the neighbour across it
+  alone. It is the explicit exception to §3 ("a shared edge never
+  differs"): PptxGenJS writes each cell's `a:lnL/lnR/lnT/lnB`
+  independently and ADR-0037 M1 headings need differing edges (PowerPoint
+  resolves them). Validation and child order are those of `set_border`,
+  which is unchanged.
+
 - **Post-acceptance note (G2, table creation — the §1 "creating tables"
   deferred to Phase 2/3):** API: `SlideMut::add_table(rect, rows, cols)
   -> Result<ShapeMut>`; the returned handle supports `table_mut()` (whose

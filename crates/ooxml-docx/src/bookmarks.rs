@@ -244,6 +244,19 @@ impl Document {
         Err(invalid())
     }
 
+    /// Every `w:bookmarkStart/@w:name` in all stories (main, headers, footers,
+    /// notes, comments), story by story in document order. Includes `_GoBack`
+    /// and `_Toc…`; duplicates are repeated. Read-only.
+    pub fn bookmark_names(&self) -> Vec<String> {
+        self.stories()
+            .flat_map(|s| {
+                let mut found = vec![];
+                collect_bookmarks(self.story_root_node(s.index()), &mut found);
+                found
+            })
+            .collect()
+    }
+
     fn bookmark_scope(&mut self, name: &str) -> Result<BookmarkScope> {
         let name = bookmark_key(name);
         let mut used = BookmarkScope {
@@ -465,4 +478,13 @@ fn remove_marker(xml: &mut XmlDocument, path: &[usize]) -> Result<()> {
     remove!(
         Paragraph, Body, Header, Footer, Footnote, Endnote, Comment, Table, TableRow, TableCell, Hyperlink
     )
+}
+
+fn collect_bookmarks(node: &RawNode, out: &mut Vec<String>) {
+    if node.is(BOOKMARK_START) && let Some(n) = node.attr(NAME) {
+        out.push(n.to_owned());
+    }
+    for child in node.elements() {
+        collect_bookmarks(child, out);
+    }
 }

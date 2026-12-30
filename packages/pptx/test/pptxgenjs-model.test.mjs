@@ -1,35 +1,65 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import { validatePlan } from './plan-schema-validate.mjs';
 import { createPptxGenJS, PptxGenJSCompatError } from '../src/pptxgenjs/index.mjs';
 
 // plan.rs v1. Every object key is checked on the JSON actually crossing the boundary.
 const color = { rgb: true, scheme: true, alpha: true };
-const run = { text: true, sz: true, b: true, i: true, u: true, font: true, color };
+const link = { url: true, slide: true, tooltip: true };
+const run = { text: true, sz: true, b: true, i: true, u: true, font: true, color, link };
 const borderLine = { w: true, solid: color };
 const tableCell = {
   paragraphs: [{ align: true, level: true, runs: [run] }],
   margins: [true],
   borders: { left: borderLine, top: borderLine, right: borderLine, bottom: borderLine },
 };
+const shadowBody = { blur: true, distance: true, direction: true, color: { rgb: true }, alpha: true };
 const shape = {
-  kind: true, name: true, rect: { x: true, y: true, cx: true, cy: true },
-  geometry: { preset: true }, textBox: true, placeholder: { type: true, idx: true },
-  fill: { none: true, solid: color }, line: { w: true, solid: color },
+  kind: true, name: true, media: true, altText: true, rect: { x: true, y: true, cx: true, cy: true },
+  rot: true, flipH: true, flipV: true,
+  geometry: { preset: true, adj: [[true]] }, textBox: true, placeholder: { name: true, type: true, idx: true },
+  fill: { none: true, solid: color }, line: { w: true, solid: color, dash: true, head: true, tail: true },
+  link,
+  shadow: { outer: shadowBody, inner: shadowBody },
   body: { anchor: true, insets: [true], wrap: true, autofit: true },
-  paragraphs: [{ align: true, level: true, runs: [run] }],
+  paragraphs: [{
+    align: true, level: true,
+    bullet: { none: true, char: { char: true, sizePct: true }, autoNum: { scheme: true, startAt: true } },
+    spaceBefore: { points: true, percent: true }, spaceAfter: { points: true, percent: true },
+    lineSpacing: { points: true, percent: true }, tabStops: [{ pos: true, algn: true }],
+    marL: true, indent: true, runs: [run],
+  }],
   grid: [true], rowHeights: [true], rows: [{ cells: [tableCell] }],
 };
 const schema = {
-  version: true, base: { sha256: true }, created: true,
+  version: true, base: { sha256: true }, created: true, media: [{ kind: true, len: true }],
   presentation: {
-    slideSize: { cx: true, cy: true },
+    slideSize: { cx: true, cy: true }, rtl: true,
     props: { author: true, company: true, subject: true, title: true, revision: true },
+    themeFonts: { major: true, minor: true },
   },
+  sections: [{ title: true }],
   slides: [{
-    layout: { existing: { master: true, layout: true, name: true, part: true } },
-    hidden: true, notes: true, objects: [shape],
+    layout: { defined: true, existing: { master: true, layout: true, name: true, part: true } },
+    hidden: true, background: { solid: color, image: { media: true } },
+    slideNumber: {
+      rect: { x: true, y: true, cx: true, cy: true }, align: true,
+      body: { anchor: true, insets: [true] },
+      run: { sz: true, b: true, color, font: true },
+    },
+    notes: true, section: { new: true, existing: true, name: true }, objects: [shape],
   }],
 };
+
+schema.layouts = [{
+  name: true, objects: [shape], background: schema.slides[0].background, slideNumber: schema.slides[0].slideNumber,
+  placeholders: [{ name: true, kind: true, rect: shape.rect, prompt: true }],
+}];
 
 function verify(value, allowed) {
   if (value === null || typeof value !== 'object') return;
@@ -56,19 +86,22 @@ const blankDeckInfo = {
 
 function fixture(build = () => Uint8Array.of(10, 0, 255, 42).subarray(1, 3)) {
   const plans = [];
+  const compressedFlags = [];
   const PptxGenJS = createPptxGenJS({
     blankDeckInfo,
-    build(base, json) {
+    build(base, json, compressed) {
       assert.equal(base, null);
       const plan = JSON.parse(json);
       verify(plan, schema);
+      validatePlan(plan);
       plans.push(plan);
+      compressedFlags.push(compressed);
       return build();
     },
   }, () => new Date('2026-12-26T10:30:00.999+01:00'));
   const pres = new PptxGenJS();
   return {
-    pres, plans,
+    pres, plans, compressedFlags,
     async plan() {
       await pres.write('uint8array');
       return plans.at(-1);
@@ -87,9 +120,10 @@ function expected(object) {
         company: 'PptxGenJS', author: 'PptxGenJS', revision: '1',
       },
     },
+    sections: [],
     slides: [{
       layout: { existing: { master: 0, layout: 6, name: 'Blank', part: '/ppt/slideLayouts/slideLayout7.xml' } },
-      hidden: false, notes: null, objects: [object],
+      hidden: false, background: null, slideNumber: null, notes: null, section: null, objects: [object],
     }],
   };
 }
@@ -243,10 +277,10 @@ function refusal(code, api, option) {
   };
 }
 
-// src/pptxgen.ts:640,742; src/slide.ts:146-244
+// src/pptxgen.ts:640,742; src/slide.ts:86-92,146-244
 for (const [scope, names] of [
-  ['pres', ['rtlMode', 'theme', 'addSection', 'defineSlideMaster']],
-  ['slide', ['background', 'slideNumber', 'addImage', 'addTable', 'addChart', 'addMedia']],
+  ['pres', ['defineSlideMaster']],
+  ['slide', ['bkgd', 'addTable', 'addChart', 'addMedia']],
 ]) {
   for (const name of names) test('refuse ' + scope + '.' + name, async () => {
     const { pres, plan } = fixture();
@@ -263,16 +297,15 @@ test('reject unknown options and invalid values atomically', async () => {
   const { pres, plan } = fixture();
   const slide = pres.addSlide().addText('kept');
   const before = await plan();
-  for (const key of ['masterName', 'sectionTitle']) {
-    assert.throws(() => pres.addSlide({ [key]: 'A' }), refusal('UNSUPPORTED_OPTION', 'pres.addSlide', key));
-  }
-  for (const key of ['bullet', 'shadow', 'lang', 'strike', 'isTextBox', 'constructor']) {
+  assert.throws(() => pres.addSlide({ masterName: 'A' }), refusal('UNSUPPORTED_OPTION', 'pres.addSlide', 'masterName'));
+  assert.throws(() => pres.addSlide({ sectionTitle: 'A' }), refusal('NOT_FOUND', 'pres.addSlide', 'sectionTitle'));
+  for (const key of ['lang', 'strike', 'isTextBox', 'constructor']) {
     assert.throws(() => slide.addText('bad', { [key]: false }), refusal('UNSUPPORTED_OPTION', 'slide.addText', key));
   }
-  for (const key of ['rectRadius', 'rotate', 'flipH', 'flipV', 'shadow', 'hyperlink']) {
+  for (const key of ['glow']) {
     assert.throws(() => slide.addShape('rect', { [key]: 1 }), refusal('UNSUPPORTED_OPTION', 'slide.addShape', key));
   }
-  for (const key of ['dashType', 'beginArrowType', 'endArrowType']) {
+  for (const key of ['type', 'transparency']) {
     assert.throws(() => slide.addShape('line', { line: { [key]: 'x' } }),
       refusal('UNSUPPORTED_OPTION', 'slide.addShape', 'line.' + key));
   }
@@ -285,7 +318,6 @@ test('reject unknown options and invalid values atomically', async () => {
   assert.throws(() => slide.addShape('rect', { fill: { color: 'bad' } }),
     refusal('INVALID_VALUE', 'slide.addShape', 'fill.color'));
   assert.throws(() => { pres.layout = 'bad'; }, refusal('INVALID_VALUE', 'pres.layout'));
-  await assert.rejects(pres.write({ compression: false }), refusal('UNSUPPORTED_OPTION', 'pres.write', 'compression'));
   assert.deepEqual(await plan(), before);
 });
 
@@ -705,4 +737,1486 @@ test('addTable rejects a zero default frame before recording (src/gen-objects.ts
   assert.throws(() => slide.addTable(headingRows()),
     refusal('INVALID_VALUE', 'slide.addTable', 'w'));
   assert.deepEqual(await plan(), before);
+});
+
+// src/slide.ts:108-112; src/gen-utils.ts:188-214; src/gen-xml.ts:89-97
+test('slide background plan', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  assert.equal(slide.background, null);
+  slide.background = { color: '#aabbcc', transparency: 25 };
+  assert.deepEqual(slide.background, { color: '#aabbcc', transparency: 25 });
+  pres.addSlide().background = { color: 'accent1' };
+  assert.deepEqual((await plan()).slides.map(s => s.background), [
+    { solid: { rgb: 'AABBCC', alpha: 75000 } },
+    { solid: { scheme: 'accent1' } },
+  ]);
+});
+
+// src/slide.ts:108-112; src/gen-objects.ts:1142-1176
+test('slide background refusals record nothing', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  slide.background = { color: 'FF0000' };
+  const before = await plan();
+  for (const key of ['type', 'alpha', 'fill', 'src']) {
+    assert.throws(() => { slide.background = { color: 'FF0000', [key]: 'x' }; },
+      refusal('UNSUPPORTED_OPTION', 'slide.background', key));
+  }
+  for (const value of ['FF0000', 42, []]) {
+    assert.throws(() => { slide.background = value; },
+      refusal('INVALID_VALUE', 'slide.background', 'options'));
+  }
+  assert.throws(() => { slide.background = { transparency: 10 }; },
+    refusal('INVALID_VALUE', 'slide.background', 'color'));
+  assert.throws(() => { slide.background = { color: 'red' }; },
+    refusal('INVALID_VALUE', 'slide.background', 'color'));
+  assert.throws(() => { slide.background = { color: 'FF0000', transparency: 101 }; },
+    refusal('INVALID_VALUE', 'slide.background', 'transparency'));
+  assert.deepEqual(slide.background, { color: 'FF0000' });
+  assert.deepEqual(await plan(), before);
+});
+
+// src/gen-xml.ts:698-749
+test('slide number defaults', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  assert.equal(slide.slideNumber, null);
+  slide.slideNumber = {};
+  assert.deepEqual(slide.slideNumber, {});
+  assert.deepEqual((await plan()).slides[0].slideNumber, {
+    rect: { x: 0, y: 0, cx: 800000, cy: 300000 }, align: 'l', body: {}, run: { b: false },
+  });
+});
+
+// src/gen-xml.ts:746 writes b="0" when bold is falsy or missing.
+test('slide number preserves explicit non-bold', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().slideNumber = { bold: false };
+  pres.addSlide().slideNumber = {};
+  assert.deepEqual((await plan()).slides.map(s => s.slideNumber.run), [
+    { b: false },
+    { b: false },
+  ]);
+});
+
+// src/gen-xml.ts:710-747
+test('slide number options resolve like upstream', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().slideNumber = {
+    x: 1, y: '50%', w: '50%', h: 2, align: 'center', bold: true,
+    color: 'tx1', fontFace: 'Arial', fontSize: 14, margin: 1, valign: 'bottom',
+  };
+  assert.deepEqual((await plan()).slides[0].slideNumber, {
+    rect: { x: 914400, y: 2571750, cx: 4572000, cy: 1828800 },
+    align: 'ctr', body: { anchor: 'b', insets: [12700, 12700, 12700, 12700] },
+    run: { sz: 1400, b: true, color: { scheme: 'tx1' }, font: 'Arial' },
+  });
+});
+
+// src/gen-xml.ts:710-711,718-728
+test('slide number zero sizes and TRBL margin order', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().slideNumber = { w: 0, h: 0, margin: [1, 2, 3, 4] };
+  const sn = (await plan()).slides[0].slideNumber;
+  assert.deepEqual(sn.rect, { x: 0, y: 0, cx: 800000, cy: 300000 });
+  assert.deepEqual(sn.body.insets, [50800, 12700, 25400, 38100]);
+  const { pres: pres2, plan: plan2 } = fixture();
+  pres2.addSlide().slideNumber = { margin: [1] };
+  assert.deepEqual((await plan2()).slides[0].slideNumber.body.insets, [0, 12700, 0, 0]);
+});
+
+// src/slide.ts:108-112,146-150: assigning null clears the setting.
+test('null clears slide background and slide number', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.background = { color: 'FF0000' };
+  slide.slideNumber = { x: 1 };
+  slide.background = null;
+  slide.slideNumber = null;
+  assert.equal(slide.background, null);
+  assert.equal(slide.slideNumber, null);
+  const [{ background, slideNumber }] = (await plan()).slides;
+  assert.deepEqual([background, slideNumber], [null, null]);
+});
+
+// src/gen-xml.ts:710-711,734: empty strings are falsy upstream, so unset.
+test('slide number empty w, h and fontFace behave as missing', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().slideNumber = { w: '', h: '', fontFace: '' };
+  pres.addSlide().slideNumber = { fontFace: '', color: 'FF0000' };
+  const [a, b] = (await plan()).slides.map(s => s.slideNumber);
+  assert.deepEqual(a.rect, { x: 0, y: 0, cx: 800000, cy: 300000 });
+  assert.deepEqual(a.run, { b: false });
+  assert.deepEqual(b.run, { sz: 1200, b: false, color: { rgb: 'FF0000' } });
+});
+
+// src/gen-xml.ts:734-735
+test('slide number zero font size behaves as missing', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().slideNumber = { fontSize: 0, color: 'FF0000' };
+  pres.addSlide().slideNumber = { fontSize: 0 };
+  assert.deepEqual((await plan()).slides.map(s => s.slideNumber.run), [
+    { sz: 1200, b: false, color: { rgb: 'FF0000' } },
+    { b: false },
+  ]);
+});
+
+// TextBaseProps options the sldNum output ignores (src/gen-xml.ts:698-749)
+test('slide number refusals record nothing', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  slide.slideNumber = { x: 1 };
+  const before = await plan();
+  for (const key of ['italic', 'transparency', 'underline', 'highlight', 'lang', 'breakLine',
+                     'bullet', 'softBreakBefore', 'tabStops', 'textDirection', 'strike']) {
+    assert.throws(() => { slide.slideNumber = { [key]: 1 }; },
+      refusal('UNSUPPORTED_OPTION', 'slide.slideNumber', key));
+  }
+  for (const [key, value] of [['align', 'justify'], ['align', 'constructor'], ['align', ['left']],
+                              ['valign', 'top '], ['bold', 'yes'],
+                              ['fontFace', 42], ['fontSize', -1], ['fontSize', 'big'],
+                              ['color', 'red'], ['margin', -1], ['margin', [1, 2, 3, 4, 5]],
+                              ['margin', 'x'], ['x', null]]) {
+    assert.throws(() => { slide.slideNumber = { [key]: value }; },
+      refusal('INVALID_VALUE', 'slide.slideNumber', key));
+  }
+  assert.throws(() => { slide.slideNumber = 'x'; },
+    refusal('INVALID_VALUE', 'slide.slideNumber', 'options'));
+  assert.deepEqual(slide.slideNumber, { x: 1 });
+  assert.deepEqual(await plan(), before);
+});
+
+// src/pptxgen.ts:679; src/gen-xml.ts:710-711
+test('slide number captures options and layout at assignment', async () => {
+  const { pres, plan } = fixture();
+  const margin = [1, 2, 3, 4];
+  const input = { x: '50%', margin };
+  const slide = pres.addSlide();
+  pres.layout = 'LAYOUT_WIDE';
+  slide.slideNumber = input;
+  input.x = '10%';
+  margin[0] = 9;
+  const sn = (await plan()).slides[0].slideNumber;
+  assert.equal(sn.rect.x, 4572000);
+  assert.deepEqual(sn.body.insets, [50800, 12700, 25400, 38100]);
+  assert.deepEqual(slide.slideNumber, { x: '50%', margin: [1, 2, 3, 4] });
+});
+
+// Upstream serializes the getter object itself at export (src/slide.ts:80-154),
+// while this API normalizes at assignment; the getters return the assigned
+// options deeply frozen so reads cannot diverge from the written deck.
+test('slide background and slide number getters are deeply immutable', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.background = { color: 'FF0000' };
+  slide.slideNumber = { x: 1, margin: [1, 2, 3, 4] };
+  const before = await plan();
+  assert.ok(Object.isFrozen(slide.background));
+  assert.ok(Object.isFrozen(slide.slideNumber));
+  assert.ok(Object.isFrozen(slide.slideNumber.margin));
+  assert.throws(() => { slide.background.color = '000000'; }, TypeError);
+  assert.throws(() => { slide.slideNumber.color = '000000'; }, TypeError);
+  assert.throws(() => { slide.slideNumber.margin[0] = 9; }, TypeError);
+  assert.throws(() => { slide.slideNumber.margin.push(5); }, TypeError);
+  assert.deepEqual(slide.background, { color: 'FF0000' });
+  assert.deepEqual(slide.slideNumber, { x: 1, margin: [1, 2, 3, 4] });
+  assert.deepEqual(await plan(), before);
+});
+
+async function shp(preset, opts) {
+  const { pres, plan } = fixture();
+  pres.addSlide().addShape(preset, opts);
+  return (await plan()).slides[0].objects[0];
+}
+
+// src/gen-xml.ts:489-490; values 0.0-1.0 per core-interfaces.ts:681
+test('rectRadius scales by the smaller side', async () => {
+  assert.deepEqual((await shp('roundRect', { x: 0, y: 0, w: 1, h: 1, rectRadius: 1 })).geometry,
+    { preset: 'roundRect', adj: [['adj', 100000]] });
+  assert.deepEqual((await shp('roundRect', { x: 0, y: 0, w: 3, h: 1.5, rectRadius: 1 })).geometry,
+    { preset: 'roundRect', adj: [['adj', 66667]] });
+  assert.deepEqual((await shp('roundRect', { rectRadius: 0 })).geometry, { preset: 'roundRect' });
+  assert.deepEqual((await text({ shape: 'roundRect', w: 2, h: 2, rectRadius: 0.5 })).geometry,
+    { preset: 'roundRect', adj: [['adj', 25000]] });
+});
+
+// src/gen-xml.ts:489-490 writes the same guide for shapes and text.
+test('rectRadius uses the adj guide on round1Rect for shapes and text', async () => {
+  const options = { w: 2, h: 1, rectRadius: 0.1 };
+  const expected = { preset: 'round1Rect', adj: [['adj', 10000]] };
+  assert.deepEqual((await shp('round1Rect', options)).geometry, expected);
+  assert.deepEqual((await text({ ...options, shape: 'round1Rect' })).geometry, expected);
+});
+
+for (const method of ['addShape', 'addText']) {
+  test(method + ' rejects rectRadius adjustments outside i64 before recording', async () => {
+    const { pres, plan } = fixture();
+    const slide = pres.addSlide().addText('kept');
+    const before = await plan();
+    for (const rectRadius of [1e14, 2 ** 63 / 100000]) {
+      const options = { w: 1, h: 1, rectRadius };
+      assert.throws(() => method === 'addShape'
+        ? slide.addShape('roundRect', options)
+        : slide.addText('x', { ...options, shape: 'roundRect' }),
+        refusal('INVALID_VALUE', 'slide.' + method, 'rectRadius'));
+      assert.deepEqual(await plan(), before);
+    }
+  });
+}
+
+test('rectRadius is refused without an adj guide and for unusable values', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  const before = await plan();
+  assert.throws(() => slide.addShape('rect', { rectRadius: 1 }),
+    refusal('INVALID_VALUE', 'slide.addShape', 'rectRadius'));
+  assert.throws(() => slide.addText('x', { shape: 'round2DiagRect', rectRadius: 0.1 }),
+    refusal('INVALID_VALUE', 'slide.addText', 'rectRadius'));
+  for (const rectRadius of [-1, '1', NaN, true]) {
+    assert.throws(() => slide.addShape('roundRect', { rectRadius }),
+      refusal('INVALID_VALUE', 'slide.addShape', 'rectRadius'));
+  }
+  assert.throws(() => slide.addShape('roundRect', { w: 0, h: 0, rectRadius: 1 }),
+    refusal('INVALID_VALUE', 'slide.addShape', 'rectRadius'));
+  assert.deepEqual(await plan(), before);
+});
+
+// src/gen-utils.ts:97-99; src/gen-xml.ts:153-155
+test('rotate, flipH and flipV', async () => {
+  assert.equal((await shp('rect', { rotate: 45 })).rot, 2700000);
+  assert.equal((await shp('rect', { rotate: 361 })).rot, 60000);
+  assert.equal((await shp('rect', { rotate: -90 })).rot, -5400000);
+  assert.deepEqual(await shp('rect', { rotate: 0, flipH: false, flipV: false }), await shp('rect', {}));
+  const flipped = await shp('rect', { flipH: true, flipV: true });
+  assert.deepEqual([flipped.flipH, flipped.flipV], [true, true]);
+  assert.deepEqual((await text({ rotate: 90, flipH: true })).rot, 5400000);
+  const { pres } = fixture();
+  const slide = pres.addSlide();
+  for (const rotate of ['45', NaN, null, 1e10, true]) {
+    assert.throws(() => slide.addShape('rect', { rotate }),
+      refusal('INVALID_VALUE', 'slide.addShape', 'rotate'));
+  }
+  for (const key of ['flipH', 'flipV']) {
+    assert.throws(() => slide.addShape('rect', { [key]: 1 }),
+      refusal('INVALID_VALUE', 'slide.addShape', key));
+  }
+});
+
+// src/gen-objects.ts:684-692; src/gen-xml.ts:511-513
+test('line dash and arrowheads keep shape defaults', async () => {
+  assert.deepEqual((await shp('line', { line: { color: 'FF0000', width: 1, dashType: 'lgDash' } })).line,
+    { w: 12700, solid: { rgb: 'FF0000' }, dash: 'lgDash' });
+  assert.deepEqual((await shp('line', { line: { beginArrowType: 'diamond', endArrowType: 'oval' } })).line,
+    { w: 12700, solid: { rgb: '333333' }, head: 'diamond', tail: 'oval' });
+  assert.deepEqual((await text({ line: { color: 'FF0000', width: 2, dashType: 'dash' } })).line,
+    { w: 25400, solid: { rgb: 'FF0000' }, dash: 'dash' });
+  for (const dashType of ['solid', 'dash', 'dashDot', 'lgDash', 'lgDashDot', 'lgDashDotDot', 'sysDash', 'sysDot']) {
+    assert.equal((await shp('rect', { line: { dashType } })).line.dash, dashType);
+  }
+  for (const arrow of ['none', 'arrow', 'diamond', 'oval', 'stealth', 'triangle']) {
+    const line = (await shp('rect', { line: { beginArrowType: arrow, endArrowType: arrow } })).line;
+    assert.deepEqual([line.head, line.tail], [arrow, arrow]);
+  }
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  const before = await plan();
+  assert.throws(() => slide.addShape('rect', { line: { dashType: 'dot' } }),
+    refusal('INVALID_VALUE', 'slide.addShape', 'line.dashType'));
+  assert.throws(() => slide.addShape('rect', { line: { beginArrowType: 'square' } }),
+    refusal('INVALID_VALUE', 'slide.addShape', 'line.beginArrowType'));
+  assert.throws(() => slide.addShape('rect', { line: { endArrowType: '' } }),
+    refusal('INVALID_VALUE', 'slide.addShape', 'line.endArrowType'));
+  assert.throws(() => slide.addText('bad', { line: { dashType: 'dash' } }),
+    refusal('UNSUPPORTED_OPTION', 'slide.addText', 'line'));
+  assert.deepEqual(await plan(), before);
+});
+
+// src/gen-utils.ts:242-272; src/gen-xml.ts:519-531; src/core-enums.ts:31
+test('shadow defaults, explicit values and falsy substitution', async () => {
+  const body = { blur: 101600, distance: 50800, direction: 16200000, color: { rgb: '000000' }, alpha: 75000 };
+  assert.deepEqual((await shp('rect', { shadow: { type: 'outer' } })).shadow, { outer: body });
+  assert.deepEqual((await shp('rect', { shadow: { type: 'inner' } })).shadow, { inner: body });
+  assert.ok(!Object.hasOwn(await shp('rect', { shadow: { type: 'none' } }), 'shadow'));
+  const disabled = { type: 'none', color: '#abcdef', angle: 90, blur: 2, offset: 1, opacity: 0.5 };
+  assert.ok(!Object.hasOwn(await shp('rect', { shadow: disabled }), 'shadow'));
+  assert.ok(!Object.hasOwn(await text({ shadow: disabled }), 'shadow'));
+  assert.deepEqual((await shp('rect', {
+    shadow: { type: 'outer', blur: 20, offset: 20, angle: 320, opacity: 0.5, color: '#ff0000' },
+  })).shadow, { outer: {
+    blur: 254000, distance: 254000, direction: 19200000, color: { rgb: 'FF0000' }, alpha: 50000,
+  } });
+  assert.deepEqual((await shp('rect', {
+    shadow: { type: 'outer', blur: 0, offset: 0, angle: 0, opacity: 0 },
+  })).shadow, { outer: body });
+  assert.equal((await shp('rect', { shadow: { type: 'outer', angle: 90.4 } })).shadow.outer.direction, 5424000);
+  assert.equal((await shp('rect', { shadow: { type: 'outer', angle: 90.5 } })).shadow.outer.direction, 5430000);
+  assert.equal((await shp('rect', { shadow: { type: 'outer', angle: 45.5 } })).shadow.outer.direction, 2730000);
+  assert.equal((await shp('rect', { shadow: { type: 'outer', angle: 0.4 } })).shadow.outer.direction, 24000);
+  assert.equal((await shp('rect', { shadow: { type: 'outer', angle: 0.5 } })).shadow.outer.direction, 30000);
+  // addText goes through correctShadowOptions: round first, then the 270 default.
+  assert.equal((await text({ shadow: { type: 'outer', angle: 0.4 } })).shadow.outer.direction, 16200000);
+  assert.equal((await text({ shadow: { type: 'outer', angle: 0.5 } })).shadow.outer.direction, 60000);
+  assert.equal((await text({ shadow: { type: 'outer', angle: 45.5 } })).shadow.outer.direction, 2760000);
+  assert.deepEqual((await text({ shadow: { type: 'inner', opacity: 1 } })).shadow,
+    { inner: { ...body, alpha: 100000 } });
+});
+
+// src/gen-utils.ts:242-272: warned values are refused instead of substituted.
+test('shadow refusals are atomic', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  const before = await plan();
+  for (const value of [{}, { type: 'drop' }]) {
+    assert.throws(() => slide.addShape('rect', { shadow: value }),
+      refusal('INVALID_VALUE', 'slide.addShape', 'shadow.type'));
+  }
+  assert.throws(() => slide.addShape('rect', { shadow: { type: 'outer', rotateWithShape: true } }),
+    refusal('UNSUPPORTED_OPTION', 'slide.addShape', 'shadow.rotateWithShape'));
+  for (const [key, values] of [
+    ['shadow.blur', [-1, 'x', NaN, 3e9]], ['shadow.offset', [-2, true]], ['shadow.opacity', [-0.1, 1.5, '0.5']],
+    ['shadow.angle', [-1, 360, 359.6, '90', NaN]], ['shadow.color', ['accent1', 'red', '#12345', 0xFF0000, false, null, 0, '', NaN]],
+  ]) {
+    for (const value of values) {
+      assert.throws(() => slide.addShape('rect', { shadow: { type: 'outer', [key.slice(7)]: value } }),
+        refusal('INVALID_VALUE', 'slide.addShape', key));
+      const shadow = { type: 'none', [key.slice(7)]: value };
+      assert.throws(() => slide.addShape('rect', { shadow }),
+        refusal('INVALID_VALUE', 'slide.addShape', key));
+      assert.throws(() => slide.addText('rejected', { shadow }),
+        refusal('INVALID_VALUE', 'slide.addText', key));
+    }
+  }
+  for (const shadow of ['x', [], 0]) {
+    assert.throws(() => slide.addShape('rect', { shadow }),
+      refusal('INVALID_VALUE', 'slide.addShape', 'shadow.'));
+  }
+  assert.deepEqual(await plan(), before);
+});
+
+// src/gen-xml.ts:887-935; src/core-enums.ts:16,760
+test('bullet true, false, and the default object form', async () => {
+  const on = await text({ bullet: true });
+  assert.deepEqual(on.paragraphs[0].bullet, { char: { char: '•', sizePct: 100000 } });
+  assert.deepEqual([on.paragraphs[0].marL, on.paragraphs[0].indent], [342900, -342900]);
+  const off = await text({ bullet: false });
+  assert.deepEqual(off.paragraphs[0].bullet, { none: true });
+  assert.deepEqual([off.paragraphs[0].marL, off.paragraphs[0].indent], [0, 0]);
+  const empty = await text({ bullet: {} });
+  assert.deepEqual(empty.paragraphs[0].bullet, on.paragraphs[0].bullet);
+  assert.deepEqual([empty.paragraphs[0].marL, empty.paragraphs[0].indent], [342900, -342900]);
+  const omitted = await text({});
+  assert.ok(!Object.hasOwn(omitted.paragraphs[0], 'bullet'));
+  assert.ok(!Object.hasOwn(omitted.paragraphs[0], 'marL'));
+  assert.ok(!Object.hasOwn(omitted.paragraphs[0], 'indent'));
+});
+
+// src/gen-xml.ts:890-896; types/index.d.ts:1127-1150
+test('numbered bullets default the scheme and start', async () => {
+  const numbered = await text({ bullet: { type: 'number' } });
+  assert.deepEqual(numbered.paragraphs[0].bullet, { autoNum: { scheme: 'arabicPeriod', startAt: 1 } });
+  const upper = await text({ bullet: { type: 'NUMBER', style: 'romanUcPeriod', startAt: 5 } });
+  assert.deepEqual(upper.paragraphs[0].bullet, { autoNum: { scheme: 'romanUcPeriod', startAt: 5 } });
+  const textStart = await text({ bullet: { type: 'number', startAt: '10' } });
+  assert.equal(textStart.paragraphs[0].bullet.autoNum.startAt, 10);
+  const maxed = await text({ bullet: { type: 'number', startAt: 32767 } });
+  assert.equal(maxed.paragraphs[0].bullet.autoNum.startAt, 32767);
+  assert.equal((await text({ bullet: { type: 'number', startAt: 0 } })).paragraphs[0].bullet.autoNum.startAt, 1);
+  for (const startAt of [32768, 5.5, '', 'x']) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { type: 'number', startAt } }),
+      refusal('INVALID_VALUE', 'slide.addText', 'bullet.startAt'));
+  }
+  for (const style of ['bogus', '', 5]) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { type: 'number', style } }),
+      refusal('INVALID_VALUE', 'slide.addText', 'bullet.style'));
+  }
+  assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { type: 'bullet' } }),
+    refusal('INVALID_VALUE', 'slide.addText', 'bullet.type'));
+});
+
+// types/index.d.ts:1127-1143; ST_TextAutonumberScheme has 25 more names.
+test('every autonumber scheme reaches the plan', async () => {
+  const documented = 'alphaLcParenBoth alphaLcParenR alphaLcPeriod alphaUcParenBoth alphaUcParenR alphaUcPeriod arabicParenBoth arabicParenR arabicPeriod arabicPlain romanLcParenBoth romanLcParenR romanLcPeriod romanUcParenBoth romanUcParenR romanUcPeriod'.split(' ');
+  const extended = ['thaiNumPeriod', 'hindiNumPeriod', 'ea1ChsPeriod', 'arabic1Minus', 'hebrew2Minus', 'circleNumWdBlackPlain'];
+  for (const style of [...documented, ...extended]) {
+    const obj = await text({ bullet: { type: 'number', style } });
+    assert.equal(obj.paragraphs[0].bullet.autoNum.scheme, style);
+  }
+});
+
+// src/gen-xml.ts:897-921; types/index.d.ts:1114,1158
+test('character and deprecated code bullets', async () => {
+  const pointer = await text({ bullet: { characterCode: '25BA' } });
+  assert.deepEqual(pointer.paragraphs[0].bullet, { char: { char: '►', sizePct: 100000 } });
+  const check = await text({ bullet: { code: '2713' } });
+  assert.deepEqual(check.paragraphs[0].bullet, { char: { char: '✓', sizePct: 100000 } });
+  for (const characterCode of ['xyz', '202', '20222', 0x2022, 'D800', '0000', 'FFFE']) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { characterCode } }),
+      refusal('INVALID_VALUE', 'slide.addText', 'bullet.characterCode'));
+  }
+  assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { code: 'nope' } }),
+    refusal('INVALID_VALUE', 'slide.addText', 'bullet.code'));
+});
+
+// src/gen-xml.ts:888,892-893,906-907,919-920,923-924,928-929; src/gen-utils.ts:87-90
+test('bullet indent scales marL with the level', async () => {
+  const custom = await text({ bullet: { indent: 10 } });
+  assert.deepEqual(custom.paragraphs[0].bullet, { char: { char: '•', sizePct: 100000 } });
+  assert.deepEqual([custom.paragraphs[0].marL, custom.paragraphs[0].indent], [127000, -127000]);
+  const leveled = await text({ bullet: true, indentLevel: 2 });
+  assert.deepEqual([leveled.paragraphs[0].marL, leveled.paragraphs[0].indent], [1028700, -342900]);
+  const both = await text({ bullet: { indent: 10 }, indentLevel: 1 });
+  assert.deepEqual([both.paragraphs[0].marL, both.paragraphs[0].indent], [254000, -127000]);
+  const plain = await text({ indentLevel: 3 });
+  assert.equal(plain.paragraphs[0].level, 3);
+  assert.ok(!Object.hasOwn(plain.paragraphs[0], 'marL'));
+  assert.deepEqual((await text({ bullet: { indent: 0 } })).paragraphs[0].marL, 342900);
+  for (const indent of [-1, 'abc', NaN]) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { indent } }),
+      refusal('INVALID_VALUE', 'slide.addText', 'bullet.indent'));
+  }
+  // 448 pt at level 8 and 4032 pt at level 0 are the marL bound exactly.
+  assert.equal((await text({ bullet: { indent: 448 }, indentLevel: 8 })).paragraphs[0].marL, 51206400);
+  assert.equal((await text({ bullet: { indent: 4032 } })).paragraphs[0].marL, 51206400);
+  assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { indent: 449 }, indentLevel: 8 }),
+    refusal('INVALID_VALUE', 'slide.addText', 'bullet.indent'));
+  assert.throws(() => fixture().pres.addSlide().addText([{ text: 'x', options: { bullet: { indent: 5000 } } }]),
+    refusal('INVALID_VALUE', 'slide.addText', 'text[0].options.bullet.indent'));
+});
+
+// src/gen-xml.ts:871-874
+test('indent levels round-trip and zero is omitted', async () => {
+  assert.equal((await text({ indentLevel: 8 })).paragraphs[0].level, 8);
+  assert.ok(!Object.hasOwn((await text({ indentLevel: 0 })).paragraphs[0], 'level'));
+  assert.equal((await text({ indentLevel: '4' })).paragraphs[0].level, 4);
+  for (const indentLevel of [-1, 9, 2.5, '', 'x', NaN]) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { indentLevel }),
+      refusal('INVALID_VALUE', 'slide.addText', 'indentLevel'));
+  }
+});
+
+// src/gen-xml.ts:877-882
+test('paragraph spacing converts points and refuses the rest', async () => {
+  const obj = await text({ paraSpaceBefore: 12, paraSpaceAfter: '6' });
+  assert.deepEqual(obj.paragraphs[0].spaceBefore, { points: 1200 });
+  assert.deepEqual(obj.paragraphs[0].spaceAfter, { points: 600 });
+  assert.deepEqual((await text({ paraSpaceBefore: 1584 })).paragraphs[0].spaceBefore, { points: 158400 });
+  const zero = (await text({ paraSpaceBefore: 0, paraSpaceAfter: 0, lineSpacing: 0, lineSpacingMultiple: 0 })).paragraphs[0];
+  for (const key of ['spaceBefore', 'spaceAfter', 'lineSpacing']) assert.ok(!Object.hasOwn(zero, key));
+  for (const [key, value] of [
+    ['paraSpaceBefore', -1], ['paraSpaceBefore', 1584.01],
+    ['paraSpaceBefore', 0.001], ['paraSpaceBefore', 'x'], ['paraSpaceBefore', true],
+    ['paraSpaceAfter', NaN],
+  ]) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { [key]: value }),
+      refusal('INVALID_VALUE', 'slide.addText', key));
+  }
+});
+
+// src/gen-xml.ts:865-869; src/gen-objects.ts:1063-1064
+test('line spacing prefers points over multiples', async () => {
+  assert.deepEqual((await text({ lineSpacing: 28 })).paragraphs[0].lineSpacing, { points: 2800 });
+  assert.deepEqual((await text({ lineSpacingMultiple: 1.5 })).paragraphs[0].lineSpacing, { percent: 150000 });
+  assert.deepEqual(
+    (await text({ lineSpacing: 28, lineSpacingMultiple: 1.5 })).paragraphs[0].lineSpacing, { points: 2800 });
+  assert.deepEqual((await text({ lineSpacingMultiple: 132 })).paragraphs[0].lineSpacing, { percent: 13200000 });
+  for (const [key, value] of [
+    ['lineSpacing', 1584.01],
+    ['lineSpacingMultiple', 132.01], ['lineSpacingMultiple', 132.00001], ['lineSpacingMultiple', 'x'],
+    ['lineSpacingMultiple', true],
+  ]) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { [key]: value }),
+      refusal('INVALID_VALUE', 'slide.addText', key));
+  }
+});
+
+// src/gen-xml.ts:937-941; src/gen-utils.ts:74-80; types/index.d.ts:1222
+test('tab stops default, convert, and bound their inputs', async () => {
+  const obj = await text({ tabStops: [{ position: 1 }, { position: 3 }] });
+  assert.deepEqual(obj.paragraphs[0].tabStops, [{ pos: 914400, algn: 'l' }, { pos: 2743200, algn: 'l' }]);
+  const defaults = await text({ tabStops: [{}] });
+  assert.deepEqual(defaults.paragraphs[0].tabStops, [{ pos: 914400, algn: 'l' }]);
+  assert.deepEqual((await text({ tabStops: [{ position: 100 }] })).paragraphs[0].tabStops, [{ pos: 91440000, algn: 'l' }]);
+  assert.deepEqual((await text({ tabStops: [{ position: 101 }] })).paragraphs[0].tabStops, [{ pos: 101, algn: 'l' }]);
+  assert.deepEqual((await text({ tabStops: [{ position: 2, alignment: 'dec' }] })).paragraphs[0].tabStops,
+    [{ pos: 1828800, algn: 'dec' }]);
+  assert.deepEqual((await text({ tabStops: [] })).paragraphs[0].tabStops, []);
+  assert.deepEqual((await text({ tabStops: [{ position: 0 }] })).paragraphs[0].tabStops, [{ pos: 914400, algn: 'l' }]);
+  assert.deepEqual((await text({ tabStops: [{ position: 2147483647 }] })).paragraphs[0].tabStops,
+    [{ pos: 2147483647, algn: 'l' }]);
+  const many = Array(32).fill({ position: 1 });
+  assert.equal((await text({ tabStops: many })).paragraphs[0].tabStops.length, 32);
+  assert.throws(() => fixture().pres.addSlide().addText('x', { tabStops: [{ position: 2147483648 }] }),
+    refusal('INVALID_VALUE', 'slide.addText', 'tabStops[0].position'));
+  for (const [stop, option] of [
+    [{ position: -1 }, 'tabStops[0].position'],
+    [{ position: '2' }, 'tabStops[0].position'], [{ position: 150.5 }, 'tabStops[0].position'],
+    [{ alignment: 'left' }, 'tabStops[0].alignment'], [{ alignment: '' }, 'tabStops[0].alignment'],
+    [null, 'tabStops[0]'], ['x', 'tabStops[0]'],
+  ]) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { tabStops: [stop] }),
+      refusal('INVALID_VALUE', 'slide.addText', option));
+  }
+  for (const tabStops of ['x', {}, Array(33).fill({ position: 1 })]) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { tabStops }),
+      refusal('INVALID_VALUE', 'slide.addText', 'tabStops'));
+  }
+  assert.throws(() => fixture().pres.addSlide().addText('x', { tabStops: [{ position: 1, foo: 1 }] }),
+    refusal('UNSUPPORTED_OPTION', 'slide.addText', 'tabStops[0].foo'));
+});
+
+// src/gen-xml.ts:1237,1269-1299,1280-1284
+test('paragraph options group, inherit, and conflict atomically', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  slide.addText([
+    { text: 'a', options: { bullet: true } },
+    { text: 'b', options: { bullet: { characterCode: '2713' } } },
+  ]);
+  slide.addText([{ text: 'c', options: { bullet: true } }, { text: 'd' }]);
+  slide.addText([{ text: 'e', options: { paraSpaceBefore: 5 } }, { text: 'f' }]);
+  slide.addText('g\nh', { bullet: true, indentLevel: 1 });
+  const result = await plan();
+  const [, split, shared, inherited, lines] = result.slides[0].objects;
+  assert.deepEqual(split.paragraphs.map(p => p.bullet), [
+    { char: { char: '•', sizePct: 100000 } }, { char: { char: '✓', sizePct: 100000 } },
+  ]);
+  assert.equal(shared.paragraphs.length, 1);
+  assert.deepEqual(shared.paragraphs[0].bullet, { char: { char: '•', sizePct: 100000 } });
+  assert.deepEqual(inherited.paragraphs[0].spaceBefore, { points: 500 });
+  assert.deepEqual(lines.paragraphs.map(p => [p.runs[0].text, p.level, p.marL]),
+    [['g', 1, 685800], ['h', 1, 685800]]);
+  for (const [value, option] of [
+    [[{ text: 'a', options: { paraSpaceBefore: 5 } }, { text: 'b', options: { paraSpaceBefore: 6 } }],
+      'text[1].options.paraSpaceBefore'],
+    [[{ text: 'a', options: { bullet: true } }, { text: 'b', options: { bullet: false } }], 'text[1].options.bullet'],
+    [[{ text: 'a', options: { indentLevel: 1 } }, { text: 'b', options: { indentLevel: 2 } }],
+      'text[1].options.indentLevel'],
+  ]) {
+    assert.throws(() => slide.addText(value), refusal('INVALID_VALUE', 'slide.addText', option));
+  }
+  // Upstream writes a second pPr (buNone) for the second run; one paragraph cannot hold both.
+  assert.throws(() => slide.addText([{ text: 'c' }, { text: 'd' }], { bullet: true }),
+    refusal('INVALID_VALUE', 'slide.addText', 'text[1].options.bullet'));
+  assert.throws(() => slide.addText([{ text: 'a' }, { text: 'b', options: { bullet: false } }], { bullet: true }),
+    refusal('INVALID_VALUE', 'slide.addText', 'text[1].options.bullet'));
+  assert.deepEqual(await plan(), result);
+});
+
+// types/index.d.ts:1101-1175; src/gen-xml.ts:894
+test('unsupported bullet keys and contradictory combinations are refused', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  const before = await plan();
+  for (const key of ['numberType', 'numberStartAt', 'marginPt']) {
+    assert.throws(() => slide.addText('bad', { bullet: { [key]: 1 } }),
+      refusal('UNSUPPORTED_OPTION', 'slide.addText', 'bullet.' + key));
+  }
+  for (const [bullet, option] of [
+    [{ type: 'number', characterCode: '2022' }, 'bullet.characterCode'],
+    [{ type: 'number', code: '2022' }, 'bullet.code'],
+    [{ characterCode: '2022', code: '2022' }, 'bullet.code'],
+    [{ style: 'arabicPeriod' }, 'bullet.style'],
+    [{ startAt: 2 }, 'bullet.startAt'],
+    ['yes', 'bullet'],
+    [0, 'bullet'],
+    [null, 'bullet'],
+    [[], 'bullet'],
+  ]) {
+    assert.throws(() => slide.addText('bad', { bullet }), refusal('INVALID_VALUE', 'slide.addText', option));
+  }
+  assert.deepEqual(await plan(), before);
+});
+
+// src/pptxgen.ts:640-652
+test('addSection records titles and splices order', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'A' });
+  pres.addSection({ title: 'B', order: 0 });
+  pres.addSection({ title: 'C', order: 9 });
+  pres.addSection({ title: 'D', order: 1 });
+  assert.deepEqual((await plan()).sections, [{ title: 'A' }, { title: 'D' }, { title: 'B' }, { title: 'C' }]);
+});
+
+// src/pptxgen.ts:641-642,650; §5 refuses where upstream warns and records
+// src/pptxgen.ts:640-652,693-710: splice keeps each section's slides.
+test('middle insertion keeps slides in their original sections', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'A' });
+  pres.addSlide({ sectionTitle: 'A' });
+  pres.addSection({ title: 'B' });
+  pres.addSlide({ sectionTitle: 'B' });
+  pres.addSlide();
+  pres.addSection({ title: 'C', order: 1 });
+  pres.addSlide();
+  const result = await plan();
+  assert.deepEqual(result.sections.map(s => s.title), ['A', 'C', 'B', 'Default-1']);
+  assert.deepEqual(result.slides.map(s => s.section.new), [0, 2, 3, 3]);
+});
+
+// src/pptxgen.ts:650: inserting just before the last section moves its slides with it.
+test('insertion before the last section keeps its slides', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'A' });
+  pres.addSection({ title: 'B' });
+  pres.addSlide({ sectionTitle: 'B' });
+  pres.addSection({ title: 'C', order: 1 });
+  const result = await plan();
+  assert.deepEqual(result.sections.map(s => s.title), ['A', 'C', 'B']);
+  assert.deepEqual(result.slides.map(s => s.section.new), [2]);
+});
+
+test('addSection refuses bad titles and orders without recording', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'kept' });
+  const before = await plan();
+  assert.throws(() => pres.addSection(), refusal('INVALID_VALUE', 'pres.addSection', 'options'));
+  for (const title of [undefined, '', 0, 7, null, {}]) {
+    assert.throws(() => pres.addSection({ title }), refusal('INVALID_VALUE', 'pres.addSection', 'title'));
+  }
+  for (const order of [-1, 1.5, '1', NaN, true, null]) {
+    assert.throws(() => pres.addSection({ title: 'x', order }), refusal('INVALID_VALUE', 'pres.addSection', 'order'));
+  }
+  assert.throws(() => pres.addSection({ title: 'x', at: 1 }), refusal('UNSUPPORTED_OPTION', 'pres.addSection', 'at'));
+  assert.deepEqual(await plan(), before);
+});
+
+// src/pptxgen.ts:693-696; §4b refuses anything but the last section
+test('sectionTitle joins the last section only', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'A' });
+  pres.addSection({ title: 'B' });
+  pres.addSlide({ sectionTitle: 'B' });
+  const before = await plan();
+  assert.deepEqual(before.slides.map(slide => slide.section), [{ new: 1 }]);
+  assert.throws(() => pres.addSlide({ sectionTitle: 'A' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
+  assert.throws(() => pres.addSlide({ sectionTitle: 'Z' }), refusal('NOT_FOUND', 'pres.addSlide', 'sectionTitle'));
+  for (const sectionTitle of [7, null, {}, []]) {
+    assert.throws(() => pres.addSlide({ sectionTitle }), refusal('INVALID_VALUE', 'pres.addSlide', 'sectionTitle'));
+  }
+  assert.deepEqual(await plan(), before);
+});
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:219-226,341; src/gen-xml.ts:1780-1784
+test('rtlMode true, false, and unassigned', async () => {
+  const unset = fixture();
+  assert.equal(unset.pres.rtlMode, false);
+  assert.ok(!Object.hasOwn((await unset.plan()).presentation, 'rtl'));
+  for (const value of [true, false]) {
+    const { pres, plan } = fixture();
+    pres.rtlMode = value;
+    assert.equal(pres.rtlMode, value);
+    assert.equal((await plan()).presentation.rtl, value);
+  }
+  const { pres, plan } = fixture();
+  const before = await plan();
+  for (const value of ['true', 1, null, {}]) {
+    assert.throws(() => { pres.rtlMode = value; }, refusal('INVALID_VALUE', 'pres.rtlMode'));
+  }
+  assert.deepEqual(await plan(), before);
+});
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:194-201; src/core-interfaces.ts:462-475; src/gen-xml.ts:1767-1769
+test('theme head and body faces enter the plan separately', async () => {
+  const unset = fixture();
+  assert.equal(unset.pres.theme, undefined);
+  assert.ok(!Object.hasOwn((await unset.plan()).presentation, 'themeFonts'));
+  const { pres, plan } = fixture();
+  pres.theme = { headFontFace: 'Arial Narrow' };
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial Narrow' });
+  pres.theme = { bodyFontFace: 'Arial' };
+  assert.deepEqual((await plan()).presentation.themeFonts, { minor: 'Arial' });
+  pres.theme = { headFontFace: 'Arial Narrow', bodyFontFace: 'Arial' };
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial Narrow', minor: 'Arial' });
+  // Falsy faces fall back to the defaults upstream, which the template carries.
+  pres.theme = {};
+  assert.ok(!Object.hasOwn((await plan()).presentation, 'themeFonts'));
+  pres.theme = { headFontFace: '', bodyFontFace: '' };
+  assert.ok(!Object.hasOwn((await plan()).presentation, 'themeFonts'));
+  pres.theme = { headFontFace: 'Arial', bodyFontFace: '' };
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial' });
+});
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:194-201; src/core-interfaces.ts:462-475
+test('theme rejects unknown faces and non-strings atomically', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addText('kept');
+  pres.theme = { headFontFace: 'Arial' };
+  const before = await plan();
+  assert.throws(() => { pres.theme = { headFont: 'Arial' }; },
+    refusal('UNSUPPORTED_OPTION', 'pres.theme', 'headFont'));
+  assert.throws(() => { pres.theme = { headFontFace: 42 }; },
+    refusal('INVALID_VALUE', 'pres.theme', 'headFontFace'));
+  assert.throws(() => { pres.theme = { bodyFontFace: null }; },
+    refusal('INVALID_VALUE', 'pres.theme', 'bodyFontFace'));
+  for (const value of [null, 'Arial', 42, []]) {
+    assert.throws(() => { pres.theme = value; }, { code: 'INVALID_VALUE', api: 'pres.theme' });
+  }
+  assert.deepEqual(await plan(), before);
+});
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:552-560,585-593; src/core-interfaces.ts:1686-1701
+test('compression applies only to default Blob and STREAM outputs', async () => {
+  const cases = [
+    // [write input, expected backend compressed flag]
+    [undefined, undefined], [null, undefined], [{}, undefined], ['', undefined],
+    [{ outputType: '' }, undefined], [{ outputType: undefined }, undefined],
+    ['blob', undefined], ['uint8array', undefined],
+    ['STREAM', undefined], [{ outputType: 'STREAM' }, undefined],
+    [{ compression: true }, true], [{ compression: false }, false],
+    [{ outputType: '', compression: true }, true],
+    [{ outputType: undefined, compression: true }, true],
+    [{ outputType: 'blob', compression: true }, false],
+    [{ outputType: 'blob', compression: false }, false],
+    [{ outputType: 'uint8array', compression: true }, false],
+    [{ outputType: 'STREAM', compression: true }, true],
+    [{ outputType: 'STREAM', compression: false }, false],
+    ['base64', undefined],
+  ];
+  for (const [input, want] of cases) {
+    const { pres, compressedFlags } = fixture();
+    await pres.write(input);
+    assert.equal(compressedFlags.at(-1), want, JSON.stringify(input));
+  }
+  // String form carries no compression flag.
+  const { pres, compressedFlags } = fixture();
+  await pres.write('STREAM');
+  assert.equal(compressedFlags.at(-1), undefined);
+  // stream() forwards compression to a STREAM write.
+  await pres.stream();
+  assert.equal(compressedFlags.at(-1), undefined);
+  await pres.stream({ compression: true });
+  assert.equal(compressedFlags.at(-1), true);
+  await pres.stream({ compression: false });
+  assert.equal(compressedFlags.at(-1), false);
+});
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:194-201; ADR-0037 §5 fails closed at the assignment.
+test('theme per-property changes validate synchronously and reject atomically', async () => {
+  const { pres, plan } = fixture();
+  const input = { headFontFace: 'Arial' };
+  pres.theme = input;
+  input.headFontFace = 'Mutated';
+  assert.equal(pres.theme.headFontFace, 'Arial');
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial' });
+  pres.theme.bodyFontFace = 'Calibri';
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial', minor: 'Calibri' });
+  assert.throws(() => { pres.theme.headFont = 'xxx'; },
+    refusal('UNSUPPORTED_OPTION', 'pres.theme', 'headFont'));
+  assert.throws(() => { pres.theme.headFontFace = 0; },
+    refusal('INVALID_VALUE', 'pres.theme', 'headFontFace'));
+  assert.throws(() => { pres.theme.bodyFontFace = null; },
+    refusal('INVALID_VALUE', 'pres.theme', 'bodyFontFace'));
+  assert.throws(() => { delete pres.theme.headFont; },
+    refusal('UNSUPPORTED_OPTION', 'pres.theme', 'headFont'));
+  assert.equal(pres.theme.headFontFace, 'Arial');
+  assert.equal(pres.theme.bodyFontFace, 'Calibri');
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial', minor: 'Calibri' });
+  delete pres.theme.bodyFontFace;
+  assert.ok(!('bodyFontFace' in pres.theme));
+  assert.deepEqual((await plan()).presentation.themeFonts, { major: 'Arial' });
+  const stale = pres.theme;
+  pres.theme = { bodyFontFace: 'Verdana' };
+  stale.headFontFace = 'Stale';
+  assert.deepEqual({ ...pres.theme }, { bodyFontFace: 'Verdana' });
+  assert.deepEqual((await plan()).presentation.themeFonts, { minor: 'Verdana' });
+});
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:585-593,596-631; src/core-interfaces.ts:1686-1708
+test('compression rejects non-booleans and unknown outputs atomically', async () => {
+  const { pres, plan, compressedFlags } = fixture();
+  pres.addSlide().addText('kept');
+  const before = await plan();
+  const flags = compressedFlags.length;
+  for (const compression of ['true', 1, 0, null, {}]) {
+    await assert.rejects(pres.write({ compression }), refusal('INVALID_VALUE', 'pres.write', 'compression'));
+    await assert.rejects(pres.stream({ compression }), refusal('INVALID_VALUE', 'pres.stream', 'compression'));
+    await assert.rejects(pres.writeFile({ compression }), refusal('INVALID_VALUE', 'pres.writeFile', 'compression'));
+  }
+  await assert.rejects(pres.write({ outputType: 'uint8array', bogus: 1 }),
+    refusal('UNSUPPORTED_OPTION', 'pres.write', 'bogus'));
+  await assert.rejects(pres.stream({ outputType: 'blob' }),
+    refusal('UNSUPPORTED_OPTION', 'pres.stream', 'outputType'));
+  await assert.rejects(pres.writeFile({ fileName: 'a', outputType: 'blob' }),
+    refusal('UNSUPPORTED_OPTION', 'pres.writeFile', 'outputType'));
+  assert.equal(compressedFlags.length, flags);
+  assert.deepEqual(await plan(), before);
+});
+
+// src/gen-xml.ts:1206,1279-1284 (PptxGenJS 4.0.1): shape bullet reaches item 0 only, tabStops never
+// reach items that carry options; later items write buNone under a shape bullet.
+test('shape bullet and tabStops with array text follow upstream', async () => {
+  const paras = async (value, opts) => (await text(opts, value)).paragraphs;
+  const NONE = { none: true };
+  const num = { autoNum: { scheme: 'arabicPeriod', startAt: 1 } };
+  const three = await paras([
+    { text: 'A', options: { breakLine: true } }, { text: 'B', options: { breakLine: true } }, { text: 'C' },
+  ], { bullet: { type: 'number' } });
+  assert.deepEqual(three.map(p => p.bullet), [num, NONE, NONE]);
+  assert.deepEqual(three.map(p => [p.marL, p.indent]), [[342900, -342900], [0, 0], [0, 0]]);
+  const two = await paras([{ text: 'A', options: { breakLine: true } }, { text: 'B', options: {} }], { bullet: true });
+  assert.deepEqual(two.map(p => p.bullet), [{ char: { char: '•', sizePct: 100000 } }, NONE]);
+  // Item 0's own `bullet: false` is replaced by the shape bullet.
+  const falsy = await paras([{ text: 'A', options: { bullet: false } }], { bullet: true });
+  assert.deepEqual(falsy[0].bullet, { char: { char: '•', sizePct: 100000 } });
+  // tabStops reach strings, never array items.
+  assert.deepEqual((await paras('A', { tabStops: [{ position: 1 }] }))[0].tabStops, [{ pos: 914400, algn: 'l' }]);
+  assert.ok(!Object.hasOwn((await paras([{ text: 'A' }], { tabStops: [{ position: 1 }] }))[0], 'tabStops'));
+  const tabbed = await paras([{ text: 'A', options: {} }], { tabStops: [{ position: 1 }] });
+  assert.ok(!Object.hasOwn(tabbed[0], 'tabStops'));
+  const levelled = await paras([{ text: 'A', options: { breakLine: true } }, { text: 'B' }],
+    { indentLevel: 1, tabStops: [{ position: 2 }] });
+  assert.deepEqual(levelled.map(p => [p.level, Object.hasOwn(p, 'tabStops')]), [[1, false], [1, false]]);
+  // Strings keep the bullet on every line.
+  assert.deepEqual((await paras('A\nB', { bullet: true })).map(p => p.bullet),
+    Array(2).fill({ char: { char: '•', sizePct: 100000 } }));
+});
+
+// src/gen-xml.ts:937-941: an empty list still writes an empty tabLst.
+test('empty tabStops reaches the plan as an empty list', async () => {
+  const [p] = (await text({ tabStops: [] })).paragraphs;
+  assert.deepEqual(p.tabStops, []);
+});
+
+// src/pptxgen.ts:694 takes the first match
+test('duplicate section titles resolve to the first match', async () => {
+  const { pres, plan } = fixture();
+  pres.addSection({ title: 'A' });
+  pres.addSection({ title: 'A' });
+  const before = await plan();
+  assert.deepEqual(before.sections, [{ title: 'A' }, { title: 'A' }]);
+  assert.throws(() => pres.addSlide({ sectionTitle: 'A' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
+  assert.deepEqual(await plan(), before);
+});
+
+// src/pptxgen.ts:697-710
+test('slides without sectionTitle follow the Default-N rule', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide();
+  pres.addSection({ title: 'A' });
+  pres.addSlide();
+  pres.addSlide({ sectionTitle: '' });
+  pres.addSection({ title: 'B' });
+  pres.addSlide();
+  const result = await plan();
+  assert.deepEqual(result.sections.map(section => section.title), ['A', 'Default-1', 'B', 'Default-2']);
+  assert.deepEqual(result.slides.map(slide => slide.section), [null, { new: 1 }, { new: 1 }, { new: 3 }]);
+});
+
+// §4b: slides before the first addSection land in Default Section (Rust add_section)
+test('slides before the first section stay unsectioned in the plan', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addText('early');
+  pres.addSection({ title: 'A' });
+  pres.addSlide({ sectionTitle: 'A' });
+  const result = await plan();
+  assert.deepEqual(result.sections, [{ title: 'A' }]);
+  assert.deepEqual(result.slides.map(slide => slide.section), [null, { new: 0 }]);
+});
+
+// ADR-0037 §4 and §4b: the load extension (M1 unit 13). A fake `inspect`
+// stands in for the Wasm one; tests/load.rs in ooxml-pptx-wasm and the
+// e2e test cover the real Rust side.
+const part = n => '/ppt/slideLayouts/slideLayout' + n + '.xml';
+const holder = (name, type, idx = null) => ({ name, type, idx });
+function deckInfo(change = {}) {
+  return {
+    sha256: 'a'.repeat(64), slideSize: { cx: 9144000, cy: 6858000 }, slideCount: 3,
+    masters: [
+      {
+        part: '/ppt/slideMasters/slideMaster1.xml',
+        layouts: [
+          {
+            name: 'Title Slide', type: 'title', part: part(1),
+            placeholders: [
+              holder('Title 1', 'ctrTitle'), holder('Subtitle 2', 'subTitle', 1), holder('Date 3', 'dt', 10),
+              holder('Content Placeholder 4', 'obj', 2), holder('Content Placeholder 4', 'obj', 3),
+            ],
+          },
+          { name: 'Blank', type: 'blank', part: part(2), placeholders: [] },
+        ],
+      },
+      {
+        part: '/ppt/slideMasters/slideMaster2.xml',
+        layouts: [
+          { name: 'Title Slide', type: 'title', part: part(3), placeholders: [] },
+          { name: 'Blank', type: 'blank', part: part(4), placeholders: [] },
+        ],
+      },
+    ],
+    sections: [{ name: 'Intro', slideCount: 1 }, { name: 'Body', slideCount: 2 }],
+    ...change,
+  };
+}
+
+async function loaded(info = deckInfo(), bytes = Uint8Array.of(1, 2, 3)) {
+  const calls = [];
+  const PptxGenJS = createPptxGenJS({
+    blankDeckInfo,
+    inspect: input => {
+      assert.deepEqual([...input], [...bytes]);
+      return JSON.stringify(info);
+    },
+    build(base, json) {
+      calls.push({ base: [...base], plan: JSON.parse(json) });
+      return Uint8Array.of(9);
+    },
+  }, () => new Date('2026-12-26T10:30:00Z'));
+  const pres = await PptxGenJS.load(bytes);
+  return {
+    pres, calls,
+    async plan() {
+      await pres.write('uint8array');
+      return calls.at(-1).plan;
+    },
+  };
+}
+
+// src/pptxgen.ts:328-332 (defaults not applied), ADR-0037 §4 M4
+test('load copies the bytes and plans only what was assigned', async () => {
+  const bytes = Uint8Array.of(1, 2, 3);
+  const { pres, calls, plan } = await loaded(deckInfo(), bytes);
+  bytes[0] = 99;
+  assert.deepEqual(await plan(), {
+    version: 1, base: { sha256: 'a'.repeat(64) }, created: '2026-12-26T10:30:00Z',
+    presentation: { props: {} }, sections: [], slides: [],
+  });
+  assert.deepEqual(calls[0].base, [1, 2, 3]);
+  assert.equal(pres.title, undefined);
+  pres.title = 'T';
+  pres.author = 'A';
+  pres.rtlMode = true;
+  assert.deepEqual((await plan()).presentation, { props: { title: 'T', author: 'A' }, rtl: true });
+});
+
+test('load accepts Blob, ArrayBuffer and views, and refuses other input', async () => {
+  const info = JSON.stringify(deckInfo());
+  const PptxGenJS = createPptxGenJS({ blankDeckInfo, inspect: () => info, build: () => Uint8Array.of() });
+  for (const input of [new Blob([Uint8Array.of(1)]), Uint8Array.of(1).buffer, Buffer.from([1]), new DataView(new ArrayBuffer(1))]) {
+    assert.ok(await PptxGenJS.load(input) instanceof PptxGenJS);
+  }
+  for (const input of ['x', null, {}, [1]]) {
+    await assert.rejects(PptxGenJS.load(input), refusal('INVALID_VALUE', 'PptxGenJS.load', 'bytes'));
+  }
+  const broken = createPptxGenJS({ blankDeckInfo, inspect: () => { throw JSON.stringify({ code: 'X', path: '/base', message: 'bad' }); } });
+  await assert.rejects(broken.load(Uint8Array.of(1)), error => error.code === 'BUILD' && error.rustCode === 'X' && error.path === '/base');
+});
+
+// ADR-0037 §4: size and theme
+test('a loaded deck keeps its size and theme', async () => {
+  const { pres, plan } = await loaded();
+  pres.layout = 'LAYOUT_4x3';
+  assert.equal(pres.layout, 'LAYOUT_4x3');
+  pres.defineLayout({ name: 'SAME', width: 10, height: 7.5 });
+  pres.layout = 'SAME';
+  assert.throws(() => { pres.layout = 'LAYOUT_WIDE'; }, refusal('INVALID_VALUE', 'pres.layout', undefined));
+  pres.defineLayout({ name: 'OTHER', width: 10, height: 5 });
+  assert.throws(() => { pres.layout = 'OTHER'; }, refusal('INVALID_VALUE', 'pres.layout', undefined));
+  assert.equal(pres.layout, 'SAME');
+  assert.throws(() => { pres.theme = { headFontFace: 'Arial' }; }, refusal('INVALID_VALUE', 'pres.theme', undefined));
+  assert.equal(pres.theme, undefined);
+  assert.equal((await plan()).presentation.slideSize, undefined);
+});
+
+// "%" resolves against the deck's size without any assignment
+test('a loaded deck resolves percentages against its own size', async () => {
+  const { pres, plan } = await loaded();
+  pres.addSlide().addText('x', { x: 0, y: 0, w: '50%', h: '10%' });
+  const { rect } = (await plan()).slides[0].objects[0];
+  assert.deepEqual([rect.cx, rect.cy], [4572000, 685800]);
+});
+
+// ADR-0037 §4 "Layouts", Q2
+test('addSlide resolves layouts on a loaded deck', async () => {
+  const { pres, plan } = await loaded();
+  const existing = (master, layout, name, n) => ({ master, layout, name, part: part(n) });
+  pres.addSlide();
+  pres.addSlide({ layoutPart: part(3) });
+  pres.addSlide({ layoutPart: part(1) });
+  const refused = [
+    [{ masterName: 'Nope' }, 'NOT_FOUND', 'masterName'],
+    [{ masterName: 'Blank' }, 'AMBIGUOUS', 'masterName'],
+    [{ masterName: 'Title Slide' }, 'AMBIGUOUS', 'masterName'],
+    [{ layoutPart: part(9) }, 'NOT_FOUND', 'layoutPart'],
+    [{ layoutPart: 7 }, 'INVALID_VALUE', 'layoutPart'],
+    [{ masterName: 7 }, 'INVALID_VALUE', 'masterName'],
+    [{ masterName: 'Blank', layoutPart: part(2) }, 'INVALID_VALUE', 'layoutPart'],
+    [{ other: 1 }, 'UNSUPPORTED_OPTION', 'other'],
+  ];
+  for (const [input, code, option] of refused) {
+    assert.throws(() => pres.addSlide(input), refusal(code, 'pres.addSlide', option));
+  }
+  const slides = (await plan()).slides;
+  assert.deepEqual(slides.map(slide => slide.layout.existing), [
+    existing(0, 1, 'Blank', 2), existing(1, 0, 'Title Slide', 3), existing(0, 0, 'Title Slide', 1),
+  ]);
+});
+
+test('the default layout needs exactly one blank layout in the first master', async () => {
+  const none = deckInfo();
+  none.masters[0].layouts.pop();
+  const first = await loaded(none);
+  assert.throws(() => first.pres.addSlide(), refusal('NOT_FOUND', 'pres.addSlide', undefined));
+  const two = deckInfo();
+  two.masters[0].layouts.push({ ...two.masters[0].layouts[1], part: part(5) });
+  const second = await loaded(two);
+  assert.throws(() => second.pres.addSlide(), refusal('AMBIGUOUS', 'pres.addSlide', undefined));
+  assert.deepEqual((await second.plan()).slides, []);
+  // A named layout still works on both.
+  first.pres.addSlide({ layoutPart: part(1) });
+  second.pres.addSlide({ layoutPart: part(5) });
+});
+
+// ADR-0037 §4 "Placeholders (m2)"
+test('placeholders are selected by type, idx or name', async () => {
+  const { pres, plan } = await loaded();
+  const slide = pres.addSlide({ layoutPart: part(1) });
+  slide.addText('Heading', { placeholder: { type: 'ctrTitle' }, color: 'FF0000' });
+  slide.addText('Sub', { placeholder: 'Subtitle 2', objectName: 'My sub', valign: 'top' });
+  slide.addText('Body', { placeholder: { idx: 2 }, fontSize: 20 });
+  slide.addText('Other', { placeholder: { type: 'obj', idx: 3 } });
+  const [title, sub, body, other] = (await plan()).slides[0].objects;
+  assert.deepEqual(title.placeholder, { type: 'ctrTitle' });
+  assert.deepEqual(sub.placeholder, { type: 'subTitle', idx: 1 });
+  assert.equal(sub.name, 'My sub');
+  assert.deepEqual(body.placeholder, { idx: 2 });
+  assert.deepEqual(other.placeholder, { type: 'obj', idx: 3 });
+  // Geometry, fill and line come from the layout; a run without colour inherits.
+  for (const object of [title, sub, body, other]) {
+    for (const key of ['rect', 'geometry', 'textBox', 'fill', 'line']) assert.ok(!(key in object), key);
+  }
+  assert.deepEqual(title.body, {});
+  assert.deepEqual(sub.body, { anchor: 't' });
+  assert.deepEqual(title.paragraphs[0].runs[0], { text: 'Heading', color: { rgb: 'FF0000' } });
+  assert.deepEqual(body.paragraphs[0].runs[0], { text: 'Body', sz: 2000 });
+});
+
+test('placeholder refusals record nothing', async () => {
+  const { pres, plan } = await loaded();
+  const slide = pres.addSlide({ layoutPart: part(1) });
+  slide.addText('ok', { placeholder: { idx: 2 } });
+  const before = await plan();
+  const refused = [
+    [{ placeholder: 'Missing' }, 'NOT_FOUND', 'placeholder'],
+    [{ placeholder: { type: 'body' } }, 'NOT_FOUND', 'placeholder'],
+    [{ placeholder: 'Content Placeholder 4' }, 'AMBIGUOUS', 'placeholder'],
+    [{ placeholder: { type: 'obj' } }, 'AMBIGUOUS', 'placeholder'],
+    [{ placeholder: { idx: 2 } }, 'INVALID_VALUE', 'placeholder'],
+    [{ placeholder: 'Date 3' }, 'UNSUPPORTED_OPTION', 'placeholder'],
+    [{ placeholder: {} }, 'INVALID_VALUE', 'placeholder'],
+    [{ placeholder: { idx: -1 } }, 'INVALID_VALUE', 'placeholder.idx'],
+    [{ placeholder: { type: 3 } }, 'INVALID_VALUE', 'placeholder.type'],
+    [{ placeholder: { idx: 3, name: 'x' } }, 'UNSUPPORTED_OPTION', 'placeholder.name'],
+    [{ placeholder: { idx: 3 }, x: 1 }, 'UNSUPPORTED_OPTION', 'x'],
+    [{ placeholder: { idx: 3 }, fill: { color: 'FF0000' } }, 'UNSUPPORTED_OPTION', 'fill'],
+    [{ placeholder: { idx: 3 }, shape: 'rect' }, 'UNSUPPORTED_OPTION', 'shape'],
+    [{ placeholder: { idx: 3 }, transparency: 20 }, 'INVALID_VALUE', 'transparency'],
+    [{ placeholder: { idx: 3 }, rectRadius: 1 }, 'UNSUPPORTED_OPTION', 'rectRadius'],
+    [{ placeholder: { idx: 3 }, rotate: 45 }, 'UNSUPPORTED_OPTION', 'rotate'],
+    [{ placeholder: { idx: 3 }, flipH: true }, 'UNSUPPORTED_OPTION', 'flipH'],
+    [{ placeholder: { idx: 3 }, flipV: true }, 'UNSUPPORTED_OPTION', 'flipV'],
+    [{ placeholder: { idx: 3 }, shadow: { type: 'outer' } }, 'UNSUPPORTED_OPTION', 'shadow'],
+    [{ placeholder: { idx: 3 }, hyperlink: { url: 'https://example.org/link' } }, 'UNSUPPORTED_OPTION', 'hyperlink'],
+  ];
+  for (const [input, code, option] of refused) {
+    assert.throws(() => slide.addText('bad', input), refusal(code, 'slide.addText', option));
+  }
+  assert.deepEqual(await plan(), before);
+  slide.addText('now free', { placeholder: { idx: 3 } });
+});
+
+// ADR-0037 §4b on a loaded deck with sections Intro, Body
+test('sections on a loaded deck', async () => {
+  const { pres, plan } = await loaded();
+  pres.addSlide({ sectionTitle: 'Body' }).addText('joins Body');
+  assert.throws(() => pres.addSlide({ sectionTitle: 'Intro' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
+  assert.throws(() => pres.addSection({ title: 'Body' }), refusal('INVALID_VALUE', 'pres.addSection', 'title'));
+  for (const order of [1, 2]) {
+    if (order < 2) assert.throws(() => pres.addSection({ title: 'Early', order }), refusal('SECTION_ORDER', 'pres.addSection', 'order'));
+  }
+  pres.addSection({ title: 'Appendix' });
+  pres.addSlide({ sectionTitle: 'Appendix' });
+  assert.throws(() => pres.addSlide({ sectionTitle: 'Body' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
+  const result = await plan();
+  assert.deepEqual(result.sections, [{ title: 'Appendix' }]);
+  assert.deepEqual(result.slides.map(slide => slide.section), [{ existing: 1, name: 'Body' }, { new: 0 }]);
+});
+
+test('slides without a title on a loaded deck with sections', async () => {
+  const { pres, plan } = await loaded();
+  pres.addSlide();
+  pres.addSlide();
+  pres.addSection({ title: 'Later', order: 5 });
+  pres.addSlide();
+  const result = await plan();
+  assert.deepEqual(result.sections, [{ title: 'Default-1' }, { title: 'Later' }, { title: 'Default-2' }]);
+  assert.deepEqual(result.slides.map(slide => slide.section), [{ new: 0 }, { new: 0 }, { new: 2 }]);
+  const taken = deckInfo({ sections: [{ name: 'Default-1', slideCount: 3 }] });
+  const other = await loaded(taken);
+  assert.throws(() => other.pres.addSlide(), refusal('INVALID_VALUE', 'pres.addSlide', 'sectionTitle'));
+  assert.deepEqual((await other.plan()).slides, []);
+});
+
+test('a loaded deck without sections keeps unsectioned slides', async () => {
+  const { pres, plan } = await loaded(deckInfo({ sections: [] }));
+  pres.addSlide();
+  pres.addSection({ title: 'A' });
+  pres.addSlide({ sectionTitle: 'A' });
+  const result = await plan();
+  assert.deepEqual(result.sections, [{ title: 'A' }]);
+  assert.deepEqual(result.slides.map(slide => slide.section), [null, { new: 0 }]);
+});
+
+// ADR-0037 criterion 8: one bundler (esbuild) over the entry. Runs from the
+// repo (not the scratch project): esbuild comes from the package's own
+// node_modules and the fixture resolves ./pptxgenjs by self-reference, so
+// the node export condition is what gets bundled.
+test('esbuild bundle of ./pptxgenjs excludes ./template JS and round-trips', async t => {
+  const packageDir = dirname(fileURLToPath(new URL('.', import.meta.url)));
+  const project = await mkdtemp(join(tmpdir(), 'pptxgenjs-esbuild-'));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  const result = await build({
+    entryPoints: [join(packageDir, 'test', 'bundle-fixture.mjs')],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'es2022',
+    metafile: true,
+    outfile: join(project, 'dist', 'bundle.mjs'),
+  });
+  const inputs = Object.keys(result.metafile.inputs);
+  assert.ok(inputs.some(input => /(^|\/)src\/pptxgenjs(-node)?\.js$/.test(input)), inputs.join('\n'));
+  assert.deepEqual(inputs.filter(input => /(^|\/)src\/(api|prompt|template[^/]*)\.js$/.test(input)), []);
+  // The node entry reads the Wasm next to the package; mirror that layout.
+  await mkdir(join(project, 'wasm'), { recursive: true });
+  await copyFile(join(packageDir, 'wasm', 'ooxml_pptx_wasm_bg.wasm'), join(project, 'wasm', 'ooxml_pptx_wasm_bg.wasm'));
+  const { length } = await import(pathToFileURL(join(project, 'dist', 'bundle.mjs')));
+  assert.ok(length > 0);
+});
+
+// M1 unit 10: addImage and image backgrounds. src/gen-objects.ts:385-470,
+// 1142-1176; src/gen-xml.ts:556-628; src/gen-media.ts:54-102.
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const png = 'image/png;base64,' + PNG;
+
+function mediaFixture() {
+  const calls = [];
+  const PptxGenJS = createPptxGenJS({
+    blankDeckInfo,
+    build(base, json, compressed, media) {
+      const plan = JSON.parse(json);
+      verify(plan, schema);
+      calls.push({ plan, media });
+      return Uint8Array.of(1);
+    },
+  }, () => new Date('2026-12-26T10:30:00.999+01:00'));
+  const pres = new PptxGenJS();
+  return { pres, calls, async last() { await pres.write('uint8array'); return calls.at(-1); } };
+}
+
+test('addImage records a picture and its media', async () => {
+  const { pres, last } = mediaFixture();
+  const slide = pres.addSlide();
+  slide.addShape('rect', {}).addImage({ data: png });
+  slide.addImage({
+    data: 'data:' + png, x: '10%', y: 1, w: 2, h: '50%', objectName: 'Logo <1>', altText: 'A logo',
+    rotate: 30, flipH: true, flipV: false, transparency: 0,
+    shadow: { type: 'outer', blur: 4, offset: 2, angle: 90, opacity: 0.5, color: '#ff0000' },
+  });
+  const { plan, media } = await last();
+  const [shape, first, second] = plan.slides[0].objects;
+  assert.equal(shape.kind, 'shape');
+  // `Image N` counts images only (src/gen-objects.ts:404); defaults at :395-398,424-427; descr at gen-xml.ts:559.
+  assert.deepEqual(first, {
+    kind: 'picture', name: 'Image 0', rect: { x: 0, y: 0, cx: 914400, cy: 914400 }, altText: 'preencoded.png', media: 0,
+  });
+  assert.deepEqual(second, {
+    kind: 'picture', name: 'Logo <1>', rect: { x: 914400, y: 914400, cx: 1828800, cy: 2571750 },
+    rot: 1800000, flipH: true, altText: 'A logo', media: 0,
+    shadow: { outer: { blur: 50800, distance: 25400, direction: 5400000, color: { rgb: 'FF0000' }, alpha: 50000 } },
+  });
+  // One media entry for both pictures, with the decoded bytes.
+  assert.deepEqual(plan.media, [{ kind: 'png', len: media.length }]);
+  assert.deepEqual(Buffer.from(media), Buffer.from(PNG, 'base64'));
+});
+
+test('addImage reads path at write time and shares one item per source', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-media-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'a.JPG');
+  const { pres, calls } = mediaFixture();
+  const slide = pres.addSlide();
+  // Nothing is read before the write (src/gen-media.ts:54).
+  slide.addImage({ path: file }).addImage({ path: file, x: 1 });
+  await writeFile(file, Buffer.from(PNG, 'base64'));
+  await pres.write('uint8array');
+  const { plan, media } = calls.at(-1);
+  // The bytes are PNG, so they are written as PNG whatever `a.JPG` says: upstream writes the bytes as given
+  // (`jpg` is `jpeg`, src/gen-objects.ts:1154); descr is the path (src/gen-xml.ts:559).
+  assert.deepEqual(plan.media, [{ kind: 'png', len: media.length }]);
+  assert.deepEqual(plan.slides[0].objects.map(o => [o.media, o.altText]), [[0, file], [0, file]]);
+  await rm(file);
+  await assert.rejects(pres.write('uint8array'), e => e instanceof PptxGenJSCompatError && e.code === 'MEDIA_LOAD' && e.value === file);
+});
+
+test('addImage links, falsy sizes and MIME forms follow upstream', async () => {
+  const { pres, last } = mediaFixture();
+  const slide = pres.addSlide();
+  slide.addImage({ data: png, hyperlink: { url: 'https://example.com/', tooltip: 'Go' } });
+  slide.addImage({ data: png, hyperlink: { slide: 1 } });
+  slide.addImage({ data: 'IMAGE/png;base64,' + PNG, w: null, h: false, x: NaN, y: '' });
+  slide.addImage({ data: 'image/PNG;base64,' + PNG, w: NaN });
+  slide.addImage({ data: 'base64,' + PNG });
+  const { plan } = await last();
+  const [a, b, c, d, e] = plan.slides[0].objects;
+  assert.deepEqual(a.link, { url: 'https://example.com/', tooltip: 'Go' });
+  assert.deepEqual(b.link, { slide: 1 });
+  for (const o of [c, d, e]) assert.deepEqual(o.rect, { x: 0, y: 0, cx: 914400, cy: 914400 });
+  assert.deepEqual(plan.media, [{ kind: 'png', len: Buffer.from(PNG, 'base64').length }]);
+  const bad = (input, option) => assert.throws(() => slide.addImage({ data: png, hyperlink: input }), refusal('INVALID_VALUE', 'slide.addImage', option));
+  bad({}, 'hyperlink');
+  bad({ url: '' }, 'hyperlink.url');
+  bad({ url: 'https://a', slide: 1 }, 'hyperlink');
+});
+
+test('addImage refusals record nothing', async () => {
+  const { pres, last } = mediaFixture();
+  const slide = pres.addSlide().addImage({ data: png });
+  const before = JSON.stringify((await last()).plan);
+  const fail = (code, option, input) => assert.throws(() => slide.addImage(input), refusal(code, 'slide.addImage', option));
+  for (const key of ['sizing', 'rounding', 'placeholder', 'svg']) fail('UNSUPPORTED_OPTION', key, { data: png, [key]: 1 });
+  fail('UNSUPPORTED_OPTION', 'transparency', { data: png, transparency: 10 });
+  fail('UNSUPPORTED_OPTION', 'data', { data: 'image/svg+xml;base64,PHN2Zy8+' });
+  fail('UNSUPPORTED_OPTION', 'path', { path: 'a/b.svg?x=1' });
+  fail('INVALID_VALUE', 'data', {});
+  fail('INVALID_VALUE', 'path', { data: png, path: 'a.png' });
+  fail('INVALID_VALUE', 'data', { data: 'image/png;base64' });
+  fail('INVALID_VALUE', 'data', { data: 'image/png;base64,@@@@' });
+  fail('INVALID_VALUE', 'data', { data: 'image/png;base64,' + 'A'.repeat(23 * 1024 * 1024) });
+  fail('INVALID_VALUE', 'data', { data: 'image/bmp;base64,' + PNG });
+  fail('INVALID_VALUE', 'w', { data: 'base64,' + PNG, w: 'x' });
+  fail('INVALID_VALUE', 'data', { data: 42 });
+  fail('INVALID_VALUE', 'path', { path: 'http://example.test/a.png' });
+  fail('INVALID_VALUE', 'path', { path: 'a.webp' });
+  fail('INVALID_VALUE', 'objectName', { data: png, objectName: 1 });
+  fail('INVALID_VALUE', 'altText', { data: png, altText: 1 });
+  fail('INVALID_VALUE', 'rotate', { data: png, rotate: '5' });
+  fail('INVALID_VALUE', 'flipH', { data: png, flipH: 1 });
+  fail('INVALID_VALUE', 'w', { data: png, w: -1 });
+  fail('INVALID_VALUE', 'shadow.angle', { data: png, shadow: { type: 'outer', angle: 400 } });
+  assert.throws(() => slide.addImage(), refusal('INVALID_VALUE', 'slide.addImage', 'data'));
+  assert.equal(JSON.stringify((await last()).plan), before);
+});
+
+test('slide background image', async () => {
+  const { pres, last } = mediaFixture();
+  const slide = pres.addSlide();
+  slide.background = { data: png };
+  assert.deepEqual(slide.background, { data: png });
+  const { plan, media } = await last();
+  assert.deepEqual(plan.slides[0].background, { image: { media: 0 } });
+  assert.deepEqual(plan.media, [{ kind: 'png', len: media.length }]);
+  // An image wins over a colour upstream (src/gen-xml.ts:90-93); ours refuses the pair.
+  for (const key of ['color', 'transparency']) {
+    assert.throws(() => { slide.background = { data: png, [key]: key === 'color' ? 'FF0000' : 10 }; },
+      refusal('INVALID_VALUE', 'slide.background', key));
+  }
+  assert.throws(() => { slide.background = { data: 'image/svg+xml;base64,PHN2Zy8+' }; },
+    refusal('UNSUPPORTED_OPTION', 'slide.background', 'data'));
+  assert.throws(() => { slide.background = { data: png, path: 'a.png' }; }, refusal('INVALID_VALUE', 'slide.background', 'path'));
+  assert.deepEqual(slide.background, { data: png });
+  slide.background = null;
+  assert.equal((await last()).plan.media, undefined);
+});
+
+// src/gen-objects.ts:714-715,1211-1228; src/gen-xml.ts:414-419
+test('shape hyperlinks keep url or slide with tooltip', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.addShape('rect', { hyperlink: { url: 'https://example.com/a?b=c&d', tooltip: 'Visit' } });
+  slide.addShape('ellipse', { hyperlink: { slide: 2 } });
+  const [url, jump] = (await plan()).slides[0].objects;
+  assert.deepEqual(url.link, { url: 'https://example.com/a?b=c&d', tooltip: 'Visit' });
+  assert.deepEqual(jump.link, { slide: 2 });
+  assert.ok(!Object.hasOwn(jump.link, 'tooltip'));
+});
+
+// src/gen-objects.ts:1211-1228; src/gen-xml.ts:975-977,1003-1022
+test('run hyperlinks default to single underline', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addText([
+    { text: 'Docs', options: { hyperlink: { url: 'https://example.com/docs', tooltip: 'Read' } } },
+    { text: 'Next', options: { hyperlink: { slide: 2 } } },
+    { text: 'Styled', options: { hyperlink: { url: 'https://example.com' }, underline: { style: 'dbl' }, color: 'EE40EE' } },
+    { text: 'Flat', options: { hyperlink: { url: 'https://example.com' }, underline: false } },
+  ]);
+  const runs = (await plan()).slides[0].objects[0].paragraphs[0].runs;
+  assert.deepEqual(runs.map(r => [r.text, r.link, r.u]), [
+    ['Docs', { url: 'https://example.com/docs', tooltip: 'Read' }, 'sng'],
+    ['Next', { slide: 2 }, 'sng'],
+    ['Styled', { url: 'https://example.com' }, 'dbl'],
+    ['Flat', { url: 'https://example.com' }, 'sng'],
+  ]);
+  assert.deepEqual(runs[2].color, { rgb: 'EE40EE' });
+});
+
+// src/gen-xml.ts:414-419. Runs do not inherit the shape link (known
+// difference: upstream's scalar form links the run too, its array form
+// writes a corrupt rIdundefined).
+test('top-level addText hyperlink is a shape link only', async () => {
+  const obj = await text({ hyperlink: { slide: 1, tooltip: 'Top' } }, 'Title');
+  assert.deepEqual(obj.link, { slide: 1, tooltip: 'Top' });
+  assert.ok(!Object.hasOwn(obj.paragraphs[0].runs[0], 'link'));
+  assert.ok(!Object.hasOwn(obj.paragraphs[0].runs[0], 'u'));
+});
+
+// src/slide.ts:242; src/gen-xml.ts:1065,1211-1222. Empty text and numeric
+// zero are dropped, but a linked empty run is kept so Rust validates the
+// target (LinkSlideNotFound for an out-of-range slide).
+test('linked empty runs are kept for Rust validation', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addText([
+    { text: '', options: { hyperlink: { slide: 99 } } },
+    { text: 0, options: { hyperlink: { url: 'https://example.com/zero' } } },
+    { text: '' },
+    { text: 0 },
+  ]);
+  const runs = (await plan()).slides[0].objects[0].paragraphs[0].runs;
+  assert.deepEqual(runs.map(r => [r.text, r.link, r.u]), [
+    ['', { slide: 99 }, 'sng'],
+    ['', { url: 'https://example.com/zero' }, 'sng'],
+  ]);
+});
+
+// src/gen-objects.ts:507,1212-1216; src/gen-xml.ts:1004-1005
+test('hyperlink refusals record nothing', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  const before = await plan();
+  const cases = [
+    ['https://example.com', 'INVALID_VALUE', 'hyperlink.'],
+    [null, 'INVALID_VALUE', 'hyperlink.'],
+    [[], 'INVALID_VALUE', 'hyperlink.'],
+    [{}, 'INVALID_VALUE', 'hyperlink'],
+    [{ tooltip: 'x' }, 'INVALID_VALUE', 'hyperlink'],
+    [{ url: 'https://example.com', slide: 1 }, 'INVALID_VALUE', 'hyperlink'],
+    [{ url: '' }, 'INVALID_VALUE', 'hyperlink.url'],
+    [{ url: 7 }, 'INVALID_VALUE', 'hyperlink.url'],
+    [{ slide: 0 }, 'INVALID_VALUE', 'hyperlink.slide'],
+    [{ slide: -1 }, 'INVALID_VALUE', 'hyperlink.slide'],
+    [{ slide: 1.5 }, 'INVALID_VALUE', 'hyperlink.slide'],
+    [{ slide: '2' }, 'INVALID_VALUE', 'hyperlink.slide'],
+    [{ url: 'https://example.com', tooltip: 7 }, 'INVALID_VALUE', 'hyperlink.tooltip'],
+    [{ url: 'https://example.com', target: '_blank' }, 'UNSUPPORTED_OPTION', 'hyperlink.target'],
+  ];
+  for (const [hyperlink, code, option] of cases) {
+    assert.throws(() => slide.addShape('rect', { hyperlink }), refusal(code, 'slide.addShape', option));
+    assert.throws(() => slide.addText([{ text: 'bad', options: { hyperlink } }]),
+      refusal(code, 'slide.addText', option.replace('hyperlink', 'text[0].options.hyperlink')));
+  }
+  assert.deepEqual(await plan(), before);
+});
+
+// Review m1/m2 of #861.
+test('a title repeated among existing sections resolves to the first one', async () => {
+  const { pres, plan } = await loaded(deckInfo({ sections: [{ name: 'A', slideCount: 1 }, { name: 'B', slideCount: 1 }, { name: 'A', slideCount: 1 }] }));
+  assert.throws(() => pres.addSlide({ sectionTitle: 'A' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
+  assert.deepEqual((await plan()).slides, []);
+  assert.throws(() => pres.addSlide({ sectionTitle: 'B' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
+});
+
+test('a name whose type selector is ambiguous is refused at the call', async () => {
+  const twins = deckInfo();
+  twins.masters[0].layouts[0].placeholders = [holder('Left', 'body'), holder('Right', 'body'), holder('Solo', 'title')];
+  const { pres } = await loaded(twins);
+  const slide = pres.addSlide({ layoutPart: part(1) });
+  assert.throws(() => slide.addText('x', { placeholder: 'Left' }), refusal('AMBIGUOUS', 'slide.addText', 'placeholder'));
+  slide.addText('ok', { placeholder: 'Solo' });
+});
+
+test('defineSlideMaster snapshots size and refuses invalid definitions atomically', async () => {
+  const { pres, plan } = fixture();
+  pres.layout = 'LAYOUT_WIDE';
+  const slot = { placeholder: { options: { name: 'body', type: 'body', w: '50%', h: 1 }, text: 'Prompt' } };
+  pres.defineSlideMaster({ title: 'A', background: { color: 'ABCDEF' }, slideNumber: { x: 1, y: 2 },
+    objects: [{ rect: { w: '50%', h: 1 } }, { line: { w: 1, h: 1 } }, { text: { text: 'Fixed' } }, slot] });
+  pres.layout = 'LAYOUT_4x3';
+  pres.addSlide({ masterName: 'A' }).addText('Value', { placeholder: 'body' });
+  const before = await plan();
+  const [layout] = before.layouts;
+  assert.equal(layout.placeholders[0].rect.cx, 6096000);
+  assert.equal(layout.objects[0].rect.cx, 6096000);
+  assert.equal(layout.objects[1].geometry.preset, 'line');
+  assert.equal(layout.objects[2].paragraphs[0].runs[0].text, 'Fixed');
+  assert.equal(layout.background.solid.rgb, 'ABCDEF');
+  assert.equal(layout.slideNumber.rect.x, 914400);
+  assert.deepEqual(before.slides[0].layout, { defined: 0 });
+  for (const title of ['A', 'Blank', '']) assert.throws(() => pres.defineSlideMaster({ title }), { code: 'INVALID_VALUE' });
+  for (const objects of [[slot, slot], [{ chart: {} }], [{ text: { text: 'x', extra: true } }]]) {
+    assert.throws(() => pres.defineSlideMaster({ title: 'B', objects }), { code: objects[0] === slot ? 'INVALID_VALUE' : 'UNSUPPORTED_OPTION' });
+  }
+  assert.deepEqual(await plan(), before);
+});
+
+test('master object keys, placeholder kinds and session references fail closed', async () => {
+  const { pres, plan } = fixture();
+  const slot = (name, type) => ({ placeholder: { options: { name, type } } });
+  pres.defineSlideMaster({ title: 'One', objects: [slot('a', 'body'), slot('b', 'body')] });
+  pres.defineSlideMaster({ title: 'Two', objects: ['title', 'pic', 'chart', 'tbl', 'media'].map(k => slot(k, k)) });
+  const slide = pres.addSlide({ masterName: 'One' });
+  assert.throws(() => slide.addText('bad', { placeholder: { type: 'body' } }), { code: 'AMBIGUOUS' });
+  slide.addText('ok', { placeholder: 'b' });
+  pres.addSlide({ masterName: 'Two' });
+  const before = await plan();
+  assert.deepEqual(before.slides[1].layout, { defined: 1 });
+  assert.deepEqual(before.slides[0].objects[0].placeholder, { name: 'b' });
+  assert.throws(() => pres.addSlide({ masterName: 'unknown' }), { code: 'NOT_FOUND' });
+  for (const objects of [null, [{}], [{ rect: {}, line: {} }], [slot('', 'body')], [slot('a', 'unknown')],
+    [slot('x', 'title'), slot('y', 'title')], [{ text: { text: 2 } }]]) {
+    assert.throws(() => pres.defineSlideMaster({ title: 'Bad', objects }), { code: 'INVALID_VALUE' });
+  }
+  for (const extra of [{ margin: 0 }, { objects: [{ text: { options: { placeholder: 'a' } } }] },
+    { objects: [{ rect: { hyperlink: { url: 'https://example.org' } } }] },
+    { objects: [{ placeholder: { options: { name: 'x', extra: 1 } } }] }]) {
+    assert.throws(() => pres.defineSlideMaster({ title: 'Bad', ...extra }), { code: 'UNSUPPORTED_OPTION' });
+  }
+  assert.deepEqual(await plan(), before);
+});
+
+test('defineSlideMaster keeps inherited options separate from explicit null and resolves idx aliases', async () => {
+  const { pres, plan } = fixture();
+  const slideNumber = { x: '50%', margin: [1, 2, 3, 4] };
+  pres.defineSlideMaster({ title: 'Slots', slideNumber, objects: ['title', 'body', 'body'].map((type, i) =>
+    ({ placeholder: { options: { name: 'slot' + i, type, w: 1, h: 1 } } })) });
+  slideNumber.margin[0] = 9;
+  const first = pres.addSlide({ masterName: 'Slots' });
+  assert.equal(first.slideNumber.margin[0], 1);
+  assert.ok(Object.isFrozen(first.slideNumber.margin));
+  first.addText('One', { placeholder: { type: 'body', idx: 10 } });
+  assert.throws(() => first.addText('Again', { placeholder: 'slot1' }));
+  first.addText('Two', { placeholder: { idx: 11 } });
+  pres.addSlide({ masterName: 'Slots' }).slideNumber = null;
+  const { slides } = await plan();
+  assert.equal(Object.hasOwn(slides[0], 'slideNumber'), false);
+  assert.equal(slides[1].slideNumber, null);
+});
+
+test('addText refuses non-text master slots without recording an object', async () => {
+  const { pres, plan } = fixture();
+  const kinds = ['pic', 'chart', 'tbl', 'media'];
+  pres.defineSlideMaster({ title: 'Media', objects: kinds.map(type =>
+    ({ placeholder: { options: { type, name: type } } })) });
+  const slide = pres.addSlide({ masterName: 'Media' });
+  const before = await plan();
+  for (const [i, type] of kinds.entries()) {
+    for (const placeholder of [type, { type, idx: 10 + i }, { idx: 10 + i }]) {
+      assert.throws(() => slide.addText('bad', { placeholder }), { code: 'UNSUPPORTED_OPTION' });
+    }
+  }
+  assert.deepEqual(await plan(), before);
+});
+
+test('defineSlideMaster on a loaded deck without a master raises a compat error (PR #877 m1)', async () => {
+  const { pres } = await loaded(deckInfo({ masters: [] }));
+  assert.throws(() => pres.defineSlideMaster({ title: 'A' }), { name: 'PptxGenJSCompatError', code: 'NOT_FOUND' });
 });

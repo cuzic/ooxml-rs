@@ -17,6 +17,80 @@ use super::state::{p_content, state_of};
 use super::{Accepted, CellKey, Carry, Fast, Journal, JournalError};
 use crate::error::{Error, Result};
 
+/// Hand mutants of the structural ops (mutation checks).
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StructuralMutant {
+    /// A replay draws fresh ids instead of reusing the logged ones (§3.2).
+    ReplayDraws,
+    /// Ids are handed out without moving the counter (an id issued twice).
+    NoCounterAdvance,
+    /// A structural op closes only its own sheet's snapshots (round 9 M1).
+    OwnSheetOnly,
+    /// A restore clears the carried mark (round 8 M3).
+    RestoreClearsCarried,
+    /// The step map is applied to logged formula text (§5.3).
+    StepMapOnText,
+    /// The shadow is kept after a failed call (round 2 M4).
+    NoRecover,
+    /// A structural op drops the style seeds of the cells it closes (round 1 M1).
+    DropCarriedStyleSeeds,
+    /// The op's calc record is not logged (round 8, M6: structural strip
+    /// records dropped).
+    CalcDropped,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+crate::mutant_env::named_mutant!(StructuralMutant, "structural.rs", [
+    ReplayDraws,
+    NoCounterAdvance,
+    OwnSheetOnly,
+    RestoreClearsCarried,
+    StepMapOnText,
+    NoRecover,
+    DropCarriedStyleSeeds,
+    CalcDropped,
+]);
+
+/// `text` with the rows of its A1 references past the step shifted, as a
+/// mutant that applies the step map to formula text would.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn shift_text(text: &str, at: u32, count: u32, kind: StepKind) -> String {
+    let b: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_uppercase() {
+            let mut j = i;
+            while j < b.len() && b[j].is_ascii_uppercase() {
+                j += 1;
+            }
+            let mut k = j;
+            while k < b.len() && b[k].is_ascii_digit() {
+                k += 1;
+            }
+            if k > j {
+                let row: u32 = b[j..k].iter().collect::<String>().parse().unwrap();
+                let row = if row > at {
+                    match kind {
+                        StepKind::Insert => row + count,
+                        StepKind::Delete => row.saturating_sub(count).max(1),
+                    }
+                } else {
+                    row
+                };
+                out.extend(&b[i..j]);
+                out.push_str(&row.to_string());
+                i = k;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
 impl Journal {
     /// A row or column insert or delete: the shadow applies it (a refusal is
     /// the sequential call's and changes nothing), then the vectors take the
@@ -82,14 +156,14 @@ impl Journal {
             }
         };
         // mutant: the step map applied to the logged formula text (§5.3)
-        #[cfg(test)]
-        if self.structural_mutant == Some(super::tests::structural::StructuralMutant::StepMapOnText) {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.structural_mutant() == Some(StructuralMutant::StepMapOnText) {
             for logged in &mut self.log {
                 if let Op::Cell { sheet: s, call: super::op::CellCall::Formula(t), .. } = &mut logged.op
                     && *s == sheet
                     && axis == Axis::Row
                 {
-                    *t = super::tests::structural::shift_text(t, at, count, kind);
+                    *t = self::shift_text(t, at, count, kind);
                 }
             }
         }
@@ -127,8 +201,8 @@ impl Journal {
     /// op's own step map moves them). No record (a no-op call) is the empty one.
     fn id_calc(&self, rec: Option<crate::sheet_ops::StructuralCalc>) -> IdCalc {
         let Some(rec) = rec else { return IdCalc::default() };
-        #[cfg(test)]
-        if self.structural_mutant == Some(super::tests::structural::StructuralMutant::CalcDropped) {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.structural_mutant() == Some(StructuralMutant::CalcDropped) {
             return IdCalc::default();
         }
         let strips = rec
@@ -153,10 +227,10 @@ impl Journal {
     /// The `New` ids of a step: the logged ones in a replay, else drawn from
     /// the counter (never reused, §5.1).
     fn structural_ids(&mut self, count: u32, fresh: Option<&[Run]>) -> Run {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
-            use super::tests::structural::StructuralMutant as M;
-            match self.structural_mutant {
+            use StructuralMutant as M;
+            match self.structural_mutant() {
                 // a replay that draws again instead of reusing the logged ids
                 Some(M::ReplayDraws) => return Run::fresh(&mut self.ids, count),
                 // ids handed out without moving the counter
@@ -185,15 +259,15 @@ impl Journal {
     pub(super) fn close_epoch(&mut self, own: super::ids::SheetId) {
         let tracked = std::mem::take(&mut self.tracked);
         for (k, t) in tracked {
-            #[cfg(test)]
-            if self.structural_mutant == Some(super::tests::structural::StructuralMutant::OwnSheetOnly)
+            #[cfg(any(test, feature = "test-support"))]
+            if self.structural_mutant() == Some(StructuralMutant::OwnSheetOnly)
                 && k.sheet != own
             {
                 // mutant: only the op's own sheet is closed
                 self.tracked.insert(k, t);
                 continue;
             }
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let _ = own;
             if self.cell_index(&k).is_none() {
                 continue;
@@ -204,10 +278,10 @@ impl Journal {
                 let prev = self.carried.get(&k).copied();
                 let base_formula = prev.map_or_else(|| t.base_p.is_formula(), |c| c.base_formula);
                 let base_s = prev.map_or_else(|| t.state.present.then_some(t.state.s), |c| c.base_s);
-                #[cfg(test)]
-                let drop_style = self.structural_mutant
-                    == Some(super::tests::structural::StructuralMutant::DropCarriedStyleSeeds);
-                #[cfg(not(test))]
+                #[cfg(any(test, feature = "test-support"))]
+                let drop_style = self.structural_mutant()
+                    == Some(StructuralMutant::DropCarriedStyleSeeds);
+                #[cfg(not(any(test, feature = "test-support")))]
                 let drop_style = false;
                 let style_seq = if drop_style {
                     None
@@ -289,7 +363,20 @@ impl Journal {
                 continue;
             };
             let k = *k;
-            let base_formula = match (self.carried.get(&k), self.tracked.get(&k)) {
+            // as Commit reads a live cell: only a content mark can change formula-ness. A copy's
+            // style-only mark had `base_formula = false` over a copied formula (#778). Since #783
+            // the skip changes no result (#826): without a content mark the cell's content is P-equal
+            // to its snapshot's (`write_back` clears `content_seq` then); a carried `content_seq` is
+            // kept when `close_epoch` carries the mark, so a later epoch's snapshot of a cell without
+            // one has its Base formula-ness; and a copy cell without one holds its source's unmarked
+            // content, whose formula-ness is the `base_formula` it takes.
+            // An exhaustive probe (18,144 cases: writes, copies, epoch closes, row/column and sheet
+            // deletes) found no cell where it matters; the skip stays, as Commit's seeds read it so
+            let (c, t) = (self.carried.get(&k), self.tracked.get(&k));
+            if t.and_then(|t| t.content_seq).or(c.and_then(|c| c.content_seq)).is_none() {
+                continue;
+            }
+            let base_formula = match (c, t) {
                 (Some(c), _) => c.base_formula,
                 (None, Some(t)) => t.base_p.is_formula(),
                 (None, None) => continue,

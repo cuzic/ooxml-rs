@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=20, known=16, unsupported=3, fail=0 (total 39)
+pass=107, known=56, unsupported=1, fail=0 (total 164)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -18,18 +18,29 @@ pass=20, known=16, unsupported=3, fail=0 (total 39)
 | c07_dates_unformatted | pass |  |
 | c08_dates_other_format | pass |  |
 | c09_read_then_append | pass |  |
+| c100_cf_factories | known | an explicit `fill_type='solid'` in a rule's differential style is written without `patternType` (Excel's own form for a dxf; the native has no explicit-solid dx |
+| c101_cf_rule_generic | pass |  |
+| c102_cf_priority | known | as c100: an explicit solid dxf fill reads back with fill_type None (ADR-0039 M3 CF, § 10) |
+| c103_cf_priority_collision | known | a priority that is taken (a user's explicit one, or the number upstream computes) gets the next free number and is set on the rule; upstream writes the duplicat |
+| c104_cf_refusals | known | a formula on another sheet and an alignment in a differential style are refused (InvalidInputError, UnsupportedFeatureError) and leave the sheet unchanged; upst |
+| c105_cf_structural | known | a conditional format follows its cells through insert_rows (the native moves it, owner decision 4 of 2026-12-27); upstream leaves it at A3:A5 (ADR-0039 M3 CF, § |
+| c109_image_png_sizing | pass |  |
 | c10_delete_rows_far_read | pass |  |
+| c110_image_jpeg_gif | pass |  |
+| c111_image_size_changed_before_add | pass |  |
+| c112_image_bmp_refused | known | a BMP (like EMF, WMF and any format other than PNG, JPEG, GIF) raises UnsupportedFeatureError at Image(); upstream converts it to PNG through Pillow (ADR-0039 M |
+| c113_image_structural_edit | known | rows inserted above (or at) a one-cell picture move its anchor with the cell (the native, ADR-0018 §3.6.3, #896; owner decision 4 of 2026-12-27); upstream leave |
 | c11_delete_cols_far_read | pass |  |
 | c12_structure_formulas | known | references are rewritten on insert/delete (owner decision 4); upstream leaves them stale |
 | c13_sheet_rename_refs | known | ws.title = new rewrites other sheets' formulas (owner decision 4); upstream keeps the old name |
 | c14_stale_cell | known | compat refuses with StaleCell (ADR section 2, section 10) |
 | c15_default_sheet_name | pass |  |
-| c16_create_sheet_naming | known | until G-W7 is usable the saved activeTab follows the moved sheet; upstream keeps the index |
+| c16_create_sheet_naming | pass |  |
 | c17_copy_worksheet_naming | pass |  |
 | c18_bytesio_roundtrip | pass |  |
 | c19_data_only_fixture | pass |  |
 | c20_iter_rows_values | known | a float with an integral value reads back as int: the file does not keep the type |
-| c21_unsupported_style | unsupported | openpyxl.styles.Font is not supported by ooxml_rs.openpyxl (M1) |
+| c21_font_assignment | pass |  |
 | c22_formula_data_only_new | pass |  |
 | c23_structure_fixture | known | references are rewritten and row heights move with their rows (owner decision 4) |
 | c24_rename_fixture | pass |  |
@@ -37,23 +48,137 @@ pass=20, known=16, unsupported=3, fail=0 (total 39)
 | c26_append_loaded | pass |  |
 | c27_number_format | pass |  |
 | c28_read_only | pass |  |
-| c29_active_sheet | unsupported | Workbook.active (assignment) is not supported by ooxml_rs.openpyxl (M1) |
+| c29_active_sheet | pass |  |
 | c30_time_precision | known | datetime/time with microseconds are rounded to milliseconds by the Rust date type |
 | c31_date_before_1899 | known | dates before 1899-12-31 are refused (InvalidInputError, date out of range); upstream writes them |
 | c32_big_int | pass |  |
 | c33_negative_timedelta | known | a negative timedelta is refused (ValueError); upstream writes it |
-| c34_data_only_session_formula | known | data_only reads the native cached value; a formula written in the session has none (upstream: data_only is a load-time conversion) |
-| c35_data_only_save | unsupported | saving a data_only workbook (formulas -> values) is not supported by ooxml_rs.openpyxl (M1) |
+| c34_data_only_session_formula | known | compat raises UnsupportedFeatureError: data_only workbook (ADR section 10) |
+| c35_data_only_save | known | compat raises UnsupportedFeatureError: data_only workbook (ADR section 10) |
 | c36_float_integral | known | a float with an integral value reads back as int: the file does not keep the type |
 | c37_move_sheet_offsets | pass |  |
 | c38_foreign_worksheet | known | upstream leaves an empty 'Sheet Copy' behind before raising; ooxml-rs refuses without any change |
 | c39_append_refused_date | known | a refused date rolls the whole appended row back (all-or-nothing); upstream writes dates before 1899 |
+| c40_two_sheet_locality | known | a new cell of a column that has a style gets that column's style (as Excel does); upstream gives it no style |
+| c41_fill_assignment | known | a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes no bgColor |
+| c42_border_assignment | known | a border side without a colour is written with color auto=1 (upstream: no colour); Border() with no sides is the default border, so the cell keeps style 0 (upst |
+| c43_alignment_assignment | pass |  |
+| c44_style_groups_together | known | a border side without a colour is written with color auto=1; the solid fill gets bgColor indexed=64; upstream writes neither |
+| c45_merge_unmerge | pass |  |
+| c46_merge_append | known | append after merge_cells writes into a covered cell: upstream replaces the MergedCell with a plain cell (the sheet keeps a merge with a valued covered cell); th |
+| c47_dimensions | pass |  |
+| c48_column_range_fixture | pass |  |
+| c49_column_inside_range | known | a width set on a column inside a stored <col min max> range: upstream writes an overlapping <col> (read back, C has no entry); the native splits the range, so C |
+| c50_freeze_panes | pass |  |
+| c51_freeze_fixture | pass |  |
+| c52_unmerge_fixture | pass |  |
+| c53_style_reads_fixture_theme | pass |  |
+| c54_style_reads_fixture_align | pass |  |
+| c55_style_reads_written | pass |  |
+| c56_style_reads_in_session | pass |  |
+| c57_page_setup_fixture | pass |  |
+| c58_style_copy_fixture_theme | pass |  |
+| c59_style_assign_then_mutate | known | a style value changed after `cell.font = ft` reaches the cell upstream (it holds the same object); ooxml-rs writes at assignment, so the cell keeps the value as |
+| c60_protection_assignment | pass |  |
+| c61_protection_reads | pass |  |
+| c62_protection_with_other_groups | pass |  |
+| c63_gradient_write | pass |  |
+| c64_gradient_read_written | pass |  |
+| c65_gradient_equality | pass |  |
+| c66_array_read_anchor | pass |  |
+| c67_array_read_members | pass |  |
+| c68_array_read_data_only | pass |  |
+| c69_column_styles | pass |  |
+| c70_row_styles | pass |  |
+| c71_dimension_style_reads | pass |  |
+| c72_named_style_add_apply | known | a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes bgColor rgb 00000000 (ADR-0039 M2 N: the named-s |
+| c73_named_style_builtin | known | a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes bgColor rgb 00000000 (ADR-0039 M2 N: the named-s |
+| c74_named_style_fixture | pass |  |
+| c75_named_style_errors | pass |  |
+| c76_array_write_basic | pass |  |
+| c77_array_write_over_constants | known | the constant in A2 is stripped from the file: B1 and B2, the array's inputs, were written first, so the save strips the new array's result range (ADR-0039 secti |
+| c78_array_write_anchor_not_first | known | an ArrayFormula whose anchor is not the first cell of its ref is refused (ADR-0039 section 10); upstream writes it as given |
+| c79_hyperlink_external | pass |  |
+| c80_hyperlink_internal | pass |  |
+| c81_hyperlink_replace_remove | pass |  |
+| c82_hyperlink_insert_rows | known | insert_rows moves the link with its cell in ooxml-rs; upstream leaves the link at the ref fixed at the assignment, and its loader then writes the target into th |
+| c83_comment_assign_read | pass |  |
+| c84_comment_loaded_threaded_fixture | known | a loaded note's box keeps the size its shape declares (ooxml-rs edits only the touched note); upstream rewrites every loaded comment at the default 144 x 79. A  |
+| c85_comment_merged_non_anchor | known | a comment on a non-anchor cell of a merged range is refused (RefusedError); upstream raises AttributeError (MergedCell.comment is a class attribute) |
+| c86_comment_bound_object | known | a Comment changed after it was assigned does not reach the file (a snapshot, ADR-0039 section 10); upstream holds the object and saves the change |
+| c87_names_global_crud | pass |  |
+| c88_names_sheet_scope | known | a workbook-level name that points at a removed sheet is rewritten to #REF! (owner decision 4: references are rewritten on sheet deletion); upstream keeps the st |
+| c89_names_read_back | pass |  |
+| c90_names_refusals | known | a built-in `_xlnm.*` name, an invalid name, a DefinedName attribute the native cannot write, a missing attr_text and a name differing only in case are refused;  |
+| c91_rich_text_write_read | pass |  |
+| c92_rich_text_rewrite | pass |  |
+| c93_rich_text_structural | known | a structural edit drops the layer's record of the sheet's CellRichText cells (the native moves the cell, the layer does not move its record), so the moved cell  |
+| c94_rich_text_fixture | pass |  |
+| c95_hyperlink_hash_forms | known | '#Sheet2!A1' is an internal link with a location, and a URL's '#fragment' is split into location (Excel's form); upstream writes one relationship target (ADR-00 |
+| c96_dv_write_read | pass |  |
+| c97_dv_live_updates | known | a validation with no cell is not written, so the sheet's validation list read back holds one fewer; upstream keeps the empty validation in its list (ADR-0039 M3 |
+| c98_dv_refusals | known | an overlapping validation and a list validation with an operator are refused and the Python object keeps its sqref; upstream writes both (ADR-0039 M3 DV, § 10) |
+| c99_dv_structural | known | a structural edit moves the sheet's validations in the file and detaches the registered object (a later change raises UnsupportedFeatureError); upstream leaves  |
+| u01_tutorial_create_sheets | pass |  |
+| u02_tutorial_cells | pass |  |
+| u03_tutorial_data_storage | pass |  |
+| u04_tutorial_save_template | known | compat raises UnsupportedFeatureError: Workbook.template (ADR section 10) |
+| u05_tutorial_save_stream | known | wb.save(path) replaces the file (temporary file and rename): a handle opened on the old file before the save reads nothing; upstream truncates and rewrites the  |
+| u06_tutorial_load | pass |  |
+| u07_usage_tree_data | pass |  |
+| u08_formulae_simple | pass |  |
+| u09_formulae_array | pass |  |
+| u10_datetime_iso_epoch | known | compat raises UnsupportedFeatureError: iso_dates (ADR section 10) |
+| u11_styles_defaults | known | compat raises UnsupportedFeatureError: Font._b=False (ADR section 10) |
+| u12_styles_cell_styles | pass |  |
+| u13_styles_colours | pass |  |
+| u14_styles_apply_rows_columns | pass |  |
+| u15_styles_merged | known | a colour given in lowercase hex (`Side(color="ff0000")`) is stored uppercase by the native writer; upstream keeps the case as typed (ADR-0039 M2 G: the gradient |
+| u16_styles_number_formats | pass |  |
+| u17_styles_page_setup | pass |  |
+| u18_styles_named_style | pass |  |
+| u19_editing_insert_delete | pass |  |
+| u20_editing_move_range | known | compat raises UnsupportedFeatureError: move_range (ADR section 10) |
+| u21_editing_merge | pass |  |
+| u22_formula_tokenizer | pass |  |
+| u23_formula_translator | pass |  |
+| u24_styles_colours_indexed_theme | pass |  |
+| u25_comments_add | pass |  |
+| u26_comments_copies | known | cell.comment reads a new Comment from the file, so `ws['A1'].comment is comment` is False; upstream holds the assigned object (ADR-0039 section 10) |
+| u27_comments_dimensions | pass |  |
+| u28_comments_units | pass |  |
+| u29_comments_load_save | known | a loaded comment is saved back with the size its shape declares; upstream loses the dimensions on load and writes the default 144 x 79 (ADR-0039 M3 CM) |
+| u30_defined_names_global_access | pass |  |
+| u31_defined_names_sheet_access | pass |  |
+| u32_defined_names_create_global | pass |  |
+| u33_defined_names_create_sheet | pass |  |
+| u34_defined_names_dynamic | unsupported | Worksheet.print_area (assignment) is not supported by ooxml_rs.openpyxl (M1) |
+| u35_rich_text_intro | pass |  |
+| u36_rich_text_from_font | pass |  |
+| u37_rich_text_reusable_fonts | pass |  |
+| u38_rich_text_whitespace_edit | pass |  |
+| u39_rich_text_assignment | pass |  |
+| u40_validation_list | pass |  |
+| u41_validation_numbers | pass |  |
+| u42_validation_any_kind | known | compat raises UnsupportedFeatureError: without the formulas its type needs (ADR section 10) |
+| u43_validation_text_and_range | pass |  |
+| u44_validation_custom | known | the formula's leading '=' is dropped (the file holds the formula text without it); upstream writes it as typed (ADR-0039 M3 DV, § 10) |
+| u45_formatting_rule_syntax | pass |  |
+| u46_formatting_colorscale_full | pass |  |
+| u47_formatting_colorscale_rule | pass |  |
+| u48_formatting_iconset_full | pass |  |
+| u49_formatting_iconset_rule | pass |  |
+| u50_formatting_databar_full | pass |  |
+| u51_formatting_databar_rule | pass |  |
+| u52_formatting_standard | known | as c100: an explicit solid dxf fill reads back with fill_type None (ADR-0039 M3 CF, § 10) |
+| u53_formatting_entire_rows | pass |  |
+| u54_formatting_contains_text | pass |  |
 
 ## Supported attributes (M1, unit C1)
 
 | class | attributes |
 | --- | --- |
-| Workbook | `active`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `index`, `move_sheet`, `read_only`, `remove`, `save`, `sheetnames`, `worksheets` |
-| Worksheet | `append`, `cell`, `columns`, `delete_cols`, `delete_rows`, `dimensions`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `min_column`, `min_row`, `parent`, `rows`, `title`, `values` |
-| Cell | `col_idx`, `column`, `column_letter`, `coordinate`, `data_type`, `is_date`, `number_format`, `parent`, `row`, `value` |
+| Workbook | `active`, `add_named_style`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `defined_names`, `index`, `move_sheet`, `named_styles`, `read_only`, `remove`, `save`, `sheetnames`, `style_names`, `worksheets` |
+| Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `add_data_validation`, `add_image`, `append`, `cell`, `column_dimensions`, `columns`, `conditional_formatting`, `data_validations`, `defined_names`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
+| Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `comment`, `coordinate`, `data_type`, `fill`, `font`, `hyperlink`, `is_date`, `number_format`, `parent`, `protection`, `row`, `style`, `value` |
 | module | `load_workbook` |

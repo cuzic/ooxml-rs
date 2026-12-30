@@ -1,19 +1,35 @@
-const frame = ['x', 'y', 'w', 'h', 'objectName', 'fill', 'line'];
+const frame = ['x', 'y', 'w', 'h', 'objectName', 'fill', 'line', 'rectRadius', 'rotate', 'flipH', 'flipV', 'shadow', 'hyperlink'];
 const style = ['fontSize', 'fontFace', 'bold', 'italic', 'underline', 'color', 'transparency', 'align'];
+const paragraph = ['bullet', 'paraSpaceBefore', 'paraSpaceAfter', 'lineSpacing', 'lineSpacingMultiple', 'tabStops', 'indentLevel'];
 
 export const contracts = {
   'pres.defineLayout': ['name', 'width', 'height'],
-  'pres.addSlide': [],
-  'pres.write': ['outputType'],
+  'pres.defineSlideMaster': ['title', 'objects', 'background', 'slideNumber'],
+  'pres.defineSlideMaster.object': ['image', 'line', 'rect', 'text', 'placeholder'],
+  'pres.defineSlideMaster.text': ['text', 'options'],
+  'pres.defineSlideMaster.placeholder': ['name', 'type', 'x', 'y', 'w', 'h'],
+  'pres.addSlide.defined': ['masterName', 'sectionTitle'],
+  'pres.addSection': ['title', 'order'],
+  'pres.addSlide': ['sectionTitle'],
+  // Extension options of a deck made by `load` (ADR-0037 §4).
+  'pres.addSlide.loaded': ['sectionTitle', 'masterName', 'layoutPart'],
+  'pres.write': ['outputType', 'compression'],
+  'slide.background': ['color', 'transparency', 'data', 'path'],
+  'slide.addImage': ['x', 'y', 'w', 'h', 'data', 'path', 'altText', 'objectName', 'rotate', 'flipH', 'flipV', 'transparency', 'shadow', 'hyperlink'],
+  'slide.slideNumber': ['x', 'y', 'w', 'h', 'align', 'bold', 'color', 'fontFace', 'fontSize', 'margin', 'valign'],
   'slide.addShape': frame,
-  'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap'],
   'slide.addTable': ['x', 'y', 'colW'],
   tableCell: ['text', 'options'],
   tableCellOptions: ['color', 'margin', 'align', 'border'],
   tableBorder: ['pt', 'color'],
+  'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap', 'placeholder', ...paragraph],
   run: ['text', 'options'],
-  runOptions: [...style, 'breakLine'],
+  runOptions: [...style, 'breakLine', ...paragraph, 'hyperlink'],
+  hyperlink: ['url', 'slide', 'tooltip'],
   underline: ['style'],
   fill: ['color', 'transparency'],
-  line: ['color', 'width'],
+  line: ['color', 'width', 'dashType', 'beginArrowType', 'endArrowType'],
+  shadow: ['type', 'blur', 'offset', 'angle', 'opacity', 'color'],
+  bullet: ['type', 'style', 'startAt', 'code', 'characterCode', 'indent'],
+  tabStop: ['position', 'alignment'],
 };

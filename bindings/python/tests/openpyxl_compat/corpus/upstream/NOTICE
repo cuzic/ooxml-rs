@@ -1,0 +1,63 @@
+openpyxl documentation examples (corpus/upstream)
+=================================================
+
+Source: the openpyxl 3.1.5 documentation,
+https://openpyxl.readthedocs.io/en/3.1.5/ (reST sources:
+https://foss.heptapod.net/openpyxl/openpyxl/-/tree/3.1.5/doc), pages tutorial, usage,
+simple_formulae, datetime, styles, editing_worksheets, formula and (M3) defined_names (DN, u30-u34), comments (CM), rich_text (RT, u35-u39) and validation (DV, u40-u44) and formatting (CF, u45-u54). Each case file names its page,
+section and URL in its header comment.
+
+The files are ADAPTED, not verbatim: they save to the path in the OUT environment variable,
+read input workbooks from reference/fixtures/xlsx (FIXDIR) or build them in the script instead of
+the documentation's sample.xlsx / document.xlsx, and add a few lines the documentation leaves
+implicit (a grid to edit, a save). Adaptations are noted in comments. `print` is wrapped into
+record() by runner.py (ADR-0039 section 9).
+
+Snippets not vendored
+- tutorial: pip/checkout shell commands; the 100x100 `ws.cell` loop (a memory warning); the
+  "The following will fail" xlsm/xltm block (error demonstration needing xlsm inputs).
+- usage: the bar chart half (openpyxl.chart, outside M1).
+- styles: `a1.font.italic = True` (marked doctest: +SKIP, an error demonstration); the list of
+  builtin style names (not code).
+- simple_formulae: ws.array_formulae / ws.table_formulae (prose only).
+- editing_worksheets: none.
+- rich_text: none (all of the page; the editing examples run on cells that are put in a workbook and saved).
+
+- defined_names: the prose only. The documentation's snippets are adapted: the f prefix its "Creating a Global Definition" string lacks is added, its undefined `new_range` is replaced by `defn`, the workbooks its sections assume are built in the case, and the "Dynamic Named Ranges" lookup reads a global name (u30-u34).
+- validation: the prose and the note about Excel's reading of `showDropDown`; u40 is the "Examples" block (it saves and prints `"B4" in dv`), u41-u44 are the "Other validation examples" (the documentation's `type="textLength"` snippet has a stray `)` and its custom rule lacks an `=`; both are fixed).
+- formatting (M3 CF, u45-u54): the prose; the page's `>>>` snippets are vendored as ten cases (the "full syntax" and convenience
+  forms of ColorScale, IconSet and DataBar, the standard formats, entire rows, containsText). Each adds its rule to a sheet and
+  saves (the page only builds some of them); u45 gives its cellIs rule an operator (the page has none).
+- comments: none; u29 turns the prose of "Loading and saving comments" into a script (the page has no
+  code for it).
+
+Not vendored: outside M1 (pages): charts/, images, pivot, worksheet_tables,
+optimized (write_only), pandas, filters, print_settings, protection,
+workbook_custom_doc_props, worksheet_properties.
+
+openpyxl licence (LICENCE.rst of openpyxl 3.1.5)
+------------------------------------------------
+
+This software is under the MIT Licence
+======================================
+
+Copyright (c) 2010 openpyxl
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

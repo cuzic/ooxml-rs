@@ -13,32 +13,44 @@
 //!   `would_strip` says otherwise.
 //!
 //! Session style indices are not exposed (§6.1): the style is the resolved
-//! format.
+//! format, or, for an `xf` that `Format` cannot express, its resolved content.
 
 use super::state::{PContent, p_content, state_of};
 use super::{Journal, JournalError, commit::CalcInputs};
 use crate::error::Result;
 use crate::reference::CellIndex;
 use crate::registry::read::FormatRead;
+use crate::registry::styles::ResolvedXf;
 use crate::worksheet::CellValue;
 
 /// A cell as the next output would read after a reload.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct NormalizedCell {
+pub struct NormalizedCell {
     /// The cell exists (an empty `c` is a cell).
     pub(crate) present: bool,
     /// The decoded value; a stripped formula result reads `Empty`.
     pub(crate) value: CellValue,
     /// The content as P compares it (a shared member's text expanded).
     pub(crate) content: PContent,
-    /// The resolved format of the cell's style (never a session index).
-    pub(crate) style: FormatRead,
+    /// The cell's style, never an index of a `NotExpressible` `xf`.
+    pub(crate) style: NormStyle,
+}
+
+/// A cell's style as a reload gives it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum NormStyle {
+    /// An expressible format.
+    Read(FormatRead),
+    /// An `xf` outside the `Format` model (Base or session alike), compared
+    /// by its resolved content: a save renumbers it and reopening turns a
+    /// session entry into a Base one, so no index can be the key.
+    Resolved { reasons: Vec<String>, xf: Box<ResolvedXf> },
 }
 
 /// A deliberately wrong normalized read (oracle 9): one per rule.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NormMutant {
+pub enum NormMutant {
     /// `would_strip` is not asked: the stale cache is returned.
     IgnoreStrip,
     /// A restored formula cell reads without its original cache.
@@ -51,33 +63,53 @@ pub(crate) enum NormMutant {
     OldCacheKey,
     /// `would_strip` runs on inputs without the structural records (J2b).
     NoStructural,
+    /// A `NotExpressible` `xf` reads by its index (PR 779 M1).
+    KeepIndex,
+    /// `read_range` rebuilds the calc inputs for every read (#745).
+    ReadAlwaysInputs,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+crate::mutant_env::named_mutant!(NormMutant, "normalized.rs", [
+    IgnoreStrip,
+    DropRestoredCache,
+    NoStyleSeeds,
+    NoSettle,
+    OldCacheKey,
+    NoStructural,
+    KeepIndex,
+    ReadAlwaysInputs,
+]);
+
 /// `calc_inputs()` as of a log length and commit mark.
-pub(super) struct CalcCache {
+pub struct CalcCache {
     generation: u64,
     pub(super) inputs: CalcInputs,
 }
 
 impl Journal {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn cache_generation(&self) -> u64 {
         // the old key `(log length, mark)`: blind to truncation and replay
-        if self.norm_mutant == Some(NormMutant::OldCacheKey) {
+        if self.norm_mutant() == Some(NormMutant::OldCacheKey) {
             return self.log.len() as u64 * 1_000_003 + self.commit_mark;
         }
         self.generation
     }
 
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     fn cache_generation(&self) -> u64 {
         self.generation
     }
 
     /// Refreshes the cached `calc_inputs()` for the current generation.
-    pub(super) fn refresh_inputs(&mut self) -> Result<()> {
+    pub fn refresh_inputs(&mut self) -> Result<()> {
         let key = self.cache_generation();
         if !self.calc_cache.as_ref().is_some_and(|c| c.generation == key) {
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                self.calc_inputs_built += 1;
+            }
             let inputs = self.calc_inputs()?;
             self.calc_cache = Some(CalcCache {
                 generation: key,
@@ -92,14 +124,14 @@ impl Journal {
     /// Like every Journal read it first refuses a broken Journal and settles
     /// a stale or poisoned shadow by replay (§10.3), so a read right after a
     /// panic part-way through a write is the pre-panic read.
-    pub(crate) fn read_normalized(
+    pub fn read_normalized(
         &mut self,
         sheet: usize,
         at: CellIndex,
     ) -> std::result::Result<NormalizedCell, JournalError> {
-        #[cfg(test)]
-        let enter = self.norm_mutant != Some(NormMutant::NoSettle);
-        #[cfg(not(test))]
+        #[cfg(any(test, feature = "test-support"))]
+        let enter = self.norm_mutant() != Some(NormMutant::NoSettle);
+        #[cfg(not(any(test, feature = "test-support")))]
         let enter = true;
         if enter {
             if self.broken {
@@ -133,7 +165,16 @@ impl Journal {
                 }
             }
         }
-        let style = self.shadow.format_of_style(state.s)?;
+        let style = match self.shadow.format_of_style(state.s)? {
+            #[cfg(any(test, feature = "test-support"))]
+            FormatRead::NotExpressible { style_index, .. } if self.norm_mutant() == Some(NormMutant::KeepIndex) => {
+                NormStyle::Read(FormatRead::NotExpressible { style_index, reasons: Vec::new() })
+            }
+            FormatRead::NotExpressible { style_index, reasons } => {
+                NormStyle::Resolved { reasons, xf: Box::new(self.shadow.xf_resolved(style_index)?) }
+            }
+            f => NormStyle::Read(f),
+        };
         Ok(NormalizedCell {
             present: state.present,
             value,
@@ -144,8 +185,8 @@ impl Journal {
 
     /// Whether the save would strip this cell's cache.
     fn strips(&mut self, sheet: usize, at: CellIndex, content: &PContent) -> Result<bool> {
-        #[cfg(test)]
-        match self.norm_mutant {
+        #[cfg(any(test, feature = "test-support"))]
+        match self.norm_mutant() {
             Some(NormMutant::IgnoreStrip) => return Ok(false),
             Some(NormMutant::DropRestoredCache) if content.is_formula() => {
                 let restored = self
@@ -159,9 +200,9 @@ impl Journal {
             _ => {}
         }
         let _ = content;
-        #[cfg(test)]
-        let no_style = self.norm_mutant == Some(NormMutant::NoStyleSeeds);
-        #[cfg(not(test))]
+        #[cfg(any(test, feature = "test-support"))]
+        let no_style = self.norm_mutant() == Some(NormMutant::NoStyleSeeds);
+        #[cfg(not(any(test, feature = "test-support")))]
         let no_style = false;
         self.refresh_inputs()?;
         let inputs_s = &self.calc_cache.as_ref().expect("refreshed").inputs;
@@ -173,9 +214,9 @@ impl Journal {
             &inputs.written,
             &inputs.cached,
         );
-        #[cfg(test)]
-        let no_structural = self.norm_mutant == Some(NormMutant::NoStructural);
-        #[cfg(not(test))]
+        #[cfg(any(test, feature = "test-support"))]
+        let no_structural = self.norm_mutant() == Some(NormMutant::NoStructural);
+        #[cfg(not(any(test, feature = "test-support")))]
         let no_structural = false;
         let inputs = if no_structural {
             inputs
@@ -185,5 +226,40 @@ impl Journal {
         // `inputs` borrows `self.calc_cache`; `would_strip` needs the shadow
         // alone, a disjoint field
         self.shadow.would_strip(&inputs, sheet, at)
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl NormalizedCell {
+    #[doc(hidden)]
+    pub fn ts_content(&self) -> &PContent {
+        &self.content
+    }
+    #[doc(hidden)]
+    pub fn ts_content_mut(&mut self) -> &mut PContent {
+        &mut self.content
+    }
+
+    #[doc(hidden)]
+    pub fn ts_value(&self) -> &CellValue {
+        &self.value
+    }
+    #[doc(hidden)]
+    pub fn ts_value_mut(&mut self) -> &mut CellValue {
+        &mut self.value
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl CalcCache {
+    #[doc(hidden)]
+    pub fn ts_inputs(&self) -> &CalcInputs {
+        &self.inputs
+    }
+    #[doc(hidden)]
+    pub fn ts_inputs_mut(&mut self) -> &mut CalcInputs {
+        &mut self.inputs
     }
 }

@@ -6,7 +6,7 @@ use std::cell::Cell;
 
 /// A deliberately wrong piece of the workbook layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Hook {
+pub enum Hook {
     /// `restore_cell` keeps the dirty flags of the nodes it puts back (C2).
     KeepDirty,
     /// `restore_cell` does not put back the cell's census entry (round 8, M2).
@@ -126,10 +126,74 @@ pub(crate) enum Hook {
     RowStrippedFlagKept,
     /// ADR-0033 §7 `DisturbedOrderKept`: a disturbed slice keeps its session order.
     RowDisturbedOrderKept,
+    /// ADR-0024 A-write (ADR-0039): R3 seeds `Rect::cell` of an array anchor, not its result range.
+    ArraySeedCellOnly,
+    /// #878: R3's `fullCalcOnLoad` counts a strip inside a written array's own result rect as one beyond the written cells.
+    ArrayResultsStripCounts,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+crate::mutant_env::named_mutant!(Hook, "mutant_hooks.rs", [
+    KeepDirty,
+    NoDerived,
+    FormulaOnly,
+    C7KeepsS0,
+    NoSstReset,
+    ShiftedRowIsChanged,
+    DropSeenRow,
+    OnlyCellXfsMark,
+    StyleUsesIgnoreRowCol,
+    StyleUsesIgnoreText,
+    StyleScanReusesEdited,
+    TextMemoByName,
+    TextMemoDropsKept,
+    OutputTakesBaseEntry,
+    ReplayUnderFreshArchiveId,
+    StyleDeltaRemovedAtMax,
+    StyleDeltaAddedBelowMax,
+    StyleDeltaAddedAboveMax,
+    StyleDeltaIgnoresGaps,
+    StyleDeltaIgnoresOldTag,
+    OutputMemoKeepsIds,
+    ViewsOnlyByName,
+    SstIndexIgnoresSstRev,
+    ParkedIgnoresGeneration,
+    TableNamesIgnoreGeneration,
+    ViewsOnlyTakesDetached,
+    SstScanReusesEdited,
+    SstDeltaIgnoresRemoved,
+    ChunkModRows,
+    ChunkHeaderInFirstRows,
+    ChunkRegisterOnlyFromBytes,
+    CopyForkConsumesQueue,
+    CopyWalkSkipsTables,
+    TreeCountRowsOnly,
+    CopyNarrowUnshifted,
+    CopyReusesEditedTree,
+    CopyReusesCleanTree,
+    CensusTreeDropsText,
+    RowShiftSkipsOne,
+    RowIndexItemsKept,
+    RowWhitespaceNotCounted,
+    RowCensusTextKept,
+    RowKindNotDerived,
+    RowStripByFid,
+    RowVmCellsKept,
+    RowWrappedGridMoved,
+    RowDoubleFMoved,
+    RowColumnsKept,
+    RowStripCacheKept,
+    RowStripOnlySheetCarried,
+    RowStrippedFlagKept,
+    RowDisturbedOrderKept,
+    SstDeltaAnyDepth,
+    TreeScanIgnoresRowS,
+    ArraySeedCellOnly,
+    ArrayResultsStripCounts,
+]);
+
 thread_local! {
-    static ON: Cell<Option<Hook>> = const { Cell::new(None) };
+    static ON: Cell<Option<Hook>> = Cell::new(crate::mutant_env::default());
 }
 
 /// Whether `h` is switched on in this thread.
@@ -138,10 +202,11 @@ pub(crate) fn on(h: Hook) -> bool {
 }
 
 /// Switches `h` on until dropped.
-pub(crate) struct Guard;
+pub struct Guard;
 
 impl Guard {
-    pub(crate) fn set(h: Hook) -> Guard {
+    pub fn set(h: Hook) -> Guard {
+        crate::mutant_env::own();
         ON.set(Some(h));
         Guard
     }
@@ -149,6 +214,6 @@ impl Guard {
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        ON.set(None);
+        ON.set(crate::mutant_env::default());
     }
 }

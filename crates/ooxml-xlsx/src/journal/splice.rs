@@ -14,6 +14,29 @@ use super::replay::Mark;
 use super::{Accepted, Fast, Journal, JournalError};
 use crate::error::Error;
 
+/// Hand mutants of splice atomicity and echo ends.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpliceMutant {
+    /// A part-way refusal leaves the sub-steps it applied (no undo by replay).
+    PartWayKeepsSteps,
+    /// An echo is not ended by its id's death.
+    EchoKeptOnDeath,
+    /// An echo is not ended by a structural op rewriting its session formula.
+    EchoKeptOnRewrite,
+    /// The rewritten-formula check runs per structural sub-step, not on the
+    /// net text after the whole splice.
+    PerStepRewrite,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+crate::mutant_env::named_mutant!(SpliceMutant, "splice.rs", [
+    PartWayKeepsSteps,
+    EchoKeptOnDeath,
+    EchoKeptOnRewrite,
+    PerStepRewrite,
+]);
+
 impl Journal {
     /// A splice: one call, one `seq`, up to three sub-steps. `fresh` is the
     /// structural sub-steps' logged ids in a replay (§3.2), in order.
@@ -23,9 +46,9 @@ impl Journal {
         seq: u64,
         fresh: Option<&[Run]>,
     ) -> std::result::Result<Accepted, JournalError> {
-        #[cfg(test)]
-        let per_step = self.splice_mutant == Some(super::tests::splice::SpliceMutant::PerStepRewrite);
-        #[cfg(not(test))]
+        #[cfg(any(test, feature = "test-support"))]
+        let per_step = self.splice_mutant() == Some(SpliceMutant::PerStepRewrite);
+        #[cfg(not(any(test, feature = "test-support")))]
         let per_step = false;
         // §6.1: a splice is one op; judge the rewrite on the net text
         let before = if per_step {
@@ -76,7 +99,7 @@ impl Journal {
                         unreachable!("a structural step logs one run");
                     };
                     steps.push(SpliceStep::Structural { step, fresh: run, calc });
-                    #[cfg(all(test, feature = "fault-injection"))]
+                    #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
                     if let Some((at, panic)) = self.splice_fault_after_first.take() {
                         self.shadow.fault = Some((at, panic));
                     }
@@ -129,8 +152,8 @@ impl Journal {
         if !applied_before || self.broken {
             return JournalError::Op(refusal);
         }
-        #[cfg(test)]
-        if self.splice_mutant == Some(super::tests::splice::SpliceMutant::PartWayKeepsSteps) {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.splice_mutant() == Some(SpliceMutant::PartWayKeepsSteps) {
             return JournalError::Op(refusal);
         }
         let undone = self.recover(mark, seq, Error::Malformed("a splice refused part-way".into()));

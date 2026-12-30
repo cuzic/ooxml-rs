@@ -214,7 +214,7 @@ impl Workbook {
 }
 
 /// One strip plan shared by the reads in a range or chart projection.
-pub(crate) enum PendingCacheMask<'a> {
+pub enum PendingCacheMask<'a> {
     None,
     Planned(HashSet<(usize, CellIndex)>),
     PerCell(CalcInputs<'a>),
@@ -225,7 +225,7 @@ impl<'a> PendingCacheMask<'a> {
         !(inputs.seeds.is_empty() && inputs.style_seeds.is_empty() && inputs.structural.is_empty())
     }
 
-    pub(crate) fn for_range(wb: &mut Workbook, inputs: CalcInputs<'a>, candidates: usize) -> Self {
+    pub fn for_range(wb: &mut Workbook, inputs: CalcInputs<'a>, candidates: usize) -> Self {
         // One backward-cone query avoids the workbook-wide plan without
         // repeating the cone walk for neighboring cells in a deep chain.
         if candidates == 1 {
@@ -235,7 +235,7 @@ impl<'a> PendingCacheMask<'a> {
         }
     }
 
-    pub(crate) fn new(wb: &mut Workbook, inputs: CalcInputs<'a>) -> Self {
+    pub fn new(wb: &mut Workbook, inputs: CalcInputs<'a>) -> Self {
         if !Self::has_pending(&inputs) {
             return Self::None;
         }

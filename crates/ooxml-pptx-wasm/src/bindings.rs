@@ -57,6 +57,6 @@ pub fn inspect(bytes: &[u8]) -> Result<String, JsValue> {
 
 #[cfg(feature = "pptxgenjs")]
 #[wasm_bindgen]
-pub fn build(base: Option<Vec<u8>>, plan: &str) -> Result<Vec<u8>, JsValue> {
-    crate::build(base.as_deref(), plan).map_err(plan_error)
+pub fn build(base: Option<Vec<u8>>, plan: &str, compressed: Option<bool>, media: Option<Vec<u8>>) -> Result<Vec<u8>, JsValue> {
+    crate::build_with_media(base.as_deref(), plan, compressed, media.as_deref().unwrap_or_default()).map_err(plan_error)
 }

@@ -8,7 +8,6 @@ when it differs. Exit status 1 when any case is `fail`.
 """
 import argparse
 import ast
-import fnmatch
 import json
 import os
 import subprocess
@@ -57,9 +56,9 @@ def run_case(py, mode, case, work, inputs):
     return status, out, log, p.stderr.strip()
 
 
-def readback(py, xlsx, work):
+def readback(py, xlsx, work, boxes=False):  # boxes: ADR-0039 M3 CM, a case with BOXES = True compares note box sizes
     j = work / (xlsx.parent.name + "-" + xlsx.stem + ".json")
-    p = sh(py, HERE / "dump.py", xlsx, j)
+    p = sh(py, HERE / "dump.py", xlsx, j, *(["boxes"] if boxes else []))
     if p.returncode:
         return {"$error": p.stderr.strip()[-300:]}
     return json.loads(j.read_text())
@@ -119,16 +118,15 @@ def decode(v):
     return [decode(x) for x in v] if isinstance(v, list) else v
 
 
+USED = set()  # (case, path) pairs of `expect` that matched a diff, for the stale-entry warning
+
+
 def covered(case, path, compat, known):
-    """A diff is known when an entry of the case matches its path and, if the entry pins values (`expect`),
-    the compat value is exactly the pinned one: a changed behaviour is a `fail` again."""
+    """A diff is known when an entry of the case pins its path and the compat value is exactly the pinned one:
+    a changed behaviour is a `fail` again."""
     for k in known:
-        if k["case"] != case:
-            continue
-        if "expect" in k:
-            if path in k["expect"] and same(decode(k["expect"][path]), compat, True):
-                return True
-        elif fnmatch.fnmatchcase(path, k["path"]):
+        if k["case"] == case and path in k["expect"] and same(decode(k["expect"][path]), compat, True):
+            USED.add((case, path))
             return True
     return False
 
@@ -209,7 +207,11 @@ def main():
     r = sh(a.py, HERE / "gen_inputs.py", inputs)
     assert r.returncode == 0, r.stderr
     known = tomllib.loads((HERE / "known-differences.toml").read_text()).get("difference", [])
-    cases = sorted((HERE / "corpus" / "own").glob("*.py"))
+    for k in known:  # no glob entries: every known difference pins its values
+        if "expect" not in k:
+            sys.exit(f"known-differences.toml: entry of {k.get('case')!r} has no `expect` (globs are not allowed)")
+    classified = set()
+    cases = sorted(HERE.glob("corpus/*/*.py"), key=lambda c: (c.parent.name != "own", c.name))
     if a.cases:
         cases = [c for c in cases if c.stem in a.cases]
     rows = []
@@ -222,6 +224,9 @@ def main():
             rows.append((case.stem, "fail", f"upstream run failed: {uerr[-200:]}"))
             continue
         if cs == "unsupported":
+            if m.get("KNOWN_UNSUPPORTED") and m["KNOWN_UNSUPPORTED"] in cerr:
+                rows.append((case.stem, "known", f"compat raises UnsupportedFeatureError: {m['KNOWN_UNSUPPORTED']} (ADR section 10)"))
+                continue
             rows.append((case.stem, "unsupported", cerr.replace("UNSUPPORTED: ", "").splitlines()[0][:110]))
             continue
         if cs == "refused":
@@ -239,7 +244,7 @@ def main():
                 diffs.append((f"record|{i}|{x[0]}", x[1], y[1]))
         if len(ulog) != len(clog):
             diffs.append(("record|length", len(ulog), len(clog)))
-        up, co = readback(a.py, uout, work), readback(a.py, cout, work)
+        up, co = readback(a.py, uout, work, m.get("BOXES")), readback(a.py, cout, work, m.get("BOXES"))
         if "$error" in up or "$error" in co:
             rows.append((case.stem, "fail", f"readback: {up.get('$error') or co.get('$error')}"))
             continue
@@ -249,6 +254,7 @@ def main():
             diffs += locality(FIXDIR / m["FIXTURE"], cout, m.get("TOUCHED_SHEETS", []))
         diffs += diff(up, co, m, cached_input)
         rest = classify(case.stem, diffs, known)
+        classified.add(case.stem)
         alldiffs[case.stem] = diffs
         if not diffs:
             rows.append((case.stem, "pass", ""))
@@ -268,6 +274,12 @@ def main():
     tally = {s: sum(1 for r in rows if r[1] == s) for s in ("pass", "known", "unsupported", "fail")}
     print("\n" + ", ".join(f"{k}={v}" for k, v in tally.items()) + f" (total {len(rows)})")
     code = 1 if tally["fail"] else 0
+    if not a.cases:  # n2: a pinned path that no diff used is stale (compat now matches upstream there)
+        for k in known:
+            if k["case"] in classified:
+                for path in k["expect"]:
+                    if (k["case"], path) not in USED:
+                        print(f"warning: known-differences.toml: {k['case']}: unused path {path!r}", file=sys.stderr)
     if a.dump_diffs:
         Path(a.dump_diffs).write_text(json.dumps(alldiffs))
     if a.cases:

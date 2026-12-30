@@ -11,14 +11,14 @@
 //! poisons the workbook (ADR-0009 §2).
 
 mod app_xml;
-pub(crate) mod copy_sheet;
-pub(crate) mod grid;
+pub mod copy_sheet;
+pub mod grid;
 mod names;
 mod name_edit;
 
 mod scan;
-#[cfg(test)]
-pub(crate) use scan::prefilter_mode;
+#[cfg(any(test, feature = "test-support"))]
+pub use scan::prefilter_mode;
 mod rename_spelling;
 mod table_rename;
 mod vba;
@@ -119,7 +119,7 @@ pub struct RewrittenLocation {
 /// `rename_sheet`, `delete_sheet`, `copy_sheet`); `Err` and no-op calls
 /// record nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct StructuralCalc {
+pub struct StructuralCalc {
     /// The cells the op's own ADR strips sequentially (ADR-0018 §3.7;
     /// ADR-0009 §12), as (sheet, cell) in the coordinates **before** the
     /// op: the cells `plan_strip` finds holding a cache. Empty under
@@ -156,7 +156,7 @@ impl Workbook {
     /// refused call never leaves a record behind. Last-record semantics: a
     /// caller must take the record after **every** structural op, or an
     /// untaken one is lost when the next op starts.
-    pub(crate) fn take_structural_calc(&mut self) -> Option<StructuralCalc> {
+    pub fn take_structural_calc(&mut self) -> Option<StructuralCalc> {
         self.structural_calc.take()
     }
 
@@ -198,7 +198,7 @@ impl Keep {
     /// name that contains one) changes what a scan finds, so the style registry is
     /// dropped when any of `texts` has one.
     pub(crate) fn unless_style_scan_text(mut self, texts: &[&str]) -> Self {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if STYLE_SCAN_TEXT_IGNORED.with(std::cell::Cell::get) {
             return self;
         }
@@ -222,11 +222,11 @@ struct Change {
     /// The registries to carry over the op's rebuild (default: none).
     keep: Keep,
     /// The op deletes cells or sheets (the test mutant `DELETING_OPS_KEEP`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     deleting: bool,
     /// The part of `removed_shared_refs` that is the deleted sheet's own cells (the test
     /// mutant `DELETE_FORGETS_STRIPPED_USES` subtracts no more).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     deleted_refs: i64,
     /// The op changed only the sheet list (and the parts it staged): for each new sheet
     /// index, the old index of the same sheet (`None`: added by the op). The rebuild then
@@ -252,10 +252,10 @@ struct Change {
     scan_staged_for_styles: bool,
     /// ADR-0032 §5, M6's check: the census sheets' revisions when the op commits (`finish`, or an
     /// op that rebuilds past it). `None` with `narrow` fails the check (PR #644 M1).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     revs_before: Option<crate::workbook::CensusRevs>,
     /// The worksheets `select_tab` alone staged (`commit_with_views`), for the check.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     views: HashSet<String>,
 }
 
@@ -266,11 +266,11 @@ impl Change {
     /// string registry is kept with `refs` lowered by it ([`Workbook::lower_kept_refs`],
     /// ADR-0024 C6f follow-ups 3 and 4) and the style registry is unaffected by a strip.
     fn keep_effective(&self, styles: Option<&crate::registry::styles::Styles>) -> Keep {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if STRUCTURAL_DROPS_REGISTRIES.with(std::cell::Cell::get) {
             return Keep::NONE;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if DELETING_OPS_KEEP.with(std::cell::Cell::get) && self.keep == Keep::ALL && self.deleting {
             return Keep::ALL;
         }
@@ -288,7 +288,7 @@ impl Change {
     fn refs_to_lower(&self) -> i64 {
         #[allow(unused_mut)]
         let mut by = self.removed_shared_refs - self.added_shared_refs;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             if STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get) || DELETING_OPS_KEEP.with(std::cell::Cell::get) && self.deleting {
                 by = 0;
@@ -428,12 +428,14 @@ impl Workbook {
     /// Existing names can still be updated or removed. Validation refusals
     /// leave the workbook unchanged.
     pub fn set_defined_names<'a>(&mut self, edits: impl IntoIterator<Item = (&'a str, &'a str, Option<u32>, Option<&'a str>)>) -> Result<()> {
-        self.set_defined_names_staged(edits).map(drop)
+        self.set_defined_names_staged(edits.into_iter().map(|(n, f, s, c)| (n, f, s, c, None, false))).map(drop)
     }
 
     /// [`Self::set_defined_names`], returning whether it changed the workbook (`false`: every
     /// edit was a no-op and nothing was staged; the Journal logs nothing, ADR-0031 §3).
-    pub(crate) fn set_defined_names_staged<'a>(&mut self, edits: impl IntoIterator<Item = (&'a str, &'a str, Option<u32>, Option<&'a str>)>) -> Result<bool> {
+    pub(crate) fn set_defined_names_staged<'a>(
+        &mut self, edits: impl IntoIterator<Item = (&'a str, &'a str, Option<u32>, Option<&'a str>, Option<bool>, bool)>,
+    ) -> Result<bool> {
         self.check_editable()?;
         let part = self.workbook_part.clone();
         let doc = self.pkg.xml_part(&part)?;
@@ -442,7 +444,7 @@ impl Workbook {
         // the workbook part as it is, and every text the edits bring: the style scan reads text
         let mut texts: Vec<&str> = Vec::new();
         let before_text = doc.serialize();
-        for (name, formula, sheet, comment) in edits {
+        for (name, formula, sheet, comment, hidden, clear_comment) in edits {
             texts.extend([name, formula]);
             texts.extend(comment);
             if sheet.is_some_and(|index| index as usize >= self.sheets.len()) {
@@ -452,7 +454,10 @@ impl Workbook {
                 .into_iter()
                 .find(|(_, raw)| raw.name.eq_ignore_ascii_case(name) && raw.local_id() == sheet);
             if (old.is_none() && formula.is_empty()) ||
-                old.as_ref().is_some_and(|(_, raw)| !formula.is_empty() && comment.is_none() && raw.text == formula) {
+                old.as_ref().is_some_and(|(_, raw)| {
+                    !formula.is_empty() && comment.is_none() && raw.text == formula && hidden.is_none_or(|h| h == raw.hidden)
+                        && (!clear_comment || raw.comment.is_none())
+                }) {
                 continue;
             }
             let old_index = old.map(|(index, _)| index);
@@ -478,6 +483,14 @@ impl Workbook {
                 node.set_text(formula)?;
                 if let Some(comment) = comment {
                     node.set_comment(comment)?;
+                } else if clear_comment {
+                    node.remove_comment()?;
+                }
+                match hidden {
+                    Some(true) => node.set_hidden(true)?,
+                    // `Some(false)` removes the attribute (the schema default is false)
+                    Some(false) => drop(node.remove_hidden()?),
+                    None => {}
                 }
             } else {
                 let mut node = sml::DefinedNameViewMut(names.insert::<sml::DefinedName>()?);
@@ -488,6 +501,9 @@ impl Workbook {
                 node.set_text(formula)?;
                 if let Some(comment) = comment {
                     node.set_comment(comment)?;
+                }
+                if hidden == Some(true) {
+                    node.set_hidden(true)?;
                 }
             }
         }
@@ -830,7 +846,7 @@ impl Workbook {
             c.narrow.as_deref().map(|old_of| crate::workbook::Narrow {
                 old_of,
                 touched: &c.touched,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 before: c.revs_before.as_ref().map(|r| (r, &c.views)),
                 rows: None,
             })
@@ -874,18 +890,18 @@ impl Workbook {
             }
             change.style_removal = Some(removal);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let deleting = change.deleting;
         // a views-only worksheet whose tree is its original entry's parse (not detached before
         // this op): the rebase and the style scan may take it as an edited, not a replaced, part
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let takes_detached = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ViewsOnlyTakesDetached);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let takes_detached = false;
         let original_views: Vec<String> = views_only.iter().filter(|p| takes_detached || !self.pkg.is_detached(p)).cloned().collect();
         let Change { filter_edit, docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, style_removal, narrow, mut touched, .. } = change;
         touched.extend(docs.keys().filter(|k| !views_only.contains(*k)).chain(bytes.keys()).cloned());
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let deleted_refs = change.deleted_refs;
         for (part, doc) in docs {
             plan.stage_part(&self.pkg, &part, doc)?;
@@ -894,7 +910,7 @@ impl Workbook {
             plan.stage_part(&self.pkg, &part, b)?;
         }
         steps(&mut plan, &self.pkg)?;
-        let out = self.finish(plan, Change { filter_edit, rewritten, allow_empty, removed_shared_refs, keep, style_removal, narrow, touched, #[cfg(test)] deleting, #[cfg(test)] deleted_refs, #[cfg(test)] views: views_only.clone(), ..Change::default() })?;
+        let out = self.finish(plan, Change { filter_edit, rewritten, allow_empty, removed_shared_refs, keep, style_removal, narrow, touched, #[cfg(any(test, feature = "test-support"))] deleting, #[cfg(any(test, feature = "test-support"))] deleted_refs, #[cfg(any(test, feature = "test-support"))] views: views_only.clone(), ..Change::default() })?;
         // the tree in the package after the apply, not the document handed to the plan (ADR-0032
         // §5, review m4: the apply may take it out by a clone)
         for part in original_views {
@@ -911,7 +927,7 @@ impl Workbook {
     /// succeeded, so a failure or a panic in between leaves it refusing
     /// every edit and save.
     fn finish(&mut self, mut plan: RegistryPlan, change: Change) -> Result<Vec<RewrittenLocation>> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let change = Change { revs_before: Some(self.census_revs()), ..change };
         let keep = change.keep_effective(self.registries.styles.as_ref());
         let by = change.refs_to_lower();
@@ -984,8 +1000,8 @@ impl Workbook {
     /// `tabSelected` set straight into the plan, past `Change::doc`, and leaves it out of
     /// `touched` (PR #603 m1's class); with `views` the op passes it as a views-only sheet, as
     /// `select_tab` does.
-    #[cfg(test)]
-    pub(crate) fn stage_out_of_touched(&mut self, part: &str, views: bool) -> Result<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stage_out_of_touched(&mut self, part: &str, views: bool) -> Result<()> {
         let mut doc = self.pkg.xml_part(part)?.clone();
         let ws = doc.lens_mut::<sml::Worksheet>()?;
         let mut sheet_views = ws.into_child_by::<sml::SheetViews>(|_| true).expect("the sheet has sheetViews");
@@ -1120,7 +1136,7 @@ impl Workbook {
         self.add_chart_sheet_with_inputs(name, chart, position, None)
     }
 
-    pub(crate) fn add_chart_sheet_with_inputs(
+    pub fn add_chart_sheet_with_inputs(
         &mut self,
         name: &str,
         chart: &Chart,
@@ -1193,7 +1209,7 @@ impl Workbook {
             std::cmp::Ordering::Greater => Some(i - 1),
         }).collect());
         if kind == SheetKind::Chartsheet {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 change.revs_before = Some(self.census_revs());
             }
@@ -1498,6 +1514,57 @@ impl Workbook {
         // sheet's census, index and context, and loads the new first visible sheet's (ADR-0024 C6f follow-up 7)
         change.narrow = Some((0..self.sheets.len()).map(Some).collect());
         let views_only = if state != SheetState::Visible { self.select_tab(&mut change, active.map(|a| a as usize), &[])? } else { HashSet::new() };
+        self.commit_with_views(change, &views_only, |_, _| Ok(())).map(drop)
+    }
+
+    // ADR-0039 G-R6 / G-W7
+
+    /// The 0-based `activeTab` of the first `workbookView` (0 when it has none or there is no
+    /// view: openpyxl, Excel and `remap_views` read view 0 only). Not clamped: an index past the
+    /// last sheet is returned as stored (openpyxl's `wb.active` is then `None`).
+    pub fn active_sheet(&mut self) -> Result<usize> {
+        match self.workbook_views()?.first().map(|v| v[5].trim().to_owned()).filter(|v| !v.is_empty()) {
+            None => Ok(0),
+            Some(v) => v.parse().map_err(|_| malformed("invalid activeTab")),
+        }
+    }
+
+    /// Makes a visible sheet the active one: `activeTab` of the first `workbookView` (created with
+    /// `bookViews` when absent) and `tabSelected` on that sheet only, as a hide does. A hidden
+    /// sheet is [`Error::InvalidSetting`] (openpyxl: "Only visible sheets can be made active"); an
+    /// `mc:AlternateContent` in `bookViews` is refused as `set_workbook_views` does.
+    pub fn set_active_sheet(&mut self, sheet: &str) -> Result<()> {
+        self.structural_guard()?;
+        let i = self.sheet_pos(sheet)?;
+        if !self.sheets[i].visible {
+            return Err(Error::InvalidSetting { what: "active sheet".into(), reason: format!("{} is not visible", self.sheets[i].name) });
+        }
+        {
+            let doc = self.pkg.xml_part(&self.workbook_part)?;
+            let workbook = doc.lens::<sml::Workbook>()?;
+            crate::worksheet::refuse_alternate_content(workbook.raw(), sml::BookViews::QNAME)?;
+            if let Some(views) = workbook.child::<sml::BookViews>() {
+                crate::worksheet::refuse_alternate_content(views.raw(), sml::WorkbookViewElement::QNAME)?;
+            }
+        }
+        if self.active_sheet()? == i {
+            return Ok(());
+        }
+        let wb_part = self.workbook_part.clone();
+        let mut change = Change::default();
+        {
+            let doc = change.doc(&mut self.pkg, &wb_part)?;
+            let mut wb = doc.lens_mut::<sml::Workbook>()?;
+            let mut bv = wb.get_or_insert::<sml::BookViews>()?;
+            if !bv.node().elements().any(|e| e.is(sml::WorkbookViewElement::QNAME)) {
+                bv.insert::<sml::WorkbookViewElement>()?;
+            }
+            let mut v = sml::WorkbookViewElementViewMut(bv.nth_child_mut::<sml::WorkbookViewElement>(0).expect("one view"));
+            v.set_active_tab(i as u32)?;
+        }
+        change.keep = Keep::ALL.unless_style_scan_text(&[String::from_utf8_lossy(&self.pkg.read_part(&wb_part)?).as_ref()]);
+        change.narrow = Some((0..self.sheets.len()).map(Some).collect());
+        let views_only = self.select_tab(&mut change, Some(i), &[])?;
         self.commit_with_views(change, &views_only, |_, _| Ok(())).map(drop)
     }
 
@@ -2075,7 +2142,7 @@ impl Workbook {
             } else {
                 locations::additional_part(&essence)
             };
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             crate::read_counts::note(crate::read_counts::Read::FormulaScan);
             let bytes = self.pkg.read_part(p)?;
             if needle.part_cannot_mention(&bytes) {
@@ -2219,7 +2286,7 @@ impl Workbook {
         change.style_removal = Some(removal);
         change.scan_staged_for_styles = true;
         change.keep = Keep::ALL;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             change.deleted_refs = change.removed_shared_refs;
             change.deleting = true;
@@ -2610,67 +2677,107 @@ fn collect_registered_formulas(
 /// The `tabColor` attributes `set_tab_color_attributes` takes, in the order it writes them.
 const TAB_COLOR_KEYS: [&str; 5] = ["rgb", "theme", "tint", "indexed", "auto"];
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant (ADR-0031 T): the worksheet `set_tab_color_attributes` stages counts as touched (its
     /// census slice is scanned, its row index and context are read again).
-    pub(crate) static TAB_COLOR_TOUCHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static TAB_COLOR_TOUCHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn tab_color_touched() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     return TAB_COLOR_TOUCHED.with(std::cell::Cell::get);
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     false
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: a worksheet `select_tab` alone staged counts as touched (its census slice is
     /// scanned and its row index and context are read again).
-    pub(crate) static VIEWS_ONLY_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static VIEWS_ONLY_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn views_only_off() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     return VIEWS_ONLY_OFF.with(std::cell::Cell::get);
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     false
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: every structural op drops the registries, as `rebuild` does.
-    pub(crate) static STRUCTURAL_DROPS_REGISTRIES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static STRUCTURAL_DROPS_REGISTRIES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: a structural op restores the string registry even after a strip of `t="s"` cells.
-    pub(crate) static STRUCTURAL_KEEPS_STRIPPED_STRINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static STRUCTURAL_KEEPS_STRIPPED_STRINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: a deleting op (`delete_sheet`, `delete_rows`, `delete_cols`) restores both
     /// registries unconditionally, as the adding ops do (the registries count what it deletes).
-    pub(crate) static DELETING_OPS_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static DELETING_OPS_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: a delete lowers the kept string registry by the deleted cells only, not by the
     /// `t="s"` caches its strip clears.
-    pub(crate) static DELETE_FORGETS_STRIPPED_USES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static DELETE_FORGETS_STRIPPED_USES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Mutant: a delete lowers the kept string registry twice.
-    pub(crate) static DELETE_SUBTRACTS_TWICE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static DELETE_SUBTRACTS_TWICE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Mutant: a delete keeps the string registry even when a cell is both deleted and stripped
     /// (the guard of `deleted_cell_is_stripped` removed).
-    pub(crate) static DELETE_IGNORES_OVERLAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static DELETE_IGNORES_OVERLAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: a name the style scan reads (`dxfId`, ...) does not drop the style registry.
-    pub(crate) static STYLE_SCAN_TEXT_IGNORED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static STYLE_SCAN_TEXT_IGNORED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl StructuralCalc {
+    #[doc(hidden)]
+    pub fn ts_copy_strips(&self) -> &Vec<CellIndex> {
+        &self.copy_strips
+    }
+    #[doc(hidden)]
+    pub fn ts_copy_strips_mut(&mut self) -> &mut Vec<CellIndex> {
+        &mut self.copy_strips
+    }
+
+    #[doc(hidden)]
+    pub fn ts_needs_full_calc(&self) -> bool {
+        self.needs_full_calc
+    }
+    #[doc(hidden)]
+    pub fn ts_needs_full_calc_mut(&mut self) -> &mut bool {
+        &mut self.needs_full_calc
+    }
+
+    #[doc(hidden)]
+    pub fn ts_removes_calc_chain(&self) -> bool {
+        self.removes_calc_chain
+    }
+    #[doc(hidden)]
+    pub fn ts_removes_calc_chain_mut(&mut self) -> &mut bool {
+        &mut self.removes_calc_chain
+    }
+
+    #[doc(hidden)]
+    pub fn ts_strips(&self) -> &Vec<(usize, CellIndex)> {
+        &self.strips
+    }
+    #[doc(hidden)]
+    pub fn ts_strips_mut(&mut self) -> &mut Vec<(usize, CellIndex)> {
+        &mut self.strips
+    }
 }

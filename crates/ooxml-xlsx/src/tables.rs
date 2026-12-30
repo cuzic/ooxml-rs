@@ -57,7 +57,7 @@ impl Table {
     /// cells, the totals cells of columns with a total, and the data cells of
     /// calculated columns. A superset of what the call writes (it skips a
     /// header already holding its text): the Journal snapshots all of them.
-    pub(crate) fn write_candidates(&self) -> Vec<CellIndex> {
+    pub fn write_candidates(&self) -> Vec<CellIndex> {
         if !self.write_cells || self.range.first.col > self.range.last.col {
             return Vec::new();
         }
@@ -364,7 +364,7 @@ struct ShiftedTableCell {
 
 /// The header renames a plan stages: cloned table docs, owned by the plan.
 #[derive(Debug)]
-pub(crate) struct StagedTables {
+pub struct StagedTables {
     docs: HashMap<String, XmlDocument>,
 }
 
@@ -460,9 +460,9 @@ impl Workbook {
     /// Reads the table names and the high-water table id, unless the memo was read at the
     /// package's current generation (ADR-0032 §5, M12).
     pub(crate) fn load_table_names(&mut self) -> Result<()> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let any_generation = crate::mutant_hooks::on(crate::mutant_hooks::Hook::TableNamesIgnoreGeneration);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let any_generation = false;
         if self.table_names.as_ref().is_some_and(|(g, _)| *g == self.pkg.generation() || any_generation) {
             return Ok(());
@@ -528,8 +528,8 @@ impl Workbook {
     /// `write_with_headers` funnel): renames staged on cloned table docs,
     /// cells planned without applying. The caller applies both
     /// ([`apply_with_headers`](Self::apply_with_headers)).
-    #[cfg(test)]
-    pub(crate) fn plan_with_headers(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn plan_with_headers(
         &mut self,
         writes: Vec<Write>,
     ) -> Result<(StagedTables, CellWritePlan)> {
@@ -538,7 +538,7 @@ impl Workbook {
 
     /// [`Self::plan_with_headers`] with a clearing set of shared groups
     /// (ADR-0023 §6.3).
-    pub(crate) fn plan_with_headers_clearing(
+    pub fn plan_with_headers_clearing(
         &mut self,
         writes: Vec<Write>,
         clearing: &[crate::edit::ClearingFormulaGroup],
@@ -679,13 +679,13 @@ fn table_id(root: &ooxml_core::Lens<'_, TableElement>) -> Result<u32> {
         .ok_or_else(|| Error::Malformed("table without a valid id".into()))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant (M1): cache the table's name, not its display name.
-    pub(crate) static CACHE_TABLE_NAME_NOT_DISPLAY_NAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static CACHE_TABLE_NAME_NOT_DISPLAY_NAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn cached_table_name(name: &str, display_name: &str) -> String {
     if CACHE_TABLE_NAME_NOT_DISPLAY_NAME.with(std::cell::Cell::get) {
         return name.to_owned();
@@ -693,7 +693,7 @@ fn cached_table_name(name: &str, display_name: &str) -> String {
     display_name.to_owned()
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn cached_table_name(_name: &str, display_name: &str) -> String {
     display_name.to_owned()
 }

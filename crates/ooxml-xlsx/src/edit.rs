@@ -28,7 +28,7 @@ pub(crate) type FormulaCache = Option<(sml::CellValues, String)>;
 
 /// What a setter writes into the target cell.
 #[derive(Clone, Debug)]
-pub(crate) enum CellOp {
+pub enum CellOp {
     /// `<v>` text of a number.
     Number(String),
     /// Explicit UTC ISO 8601 date text (`t="d"`).
@@ -67,13 +67,13 @@ pub(crate) enum CellOp {
 /// Phase2 parts of an edit (ADR-0006): a shared-string plan made by the
 /// caller and a style request.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Extra {
+pub struct Extra {
     pub(crate) string: Option<StringPlan>,
     pub(crate) style: Option<StyleRequest>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ClearingFormulaGroup {
+pub enum ClearingFormulaGroup {
     StaticArray(usize, CellIndex),
     Shared(usize, u32),
 }
@@ -89,16 +89,16 @@ pub(crate) struct RegistryApply {
     patched_styles: HashMap<(usize, u32), (std::sync::Arc<crate::Format>, u32)>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// `dependents_of_seeds` also dedups its seed formulas by searching the walk's list (the
     /// old way) and asserts the same list (on in tests; the measurements turn it off).
-    pub(crate) static VERIFY_SEED_DEDUP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_SEED_DEDUP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 /// The cells an edit invalidates.
 #[derive(Debug, Default)]
-pub(crate) struct DepSet {
+pub struct DepSet {
     pub(crate) formulas: Vec<usize>,
     /// (anchor id, current result range).
     pub(crate) results: Vec<(usize, Rect)>,
@@ -194,7 +194,7 @@ impl WriteIndexMap<'_> {
 /// transaction ([`Workbook::apply_writes_with`]); the rest is applied in
 /// place.
 #[derive(Debug)]
-pub(crate) struct CellWritePlan {
+pub struct CellWritePlan {
     writes: Vec<PlannedWrite>,
     strip: StripPlan,
     handoffs: Vec<(String, HandOff)>,
@@ -224,6 +224,19 @@ pub(crate) struct StripPlan {
     anchors: Vec<usize>,
 }
 
+/// Whether a cell is a result cell of a written array: inside a content seed's rectangle but not
+/// the seed itself. R3's `fullCalcOnLoad` clause counts such a dependent or strip (an array whose
+/// formula reads its own range) as a changed cell, not as one beyond the written cells (#878).
+fn in_seed_results(rects: &[((usize, CellIndex), Rect)], (s, at): (usize, CellIndex)) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    if crate::mutant_hooks::on(crate::mutant_hooks::Hook::ArrayResultsStripCounts) {
+        return false;
+    }
+    rects.iter().any(|(k, r)| {
+        *k != (s, at) && r.sheet == s && (r.r1..=r.r2).contains(&at.row) && (r.c1..=r.c2).contains(&at.col)
+    })
+}
+
 /// A strip by position (a result rect of another anchor) can clear a formula cell that is not a
 /// dependent itself; its census entry must then read `has_cache` false, as a scan does (#575 m1).
 fn lower_stripped_caches(census: &mut Census, cells: &[(usize, CellIndex)]) {
@@ -244,7 +257,7 @@ fn lower_stripped_caches(census: &mut Census, cells: &[(usize, CellIndex)]) {
 /// [`Workbook::pending_strips`] and [`Workbook::would_strip`]; see
 /// `finish_calc`'s doc for the contract.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct CalcInputs<'a> {
+pub struct CalcInputs<'a> {
     pub(crate) seeds: &'a [(usize, CellIndex)],
     pub(crate) style_seeds: &'a [(usize, CellIndex, u64)],
     pub(crate) written: &'a [(usize, CellIndex, u64)],
@@ -267,7 +280,7 @@ pub(crate) struct CalcInputs<'a> {
 }
 
 impl<'a> CalcInputs<'a> {
-    pub(crate) fn new(
+    pub fn new(
         seeds: &'a [(usize, CellIndex)],
         style_seeds: &'a [(usize, CellIndex, u64)],
         written: &'a [(usize, CellIndex, u64)],
@@ -323,7 +336,7 @@ pub(crate) struct CalcStripPlan {
 /// C1's per-target report (ADR-0024 §7.4 C1): what R1's conditions (a/b/c)
 /// are judged from. Computed from a plan over the unmutated workbook.
 #[derive(Clone, Debug)]
-pub(crate) struct TargetReport {
+pub struct TargetReport {
     pub(crate) sheet: usize,
     pub(crate) at: CellIndex,
     /// False only for a hand-off's new master (named by no op).
@@ -363,7 +376,7 @@ impl CellWritePlan {
     /// (an unshifted plan that accepted a non-style write refused result
     /// cells, so none is there; `StyleOnly` and hand-off masters, which
     /// the guards never judged, are scanned).
-    pub(crate) fn report(&self, wb: &mut Workbook) -> Result<Vec<TargetReport>> {
+    pub fn report(&self, wb: &mut Workbook) -> Result<Vec<TargetReport>> {
         let masters: Vec<(usize, CellIndex)> = self
             .handoffs
             .iter()
@@ -698,14 +711,14 @@ impl Workbook {
     }
 
     /// Dependents of a write to `sheet!at` (§3.2).
-    pub(crate) fn compute_dependents(&mut self, sheet: usize, at: CellIndex) -> DepSet {
+    pub fn compute_dependents(&mut self, sheet: usize, at: CellIndex) -> DepSet {
         self.dependents_of_seeds(&[], vec![Rect::cell(sheet, at.row, at.col)])
     }
 
     /// Dependents of a structural edit (ADR-0009 §12): the formulas `fids`
     /// themselves (their text or meaning changes), everything reading them
     /// or the `rects`, and the closure of every `Everything` formula.
-    pub(crate) fn dependents_of_seeds(&mut self, fids: &[usize], rects: Vec<Rect>) -> DepSet {
+    pub fn dependents_of_seeds(&mut self, fids: &[usize], rects: Vec<Rect>) -> DepSet {
         self.dependents_of_seeds_in(fids, rects, None)
     }
 
@@ -730,7 +743,7 @@ impl Workbook {
         };
         // the seeds not found by the walk, in order: a mark per id, not a search of
         // `d.formulas` per seed (a row op seeds every formula it rewrites)
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let expected = VERIFY_SEED_DEDUP.get().then(|| {
             let mut f = d.formulas.clone();
             for &fid in fids {
@@ -753,7 +766,7 @@ impl Workbook {
                 }
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(expected) = expected {
             assert_eq!(d.formulas, expected, "seed dedup by mark != by search");
         }
@@ -774,13 +787,13 @@ impl Workbook {
 
     /// Activates the shared-string registry if the workbook has a
     /// shared-string part; `false` if it has none (ADR-0006 §4.6).
-    pub(crate) fn shared_strings_active(&mut self) -> Result<bool> {
+    pub fn shared_strings_active(&mut self) -> Result<bool> {
         self.check_poisoned()?;
         if self.registries.strings.is_none() {
             // parked at this generation: nothing has changed the document since (ADR-0032 §5, M10)
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let any_generation = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ParkedIgnoresGeneration);
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let any_generation = false;
             if let Some((generation, parked)) = self.parked_strings.take()
                 && (generation == self.pkg.generation() || any_generation)
@@ -788,7 +801,7 @@ impl Workbook {
                 self.registries.strings = Some(parked);
                 return Ok(true);
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 self.string_activations += 1;
             }
@@ -799,7 +812,7 @@ impl Workbook {
     }
 
     /// The style registry, activated on first use.
-    pub(crate) fn styles(&mut self) -> Result<&Styles> {
+    pub fn styles(&mut self) -> Result<&Styles> {
         self.check_poisoned()?;
         if self.registries.styles.is_none() {
             self.registries.styles = Some(Styles::activate(self)?);
@@ -808,12 +821,12 @@ impl Workbook {
     }
 
     /// The active style tables' sizes, without activating the registry.
-    pub(crate) fn cached_style_growth_mark(&self) -> Option<[u32; 7]> {
+    pub fn cached_style_growth_mark(&self) -> Option<[u32; 9]> {
         self.registries.styles.as_ref().map(Styles::growth_mark)
     }
 
-    #[cfg(test)]
-    pub(crate) fn style_growth_mark(&mut self) -> Option<[u32; 7]> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn style_growth_mark(&mut self) -> Option<[u32; 9]> {
         self.styles().ok().map(Styles::growth_mark)
     }
 
@@ -1358,7 +1371,7 @@ impl Workbook {
         insert: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<()> {
         // M6's check (ADR-0032 §5): the planning above borrows but does not edit
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let before = self.census_revs();
         if plan.full_calc_on_load {
             let doc = match &mut staged_workbook {
@@ -1386,12 +1399,12 @@ impl Workbook {
                 match touched {
                     Some(touched) => {
                         let old_of: Vec<Option<usize>> = (0..wb.sheets.len()).map(Some).collect();
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         let views = HashSet::new();
                         let narrow = crate::workbook::Narrow {
                             old_of: &old_of,
                             touched: &touched,
-                            #[cfg(test)]
+                            #[cfg(any(test, feature = "test-support"))]
                             before: Some((&before, &views)),
                             rows: None,
                         };
@@ -1405,7 +1418,7 @@ impl Workbook {
     }
 
     /// Applies a validated registry transaction before the checked in-place edits.
-    pub(crate) fn apply_registry_edit(
+    pub fn apply_registry_edit(
         &mut self,
         registry: ooxml_core::RegistryPlan,
         in_place: impl FnOnce(&mut Self) -> Result<()>,
@@ -1443,6 +1456,48 @@ impl Workbook {
                 Err(Error::Poisoned(msg))
             }
         }
+    }
+
+    /// ADR-0039 D: plans each `(request, current xf)` in turn on one staged `styles.xml` and
+    /// returns the planned indexes. Changes nothing until [`Self::apply_style_plan`].
+    pub(crate) fn plan_line_styles(&mut self, reqs: &[(StyleRequest, u32)]) -> Result<(Vec<u32>, Option<StylePlan>)> {
+        self.styles()?;
+        let st = self.registries.styles.take().expect("activated");
+        let mut acc: Option<StylePlan> = None;
+        let mut ids = Vec::with_capacity(reqs.len());
+        let mut failed = None;
+        for (req, cur) in reqs {
+            let (base, staged) = match &acc {
+                Some(p) => (&p.next, p.staged.as_ref()),
+                None => (&st, None),
+            };
+            match base.plan(self, req, *cur, staged) {
+                Ok(p) => {
+                    ids.push(p.s);
+                    acc = Some(p);
+                }
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+        self.registries.styles = Some(st);
+        match failed {
+            Some(e) => Err(e),
+            None => Ok((ids, acc)),
+        }
+    }
+
+    /// Installs the registry change of [`Self::plan_line_styles`].
+    pub(crate) fn apply_style_plan(&mut self, plan: Option<StylePlan>) -> Result<()> {
+        if let Some(p) = plan {
+            if let Some(doc) = p.staged {
+                *self.pkg.xml_part_mut(&p.next.part)? = doc;
+            }
+            self.registries.styles = Some(p.next);
+        }
+        Ok(())
     }
 
     /// Plans the registry side of an edit: the style (on a staged clone of
@@ -1613,7 +1668,7 @@ impl Workbook {
                 .seeds
                 .iter()
                 .filter(|k| seq_of.get(*k).is_some_and(|&q| q > s))
-                .map(|&(sh, at)| Rect::cell(sh, at.row, at.col))
+                .map(|&(sh, at)| self.content_seed_rect(sh, at))
                 .collect();
             let mut hit: HashSet<(usize, CellIndex)> = HashSet::new();
             if !later.is_empty() {
@@ -1623,7 +1678,7 @@ impl Workbook {
             hit.extend(structural_hits.iter().filter(|(q, _)| *q > s).flat_map(|(_, c)| c.iter().copied()));
             strip_later.extend(hit.iter().filter(|k| cached.contains(*k) && seq_of.get(*k) == Some(&s)).copied());
         }
-        let content: Vec<Rect> = inputs.seeds.iter().map(|&(s, at)| Rect::cell(s, at.row, at.col)).collect();
+        let content: Vec<Rect> = inputs.seeds.iter().map(|&(s, at)| self.content_seed_rect(s, at)).collect();
         // No content seed, no content walk: an empty walk still returns the
         // `Everything` formulas, which would put a style seed's own cell back
         // (`set_font` on `E1 = CELL("format", A1)` strips nothing sequentially;
@@ -1645,8 +1700,30 @@ impl Workbook {
         deps.results.retain(|(fid, _)| {
             !self.census.get(*fid).is_some_and(|c| exclusion.contains(&(c.sheet, c.at)))
         });
-        let others = deps.cells.iter().any(|k| !written_keys.contains(k));
+        let rects = self.seed_result_rects(inputs);
+        let others = deps.cells.iter().any(|k| !written_keys.contains(k) && !in_seed_results(&rects, *k));
         (deps, exclusion, others)
+    }
+
+    /// Each content seed with a rectangle of more than one cell ([`content_seed_rect`](Self::content_seed_rect)).
+    fn seed_result_rects(&self, inputs: &CalcInputs) -> Vec<((usize, CellIndex), Rect)> {
+        let rects = inputs.seeds.iter().map(|&k| (k, self.content_seed_rect(k.0, k.1)));
+        // (n1: a one-cell rect exempts nothing)
+        rects.filter(|(_, r)| (r.r1, r.c1) != (r.r2, r.c2)).collect()
+    }
+
+    /// ADR-0039 A-write: a content seed's rectangle for both R3 walks: the
+    /// result range of an array or data-table anchor in the current census
+    /// (sequential `plan_writes` seeds `anchor..range.last`), else the cell.
+    fn content_seed_rect(&self, sheet: usize, at: CellIndex) -> Rect {
+        #[cfg(any(test, feature = "test-support"))]
+        let cell_only = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ArraySeedCellOnly);
+        #[cfg(not(any(test, feature = "test-support")))]
+        let cell_only = false;
+        match self.census.at(sheet, at).and_then(|f| self.census.get(f)).and_then(|c| c.result_range()).filter(|_| !cell_only) {
+            Some(r) => Rect { sheet, r1: r.first.row, c1: r.first.col, r2: r.last.row, c2: r.last.col },
+            None => Rect::cell(sheet, at.row, at.col),
+        }
     }
 
     /// The cells a structural entry strips, as formula-cell positions: the
@@ -1743,7 +1820,8 @@ impl Workbook {
         let decided = self.plan_calc_strips(inputs)?;
         let strip = decided.plan;
         let others = decided.others;
-        let stripped = strip.sheets.iter().any(|(_, positions)| !positions.is_empty());
+        let rects = self.seed_result_rects(inputs);
+        let stripped = strip.cells.iter().any(|&k| !in_seed_results(&rects, k));
         let staged_workbook = if !self.calc.manual
             && !self.calc.full_calc_on_load
             && (others || stripped || formula_set_changed || inputs.structural_full_calc)
@@ -1785,7 +1863,7 @@ impl Workbook {
     /// (sheet, cell). Read-only: no part is dirtied and `to_bytes()` is
     /// unchanged, so the View can ask ahead of the save. An `Err` is the
     /// strip validity, as in `finish_calc`, and likewise changes nothing.
-    pub(crate) fn pending_strips(&mut self, inputs: &CalcInputs) -> Result<HashSet<(usize, CellIndex)>> {
+    pub fn pending_strips(&mut self, inputs: &CalcInputs) -> Result<HashSet<(usize, CellIndex)>> {
         Ok(self.plan_calc_strips(inputs)?.cells)
     }
 
@@ -1884,9 +1962,9 @@ impl Workbook {
                 plan.fids.push(fid);
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let formula_only = crate::mutant_hooks::on(crate::mutant_hooks::Hook::FormulaOnly);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let formula_only = false;
         for &(fid, r) in deps.results.iter().filter(|_| !formula_only) {
             if !self.census.get(fid).expect("alive").results_stripped {
@@ -2234,6 +2312,7 @@ mod tests {
                 (sheet, at("E1"), CellOp::InlineRich(vec![crate::registry::strings::RichRun {
                     font: None,
                     escaped: "rich".into(),
+                    fields: u8::MAX,
                 }]), Extra::default()),
             ]
         };
@@ -2830,10 +2909,12 @@ mod tests {
             PlannedRichRun {
                 font: Some(bold.clone()),
                 escaped: "ab".into(),
+                fields: u8::MAX,
             },
             PlannedRichRun {
                 font: None,
                 escaped: "c".into(),
+                fields: u8::MAX,
             },
         ];
         wb.edit_cell(sheet, at("A1"), CellOp::InlineRich(runs.clone()))
@@ -2849,6 +2930,7 @@ mod tests {
         let other = vec![PlannedRichRun {
             font: None,
             escaped: "abc".into(),
+            fields: u8::MAX,
         }];
         let t = single(report_of(
             &wb,
@@ -2867,10 +2949,12 @@ mod tests {
             PlannedRichRun {
                 font: Some(italic),
                 escaped: "ab".into(),
+                fields: u8::MAX,
             },
             PlannedRichRun {
                 font: None,
                 escaped: "c".into(),
+                fields: u8::MAX,
             },
         ];
         let t = single(report_of(
@@ -2902,10 +2986,12 @@ mod tests {
             PlannedRichRun {
                 font: None,
                 escaped: crate::escape::encode("x\x01y").into_owned(),
+                fields: u8::MAX,
             },
             PlannedRichRun {
                 font: None,
                 escaped: crate::escape::encode("_x0001_").into_owned(),
+                fields: u8::MAX,
             },
         ];
         wb.edit_cell(sheet, at("A1"), CellOp::InlineRich(runs.clone()))
@@ -2924,10 +3010,12 @@ mod tests {
             PlannedRichRun {
                 font: None,
                 escaped: crate::escape::encode("x\x01y").into_owned(),
+                fields: u8::MAX,
             },
             PlannedRichRun {
                 font: None,
                 escaped: "_x0001_".into(),
+                fields: u8::MAX,
             },
         ];
         let t = single(report_of(
@@ -3411,6 +3499,7 @@ mod tests {
                 CellOp::InlineRich(vec![PlannedRichRun {
                     font: None,
                     escaped: "r".into(),
+                    fields: u8::MAX,
                 }]),
                 Extra::default(),
                 "B6",
@@ -5190,5 +5279,89 @@ mod pending_strips_tests {
         let t = std::time::Instant::now();
         assert!(wb.would_strip(&inputs, 0, at("A5")).unwrap());
         eprintln!("would_strip near A5 (warm): {:?}", t.elapsed());
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl DepSet {
+    #[doc(hidden)]
+    pub fn ts_formulas(&self) -> &Vec<usize> {
+        &self.formulas
+    }
+    #[doc(hidden)]
+    pub fn ts_formulas_mut(&mut self) -> &mut Vec<usize> {
+        &mut self.formulas
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl DepSet {
+    #[doc(hidden)]
+    pub fn ts_cells(&self) -> &Vec<(usize, CellIndex)> {
+        &self.cells
+    }
+    #[doc(hidden)]
+    pub fn ts_cells_mut(&mut self) -> &mut Vec<(usize, CellIndex)> {
+        &mut self.cells
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl TargetReport {
+    #[doc(hidden)]
+    pub fn ts_at(&self) -> CellIndex {
+        self.at
+    }
+    #[doc(hidden)]
+    pub fn ts_at_mut(&mut self) -> &mut CellIndex {
+        &mut self.at
+    }
+
+    #[doc(hidden)]
+    pub fn ts_exists(&self) -> bool {
+        self.exists
+    }
+    #[doc(hidden)]
+    pub fn ts_exists_mut(&mut self) -> &mut bool {
+        &mut self.exists
+    }
+
+    #[doc(hidden)]
+    pub fn ts_named(&self) -> bool {
+        self.named
+    }
+    #[doc(hidden)]
+    pub fn ts_named_mut(&mut self) -> &mut bool {
+        &mut self.named
+    }
+
+    #[doc(hidden)]
+    pub fn ts_node_same(&self) -> bool {
+        self.node_same
+    }
+    #[doc(hidden)]
+    pub fn ts_node_same_mut(&mut self) -> &mut bool {
+        &mut self.node_same
+    }
+
+    #[doc(hidden)]
+    pub fn ts_sheet(&self) -> usize {
+        self.sheet
+    }
+    #[doc(hidden)]
+    pub fn ts_sheet_mut(&mut self) -> &mut usize {
+        &mut self.sheet
+    }
+
+    #[doc(hidden)]
+    pub fn ts_state_same(&self) -> bool {
+        self.state_same
+    }
+    #[doc(hidden)]
+    pub fn ts_state_same_mut(&mut self) -> &mut bool {
+        &mut self.state_same
     }
 }

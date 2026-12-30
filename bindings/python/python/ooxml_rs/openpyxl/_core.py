@@ -8,6 +8,7 @@ edits, renames, sheet operations) clears every prefetch.
 
 from __future__ import annotations
 
+import copy
 import datetime as _dt
 import os
 import re
@@ -18,8 +19,21 @@ from inspect import isgenerator
 import ooxml_rs
 from ooxml_rs import CLEAR, CellError, Formula, OoxmlError, RefusedError
 
+from copy import copy as _copy
+
+from .comments.comments import Comment  # ADR-0039 M3 CM
 from .exceptions import unsupported
-from .utils.cell import column_index_from_string, get_column_letter, range_boundaries
+from ._rich import CellRichText, InlineFont, TextBlock  # ADR-0039 M3 RT
+from .worksheet.formula import ArrayFormula
+from .styles import Alignment, Border, Fill, Font, PatternFill, Protection
+from .styles._base import Color
+from .styles._read import build as _read_style
+from .styles.named_styles import NamedStyle, builtin as _builtin_style  # ADR-0039 N
+from .utils.cell import column_index_from_string, coordinate_to_tuple, get_column_letter, range_boundaries
+from .worksheet.cell_range import CellRange, MultiCellRange
+from .worksheet.dimensions import ColumnDimensions, RowDimensions
+from .worksheet.hyperlink import Hyperlink
+from .worksheet.page import PrintPageSetup
 from .utils.exceptions import IllegalCharacterError, ReadOnlyWorkbookException
 
 _ILLEGAL = re.compile(r"[\000-\010]|[\013-\014]|[\016-\037]")  # cell/cell.py L45
@@ -48,6 +62,10 @@ def _bind(value):
     """Upstream ``_bind_value`` mapped to a native value; dates are returned as they are (see ``_write``)."""
     if value is None:
         return CLEAR
+    if isinstance(value, ArrayFormula):  # a single-cell write only (`Cell._set`); not in append
+        raise unsupported("writing an ArrayFormula outside a cell assignment")
+    if isinstance(value, CellRichText):  # ADR-0039 M3 RT: `append` writes it by its own native call
+        return value
     if isinstance(value, bool):
         return value
     if isinstance(value, Decimal):
@@ -70,7 +88,44 @@ def _bind(value):
     raise ValueError(f"Cannot convert {value!r} to Excel")
 
 
+# ADR-0039 M3 RT
+def _rich_runs(value):
+    """The native runs ``(text, fields | None)`` of a CellRichText; refuses before anything is written."""
+    runs = []
+    for el in value:
+        if isinstance(el, str):
+            runs.append((el, None))
+        elif isinstance(el, TextBlock):
+            runs.append((el.text, el.font._native_fields()))
+        else:  # upstream accepts a number in the list but cannot write it
+            raise unsupported("a number inside a CellRichText")
+    return runs
+
+
+def _rich_value(runs):
+    """What upstream's ``rich_text=True`` loader returns for a cell with runs (``reader/strings.py``)."""
+    out = []
+    for text, f in runs:
+        if f is None:
+            out.append(text)
+            continue
+        out.append(TextBlock(InlineFont(
+            rFont=f["name"], charset=f["charset"], family=None if f["family"] is None else float(f["family"]),
+            b=f["bold"], i=f["italic"], strike=f["strike"], outline=f["outline"], shadow=f["shadow"],
+            condense=f["condense"], extend=f["extend"], color=Color._read(f["color"]), sz=f["size"], u=f["underline"],
+            vertAlign=f["vert_align"], scheme=f["scheme"]), text))
+    if len(out) == 1 and isinstance(out[0], str):
+        return out[0]
+    return CellRichText(out)
+
+
+class _DataTable:  # ADR-0039 A-read: a data-table anchor; reading it as a value is unsupported
+    pass
+
+
 def _unwrap(v):
+    if isinstance(v, _DataTable):
+        raise unsupported("reading a DataTableFormula (Cell.value)")
     if isinstance(v, Formula):
         return "=" + v.text
     return v.code if isinstance(v, CellError) else v
@@ -122,6 +177,12 @@ def _guarded(cls):
     return cls
 
 
+_SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):")
+_STYLE_GROUPS = {"font": (Font, "set_declared_font"), "fill": (Fill, "set_fill"), "border": (Border, "set_border"),
+                 "alignment": (Alignment, "set_alignment"),
+                 "protection": (Protection, "set_protection")}  # ADR-0039 P
+
+
 @_guarded
 class Cell:
     __slots__ = ("_ws", "_row", "_col", "_gen")
@@ -139,6 +200,18 @@ class Cell:
         elif name == "number_format":
             with self._ws._wb._state_lock:
                 self._set_number_format(value)
+        elif name in _STYLE_GROUPS:
+            with self._ws._wb._state_lock:
+                self._set_style(name, value)
+        elif name == "style":  # ADR-0039 N
+            with self._ws._wb._state_lock:
+                self._set_named_style(value)
+        elif name == "hyperlink":  # ADR-0039 M3 H
+            with self._ws._wb._state_lock:
+                self._set_hyperlink(value)
+        elif name == "comment":  # ADR-0039 M3 CM
+            with self._ws._wb._state_lock:
+                self._set_comment(value)
         else:
             raise unsupported(f"Cell.{name} (assignment)")
 
@@ -163,11 +236,32 @@ class Cell:
     def _set(self, value):  # the caller holds the lock
         self._guard(write=True)
         ws, wb, r, c = self._ws, self._ws._wb, self._row, self._col
+        if isinstance(value, ArrayFormula):  # ADR-0039 A-write: the native call checks the anchor
+            if wb._data_only:  # §10, as `_check_formula`
+                raise unsupported("writing a formula to a data_only workbook")
+            if not isinstance(value.ref, str) or not isinstance(value.text, str):
+                raise unsupported("an ArrayFormula without a ref and a text")
+            try:
+                wb._native.set_array_formula(ws._name, (r, c), value.ref, value.text)
+            finally:
+                ws._cache.clear()  # the result cells change too
+            ws._rich.clear()  # only after the write succeeded: a refusal keeps what the script assigned
+            return
+        if isinstance(value, CellRichText):  # ADR-0039 M3 RT
+            runs = _rich_runs(value)  # refuses before any write
+            try:
+                wb._native.set_rich_text(ws._name, (r, c), runs)
+            finally:
+                ws._cache.pop((r, c), None)
+            ws._rich[(r, c)] = value  # upstream keeps the assigned object; a later write drops it
+            return
         v = _bind(value)
+        wb._check_formula(v)
         try:
             wb._write(ws._name, r, c, v)
         finally:
             ws._cache.pop((r, c), None)  # per written cell (post-acceptance note of ADR-0039 §2)
+            ws._rich.pop((r, c), None)
 
     def _set_number_format(self, code):
         self._guard(write=True)
@@ -176,6 +270,49 @@ class Cell:
             ws._wb._native.set_number_format(ws._name, [(self._row, self._col)], code)
         finally:
             ws._cache.pop((self._row, self._col), None)  # a style write drops the cell's prefetch
+
+    def _set_style(self, group, value):
+        self._guard(write=True)
+        cls, method = _STYLE_GROUPS[group]
+        if not isinstance(value, cls):
+            raise unsupported(f"Cell.{group} of a value that is not styles.{cls.__name__}")
+        kw = value._native_fields()  # refuses before any write
+        ws = self._ws
+        try:
+            getattr(ws._wb._native, method)(ws._name, [(self._row, self._col)], **kw)
+        finally:
+            ws._cache.pop((self._row, self._col), None)
+
+    # ADR-0039 N
+    def _set_named_style(self, value):  # the caller holds the lock
+        self._guard(write=True)
+        ws = self._ws
+        wb = ws._wb
+        if isinstance(value, NamedStyle):
+            have = wb._named_objs.get(value.name)  # upstream's `style not in coll` compares name, builtinId and hidden
+            if have is None or (have.builtinId, have.hidden) != (value.builtinId, value.hidden):
+                wb.add_named_style(value)  # a same name with other values raises, as upstream's append does
+            name = value.name
+        else:
+            name = value
+            if not isinstance(name, str) or name not in wb._native.named_style_names():
+                style = _builtin_style(name) if isinstance(name, str) else None
+                if style is None:
+                    raise ValueError(f"{name} is not a known style")
+                wb.add_named_style(style)
+        try:
+            wb._native.set_named_style(ws._name, [(self._row, self._col)], name)
+        finally:
+            ws._cache.pop((self._row, self._col), None)
+
+    @property
+    def style(self):
+        with self._ws._wb._state_lock:
+            self._guard()
+            name = self._ws._wb._native.cell_style_name(self._ws._name, self._row, self._col)
+            if name is None:
+                raise unsupported("Cell.style of a cell whose cell format names no cell style")
+            return name
 
     @property
     def value(self):
@@ -189,18 +326,123 @@ class Cell:
             self._guard()
             return self._ws._wb._number_format(self._ws._name, self._row, self._col)
 
+    def _style(self, group):
+        with self._ws._wb._state_lock:
+            self._guard()
+            native, name = self._ws._wb._native, self._ws._name
+            (row,) = native.cell_styles(name, ((self._row, self._col), (self._row, self._col)))
+            # a cell with no stored element reads as upstream's default xf, cellXfs[0]
+            return _read_style(group, row[0] or native.default_cell_style(name))
+
+    font = property(lambda s: s._style("font"))
+    fill = property(lambda s: s._style("fill"))
+    border = property(lambda s: s._style("border"))
+    alignment = property(lambda s: s._style("alignment"))
+    protection = property(lambda s: s._style("protection"))  # ADR-0039 P
+
+    # ADR-0039 M3 H
+    def _set_hyperlink(self, value):  # the caller holds the lock
+        self._guard(write=True)
+        ws = self._ws
+        native, r, c = ws._wb._native, self._row, self._col
+        try:
+            if value is None:
+                try:
+                    native.remove_hyperlink(ws._name, r, c)
+                except OoxmlError as e:
+                    if e.kind == "HyperlinkOverlap":
+                        raise unsupported("Cell.hyperlink = None inside a multi-cell link range") from e
+                    raise
+                return
+            if not isinstance(value, Hyperlink):
+                value = Hyperlink(ref="", target=value)
+            if value.id is not None or (value.target is None and value.location is None):
+                raise unsupported("Cell.hyperlink with an id, or with neither target nor location")
+            for f in (value.target, value.location, value.display, value.tooltip):
+                if f is not None and not isinstance(f, str):
+                    raise TypeError("expected <class 'str'>")
+            fill = value.target if value.target is not None else value.location  # upstream: `val.target or val.location`
+            target, location = value.target, value.location
+            if target is not None and target.startswith("#") and location is None:
+                target, location = None, target[1:]  # an in-workbook jump, as Excel opens it (§ 10)
+            if target is None:
+                kind, text = "location", location
+            else:
+                m = _SCHEME.match(target)
+                kind = "url" if m and len(m.group(1)) > 1 else "file"  # a drive letter is not a scheme
+                text = target
+                if location is not None:
+                    if kind != "url":
+                        raise unsupported("Cell.hyperlink with a file target and a location")
+                    text = f"{target}#{location}"  # the native splits the fragment off again
+            value.ref = self.coordinate  # upstream sets the ref at the assignment
+            try:
+                native.set_hyperlink(ws._name, r, c, kind, text, value.display, value.tooltip, fill)
+            except OoxmlError as e:
+                if e.kind == "HyperlinkOverlap":
+                    raise unsupported("Cell.hyperlink inside a multi-cell link range") from e
+                raise
+        finally:
+            ws._cache.pop((r, c), None)  # an empty cell's value becomes the target
+
+    @property
+    def hyperlink(self):
+        with self._ws._wb._state_lock:
+            self._guard()
+            r, c = self._row, self._col
+            for d in self._ws._wb._native.hyperlinks(self._ws._name):
+                try:
+                    c1, r1, c2, r2 = range_boundaries(d["ref"])
+                except (ValueError, TypeError):  # a malformed ref elsewhere in the file
+                    continue
+                if r1 <= r <= r2 and c1 <= c <= c2:
+                    return Hyperlink(ref=d["ref"], location=d["location"], tooltip=d["tooltip"], display=d["display"], target=d["target"])
+            return None
+    # ADR-0039 M3 CM
+    def _set_comment(self, value):  # the caller holds the lock
+        self._guard(write=True)
+        ws, native = self._ws, self._ws._wb._native
+        if value is None:  # upstream unbinds the old one; nothing is kept here
+            native.remove_comment(ws._name, self._row, self._col)
+            return
+        if not isinstance(value, Comment):
+            raise unsupported("Cell.comment of a value that is not comments.Comment")
+        if value.parent:
+            value = _copy(value)  # cell/cell.py L291-294
+        text, author, w, h = value.content, value.author, value.width, value.height
+        if not (isinstance(text, str) and isinstance(author, str)):
+            raise unsupported("a Comment whose text or author is not a str")
+        if not all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in (w, h)):
+            raise unsupported("a Comment whose width or height is not a non-negative int")
+        native.set_comment(ws._name, self._row, self._col, text, author, w, h)
+        value.bind(self)  # after the write: a refusal leaves the Comment unbound
+
+    @property
+    def comment(self):
+        with self._ws._wb._state_lock:
+            self._guard()
+            found = self._ws._wb._native.comment(self._ws._name, self._row, self._col)
+        if found is None:
+            return None
+        author, text, w, h = found
+        c = Comment(text, author, 79 if h is None else h, 144 if w is None else w)
+        c.bind(self)  # a snapshot (§ 10): changing it does not change the file
+        return c
+
     @property
     def data_type(self):
         with self._ws._wb._state_lock:
             self._guard()
             v = self._ws._read(self._row, self._col)
+            if isinstance(v, _DataTable):  # ADR-0039 A-read
+                _unwrap(v)  # raises
         if isinstance(v, bool):
             return "b"
         if isinstance(v, (int, float)):
             return "n"
-        if isinstance(v, str):
+        if isinstance(v, (str, CellRichText)):
             return "s"
-        if isinstance(v, Formula):
+        if isinstance(v, (Formula, ArrayFormula)):
             return "f"
         if isinstance(v, CellError):
             return "e"
@@ -216,7 +458,7 @@ class Cell:
 @_guarded
 class Worksheet:
     __slots__ = (
-        "_wb", "_name", "_dead", "_sgen", "_touched", "_tx", "_current_row", "_cache", "__weakref__",
+        "_wb", "_name", "_dead", "_sgen", "_touched", "_tx", "_current_row", "_cache", "_rich", "__weakref__",
     )
 
     def __init__(self, wb, name):
@@ -228,6 +470,7 @@ class Worksheet:
         s(self, "_touched", [])  # (r1, c1, r2, c2) rectangles handed out as Cells (upstream creates them)
         s(self, "_tx", None)  # their bounding extent, kept incrementally
         s(self, "_cache", {})
+        s(self, "_rich", {})  # ADR-0039 M3 RT: (row, col) -> the CellRichText the script assigned
         # upstream's loader sets _current_row to the last stored row
         rng = wb._native.used_range(name, "stored")
         s(self, "_current_row", range_boundaries(rng)[3] if rng else 0)
@@ -235,6 +478,8 @@ class Worksheet:
     def __setattr__(self, name, value):
         if name == "title":
             return self._set_title(value)
+        if name == "freeze_panes":
+            return self._set_freeze_panes(value)
         raise unsupported(f"Worksheet.{name} (assignment)")
 
     def __repr__(self):
@@ -271,6 +516,8 @@ class Worksheet:
         return (min(r[0] for r in rs), min(r[1] for r in rs), max(r[2] for r in rs), max(r[3] for r in rs))
 
     def _read(self, r, c):
+        if (r, c) in self._rich:  # ADR-0039 M3 RT: what the script assigned, whatever the load flag
+            return self._rich[(r, c)]
         cache = self._cache
         if (r, c) not in cache:
             cache[(r, c)] = self._read_native(((r, c), (r, c)))[0][0]
@@ -279,7 +526,27 @@ class Worksheet:
     def _read_native(self, ref):
         wb = self._wb
         try:
-            return wb._native.read_range(self._name, ref, formulas="value" if wb._data_only else "formula")
+            rows = wb._native.read_range(self._name, ref, formulas="value" if wb._data_only else "formula_array")
+            for row in rows:  # ADR-0039 A-read: the native marks array / data-table anchors as tuples
+                for j, v in enumerate(row):
+                    if type(v) is tuple:
+                        row[j] = ArrayFormula(v[1], "=" + v[2]) if v[0] == "array" else _DataTable()
+            if wb._rich_text:  # ADR-0039 M3 RT: the cells with runs read as CellRichText
+                (r1, c1), (r2, c2) = ref
+                try:
+                    found = wb._native.rich_text(self._name, ((r1, c1), (r2, c2)))
+                except OoxmlError:  # a run font the native cannot read: only that cell falls back to its plain text
+                    found = {}
+                    for r in range(r1, r2 + 1):
+                        for c in range(c1, c2 + 1):
+                            if isinstance(rows[r - r1][c - c1], str):
+                                try:
+                                    found.update(wb._native.rich_text(self._name, ((r, c), (r, c))))
+                                except OoxmlError:
+                                    pass
+                for (r, c), runs in found.items():
+                    rows[r - r1][c - c1] = _rich_value(runs)
+            return rows
         except OoxmlError as e:
             if e.kind == "FormulaUnavailable":  # §3: never return the cached value in place of the formula
                 raise unsupported("reading a formula whose text is unavailable (Cell.value)") from e
@@ -375,17 +642,26 @@ class Worksheet:
             else:
                 raise TypeError(f"Value must be a list, tuple, range or generator, or a dict. Supplied value is {type(iterable)}")
             bound = [(c, _bind(v)) for c, v in items]  # refuse before any write
+            for _, v in bound:
+                wb._check_formula(v)
+            rich = {c: _rich_runs(v) for c, v in bound if isinstance(v, CellRichText)}  # refuses before any write
             try:
                 with wb._native.transaction():  # all-or-nothing: a refused date rolls the whole row back
-                    plain = [((row, c), v) for c, v in bound if not isinstance(v, _TIME_TYPES)]
+                    plain = [((row, c), v) for c, v in bound if not isinstance(v, (*_TIME_TYPES, CellRichText))]
                     if plain:
                         wb._native.write_cells(self._name, plain)
                     for c, v in bound:
                         if isinstance(v, _TIME_TYPES):
                             wb._write(self._name, row, c, v)
+                    for c, runs in rich.items():
+                        wb._native.set_rich_text(self._name, (row, c), runs)
             finally:
                 for c, _ in bound:
                     self._cache.pop((row, c), None)
+                    self._rich.pop((row, c), None)
+            for c, v in bound:  # after success only: the record of what the script assigned
+                if c in rich:
+                    self._rich[(row, c)] = v
             if bound:  # after success only, so a refusal moves neither max_row nor _current_row
                 self._touch(row, min(c for c, _ in bound), row, max(c for c, _ in bound))
             object.__setattr__(self, "_current_row", row)
@@ -452,6 +728,79 @@ class Worksheet:
             return "A1:A1"
         return f"{get_column_letter(ext[1])}{ext[0]}:{get_column_letter(ext[3])}{ext[2]}"
 
+    # -- ADR-0039 C3: merges, dimensions, freeze panes
+    @staticmethod
+    def _range(range_string, start_row, start_column, end_row, end_column):
+        if range_string is not None:  # as upstream: the numeric arguments are ignored when a string is given
+            return CellRange(range_string)
+        return CellRange(None, start_column, start_row, end_column, end_row)
+
+    def merge_cells(self, range_string=None, start_row=None, start_column=None, end_row=None, end_column=None):
+        cr = self._range(range_string, start_row, start_column, end_row, end_column)
+        wb = self._wb
+        with wb._state_lock:
+            self._check()
+            self._writable()
+            try:
+                wb._native.merge_cells(self._name, cr.coord, True)  # Q1: the covered values are cleared, as upstream
+            finally:
+                wb._clear_all()  # merges drop every prefetch (post-acceptance note, § 2)
+            for k in [k for k in self._rich if cr.min_row <= k[0] <= cr.max_row and cr.min_col <= k[1] <= cr.max_col]:
+                if k != (cr.min_row, cr.min_col):
+                    del self._rich[k]  # ADR-0039 M3 RT: the covered cells' values are cleared; the anchor keeps its
+            self._touch(cr.min_row, cr.min_col, cr.min_row, cr.min_col)
+
+    def unmerge_cells(self, range_string=None, start_row=None, start_column=None, end_row=None, end_column=None):
+        cr = self._range(range_string, start_row, start_column, end_row, end_column)
+        wb = self._wb
+        with wb._state_lock:
+            self._check()
+            self._writable()
+            if cr.coord not in wb._native.merged_ranges(self._name):
+                raise ValueError(f"Cell range {cr.coord} is not merged")
+            wb._native.unmerge_cells(self._name, cr.coord)
+
+    @property
+    def merged_cells(self):
+        with self._wb._state_lock:
+            self._check()
+            return MultiCellRange(CellRange(m) for m in self._wb._native.merged_ranges(self._name))
+
+    @property
+    def column_dimensions(self):
+        return ColumnDimensions(self)
+
+    @property
+    def row_dimensions(self):
+        return RowDimensions(self)
+
+    @property
+    def freeze_panes(self):
+        with self._wb._state_lock:
+            self._check()
+            p = self._wb._native.pane(self._name)
+            return p["top_left_cell"] if p else None
+
+    def _set_freeze_panes(self, value):
+        if isinstance(value, Cell):
+            value = value.coordinate
+        if value == "A1":
+            value = None
+        rc = coordinate_to_tuple(value) if value else None  # before any state change, as upstream parses first
+        wb = self._wb
+        with wb._state_lock:
+            self._check()
+            self._writable()
+            if rc is None and wb._native.pane(self._name) is None:
+                return  # nothing to unfreeze: upstream changes nothing either
+            ids = wb._native.sheet_view_ids(self._name)
+            if ids and ids[0] != 0:  # the native writes workbookViewId 0, upstream the first sheetView
+                raise unsupported("freeze_panes on a sheet whose first sheetView is not workbookViewId 0")
+            if rc is None:
+                wb._native.unfreeze_panes(self._name)
+            else:
+                wb._native.freeze_panes(self._name, rc[0] - 1, rc[1] - 1)
+
     def _structural(self, op, at, n, axis):
         wb = self._wb
         with wb._state_lock:
@@ -463,6 +812,7 @@ class Worksheet:
                 getattr(wb._native, op)(self._name, at, n)
             finally:
                 wb._clear_all()
+            self._rich.clear()  # ADR-0039 M3 RT: the coordinates moved (a refusal changes nothing, keeps the record)
             if axis == 1 and isinstance(at, str):
                 at = column_index_from_string(at)
             f = _axis_insert if op.startswith("insert") else _axis_delete
@@ -490,12 +840,81 @@ class Worksheet:
     def delete_cols(self, idx, amount=1):
         self._structural("delete_cols", idx, amount, 1)
 
+    # ADR-0039 M2 L: page setup (upstream's constants, as strings)
+    PAPERSIZE_LETTER = '1'
+    PAPERSIZE_LETTER_SMALL = '2'
+    PAPERSIZE_TABLOID = '3'
+    PAPERSIZE_LEDGER = '4'
+    PAPERSIZE_LEGAL = '5'
+    PAPERSIZE_STATEMENT = '6'
+    PAPERSIZE_EXECUTIVE = '7'
+    PAPERSIZE_A3 = '8'
+    PAPERSIZE_A4 = '9'
+    PAPERSIZE_A4_SMALL = '10'
+    PAPERSIZE_A5 = '11'
+    ORIENTATION_PORTRAIT = 'portrait'
+    ORIENTATION_LANDSCAPE = 'landscape'
+
+    @property
+    def page_setup(self):
+        self._check()
+        return PrintPageSetup(self)
+
+    # ADR-0039 M3 DN
+    @property
+    def defined_names(self):
+        from .workbook.defined_name import _NameMap
+
+        self._check()
+        return _NameMap(self._wb, self)
+
+    # ADR-0039 M3 IM
+    def add_image(self, img, anchor=None):
+        from .drawing.image import Image
+
+        if not isinstance(img, Image):
+            raise unsupported(f"Worksheet.add_image({type(img).__name__})")
+        if anchor is not None:
+            img.anchor = anchor
+        if not isinstance(img.anchor, str):
+            raise unsupported("an image anchor that is not a cell reference")
+        row, col = coordinate_to_tuple(img.anchor)
+        emu = []
+        for v in (img.width, img.height):  # as they are now; upstream's pixels_to_EMU is int(v * 9525)
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v < 1e12:
+                raise unsupported("an image width or height that is not a non-negative number")
+            emu.append(int(v * 9525))
+        with self._wb._state_lock:
+            self._check()
+            self._writable()
+            self._wb._native.insert_image(self._name, row, col, img._data(), *emu)
+
+    # ADR-0039 M3 DV
+    @property
+    def data_validations(self):
+        from .worksheet.datavalidation import _read
+
+        return _read(self)
+
+    def add_data_validation(self, data_validation):
+        from .worksheet.datavalidation import _register
+
+        _register(self, data_validation)
+
+    # ADR-0039 M3 CF
+    @property
+    def conditional_formatting(self):
+        from .formatting.formatting import ConditionalFormattingList
+
+        self._check()
+        return ConditionalFormattingList(self)
+
 
 @_guarded
 class Workbook:
-    __slots__ = ("_native", "_data_only", "_read_only", "_state_lock", "_proxies", "_new", "_idx")
+    __slots__ = ("_native", "_data_only", "_read_only", "_state_lock", "_proxies", "_new", "_idx", "_named_objs", "_rich_text")
 
-    def __init__(self, write_only=False, *, _native=None, _data_only=False, _read_only=False):
+    def __init__(self, write_only=False, *, _native=None, _data_only=False, _read_only=False, _rich_text=False):
         if write_only:
             raise unsupported("Workbook(write_only=True)")
         s = object.__setattr__
@@ -503,7 +922,9 @@ class Workbook:
         s(self, "_native", _native or ooxml_rs.Workbook.new())
         s(self, "_data_only", _data_only)
         s(self, "_read_only", _read_only)
+        s(self, "_rich_text", _rich_text)  # ADR-0039 M3 RT: load_workbook(rich_text=True)
         s(self, "_proxies", {})
+        s(self, "_named_objs", {})  # ADR-0039 N: the NamedStyle objects this workbook object added, by name
         s(self, "_idx", None)  # upstream's _active_sheet_index; None while the native build cannot read it
         s(self, "_new", _native is None)  # the active sheet of a new workbook is its first sheet
         if _native is None:
@@ -514,10 +935,36 @@ class Workbook:
             a = self._native.active_sheet()
             s(self, "_idx", self._native.sheet_names().index(a) if isinstance(a, str) else a)
 
+    # ADR-0039 N
+    def add_named_style(self, style):
+        with self._state_lock:
+            if not isinstance(style, NamedStyle):
+                raise TypeError("Only NamedStyle instances can be added")
+            if style.name in self._native.named_style_names():
+                raise ValueError(f"Style {style.name} exists already")
+            self._native.add_named_style(**style._native_fields())  # refuses before any write
+            object.__setattr__(style, "_bound", True)
+            self._named_objs[style.name] = style
+
+    named_styles = property(lambda s: s._native.named_style_names())
+    style_names = named_styles
+
+    def _check_formula(self, v):
+        if self._data_only and isinstance(v, Formula):  # §10: the native read of it would give no value
+            raise unsupported("writing a formula to a data_only workbook")
+
+    def _write_active(self, idx):
+        """G-W7 refuses a hidden sheet (nothing changed); upstream accepts the index, so the write-back is skipped."""
+        try:
+            self._native.set_active_sheet(idx)
+        except OoxmlError as e:
+            if e.kind != "InvalidSetting":
+                raise
+
     def _restore_active(self):
         """Native sheet ops move activeTab with the sheet; upstream never changes the index (caller holds the lock)."""
         if self._idx is not None and 0 <= self._idx < len(self._native.sheet_names()):
-            self._native.set_active_sheet(self._idx)
+            self._write_active(self._idx)
 
     def __setattr__(self, name, value):
         if name == "active":
@@ -532,7 +979,7 @@ class Workbook:
                 else:
                     raise TypeError("Value must be either a worksheet or an integer")
                 value = self._native.sheet_names().index(value)
-                self._native.set_active_sheet(value)
+                self._write_active(value)
                 object.__setattr__(self, "_idx", value)
         else:
             raise unsupported(f"Workbook.{name} (assignment)")
@@ -628,7 +1075,10 @@ class Workbook:
                 raise ReadOnlyWorkbookException("Cannot create new sheet in a read-only workbook")
             title = title or "Sheet"
             _check_title(title)
-            title = _avoid_duplicate_name(self._native.sheet_names(), title)
+            names = self._native.sheet_names()
+            title = _avoid_duplicate_name(names, title)
+            if index is not None and index < 0:  # upstream: list.insert, a negative index counts from the end
+                index = max(index + len(names), 0)
             self._native.add_sheet(title, index)
             self._restore_active()
             self._clear_all()
@@ -652,7 +1102,9 @@ class Workbook:
             self._native.copy_sheet(from_worksheet._name, new)
             self._restore_active()
             self._clear_all()
-            return self._proxy(new)
+            ws = self._proxy(new)
+            object.__setattr__(ws, "_rich", {k: copy.deepcopy(v) for k, v in from_worksheet._rich.items()})  # ADR-0039 M3 RT
+            return ws
 
     def move_sheet(self, sheet, offset=0):
         with self._state_lock:
@@ -680,13 +1132,18 @@ class Workbook:
     def close(self):
         pass
 
+    # ADR-0039 M3 DN
+    @property
+    def defined_names(self):
+        from .workbook.defined_name import _NameMap
+
+        return _NameMap(self)
+
 
 def load_workbook(filename, read_only=False, keep_vba=False, data_only=False, keep_links=True, rich_text=False):
-    if rich_text:
-        raise unsupported("load_workbook(rich_text=True)")
     # keep_vba, keep_links: ooxml-rs keeps everything, so both are accepted and ignored (§6)
     if hasattr(filename, "read"):
         native = ooxml_rs.Workbook.from_bytes(filename.read())
     else:
         native = ooxml_rs.Workbook.open(os.fspath(filename))
-    return Workbook(_native=native, _data_only=data_only, _read_only=read_only)
+    return Workbook(_native=native, _data_only=data_only, _read_only=read_only, _rich_text=bool(rich_text))

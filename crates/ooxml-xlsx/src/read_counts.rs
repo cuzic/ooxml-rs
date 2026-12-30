@@ -1,5 +1,5 @@
 //! Test-only counts of the reads and whole passes the workbook layer does (ADR-0024, "the save's
-//! reads are pinned by count"): `journal/tests/read_counts.rs` pins them for fixed op sequences, so
+//! reads are pinned by count"): `ooxml-xlsx-oracles` `journal/read_counts.rs` pins them for fixed op sequences, so
 //! a change that undoes a speed-up (a memo not taken, a narrowed rebuild not taken) fails a test
 //! even though the output is the same. Thread-local, so tests running in parallel do not mix.
 
@@ -7,7 +7,7 @@ use std::cell::Cell;
 
 /// What was read or rebuilt.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Read {
+pub enum Read {
     /// `Loaded::load` without reuse: the whole index rebuild of an open, a reopen or a whole
     /// structural rebuild (every census sheet scanned, the sheet list and names read).
     WholeLoad = 0,
@@ -27,7 +27,7 @@ pub(crate) enum Read {
     FormulaScan,
 }
 
-pub(crate) const NAMES: [&str; 8] = ["whole_load", "census", "context", "index", "style_part", "sheet_scan", "sst_sheet", "formula_scan"];
+pub const NAMES: [&str; 8] = ["whole_load", "census", "context", "index", "style_part", "sheet_scan", "sst_sheet", "formula_scan"];
 
 thread_local! {
     static COUNTS: Cell<[u32; 8]> = const { Cell::new([0; 8]) };
@@ -42,6 +42,6 @@ pub(crate) fn note(r: Read) {
 }
 
 /// The counts on this thread so far.
-pub(crate) fn get() -> [u32; 8] {
+pub fn get() -> [u32; 8] {
     COUNTS.get()
 }

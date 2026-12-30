@@ -54,15 +54,6 @@ upstream = "workbook/child.py title setter"
 "formulas|Other|cells|A2|v" = "=SUM(Renamed!A1:A5)"
 
 [[difference]]
-case = "c16_create_sheet_naming"
-reason = "until G-W7 is usable the saved activeTab follows the moved sheet; upstream keeps the index"
-upstream = "workbook/workbook.py _active_sheet_index"
-
-[difference.expect]
-"formulas|active" = "Sheet"
-"cached|active" = "Sheet"
-
-[[difference]]
 case = "c20_iter_rows_values"
 reason = "a float with an integral value reads back as int: the file does not keep the type"
 upstream = "cell/cell.py L176-203"
@@ -121,6 +112,14 @@ upstream = "utils/datetime.py to_excel"
 "cached|Sheet|cells|A1|dt" = "<absent>"
 "cached|Sheet|cells|A1|nf" = "<absent>"
 "cached|Sheet|cells|A1|v" = "<absent>"
+"formulas|Sheet|cells|A1|align" = "<absent>"
+"formulas|Sheet|cells|A1|border" = "<absent>"
+"formulas|Sheet|cells|A1|fill" = "<absent>"
+"formulas|Sheet|cells|A1|font" = "<absent>"
+"cached|Sheet|cells|A1|align" = "<absent>"
+"cached|Sheet|cells|A1|border" = "<absent>"
+"cached|Sheet|cells|A1|fill" = "<absent>"
+"cached|Sheet|cells|A1|font" = "<absent>"
 
 [[difference]]
 case = "c33_negative_timedelta"
@@ -135,15 +134,14 @@ upstream = "utils/datetime.py to_excel"
 "cached|Sheet|cells|A1|dt" = "<absent>"
 "cached|Sheet|cells|A1|nf" = "<absent>"
 "cached|Sheet|cells|A1|v" = "<absent>"
-
-[[difference]]
-case = "c34_data_only_session_formula"
-reason = "data_only reads the native cached value; a formula written in the session has none (upstream: data_only is a load-time conversion)"
-upstream = "reader/excel.py data_only"
-
-[difference.expect]
-"record|0|Z1 value" = { "$null" = true }
-"record|1|Z1 type" = "n"
+"formulas|Sheet|cells|A1|align" = "<absent>"
+"formulas|Sheet|cells|A1|border" = "<absent>"
+"formulas|Sheet|cells|A1|fill" = "<absent>"
+"formulas|Sheet|cells|A1|font" = "<absent>"
+"cached|Sheet|cells|A1|align" = "<absent>"
+"cached|Sheet|cells|A1|border" = "<absent>"
+"cached|Sheet|cells|A1|fill" = "<absent>"
+"cached|Sheet|cells|A1|font" = "<absent>"
 
 [[difference]]
 case = "c36_float_integral"
@@ -172,7 +170,7 @@ reason = "a refused date rolls the whole appended row back (all-or-nothing); ups
 upstream = "worksheet/worksheet.py L641-686"
 
 [difference.expect]
-"record|0|append" = "refused"
+"record|0|append" = "InvalidInputError"
 "record|1|max_row" = 2
 "formulas|Sheet|cells|A2|dt" = "s"
 "formulas|Sheet|cells|A2|v" = "next"
@@ -196,3 +194,409 @@ upstream = "worksheet/worksheet.py L641-686"
 "cached|Sheet|cells|C2|dt" = "<absent>"
 "cached|Sheet|cells|C2|nf" = "<absent>"
 "cached|Sheet|cells|C2|v" = "<absent>"
+"formulas|Sheet|cells|C2|align" = "<absent>"
+"formulas|Sheet|cells|C2|border" = "<absent>"
+"formulas|Sheet|cells|C2|fill" = "<absent>"
+"formulas|Sheet|cells|C2|font" = "<absent>"
+"cached|Sheet|cells|C2|align" = "<absent>"
+"cached|Sheet|cells|C2|border" = "<absent>"
+"cached|Sheet|cells|C2|fill" = "<absent>"
+"cached|Sheet|cells|C2|font" = "<absent>"
+
+[[difference]]
+case = "c40_two_sheet_locality"
+reason = "a new cell of a column that has a style gets that column's style (as Excel does); upstream gives it no style"
+upstream = "cell/_writer.py (a cell created by ws[...] has style 0, the <col style> is not applied)"
+
+[difference.expect]
+"formulas|Node Master|cells|AA1|align" = ["left", { "$null" = true }, 0, true, false, 0.0]
+"formulas|Node Master|cells|AA1|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"formulas|Node Master|cells|AA1|fill" = { "$null" = true }
+"formulas|Node Master|cells|AA1|font" = ["Calibri", 10.0, false, false, { "$null" = true }, { "$null" = true }, "theme:1", 2.0, "minor", { "$null" = true }, { "$null" = true }]
+"formulas|Node Master|cells|AA2|align" = ["left", { "$null" = true }, 0, false, false, 0.0]
+"formulas|Node Master|cells|AA2|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"formulas|Node Master|cells|AA2|fill" = { "$null" = true }
+"formulas|Node Master|cells|AA2|font" = ["Calibri", 10.0, false, false, { "$null" = true }, { "$null" = true }, "theme:1", 2.0, "minor", { "$null" = true }, { "$null" = true }]
+"cached|Node Master|cells|AA1|align" = ["left", { "$null" = true }, 0, true, false, 0.0]
+"cached|Node Master|cells|AA1|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"cached|Node Master|cells|AA1|fill" = { "$null" = true }
+"cached|Node Master|cells|AA1|font" = ["Calibri", 10.0, false, false, { "$null" = true }, { "$null" = true }, "theme:1", 2.0, "minor", { "$null" = true }, { "$null" = true }]
+"cached|Node Master|cells|AA2|align" = ["left", { "$null" = true }, 0, false, false, 0.0]
+"cached|Node Master|cells|AA2|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"cached|Node Master|cells|AA2|fill" = { "$null" = true }
+"cached|Node Master|cells|AA2|font" = ["Calibri", 10.0, false, false, { "$null" = true }, { "$null" = true }, "theme:1", 2.0, "minor", { "$null" = true }, { "$null" = true }]
+
+[[difference]]
+case = "c41_fill_assignment"
+reason = "a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes no bgColor"
+upstream = "styles/fills.py PatternFill.to_tree (a default Color is omitted)"
+
+[difference.expect]
+"formulas|Sheet|cells|A1|fill" = ["solid", "rgb:00FFFF00", "indexed:64"]
+"cached|Sheet|cells|A1|fill" = ["solid", "rgb:00FFFF00", "indexed:64"]
+
+[[difference]]
+case = "c42_border_assignment"
+reason = "a border side without a colour is written with color auto=1 (upstream: no colour); Border() with no sides is the default border, so the cell keeps style 0 (upstream writes a new xf, same look)"
+upstream = "styles/borders.py Side.to_tree (a None colour is omitted)"
+
+[difference.expect]
+"formulas|Sheet|cells|A1|border" = [["thin", "auto:True"], ["thin", "auto:True"], ["thin", "auto:True"], ["thin", "auto:True"], { "$null" = true }, false, false]
+"formulas|Sheet|cells|A3|border" = [{ "$null" = true }, { "$null" = true }, ["thick", "rgb:0000FF00"], { "$null" = true }, ["hair", "auto:True"], false, true]
+"formulas|Sheet|cells|A4|border" = [{ "$null" = true }, ["medium", "auto:True"], { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"formulas|Sheet|cells|A5|align" = "<absent>"
+"formulas|Sheet|cells|A5|border" = "<absent>"
+"formulas|Sheet|cells|A5|fill" = "<absent>"
+"formulas|Sheet|cells|A5|font" = "<absent>"
+"cached|Sheet|cells|A1|border" = [["thin", "auto:True"], ["thin", "auto:True"], ["thin", "auto:True"], ["thin", "auto:True"], { "$null" = true }, false, false]
+"cached|Sheet|cells|A3|border" = [{ "$null" = true }, { "$null" = true }, ["thick", "rgb:0000FF00"], { "$null" = true }, ["hair", "auto:True"], false, true]
+"cached|Sheet|cells|A4|border" = [{ "$null" = true }, ["medium", "auto:True"], { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false]
+"cached|Sheet|cells|A5|align" = "<absent>"
+"cached|Sheet|cells|A5|border" = "<absent>"
+"cached|Sheet|cells|A5|fill" = "<absent>"
+"cached|Sheet|cells|A5|font" = "<absent>"
+
+[[difference]]
+case = "c44_style_groups_together"
+reason = "a border side without a colour is written with color auto=1; the solid fill gets bgColor indexed=64; upstream writes neither"
+upstream = "styles/borders.py, styles/fills.py to_tree"
+
+[difference.expect]
+"formulas|Sheet|cells|A1|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, ["medium", "auto:True"], { "$null" = true }, false, false]
+"formulas|Sheet|cells|A1|fill" = ["solid", "rgb:00FFFF00", "indexed:64"]
+"cached|Sheet|cells|A1|border" = [{ "$null" = true }, { "$null" = true }, { "$null" = true }, ["medium", "auto:True"], { "$null" = true }, false, false]
+"cached|Sheet|cells|A1|fill" = ["solid", "rgb:00FFFF00", "indexed:64"]
+
+[[difference]]
+case = "c46_merge_append"
+reason = "append after merge_cells writes into a covered cell: upstream replaces the MergedCell with a plain cell (the sheet keeps a merge with a valued covered cell); the native refuses (RefusedError, nothing changed)"
+upstream = "worksheet/worksheet.py L641-668 (append replaces _cells[(row, col)]); L605-615"
+
+[difference.expect]
+"record|0|append" = "RefusedError"
+
+[[difference]]
+case = "c49_column_inside_range"
+reason = "a width set on a column inside a stored <col min max> range: upstream writes an overlapping <col> (read back, C has no entry); the native splits the range, so C keeps 17.5"
+upstream = "worksheet/dimensions.py DimensionHolder.to_tree (entries are written as they are keyed, no splitting)"
+
+[difference.expect]
+"formulas|File|widths|C" = 17.5
+"cached|File|widths|C" = 17.5
+
+[[difference]]
+case = "u05_tutorial_save_stream"
+reason = "wb.save(path) replaces the file (temporary file and rename): a handle opened on the old file before the save reads nothing; upstream truncates and rewrites the same file"
+upstream = "workbook/_writer.py (ZipFile(filename, 'w'))"
+
+[difference.expect]
+"record|0|print" = [{ "$repr" = "b''" }]
+
+[[difference]]
+case = "c59_style_assign_then_mutate"
+reason = "a style value changed after `cell.font = ft` reaches the cell upstream (it holds the same object); ooxml-rs writes at assignment, so the cell keeps the value as assigned"
+upstream = "cell/cell.py StyleableObject.__set__ (the IndexedList holds the object)"
+
+[difference.expect]
+"record|0|A1 font name" = "Arial"
+
+[[difference]]
+case = "u15_styles_merged"
+reason = "a colour given in lowercase hex (`Side(color=\"ff0000\")`) is stored uppercase by the native writer; upstream keeps the case as typed (ADR-0039 M2 G: the gradient itself matches)"
+upstream = "styles/colors.py Color (the string is stored as given)"
+
+[difference.expect]
+"formulas|Sheet|cells|B2|border" = [["thin", "rgb:00000000"], ["thin", "rgb:00000000"], ["double", "rgb:00FF0000"], ["double", "rgb:00FF0000"], { "$null" = true }, false, false]
+"cached|Sheet|cells|B2|border" = [["thin", "rgb:00000000"], ["thin", "rgb:00000000"], ["double", "rgb:00FF0000"], ["double", "rgb:00FF0000"], { "$null" = true }, false, false]
+
+[[difference]]
+case = "c77_array_write_over_constants"
+reason = "the constant in A2 is stripped from the file: B1 and B2, the array's inputs, were written first, so the save strips the new array's result range (ADR-0039 section 10); upstream keeps it"
+upstream = "worksheet/formula.py (ArrayFormula); the cell keeps its own value"
+
+[difference.expect]
+"record|0|A2" = { "$null" = true }
+"record|2|A2 reloaded" = { "$null" = true }
+"formulas|Sheet|cells|A2|dt" = "<absent>"
+"formulas|Sheet|cells|A2|nf" = "<absent>"
+"formulas|Sheet|cells|A2|v" = "<absent>"
+"cached|Sheet|cells|A2|dt" = "<absent>"
+"cached|Sheet|cells|A2|nf" = "<absent>"
+"cached|Sheet|cells|A2|v" = "<absent>"
+
+[[difference]]
+case = "c78_array_write_anchor_not_first"
+reason = "an ArrayFormula whose anchor is not the first cell of its ref is refused (ADR-0039 section 10); upstream writes it as given"
+upstream = "worksheet/formula.py (ArrayFormula.ref is not checked against the cell)"
+
+[difference.expect]
+"record|length" = 1
+"formulas|Sheet|cells|E3|dt" = "<absent>"
+"formulas|Sheet|cells|E3|nf" = "<absent>"
+"formulas|Sheet|cells|E3|v" = "<absent>"
+
+[[difference]]
+case = "c72_named_style_add_apply"
+reason = "a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes bgColor rgb 00000000 (ADR-0039 M2 N: the named-style cells)"
+upstream = "styles/fills.py PatternFill.to_tree"
+
+[difference.expect]
+"formulas|Sheet|cells|A1|fill" = ["solid", "rgb:FFEEEEEE", "indexed:64"]
+"formulas|Sheet|cells|B1|fill" = ["solid", "rgb:FFEEEEEE", "indexed:64"]
+"cached|Sheet|cells|A1|fill" = ["solid", "rgb:FFEEEEEE", "indexed:64"]
+"cached|Sheet|cells|B1|fill" = ["solid", "rgb:FFEEEEEE", "indexed:64"]
+
+[[difference]]
+case = "c73_named_style_builtin"
+reason = "a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes bgColor rgb 00000000 (ADR-0039 M2 N: the named-style cells)"
+upstream = "styles/fills.py PatternFill.to_tree"
+
+[difference.expect]
+"formulas|Sheet|cells|A1|fill" = ["solid", "rgb:FFC6EFCE", "indexed:64"]
+"formulas|Sheet|cells|A2|fill" = ["solid", "rgb:FFFFC7CE", "indexed:64"]
+"formulas|Sheet|cells|A3|fill" = ["solid", "rgb:FFFFEB9C", "indexed:64"]
+"cached|Sheet|cells|A1|fill" = ["solid", "rgb:FFC6EFCE", "indexed:64"]
+"cached|Sheet|cells|A2|fill" = ["solid", "rgb:FFFFC7CE", "indexed:64"]
+"cached|Sheet|cells|A3|fill" = ["solid", "rgb:FFFFEB9C", "indexed:64"]
+
+[[difference]]
+case = "c82_hyperlink_insert_rows"
+reason = "insert_rows moves the link with its cell in ooxml-rs; upstream leaves the link at the ref fixed at the assignment, and its loader then writes the target into the empty cell the link now sits on (ADR-0039 M3 H, owner decision 4 of 2026-12-27)"
+upstream = "worksheet/_writer.py write_hyperlinks; cell/cell.py L245-246"
+
+[difference.expect]
+"record|0|links" = [["A1", { "$null" = true }], ["A2", { "$null" = true }], ["A3", "https://example.com/moved"], ["A4", { "$null" = true }]]
+"formulas|Sheet|cells|A2|dt" = "<absent>"
+"formulas|Sheet|cells|A2|nf" = "<absent>"
+"formulas|Sheet|cells|A2|v" = "<absent>"
+"cached|Sheet|cells|A2|dt" = "<absent>"
+"cached|Sheet|cells|A2|nf" = "<absent>"
+"cached|Sheet|cells|A2|v" = "<absent>"
+
+[[difference]]
+case = "c95_hyperlink_hash_forms"
+reason = "'#Sheet2!A1' is an internal link with a location, and a URL's '#fragment' is split into location (Excel's form); upstream writes one relationship target (ADR-0039 M3 H)"
+upstream = "worksheet/_writer.py write_hyperlinks (target as given)"
+
+[difference.expect]
+"record|1|A1" = [{ "$null" = true }, "Sheet2!A1"]
+"record|2|A2" = ["https://example.com/p", "sec"]
+
+[[difference]]
+case = "c93_rich_text_structural"
+reason = "a structural edit drops the layer's record of the sheet's CellRichText cells (the native moves the cell, the layer does not move its record), so the moved cell reads as its plain text in the session; upstream moves the object (ADR-0039 M3 RT; after a reload the rich_text flag decides)"
+upstream = "worksheet/worksheet.py L689-760 (cells move with their values)"
+
+[difference.expect]
+"record|1|A2 in session" = ["str", "moves"]
+
+[[difference]]
+case = "c84_comment_loaded_threaded_fixture"
+reason = "a loaded note's box keeps the size its shape declares (ooxml-rs edits only the touched note); upstream rewrites every loaded comment at the default 144 x 79. A write to a threaded cell is refused (RefusedError, the thread is not lost silently); upstream overwrites the legacy note (ADR-0039 M3 CM)"
+upstream = "comments/comment_sheet.py CommentRecord.from_cell; comments/comments.py Comment.__init__"
+
+[difference.expect]
+"formulas|File|boxes|C2" = [139, 92]
+"cached|File|boxes|C2" = [139, 92]
+"record|2|threaded" = "RefusedError"
+"formulas|File|comments|C2" = ["[Threaded comment]\n\nYour version of Excel allows you to read this threaded comment; however, any edits to it will get removed if the file is opened in a newer version of Excel. Learn more: https://go.microsoft.com/fwlink/?linkid=870924\n\nComment:\n    testing\n", "tc={9FE0EFFC-F649-7D41-B909-522703F4B7ED}"]
+"cached|File|comments|C2" = ["[Threaded comment]\n\nYour version of Excel allows you to read this threaded comment; however, any edits to it will get removed if the file is opened in a newer version of Excel. Learn more: https://go.microsoft.com/fwlink/?linkid=870924\n\nComment:\n    testing\n", "tc={9FE0EFFC-F649-7D41-B909-522703F4B7ED}"]
+
+[[difference]]
+case = "c85_comment_merged_non_anchor"
+reason = "a comment on a non-anchor cell of a merged range is refused (RefusedError); upstream raises AttributeError (MergedCell.comment is a class attribute)"
+upstream = "cell/cell.py L313-314"
+
+[difference.expect]
+"record|0|write" = "RefusedError"
+
+[[difference]]
+case = "c86_comment_bound_object"
+reason = "a Comment changed after it was assigned does not reach the file (a snapshot, ADR-0039 section 10); upstream holds the object and saves the change"
+upstream = "cell/cell.py L285-297"
+
+[difference.expect]
+"formulas|Sheet|comments|A1" = ["orig", "Ann"]
+"cached|Sheet|comments|A1" = ["orig", "Ann"]
+
+[[difference]]
+case = "u26_comments_copies"
+reason = "cell.comment reads a new Comment from the file, so `ws['A1'].comment is comment` is False; upstream holds the assigned object (ADR-0039 section 10)"
+upstream = "cell/cell.py L275-282"
+
+[difference.expect]
+"record|0|print" = [false]
+
+[[difference]]
+case = "u29_comments_load_save"
+reason = "a loaded comment is saved back with the size its shape declares; upstream loses the dimensions on load and writes the default 144 x 79 (ADR-0039 M3 CM)"
+upstream = "comments/comment_sheet.py CommentRecord.from_cell"
+
+[difference.expect]
+"formulas|Sheet|boxes|B3" = [200, 60]
+"cached|Sheet|boxes|B3" = [200, 60]
+
+[[difference]]
+case = "c88_names_sheet_scope"
+reason = "a workbook-level name that points at a removed sheet is rewritten to #REF! (owner decision 4: references are rewritten on sheet deletion); upstream keeps the stale text (ADR-0039 M3 DN)"
+upstream = "workbook/workbook.py remove (names are not touched)"
+
+[difference.expect]
+"formulas|names" = ["n=#REF!"]
+"formulas|names_full" = ["n=#REF!|None|False"]
+"cached|names" = ["n=#REF!"]
+"cached|names_full" = ["n=#REF!|None|False"]
+
+[[difference]]
+case = "c90_names_refusals"
+reason = "a built-in `_xlnm.*` name, an invalid name, a DefinedName attribute the native cannot write, a missing attr_text and a name differing only in case are refused; upstream writes them all (ADR-0039 M3 DN, § 10)"
+upstream = "workbook/defined_name.py DefinedNameDict.__setitem__; workbook/_writer.py write_names"
+
+[difference.expect]
+"record|0|builtin" = "refused"
+"record|1|invalid name" = "refused"
+"record|2|description" = "refused"
+"record|3|no attr_text" = "refused"
+"record|5|case-only" = "refused"
+"formulas|names" = ["Mixed=Sheet!$A$1"]
+"formulas|names_full" = ["Mixed=Sheet!$A$1|None|False"]
+"cached|names" = ["Mixed=Sheet!$A$1"]
+"cached|names_full" = ["Mixed=Sheet!$A$1|None|False"]
+
+[[difference]]
+case = "c112_image_bmp_refused"
+reason = "a BMP (like EMF, WMF and any format other than PNG, JPEG, GIF) raises UnsupportedFeatureError at Image(); upstream converts it to PNG through Pillow (ADR-0039 M3 IM, no Pillow)"
+upstream = "drawing/image.py L47-52"
+
+[difference.expect]
+"record|0|bmp" = "UnsupportedFeatureError"
+"formulas|Sheet|images" = [["OneCellAnchor", 3, 3, 28575, 28575, 3, 3, "png", "73416865fff2efe32aeb70cc22caab2d42ad3d98"]]
+"cached|Sheet|images" = [["OneCellAnchor", 3, 3, 28575, 28575, 3, 3, "png", "73416865fff2efe32aeb70cc22caab2d42ad3d98"]]
+
+[[difference]]
+case = "c113_image_structural_edit"
+reason = "rows inserted above (or at) a one-cell picture move its anchor with the cell (the native, ADR-0018 §3.6.3, #896; owner decision 4 of 2026-12-27); upstream leaves the anchor at its cell (ADR-0039 M3 IM, § 10)"
+upstream = "worksheet/worksheet.py L689-760"
+
+[difference.expect]
+"formulas|Sheet|images" = [["OneCellAnchor", 1, 6, 114300, 114300, 12, 12, "png", "10cc7b6ea2619050d305b7092e1c150a15adbecb"]]
+
+[[difference]]
+case = "c97_dv_live_updates"
+reason = "a validation with no cell is not written, so the sheet's validation list read back holds one fewer; upstream keeps the empty validation in its list (ADR-0039 M3 DV)"
+upstream = "worksheet/datavalidation.py DataValidationList.to_tree (skips empty ranges at save only)"
+
+[difference.expect]
+"record|1|len" = 2
+
+[[difference]]
+case = "c98_dv_refusals"
+reason = "an overlapping validation and a list validation with an operator are refused and the Python object keeps its sqref; upstream writes both (ADR-0039 M3 DV, \u00a7 10)"
+upstream = "worksheet/datavalidation.py DataValidation.add; worksheet/_writer.py write_data_validation"
+
+[difference.expect]
+"record|0|overlap" = "refused"
+"record|1|two sqref" = "C1"
+"record|2|list operator" = "refused"
+"record|3|bad sqref" = ""
+"formulas|Sheet|dvs" = [["A1:A5", "whole", "equal", "1", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }], ["C1", "whole", "equal", "2", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }]]
+"cached|Sheet|dvs" = [["A1:A5", "whole", "equal", "1", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }], ["C1", "whole", "equal", "2", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }]]
+
+[[difference]]
+case = "c99_dv_structural"
+reason = "a structural edit moves the sheet's validations in the file and detaches the registered object (a later change raises UnsupportedFeatureError); upstream leaves the validation where it was and keeps the object live (ADR-0039 M3 DV, \u00a7 10)"
+upstream = "worksheet/worksheet.py insert_rows (_move_cells only)"
+
+[difference.expect]
+"record|0|after insert" = "refused"
+"record|1|sqref" = ["A5:A6", "E1"]
+"formulas|Sheet|dvs" = [["A7:A8", "list", { "$null" = true }, "\"p,q\"", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }], ["E1", "list", { "$null" = true }, "\"r,s\"", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }]]
+"cached|Sheet|dvs" = [["A7:A8", "list", { "$null" = true }, "\"p,q\"", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }], ["E1", "list", { "$null" = true }, "\"r,s\"", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }]]
+
+[[difference]]
+case = "u44_validation_custom"
+reason = "the formula's leading '=' is dropped (the file holds the formula text without it); upstream writes it as typed (ADR-0039 M3 DV, \u00a7 10)"
+upstream = "worksheet/datavalidation.py (formula1 is written as given)"
+
+[difference.expect]
+"formulas|Sheet|dvs" = [["A1", "custom", { "$null" = true }, "SOMEFORMULA", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }]]
+"cached|Sheet|dvs" = [["A1", "custom", { "$null" = true }, "SOMEFORMULA", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }]]
+
+# ADR-0039 M3 CF
+[[difference]]
+case = "c100_cf_factories"
+reason = "an explicit `fill_type='solid'` in a rule's differential style is written without `patternType` (Excel's own form for a dxf; the native has no explicit-solid dxf fill), so a rule read back has fill_type None where upstream reads 'solid'; the colours are equal. A solid fill whose fgColor differs from its bgColor is refused (ADR-0039 M3 CF, \u00a7 10)"
+upstream = "formatting/formatting.py L75-77; styles/fills.py"
+
+[difference.expect]
+"formulas|Sheet|cf|A1:A10" = [["cellIs", 1, "greaterThan", ["5"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [[{ "$null" = true }, { "$null" = true }, true, false, { "$null" = true }, false, "rgb:009C0006"], [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
+"formulas|Sheet|cf|C1:C10" = [["expression", 3, { "$null" = true }, ["MOD(ROW(),2)=0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|A1:A10" = [["cellIs", 1, "greaterThan", ["5"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [[{ "$null" = true }, { "$null" = true }, true, false, { "$null" = true }, false, "rgb:009C0006"], [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|C1:C10" = [["expression", 3, { "$null" = true }, ["MOD(ROW(),2)=0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
+
+[[difference]]
+case = "c102_cf_priority"
+reason = "as c100: an explicit solid dxf fill reads back with fill_type None (ADR-0039 M3 CF, \u00a7 10)"
+upstream = "styles/fills.py"
+
+[difference.expect]
+"formulas|Sheet|cf|A1" = [["cellIs", 1, "equal", ["0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"formulas|Sheet|cf|A2" = [["cellIs", 2, "equal", ["1"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"formulas|Sheet|cf|A3" = [["cellIs", 3, "equal", ["2"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"formulas|Sheet|cf|B1:B3" = [["expression", 4, { "$null" = true }, ["A1>0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"formulas|Sheet|cf|D1:D3" = [["expression", 6, { "$null" = true }, ["C1>0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|A1" = [["cellIs", 1, "equal", ["0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|A2" = [["cellIs", 2, "equal", ["1"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|A3" = [["cellIs", 3, "equal", ["2"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|B1:B3" = [["expression", 4, { "$null" = true }, ["A1>0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|D1:D3" = [["expression", 6, { "$null" = true }, ["C1>0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+
+[[difference]]
+case = "c103_cf_priority_collision"
+reason = "a priority that is taken (a user's explicit one, or the number upstream computes) gets the next free number and is set on the rule; upstream writes the duplicate, which the native refuses (ADR-0039 M3 CF, \u00a7 10)"
+upstream = "formatting/formatting.py L61, L75-77"
+
+[difference.expect]
+"record|0|priorities" = [2, 3, 4]
+"formulas|Sheet|cf|B1:B3" = [["expression", 3, { "$null" = true }, ["B1>0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, { "$null" = true }]]
+"formulas|Sheet|cf|C1:C3" = [["expression", 4, { "$null" = true }, ["C1>0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|B1:B3" = [["expression", 3, { "$null" = true }, ["B1>0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, { "$null" = true }]]
+"cached|Sheet|cf|C1:C3" = [["expression", 4, { "$null" = true }, ["C1>0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+
+[[difference]]
+case = "c104_cf_refusals"
+reason = "a formula on another sheet and an alignment in a differential style are refused (InvalidInputError, UnsupportedFeatureError) and leave the sheet unchanged; upstream writes both (ADR-0039 M3 CF, \u00a7 10)"
+upstream = "worksheet/_writer.py write_conditional_formatting"
+
+[difference.expect]
+"record|0|other sheet" = "refused"
+"record|1|alignment" = "refused"
+"record|4|rules" = ["A1:A3"]
+"formulas|Sheet|cf|B1:B3" = "<absent>"
+"formulas|Sheet|cf|C1:C3" = "<absent>"
+"cached|Sheet|cf|B1:B3" = "<absent>"
+"cached|Sheet|cf|C1:C3" = "<absent>"
+
+[[difference]]
+case = "c105_cf_structural"
+reason = "a conditional format follows its cells through insert_rows (the native moves it, owner decision 4 of 2026-12-27); upstream leaves it at A3:A5 (ADR-0039 M3 CF, \u00a7 10)"
+upstream = "worksheet/worksheet.py (conditional formats are not moved)"
+
+[difference.expect]
+"formulas|Sheet|cf|A3:A5" = "<absent>"
+"formulas|Sheet|cf|A5:A7" = [["cellIs", 1, "greaterThan", ["3"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|A3:A5" = "<absent>"
+"cached|Sheet|cf|A5:A7" = [["cellIs", 1, "greaterThan", ["3"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+
+[[difference]]
+case = "u52_formatting_standard"
+reason = "as c100: an explicit solid dxf fill reads back with fill_type None (ADR-0039 M3 CF, \u00a7 10)"
+upstream = "styles/fills.py"
+
+[difference.expect]
+"formulas|Sheet|cf|C2:C10" = [["cellIs", 3, "lessThan", ["C$1"], true, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
+"formulas|Sheet|cf|D2:D10" = [["cellIs", 4, "between", ["1", "5"], true, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
+"formulas|Sheet|cf|E1:E10" = [["expression", 5, { "$null" = true }, ["ISBLANK(E1)"], true, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]], ["expression", 6, { "$null" = true }, ["E1=0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [[{ "$null" = true }, { "$null" = true }, false, false, { "$null" = true }, false, { "$null" = true }], [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }], { "$null" = true }]]]
+"cached|Sheet|cf|C2:C10" = [["cellIs", 3, "lessThan", ["C$1"], true, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|D2:D10" = [["cellIs", 4, "between", ["1", "5"], true, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|E1:E10" = [["expression", 5, { "$null" = true }, ["ISBLANK(E1)"], true, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]], ["expression", 6, { "$null" = true }, ["E1=0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [[{ "$null" = true }, { "$null" = true }, false, false, { "$null" = true }, false, { "$null" = true }], [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }], { "$null" = true }]]]

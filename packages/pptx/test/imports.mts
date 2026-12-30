@@ -15,11 +15,29 @@ async function fill(api: typeof template, pptx: Uint8Array | ArrayBuffer) {
 void fill(template, new ArrayBuffer(0));
 void fill(bundle, new Uint8Array());
 
-import PptxGenJS, { PptxGenJSCompatError, type Slide } from "@ooxml-rs/pptx/pptxgenjs";
+import PptxGenJS, {
+  PptxGenJSCompatError,
+  type Slide,
+  type SlideBackground,
+  type SlideNumberOptions,
+} from "@ooxml-rs/pptx/pptxgenjs";
 
 const deck = new PptxGenJS();
 deck.layout = "LAYOUT_WIDE";
 const slide: Slide = deck.addSlide();
+slide.background = { color: "112233", transparency: 25 };
+slide.slideNumber = { x: 1, y: 2, w: 3, h: 0.5, align: "right", fontSize: 14 };
+slide.background = null; // clears, as upstream
+slide.slideNumber = null;
+slide.background = { color: "112233" };
+slide.slideNumber = { x: 1 };
+const bg: SlideBackground | null = slide.background;
+const num: SlideNumberOptions | null = slide.slideNumber;
+// Getter results are deeply frozen; these must stay type errors.
+// @ts-expect-error - background getter is readonly
+bg!.color = "000000";
+// @ts-expect-error - slideNumber getter is readonly
+num!.margin = [1];
 slide.addText([{ text: "Example", options: { bold: true } }], { w: "40%" })
   .addShape(deck.ShapeType.roundRect, { line: { width: 1 } }).addNotes("Note");
 slide.addTable(
@@ -31,3 +49,9 @@ const blob: Promise<Blob> = deck.write();
 const name: Promise<string> = deck.writeFile({ fileName: "Example" });
 const stream: Promise<Uint8Array> = deck.stream();
 void new PptxGenJSCompatError("BUILD", "pres.write");
+
+import PptxGenJSBundle from "@ooxml-rs/pptx/pptxgenjs/bundle";
+
+const bundled = new PptxGenJSBundle();
+bundled.addSlide().addText("Bundled");
+void bundled.write({ outputType: "uint8array" });

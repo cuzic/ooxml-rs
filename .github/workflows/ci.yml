@@ -44,6 +44,7 @@ jobs:
             xlsx: &xlsx
               - *common
               - 'crates/ooxml-xlsx/**'
+              - 'crates/ooxml-xlsx-oracles/**'
               - 'reference/fixtures/xlsx/**'
             xlsx-package:
               - *xlsx
@@ -74,6 +75,10 @@ jobs:
       # The journal oracle tests run ~7x faster at opt-level 1 (141 s -> 20 s locally);
       # debug-assertions and overflow-checks stay on.
       CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      # #739 step 7: a pull request runs the decision tables and the generators at 1/4 of their
+      # case counts; a push to main runs every oracle in full (empty = off).
+      OOXML_FULL_ORACLES: ${{ github.event_name == 'push' && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -104,6 +109,8 @@ jobs:
         run: cargo test -p ooxml-core --no-default-features --lib chunked
       - name: ooxml-xlsx tests compile without fault-injection
         run: cargo check -p ooxml-xlsx --tests
+      - name: ooxml-xlsx lib compiles without test-support
+        run: cargo check -p ooxml-xlsx --lib
       - name: cargo xtask codegen --check
         run: cargo xtask codegen --check
       - name: cargo xtask pptx-template --check
@@ -392,7 +399,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then bindir=Scripts; else bindir=bin; fi
           # pytest pin mirrors requirements-ci.txt (kept in sync by hand).
           python -m venv .venv-rel
-          .venv-rel/$bindir/python -m pip install dist/*.whl "pytest==9.2.0" "openpyxl==3.1.5" "tomli==2.2.1; python_version < '3.11'"
+          .venv-rel/$bindir/python -m pip install dist/*.whl "pytest==9.2.0" "openpyxl==3.1.5" "pillow==12.3.0" "tomli==2.2.1; python_version < '3.11'"
           .venv-rel/$bindir/python -I -m pytest tests -m "not fault_injection"
       - name: openpyxl compat harness (ADR-0039 §9; any fail fails the job)
         if: runner.os == 'Linux'

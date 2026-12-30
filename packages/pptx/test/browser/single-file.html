@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf8">
+<title>pptxgenjs single-file bundle</title>
+<body>Running</body>
+<script type="module">
+import pptxgen from '/node_modules/@ooxml-rs/pptx/dist/pptxgenjs.bundle.js';
+const pres = new pptxgen();
+pres.addSlide().addText('TLA check', { x: 1, y: 1, w: 4, h: 1 });
+const bytes = await pres.write({ outputType: 'uint8array' });
+document.body.textContent = String(bytes.length);
+</script>

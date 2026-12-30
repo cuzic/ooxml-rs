@@ -8665,6 +8665,32 @@ impl<'a> GraphicDataViewMut<'a> {
         self.0.remove::<super::wml::Comments>()
     }
     #[cfg(feature = "wml")]
+    /// First `w:ftr` child matching `pred`, mutably.
+    pub fn footer_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<super::wml::FooterViewMut<'_>> {
+        self.0.child_mut_by::<super::wml::Footer>(pred).map(super::wml::FooterViewMut)
+    }
+    #[cfg(feature = "wml")]
+    /// Removes the first `w:ftr` child.
+    pub fn remove_footer(&mut self) -> bool {
+        self.0.remove::<super::wml::Footer>()
+    }
+    #[cfg(feature = "wml")]
+    /// First `w:hdr` child matching `pred`, mutably.
+    pub fn header_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<super::wml::HeaderViewMut<'_>> {
+        self.0.child_mut_by::<super::wml::Header>(pred).map(super::wml::HeaderViewMut)
+    }
+    #[cfg(feature = "wml")]
+    /// Removes the first `w:hdr` child.
+    pub fn remove_header(&mut self) -> bool {
+        self.0.remove::<super::wml::Header>()
+    }
+    #[cfg(feature = "wml")]
     /// First `w:numbering` child matching `pred`, mutably.
     pub fn numbering_mut_by(
         &mut self,

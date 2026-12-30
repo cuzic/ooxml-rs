@@ -10,7 +10,7 @@ use crate::reference::{MAX_COLS, MAX_ROWS};
 
 /// A rectangle on a sheet (index into `<sheets>`), inclusive, 0-based.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct Rect {
+pub struct Rect {
     pub(crate) sheet: usize,
     pub(crate) r1: u32,
     pub(crate) c1: u32,
@@ -19,7 +19,7 @@ pub(crate) struct Rect {
 }
 
 impl Rect {
-    pub(crate) fn cell(sheet: usize, row: u32, col: u32) -> Self {
+    pub fn cell(sheet: usize, row: u32, col: u32) -> Self {
         Rect { sheet, r1: row, c1: col, r2: row, c2: col }
     }
 
@@ -68,13 +68,13 @@ impl NameDef {
 /// alike are treated as ambiguous and resolve to nothing, which makes the
 /// formula depend on everything (ADR-0003 §2.4, review R3-M1 c). A broader
 /// fold can only cause more `Everything`, never a precise wrong set.
-pub(crate) fn fold(s: &str) -> String {
+pub fn fold(s: &str) -> String {
     s.to_uppercase().to_lowercase()
 }
 
 /// What the analysis needs to know about the workbook.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Env {
+pub struct Env {
     /// Folded ([`fold`]) sheet names in `<sheets>` order.
     pub(crate) sheets_lc: Vec<String>,
     pub(crate) names: Vec<NameDef>,

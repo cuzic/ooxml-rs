@@ -29,3 +29,7 @@ quick-xml = "0.42"
 thiserror = "2"
 # zip already depends on 0.4: one version in the tree (PR #58 round 1 m3)
 getrandom = "0.4"
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
