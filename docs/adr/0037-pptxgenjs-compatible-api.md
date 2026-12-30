@@ -1061,10 +1061,7 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
 | Explicit `colW: undefined` | M1 raises `INVALID_VALUE`. Omit the key for automatic sizing. |
 | Different borders on a shared edge | M1 raises `INVALID_VALUE` because the Rust writer sets both sides together. Rust returns `InvalidPlan` at the later cell’s `borders/left`. Upstream writes them independently (`src/gen-xml.ts:344-362`). |
 
-- Open question (owner decision needed before merge): `ooxml-pptx` has no
-  public API that writes the two sides of a shared table edge independently
-  (`set_border` couples both sides, ADR-0013 §3), so heading tables whose
-  adjacent cells specify differing vertical borders cannot be built and the M1
-  refusal above stands in for that API. Either a follow-up unit adds the API
-  and M1 accepts differing edges (with a both-sides readback test), or the
-  refusal stays as a known difference.
+- Owner decision (2026-12-30, M1 unit 11): keep the shared-edge refusal
+  above as a known difference. Compare the two lines after normalizing
+  border widths and colors. A later unit will add independent edge writes
+  to the public Rust API (see ADR-0013 §3 for `set_border`).

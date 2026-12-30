@@ -541,6 +541,13 @@ test('shared vertical edges must match', async () => {
   assert.deepEqual(equal.rows[0].cells[1].borders.left, line);
   const red = { pt: 1, color: 'FF0000' };
   const green = { pt: 2, color: '00FF00' };
+  // src/gen-objects.ts:810 substitutes 1 pt before comparing the sides.
+  const normalized = await table(rows(red, { ...red, pt: '2' }));
+  assert.deepEqual(normalized.rows[0].cells[1].borders.left, line);
+  for (const other of [{ ...red, pt: 2 }, { ...red, color: '00FF00' }]) {
+    assert.throws(() => slide.addTable(rows(red, other), TABLE_OPTS),
+      refusal('INVALID_VALUE', 'slide.addTable', 'rows[0][1].options.border[3]'));
+  }
   assert.throws(() => slide.addTable(rows(red, green), TABLE_OPTS),
     refusal('INVALID_VALUE', 'slide.addTable', 'rows[0][1].options.border[3]'));
   assert.throws(() => slide.addTable(rows(red, null), TABLE_OPTS),

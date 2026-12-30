@@ -333,9 +333,8 @@ function tableCell(cell, i) {
 
 // Upstream writes each cell's edges independently
 // (src/gen-xml.ts:344-362), but ooxml-pptx `set_border` couples both sides
-// of a shared edge (ADR-0013 §3) and no public API writes them
-// independently. Differing shared edges are refused per §5 fail-closed (an
-// Open question asks for that API); equal sides share one coupled write.
+// of a shared edge (ADR-0013 §3). M1 rejects differing normalized lines
+// before recording the table (ADR-0037 unit 11, owner decision 2026-12-30).
 function sameBorder(a, b) {
   if (a === null || b === null) return a === b;
   if (a.w !== b.w) return false;
