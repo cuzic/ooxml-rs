@@ -5,6 +5,7 @@ from compat_harness import record
 from openpyxl.comments import Comment
 
 OUT = os.environ["OUT"]
+BOXES = True  # ADR-0039 M3 CM: the harness also compares the note boxes
 
 # ADR-0039 M3 CM: a comment on the anchor of a merged range works; on another cell of it, upstream raises
 # AttributeError (its MergedCell has `comment` as a class attribute) and ooxml-rs refuses (RefusedError)

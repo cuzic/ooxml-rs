@@ -4,6 +4,7 @@
 import os
 
 OUT = os.environ["OUT"]
+BOXES = True  # ADR-0039 M3 CM: the harness also compares the note boxes
 
 from openpyxl import Workbook
 from openpyxl.comments import Comment

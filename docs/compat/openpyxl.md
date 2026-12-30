@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=69, known=33, unsupported=0, fail=0 (total 102)
+pass=73, known=38, unsupported=0, fail=0 (total 111)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -87,6 +87,10 @@ pass=69, known=33, unsupported=0, fail=0 (total 102)
 | c76_array_write_basic | pass |  |
 | c77_array_write_over_constants | known | the constant in A2 is stripped from the file: B1 and B2, the array's inputs, were written first, so the save strips the new array's result range (ADR-0039 secti |
 | c78_array_write_anchor_not_first | known | an ArrayFormula whose anchor is not the first cell of its ref is refused (ADR-0039 section 10); upstream writes it as given |
+| c83_comment_assign_read | pass |  |
+| c84_comment_loaded_threaded_fixture | known | a loaded note's box keeps the size its shape declares (ooxml-rs edits only the touched note); upstream rewrites every loaded comment at the default 144 x 79 (AD |
+| c85_comment_merged_non_anchor | known | a comment on a non-anchor cell of a merged range is refused (RefusedError); upstream raises AttributeError (MergedCell.comment is a class attribute) |
+| c86_comment_bound_object | known | a Comment changed after it was assigned does not reach the file (a snapshot, ADR-0039 section 10); upstream holds the object and saves the change |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
@@ -111,6 +115,11 @@ pass=69, known=33, unsupported=0, fail=0 (total 102)
 | u22_formula_tokenizer | pass |  |
 | u23_formula_translator | pass |  |
 | u24_styles_colours_indexed_theme | pass |  |
+| u25_comments_add | pass |  |
+| u26_comments_copies | known | cell.comment reads a new Comment from the file, so `ws['A1'].comment is comment` is False; upstream holds the assigned object (ADR-0039 section 10) |
+| u27_comments_dimensions | pass |  |
+| u28_comments_units | pass |  |
+| u29_comments_load_save | known | a loaded comment is saved back with the size its shape declares; upstream loses the dimensions on load and writes the default 144 x 79 (ADR-0039 M3 CM) |
 
 ## Supported attributes (M1, unit C1)
 
@@ -118,5 +127,5 @@ pass=69, known=33, unsupported=0, fail=0 (total 102)
 | --- | --- |
 | Workbook | `active`, `add_named_style`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `index`, `move_sheet`, `named_styles`, `read_only`, `remove`, `save`, `sheetnames`, `style_names`, `worksheets` |
 | Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `append`, `cell`, `column_dimensions`, `columns`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
-| Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `coordinate`, `data_type`, `fill`, `font`, `is_date`, `number_format`, `parent`, `protection`, `row`, `style`, `value` |
+| Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `comment`, `coordinate`, `data_type`, `fill`, `font`, `is_date`, `number_format`, `parent`, `protection`, `row`, `style`, `value` |
 | module | `load_workbook` |

@@ -5,6 +5,7 @@ from compat_harness import record
 from openpyxl.comments import Comment
 
 OUT = os.environ["OUT"]
+BOXES = True  # ADR-0039 M3 CM: the harness also compares the note boxes
 FIXDIR = os.environ["FIXDIR"]
 
 # ADR-0039 M3 CM: a loaded sheet with a threaded comment (C2) and a plain note (B3). Upstream reads the threaded

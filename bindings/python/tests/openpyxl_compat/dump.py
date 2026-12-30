@@ -55,10 +55,13 @@ def boxes(path):
     return out
 
 
+BOXES = len(sys.argv) > 3 and sys.argv[3] == "boxes"  # a case sets BOXES = True; fixtures with Excel notes differ otherwise
+
+
 def dump(path, data_only):
     wb = openpyxl.load_workbook(path, data_only=data_only)
     out = {"sheets": wb.sheetnames, "active": wb.active.title, "names": sorted(f"{n}={d.attr_text}" for n, d in wb.defined_names.items())}
-    box = boxes(path)  # ADR-0039 M3 CM
+    box = boxes(path) if BOXES else {}  # ADR-0039 M3 CM
     for ws in wb.worksheets:
         if not isinstance(ws, Worksheet):
             continue

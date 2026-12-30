@@ -5,6 +5,7 @@ from compat_harness import record
 from openpyxl.comments import Comment
 
 OUT = os.environ["OUT"]
+BOXES = True  # ADR-0039 M3 CM: the harness also compares the note boxes
 
 # ADR-0039 M3 CM: a bound Comment is copied on assignment to another cell; a later change to a bound Comment does
 # not reach the file in ooxml-rs (upstream holds the object and writes it at save)

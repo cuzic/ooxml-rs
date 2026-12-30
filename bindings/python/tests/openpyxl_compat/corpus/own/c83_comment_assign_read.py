@@ -5,6 +5,7 @@ from compat_harness import record
 from openpyxl.comments import Comment
 
 OUT = os.environ["OUT"]
+BOXES = True  # ADR-0039 M3 CM: the harness also compares the note boxes
 
 # ADR-0039 M3 CM: assign, read back, replace, remove (`= None`), `= None` where there is nothing
 wb = openpyxl.Workbook()
