@@ -1729,3 +1729,23 @@ fn conflicting_story_id() {
     std::assert_matches!(check_story_id(root, "rId1"), Err(Error::RelIdReferenced { .. }));
     assert_eq!(doc.to_bytes().unwrap(), input);
 }
+
+/// #859: a batch walks the story once, whatever its size (a per-paragraph or per-run walk would
+/// be N walks, the cause of the quadratic build). Counted, not timed, so a loaded CI cannot flake.
+#[test]
+fn bulk_insert_walks_the_story_a_constant_number_of_times() {
+    use crate::document::REINDEXES;
+    let text = |i: usize| NewRun { pieces: vec![RunPiece::Text(format!("t{i}"))], style: None, format: Default::default() };
+    let walks = |n: usize| {
+        let mut doc = Document::from_bytes(crate::test_package::docx("<w:p/>", None)).unwrap();
+        let items: Vec<NewParagraph> = (0..n).map(|i| NewParagraph { runs: vec![text(i)], ..Default::default() }).collect();
+        let before = REINDEXES.with(|c| c.get());
+        doc.append_paragraphs_at(&items).unwrap();
+        let after_paragraphs = REINDEXES.with(|c| c.get());
+        let runs: Vec<NewRun> = (0..n).map(text).collect();
+        doc.insert_runs(RunPosition::EndOf(ParaRef::new(StoryIndex::MAIN, 0)), &runs).unwrap();
+        (after_paragraphs - before, REINDEXES.with(|c| c.get()) - after_paragraphs)
+    };
+    assert_eq!(walks(10), (1, 1));
+    assert_eq!(walks(1000), (1, 1));
+}

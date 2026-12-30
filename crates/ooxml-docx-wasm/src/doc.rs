@@ -348,6 +348,7 @@ mod tests {
     /// #859: 4 times the plan must not take 16 times as long. The best of three runs per size, and a
     /// loose bound (a linear build gives about 4, a quadratic one about 16).
     #[test]
+    #[ignore = "wall-clock ratio flakes on a loaded CI; the work is counted in ooxml-docx (structure.rs)"]
     fn build_time_is_not_quadratic() {
         let best = |blocks: &dyn Fn(usize) -> Value, n: usize| {
             let text = plan(blocks(n));
