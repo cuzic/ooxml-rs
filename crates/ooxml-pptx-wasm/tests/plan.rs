@@ -620,6 +620,10 @@ fn table_refusals() {
     let row = two.pointer(&format!("{TABLE}/rows/0")).unwrap().clone();
     two.pointer_mut(&format!("{TABLE}/rows")).unwrap().as_array_mut().unwrap().push(row);
     reject(two, "UnsupportedInUnit", &format!("{TABLE}/rows"));
+    let mut linked = table_plan();
+    linked.pointer_mut(&format!("{TABLE}/rows/0/cells/1/paragraphs/0/runs/0")).unwrap()["link"] =
+        json!({"url":"https://example.com/"});
+    reject(linked, "UnsupportedInUnit", &format!("{TABLE}/rows/0/cells/1/paragraphs"));
     table_change(&format!("{TABLE}/rows/0/cells"), json!([]), "InvalidPlan");
     table_change(&format!("{TABLE}/grid"), json!([1]), "InvalidPlan");
     table_change(&format!("{TABLE}/rowHeights"), json!([]), "InvalidPlan");
