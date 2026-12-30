@@ -63,9 +63,9 @@ round 1 のため無し。
 
 ### m2（Minor）: `append_paragraphs` は使わない gate まで要求する
 - 根拠: 4 つの gate（Append, Format, Text, Structure）を items の中身にかかわらずすべて検査する。
-  1 段落ずつの経路は run が無ければ Text、style が無ければ Format を要求しない（`set_paragraph_style` を呼ばない）。
-  wasm ではやり直しに落ちるだけだが、docx の公開 API としては過剰拒否で、ADR-0011 note の
-  「the gates of those four」とは合っている。
+  1 段落ずつの経路は Append と Format（`format_paragraph` は空でも gate を見る）は常に要るが、
+  `insert_runs` は改ページ・段区切りがあれば Structure、無ければ Text の片方だけで、run が無ければどちらも要らない。
+  wasm ではやり直しに落ちるだけだが、docx の公開 API としては過剰拒否（ADR-0011 note の「the gates of those four」とは合っている）。
 - 修正案: 実際に使う操作の gate だけを見る（または note に「items によらず 4 つすべて」と明記する）。
 
 ### m3（Minor）: `build_time_is_not_quadratic` の余裕が小さい
