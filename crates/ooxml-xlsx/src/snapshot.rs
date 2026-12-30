@@ -200,9 +200,9 @@ impl Workbook {
     pub(crate) fn restore_cell(&mut self, sheet: usize, at: CellIndex, snapshot: &CellSnapshot, style: RestoreStyle) -> Result<()> {
         let (part, spot) = self.cell_spot(sheet, at)?;
         let marks = &snapshot.marks;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let keep_dirty = crate::mutant_hooks::on(crate::mutant_hooks::Hook::KeepDirty);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let keep_dirty = false;
         let clean = |depth: usize, n: &RawNode| !keep_dirty && marks.get(depth).and_then(Option::as_ref).is_some_and(|m| m.allows_clean(n));
         let row_no = at.row + 1;
@@ -262,9 +262,9 @@ impl Workbook {
                     // a row the session created has no source span; it goes only
                     // if this snapshot saw no row (a snapshot taken after the
                     // row was made saw it as existing and keeps it)
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     let saw_row = marks[2].is_some() && !crate::mutant_hooks::on(crate::mutant_hooks::Hook::DropSeenRow);
-                    #[cfg(not(test))]
+                    #[cfg(not(any(test, feature = "test-support")))]
                     let saw_row = marks[2].is_some();
                     let session_row = !saw_row && row.is_some_and(|r| r.span().is_none())
                         && row.is_some_and(|r| r.children().is_empty() && r.attrs().iter().all(|a| a.name().is(sml::Row::ATTR_R)));
@@ -288,9 +288,9 @@ impl Workbook {
         if let Some(g) = self.graph.as_mut() {
             g.forget_everything_closure(); // an `Everything` formula may be gone
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let no_derived = crate::mutant_hooks::on(crate::mutant_hooks::Hook::NoDerived);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let no_derived = false;
         if let Some((c, prec)) = snapshot.formula.as_ref().filter(|_| !no_derived) {
             // Defensive and equivalent today (review pr534 m2): a restore only

@@ -55,7 +55,7 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
         comment_guids: lcg,
         comment_guids_scanned: lcgs,
         vml_block_high: lvbh,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
             comment_random: _,
         // not compared: outside a copy op both sides are `Draw` (asserted below)
         guid_source: lguid,
@@ -75,7 +75,7 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
         validate_strips: lvs,
         structural_calc: lsc,
         freeze_dimension: lfd,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
             string_activations: _,
         // compared with an activation above
         parked_strings: _,
@@ -103,7 +103,7 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
         comment_guids: fcg,
         comment_guids_scanned: fcgs,
         vml_block_high: fvbh,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
             comment_random: _,
         // not compared: outside a copy op both sides are `Draw` (asserted below)
         guid_source: fguid,
@@ -123,7 +123,7 @@ pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result
         validate_strips: fvs,
         structural_calc: fsc,
         freeze_dimension: ffd,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
             string_activations: _,
         parked_strings: _,
         text_memo: _,

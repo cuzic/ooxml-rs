@@ -12,9 +12,9 @@ use crate::{CellIndex, CellRange};
 /// A test switch of `mutant_hooks` (always off outside tests).
 macro_rules! mutant {
     ($h:ident) => {{
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let on = crate::mutant_hooks::on(crate::mutant_hooks::Hook::$h);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let on = false;
         on
     }};

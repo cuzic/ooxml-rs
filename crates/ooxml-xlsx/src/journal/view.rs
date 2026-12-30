@@ -92,9 +92,9 @@ impl Journal {
     pub(super) fn seed_keys(&mut self, replay: bool) {
         self.keys.clear();
         self.echo_ends.clear();
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let _ = replay;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if replay && self.is_mutant(super::commit::SaveMutant::ReplayDropsRecords) {
             return;
         }
@@ -107,22 +107,22 @@ impl Journal {
     /// keeps its input (an older record is carried over); an ended echo is
     /// dropped. Reads only: the save installs the result after it cannot fail.
     pub(super) fn compact_records(&self) -> HashMap<Key, EchoRecord> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.is_mutant(super::commit::SaveMutant::FoldOriginsAtCompaction) {
             return HashMap::new();
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let keep_ended = self.is_mutant(super::commit::SaveMutant::SaveKeepsEndedRecord);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let keep_ended = false;
         let mut out = HashMap::new();
         for (key, list) in &self.keys {
             let seq = if keep_ended { list.last().copied() } else { self.live_echo_seq(key) };
             let Some(seq) = seq else { continue };
             let rec = if seq <= self.commit_mark {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 let drop = self.is_mutant(super::commit::SaveMutant::DropRecordsAtCompaction);
-                #[cfg(not(test))]
+                #[cfg(not(any(test, feature = "test-support")))]
                 let drop = false;
                 if drop { None } else { self.records.get(key).filter(|r| r.seq == seq).cloned() }
             } else {
@@ -153,16 +153,16 @@ impl Journal {
         }
         let list = self.keys.entry(key).or_default();
         if let Some(&prev) = list.last() {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let per_cell = self.mutant_echo_per_cell;
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let per_cell = false;
             if !per_cell {
                 self.echo_ends.entry((key, prev)).or_insert(seq);
             }
         }
         list.push(seq);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.mutant_echo_per_cell
             && let Key::Cell { sheet, row, col, .. } = key
         {
@@ -195,8 +195,8 @@ impl Journal {
         by: u64,
     ) {
         use super::ids::Axis;
-        #[cfg(test)]
-        if self.splice_mutant() == Some(super::tests::splice::SpliceMutant::EchoKeptOnDeath) {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.splice_mutant() == Some(super::splice::SpliceMutant::EchoKeptOnDeath) {
             return;
         }
         let killed: Vec<Key> = self
@@ -265,8 +265,8 @@ impl Journal {
     /// §6.1: after a structural op, the echo of a session formula whose text
     /// in the shadow changed ends with op `by`.
     pub(super) fn end_rewritten_echoes(&mut self, before: &[(Key, Option<String>)], by: u64) -> Result<()> {
-        #[cfg(test)]
-        if self.splice_mutant() == Some(super::tests::splice::SpliceMutant::EchoKeptOnRewrite) {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.splice_mutant() == Some(super::splice::SpliceMutant::EchoKeptOnRewrite) {
             return Ok(());
         }
         for (key, was) in before {
@@ -285,7 +285,7 @@ impl Journal {
     /// read (the key index included: an interrupted append may have pushed
     /// keys for a seq it never logged).
     fn enter_read(&mut self) -> std::result::Result<(), JournalError> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.mutant_view_no_settle {
             return Ok(());
         }
@@ -376,7 +376,7 @@ impl Journal {
         let Some(i) = ws.effective_cell_style_index(at.row, at.col)? else {
             return Ok(None);
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.mutant_expose_session_xf {
             return Ok(Some(StyleRead::Base(i)));
         }
@@ -509,7 +509,7 @@ impl Journal {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const ALL_FIELDS: [Field; 7] = {
     use super::op::StyleGroup::*;
     [
@@ -526,9 +526,9 @@ const ALL_FIELDS: [Field; 7] = {
 
 impl Journal {
     fn mutant_dimension_by_tracked(&self) -> bool {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         return self.mutant_dimension_by_tracked;
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         false
     }
 }

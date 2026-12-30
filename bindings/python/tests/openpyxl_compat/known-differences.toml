@@ -360,6 +360,37 @@ upstream = "styles/fills.py PatternFill.to_tree"
 "cached|Sheet|cells|A3|fill" = ["solid", "rgb:FFFFEB9C", "indexed:64"]
 
 [[difference]]
+case = "c82_hyperlink_insert_rows"
+reason = "insert_rows moves the link with its cell in ooxml-rs; upstream leaves the link at the ref fixed at the assignment, and its loader then writes the target into the empty cell the link now sits on (ADR-0039 M3 H, owner decision 4 of 2026-12-27)"
+upstream = "worksheet/_writer.py write_hyperlinks; cell/cell.py L245-246"
+
+[difference.expect]
+"record|0|links" = [["A1", { "$null" = true }], ["A2", { "$null" = true }], ["A3", "https://example.com/moved"], ["A4", { "$null" = true }]]
+"formulas|Sheet|cells|A2|dt" = "<absent>"
+"formulas|Sheet|cells|A2|nf" = "<absent>"
+"formulas|Sheet|cells|A2|v" = "<absent>"
+"cached|Sheet|cells|A2|dt" = "<absent>"
+"cached|Sheet|cells|A2|nf" = "<absent>"
+"cached|Sheet|cells|A2|v" = "<absent>"
+
+[[difference]]
+case = "c95_hyperlink_hash_forms"
+reason = "'#Sheet2!A1' is an internal link with a location, and a URL's '#fragment' is split into location (Excel's form); upstream writes one relationship target (ADR-0039 M3 H)"
+upstream = "worksheet/_writer.py write_hyperlinks (target as given)"
+
+[difference.expect]
+"record|1|A1" = [{ "$null" = true }, "Sheet2!A1"]
+"record|2|A2" = ["https://example.com/p", "sec"]
+
+[[difference]]
+case = "c93_rich_text_structural"
+reason = "a structural edit drops the layer's record of the sheet's CellRichText cells (the native moves the cell, the layer does not move its record), so the moved cell reads as its plain text in the session; upstream moves the object (ADR-0039 M3 RT; after a reload the rich_text flag decides)"
+upstream = "worksheet/worksheet.py L689-760 (cells move with their values)"
+
+[difference.expect]
+"record|1|A2 in session" = ["str", "moves"]
+
+[[difference]]
 case = "c84_comment_loaded_threaded_fixture"
 reason = "a loaded note's box keeps the size its shape declares (ooxml-rs edits only the touched note); upstream rewrites every loaded comment at the default 144 x 79. A write to a threaded cell is refused (RefusedError, the thread is not lost silently); upstream overwrites the legacy note (ADR-0039 M3 CM)"
 upstream = "comments/comment_sheet.py CommentRecord.from_cell; comments/comments.py Comment.__init__"

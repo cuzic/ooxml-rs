@@ -39,7 +39,7 @@ pub(crate) fn prepare_rich_text(at: CellIndex, runs: &[(Option<&Font>, &str)]) -
             return Err(ooxml_core::Error::InvalidXmlChar { ch, offset }.into());
         }
         decoded.push_str(text);
-        out.push(RichRun { font: font.cloned(), escaped });
+        out.push(RichRun { font: font.cloned(), escaped, fields: u8::MAX });
     }
     if units > MAX_STRING_LEN {
         return Err(Error::StringTooLong(units));
@@ -340,7 +340,7 @@ impl Workbook {
             decoded.push_str(text);
             // rust_xlsxwriter's form: a first run in the default font has no rPr
             let plain_first = i == 0 && **font == Font::default();
-            out.push(RichRun { font: (!plain_first).then(|| (*font).clone()), escaped });
+            out.push(RichRun { font: (!plain_first).then(|| (*font).clone()), escaped, fields: u8::MAX });
         }
         if units > MAX_STRING_LEN {
             return Err(Error::StringTooLong(units));
@@ -359,6 +359,48 @@ impl Workbook {
             Ok((CellOp::InlineRich(out), Extra::default()))
         }
         }
+
+    // ADR-0039 RT: runs with declared fonts.
+
+    /// Plans a rich-string write whose run fonts declare only some fields (see
+    /// [`crate::DeclaredFont`]; `None` = no `rPr`), with the rules of [`Self::plan_rich_write`].
+    pub(crate) fn plan_declared_rich_write(
+        &mut self,
+        at: CellIndex,
+        runs: &[(Option<&crate::DeclaredFont>, &str)],
+    ) -> Result<(CellOp, Extra)> {
+        use crate::registry::read::{DECLARED_FONT_NAME, DECLARED_FONT_SIZE};
+        use crate::registry::strings::SiContent;
+        let fonts: Vec<Option<Font>> = runs
+            .iter()
+            .map(|(d, _)| {
+                d.map(|d| {
+                    // a clear bit's value is ignored when writing: validate what is written
+                    let mut f = d.font.clone();
+                    let base = Font::default();
+                    if d.fields & DECLARED_FONT_NAME == 0 {
+                        f.name = base.name;
+                    }
+                    if d.fields & DECLARED_FONT_SIZE == 0 {
+                        f.size = base.size;
+                    }
+                    f
+                })
+            })
+            .collect();
+        let plain: Vec<(Option<&Font>, &str)> = fonts.iter().zip(runs).map(|(f, (_, t))| (f.as_ref(), *t)).collect();
+        let (mut out, decoded) = prepare_rich_text(at, &plain)?;
+        for (run, (d, _)) in out.iter_mut().zip(runs) {
+            run.fields = d.map_or(u8::MAX, |d| d.fields);
+        }
+        if self.shared_strings_active()? {
+            let plan = self.registries.strings.as_ref().expect("active").plan_content(SiContent::Rich(out), &decoded)?;
+            let index = plan.index;
+            Ok((CellOp::Shared(index), Extra { string: Some(plan), style: None }))
+        } else {
+            Ok((CellOp::InlineRich(out), Extra::default()))
+        }
+    }
 
     /// An optional-font rich-string write (browser adapters): like
     /// [`Self::write_rich`], but a run may omit its font (no `rPr`).
@@ -512,6 +554,17 @@ impl CellMut<'_, '_> {
     pub fn set_rich_string(self, runs: &[(&Font, &str)]) -> Result<()> {
         let ws = &mut *self.ws;
         ws.wb.write_rich(ws.sheet, self.at, runs)
+    }
+
+    /// As [`Self::set_rich_text`] with run fonts that declare only some fields
+    /// ([`crate::DeclaredFont::fields`]: `name`, `sz`, `condense` and `extend` are written only
+    /// when their bit is set). ADR-0039 RT.
+    pub fn set_rich_string_declared(self, runs: &[(Option<&crate::DeclaredFont>, &str)]) -> Result<()> {
+        let ws = &mut *self.ws;
+        let was_active = ws.wb.registries.strings.is_some();
+        let r = ws.wb.plan_declared_rich_write(self.at, runs).and_then(|(op, extra)| ws.wb.edit_cell_ext(ws.sheet, self.at, op, extra));
+        ws.wb.forget_activation_on_error(was_active, &r);
+        r
     }
 
     /// Writes rich text with optional formatting on each run.

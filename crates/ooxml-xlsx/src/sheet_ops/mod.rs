@@ -17,7 +17,7 @@ mod names;
 mod name_edit;
 
 mod scan;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use scan::prefilter_mode;
 mod rename_spelling;
 mod table_rename;
@@ -198,7 +198,7 @@ impl Keep {
     /// name that contains one) changes what a scan finds, so the style registry is
     /// dropped when any of `texts` has one.
     pub(crate) fn unless_style_scan_text(mut self, texts: &[&str]) -> Self {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if STYLE_SCAN_TEXT_IGNORED.with(std::cell::Cell::get) {
             return self;
         }
@@ -222,11 +222,11 @@ struct Change {
     /// The registries to carry over the op's rebuild (default: none).
     keep: Keep,
     /// The op deletes cells or sheets (the test mutant `DELETING_OPS_KEEP`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     deleting: bool,
     /// The part of `removed_shared_refs` that is the deleted sheet's own cells (the test
     /// mutant `DELETE_FORGETS_STRIPPED_USES` subtracts no more).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     deleted_refs: i64,
     /// The op changed only the sheet list (and the parts it staged): for each new sheet
     /// index, the old index of the same sheet (`None`: added by the op). The rebuild then
@@ -252,10 +252,10 @@ struct Change {
     scan_staged_for_styles: bool,
     /// ADR-0032 §5, M6's check: the census sheets' revisions when the op commits (`finish`, or an
     /// op that rebuilds past it). `None` with `narrow` fails the check (PR #644 M1).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     revs_before: Option<crate::workbook::CensusRevs>,
     /// The worksheets `select_tab` alone staged (`commit_with_views`), for the check.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     views: HashSet<String>,
 }
 
@@ -266,11 +266,11 @@ impl Change {
     /// string registry is kept with `refs` lowered by it ([`Workbook::lower_kept_refs`],
     /// ADR-0024 C6f follow-ups 3 and 4) and the style registry is unaffected by a strip.
     fn keep_effective(&self, styles: Option<&crate::registry::styles::Styles>) -> Keep {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if STRUCTURAL_DROPS_REGISTRIES.with(std::cell::Cell::get) {
             return Keep::NONE;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if DELETING_OPS_KEEP.with(std::cell::Cell::get) && self.keep == Keep::ALL && self.deleting {
             return Keep::ALL;
         }
@@ -288,7 +288,7 @@ impl Change {
     fn refs_to_lower(&self) -> i64 {
         #[allow(unused_mut)]
         let mut by = self.removed_shared_refs - self.added_shared_refs;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             if STRUCTURAL_KEEPS_STRIPPED_STRINGS.with(std::cell::Cell::get) || DELETING_OPS_KEEP.with(std::cell::Cell::get) && self.deleting {
                 by = 0;
@@ -846,7 +846,7 @@ impl Workbook {
             c.narrow.as_deref().map(|old_of| crate::workbook::Narrow {
                 old_of,
                 touched: &c.touched,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 before: c.revs_before.as_ref().map(|r| (r, &c.views)),
                 rows: None,
             })
@@ -890,18 +890,18 @@ impl Workbook {
             }
             change.style_removal = Some(removal);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let deleting = change.deleting;
         // a views-only worksheet whose tree is its original entry's parse (not detached before
         // this op): the rebase and the style scan may take it as an edited, not a replaced, part
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let takes_detached = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ViewsOnlyTakesDetached);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let takes_detached = false;
         let original_views: Vec<String> = views_only.iter().filter(|p| takes_detached || !self.pkg.is_detached(p)).cloned().collect();
         let Change { filter_edit, docs, bytes, rewritten, allow_empty, keep, removed_shared_refs, style_removal, narrow, mut touched, .. } = change;
         touched.extend(docs.keys().filter(|k| !views_only.contains(*k)).chain(bytes.keys()).cloned());
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let deleted_refs = change.deleted_refs;
         for (part, doc) in docs {
             plan.stage_part(&self.pkg, &part, doc)?;
@@ -910,7 +910,7 @@ impl Workbook {
             plan.stage_part(&self.pkg, &part, b)?;
         }
         steps(&mut plan, &self.pkg)?;
-        let out = self.finish(plan, Change { filter_edit, rewritten, allow_empty, removed_shared_refs, keep, style_removal, narrow, touched, #[cfg(test)] deleting, #[cfg(test)] deleted_refs, #[cfg(test)] views: views_only.clone(), ..Change::default() })?;
+        let out = self.finish(plan, Change { filter_edit, rewritten, allow_empty, removed_shared_refs, keep, style_removal, narrow, touched, #[cfg(any(test, feature = "test-support"))] deleting, #[cfg(any(test, feature = "test-support"))] deleted_refs, #[cfg(any(test, feature = "test-support"))] views: views_only.clone(), ..Change::default() })?;
         // the tree in the package after the apply, not the document handed to the plan (ADR-0032
         // §5, review m4: the apply may take it out by a clone)
         for part in original_views {
@@ -927,7 +927,7 @@ impl Workbook {
     /// succeeded, so a failure or a panic in between leaves it refusing
     /// every edit and save.
     fn finish(&mut self, mut plan: RegistryPlan, change: Change) -> Result<Vec<RewrittenLocation>> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let change = Change { revs_before: Some(self.census_revs()), ..change };
         let keep = change.keep_effective(self.registries.styles.as_ref());
         let by = change.refs_to_lower();
@@ -1000,7 +1000,7 @@ impl Workbook {
     /// `tabSelected` set straight into the plan, past `Change::doc`, and leaves it out of
     /// `touched` (PR #603 m1's class); with `views` the op passes it as a views-only sheet, as
     /// `select_tab` does.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn stage_out_of_touched(&mut self, part: &str, views: bool) -> Result<()> {
         let mut doc = self.pkg.xml_part(part)?.clone();
         let ws = doc.lens_mut::<sml::Worksheet>()?;
@@ -1209,7 +1209,7 @@ impl Workbook {
             std::cmp::Ordering::Greater => Some(i - 1),
         }).collect());
         if kind == SheetKind::Chartsheet {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 change.revs_before = Some(self.census_revs());
             }
@@ -2142,7 +2142,7 @@ impl Workbook {
             } else {
                 locations::additional_part(&essence)
             };
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             crate::read_counts::note(crate::read_counts::Read::FormulaScan);
             let bytes = self.pkg.read_part(p)?;
             if needle.part_cannot_mention(&bytes) {
@@ -2286,7 +2286,7 @@ impl Workbook {
         change.style_removal = Some(removal);
         change.scan_staged_for_styles = true;
         change.keep = Keep::ALL;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             change.deleted_refs = change.removed_shared_refs;
             change.deleting = true;
@@ -2677,7 +2677,7 @@ fn collect_registered_formulas(
 /// The `tabColor` attributes `set_tab_color_attributes` takes, in the order it writes them.
 const TAB_COLOR_KEYS: [&str; 5] = ["rgb", "theme", "tint", "indexed", "auto"];
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant (ADR-0031 T): the worksheet `set_tab_color_attributes` stages counts as touched (its
     /// census slice is scanned, its row index and context are read again).
@@ -2685,13 +2685,13 @@ thread_local! {
 }
 
 fn tab_color_touched() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     return TAB_COLOR_TOUCHED.with(std::cell::Cell::get);
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     false
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: a worksheet `select_tab` alone staged counts as touched (its census slice is
     /// scanned and its row index and context are read again).
@@ -2699,32 +2699,32 @@ thread_local! {
 }
 
 fn views_only_off() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     return VIEWS_ONLY_OFF.with(std::cell::Cell::get);
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     false
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: every structural op drops the registries, as `rebuild` does.
     pub(crate) static STRUCTURAL_DROPS_REGISTRIES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: a structural op restores the string registry even after a strip of `t="s"` cells.
     pub(crate) static STRUCTURAL_KEEPS_STRIPPED_STRINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: a deleting op (`delete_sheet`, `delete_rows`, `delete_cols`) restores both
     /// registries unconditionally, as the adding ops do (the registries count what it deletes).
     pub(crate) static DELETING_OPS_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: a delete lowers the kept string registry by the deleted cells only, not by the
     /// `t="s"` caches its strip clears.
@@ -2736,7 +2736,7 @@ thread_local! {
     pub(crate) static DELETE_IGNORES_OVERLAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: a name the style scan reads (`dxfId`, ...) does not drop the style registry.
     pub(crate) static STYLE_SCAN_TEXT_IGNORED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

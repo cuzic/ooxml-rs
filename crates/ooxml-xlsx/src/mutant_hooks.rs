@@ -132,7 +132,7 @@ pub(crate) enum Hook {
     ArrayResultsStripCounts,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 crate::mutant_env::named_mutant!(Hook, "mutant_hooks.rs", [
     KeepDirty,
     NoDerived,

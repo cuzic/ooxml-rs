@@ -84,6 +84,8 @@ enum Lit {
     Str(&'static str),
     Inline(&'static str),
     Rich(bool),
+    /// ADR-0039 RT: `CellCall::RichStringDeclared`.
+    RichDecl(bool),
     Bool(bool),
     Error(&'static str),
     DateTime,
@@ -166,7 +168,7 @@ fn lit_s() -> impl Strategy<Value = Lit> {
         15 => prop::sample::select(vec![1.0, 2.0, 3.0, 7.0, 5.0, 0.5, -3.25, 1e10, 100.0]).prop_map(Lit::Number),
         8 => prop::sample::select(vec!["x", "m", "y", "abc", "  pad ", "é"]).prop_map(Lit::Str),
         3 => prop::sample::select(vec!["x", "  pad "]).prop_map(Lit::Inline),
-        3 => any::<bool>().prop_map(Lit::Rich),
+        3 => (0u8..4).prop_map(|k| if k < 2 { Lit::Rich(k == 1) } else { Lit::RichDecl(k == 3) }),
         3 => any::<bool>().prop_map(Lit::Bool),
         3 => prop::sample::select(vec!["#N/A", "#DIV/0!", "#BAD"]).prop_map(Lit::Error),
         3 => Just(Lit::DateTime),
@@ -448,6 +450,7 @@ impl<'a> Resolver<'a> {
             Lit::Rich(true) => {
                 CellCall::RichString(vec![(bold(), "a".into()), (italic(), "bc".into())])
             }
+            Lit::RichDecl(b) => CellCall::RichStringDeclared(declared_rich_runs(*b)),
             Lit::Bool(b) => CellCall::Bool(*b),
             Lit::Error(e) => CellCall::Error((*e).into()),
             Lit::DateTime => CellCall::DateTime(date()),

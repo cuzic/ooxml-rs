@@ -36,7 +36,7 @@ pub(crate) struct SharedStrings {
     has_unique: bool,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl SharedStrings {
     /// A reverse-lookup entry no item has (oracle 13's mutant).
     pub(crate) fn poison_lookup(&mut self) {
@@ -60,6 +60,9 @@ impl SharedStrings {
 pub(crate) struct RichRun {
     pub(crate) font: Option<Font>,
     pub(crate) escaped: String,
+    /// The [`crate::DeclaredFont::fields`] bits that decide which of `font`'s `name`, `size`,
+    /// `condense` and `extend` are written (`u8::MAX`: all, as a full [`Font`]; ADR-0039 RT).
+    pub(crate) fields: u8,
 }
 
 /// The content of a new `si` (ADR-0006 §4.2): plain text or runs. The two
@@ -128,7 +131,7 @@ where
 {
     let mut r = parent.insert::<sml::Run>()?;
     if let Some(f) = &run.font {
-        build_rpr(&mut r, f)?;
+        build_rpr(&mut r, f, run.fields)?;
     }
     r.insert::<sml::Text>()?.set_text(&run.escaped)?;
     Ok(())
@@ -137,7 +140,8 @@ where
 /// The run properties of a font (`CT_RPrElt`), in Excel's and
 /// rust_xlsxwriter's order: `b`, `i`, `strike`, `condense`, `extend`, `u`,
 /// `vertAlign`, `sz`, `color`, `rFont`, `family`, `charset`, `scheme`.
-fn build_rpr(r: &mut LensMut<'_, sml::Run>, f: &Font) -> Result<()> {
+fn build_rpr(r: &mut LensMut<'_, sml::Run>, f: &Font, fields: u8) -> Result<()> {
+    use super::read::{DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DECLARED_FONT_NAME, DECLARED_FONT_SIZE};
     let mut p = r.insert::<sml::RunProperties>()?;
     let val = QName::new("", "val");
     if f.bold {
@@ -149,10 +153,10 @@ fn build_rpr(r: &mut LensMut<'_, sml::Run>, f: &Font) -> Result<()> {
     if f.strike {
         p.insert::<sml::Strike>()?;
     }
-    if f.condense {
+    if f.condense && fields & DECLARED_FONT_CONDENSE != 0 {
         p.insert::<sml::Condense>()?;
     }
-    if f.extend {
+    if f.extend && fields & DECLARED_FONT_EXTEND != 0 {
         p.insert::<sml::Extend>()?;
     }
     if let Some(u) = f.underline {
@@ -167,14 +171,18 @@ fn build_rpr(r: &mut LensMut<'_, sml::Run>, f: &Font) -> Result<()> {
     if let Some(v) = f.vert_align {
         p.insert::<sml::VerticalTextAlignment>()?.set_attr(val, v.as_str())?;
     }
-    p.insert::<sml::FontSize>()?.set_attr(val, &f.size.to_string())?;
+    if fields & DECLARED_FONT_SIZE != 0 {
+        p.insert::<sml::FontSize>()?.set_attr(val, &f.size.to_string())?;
+    }
     if let Some(c) = &f.color {
         let mut e = p.insert::<sml::Color>()?;
         for (k, v) in c.attrs() {
             e.set_attr(QName::new("", k), &v)?;
         }
     }
-    p.insert::<sml::RunFont>()?.set_attr(val, &f.name)?;
+    if fields & DECLARED_FONT_NAME != 0 {
+        p.insert::<sml::RunFont>()?.set_attr(val, &f.name)?;
+    }
     if let Some(fam) = f.family {
         p.insert::<sml::FontFamily>()?.set_attr(val, &fam.to_string())?;
     }
@@ -193,7 +201,7 @@ impl SharedStrings {
     }
 
     /// Activates the registry if the workbook has a shared-string part, reading every sheet.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn activate(wb: &mut Workbook) -> Result<Option<SharedStrings>> {
         Self::activate_with(wb, false)
     }
@@ -205,12 +213,12 @@ impl SharedStrings {
     pub(crate) fn activate_with(wb: &mut Workbook, memo: bool) -> Result<Option<SharedStrings>> {
         let m = memo.then(|| std::mem::take(&mut wb.text_memo));
         let out = Self::activate_inner(wb, m.as_ref());
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let verify = m.as_ref().is_some_and(|m| !m.is_empty());
         if let Some(m) = m {
             wb.text_memo = m;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if verify && VERIFY_SST_SCAN.get() {
             let full = Self::activate_inner(wb, None);
             let dump = |r: &Result<Option<SharedStrings>>| match r {
@@ -236,14 +244,14 @@ impl SharedStrings {
         for p in census_sheet_parts(wb) {
             refs += match memo.and_then(|m| shared_now(m, wb, &p)) {
                 Some(n) => {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     SST_SCAN_HITS.set(SST_SCAN_HITS.get() + 1);
                     n
                 }
                 None => {
                     // #656 U1: a tree the census walks is walked here too; nothing goes into the memo
                     let (n, _walked) = super::shared_in_part(&wb.pkg, &p)?;
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     if !_walked {
                         crate::read_counts::note(crate::read_counts::Read::SstSheet);
                     }
@@ -344,7 +352,7 @@ pub(crate) fn shared_now(memo: &TextMemo, wb: &Workbook, name: &str) -> Option<u
     }
     let doc = wb.pkg.parsed_part(name)?;
     let n = memo.source(&wb.pkg, name)?.shared?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if crate::mutant_hooks::on(crate::mutant_hooks::Hook::SstScanReusesEdited) {
         return Some(n);
     }
@@ -365,7 +373,7 @@ pub(crate) fn shared_now(memo: &TextMemo, wb: &Workbook, name: &str) -> Option<u
 pub(crate) fn edited_shared(doc: &XmlDocument, source_count: u64) -> Option<u64> {
     let mut d = SharedDelta::default();
     d.walk(doc.source(), doc.root(), "", Some(0));
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if crate::mutant_hooks::on(crate::mutant_hooks::Hook::SstDeltaIgnoresRemoved) {
         d.removed = 0;
     }
@@ -392,7 +400,7 @@ fn is_shared_cell(node: &RawNode) -> bool {
 /// `local` (`None`: off the path, where no `t="s"` counts).
 fn path_level(level: Option<u8>, ns: &str, local: &str) -> Option<u8> {
     // the mutant: every SML `c` is a cell, wherever it is
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if crate::mutant_hooks::on(crate::mutant_hooks::Hook::SstDeltaAnyDepth) {
         return Some(if ns == crate::SML_NS && local == "c" { 3 } else { 2 });
     }
@@ -568,7 +576,7 @@ impl SharedDelta {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Tests: [`SharedStrings::activate_with`] compares an activation that took the open's
     /// counts with one that reads every sheet and panics on a difference.
@@ -577,7 +585,7 @@ thread_local! {
     pub(crate) static SST_SCAN_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Tests: [`Workbook::base_counts`] compares the counts it took from the style scan with
     /// [`Workbook::base_sst_counts`] (a scan of every sheet) and panics on a difference.
@@ -609,7 +617,7 @@ impl Workbook {
     /// `@count` value. `None` when the workbook has no shared-string part.
     /// Parsing alone never changes the saved output.
     // Tests only: the Journal takes these counts through `base_counts`, which compares with this.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn base_sst_counts(&mut self) -> Result<Option<BaseSstCounts>> {
         self.sst_counts_with(None)
     }
@@ -630,11 +638,11 @@ impl Workbook {
         let styles = self.base_style_counts()?;
         let memo = std::mem::take(&mut self.text_memo);
         let sst = self.sst_counts_with(Some(&memo));
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let verify = !memo.is_empty() && VERIFY_OPEN_COUNTS.get();
         self.text_memo = memo;
         let sst = sst?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if verify {
             assert_eq!(sst, self.base_sst_counts()?, "the sst counts from the style scan differ from a scan of every sheet");
         }
@@ -656,14 +664,14 @@ impl Workbook {
         for p in census_sheet_parts(self) {
             refs += match memo.and_then(|m| shared_now(m, self, &p)) {
                 Some(n) => {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     SHARED_HITS.set(SHARED_HITS.get() + 1);
                     n
                 }
                 None => {
                     // #656 U1: a tree the census walks is walked here too; nothing goes into the memo
                     let (n, _walked) = super::shared_in_part(&self.pkg, &p)?;
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     if !_walked {
                         crate::read_counts::note(crate::read_counts::Read::SstSheet);
                     }
@@ -728,7 +736,7 @@ impl Workbook {
     /// tree in this call, and attribute and text values are writer-produced
     /// digits.
     // The Journal's Commit (J1) is the first caller.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn compact_sst(&mut self, base: &BaseSstCounts) -> Result<()> {
         self.compact_sst_with(base, false)
     }
@@ -775,7 +783,7 @@ impl Workbook {
 
     /// The `t="s"` cells of every sheet, counted directly (R4's own count;
     /// ADR-0024 §7.1: `sst_cells_removed` is cross-checked against it).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn count_shared_cells(&mut self) -> Result<i64> {
         let mut n = 0;
         for part in census_sheet_parts(self) {
@@ -846,9 +854,9 @@ impl Workbook {
         // disagrees with its item count (`uniqueCount` is truth-anchored,
         // so that Base must re-render repaired). Nothing above mutates, so
         // a refusal here changes nothing.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let no_reset = crate::mutant_hooks::on(crate::mutant_hooks::Hook::NoSstReset);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let no_reset = false;
         // A detached part (a sheet op's registry plan re-registered it) has no
         // Base node to go back to: it takes the compaction below instead, which

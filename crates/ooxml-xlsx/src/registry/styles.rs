@@ -32,7 +32,7 @@ use crate::workbook::Workbook;
 
 const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static ACTIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Compare every activation that used a scan memo with a whole scan (panics on a difference).
@@ -43,7 +43,7 @@ thread_local! {
     pub(crate) static SCAN_DELTA_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn activation_count() -> usize {
     ACTIVATIONS.get()
 }
@@ -156,7 +156,7 @@ pub(crate) struct Styles {
     max_ref: HashMap<Which, u32>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Styles {
     /// The whole registry, every map sorted: a rebased shadow's registry must
     /// equal a fresh activation (ADR-0024 C6c).
@@ -196,7 +196,7 @@ impl Styles {
     /// owner decision 2026-12-03).
     pub(crate) fn growth_mark(&self) -> [u32; 9] {
         let n = |w: Which| self.tables.get(&w).map_or(0, |t| t.count);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::mutant_hooks::on(crate::mutant_hooks::Hook::OnlyCellXfsMark) {
             return [0, 0, 0, 0, n(Which::CellXfs), 0, 0, 0, 0];
         }
@@ -402,7 +402,7 @@ fn scan_ids(wb: &Workbook, styles_part: &str) -> Result<IdScan> {
         if !is_xml_part(wb, &name) {
             continue;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::read_counts::note(crate::read_counts::Read::StylePart);
         let (numfmt, dxf) = part_ids(&name, &wb.pkg.read_part(&name)?, styles_part)?;
         out.numfmt = out.numfmt.max(numfmt);
@@ -464,7 +464,7 @@ fn style_value(node: &RawNode) -> Option<u32> {
 /// `shared_elsewhere`), and the largest [`style_value`] of every element at any depth. With
 /// `VERIFY_TREE_COUNT` (on in tests) it is compared with a scan of the part's current text
 /// (`read_part`), and a difference panics.
-#[cfg_attr(not(test), expect(unused_variables))]
+#[cfg_attr(not(any(test, feature = "test-support")), expect(unused_variables))]
 fn scan_tree(pkg: &ooxml_core::Package, part: &str, doc: &XmlDocument) -> super::SheetScan {
     let (t, sml) = (QName::new("", "t"), |local| QName::new(crate::SML_NS, local));
     let mut out = super::SheetScan::default();
@@ -475,7 +475,7 @@ fn scan_tree(pkg: &ooxml_core::Package, part: &str, doc: &XmlDocument) -> super:
             *(if level == Some(3) { &mut out.shared } else { &mut out.shared_elsewhere }) += 1;
         }
         let s = style_value(node);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let s = s.filter(|_| !(node.is(sml("row")) && crate::mutant_hooks::on(crate::mutant_hooks::Hook::TreeScanIgnoresRowS)));
         out.max_s = out.max_s.max(s);
         stack.extend(node.elements().map(|e| {
@@ -488,7 +488,7 @@ fn scan_tree(pkg: &ooxml_core::Package, part: &str, doc: &XmlDocument) -> super:
             (e, level.filter(|_| !next.is_empty() && e.is(sml(next))).map(|l| l + 1))
         }));
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if super::VERIFY_TREE_COUNT.get() {
         let text = super::scan_sheet(&pkg.read_part(part).expect("a parsed part reads")).ok().map(|s| (s.shared, s.shared_elsewhere, s.max_s));
         assert_eq!(Some((out.shared, out.shared_elsewhere, out.max_s)), text, "#656 U2: the tree scan of {part} is the scan of its current text");
@@ -508,12 +508,12 @@ fn scan_tree(pkg: &ooxml_core::Package, part: &str, doc: &XmlDocument) -> super:
 pub(crate) fn edited_max_s(doc: &XmlDocument, memo_max: Option<u32>) -> Option<Option<u32>> {
     let mut d = StyleDelta::default();
     d.walk(doc.source(), doc.root());
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let (at_max, below, strict) = {
         use crate::mutant_hooks::{Hook, on};
         (on(Hook::StyleDeltaRemovedAtMax), on(Hook::StyleDeltaAddedBelowMax), on(Hook::StyleDeltaAddedAboveMax))
     };
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let (at_max, below, strict) = (false, false, false);
     let survives = d.removed.is_none_or(|r| memo_max.is_some_and(|m| r < m || at_max && r == m));
     let reaches = if strict { d.added > memo_max } else { d.added >= memo_max.map(|m| m.saturating_sub(u32::from(below))) };
@@ -550,9 +550,9 @@ impl StyleDelta {
             // a changed namespace declaration could re-bind the names of verbatim descendants
             self.opaque |= node.attrs().iter().any(|a| a.name().is_namespace_declaration());
             self.added = self.added.max(style_value(node));
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let ignore_tag = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleDeltaIgnoresOldTag);
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let ignore_tag = false;
             if let Some(s) = span.filter(|_| !ignore_tag) {
                 let tag = &src[s.start..s.open_end];
@@ -566,9 +566,9 @@ impl StyleDelta {
             // the content is written as its source
             return;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let ignore_gaps = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleDeltaIgnoresGaps);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let ignore_gaps = false;
         // the source of the content that no child writes any more: the gaps between the spans
         // the children keep, in source order (a child out of that order, as a move makes, or
@@ -671,9 +671,9 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&TextMemo>) -> Resu
     let mut shared = SharedCounts::new();
     let mut sheet_errors: HashMap<String, Error> = HashMap::new();
     let names: Vec<String> = wb.pkg.part_names().map(str::to_owned).collect();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let reuse_edited = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleScanReusesEdited);
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let reuse_edited = false;
     for name in names {
         if !is_xml_part(wb, &name) {
@@ -687,12 +687,12 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&TextMemo>) -> Resu
         let tree = if is_census { crate::workbook::census_tree(&wb.pkg, &name) } else { None };
         let entry = match kept {
             Some(e) => {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 SCAN_MEMO_HITS.set(SCAN_MEMO_HITS.get() + 1);
                 PartScan { ids: e.ids, max_s: e.max_s.filter(|_| is_census) }
             }
             None => {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 crate::read_counts::note(crate::read_counts::Read::StylePart);
                 let t0 = crate::workbook::tick();
                 let read;
@@ -703,7 +703,7 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&TextMemo>) -> Resu
                         // source was read under it, and since ADR-0029 R2 the core declines a save
                         // that writes a part above it, so a rebased tree's is too (PR #629 m3)
                         let source = d.source().as_bytes();
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         if VERIFY_SCAN_MEMO.get() {
                             assert!(wb.pkg.read_part(&name)? == source, "{name}: a clean tree's source is not its stored bytes");
                         }
@@ -729,7 +729,7 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&TextMemo>) -> Resu
                             .filter(|_| is_census)
                             .and_then(|m| m.source(&wb.pkg, &name)?.max_s)
                             .and_then(|m| edited_max_s(wb.pkg.parsed_part(&name)?, m));
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         if d.is_some() {
                             SCAN_DELTA_HITS.set(SCAN_DELTA_HITS.get() + 1);
                         }
@@ -801,13 +801,13 @@ pub(crate) type SharedCounts = HashMap<String, u64>;
 /// nothing changes the package before it serializes.
 pub(crate) fn output_scans(wb: &Workbook) -> Vec<(String, TextScan)> {
     let census = super::census_sheet_parts(wb);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let (keeps_ids, drops_kept, base_entry) = {
         use crate::mutant_hooks::{Hook, on};
         // `StyleScanReusesEdited` takes the source's entry for an edited tree here too
         (on(Hook::OutputMemoKeepsIds), on(Hook::TextMemoDropsKept), on(Hook::OutputTakesBaseEntry) || on(Hook::StyleScanReusesEdited))
     };
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let (keeps_ids, drops_kept, base_entry) = (false, false, false);
     let memo = &wb.text_memo;
     let mut out = Vec::new();
@@ -824,7 +824,7 @@ pub(crate) fn output_scans(wb: &Workbook) -> Vec<(String, TextScan)> {
             }
             let max_s = e.max_s.and_then(|m| edited_max_s(doc, m));
             if max_s.is_some() {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 SCAN_DELTA_HITS.set(SCAN_DELTA_HITS.get() + 1);
                 // the ids are read from the output's text (the re-rendered source). No `t="s"`
                 // count: its delta walk costs about as much as the next session's `scan_sheet`
@@ -891,7 +891,7 @@ impl StyleUses {
 
     /// Text that goes away or is replaced: every `numFmtId`/`dxfId`/`DxfId` value in it.
     pub(crate) fn add_text(&mut self, text: &str) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreText) {
             return;
         }
@@ -975,7 +975,7 @@ impl StyleUses {
         if before == (None, None) {
             return;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreText) {
             return;
         }
@@ -995,11 +995,11 @@ impl StyleUses {
     /// `s` of a removed `c` or `row`, `style` of a removed `col`.
     fn add_style_attr(&mut self, node: &RawNode) {
         let ignore_style = {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreRowCol) && matches!(node.name().local(), "row" | "col")
             }
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             {
                 false
             }
@@ -1052,9 +1052,9 @@ impl StyleUses {
     /// the text and the attributes of everything in it.
     pub(crate) fn add_node(&mut self, node: &RawNode) {
         self.add_style_attr(node);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let ignore_text = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreText);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let ignore_text = false;
         for a in node.attrs().iter().filter(|_| !ignore_text) {
             self.add_text(a.value());
@@ -1233,10 +1233,10 @@ impl Styles {
 
     /// [`Self::activate_with`], also returning the `t="s"` counts of the census sheets it read.
     pub(crate) fn activate_counting(wb: &mut Workbook, memo: bool) -> Result<(Styles, ScanMemo, SharedCounts)> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         ACTIVATIONS.set(ACTIVATIONS.get() + 1);
         let mut m = memo.then(|| std::mem::take(&mut wb.text_memo));
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let verify = m.as_ref().is_some_and(|m| !m.is_empty()) && VERIFY_SCAN_MEMO.get();
         let out = Self::activate_inner(wb, m.as_ref());
         if let Some(m) = m.as_mut()
@@ -1250,7 +1250,7 @@ impl Styles {
             wb.text_memo = m;
         }
         let out = out?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if verify {
             let (full, full_scan, _) = Self::activate_inner(wb, None)?;
             assert_eq!(out.0.dump(), full.dump(), "the style registry from the scan memo differs from a whole scan");
@@ -2585,7 +2585,7 @@ impl Workbook {
     /// cannot fail: paths and indices come from the live tree in this call,
     /// and attribute values are writer-produced digits.
     // The Journal's Commit (J1) is the first caller.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn compact_styles(&mut self, base: &BaseStyleCounts) -> Result<()> {
         self.compact_styles_deferred(base)?;
         self.refresh_styles_registry(false)

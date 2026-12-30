@@ -116,7 +116,7 @@ pub(super) fn run_all(rows: &[Row]) {
 
 const STATES: [&str; 5] = ["base", "empty", "shared", "array", "again"];
 
-const LITS: [(&str, Lit); 12] = [
+const LITS: [(&str, Lit); 13] = [
     ("number", Lit::Number(7.0)),
     ("str", Lit::Str("abc")),
     ("inline", Lit::Inline("x")),
@@ -129,6 +129,7 @@ const LITS: [(&str, Lit); 12] = [
     ("remove_formula", Lit::RemoveFormula),
     ("clear_value", Lit::ClearValue),
     ("dynamic", Lit::Dynamic("1+1")),
+    ("rich_declared", Lit::RichDecl(false)), // ADR-0039 RT: last, so the other rows keep their fixtures
 ];
 
 const FIXTURES: [Fx; 3] = [Fx::Oracle("A1:C5"), Fx::Group, Fx::Sensitive];
@@ -144,7 +145,7 @@ const FIXTURES: [Fx; 3] = [Fx::Oracle("A1:C5"), Fx::Group, Fx::Sensitive];
 /// base and again states. This pins an implementation choice: R1 (c) read literally would allow a
 /// skip, and the output is the same either way (R1 is an optimisation, §7.1). No
 /// row restores, since none writes a Base value back (the family rows below do).
-const EXPECT: [[(Want, R2); 5]; 12] = [
+const EXPECT: [[(Want, R2); 5]; 13] = [
     // number
     [(Want::Accepted, R2::Nothing), (Want::Accepted, R2::Nothing), (Want::Accepted, R2::Nothing), (Want::Refused("ArrayResultCell"), R2::Nothing), (Want::Skipped, R2::Nothing)],
     // str
@@ -169,6 +170,8 @@ const EXPECT: [[(Want, R2); 5]; 12] = [
     [(Want::Accepted, R2::Nothing), (Want::Accepted, R2::Nothing), (Want::Accepted, R2::Nothing), (Want::Refused("ArrayResultCell"), R2::Nothing), (Want::Skipped, R2::Nothing)],
     // dynamic
     [(Want::Accepted, R2::Nothing), (Want::Accepted, R2::Nothing), (Want::Accepted, R2::Nothing), (Want::Refused("ArrayResultCell"), R2::Nothing), (Want::Refused("ArrayAnchor"), R2::Nothing)],
+    // rich_declared
+    [(Want::Accepted, R2::Nothing), (Want::Accepted, R2::Nothing), (Want::Accepted, R2::Nothing), (Want::Refused("ArrayResultCell"), R2::Nothing), (Want::Skipped, R2::Nothing)],
 ];
 
 /// The target cell of each state (`Grid(row, col)`): a Base number (`A2`), an empty cell (`J10`),
@@ -334,7 +337,7 @@ const FAMILY_EXPECT: &[(&str, Want, R2)] = &[
 /// that repeats the current value, R2 restores a Base value in the kind the cell had, and the
 /// save is what a replay saves (`finish_live`).
 ///
-/// Axes. Part A is the full product of the 12 `Lit` kinds and the 5 target states (60 rows): the
+/// Axes. Part A is the full product of the 13 `Lit` kinds and the 5 target states (65 rows): the
 /// outcome of a content write depends on the pair (every kind is refused on an array member, only
 /// a dynamic write is refused on a spill anchor it already wrote), so no pair may be dropped.
 /// Part B has one group per other family and only the states that can change its outcome (styles:
@@ -345,7 +348,7 @@ const FAMILY_EXPECT: &[(&str, Want, R2)] = &[
 #[test]
 fn dt1_keyed_op_outcomes() {
     let (a, b) = (dt1_lit_rows(), dt1_family_rows());
-    assert_eq!((a.len(), b.len()), (60, 53 + 8 + 9));
+    assert_eq!((a.len(), b.len()), (65, 53 + 8 + 9));
     run_all(&a);
     run_all(&b);
 }
