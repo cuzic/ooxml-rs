@@ -23,7 +23,7 @@ impl Journal {
         };
         let staged = match call {
             NameCall::Set { edits } => self.shadow.set_defined_names_staged(edits.iter().map(|e| {
-                (e.name.as_str(), e.formula.as_str(), e.scope.map(|s| u32::try_from(s).unwrap_or(u32::MAX)), e.comment.as_deref())
+                (e.name.as_str(), e.formula.as_str(), e.scope.map(|s| u32::try_from(s).unwrap_or(u32::MAX)), e.comment.as_deref(), e.hidden, e.clear_comment)
             })),
             NameCall::PrintRefs { titles, formulas } => self
                 .shadow
@@ -58,7 +58,7 @@ impl Journal {
                 NameLogged::Set {
                     edits: edits
                         .iter()
-                        .map(|e| NameEdit { name: e.name.clone(), formula: e.formula.clone(), scope: e.scope.map(id), comment: e.comment.clone() })
+                        .map(|e| NameEdit { name: e.name.clone(), formula: e.formula.clone(), scope: e.scope.map(id), comment: e.comment.clone(), hidden: e.hidden, clear_comment: e.clear_comment })
                         .collect(),
                 },
                 self.sheets[0],
@@ -109,6 +109,8 @@ impl Journal {
                                 formula: e.formula.clone(),
                                 scope: e.scope.map(index).transpose()?,
                                 comment: e.comment.clone(),
+                                hidden: e.hidden,
+                                clear_comment: e.clear_comment,
                             })
                         })
                         .collect::<std::result::Result<_, JournalError>>()?,

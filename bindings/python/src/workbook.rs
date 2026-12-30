@@ -933,6 +933,60 @@ impl Workbook {
         }
         Ok(out)
     }
+
+    // ADR-0039 M3 CM
+    /// Replaces the cell's note with `text` by `author`, a box of `width` by `height` px; one call.
+    #[expect(clippy::too_many_arguments)]
+    fn set_comment(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>, text: String, author: String, width: u32, height: u32) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        self.on_sheet(py, &sheet, |j| j.set_comment(sheet.as_ref(), at, &text, &author, width, height))
+    }
+
+    // ADR-0039 M3 CM: removes the cell's note; a no-op without one.
+    fn remove_comment(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        self.on_sheet(py, &sheet, |j| j.remove_comment(sheet.as_ref(), at))
+    }
+
+    // ADR-0039 M3 CM: `(author, text, width, height)` of the cell's note (the size `None` when its shape declares none), or None.
+    #[expect(clippy::type_complexity)]
+    fn comment(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>) -> PyResult<Option<(String, String, Option<u32>, Option<u32>)>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        let n = self.on_sheet(py, &sheet, |j| j.comment(sheet.as_ref(), at))?;
+        Ok(n.map(|(a, t, size)| (a, t, size.map(|s| s.0), size.map(|s| s.1))))
+    }
+
+    // ADR-0039 M3 DN: makes the name exactly `formula` with `comment` and `hidden`, as one op
+    // (what the name had before is replaced); an equal name is not logged.
+    #[pyo3(signature = (name, formula, scope=None, comment=None, hidden=false))]
+    fn replace_defined_name(
+        &self, py: Python<'_>, name: String, formula: String, scope: Option<&Bound<'_, PyAny>>, comment: Option<String>, hidden: bool,
+    ) -> PyResult<()> {
+        let scope = scope.map(SheetArg::parse).transpose()?;
+        run(py, &self.handle, None, None, |j| {
+            let scope = match &scope {
+                None => None,
+                Some(s) => Some(u32::try_from(s.index_in(&j.sheet_names()?)?).unwrap_or(u32::MAX)),
+            };
+            j.replace_defined_name(&name, &formula, scope, comment.as_deref(), hidden)
+        })
+    }
+
+    // ADR-0039 M3 DN: removes a name of the scope; a name that is not there is a no-op.
+    #[pyo3(signature = (name, scope=None))]
+    fn remove_defined_name(&self, py: Python<'_>, name: String, scope: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let scope = scope.map(SheetArg::parse).transpose()?;
+        run(py, &self.handle, None, None, |j| {
+            let scope = match &scope {
+                None => None,
+                Some(s) => Some(u32::try_from(s.index_in(&j.sheet_names()?)?).unwrap_or(u32::MAX)),
+            };
+            j.remove_defined_name(&name, scope)
+        })
+    }
 }
 
 impl Workbook {

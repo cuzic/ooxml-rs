@@ -3,6 +3,7 @@ openpyxl (vendored modules)
 
 Files vendored from openpyxl 3.1.5 (sdist), with imports changed to this layer:
   formula/__init__.py, formula/tokenizer.py, formula/translate.py, utils/formulas.py
+  utils/units.py (M3 CM), comments/comments.py (M3 CM, `Comment`, docstrings changed)
 
 This software is under the MIT Licence
 ======================================

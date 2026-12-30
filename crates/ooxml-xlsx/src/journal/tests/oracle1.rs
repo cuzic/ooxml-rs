@@ -269,6 +269,12 @@ impl NameG {
             formula: NAME_FORMULAS[(k / 5) % NAME_FORMULAS.len()].to_owned(),
             scope,
             comment: (k % 7 == 3).then(|| "c".to_owned()),
+            hidden: match k % 11 {
+                4 => Some(true),
+                8 => Some(false),
+                _ => None,
+            },
+            clear_comment: k % 13 == 5,
         };
         match self.kind % 6 {
             0..=2 => OpInput { sheet: 0, kind: OpKind::Names(NameCall::Set { edits: vec![edit(w)] }) },

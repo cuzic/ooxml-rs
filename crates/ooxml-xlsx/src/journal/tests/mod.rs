@@ -55,6 +55,7 @@ mod views_only;
 mod sheets;
 mod oracle_strength;
 mod array_write; // ADR-0039 A-write
+mod comment_cm; // ADR-0039 M3 CM
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem::discriminant;
@@ -1319,3 +1320,4 @@ pub(crate) fn probe_report() -> (u32, u32) {
     (skipped, total)
 }
 mod rich_declared; // ADR-0039 M3 RT
+mod names_dn; // ADR-0039 M3 DN

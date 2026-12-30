@@ -114,6 +114,10 @@ pub(crate) struct NameEdit<S> {
     pub(crate) formula: String,
     pub(crate) scope: Option<S>,
     pub(crate) comment: Option<String>,
+    /// The `hidden` attribute to set (`None`: leave it, or write none on a new name).
+    pub(crate) hidden: Option<bool>,
+    /// Remove the `comment` attribute of an existing name when `comment` is `None`.
+    pub(crate) clear_comment: bool,
 }
 
 /// A name call as the caller gives it (ADR-0031 §3).
@@ -964,9 +968,11 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
             }
             wb.worksheet_by_index(input.sheet)?.write_cells(&writes)
         }
-        OpKind::Names(NameCall::Set { edits }) => wb.set_defined_names(
-            edits.iter().map(|e| (e.name.as_str(), e.formula.as_str(), e.scope.map(|s| u32::try_from(s).unwrap_or(u32::MAX)), e.comment.as_deref())),
-        ),
+        OpKind::Names(NameCall::Set { edits }) => wb
+            .set_defined_names_staged(edits.iter().map(|e| {
+                (e.name.as_str(), e.formula.as_str(), e.scope.map(|s| u32::try_from(s).unwrap_or(u32::MAX)), e.comment.as_deref(), e.hidden, e.clear_comment)
+            }))
+            .map(drop),
         OpKind::Names(NameCall::PrintRefs { titles, formulas }) => {
             wb.worksheet_by_index(input.sheet)?.set_print_references(*titles, formulas)
         }
