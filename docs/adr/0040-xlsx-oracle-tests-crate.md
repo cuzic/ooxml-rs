@@ -207,3 +207,10 @@ owner.
   Touching one moved test file: main rebuilds the lib test binary in 62.5 s (median), the PR rebuilds the
   oracles test binary in 56.5 s (10% faster; the oracles are one crate, so the saving here is small). The
   25% rule applies to the library binary and passes.
+- Mutation parity (`tools/mutation-parity.sh`, PR mode, both lib binaries): 195 mutants after the merge of main
+  (main's report had 190). PR mode kills 192 and FULL kills 193; no mutant that main killed survives. The PR
+  survivors are `RowVmCellsKept`, `R1SkipGroup`, `RestoreKeepsDirty` (FULL kills `RestoreKeepsDirty`); `CensusKeepsSpill`,
+  a survivor on main, was killed in this run. The generator tests (`oracle1_with_chart_sheets`,
+  `sequential_equals_shadow_on_the_position_fixture`) draw random seeds, so the four "hard" mutants can be
+  killed or not from run to run: in three isolated reruns `CensusKeepsSpill` survived twice and was killed once, and
+  `RowVmCellsKept` was killed once in four runs. The 186/190 figure is a floor of the deterministic tests, not a fixed set.
