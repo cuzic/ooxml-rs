@@ -738,6 +738,34 @@ impl Journal {
     }
 }
 
+// ADR-0039 D
+impl Journal {
+    /// As `Worksheet::set_row_style` (`row` 0-based). A refusal changes nothing.
+    pub fn set_row_style(&mut self, sheet: SheetRef<'_>, row: u32, style: &crate::LineStyle) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Row { row, call: RowCall::Style(Box::new(style.clone())) })
+    }
+
+    /// As `Worksheet::set_column_style` (columns `first..=last`, 0-based).
+    pub fn set_column_style(&mut self, sheet: SheetRef<'_>, first: u32, last: u32, style: &crate::LineStyle) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Cols { first, last, call: ColCall::Style(Box::new(style.clone())) })
+    }
+
+    /// The row's default format per group, as `cell_styles` reads a cell; `None` when the row has
+    /// no `customFormat` style. Never the index.
+    pub fn row_style(&mut self, sheet: SheetRef<'_>, row: u32) -> Result<Option<crate::CellStyleRead>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.row_style(sheet, row))
+    }
+
+    /// The column's default format per group; `None` when the column has no `style`.
+    pub fn column_style(&mut self, sheet: SheetRef<'_>, col: u32) -> Result<Option<crate::CellStyleRead>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.column_style(sheet, col))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

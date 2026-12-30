@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=63, known=33, unsupported=0, fail=0 (total 96)
+pass=67, known=32, unsupported=0, fail=0 (total 99)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -77,6 +77,9 @@ pass=63, known=33, unsupported=0, fail=0 (total 96)
 | c66_array_read_anchor | pass |  |
 | c67_array_read_members | pass |  |
 | c68_array_read_data_only | pass |  |
+| c69_column_styles | pass |  |
+| c70_row_styles | pass |  |
+| c71_dimension_style_reads | pass |  |
 | c72_named_style_add_apply | known | a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes bgColor rgb 00000000 (ADR-0039 M2 N: the named-s |
 | c73_named_style_builtin | known | a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes bgColor rgb 00000000 (ADR-0039 M2 N: the named-s |
 | c74_named_style_fixture | pass |  |
@@ -94,7 +97,7 @@ pass=63, known=33, unsupported=0, fail=0 (total 96)
 | u11_styles_defaults | known | compat raises UnsupportedFeatureError: Font._b=False (ADR section 10) |
 | u12_styles_cell_styles | pass |  |
 | u13_styles_colours | pass |  |
-| u14_styles_apply_rows_columns | known | compat raises UnsupportedFeatureError: ColumnDimension.font (ADR section 10) |
+| u14_styles_apply_rows_columns | pass |  |
 | u15_styles_merged | known | a colour given in lowercase hex (`Side(color="ff0000")`) is stored uppercase by the native writer; upstream keeps the case as typed (ADR-0039 M2 G: the gradient |
 | u16_styles_number_formats | pass |  |
 | u17_styles_page_setup | pass |  |

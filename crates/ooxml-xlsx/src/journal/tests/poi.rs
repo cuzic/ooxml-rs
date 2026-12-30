@@ -209,8 +209,19 @@ fn wval_s() -> impl Strategy<Value = WVal> {
     ]
 }
 
+/// ADR-0039 D: the style patches the generator draws for rows and columns.
+fn line_style(val: u8) -> crate::LineStyle {
+    use crate::LineStyle as L;
+    match val % 4 {
+        0 => L::Font(bold()),
+        1 => L::Fill(red()),
+        2 => L::NumFormat("0.00".into()),
+        _ => L::Border(thin()),
+    }
+}
+
 fn rc_s() -> impl Strategy<Value = Rc> {
-    (any::<bool>(), 0u32..1000, 1u32..=3, 0u8..100, 0u8..3, 0u8..4)
+    (any::<bool>(), 0u32..1000, 1u32..=3, 0u8..100, 0u8..4, 0u8..4)
         .prop_map(|(row, first, len, shape, prop, val)| Rc { row, first, len, shape, prop, val })
 }
 
@@ -530,7 +541,8 @@ impl<'a> Resolver<'a> {
                     let call = match rc.prop {
                         0 => RowCall::Height([20.0, 15.0, 500.0, f64::NAN][usize::from(rc.val)]),
                         1 => RowCall::Hidden(rc.val % 2 == 0),
-                        _ => RowCall::Outline([0, 2, 8][usize::from(rc.val) % 3]),
+                        2 => RowCall::Outline([0, 2, 8][usize::from(rc.val) % 3]),
+                        _ => RowCall::Style(Box::new(line_style(rc.val))), // ADR-0039 D
                     };
                     return OpInput {
                         sheet,
@@ -546,7 +558,8 @@ impl<'a> Resolver<'a> {
                 let call = match rc.prop {
                     0 => ColCall::Width([10.0, 20.0, 300.0][usize::from(rc.val) % 3]),
                     1 => ColCall::Hidden(rc.val % 2 == 0),
-                    _ => ColCall::Outline([0, 2, 8][usize::from(rc.val) % 3]),
+                    2 => ColCall::Outline([0, 2, 8][usize::from(rc.val) % 3]),
+                    _ => ColCall::Style(Box::new(line_style(rc.val))), // ADR-0039 D
                 };
                 OpInput {
                     sheet,

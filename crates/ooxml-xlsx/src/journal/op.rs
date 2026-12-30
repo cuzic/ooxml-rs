@@ -400,19 +400,23 @@ pub(crate) fn parse_ranges(text: &str) -> Option<Vec<CellRange>> {
 }
 
 /// One row-property setter with its argument.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum RowCall {
     Height(f64),
     Hidden(bool),
     Outline(u8),
+    /// ADR-0039 D: a style patch for the row's default format, logged by content.
+    Style(Box<crate::LineStyle>),
 }
 
 /// One column-property setter with its argument.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum ColCall {
     Width(f64),
     Hidden(bool),
     Outline(u8),
+    /// ADR-0039 D: as [`RowCall::Style`], for the columns.
+    Style(Box<crate::LineStyle>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -420,6 +424,7 @@ pub(crate) enum RowProp {
     Height,
     Hidden,
     Outline,
+    Style(StyleGroup),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -427,6 +432,7 @@ pub(crate) enum ColProp {
     Width,
     Hidden,
     Outline,
+    Style(StyleGroup),
 }
 
 pub(crate) fn row_prop(c: &RowCall) -> RowProp {
@@ -434,6 +440,7 @@ pub(crate) fn row_prop(c: &RowCall) -> RowProp {
         RowCall::Height(_) => RowProp::Height,
         RowCall::Hidden(_) => RowProp::Hidden,
         RowCall::Outline(_) => RowProp::Outline,
+        RowCall::Style(l) => RowProp::Style(line_group(l)),
     }
 }
 
@@ -442,6 +449,20 @@ pub(crate) fn col_prop(c: &ColCall) -> ColProp {
         ColCall::Width(_) => ColProp::Width,
         ColCall::Hidden(_) => ColProp::Hidden,
         ColCall::Outline(_) => ColProp::Outline,
+        ColCall::Style(l) => ColProp::Style(line_group(l)),
+    }
+}
+
+/// ADR-0039 D: the one group a line style patch sets.
+fn line_group(l: &crate::LineStyle) -> StyleGroup {
+    use crate::LineStyle as L;
+    match l {
+        L::NumFormat(_) => StyleGroup::NumFmt,
+        L::Font(_) | L::DeclaredFont(_) => StyleGroup::Font,
+        L::Fill(_) => StyleGroup::Fill,
+        L::Border(_) => StyleGroup::Border,
+        L::Alignment(_) => StyleGroup::Alignment,
+        L::Protection(_) => StyleGroup::Protection,
     }
 }
 
@@ -862,6 +883,7 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 RowCall::Height(h) => ws.set_row_height(*row, *h),
                 RowCall::Hidden(b) => ws.set_row_hidden(*row, *b),
                 RowCall::Outline(l) => ws.set_row_outline(*row, *l),
+                RowCall::Style(l) => ws.set_row_style(*row, l),
             }
         }
         OpKind::Cols { first, last, call } => {
@@ -870,6 +892,7 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 ColCall::Width(w) => ws.set_column_width(*first, *last, *w),
                 ColCall::Hidden(b) => ws.set_column_hidden(*first, *last, *b),
                 ColCall::Outline(l) => ws.set_column_outline(*first, *last, *l),
+                ColCall::Style(l) => ws.set_column_style(*first, *last, l),
             }
         }
         OpKind::Barrier { range, call } => apply_barrier(wb, input.sheet, range.as_deref(), call),
