@@ -14,6 +14,7 @@ const link = { url: true, slide: true, tooltip: true };
 const run = { text: true, sz: true, b: true, i: true, u: true, font: true, color, link };
 const borderLine = { w: true, solid: color };
 const tableCell = {
+  anchor: true, fill: color, colspan: true, rowspan: true,
   paragraphs: [{ align: true, level: true, runs: [run] }],
   margins: [true],
   borders: { left: borderLine, top: borderLine, right: borderLine, bottom: borderLine },
@@ -613,6 +614,8 @@ test('cell margins default and switch at 1', async () => {
   const margins = async options => (await table([[{
     text: 'x', options,
   }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0].margins;
+  assert.deepEqual(await margins({ margin: [0, 1, 0.5, 2] }), [1828800, 0, 914400, 457200]);
+  assert.deepEqual(await margins({ margin: [1, 0.5, 1, 2] }), [25400, 12700, 6350, 12700]);
   assert.deepEqual(await margins({}), [91440, 45720, 91440, 45720]);
   assert.deepEqual(await margins({ margin: 3 }), [38100, 38100, 38100, 38100]);
   assert.deepEqual(await margins({ margin: 1 }), [12700, 12700, 12700, 12700]);
@@ -652,8 +655,8 @@ test('lone CR in cell text splits paragraphs', async () => {
   assert.deepEqual((await cell('a\r\r\nb')).paragraphs.map(p => p.runs.map(r => r.text)), [['a'], ['b']]);
 });
 
-// src/gen-objects.ts:731-910; nothing outside the heading form is recorded.
-test('non-heading tables are refused atomically', async () => {
+// src/gen-objects.ts:731-910; invalid tables are never recorded.
+test('malformed and unsupported tables are refused atomically', async () => {
   const { pres, plan } = fixture();
   pres.layout = 'LAYOUT_WIDE';
   const slide = pres.addSlide().addTable(headingRows(), TABLE_OPTS);
@@ -662,12 +665,13 @@ test('non-heading tables are refused atomically', async () => {
     assert.throws(() => slide.addTable(rows, TABLE_OPTS), refusal('UNSUPPORTED_API', 'slide.addTable', option));
   unsupportedApi({}, undefined);
   unsupportedApi('rows', undefined);
-  unsupportedApi([headingRows()[0], headingRows()[0]], 'rows');
   unsupportedApi(['a'], 'rows[0]');
-  unsupportedApi([['a', 'b']], 'rows[0][0]');
-  unsupportedApi([[42]], 'rows[0][0]');
-  unsupportedApi([[{ text: [{ text: 'a' }] }]], 'rows[0][0].text');
-  unsupportedApi([[{ text: 5 }]], 'rows[0][0].text');
+  unsupportedApi([headingRows()[0], 'b'], 'rows[1]');
+  assert.equal((await table([headingRows()[0], headingRows()[0]])).rows.length, 2);
+  assert.equal((await table([['a', 'b']])).rows[0].cells[1].paragraphs[0].runs[0].text, 'b');
+  for (const [item, expected] of [[42, '42'], [{ text: [{ text: 'a' }] }, 'a'], [{ text: 5 }, '5']]) {
+    assert.equal((await table([[item]], {})).rows[0].cells[0].paragraphs[0].runs[0].text, expected);
+  }
   const invalid = (rows, opts, option) =>
     assert.throws(() => slide.addTable(rows, opts), refusal('INVALID_VALUE', 'slide.addTable', option));
   invalid([], TABLE_OPTS, 'rows');
@@ -687,22 +691,25 @@ test('non-heading tables are refused atomically', async () => {
   invalid(headingRows(), { ...TABLE_OPTS, colW: Array(2) }, 'colW[0]');
   const unsupported = (rows, opts, option) =>
     assert.throws(() => slide.addTable(rows, opts), refusal('UNSUPPORTED_OPTION', 'slide.addTable', option));
-  for (const key of ['w', 'h', 'rowH', 'fill', 'fontSize', 'margin', 'color', 'valign', 'border', 'autoPage', 'objectName']) {
+  for (const key of ['autoPage', 'objectName', 'unknown']) {
     unsupported(headingRows(), { ...TABLE_OPTS, [key]: 1 }, key);
   }
   const cell = options => [[{ text: 'x', options }]];
-  for (const key of ['colspan', 'rowspan', 'fill', 'fontSize', 'fontFace', 'valign', 'bold']) {
-    unsupported(cell({ [key]: 1 }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.' + key);
+  for (const key of ['colspan', 'rowspan', 'fontSize', 'fontFace', 'valign', 'bold']) {
+    invalid(cell({ [key]: -1 }), {}, 'rows[0][0].options.' + key);
   }
-  unsupported(cell({ margin: [1, 1, 1, 1] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.margin');
-  unsupported(cell({ align: 'justify' }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.align');
+  unsupported(cell({ fill: { color: 'ABCDEF', transparency: 1 } }), {}, 'rows[0][0].options.fill.transparency');
+  unsupported(cell({ bogus: 1 }), {}, 'rows[0][0].options.bogus');
+  invalid(cell({ margin: [1, 1] }), {}, 'rows[0][0].options.margin');
+  invalid(cell({ margin: [1, 1, 1, 1, 1] }), {}, "rows[0][0].options.margin");
+  invalid(cell({ align: 'bogus' }), {}, 'rows[0][0].options.align');
   unsupported(cell({ border: null }), undefined, 'rows[0][0].options.border');
-  unsupported(cell({ border: { pt: 1, color: '000000' } }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border');
+  unsupported(cell({ border: { pt: 1, color: '000000', dash: true } }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border[0].dash');
   unsupported(cell({ border: [null, null] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border');
-  unsupported(cell({ border: [{ type: 'none' }, null, null, null] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border[0].type');
+  unsupported(cell({ border: [{ type: 'dash' }, null, null, null] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border[0].type');
   unsupported(cell({ border: ['x', null, null, null] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border[0]');
   unsupported(cell({ border: [false, null, null, null] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border[0]');
-  unsupported(headingRows(), { ...TABLE_OPTS, colW: 9 }, 'colW');
+  unsupported(headingRows(), { ...TABLE_OPTS, colW: '9' }, 'colW');
   unsupported(headingRows(), { ...TABLE_OPTS, colW: [9, '3'] }, 'colW[1]');
   invalid(cell({ align: 'middle' }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.align');
   invalid(cell({ color: 'red' }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.color');
@@ -2248,4 +2255,80 @@ test('addText refuses non-text master slots without recording an object', async 
 test('defineSlideMaster on a loaded deck without a master raises a compat error (PR #877 m1)', async () => {
   const { pres } = await loaded(deckInfo({ masters: [] }));
   assert.throws(() => pres.defineSlideMaster({ title: 'A' }), { name: 'PptxGenJSCompatError', code: 'NOT_FOUND' });
+});
+
+test('M2 table spans, inherited style, coordinates and linked runs', async () => {
+  const t = await table([[{ text: [
+    { text: 'one', options: { bold: true, hyperlink: { slide: 2 }, breakLine: true } },
+    { text: 'two', options: { italic: true, fontSize: 18 } },
+  ], options: { colspan: 2, rowspan: 2, fill: 'accent1', valign: 'bottom', fontFace: 'Arial' } }, 'a'], ['b']],
+  { w: 6, h: 2, rowH: [0.25, 150], fill: { color: 'ABCDEF' }, valign: 'middle', align: 'justify',
+    fontSize: 14, fontFace: 'Calibri', color: '123456', margin: [1, 2, 3, 4], border: { pt: 1, color: '000000' } });
+  assert.deepEqual(t.grid, [1828800, 1828800, 1828800]);
+  assert.deepEqual(t.rowHeights, [228600, 150]);
+  assert.deepEqual([t.rect.cx, t.rect.cy], [5486400, 1828800]);
+  const [a, b] = t.rows[0].cells;
+  assert.deepEqual([a.colspan, a.rowspan, a.anchor, a.fill], [2, 2, 'b', { scheme: 'accent1' }]);
+  assert.deepEqual([b.anchor, b.fill, b.margins, b.paragraphs[0].align], ['ctr', { rgb: 'ABCDEF' }, [50800, 12700, 25400, 38100], 'just']);
+  assert.equal(b.borders.bottom.w, 12700);
+  assert.deepEqual(a.paragraphs.map(p => p.runs[0]), [
+    { text: 'one', font: 'Arial', sz: 1400, b: true, link: { slide: 2 }, u: 'sng', color: { rgb: '123456' } },
+    { text: 'two', font: 'Arial', sz: 1800, i: true, color: { rgb: '123456' } },
+  ]);
+  assert.equal(b.paragraphs[0].runs[0].font, 'Calibri');
+  const linked = await table([[{ text: 'url', options: { hyperlink: { url: 'https://example.org' },
+    border: [{ type: 'none' }, null, null, null] } }]], { colW: 9, rowH: 1 });
+  assert.deepEqual(linked.grid, [8229600]);
+  assert.deepEqual(linked.rowHeights, [914400]);
+  assert.equal(linked.rows[0].cells[0].borders.top, null);
+  assert.deepEqual(linked.rows[0].cells[0].paragraphs[0].runs[0], {
+    text: 'url', sz: 1200, u: 'sng', link: { url: 'https://example.org' },
+  });
+  const boundary = await table([['a']], { h: 100 });
+  assert.equal(boundary.rect.cy, 100);
+  assert.deepEqual(boundary.rowHeights, [91440000]);
+  assert.deepEqual((await table([['a'], ['b']], { h: 3 })).rowHeights, [1371600, 1371600]);
+});
+
+test('M2 rejects overlapping spans, missing cells and invalid defaults before recording', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  const before = await plan();
+  const span = { text: 'a', options: { rowspan: 2 } };
+  for (const [rows, opts, path] of [
+    [Array(1001).fill(['a']), {}, 'rows'],
+    [[[{ text: 'a', options: { colspan: 1001 } }]], {}, 'rows[0][0].options.colspan'],
+    [[[{ text: 'a', options: { rowspan: 1.5 } }]], {}, 'rows[0][0].options.rowspan'],
+    [[['a']], { colW: -1 }, 'colW'],
+    [[['a']], { rowH: Array(1) }, 'rowH[0]'],
+    [[['a']], { margin: [1, 2, -1, 0] }, 'margin'],
+    [[['a']], { fill: { color: 'red' } }, 'fill.color'],
+    [[['a']], { hyperlink: { slide: 0 } }, 'hyperlink.slide'],
+    [[[span]], {}, 'rows[0][0].options.rowspan'],
+    [[['a', span], [{ text: 'b', options: { colspan: 2 } }]], {}, 'rows[1][0].options.colspan'],
+    [[['a'], []], {}, 'rows[1]'],
+    [[['a']], { rowH: [1, 2] }, 'rowH'],
+    [[['a']], { rowH: -1 }, 'rowH'],
+    [[['a']], { h: 2147483648 }, 'h'],
+    [[['a']], { h: 0 }, 'h'],
+    [[['a']], { w: -1 }, 'w'],
+    [[['a']], { valign: 'left' }, 'valign'],
+  ]) assert.throws(() => slide.addTable(rows, opts), refusal('INVALID_VALUE', 'slide.addTable', path));
+  assert.throws(() => slide.addTable([[{ text: [{ text: 'a', options: { glow: true } }] }]]),
+    refusal('UNSUPPORTED_OPTION', 'slide.addTable', 'rows[0][0].text[0].options.glow'));
+  assert.deepEqual(await plan(), before);
+});
+
+test('table defaults apply to each run and explicit sizes leave the grid independent', async () => {
+  const t = await table([[{ text: [{ text: 'A' }, { text: 'B', options: { color: 'FFFFFF' } }] }]],
+    { colW: [3], w: '50%', h: '50%', fontSize: 16, bold: true, italic: true, underline: { style: 'dbl' },
+      hyperlink: { url: 'https://example.org', tooltip: 'web' }, valign: 'top' });
+  assert.deepEqual([t.rect.cx, t.rect.cy], [6096000, 3429000]);
+  assert.deepEqual(t.grid, [2743200]);
+  const cell = t.rows[0].cells[0];
+  assert.equal(cell.anchor, 't');
+  const format = { sz: 1600, b: true, i: true, u: 'dbl', link: { url: 'https://example.org', tooltip: 'web' } };
+  assert.deepEqual(cell.paragraphs[0].runs, [
+    { ...format, text: 'A' }, { ...format, text: 'B', color: { rgb: 'FFFFFF' } },
+  ]);
 });

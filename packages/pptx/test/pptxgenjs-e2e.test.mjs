@@ -698,3 +698,28 @@ test('a rejected non-text placeholder fill leaves the slide writable with or wit
     assert.doesNotMatch(xml, /Rejected/);
   }
 });
+
+test('M2 table spans, heights, fills, formatting and links reach the package', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const deck = new PptxGenJS();
+  deck.addSlide().addTable([
+    [{ text: [
+      { text: 'next', options: { hyperlink: { slide: 2 }, bold: true } },
+      { text: 'web', options: { hyperlink: { url: 'https://example.org/' }, italic: true, fontSize: 18 } },
+    ], options: { colspan: 2, rowspan: 2, fill: 'ABCDEF', valign: 'bottom' } }, 'top'],
+    ['last'],
+  ], { w: 6, h: 2, rowH: [0.25, 0.5], fontSize: 14, fontFace: 'Arial', color: '112233',
+    align: 'right', margin: 3, fill: { color: 'accent1' }, valign: 'middle', border: { pt: 2 } });
+  deck.addSlide();
+  const zip = new PizZip(await deck.write({ outputType: 'uint8array' }));
+  const xml = zip.file('ppt/slides/slide1.xml').asText();
+  for (const token of ['cx="5486400"', 'cy="1828800"', 'w="1828800"', 'h="228600"', 'h="457200"',
+    'gridSpan="2"', 'rowSpan="2"', 'hMerge=', 'vMerge=', 'anchor="b"', 'anchor="ctr"', 'ABCDEF', 'accent1',
+    'sz="1400"', 'sz="1800"', 'Arial', '112233', 'algn="r"', 'marL="38100"', 'w="25400"', 'last', 'next', 'web']) {
+    assert.ok(xml.includes(token), token);
+  }
+  assert.equal(xml.match(/<a:hlinkClick\b/g).length, 2);
+  const rels = zip.file('ppt/slides/_rels/slide1.xml.rels').asText();
+  assert.match(rels, /slide2\.xml/);
+  assert.ok(rels.includes('https://example.org/'));
+});

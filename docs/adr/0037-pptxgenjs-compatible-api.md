@@ -1564,3 +1564,29 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
 - Table cells accept the paragraph fields of shapes, but run links in cells
   are refused with `UnsupportedInUnit` until M2 (targets are resolved for
   shapes only).
+
+### M2 unit 1 — addTable (continuation of M1 unit 11)
+
+The v1 plan retains the heading form. Each row lists the cells starting in
+it, skipping positions covered by earlier spans. Optional cell fields are
+`colspan` and `rowspan` (1–1000, default 1), `anchor` (DrawingML vertical
+alignment), and `fill` (RGB or scheme color without alpha). Paragraphs use
+the existing run font and link fields. JS resolves table, cell and run
+defaults in that order. The default font size remains 12 pt. Without
+`rowH`, an explicit height is divided across rows, otherwise row heights
+are zero. Frame dimensions remain independent of grid and row totals.
+
+JS rejects unknown keys (including autoPage), unsupported border types
+and fill transparency with `UNSUPPORTED_OPTION`. It requires one height per
+row for array rowH, a complete rectangular grid, and at most 1000 rows
+and columns. Invalid sizes, overlaps and gaps raise `INVALID_VALUE`.
+Rust checks the compact grid independently and reports `InvalidPlan`,
+`ValueOutOfRange` or `LinkSlideNotFound` with the original cell index.
+Slide links use the completed deck, including forward targets.
+
+Known differences include strict array lengths and span bounds, the M1
+shared-edge check between adjacent entries in the same row, and solid or
+absent cell borders only. Top and bottom borders are independent across
+rows via `set_cell_edge`. Merged cells use the public writer's canonical
+merge markup. Table-level italic and hyperlink also serve as defaults in
+this facade, extending the inheritance list in src/gen-xml.ts:302-304.

@@ -123,23 +123,35 @@ export interface SlideNumberOptions {
   readonly valign?: 'top' | 'middle' | 'bottom';
 }
 export interface TableBorder {
+  type?: 'solid' | 'none';
   pt?: number | string;
   color?: string;
 }
-export interface TableCellOptions {
-  color?: string;
-  margin?: number;
-  align?: 'left' | 'center' | 'right';
-  border?: [TableBorder | null | 0, TableBorder | null | 0, TableBorder | null | 0, TableBorder | null | 0];
+interface TableFont extends Omit<Style, 'align' | 'transparency'> {
+  hyperlink?: HyperlinkOptions;
+}
+interface TableFormat extends TableFont {
+  fill?: string | { color: string };
+  valign?: 'top' | 'middle' | 'center' | 'bottom' | 'btm' | 'c' | 'm';
+  margin?: number | [number, number, number, number];
+  align?: Style['align'];
+  border?: TableBorder | [TableBorder | null | 0, TableBorder | null | 0, TableBorder | null | 0, TableBorder | null | 0];
+}
+export interface TableCellOptions extends TableFormat {
+  colspan?: number;
+  rowspan?: number;
 }
 export interface TableCell {
-  text: string;
+  text: string | number | { text: string | number; options?: TableFont & { breakLine?: boolean } }[];
   options?: TableCellOptions;
 }
-export interface TableOptions {
+export interface TableOptions extends TableFormat {
   x?: Coordinate;
   y?: Coordinate;
-  colW?: number[];
+  w?: Coordinate;
+  h?: Coordinate;
+  colW?: number | number[];
+  rowH?: number | number[];
 }
 export interface Slide {
   hidden: boolean;
@@ -147,7 +159,7 @@ export interface Slide {
   slideNumber: SlideNumberOptions | null;
   addText(text: string | number | TextRun[], options?: TextOptions): this;
   addShape(name: string, options?: ShapeOptions): this;
-  addTable(rows: TableCell[][], options?: TableOptions): this;
+  addTable(rows: (TableCell | string | number)[][], options?: TableOptions): this;
   addImage(options: ImageOptions): this;
   addNotes(text: string): this;
 }

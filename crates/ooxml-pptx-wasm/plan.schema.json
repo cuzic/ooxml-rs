@@ -1793,7 +1793,7 @@
       ]
     },
     "Table": {
-      "description": "A table object. The shape is the M2 one restricted to one row: M2 widens\nvalidation (several rows, spans, fills) without changing this format.",
+      "description": "Rows contain only span origins. Covered positions are implicit.",
       "type": "object",
       "properties": {
         "kind": {
@@ -1865,6 +1865,46 @@
         },
         "borders": {
           "$ref": "#/$defs/CellBorders"
+        },
+        "colspan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_1_1000"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rowspan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_1_1000"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "anchor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Token_TextAnchoringTypeValues"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1935,6 +1975,11 @@
         "w",
         "solid"
       ]
+    },
+    "Number_1_1000": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000
     }
   }
 }
