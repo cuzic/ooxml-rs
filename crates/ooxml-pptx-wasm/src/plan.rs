@@ -49,6 +49,8 @@ impl<'de, const MIN: i64, const MAX: i64> Deserialize<'de> for Number<MIN, MAX> 
 type Coordinate = Number<{-27_273_042_329_600}, 27_273_042_316_900>;
 type Extent = Number<0, 27_273_042_316_900>;
 type SlideSize = Number<914_400, 51_206_400>;
+type Rotation = Number<{-2_147_483_648}, 2_147_483_647>;
+type FixedAngle = Number<0, 21_599_999>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,6 +59,8 @@ pub struct Plan {
     pub base: Option<Base>,
     pub created: String,
     pub presentation: Settings,
+    #[serde(default)]
+    pub sections: Vec<NewSection>,
     pub slides: Vec<Slide>,
 }
 
@@ -102,11 +106,62 @@ pub struct Props {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct NewSection {
+    pub title: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Slide {
     pub layout: Layout,
     pub hidden: bool,
+    pub background: Option<Background>,
+    pub slide_number: Option<SlideNumber>,
     pub notes: Option<String>,
+    pub section: Option<SlideSection>,
     pub objects: Vec<Shape>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "lowercase")]
+pub enum Background {
+    Solid(Color),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlideNumber {
+    pub rect: BoxRect,
+    pub align: Token<dml::TextAlignmentTypeValues>,
+    #[serde(default)]
+    pub body: SlideNumberBody,
+    #[serde(default)]
+    pub run: SlideNumberRun,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlideNumberBody {
+    pub anchor: Option<Token<dml::TextAnchoringTypeValues>>,
+    pub insets: Option<[Number<0, 2_147_483_647>; 4]>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlideNumberRun {
+    pub sz: Option<Number<100, 400_000>>,
+    pub b: Option<bool>,
+    pub color: Option<Color>,
+    pub font: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlideSection {
+    #[serde(rename = "new")]
+    pub new_index: Option<usize>,
+    pub existing: Option<usize>,
+    pub name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -130,11 +185,16 @@ pub struct Shape {
     pub kind: String,
     pub name: Option<String>,
     pub rect: Option<BoxRect>,
+    pub rot: Option<Rotation>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
     pub geometry: Option<Geometry>,
     pub text_box: Option<bool>,
     pub placeholder: Option<Placeholder>,
     pub fill: Option<Fill>,
     pub line: Option<Line>,
+    pub link: Option<Link>,
+    pub shadow: Option<Shadow>,
     #[serde(default)]
     pub body: Body,
     pub paragraphs: Vec<Paragraph>,
@@ -153,6 +213,7 @@ pub struct BoxRect {
 #[serde(deny_unknown_fields)]
 pub struct Geometry {
     pub preset: Token<dml::ShapeTypeValues>,
+    pub adj: Option<Vec<(String, i64)>>,
 }
 
 #[derive(Deserialize)]
@@ -174,6 +235,54 @@ pub enum Fill {
 pub struct Line {
     pub w: Number<0, 20_116_800>,
     pub solid: Color,
+    pub dash: Option<Token<dml::PresetLineDashValues>>,
+    pub head: Option<Token<dml::LineEndValues>>,
+    pub tail: Option<Token<dml::LineEndValues>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shadow {
+    Outer(ShadowBody),
+    Inner(ShadowBody),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShadowBody {
+    pub blur: Extent,
+    pub distance: Extent,
+    pub direction: FixedAngle,
+    pub color: ShadowColor,
+    pub alpha: Number<0, 100_000>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShadowColor {
+    pub rgb: String,
+}
+
+impl ShadowColor {
+    pub fn spec(&self, path: &str) -> Result<ColorSpec> {
+        Ok(ColorSpec { color: hex_color(&format!("{path}/rgb"), &self.rgb)?, transforms: vec![] })
+    }
+}
+
+fn hex_color(path: &str, s: &str) -> Result<WriteColor> {
+    if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(invalid(path, "expected six hex digits"));
+    }
+    let [_, r, g, b] = u32::from_str_radix(s, 16).unwrap().to_be_bytes();
+    Ok(WriteColor::Rgb([r, g, b]))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Link {
+    pub url: Option<String>,
+    pub slide: Option<i64>,
+    pub tooltip: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -187,13 +296,7 @@ pub struct Color {
 impl Color {
     pub fn spec(&self, path: &str) -> Result<ColorSpec> {
         let color = match (&self.rgb, self.scheme) {
-            (Some(s), None) => {
-                if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return Err(invalid(&format!("{path}/rgb"), "expected six hex digits"));
-                }
-                let [_, r, g, b] = u32::from_str_radix(s, 16).unwrap().to_be_bytes();
-                WriteColor::Rgb([r, g, b])
-            }
+            (Some(s), None) => hex_color(&format!("{path}/rgb"), s)?,
             (None, Some(s)) => WriteColor::Scheme(s.0),
             _ => return Err(invalid(path, "expected exactly one of rgb and scheme")),
         };
@@ -316,6 +419,7 @@ pub struct Run {
     pub u: Option<Token<dml::TextUnderlineValues>>,
     pub color: Option<Color>,
     pub font: Option<String>,
+    pub link: Option<Link>,
 }
 
 fn pointer(path: &str, key: &str) -> String {
@@ -336,7 +440,11 @@ fn check_json(value: &serde_json::Value, path: &str) -> Result<()> {
             }
         }
         Value::Array(items) => {
-            if !matches!(path.rsplit('/').next(), Some("slides" | "objects" | "paragraphs" | "runs" | "insets" | "tabStops")) {
+            let mut parts = path.rsplit('/');
+            let last = parts.next();
+            // Geometry adjustments are pairs: [["adj", 16667]].
+            let pair = parts.next() == Some("adj") && last.is_some_and(|s| !s.is_empty());
+            if !(pair || matches!(last, Some("slides" | "sections" | "objects" | "paragraphs" | "runs" | "insets" | "adj" | "tabStops"))) {
                 return Err(invalid(path, "unexpected array"));
             }
             for (i, child) in items.iter().enumerate() {

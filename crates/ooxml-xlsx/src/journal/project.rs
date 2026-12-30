@@ -681,8 +681,12 @@ fn sheet_items(
             .any(|row| attr(row, "r").is_none() || row.elements().any(|c| attr(c, "r").is_none()))
     {
         let mut t = tree(root);
-        drop_children(&mut t, &["dimension"]);
+        // ADR-0039 D: `cols` by content like the modelled path, since a column style may be a session `xf`
+        drop_children(&mut t, &["dimension", "cols"]);
         m.insert(format!("{part}/tree"), format!("{t:?}"));
+        if let Some(cols) = cols_model(root, styles) {
+            m.insert(format!("{part}/cols"), cols);
+        }
         return;
     }
     if let Some(sd) = local(root, "sheetData") {

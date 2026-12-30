@@ -667,10 +667,36 @@
       "history": []
     },
     {
+      "id": "pg1",
+      "spec": "docs/tasks/pg1.md",
+      "depends_on": [],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx --all-targets --all-features -- -D warnings",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx/src/write/table.rs",
+        "crates/ooxml-pptx/src/lib.rs",
+        "crates/ooxml-pptx/tests/**",
+        "docs/adr/0013-pptx-phase1b-tables-and-smartart.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
       "id": "m1u11",
       "spec": "docs/tasks/m1u11.md",
       "depends_on": [
-        "m1u3"
+        "m1u3",
+        "pg1"
       ],
       "targets": [
         "muse",

@@ -778,6 +778,37 @@ impl Workbook {
         let setup = ooxml_xlsx::PageSetup { orientation, paper_size, scale, fit_to_width, fit_to_height, fit_to_page };
         self.on_sheet(py, &sheet, |j| j.set_page_setup(sheet.as_ref(), &setup))
     }
+
+    // ADR-0039 D: row and column default styles from one group; `group` is font, fill, border,
+    // alignment, protection or number_format (its code in `code`). 1-based rows and columns.
+    #[pyo3(signature = (sheet, row, group, code=None, **fields))]
+    fn set_row_style(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, group: &str, code: Option<String>, fields: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+        let (sheet, row, style) = (SheetArg::parse(sheet)?, row_arg(py, row)?, line_style_arg(group, code, fields)?);
+        self.on_sheet(py, &sheet, |j| j.set_row_style(sheet.as_ref(), row, &style))
+    }
+
+    // ADR-0039 D: as `set_row_style` for columns `first..=last`.
+    #[pyo3(signature = (sheet, first, last, group, code=None, **fields))]
+    #[allow(clippy::too_many_arguments)]
+    fn set_column_style(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, first: &Bound<'_, PyAny>, last: &Bound<'_, PyAny>, group: &str, code: Option<String>, fields: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+        let (sheet, first, last) = (SheetArg::parse(sheet)?, column_arg(py, first)?, column_arg(py, last)?);
+        let style = line_style_arg(group, code, fields)?;
+        self.on_sheet(py, &sheet, |j| j.set_column_style(sheet.as_ref(), first, last, &style))
+    }
+
+    // ADR-0039 D: the row's default style as a `cell_styles` dict, or None without one.
+    fn row_style<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>, row: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let (sheet, row) = (SheetArg::parse(sheet)?, row_arg(py, row)?);
+        let st = self.on_sheet(py, &sheet, |j| j.row_style(sheet.as_ref(), row))?;
+        crate::cell_styles::to_py(py, &st)
+    }
+
+    // ADR-0039 D: the column's default style as a `cell_styles` dict, or None without one.
+    fn column_style<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>, column: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let (sheet, col) = (SheetArg::parse(sheet)?, column_arg(py, column)?);
+        let st = self.on_sheet(py, &sheet, |j| j.column_style(sheet.as_ref(), col))?;
+        crate::cell_styles::to_py(py, &st)
+    }
 }
 
 impl Workbook {
@@ -1088,4 +1119,47 @@ fn gradient_arg(v: &Bound<'_, PyAny>) -> PyResult<Fill> {
         })
         .collect::<PyResult<Vec<_>>>()?;
     Ok(Fill::Gradient { geometry, stops })
+}
+
+// ADR-0039 D: one style patch for a row or column from its group name and fields.
+fn line_style_arg(group: &str, code: Option<String>, fields: Option<&Bound<'_, PyDict>>) -> PyResult<ooxml_xlsx::LineStyle> {
+    use ooxml_xlsx::LineStyle as L;
+    Ok(match group {
+        "number_format" => L::NumFormat(code.ok_or_else(|| PyTypeError::new_err("number_format needs a code"))?),
+        "font" => {
+            let (mut font, name, size) = font_parts(fields, true)?;
+            let mut declared = if font.condense { DECLARED_FONT_CONDENSE } else { 0 } | if font.extend { DECLARED_FONT_EXTEND } else { 0 };
+            if let Some(name) = name {
+                (font.name, declared) = (name, declared | DECLARED_FONT_NAME);
+            }
+            if let Some(size) = size {
+                (font.size, declared) = (font_size(size)?, declared | DECLARED_FONT_SIZE);
+            }
+            L::DeclaredFont(DeclaredFont { font, fields: declared })
+        }
+        "fill" => L::Fill(fill_arg(fields)?),
+        "border" => L::Border(border_arg(fields)?),
+        "alignment" => {
+            let mut a = Alignment { horizontal: None, vertical: None, rotation: None, wrap: false, indent: None, shrink: false, reading_order: None };
+            for (k, v) in fields_of(fields, &["horizontal", "vertical", "wrap_text", "shrink_to_fit", "indent", "text_rotation"])? {
+                match k.as_str() {
+                    "horizontal" => a.horizontal = v.extract()?,
+                    "vertical" => a.vertical = v.extract()?,
+                    "wrap_text" => a.wrap = v.extract::<Option<bool>>()?.unwrap_or(false),
+                    "shrink_to_fit" => a.shrink = v.extract::<Option<bool>>()?.unwrap_or(false),
+                    "indent" => a.indent = v.extract()?,
+                    _ => a.rotation = v.extract()?,
+                }
+            }
+            L::Alignment(a)
+        }
+        "protection" => {
+            let (mut locked, mut hidden) = (true, false);
+            for (k, v) in fields_of(fields, &["locked", "hidden"])? {
+                if k == "locked" { locked = v.extract()? } else { hidden = v.extract()? }
+            }
+            L::Protection(ooxml_xlsx::Protection { locked, hidden })
+        }
+        g => return Err(PyValueError::new_err(format!("unknown style group {g:?}"))),
+    })
 }

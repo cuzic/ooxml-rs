@@ -18,6 +18,10 @@ pptxgenjs = ["dep:ooxml-core", "dep:ooxml-schema", "dep:serde", "dep:serde_path_
 name = "plan"
 required-features = ["pptxgenjs"]
 
+[[test]]
+name = "background_slide_number"
+required-features = ["pptxgenjs"]
+
 [dependencies]
 ooxml-core = { optional = true, workspace = true }
 ooxml-schema = { optional = true, workspace = true, features = ["pml", "dml"] }

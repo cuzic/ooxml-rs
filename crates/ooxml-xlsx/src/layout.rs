@@ -1988,3 +1988,83 @@ impl Worksheet<'_> {
             .collect())
     }
 }
+
+// ADR-0039 D: row and column styles from a style patch (never an index).
+
+/// One style-only patch for a row's or column's default format (ADR-0039 D): the groups a
+/// cell patch takes. No named style and no `xf` index (ADR-0024 F12).
+#[derive(Clone, Debug)]
+pub enum LineStyle {
+    NumFormat(String),
+    Font(crate::Font),
+    DeclaredFont(crate::DeclaredFont),
+    Fill(crate::Fill),
+    Border(crate::Border),
+    Alignment(crate::Alignment),
+    Protection(crate::Protection),
+}
+
+impl LineStyle {
+    pub(crate) fn request(&self) -> crate::registry::styles::StyleRequest {
+        use crate::registry::styles::StyleRequest as R;
+        match self {
+            LineStyle::NumFormat(c) => R::NumFormatOnly(crate::registry::format::NumFormat::Code(c.clone())),
+            LineStyle::Font(f) => R::FontOnly(Box::new(f.clone())),
+            LineStyle::DeclaredFont(f) => R::DeclaredFontOnly(Box::new(f.clone())),
+            LineStyle::Fill(f) => R::FillOnly(f.clone()),
+            LineStyle::Border(b) => R::BorderOnly(Box::new(b.clone())),
+            LineStyle::Alignment(a) => R::AlignmentOnly(a.clone()),
+            LineStyle::Protection(p) => R::ProtectionOnly(*p),
+        }
+    }
+}
+
+impl Worksheet<'_> {
+    /// Patches the row's default format (`s`, `customFormat="1"`) with `style`, planned against
+    /// the row's current format (0 without `customFormat`). Cells already in the row keep their
+    /// own style. `Err` changes nothing.
+    pub fn set_row_style(&mut self, row: u32, style: &LineStyle) -> Result<()> {
+        self.wb.check_editable()?;
+        if row >= MAX_ROWS {
+            return Err(setting("row", format!("{row} is beyond the sheet")));
+        }
+        let current = self.row_style_index(row)?.unwrap_or(0);
+        let (ids, plan) = self.wb.plan_line_styles(&[(style.request(), current)])?;
+        self.wb.set_row(self.sheet, row, RowEdit::Style(ids[0]))?;
+        self.wb.apply_style_plan(plan)
+    }
+
+    /// Patches the default format of columns `first..=last` (0-based) with `style`, each column
+    /// against its own current format; a range over columns with different formats splits as
+    /// `set_column_style_index` does. Cells already in the columns keep their own style.
+    pub fn set_column_style(&mut self, first: u32, last: u32, style: &LineStyle) -> Result<()> {
+        self.wb.check_editable()?;
+        if first > last || last >= MAX_COLS {
+            return Err(setting("columns", format!("{first}..={last} is not a column range")));
+        }
+        // runs of equal current format, read before anything changes
+        let mut runs: Vec<(u32, u32, u32)> = Vec::new();
+        for c in first..=last {
+            let cur = self.column_style_index(c)?;
+            match runs.last_mut() {
+                Some(r) if r.2 == cur && r.1 + 1 == c => r.1 = c,
+                _ => runs.push((c, c, cur)),
+            }
+        }
+        let mut distinct: Vec<u32> = runs.iter().map(|r| r.2).collect();
+        distinct.sort_unstable();
+        distinct.dedup();
+        let reqs: Vec<_> = distinct.iter().map(|&cur| (style.request(), cur)).collect();
+        let (ids, plan) = self.wb.plan_line_styles(&reqs)?;
+        let mut plan = Some(plan);
+        for (a, b, cur) in runs {
+            let s = ids[distinct.binary_search(&cur).expect("listed")];
+            self.wb.set_columns(self.sheet, a, b, ColEdit::Style(s))?;
+            // the first run succeeded, so the registry change can no longer be orphaned
+            if let Some(p) = plan.take() {
+                self.wb.apply_style_plan(p)?;
+            }
+        }
+        Ok(())
+    }
+}
