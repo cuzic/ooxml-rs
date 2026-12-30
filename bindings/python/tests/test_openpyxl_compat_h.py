@@ -120,7 +120,7 @@ def test_merged_non_anchor_refused_and_reads_none():
 
 @pytest.mark.parametrize(
     "bad",
-    [Hyperlink(ref="", target="https://a.example/", location="X!A1"), Hyperlink(ref=""), Hyperlink(ref="", target="https://a.example/", id="rId1")],
+    [Hyperlink(ref="", target="rel/file.xlsx", location="X!A1"), Hyperlink(ref=""), Hyperlink(ref="", target="https://a.example/", id="rId1")],
 )
 def test_unsupported_forms_change_nothing(bad):
     wb = Workbook()
@@ -148,3 +148,57 @@ def test_structural_edit_moves_the_link():  # § 10: the native keeps the link w
     ws.insert_rows(1)
     assert ws["A3"].hyperlink.target == "https://example.com/m"
     assert ws["A2"].hyperlink is None
+
+
+def test_formula_cell_keeps_formula():  # B1: upstream fills only `_value is None`
+    wb = Workbook()
+    ws = wb.active
+    ws["B1"] = "=A1*2"
+    ws["B1"].hyperlink = "https://example.com/"
+    assert ws["B1"].value == "=A1*2"
+    assert ws["B1"].hyperlink.target == "https://example.com/"
+
+
+def test_hash_target_is_an_internal_link():  # M1
+    wb = Workbook()
+    ws = wb.active
+    wb.create_sheet("Sheet2")
+    ws["A1"].hyperlink = "#Sheet2!A1"
+    assert ws["A1"].value == "#Sheet2!A1"  # upstream's value is the target as given
+    h = _reload(wb).active["A1"].hyperlink
+    assert (h.target, h.location) == (None, "Sheet2!A1")
+
+
+def test_none_inside_range_link_refused():  # M2
+    wb = _with_range_link("A1:A3")
+    ws = wb.active
+    before = _bytes(wb)
+    with pytest.raises(UnsupportedFeatureError):
+        ws["A2"].hyperlink = None
+    assert _bytes(wb) == before
+
+
+def test_fragment_split_and_copy_of_a_read_link():  # m2, m3
+    wb = Workbook()
+    ws = wb.active
+    ws["A1"].hyperlink = "https://example.com/p#sec"
+    h = ws["A1"].hyperlink
+    assert (h.target, h.location) == ("https://example.com/p", "sec")
+    ws["B1"].hyperlink = h
+    h2 = ws["B1"].hyperlink
+    assert (h2.target, h2.location, h2.ref) == ("https://example.com/p", "sec", "B1")
+
+
+def test_malformed_ref_elsewhere_does_not_break_reads():  # n1
+    wb = Workbook()
+    wb.active["A1"].hyperlink = "https://example.com/a"
+    src = _bytes(wb)
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(src)) as zi, zipfile.ZipFile(out, "w") as zo:
+        for n in zi.namelist():
+            d = zi.read(n)
+            if n == "xl/worksheets/sheet1.xml":
+                d = d.replace(b"</hyperlinks>", b'<hyperlink ref="ZZZ"/></hyperlinks>')
+            zo.writestr(n, d)
+    ws = load_workbook(io.BytesIO(out.getvalue())).active
+    assert ws["A1"].hyperlink.target == "https://example.com/a"

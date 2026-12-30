@@ -372,3 +372,12 @@ upstream = "worksheet/_writer.py write_hyperlinks; cell/cell.py L245-246"
 "cached|Sheet|cells|A2|dt" = "<absent>"
 "cached|Sheet|cells|A2|nf" = "<absent>"
 "cached|Sheet|cells|A2|v" = "<absent>"
+
+[[difference]]
+case = "c95_hyperlink_hash_forms"
+reason = "'#Sheet2!A1' is an internal link with a location, and a URL's '#fragment' is split into location (Excel's form); upstream writes one relationship target (ADR-0039 M3 H)"
+upstream = "worksheet/_writer.py write_hyperlinks (target as given)"
+
+[difference.expect]
+"record|1|A1" = [{ "$null" = true }, "Sheet2!A1"]
+"record|2|A2" = ["https://example.com/p", "sec"]

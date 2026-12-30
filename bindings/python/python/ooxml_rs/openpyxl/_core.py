@@ -295,24 +295,37 @@ class Cell:
         native, r, c = ws._wb._native, self._row, self._col
         try:
             if value is None:
-                native.remove_hyperlink(ws._name, r, c)
+                try:
+                    native.remove_hyperlink(ws._name, r, c)
+                except OoxmlError as e:
+                    if e.kind == "HyperlinkOverlap":
+                        raise unsupported("Cell.hyperlink = None inside a multi-cell link range") from e
+                    raise
                 return
             if not isinstance(value, Hyperlink):
                 value = Hyperlink(ref="", target=value)
-            if value.id is not None or (value.target is None) == (value.location is None):
-                raise unsupported("Cell.hyperlink with an id, or with both or neither of target and location")
-            text = value.target if value.target is not None else value.location
-            for f in (text, value.display, value.tooltip):
+            if value.id is not None or (value.target is None and value.location is None):
+                raise unsupported("Cell.hyperlink with an id, or with neither target nor location")
+            for f in (value.target, value.location, value.display, value.tooltip):
                 if f is not None and not isinstance(f, str):
                     raise TypeError("expected <class 'str'>")
-            if value.location is not None:
-                kind = "location"
+            fill = value.target if value.target is not None else value.location  # upstream: `val.target or val.location`
+            target, location = value.target, value.location
+            if target is not None and target.startswith("#") and location is None:
+                target, location = None, target[1:]  # an in-workbook jump, as Excel opens it (§ 10)
+            if target is None:
+                kind, text = "location", location
             else:
-                m = _SCHEME.match(text)
+                m = _SCHEME.match(target)
                 kind = "url" if m and len(m.group(1)) > 1 else "file"  # a drive letter is not a scheme
+                text = target
+                if location is not None:
+                    if kind != "url":
+                        raise unsupported("Cell.hyperlink with a file target and a location")
+                    text = f"{target}#{location}"  # the native splits the fragment off again
             value.ref = self.coordinate  # upstream sets the ref at the assignment
             try:
-                native.set_hyperlink(ws._name, r, c, kind, text, value.display, value.tooltip)
+                native.set_hyperlink(ws._name, r, c, kind, text, value.display, value.tooltip, fill)
             except OoxmlError as e:
                 if e.kind == "HyperlinkOverlap":
                     raise unsupported("Cell.hyperlink inside a multi-cell link range") from e
@@ -326,7 +339,10 @@ class Cell:
             self._guard()
             r, c = self._row, self._col
             for d in self._ws._wb._native.hyperlinks(self._ws._name):
-                c1, r1, c2, r2 = range_boundaries(d["ref"])
+                try:
+                    c1, r1, c2, r2 = range_boundaries(d["ref"])
+                except (ValueError, TypeError):  # a malformed ref elsewhere in the file
+                    continue
                 if r1 <= r <= r2 and c1 <= c <= c2:
                     return Hyperlink(ref=d["ref"], location=d["location"], tooltip=d["tooltip"], display=d["display"], target=d["target"])
             return None

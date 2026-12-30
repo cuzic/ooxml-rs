@@ -900,11 +900,11 @@ impl Workbook {
     }
 
     // ADR-0039 M3 H: sets one cell's link (`kind` is "url", "file" or "location") and replaces its own link.
-    #[pyo3(signature = (sheet, row, column, kind, text, display=None, tooltip=None))]
+    #[pyo3(signature = (sheet, row, column, kind, text, display=None, tooltip=None, fill=None))]
     #[allow(clippy::too_many_arguments)]
     fn set_hyperlink(
         &self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>, kind: &str, text: String,
-        display: Option<String>, tooltip: Option<String>,
+        display: Option<String>, tooltip: Option<String>, fill: Option<String>,
     ) -> PyResult<()> {
         let sheet = SheetArg::parse(sheet)?;
         let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
@@ -914,7 +914,7 @@ impl Workbook {
             "location" => ooxml_xlsx::Link::Location(text),
             _ => return Err(PyValueError::new_err("kind is url, file or location")),
         };
-        self.on_sheet(py, &sheet, |j| j.set_hyperlink(sheet.as_ref(), at, &link, display.as_deref(), tooltip.as_deref()))
+        self.on_sheet(py, &sheet, |j| j.set_hyperlink(sheet.as_ref(), at, &link, display.as_deref(), tooltip.as_deref(), fill.as_deref()))
     }
 
     // ADR-0039 M3 H: removes the link whose ref is exactly the cell (a no-op without one).

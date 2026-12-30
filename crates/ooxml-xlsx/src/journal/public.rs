@@ -794,19 +794,23 @@ impl Journal {
     /// Sets the hyperlink of one cell, replacing a link whose `ref` is exactly that cell, as one
     /// call. A link whose `ref` covers more cells is [`Error::HyperlinkOverlap`]; a non-anchor
     /// cell of a merge is [`Error::MergedCell`]. An empty cell gets the link's target or location
-    /// as its text in the same call (as openpyxl). A refusal changes nothing.
+    /// as its text in the same call (as openpyxl): `fill`, else the link's own text; a cell with a
+    /// formula is not empty. A refusal changes nothing.
     pub fn set_hyperlink(
         &mut self, sheet: SheetRef<'_>, cell: CellIndex, link: &crate::Link, display: Option<&str>, tooltip: Option<&str>,
+        fill: Option<&str>,
     ) -> Result<()> {
         let sheet = self.resolve(sheet)?;
         let empty = self.run(|j| {
             j.with_sheet(sheet, |w| match w.cell(cell.row, cell.col)? {
                 None => Ok(true),
-                Some(c) => Ok(matches!(c.value()?, crate::CellValue::Empty)),
+                Some(c) => Ok(matches!(c.value()?, crate::CellValue::Empty) && c.formula().is_none()),
             })
         })?;
-        let text = empty.then(|| match link {
-            crate::Link::Url(t) | crate::Link::File(t) | crate::Link::Location(t) => t.clone(),
+        let text = empty.then(|| {
+            fill.map_or_else(|| match link {
+                crate::Link::Url(t) | crate::Link::File(t) | crate::Link::Location(t) => t.clone(),
+            }, str::to_owned)
         });
         let had = self.exact_link(sheet, cell)?;
         let opts = crate::LinkOptions { display: display.map(str::to_owned), tooltip: tooltip.map(str::to_owned), text };
@@ -819,9 +823,20 @@ impl Journal {
         })
     }
 
-    /// Removes the link whose `ref` is exactly `cell`; a no-op without one.
+    /// Removes the link whose `ref` is exactly `cell`; a no-op without one. A multi-cell link that
+    /// contains the cell is [`Error::HyperlinkOverlap`] (nothing changes).
     pub fn remove_hyperlink(&mut self, sheet: SheetRef<'_>, cell: CellIndex) -> Result<()> {
         let sheet = self.resolve(sheet)?;
+        let links = self.run(|j| j.with_sheet(sheet, |w| w.hyperlinks()))?;
+        for l in &links {
+            if let Ok(r) = CellRange::parse(&l.range)
+                && r.first != r.last
+                && (r.first.row..=r.last.row).contains(&cell.row)
+                && (r.first.col..=r.last.col).contains(&cell.col)
+            {
+                return Err(Error::HyperlinkOverlap { range: cell.to_string(), existing: l.range.clone() });
+            }
+        }
         if self.exact_link(sheet, cell)? {
             self.append(sheet, OpKind::Barrier { range: Some(cell.to_string()), call: BarrierCall::RemoveHyperlink })?;
         }
@@ -859,8 +874,8 @@ mod m3_h_tests {
     fn set_replaces_and_fills_empty_cell_in_one_call() {
         let mut j = jn();
         let s = SheetRef::Index(0);
-        j.set_hyperlink(s, at("A1"), &url("https://a.example/"), None, Some("tip")).unwrap();
-        j.set_hyperlink(s, at("A1"), &url("https://b.example/"), Some("shown"), None).unwrap();
+        j.set_hyperlink(s, at("A1"), &url("https://a.example/"), None, Some("tip"), None).unwrap();
+        j.set_hyperlink(s, at("A1"), &url("https://b.example/"), Some("shown"), None, None).unwrap();
         let links = j.hyperlinks(s).unwrap();
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].target.as_deref(), Some("https://b.example/"));
@@ -877,7 +892,7 @@ mod m3_h_tests {
         let before = j.to_bytes().unwrap();
         j.remove_hyperlink(s, at("A1")).unwrap();
         assert_eq!(j.to_bytes().unwrap(), before);
-        j.set_hyperlink(s, at("B2"), &Link::Location("Sheet1!A1".into()), None, None).unwrap();
+        j.set_hyperlink(s, at("B2"), &Link::Location("Sheet1!A1".into()), None, None, None).unwrap();
         j.remove_hyperlink(s, at("B2")).unwrap();
         assert!(j.hyperlinks(s).unwrap().is_empty());
     }
@@ -887,14 +902,39 @@ mod m3_h_tests {
         let mut j = jn();
         let s = SheetRef::Index(0);
         j.merge(s, CellRange::parse("C1:D2").unwrap(), false).unwrap();
-        j.set_hyperlink(s, at("A1"), &url("https://a.example/"), None, None).unwrap();
+        j.set_hyperlink(s, at("A1"), &url("https://a.example/"), None, None, None).unwrap();
         let before = j.to_bytes().unwrap();
         // non-anchor merged cell, bad URL (after the old link was removed in the same call)
-        assert!(matches!(j.set_hyperlink(s, at("D2"), &url("https://x.example/"), None, None), Err(Error::MergedCell { .. })));
-        assert!(j.set_hyperlink(s, at("A1"), &url("no scheme"), None, None).is_err());
+        assert!(matches!(j.set_hyperlink(s, at("D2"), &url("https://x.example/"), None, None, None), Err(Error::MergedCell { .. })));
+        assert!(j.set_hyperlink(s, at("A1"), &url("no scheme"), None, None, None).is_err());
         assert_eq!(j.to_bytes().unwrap(), before);
         assert_eq!(j.hyperlinks(s).unwrap().len(), 1);
         let _ = CellValue::Empty;
+    }
+
+    #[test]
+    fn formula_cell_keeps_its_formula_and_empty_cell_is_filled() {
+        let mut j = jn();
+        let s = SheetRef::Index(0);
+        j.write_cells(s, &[(at("B1"), CellWrite::Formula("A1*2"))]).unwrap();
+        j.set_hyperlink(s, at("B1"), &url("https://a.example/"), None, None, None).unwrap();
+        j.set_hyperlink(s, at("B2"), &url("https://a.example/"), None, None, Some("custom")).unwrap();
+        let r = format!("{:?}", j.read_range(s, CellRange::parse("B1:B2").unwrap(), &ReadOptions::default()).unwrap());
+        assert!(!r.contains("https://a.example/"), "{r}");
+        assert!(r.contains("custom"), "{r}");
+    }
+
+    #[test]
+    fn remove_inside_multi_cell_link_is_refused_untouched() {
+        let mut j = jn();
+        let s = SheetRef::Index(0);
+        j.append(0, OpKind::Barrier {
+            range: Some("A1:A3".into()),
+            call: BarrierCall::SetHyperlink(url("https://r.example/"), crate::LinkOptions::default()),
+        }).unwrap();
+        let before = j.to_bytes().unwrap();
+        assert!(matches!(j.remove_hyperlink(s, at("A2")), Err(Error::HyperlinkOverlap { .. })));
+        assert_eq!(j.to_bytes().unwrap(), before);
     }
 
     #[test]
@@ -907,7 +947,7 @@ mod m3_h_tests {
             call: BarrierCall::SetHyperlink(url("https://r.example/"), crate::LinkOptions::default()),
         }).unwrap();
         let before = j.to_bytes().unwrap();
-        assert!(matches!(j.set_hyperlink(s, at("A2"), &url("https://x.example/"), None, None), Err(Error::HyperlinkOverlap { .. })));
+        assert!(matches!(j.set_hyperlink(s, at("A2"), &url("https://x.example/"), None, None, None), Err(Error::HyperlinkOverlap { .. })));
         assert_eq!(j.to_bytes().unwrap(), before);
     }
 }

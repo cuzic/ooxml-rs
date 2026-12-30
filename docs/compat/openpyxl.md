@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=72, known=34, unsupported=0, fail=0 (total 106)
+pass=72, known=35, unsupported=0, fail=0 (total 107)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -91,6 +91,7 @@ pass=72, known=34, unsupported=0, fail=0 (total 106)
 | c80_hyperlink_internal | pass |  |
 | c81_hyperlink_replace_remove | pass |  |
 | c82_hyperlink_insert_rows | known | insert_rows moves the link with its cell in ooxml-rs; upstream leaves the link at the ref fixed at the assignment, and its loader then writes the target into th |
+| c95_hyperlink_hash_forms | known | '#Sheet2!A1' is an internal link with a location, and a URL's '#fragment' is split into location (Excel's form); upstream writes one relationship target (ADR-00 |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
