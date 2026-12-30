@@ -1,6 +1,6 @@
 # ADR-0041 — Move a block of cells (`move_range`, ADR-0024 P6)
 
-- Status: **Proposed** (2026-12-30, draft 8 after `0041-opus-review-round7.md`: the owner's answers of 2026-12-30, Q1 = (B) and Q2 = (A), and the Excel spike of § 2.6)
+- Status: **Accepted** (2026-12-30; owner answers of 2026-12-30, Q1 = (B) and Q2 = (A); Excel spike § 2.6; Opus review converged in `0041-opus-review-round8.md`)
 - Date: 2026-12-30
 - Repository baseline: `3f7df7fd`
 - Tracks [#876](https://github.com/cuzic/ooxml-rs/issues/876) (openpyxl compat M3, unit 8 "MR").
@@ -89,7 +89,7 @@ as Excel's cut does (references follow the cells they name); with `translate == 
 | a reference in a rewritten place is **partial with an edge inside** (§ 2.1 rule E) or under **implicit intersection** (rule I) | Excel rewrites such a reference by rules we do not reproduce (§ 2.6) |
 | a range or cell attribute (rule R-attr of § 2.2) would become `#REF!` | the attribute cannot hold `#REF!` |
 | a place of § 2.2 marked XX holds content on the moved sheet, or a place marked X would change | as ADR-0018 G1 |
-| a rewritten formula (any `translate`) that the lexer cannot read (`Lex`); `translate == true` and a translated reference leaves the sheet (`OffSheet`), or the translator or meets `NameCollision` (`formula/translate.rs` L12–17) | upstream raises `TranslatorError` above and left, and writes `A1048577` below and right: a known difference |
+| a rewritten formula (any `translate`) that the lexer cannot read (`Lex`); `translate == true` and a translated reference leaves the sheet (`OffSheet`), or the translator meets `NameCollision` (`formula/translate.rs` L12–17) | upstream raises `TranslatorError` above and left, and writes `A1048577` below and right: a known difference |
 
 The refusals every cell write and every ADR-0018 plan already make (ADR-0003 §3.3 iterative
 calculation, a cell index missing `r`, a notes drawing that is not XML, `mc:AlternateContent` in
@@ -368,7 +368,8 @@ Copies keep the current Q3 row.
    the test; **the spike's 16,800 references** (`spikes/adr-0041/cases.txt`, `out2.txt`) as a table:
    every F, X and U reference gives Excel's text, every E reference refuses `PartialReference`
    byte-identical; the spike's 3,360 whole-row/column references likewise; the named cases c1–c28 as
-   unit tests (c1 E4, c18 and c22's `@` cases refuse `ImplicitIntersection`). `translate=True` formulas are also compared
+   unit tests (c1 E4, c18 and c22's `@` cases refuse `ImplicitIntersection`; c11b E2 and the ten E
+   references of c25–c27 refuse `PartialReference`). `translate=True` formulas are also compared
    with openpyxl's `Translator` in the Python tests where § 2.3 agrees with it. Plus a table of cases
    over `S`/`D` shapes, each feature of 1.2 on a source cell, on a destination cell, and on both; each
    registry row of § 2.2 with R-f, R-a, R-n or R-attr has a case; every refusal of 1.4 byte-identical;
