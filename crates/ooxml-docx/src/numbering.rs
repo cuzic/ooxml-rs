@@ -201,6 +201,24 @@ pub enum ListTemplate {
     Decimal,
 }
 
+impl NumberFormat {
+    // shortcut: variant list is hand-kept next to the enum above; add new variants here too.
+    pub(crate) fn parse(s: &str) -> Option<Self> {
+        [Self::Decimal,Self::UpperRoman,Self::LowerRoman,Self::UpperLetter,Self::LowerLetter,Self::Ordinal,Self::CardinalText,Self::OrdinalText,Self::Hex,Self::Chicago,Self::IdeographDigital,Self::JapaneseCounting,Self::Aiueo,Self::Iroha,Self::DecimalFullWidth,Self::DecimalHalfWidth,Self::JapaneseLegal,Self::JapaneseDigitalTenThousand,Self::DecimalEnclosedCircle,Self::DecimalFullWidth2,Self::AiueoFullWidth,Self::IrohaFullWidth,Self::DecimalZero,Self::Bullet,Self::Ganada,Self::Chosung,Self::DecimalEnclosedFullstop,Self::DecimalEnclosedParen,Self::DecimalEnclosedCircleChinese,Self::IdeographEnclosedCircle,Self::IdeographTraditional,Self::IdeographZodiac,Self::IdeographZodiacTraditional,Self::TaiwaneseCounting,Self::IdeographLegalTraditional,Self::TaiwaneseCountingThousand,Self::TaiwaneseDigital,Self::ChineseCounting,Self::ChineseLegalSimplified].into_iter().find(|f| f.as_str() == s)
+    }
+}
+
+impl Document {
+    /// The `w:num/@w:numId` values of the numbering part in document order.
+    /// Empty without a numbering part (or when its relationship is ambiguous);
+    /// values that are not numbers are skipped. Read-only.
+    pub fn numbering_ids(&self) -> Vec<NumId> {
+        let Some(part) = self.numbering_part().ok().flatten() else { return vec![] };
+        let Some(doc) = self.pkg.parsed_part(&part) else { return vec![] };
+        doc.root().elements().filter(|n| n.is(w("num"))).filter_map(|n| numeric(n.attr(w("numId")))).collect()
+    }
+}
+
 fn direct<'a>(node: &'a RawNode, name: &'static str) -> Option<&'a RawNode> {
     node.elements().find(|child| child.is(w(name)))
 }
