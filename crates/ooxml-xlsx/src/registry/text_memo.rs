@@ -35,35 +35,35 @@ impl TextScan {
 pub(crate) struct TextMemo {
     entries: HashMap<SourceId, TextScan>,
     /// The `TextMemoByName` mutant: the source id each part's text was recorded under.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     by_name: HashMap<String, SourceId>,
 }
 
 impl TextMemo {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
         self.by_name.clear();
     }
 
     /// The number of entries of `archive`.
-    #[cfg(all(test, feature = "fault-injection"))]
+    #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
     pub(crate) fn entries_of(&self, archive: ooxml_core::ArchiveId) -> usize {
         self.entries.keys().filter(|k| k.archive() == archive).count()
     }
 
     /// The archives the entries belong to.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn archives(&self) -> std::collections::HashSet<ooxml_core::ArchiveId> {
         self.entries.keys().map(|k| k.archive()).collect()
     }
@@ -84,7 +84,7 @@ impl TextMemo {
     }
 
     fn key(&self, name: &str, id: Option<SourceId>) -> Option<SourceId> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::mutant_hooks::on(crate::mutant_hooks::Hook::TextMemoByName) {
             return self.by_name.get(name).copied();
         }
@@ -97,7 +97,7 @@ impl TextMemo {
     pub(crate) fn record(&mut self, pkg: &Package, name: &str, scan: TextScan) {
         if let Some(id) = current(pkg, name).filter(|id| id.archive() == pkg.archive_id()) {
             self.entries.entry(id).or_default().merge(scan);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             self.by_name.insert(name.to_owned(), id);
         }
     }
@@ -114,7 +114,7 @@ impl TextMemo {
     /// When the output becomes the Base (`publish`): drops every entry of another archive.
     pub(crate) fn prune(&mut self, archive: ooxml_core::ArchiveId) {
         self.entries.retain(|k, _| k.archive() == archive);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.by_name.retain(|_, k| k.archive() == archive);
     }
 }

@@ -203,7 +203,7 @@ pub struct Workbook {
     pub(crate) comment_guids: HashSet<String>,
     pub(crate) comment_guids_scanned: bool,
     pub(crate) vml_block_high: Option<u32>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) comment_random: Option<fn() -> [u8; 16]>,
     /// Where `threads::guid` takes a GUID from (ADR-0031 §6.3): `Draw` outside a Journal
     /// copy op. Never copied by `fork`; `copy_sheet` moves it into its fork and back.
@@ -241,7 +241,7 @@ pub struct Workbook {
     pub(crate) freeze_dimension: bool,
     /// How many times the string registry was activated (a full scan of every
     /// sheet): pins the Journal's per-append cost without a clock.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) string_activations: u32,
     /// A string registry the Journal forgot after a skipped or refused write,
     /// as scanned from the document as it was at the [`Package::generation`]
@@ -307,7 +307,7 @@ impl Workbook {
             comment_guids: self.comment_guids.clone(),
             comment_guids_scanned: self.comment_guids_scanned,
             vml_block_high: self.vml_block_high,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             comment_random: self.comment_random,
             guid_source: GuidSource::Draw,
             sheets: self.sheets.clone(),
@@ -326,7 +326,7 @@ impl Workbook {
             validate_strips: self.validate_strips,
             structural_calc: self.structural_calc.clone(),
             freeze_dimension: self.freeze_dimension,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             string_activations: self.string_activations,
             parked_strings: None,
             // the fork shares the package's original archive, so its texts' entries hold
@@ -362,7 +362,7 @@ impl Workbook {
 
     /// Opens a workbook from bytes.
     pub fn from_bytes(bytes: impl Into<std::sync::Arc<[u8]>>) -> Result<Self> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::mutant_hooks::on(crate::mutant_hooks::Hook::ChunkRegisterOnlyFromBytes) {
             let mut pkg = Package::from_bytes(bytes)?;
             pkg.set_chunk_boundaries(CT_WORKSHEET, crate::sheet_chunks::boundaries);
@@ -450,9 +450,9 @@ impl Workbook {
     /// Every `Workbook` is built here, so every xlsx `Package` gets the
     /// worksheet chunk boundaries (ADR-0030 §2, round 2 m6).
     fn load_package(mut pkg: Package, allow_empty: bool) -> Result<Self> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let register = !crate::mutant_hooks::on(crate::mutant_hooks::Hook::ChunkRegisterOnlyFromBytes);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let register = true;
         if register {
             pkg.set_chunk_boundaries(CT_WORKSHEET, crate::sheet_chunks::boundaries);
@@ -464,7 +464,7 @@ impl Workbook {
             comment_guids: HashSet::new(),
             comment_guids_scanned: false,
             vml_block_high: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             comment_random: None,
             guid_source: GuidSource::Draw,
             sheets: l.sheets,
@@ -483,7 +483,7 @@ impl Workbook {
             validate_strips: false,
             structural_calc: None,
             freeze_dimension: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             string_activations: 0,
             parked_strings: None,
             text_memo: Default::default(),
@@ -533,13 +533,13 @@ impl Workbook {
     /// whenever the old state cannot be vouched for (an edit block, a `bx` formula, a
     /// sheet list that is not the old one under the map) the whole rebuild is done.
     pub(crate) fn rebuild_narrow(&mut self, allow_empty: bool, narrow: Option<Narrow<'_>>) -> Result<()> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(n) = &narrow
             && VERIFY_NARROW.with(std::cell::Cell::get)
         {
             self.check_touched(n);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let narrow = narrow.filter(|_| !NARROW_OFF.with(std::cell::Cell::get));
         let narrow = narrow.filter(|_| !self.sheets.is_empty() && self.census.block.is_none() && !self.census.bx_any);
         let keep_sst = narrow.as_ref().is_some_and(|n| self.shared_strings_part_untouched(n.touched));
@@ -559,7 +559,7 @@ impl Workbook {
         let r = loaded.and_then(|l| {
             self.fault_point(ApplyStep::StructuralReindex)?;
             let reused = l.census_reused && narrow.is_some();
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if narrow.is_some() {
                 NARROWED.with(|c| c.set((c.get().0 + u32::from(reused), c.get().1 + u32::from(!reused))));
             }
@@ -593,16 +593,16 @@ impl Workbook {
             self.style_registry_revision = self.style_registry_revision.wrapping_add(1);
             self.style_sensitive = None;
             let t0 = tick();
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let skip_load = reused && NARROW_MUTANT.with(std::cell::Cell::get) == NarrowMutant::NoFirstVisibleLoad;
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let skip_load = false;
             let r = self.first_visible.filter(|_| !skip_load).map_or(Ok(()), |index| self.load_context(index));
             prof("load_context(first_visible)", t0);
             r?;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let rows = narrow.as_ref().and_then(|n| n.rows).map(|m| m.sheet);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if reused && VERIFY_NARROW.with(std::cell::Cell::get) && (rows.is_none() || VERIFY_ROW_SHIFT.with(std::cell::Cell::get)) {
                 self.verify_narrow(allow_empty, keep_sst, rows)?;
             }
@@ -629,9 +629,9 @@ impl Workbook {
     /// context also reads the sheet's relationships and tables, which none of the ops that
     /// narrow touch (a staged table part or relationships part drops it as well).
     fn carry_sheet_state(&mut self, narrow: &Narrow<'_>, mut contexts: HashMap<usize, SheetContext>, mut indexes: HashMap<usize, SheetIndex>) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let mutant = NARROW_MUTANT.with(std::cell::Cell::get);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if mutant == NarrowMutant::StaleIndexKeys {
             // the old keys are kept: after a move they name other sheets
             self.contexts = contexts;
@@ -658,7 +658,7 @@ impl Workbook {
     }
 
     /// Test-only: the revision of every census sheet, before an op (ADR-0032 §5, M6's check).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn census_revs(&self) -> CensusRevs {
         self.sheets.iter().filter(|s| s.kind == SheetKind::Worksheet).filter_map(|s| s.part.clone()).map(|p| (p.clone(), self.pkg.part_rev(&p))).collect()
     }
@@ -666,7 +666,7 @@ impl Workbook {
     /// Test-only (ADR-0032 §5, M6's check, review m3): every census sheet whose revision changed
     /// during the op is in `touched` or among the op's views-only sheets. A panic names the sheet
     /// the op changed and did not note (PR #603 m1's class).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn check_touched(&self, n: &Narrow<'_>) {
         let Some((before, views)) = n.before else {
             panic!("a narrowed rebuild without the census revisions before the op (M6's check cannot run)")
@@ -682,7 +682,7 @@ impl Workbook {
     }
 
     /// Test-only: the narrowed rebuild's state against a whole rebuild's, field by field.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     /// With `rows` (ADR-0033 R1, `VERIFY_ROW_SHIFT`), the moved row index's kept column span is
     /// also compared with a full pass of the fresh one (`dump` leaves it out).
     fn verify_narrow(&mut self, allow_empty: bool, kept_sst: bool, rows: Option<usize>) -> Result<()> {
@@ -729,7 +729,7 @@ impl Workbook {
         if self.contexts.contains_key(&sheet) {
             return Ok(());
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::read_counts::note(crate::read_counts::Read::Context);
         let part = self.sheets[sheet].part.clone().expect("worksheet part");
         let sheet_rels = self.pkg.relationships(&part)?;
@@ -1016,9 +1016,9 @@ impl Workbook {
         // under OPC name equivalence, as `relationships` finds it
         let rels_rev = self.pkg.part_rev(&rels).or_else(|| self.pkg.part_name(&rels).and_then(|n| self.pkg.part_rev(n)));
         let mut cache = self.shared_string_index.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let ignores_sst = crate::mutant_hooks::on(crate::mutant_hooks::Hook::SstIndexIgnoresSstRev);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let ignores_sst = false;
         if let Some(index) = cache.as_ref().filter(|index| index.key == (rels_rev, if ignores_sst { index.key.1 } else { self.pkg.part_rev(&index.part) }))
             && let Some(document) = self.pkg.parsed_part(&index.part)
@@ -1205,7 +1205,7 @@ pub(crate) struct Loaded {
 }
 
 /// The census sheets' revisions by part (ADR-0032 §5, M6's check).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) type CensusRevs = HashMap<String, Option<ooxml_core::PartRev>>;
 
 /// What a structural op that changed the sheet list tells [`Workbook::rebuild_narrow`]
@@ -1217,7 +1217,7 @@ pub(crate) struct Narrow<'a> {
     pub(crate) touched: &'a HashSet<String>,
     /// ADR-0032 §5, M6's check: the census sheets' revisions before the op, and the sheets
     /// `select_tab` alone staged (left out of `touched`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) before: Option<(&'a CensusRevs, &'a HashSet<String>)>,
     /// ADR-0033 R1 (`Narrow::Rows`): a row op's edited sheet, whose census slice and row index
     /// are moved by the band and updated from the plan instead of read again. The sheet is in
@@ -1226,7 +1226,7 @@ pub(crate) struct Narrow<'a> {
 }
 
 /// Test switches of the narrowed rebuild.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum NarrowMutant {
     #[default]
@@ -1245,7 +1245,7 @@ pub(crate) enum NarrowMutant {
     RenameDocsUntouched,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 crate::mutant_env::named_mutant!(NarrowMutant, "workbook.rs", [
     CensusKeepsOldIndex,
     CensusKeepsSpill,
@@ -1255,7 +1255,7 @@ crate::mutant_env::named_mutant!(NarrowMutant, "workbook.rs", [
     RenameDocsUntouched,
 ]);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Every structural op does the whole rebuild (the "before" of the measurements).
     pub(crate) static NARROW_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1273,7 +1273,7 @@ thread_local! {
 }
 
 /// A census's index, sorted, for the tests' comparisons with a whole scan.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn census_dump(c: &Census) -> String {
     let mut pos: Vec<_> = c.by_pos.iter().map(|(&(s, at), &fid)| format!("{s}!{at}->{fid}")).collect();
     pos.sort();
@@ -1288,19 +1288,19 @@ pub(crate) fn census_dump(c: &Census) -> String {
     format!("{pos:?} {vm:?} {imp:?} {:?} {} {cms:?} {dist:?}", c.block, c.bx_any)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! { pub(crate) static PROF: std::cell::RefCell<Vec<(&'static str, f64)>> = Default::default(); }
 /// A phase timer's start: `Instant` in tests, nothing otherwise (`Instant::now` panics on wasm32).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) type Tick = std::time::Instant;
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 #[derive(Clone, Copy)]
 pub(crate) struct Tick;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn tick() -> Tick {
     std::time::Instant::now()
 }
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 pub(crate) fn tick() -> Tick {
     Tick
 }
@@ -1308,7 +1308,7 @@ pub(crate) fn tick() -> Tick {
 /// Test-only phase timer of `Loaded::load` and the rebuild (the profile of ADR-0024 C6f follow-up 5).
 #[allow(unused_variables)]
 pub(crate) fn prof(name: &'static str, t0: Tick) {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     PROF.with(|p| p.borrow_mut().push((name, t0.elapsed().as_secs_f64() * 1e3)));
 }
 impl Loaded {
@@ -1316,7 +1316,7 @@ impl Loaded {
     /// sheets the save did not re-render is copied, not scanned, and the shared
     /// strings are not read when the part is clean.
     pub(crate) fn load(pkg: &mut Package, allow_empty: bool, reuse: Option<&CensusReuse<'_>>) -> Result<Loaded> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if reuse.is_none() {
             crate::read_counts::note(crate::read_counts::Read::WholeLoad);
         }
@@ -1503,7 +1503,7 @@ fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry],
             && let Some(slice) = m.census_slice(r.old)
         {
             crate::sheet_ops::grid::push_slice(&mut census, slice);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             ROW_MOVED.set(ROW_MOVED.get() + 1);
             continue;
         }
@@ -1516,14 +1516,14 @@ fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry],
         let scanned = match census_tree(pkg, part) {
             Some(doc) => {
                 // #673 m1: counted here, not in `census_tree`, which the sst activation also calls
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 if !CENSUS_TREE_OFF.get() {
                     if matches!(pkg.part_rev(part), Some(ooxml_core::PartRev::Original(_))) {
                         CENSUS_FROM_ORIGINAL.set(CENSUS_FROM_ORIGINAL.get() + 1);
                     }
                     CENSUS_FROM_TREE.set(CENSUS_FROM_TREE.get() + 1);
                 }
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 verify_census_tree(pkg, doc, part, i, &dynamic);
                 census::scan_parsed_sheet(doc.root(), part, i, &dynamic, &mut census)
             }
@@ -1579,7 +1579,7 @@ fn formula_census(pkg: &Package, wb_rels: &Relationships, sheets: &[SheetEntry],
 /// (`part_rev == Original(doc.source_id())`, ADR-0032 G1: `read_part` is `doc.source()`). A raw
 /// part, or a clean tree with another source id, is scanned from its text.
 pub(crate) fn census_tree<'a>(pkg: &'a Package, part: &str) -> Option<&'a XmlDocument> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if CENSUS_TREE_OFF.get() {
         return pkg.parsed_part(part).filter(|doc| doc.is_dirty());
     }
@@ -1592,7 +1592,7 @@ pub(crate) fn census_tree<'a>(pkg: &'a Package, part: &str) -> Option<&'a XmlDoc
 
 /// `VERIFY_CENSUS_TREE`: the walk of `doc` and the scan of `part`'s current text give the same
 /// census slice (or the same refusal); a difference panics.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn verify_census_tree(pkg: &Package, doc: &XmlDocument, part: &str, sheet: usize, dynamic: &HashSet<u32>) {
     if !VERIFY_CENSUS_TREE.get() {
         return;
@@ -1604,7 +1604,7 @@ fn verify_census_tree(pkg: &Package, doc: &XmlDocument, part: &str, sheet: usize
     assert_eq!(dump(&tree, &a), dump(&text, &b), "#655: the census walk of {part}'s tree is its text scan ({:?}, dirty {})", pkg.part_rev(part), doc.is_dirty());
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// #655: only a dirty tree is walked; a clean one is scanned from its text (`OOXML_CENSUS_TREE_OFF=1`).
     pub(crate) static CENSUS_TREE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

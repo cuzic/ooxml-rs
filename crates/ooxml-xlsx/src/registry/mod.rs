@@ -169,18 +169,18 @@ pub(crate) fn census_sheet_parts(wb: &crate::workbook::Workbook) -> Vec<String> 
 /// item 3): every SpreadsheetML `c` element, at any depth, whose unprefixed `t` trims to `s`. A
 /// walk of the tree's nodes costs a fraction of scanning (or serializing and scanning) the text.
 pub(crate) fn shared_in_tree(doc: &XmlDocument) -> Result<u64> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if TREE_COUNT_OFF.get() {
         return Ok(scan_sheet(doc.serialize().as_bytes())?.shared);
     }
     use ooxml_schema::sml;
     let mut n = 0;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let mutant = crate::mutant_hooks::on(crate::mutant_hooks::Hook::TreeCountRowsOnly);
     for data in doc.root().elements().filter(|d| d.is(sml::SheetData::QNAME)) {
         for row in data.elements().filter(|r| r.is(sml::Row::QNAME)) {
             // the mutant counts no cell: it stops at the rows
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if mutant {
                 continue;
             }
@@ -188,7 +188,7 @@ pub(crate) fn shared_in_tree(doc: &XmlDocument) -> Result<u64> {
             n += row.elements().filter(shared).count() as u64;
         }
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if VERIFY_TREE_COUNT.get() {
         // the scan of a text that parsed does not fail, so the count refuses nothing new
         assert_eq!(Some(n), scan_sheet(doc.serialize().as_bytes()).map(|s| s.shared).ok(), "the tree's `t=\"s\"` count is the text scan's");
@@ -196,7 +196,7 @@ pub(crate) fn shared_in_tree(doc: &XmlDocument) -> Result<u64> {
     Ok(n)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// ADR-0031 §8 item 3: every tree count is compared with a scan of the serialized text (the
     /// measurements turn it off).
@@ -215,7 +215,7 @@ pub(crate) fn shared_in_part(pkg: &ooxml_core::Package, part: &str) -> Result<(u
         return Ok((scan_sheet(&pkg.read_part(part)?)?.shared, false));
     };
     let n = shared_in_tree(doc)?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if VERIFY_TREE_COUNT.get() {
         // the text the scan would have read (a clean tree's is its archive entry, not `serialize`)
         let text = scan_sheet(&pkg.read_part(part).expect("a parsed part reads")).map(|s| s.shared).ok();
@@ -225,7 +225,7 @@ pub(crate) fn shared_in_part(pkg: &ooxml_core::Package, part: &str) -> Result<(u
 }
 
 pub(crate) fn scan_sheet(xml: &[u8]) -> Result<SheetScan> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     crate::read_counts::note(crate::read_counts::Read::SheetScan);
     use quick_xml::events::Event;
     use quick_xml::name::ResolveResult;

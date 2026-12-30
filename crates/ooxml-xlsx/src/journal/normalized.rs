@@ -48,7 +48,7 @@ pub(crate) enum NormStyle {
 }
 
 /// A deliberately wrong normalized read (oracle 9): one per rule.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NormMutant {
     /// `would_strip` is not asked: the stale cache is returned.
@@ -69,7 +69,7 @@ pub(crate) enum NormMutant {
     ReadAlwaysInputs,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 crate::mutant_env::named_mutant!(NormMutant, "normalized.rs", [
     IgnoreStrip,
     DropRestoredCache,
@@ -88,7 +88,7 @@ pub(super) struct CalcCache {
 }
 
 impl Journal {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn cache_generation(&self) -> u64 {
         // the old key `(log length, mark)`: blind to truncation and replay
         if self.norm_mutant() == Some(NormMutant::OldCacheKey) {
@@ -97,7 +97,7 @@ impl Journal {
         self.generation
     }
 
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     fn cache_generation(&self) -> u64 {
         self.generation
     }
@@ -106,7 +106,7 @@ impl Journal {
     pub(super) fn refresh_inputs(&mut self) -> Result<()> {
         let key = self.cache_generation();
         if !self.calc_cache.as_ref().is_some_and(|c| c.generation == key) {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 self.calc_inputs_built += 1;
             }
@@ -129,9 +129,9 @@ impl Journal {
         sheet: usize,
         at: CellIndex,
     ) -> std::result::Result<NormalizedCell, JournalError> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let enter = self.norm_mutant() != Some(NormMutant::NoSettle);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let enter = true;
         if enter {
             if self.broken {
@@ -166,7 +166,7 @@ impl Journal {
             }
         }
         let style = match self.shadow.format_of_style(state.s)? {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             FormatRead::NotExpressible { style_index, .. } if self.norm_mutant() == Some(NormMutant::KeepIndex) => {
                 NormStyle::Read(FormatRead::NotExpressible { style_index, reasons: Vec::new() })
             }
@@ -185,7 +185,7 @@ impl Journal {
 
     /// Whether the save would strip this cell's cache.
     fn strips(&mut self, sheet: usize, at: CellIndex, content: &PContent) -> Result<bool> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         match self.norm_mutant() {
             Some(NormMutant::IgnoreStrip) => return Ok(false),
             Some(NormMutant::DropRestoredCache) if content.is_formula() => {
@@ -200,9 +200,9 @@ impl Journal {
             _ => {}
         }
         let _ = content;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let no_style = self.norm_mutant() == Some(NormMutant::NoStyleSeeds);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let no_style = false;
         self.refresh_inputs()?;
         let inputs_s = &self.calc_cache.as_ref().expect("refreshed").inputs;
@@ -214,9 +214,9 @@ impl Journal {
             &inputs.written,
             &inputs.cached,
         );
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let no_structural = self.norm_mutant() == Some(NormMutant::NoStructural);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let no_structural = false;
         let inputs = if no_structural {
             inputs

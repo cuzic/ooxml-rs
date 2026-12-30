@@ -11,82 +11,12 @@ use proptest::prelude::*;
 
 use super::fixtures::{oracle_workbook, package, custom_styles, plain};
 use super::*;
+pub(crate) use crate::journal::structural::{StructuralMutant};
 use crate::journal::ids::{Axis, Epoch, HandleId, Run, StepKind, StepMap};
 use crate::journal::op::{BarrierCall, Op, OpKind};
 use crate::journal::replay::tests::{feed, maps, same, twin};
 use crate::reference::CellRange;
 
-/// Hand mutants of the structural ops (mutation checks).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StructuralMutant {
-    /// A replay draws fresh ids instead of reusing the logged ones (§3.2).
-    ReplayDraws,
-    /// Ids are handed out without moving the counter (an id issued twice).
-    NoCounterAdvance,
-    /// A structural op closes only its own sheet's snapshots (round 9 M1).
-    OwnSheetOnly,
-    /// A restore clears the carried mark (round 8 M3).
-    RestoreClearsCarried,
-    /// The step map is applied to logged formula text (§5.3).
-    StepMapOnText,
-    /// The shadow is kept after a failed call (round 2 M4).
-    NoRecover,
-    /// A structural op drops the style seeds of the cells it closes (round 1 M1).
-    DropCarriedStyleSeeds,
-    /// The op's calc record is not logged (round 8, M6: structural strip
-    /// records dropped).
-    CalcDropped,
-}
-
-#[cfg(test)]
-crate::mutant_env::named_mutant!(StructuralMutant, "structural.rs", [
-    ReplayDraws,
-    NoCounterAdvance,
-    OwnSheetOnly,
-    RestoreClearsCarried,
-    StepMapOnText,
-    NoRecover,
-    DropCarriedStyleSeeds,
-    CalcDropped,
-]);
-
-/// `text` with the rows of its A1 references past the step shifted, as a
-/// mutant that applies the step map to formula text would.
-pub(crate) fn shift_text(text: &str, at: u32, count: u32, kind: StepKind) -> String {
-    let b: Vec<char> = text.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i].is_ascii_uppercase() {
-            let mut j = i;
-            while j < b.len() && b[j].is_ascii_uppercase() {
-                j += 1;
-            }
-            let mut k = j;
-            while k < b.len() && b[k].is_ascii_digit() {
-                k += 1;
-            }
-            if k > j {
-                let row: u32 = b[j..k].iter().collect::<String>().parse().unwrap();
-                let row = if row > at {
-                    match kind {
-                        StepKind::Insert => row + count,
-                        StepKind::Delete => row.saturating_sub(count).max(1),
-                    }
-                } else {
-                    row
-                };
-                out.extend(&b[i..j]);
-                out.push_str(&row.to_string());
-                i = k;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    out
-}
 
 fn sop(sheet: usize, axis: Axis, kind: StepKind, at: u32, count: u32) -> OpInput {
     OpInput {

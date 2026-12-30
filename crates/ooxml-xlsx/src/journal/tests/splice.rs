@@ -12,33 +12,13 @@ use proptest::prelude::*;
 
 use super::fixtures::oracle_workbook;
 use super::*;
+pub(crate) use crate::journal::splice::SpliceMutant;
 use crate::journal::ids::{Axis, ColId, RowId, StepKind};
 use crate::journal::commit::SaveMutant;
 use crate::journal::op::{Field, Op, OpKind, SpliceStep, apply_seq};
 use crate::journal::replay::tests::{feed, same, twin};
 use crate::journal::view::Echo;
 
-/// Hand mutants of splice atomicity and echo ends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SpliceMutant {
-    /// A part-way refusal leaves the sub-steps it applied (no undo by replay).
-    PartWayKeepsSteps,
-    /// An echo is not ended by its id's death.
-    EchoKeptOnDeath,
-    /// An echo is not ended by a structural op rewriting its session formula.
-    EchoKeptOnRewrite,
-    /// The rewritten-formula check runs per structural sub-step, not on the
-    /// net text after the whole splice.
-    PerStepRewrite,
-}
-
-#[cfg(test)]
-crate::mutant_env::named_mutant!(SpliceMutant, "splice.rs", [
-    PartWayKeepsSteps,
-    EchoKeptOnDeath,
-    EchoKeptOnRewrite,
-    PerStepRewrite,
-]);
 
 pub(super) fn base() -> Vec<u8> {
     oracle_workbook("A1:C5")
