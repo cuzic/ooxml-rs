@@ -4,10 +4,17 @@
   "private": true,
   "type": "module",
   "license": "MIT OR Apache-2.0",
+  "exports": {
+    "./docxjs": {
+      "types": "./src/docxjs.d.ts",
+      "node": "./src/docxjs-node.js",
+      "default": "./src/docxjs.js"
+    }
+  },
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "contracts": "node scripts/gen-contracts.mjs",
     "contracts:check": "node scripts/gen-contracts.mjs --check"
   },
-  "files": ["src", "docxjs-option-contracts.mjs"]
+  "files": ["src", "docxjs-option-contracts.mjs", "wasm", "LICENSE-MIT", "LICENSE-APACHE"]
 }

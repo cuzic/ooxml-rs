@@ -1,0 +1,45 @@
+import { DocxJSCompatError } from './contract.mjs';
+import { toPlan } from './normalize.mjs';
+
+const MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+// Rust refusals are JSON `{ code, path, message }` strings (ooxml-docx-wasm bindings).
+function buildError(thrown) {
+  try {
+    const { code, path, message } = JSON.parse(String(thrown));
+    return Object.assign(new Error(`${code} at ${path}: ${message}`), { name: 'DocxJSBuildError', code, path, message });
+  } catch {
+    return thrown;
+  }
+}
+
+export function createPacker(build, { Readable } = {}) {
+  const bytes = doc => {
+    // Second precision, UTC; the Wasm side never reads a clock (ADR-0038 §1).
+    const created = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+    try {
+      return build(null, JSON.stringify(toPlan(doc, created)));
+    } catch (e) {
+      throw e instanceof DocxJSCompatError ? e : buildError(e);
+    }
+  };
+  // src/export/packer/packer.ts:94-190 — async; the prettify and overrides arguments are ignored.
+  // toStream gives one Buffer, then ends (packer.ts:177-205); errors are thrown at the call here.
+  const toBuffer = async doc => (typeof Buffer === 'undefined' ? bytes(doc) : Buffer.from(bytes(doc)));
+  return {
+    toBuffer,
+    toBlob: async doc => new Blob([bytes(doc)], { type: MIME }),
+    toArrayBuffer: async doc => { const b = bytes(doc); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); },
+    toBase64String: async doc => toBase64(bytes(doc)),
+    // upstream: JSZip generateAsync({ type: 'string' }) — a binary string, one char per byte.
+    toString: async doc => Array.from(bytes(doc), c => String.fromCharCode(c)).join(''),
+    ...(Readable && { toStream: doc => Readable.from([Buffer.from(bytes(doc))]) }),
+  };
+}
+
+function toBase64(b) {
+  if (typeof Buffer !== 'undefined') return Buffer.from(b).toString('base64');
+  let s = '';
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
