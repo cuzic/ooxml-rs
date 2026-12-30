@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { inflateRawSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -143,6 +144,49 @@ test('Wasm writes readable decks through all Node paths', async t => {
             shadow: { type: 'inner', blur: 101600, dist: 50800, dir: 16200000, color: '000000', alpha: 75000 } },
         ] },
       ],
+    });
+  }
+});
+
+test('hyperlinks resolve to relationship targets with tooltips', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const deck = new PptxGenJS();
+  deck.addSlide()
+    .addText([{ text: 'Docs', options: { hyperlink: { url: 'https://example.com/docs', tooltip: 'Read the docs' } } }],
+      { x: 1, y: 1, w: 3, h: 1 })
+    .addText([{ text: 'Next', options: { hyperlink: { slide: 2 } } }], { x: 1, y: 2, w: 3, h: 1 })
+    .addShape('rect', { x: 1, y: 3, w: 2, h: 1, hyperlink: { url: 'https://example.com/shape' } })
+    .addShape('ellipse', { x: 4, y: 3, w: 2, h: 1, hyperlink: { slide: 2, tooltip: 'Go' } });
+  deck.addSlide().addText('Second', { x: 1, y: 1, w: 2, h: 1 });
+  const path = join(dir, 'links.pptx');
+  await writeFile(path, await deck.write({ outputType: 'uint8array' }));
+  const links = JSON.parse(execFileSync('python3', ['-I', reader, path, '--links']));
+  assert.deepEqual(links, {
+    slides: [
+      {
+        rels: [
+          { type: 'hyperlink', target: 'https://example.com/docs', mode: 'External' },
+          { type: 'slide', target: 'slide2.xml', mode: 'Internal' },
+          { type: 'hyperlink', target: 'https://example.com/shape', mode: 'External' },
+          { type: 'slide', target: 'slide2.xml', mode: 'Internal' },
+        ],
+        links: [
+          { on: 'run', target: 'https://example.com/docs', action: null, tooltip: 'Read the docs' },
+          { on: 'run', target: 'ppt/slides/slide2.xml', action: 'ppaction://hlinksldjump', tooltip: null },
+          { on: 'shape', target: 'https://example.com/shape', action: null, tooltip: null },
+          { on: 'shape', target: 'ppt/slides/slide2.xml', action: 'ppaction://hlinksldjump', tooltip: 'Go' },
+        ],
+      },
+      { rels: [], links: [] },
+    ],
+  });
+  for (const text of ['bad', '', 0]) {
+    const bad = new PptxGenJS();
+    bad.addSlide().addText([{ text, options: { hyperlink: { slide: 9 } } }]);
+    await assert.rejects(bad.write(), {
+      constructor: PptxGenJSCompatError, code: 'BUILD',
+      path: '/slides/0/objects/0/paragraphs/0/runs/0/link/slide', rustCode: 'LinkSlideNotFound',
     });
   }
 });
@@ -345,6 +389,12 @@ test('compression and outputType matrix reaches the real ZIP entries', async t =
   assert.equal(back.slides[0].shapes[0].text, 'Matrix');
 });
 
+// ADR-0037 §4 and "Existing-deck tests" (a)-(d), M1 unit 13. The PowerPoint
+// deck with two masters and sections is owner-inbox 4; until it exists the
+// LibreOffice sections fixture (3 masters) stands in for it.
+const fixtureDir = process.env.OOXML_PPTX_FIXTURES
+  ?? fileURLToPath(new URL('../../../reference/fixtures/pptx/', import.meta.url));
+
 // M1 unit 10: pictures and image backgrounds through the real Wasm build.
 // The reader below needs no python-pptx: it lists the ZIP and inflates parts.
 function zipParts(bytes) {
@@ -356,12 +406,13 @@ function zipParts(bytes) {
   for (let n = view.getUint16(eocd + 10, true); n > 0; n--) {
     const method = view.getUint16(offset + 10, true);
     const size = view.getUint32(offset + 20, true);
-    const [name, extra, comment] = [view.getUint16(offset + 28, true), view.getUint16(offset + 30, true), view.getUint16(offset + 32, true)];
+    const [nameLength, extraLength, commentLength] = [28, 30, 32].map(at => view.getUint16(offset + at, true));
     const local = view.getUint32(offset + 42, true);
+    const name = Buffer.from(bytes.subarray(offset + 46, offset + 46 + nameLength)).toString('utf8');
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
-    const data = Buffer.from(bytes.subarray(start, start + size));
-    parts.set(Buffer.from(bytes.subarray(offset + 46, offset + 46 + name)).toString(), method === 8 ? inflateRawSync(data) : data);
-    offset += 46 + name + extra + comment;
+    const raw = bytes.subarray(start, start + size);
+    parts.set(name, method === 0 ? Buffer.from(raw) : inflateRawSync(raw));
+    offset += 46 + nameLength + extraLength + commentLength;
   }
   return parts;
 }
@@ -415,4 +466,48 @@ test('addImage media that is not the declared kind or too large rejects the writ
     deck.addSlide().addImage(options);
     await assert.rejects(deck.write({ outputType: 'uint8array' }), e => e instanceof PptxGenJSCompatError && check(e), JSON.stringify(options));
   }
+});
+
+const listed = ['[Content_Types].xml', 'ppt/presentation.xml', 'ppt/_rels/presentation.xml.rels', 'docProps/app.xml'];
+
+for (const [name, open] of [
+  ['poi/sample.pptx', pres => pres.addSlide().addText('Loaded', { x: 1, y: 1, w: 4, h: 1 }).addNotes('n')],
+  ['libreoffice/slide-sections.pptx', pres => pres
+    .addSlide({ layoutPart: '/ppt/slideLayouts/slideLayout1.xml', sectionTitle: 'section-demo' })
+    .addText('Joined', { x: 1, y: 1, w: 4, h: 1 })],
+]) {
+  // The installed-tarball run (ci-node.sh) has no repository around it: skip there;
+  // the same checks run natively in crates/ooxml-pptx-wasm/tests/load.rs.
+  test('load ' + name + ': locality and byte-identical no-op', { skip: !existsSync(fixtureDir) }, async () => {
+    const base = new Uint8Array(await readFile(join(fixtureDir, name)));
+    const copy = Uint8Array.from(base);
+    // (c) a plan that adds nothing builds the base bytes.
+    const same = await (await PptxGenJS.load(base)).write('uint8array');
+    assert.deepEqual(same, base);
+    // (a) and (c) only the listed parts change; core.xml and the themes are untouched.
+    const pres = await PptxGenJS.load(base);
+    open(pres);
+    const out = await pres.write('uint8array');
+    const [before, after] = [zipParts(base), zipParts(out)];
+    for (const [part, data] of before) {
+      if (!listed.includes(part)) assert.ok(data.equals(after.get(part)), part);
+    }
+    assert.ok([...after.keys()].some(part => !before.has(part) && /^ppt\/slides\/slide\d+\.xml$/.test(part)));
+    // (d) a build refused in Rust returns no bytes; the input is unchanged.
+    const refused = await PptxGenJS.load(base);
+    open(refused);
+    refused.addSlide({ layoutPart: '/ppt/slideLayouts/slideLayout1.xml', ...(name.includes('sections') ? { sectionTitle: 'section-demo' } : {}) })
+      .addText('bad \u0001', { x: 1, y: 1, w: 1, h: 1 });
+    await assert.rejects(refused.write('uint8array'), error => error.code === 'BUILD' && error.rustCode === 'InvalidXmlChar');
+    assert.deepEqual(base, copy);
+  });
+}
+
+test('load refuses a different slide size and the theme at assignment', { skip: !existsSync(fixtureDir) }, async () => {
+  const base = new Uint8Array(await readFile(join(fixtureDir, 'poi/sample.pptx')));
+  const pres = await PptxGenJS.load(base);
+  pres.layout = 'LAYOUT_4x3';
+  assert.throws(() => { pres.layout = 'LAYOUT_WIDE'; }, error => error.code === 'INVALID_VALUE');
+  assert.throws(() => { pres.theme = { headFontFace: 'Arial' }; }, error => error.code === 'INVALID_VALUE');
+  assert.deepEqual(await pres.write('uint8array'), base);
 });

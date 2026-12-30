@@ -9,6 +9,11 @@ export class PptxGenJSCompatError extends Error {
 }
 
 type Coordinate = number | `${number}` | `${number}%`;
+export interface HyperlinkOptions {
+  url?: string;
+  slide?: number;
+  tooltip?: string;
+}
 export type LineDashType = 'solid' | 'dash' | 'dashDot' | 'lgDash' | 'lgDashDot' | 'lgDashDotDot' | 'sysDash' | 'sysDot';
 export type LineArrowType = 'none' | 'arrow' | 'diamond' | 'oval' | 'stealth' | 'triangle';
 export interface ShadowOptions {
@@ -27,6 +32,7 @@ export interface ShapeOptions {
   objectName?: string;
   fill?: { color: string; transparency?: number };
   line?: { color?: string; width?: number; dashType?: LineDashType; beginArrowType?: LineArrowType; endArrowType?: LineArrowType };
+  hyperlink?: HyperlinkOptions;
   rectRadius?: number;
   rotate?: number;
   flipH?: boolean;
@@ -86,10 +92,12 @@ export interface TextOptions extends ShapeOptions, Style, Paragraph {
   margin?: number | number[];
   fit?: 'none' | 'shrink' | 'resize';
   wrap?: boolean;
+  /** Extension (decks made by `load`): a layout placeholder by name or by `{ type, idx }`. */
+  placeholder?: string | { type?: string; idx?: number };
 }
 export interface TextRun {
   text: string | number;
-  options?: Style & Paragraph & { breakLine?: boolean };
+  options?: Style & Paragraph & { breakLine?: boolean; hyperlink?: HyperlinkOptions };
 }
 // Readonly: the slide getters return these deeply frozen, unlike upstream's
 // mutable objects (upstream serializes the getter object itself; this API
@@ -138,8 +146,11 @@ interface Outputs {
   base64: string;
 }
 export default class PptxGenJS {
+  /** Extension, not PptxGenJS: open an existing deck and append slides to it (ADR-0037 §4). */
+  static load(input: Uint8Array | ArrayBuffer | Blob): Promise<PptxGenJS>;
   get layout(): string | undefined;
   set layout(name: string);
+  // On a deck made by `load` these read undefined until assigned.
   author: string;
   title: string;
   company: string;
@@ -148,7 +159,7 @@ export default class PptxGenJS {
   readonly ShapeType: Readonly<Record<string, string>>;
   defineLayout(options: { name: string; width: number; height: number }): void;
   addSection(options: { title: string; order?: number }): void;
-  addSlide(options?: { sectionTitle?: string }): Slide;
+  addSlide(options?: { sectionTitle?: string; masterName?: string; layoutPart?: string }): Slide;
   write<T extends keyof Outputs = 'blob'>(input?: T | { outputType?: T } | null): Promise<Outputs[T]>;
   writeFile(input?: string | { fileName?: string }): Promise<string>;
   stream(): Promise<NodeBuffer>;

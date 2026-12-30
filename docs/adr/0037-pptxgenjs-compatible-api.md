@@ -1289,6 +1289,114 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
 `</a:outerShdw>` (`gen-xml.ts:528,531`, broken XML), ours writes a correct
 `a:innerShdw`.
 
+### M1 unit 9 (hyperlinks)
+
+- Plan: `shape.link` and `run.link`, each `{ url, tooltip }` or `{ slide, tooltip }`.
+  `slide` is the 1-based position in the final deck (existing slides plus plan
+  slides). Run links keep the run's own colour (`ahyp:hlinkClr val="tx"`, as
+  upstream writes when the run has a colour, `src/gen-xml.ts:1014-1020`); shape
+  links write no colour extension (upstream `src/gen-xml.ts:414-419`).
+- JS accepts `hyperlink` in `slide.addShape` options, top-level `slide.addText`
+  options (as the shape's click action) and run options. A linked run without
+  an underline gets `u="sng"`, even for explicit `underline: false`
+  (upstream `src/gen-xml.ts:975-977`). Empty text and numeric zero are dropped
+  as upstream does, except a linked empty run is kept so Rust validates the
+  target (fail closed: otherwise an out-of-range slide would escape
+  `LinkSlideNotFound`).
+- Rust checks the slide range and the url/slide exclusivity before applying
+  anything: exactly one of `url` and `slide` (`InvalidPlan`), and
+  `1 ≤ slide ≤ final slide count` (`LinkSlideNotFound` at `…/link/slide`,
+  ADR §2). URL and tooltip validity is checked when the link is written
+  (`UnsafeLinkScheme`, `InvalidLinkUrl`, `InvalidXmlChar`, reusing the link
+  writer's refusals); `build` is all-or-nothing, so either failure returns no
+  output. All slides are created before any object is applied, so forward
+  references resolve.
+  Links are allowed on cloned placeholders.
+- Known differences from PptxGenJS 4.0.1: a top-level `addText` hyperlink is a
+  shape link only and runs do not inherit it (upstream's scalar form links the
+  run too, its array form writes a corrupt `rIdundefined`); a non-object
+  hyperlink, an empty `url`, and `url` together with `slide` are refused at the
+  call (upstream ignores the first and writes a slide-typed relationship for
+  the URL in the last case, `src/gen-objects.ts:1221-1226`); an absent tooltip
+  writes no `tooltip` attribute (upstream writes `tooltip=""`).
+
+### M1 unit 14 (plan JSON Schema and compat table)
+
+- `crates/ooxml-pptx-wasm/plan.schema.json` is generated from the plan types by `schemars`
+  (a dev-dependency, `#[cfg_attr(test, derive(JsonSchema))]`, same as `ooxml-docx-wasm`; the
+  Wasm build is unchanged). `Number` ranges and `Token` enum values flow from the types;
+  `deny_unknown_fields` becomes `additionalProperties: false`; `base` is required but nullable.
+  The Rust test `schema_file_matches_the_types` is the `--check` (it compares JSON values, not
+  text, because `preserve_order` can reorder keys); `OOXML_UPDATE_SCHEMA=1` rewrites the file.
+- `packages/pptx/test/pptxgenjs-model.test.mjs` validates every plan the normalizer emits
+  against that schema (`plan-schema-validate.mjs`, a small validator for the keywords the schema uses).
+- `node packages/pptx/test/generate-compat-table.mjs [--check]` renders the option-contract
+  table into `packages/pptx/test/pptxgenjs-compat-table.md` (xlsx table shape).
+- The schema checks shape and ranges only; cross-field rules (plan version 1, hex digest,
+  timestamp, link exclusivity) stay in `parse`.
+
+### M1 unit 13 (load extension and existing-deck tests)
+
+- **Entry.** `PptxGenJS.load(bytes)` (static, async; `Uint8Array`, `ArrayBuffer`, views, `Blob`)
+  copies the bytes, calls the new backend function `inspect` (the entries now pass
+  `{ build, inspect, blankDeckInfo }`) and returns an instance carrying the copy as `base`; other
+  input is `INVALID_VALUE`, an `inspect` failure is `BUILD`. The type is in `pptxgenjs.d.ts`.
+- **Plan.** `inspect`'s layout objects gain `type` (`p:sldLayout@type`). A loaded plan has
+  `base: { sha256 }`, `presentation` with only assigned fields (no `slideSize`, no
+  default props), `sections` holding only the new sections and `section: { existing: i, name }`
+  for a slide that joins the deck's last section (`{ new: i }` counts new sections only).
+- **JS.** A loaded instance starts with no props (getters read `undefined` until assigned: a known
+  difference, upstream returns its constructor defaults). `pres.layout` takes a layout of the deck's
+  size (no-op) and refuses another size (`INVALID_VALUE`, §4); `pres.theme = …` is
+  `INVALID_VALUE`. `addSlide` accepts `masterName` and `layoutPart` on a loaded deck only (a blank
+  deck keeps `UNSUPPORTED_OPTION`; contract `pres.addSlide.loaded`): `masterName` is looked up among
+  the deck's `p:cSld@name`s (`NOT_FOUND`, `AMBIGUOUS`; both options together are `INVALID_VALUE`);
+  without either, the first master's `type="blank"` layout (`NOT_FOUND`/`AMBIGUOUS`). Session-defined
+  layouts come first once `defineSlideMaster` (ADR-0036) exists in this entry; it does not yet, so
+  that step is empty. `addText({ placeholder })` takes a shape name or `{ type, idx }`; zero matches
+  `NOT_FOUND`, several `AMBIGUOUS`, `dt`/`ftr`/`sldNum` `UNSUPPORTED_OPTION`, a placeholder used twice on a
+  slide `INVALID_VALUE`. With a placeholder, `x`/`y`/`w`/`h`/`fill`/`line`/`shape` are
+  `UNSUPPORTED_OPTION`; only assigned body options and run colours are written, so the layout's
+  values are inherited (no black default; `transparency` without a colour is `INVALID_VALUE`).
+  Sections (§4b): existing sections count in `order` (`SECTION_ORDER` before an existing one);
+  a title equal to an existing section's, or a `Default-N` that the deck already has, is
+  `INVALID_VALUE`; `sectionTitle` of an existing non-last section is `SECTION_ORDER`.
+- **Rust.** `SectionsOnLoad` is gone. New refusals, all `InvalidPlan` unless noted:
+  `{ existing, name }` that is not the deck's last section or has another name (`SectionMismatch`
+  at `/existing` or `/name`; also on a deck without sections); a null section on a deck that has
+  sections; `existing` after a `new` slide; a new section title equal to an existing one
+  (`/sections/k/title`). Application: slides joining the last section are moved into it with
+  `move_slide_to_section` (add_slide would follow the previous slide's section, wrong when the last
+  section is empty); the first new section's boundary counts the deck's slides. A plan that adds
+  nothing returns the base bytes, now including one with no new sections.
+- **Tests.** `crates/ooxml-pptx-wasm/tests/load.rs` runs (a)–(d) on `poi/sample.pptx`,
+  `project/powerpoint-mixed-deck-resaved.pptx`, `open-xml-sdk/animation.pptx` and the section
+  rules on `libreoffice/slide-sections.pptx` (3 masters) and `poi/bug65551.pptx` (empty last
+  section); `pptxgenjs-e2e.test.mjs` runs the same through the Wasm on two fixtures. The fixture
+  made in PowerPoint with two masters and sections is owner-inbox 4:
+  `powerpoint_two_masters` in `load.rs` names `project/powerpoint-two-masters-sections.pptx` and
+  is `#[ignore]` until it exists. (b), the dump comparison with the demos, needs the demo
+  harness and is not part of this unit.
+- Mutations, each shown to fail a test: the empty-plan shortcut condition (sections), the
+  `move_slide_to_section` call, the existing-name collision, the last-section and name comparisons,
+  the `existing`-after-`new` guard, the null-on-sectioned guard, the boundary offset; in JS the
+  `order < existing` guard, the `AMBIGUOUS` threshold, the loaded size check, the theme refusal,
+  the no-defaults props, the blank-type filter, the `Default-N` collision, the inherited colour,
+  the used-placeholder check, the `dt`/`ftr`/`sldNum` check and the existing-section index offset.
+- **`section: null` on a sectioned base (review m2 of #803).** Settled by §4b: the JS layer never
+  sends `null` for a slide on a deck with sections (an untitled slide starts a new `Default-N`, as
+  upstream's CASE 2 does), and the backend refuses `null` there with `InvalidPlan` at
+  `/slides/N/section` rather than letting `add_slide` put the slide in the last section. Tests:
+  the loaded-deck `Default-N` case in `pptxgenjs-model.test.mjs` and `existing_section_refusals`
+  in `load.rs`.
+- **Review round 1 of #861.** M1: on a sectioned base every new slide (joining or in a new section)
+  is moved to the last existing section before `add_section` splits it, so new sections always follow
+  all existing ones, also when the last existing section is empty (`new_sections_follow_an_empty_last_section`).
+  m1 (known over-refusal): duplicate existing names resolve to the first match as upstream (`:694`);
+  when that is not the last section the call is refused (`SECTION_ORDER`), e.g. `A, B, A` with `sectionTitle: 'A'`.
+  m2: `placeholder: name` is converted to `{ type, idx }`; when that selector matches several layout
+  placeholders the call is refused (`AMBIGUOUS`) instead of failing at write time (§5).
+
 ### M1 unit 10 (addImage and image backgrounds)
 
 - **Plan v1** gains a top-level `media: [{ kind: "png" | "jpeg" | "gif", len }]`, a picture object

@@ -103,6 +103,24 @@ function outline(api, input) {
   return { w: points(width, api, 'line.width', 20116800), solid: color(ink, api, 'line.'), ...extras };
 }
 
+// types/index.d.ts:945-959; src/gen-objects.ts:1211-1228; src/gen-xml.ts:414-419,1003-1012.
+// Upstream takes url when both are present but then writes a slide-typed
+// relationship for it (src/gen-objects.ts:1221-1226), so both is refused.
+// An empty url and a non-positive slide are refused; the range against the
+// final deck is checked by Rust (LinkSlideNotFound).
+function link(value, api, base) {
+  const o = options(api, value, 'hyperlink', base + '.');
+  if (o.url !== undefined) check(typeof o.url === 'string' && o.url.length > 0, api, base + '.url', o.url);
+  if (o.slide !== undefined) check(Number.isInteger(o.slide) && o.slide >= 1, api, base + '.slide', o.slide);
+  check(o.url !== undefined || o.slide !== undefined, api, base, value);
+  check(o.url === undefined || o.slide === undefined, api, base, value);
+  if (o.tooltip !== undefined) check(typeof o.tooltip === 'string', api, base + '.tooltip', o.tooltip);
+  return {
+    ...(o.url !== undefined ? { url: o.url } : { slide: o.slide }),
+    ...(o.tooltip === undefined ? {} : { tooltip: o.tooltip }),
+  };
+}
+
 // src/gen-utils.ts:242-272; src/gen-xml.ts:519-531,614-627. Falsy numerics
 // become upstream defaults; NaN is refused as non-numeric even though falsy.
 function shadow(api, input) {
@@ -199,10 +217,15 @@ function frame(api, preset, o, size, index) {
   // Shapes have null text (src/gen-objects.ts:676), so src/gen-xml.ts:1160
   // skips the whole text body, including the wrap branch at src/gen-xml.ts:1080.
   // isTextBox is opt-in upstream, outside the v1 option contract.
+  // A top-level hyperlink is the shape's click action
+  // (src/gen-objects.ts:714-715, src/gen-xml.ts:414-419); runs do not
+  // inherit it, unlike upstream's scalar addText form (known difference).
   return {
     kind: 'shape', name: o.objectName || (shape ? 'Shape ' : 'Text ') + index,
     rect, rot, flipH: o.flipH || undefined, flipV: o.flipV || undefined,
-    geometry, textBox: false, fill, line, shadow: shadow(api, o.shadow), body: {}, paragraphs: [],
+    geometry, textBox: false, fill, line, shadow: shadow(api, o.shadow),
+    link: o.hyperlink === undefined ? undefined : link(o.hyperlink, api, 'hyperlink'),
+    body: {}, paragraphs: [],
   };
 }
 
@@ -366,13 +389,15 @@ function choice(map, value, key) {
 }
 
 // src/gen-objects.ts:1069-1071,1093-1095; src/gen-xml.ts:1080-1109
-function body(o) {
-  const { valign = 'middle', wrap = true, fit = 'none' } = o;
-  check(typeof wrap === 'boolean', api, 'wrap', wrap);
+// A placeholder inherits its layout's body properties, so only assigned
+// options are written for it (`inherit`).
+function body(o, inherit = false) {
+  const { valign = inherit ? undefined : 'middle', wrap = inherit ? undefined : true, fit = inherit ? undefined : 'none' } = o;
+  if (wrap !== undefined) check(typeof wrap === 'boolean', api, 'wrap', wrap);
   return {
-    anchor: choice({ top: 't', middle: 'ctr', bottom: 'b' }, valign, 'valign'),
-    wrap: wrap ? 'square' : 'none',
-    autofit: choice({ none: undefined, shrink: 'normal', resize: 'shape' }, fit, 'fit'),
+    anchor: valign === undefined ? undefined : choice({ top: 't', middle: 'ctr', bottom: 'b' }, valign, 'valign'),
+    wrap: wrap === undefined ? undefined : wrap ? 'square' : 'none',
+    autofit: fit === undefined ? undefined : choice({ none: undefined, shrink: 'normal', resize: 'shape' }, fit, 'fit'),
     insets: o.margin === undefined ? undefined : insets(o.margin, api),
   };
 }
@@ -387,15 +412,17 @@ function underline(value, key) {
 
 // src/gen-objects.ts:1013; src/gen-xml.ts:846-857,965-998,1292-1305.
 // Upstream inherits falsy run options, including false flags and zero transparency.
-function style(o, prefix, defaults = {}) {
+function style(o, prefix, defaults = {}, inherit = false) {
   for (const key of ['bold', 'italic', 'breakLine']) {
     if (o[key] !== undefined) check(typeof o[key] === 'boolean', api, prefix + key, o[key]);
   }
   if (o.fontFace !== undefined) check(typeof o.fontFace === 'string', api, prefix + 'fontFace', o.fontFace);
-  const ink = o.color === undefined ? defaults.color || { rgb: '000000' } : color(o.color, api, prefix);
+  // A placeholder run without a colour inherits the layout's (no black default).
+  const ink = o.color === undefined ? defaults.color || (inherit ? undefined : { rgb: '000000' }) : color(o.color, api, prefix);
   const opacity = o.transparency === undefined ? undefined : alpha(o.transparency, api, prefix + 'transparency');
+  if (ink === undefined) check(opacity === undefined, api, prefix + 'transparency', o.transparency);
   return {
-    color: { ...ink, alpha: opacity ?? defaults.color?.alpha },
+    color: ink && { ...ink, alpha: opacity ?? defaults.color?.alpha },
     sz: o.fontSize === undefined || o.fontSize === 0 ? defaults.sz : fontSize(o.fontSize, api, prefix + 'fontSize'),
     font: o.fontFace || defaults.font,
     b: o.bold || defaults.b, i: o.italic || defaults.i,
@@ -581,13 +608,63 @@ function adoptParagraph(paragraph, defaults, own, raw, prefix, indents) {
 
 const NO_BULLET = { value: { none: true }, indentEmu: 0, rawIndent: undefined };
 
+// Extension (ADR-0037 §4, m2): `placeholder: name` or `{ type, idx }` selects
+// one of the chosen layout's placeholders (PptxGenJS: `src/gen-objects.ts`
+// placeholder text via its own layouts). Returns the placeholder's index in
+// `layout.placeholders` and the selector the plan carries.
+const unfilled = ['dt', 'ftr', 'sldNum'];
+function placeholderOf(value, layout) {
+  const list = layout.placeholders;
+  let hits, selector;
+  if (typeof value === 'string') {
+    hits = list.flatMap((p, i) => (p.name === value ? [i] : []));
+    if (hits.length === 1) {
+      const { type, idx } = list[hits[0]];
+      selector = idx === null || idx === undefined ? { type } : { type, idx };
+      // The plan carries `{ type, idx }`, so the name is only usable when that selector is as unique as the name (§5).
+      if (list.filter(p => p.type === type && (selector.idx === undefined || p.idx === idx)).length > 1) {
+        throw new PptxGenJSCompatError('AMBIGUOUS', api, 'placeholder', value);
+      }
+    }
+  } else {
+    selector = options(api, value, ['type', 'idx'], 'placeholder.');
+    const { type, idx } = selector;
+    check(type !== undefined || idx !== undefined, api, 'placeholder', value);
+    if (type !== undefined) check(typeof type === 'string', api, 'placeholder.type', type);
+    if (idx !== undefined) check(Number.isInteger(idx) && idx >= 0 && idx <= 4294967295, api, 'placeholder.idx', idx);
+    hits = list.flatMap((p, i) => ((type === undefined || p.type === type) && (idx === undefined || p.idx === idx) ? [i] : []));
+    selector = { ...selector };
+  }
+  if (hits.length === 0) throw new PptxGenJSCompatError('NOT_FOUND', api, 'placeholder', value);
+  if (hits.length > 1) throw new PptxGenJSCompatError('AMBIGUOUS', api, 'placeholder', value);
+  if (unfilled.includes(list[hits[0]].type)) {
+    throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, 'placeholder', value);
+  }
+  return { index: hits[0], selector };
+}
+
 // src/slide.ts:241-244; src/gen-xml.ts:1065,1211-1256,1279,1304
-export function textObject(text, input, size, index) {
+// `layout` is the slide's layout (`{ placeholders, used }`; `used` collects the
+// placeholder indices this slide already filled).
+export function textObject(text, input, size, index, layout) {
   const o = options(api, input);
-  const { shape = 'rect' } = o;
-  const object = frame(api, shape, o, size, index);
-  object.body = body(o);
-  const defaults = style(o, '');
+  let object, inherit = false, target;
+  if (o.placeholder !== undefined) {
+    target = placeholderOf(o.placeholder, layout);
+    check(!layout.used.has(target.index), api, 'placeholder', o.placeholder);
+    // The layout supplies geometry and style; overriding them is not in the contract.
+    for (const key of ['x', 'y', 'w', 'h', 'fill', 'line', 'shape']) {
+      if (o[key] !== undefined) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, key, o[key]);
+    }
+    if (o.objectName !== undefined) check(typeof o.objectName === 'string', api, 'objectName', o.objectName);
+    inherit = true;
+    object = { kind: 'shape', name: o.objectName || undefined, placeholder: target.selector, body: body(o, true), paragraphs: [] };
+  } else {
+    const { shape = 'rect' } = o;
+    object = frame(api, shape, o, size, index);
+    object.body = body(o);
+  }
+  const defaults = style(o, '', {}, inherit);
   const paraDefaults = paragraphOpts(o, '');
   const alignments = { left: 'l', center: 'ctr', right: 'r', justify: 'just' };
   if (o.align !== undefined) choice(alignments, o.align, 'align');
@@ -603,7 +680,7 @@ export function textObject(text, input, size, index) {
     check(typeof raw === 'string' || typeof raw === 'number', api, path + 'text', raw);
     const prefix = path + 'options.';
     const r = options(api, opts, 'runOptions', prefix);
-    const run = style(r, prefix, defaults);
+    const run = style(r, prefix, defaults, inherit);
     let rPara = paragraphOpts(r, prefix);
     // src/gen-xml.ts:1206,1279-1284 (checked against 4.0.1 output): in array text only item 0
     // takes the shape bullet (when its own is falsy), later items write buNone under a shape
@@ -618,6 +695,13 @@ export function textObject(text, input, size, index) {
       } else {
         itemDefaults.bullet = rPara.bullet === undefined && on(paraDefaults.bullet) ? NO_BULLET : undefined;
       }
+    }
+    if (r.hyperlink !== undefined) {
+      // src/gen-objects.ts:1211-1228; src/gen-xml.ts:975-977,1003-1022.
+      // Upstream underlines a linked run unless it carries its own style,
+      // even when underline is explicitly false (src/gen-xml.ts:975-977).
+      run.link = link(r.hyperlink, api, prefix + 'hyperlink');
+      run.u ??= 'sng';
     }
     defaults.sz ??= run.sz;
     const align = r.align === undefined ? o.align : r.align;
@@ -634,12 +718,16 @@ export function textObject(text, input, size, index) {
         object.paragraphs.push(paragraph);
       }
       adoptParagraph(paragraph, itemDefaults, rPara, r, prefix, indents);
-      if (line) paragraph.runs.push({ text: line, ...run });
+      // src/slide.ts:242, src/gen-xml.ts:1065: empty fragments are dropped.
+      // A linked empty run is kept anyway so Rust validates the target
+      // (LinkSlideNotFound); dropping it would discard the link (fail closed).
+      if (line || run.link !== undefined) paragraph.runs.push({ text: line, ...run });
       if (r.breakLine || lines.length > 1) paragraph = undefined;
     }
   }
   for (const p of object.paragraphs) {
     if (p.bullet !== undefined) p.bullet = p.bullet.value;
   }
+  if (target) layout.used.add(target.index);
   return object;
 }

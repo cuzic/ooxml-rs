@@ -105,14 +105,20 @@ fn sections_concatenate_to_slide_list() {
     }
 }
 
+// Loaded decks have their own section rules; tests/load.rs covers them.
 #[test]
 fn sections_on_load() {
+    // A blank-deck base has no sections: `existing` has nothing to join,
+    // and a null section stays a leading run as before.
+    let mut p = plan();
+    p["slides"][0]["section"] = json!({"existing":0,"name":"A"});
+    reject(p, "SectionMismatch", "/slides/0/section/existing");
     let mut p = plan();
     p["sections"] = json!([{"title":"A"}]);
-    reject(p, "SectionsOnLoad", "/sections");
-    let mut p = plan();
     p["slides"][0]["section"] = json!({"new":0});
-    reject(p, "SectionsOnLoad", "/slides/0/section");
+    let bytes = build(Some(&BASE), &p.to_string(), None).unwrap();
+    let names: Vec<String> = inspect(&bytes).unwrap().sections.iter().map(|s| s.name.clone()).collect();
+    assert_eq!(names, ["A"]);
 }
 
 #[test]

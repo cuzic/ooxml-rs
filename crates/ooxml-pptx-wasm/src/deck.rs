@@ -1,10 +1,12 @@
 use crate::plan::*;
 use ooxml_core::EnumType;
 use ooxml_pptx::{
-    AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineEnd, LineSpec, NewOptions,
-    Presentation, Rect, RunFill, RunFormat, ShadowKind, ShadowSpec, ShapeFill, ShapeMut, ShapeRef,
-    SlideBackground, SlideMut, TabStop, TextStyleKind, ThemeColor, ThemeColorSlot,
+    AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineEnd, LineSpec, LinkEvent,
+    LinkSpec, LinkTarget, NewOptions, Presentation, Rect, RunFill, RunFormat, ShadowKind, ShadowSpec,
+    ShapeFill, ShapeMut, ShapeRef, SlideBackground, SlideMut, TabStop, TextStyleKind, ThemeColor,
+    ThemeColorSlot,
 };
+use std::collections::HashMap;
 use ooxml_schema::pml::PlaceholderShape;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -35,6 +37,8 @@ pub struct Master {
 pub struct LayoutInfo {
     pub part: String,
     pub name: String,
+    /// `p:sldLayout@type`; absent when the layout has none.
+    pub r#type: Option<String>,
     pub placeholders: Vec<PlaceholderInfo>,
     #[serde(skip)]
     layout: LayoutRef,
@@ -104,7 +108,8 @@ fn facts(pres: &mut Presentation, sha256: String) -> Result<DeckInfo> {
         let placeholders = sheet.shapes().iter().filter_map(|s| placeholder(s).transpose())
             .collect::<ooxml_pptx::Result<_>>().at("/base")?;
         master.layouts.push(LayoutInfo {
-            part: part(&layout.part), name: layout.name.clone().unwrap_or_default(), placeholders, layout,
+            part: part(&layout.part), name: layout.name.clone().unwrap_or_default(),
+            r#type: layout.layout_type.clone(), placeholders, layout,
         });
     }
     let sections = deck.sections().into_iter().flat_map(|s| s.sections).map(|s| Section {
@@ -122,6 +127,29 @@ impl Placeholder {
     fn matches(&self, ph: &PlaceholderInfo) -> bool {
         self.r#type.is_none_or(|t| t.0.as_str() == ph.r#type)
             && self.idx.is_none_or(|idx| Some(idx) == ph.idx)
+    }
+}
+
+impl Link {
+    fn check(&self, total: usize, path: &str) -> Result<()> {
+        if self.url.is_some() == self.slide.is_some() {
+            return Err(invalid(path, "expected exactly one of url and slide"));
+        }
+        if let Some(n) = self.slide
+            && !(1..=total as i64).contains(&n) {
+            return Err(error("LinkSlideNotFound", &format!("{path}/slide"), format!("slide {n} outside 1..={total}")));
+        }
+        Ok(())
+    }
+
+    fn spec(&self, targets: &HashMap<i64, LinkTarget>, path: &str, text_color: bool) -> Result<LinkSpec> {
+        let target = match (&self.url, self.slide) {
+            (Some(url), None) => LinkTarget::Url(url.clone()),
+            (None, Some(n)) => targets.get(&n).cloned()
+                .ok_or_else(|| error("LinkSlideNotFound", &format!("{path}/slide"), "slide target missing"))?,
+            _ => return Err(invalid(path, "expected exactly one of url and slide")),
+        };
+        Ok(LinkSpec { target, tooltip: self.tooltip.clone(), highlight_click: false, text_color })
     }
 }
 
@@ -159,7 +187,7 @@ impl Shape {
         self.validate_shadow(path)
     }
 
-    fn validate(&self, layout: &LayoutInfo, used: &mut [bool], media: usize, path: &str) -> Result<()> {
+    fn validate(&self, layout: &LayoutInfo, used: &mut [bool], media: usize, total: usize, path: &str) -> Result<()> {
         if self.kind == "picture" {
             return self.validate_picture(media, path);
         }
@@ -216,6 +244,9 @@ impl Shape {
         if let Some(line) = &self.line {
             line.solid.spec(&format!("{path}/line/solid"))?;
         }
+        if let Some(link) = &self.link {
+            link.check(total, &format!("{path}/link"))?;
+        }
         if let Some(adj) = self.geometry.as_ref().and_then(|g| g.adj.as_ref()) {
             for (i, (name, _)) in adj.iter().enumerate() {
                 if adj[..i].iter().any(|(n, _)| n == name) {
@@ -249,6 +280,9 @@ impl Shape {
                 if let Some(c) = &run.color {
                     c.spec(&format!("{p}/runs/{j}/color"))?;
                 }
+                if let Some(link) = &run.link {
+                    link.check(total, &format!("{path}/paragraphs/{i}/runs/{j}/link"))?;
+                }
             }
         }
         Ok(())
@@ -266,6 +300,24 @@ impl Shape {
         }
         if let Some(flip) = self.flip_v {
             shape.set_flip_v(flip).at(&format!("{path}/flipV"))?;
+        }
+        Ok(())
+    }
+
+    fn resolve_targets(&self, pres: &mut Presentation, targets: &mut HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
+        let mut one = |link: Option<&Link>, p: &str| -> Result<()> {
+            if let Some(n) = link.and_then(|l| l.slide)
+                && !targets.contains_key(&n) {
+                let id = pres.slide((n - 1) as usize).at(&format!("{p}/slide"))?.info().slide_id;
+                targets.insert(n, pres.slide_link_target(id));
+            }
+            Ok(())
+        };
+        one(self.link.as_ref(), &format!("{path}/link"))?;
+        for (i, para) in self.paragraphs.iter().enumerate() {
+            for (j, run) in para.runs.iter().enumerate() {
+                one(run.link.as_ref(), &format!("{path}/paragraphs/{i}/runs/{j}/link"))?;
+            }
         }
         Ok(())
     }
@@ -304,7 +356,7 @@ impl Shape {
         self.apply_shadow(&mut pic, path)
     }
 
-    fn apply(&self, slide: &mut SlideMut<'_>, media: &[&[u8]], path: &str) -> Result<()> {
+    fn apply(&self, slide: &mut SlideMut<'_>, media: &[&[u8]], targets: &HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
         if self.kind == "picture" {
             return self.apply_picture(slide, media, path);
         }
@@ -352,6 +404,11 @@ impl Shape {
                 dash: line.dash.map(|v| v.0), head: end(line.head), tail: end(line.tail),
                 ..LineSpec::default()
             })).at(&format!("{path}/line"))?;
+        }
+        if let Some(link) = &self.link {
+            let p = format!("{path}/link");
+            let spec = link.spec(targets, &p, false)?;
+            shape.set_action(LinkEvent::Click, Some(&spec)).at(&p)?;
         }
         self.apply_shadow(&mut shape, path)?;
         let mut body = shape.text_body_mut().at(path)?;
@@ -419,20 +476,42 @@ impl Shape {
                     fill: color.map(|c| Set(RunFill::Solid(c))),
                     ..RunFormat::default()
                 }).at(&r)?;
+                if let Some(link) = &run.link {
+                    let p = format!("{r}/link");
+                    let spec = link.spec(targets, &p, true)?;
+                    out.run_mut(j).at(&r)?.set_link(LinkEvent::Click, Some(&spec)).at(&p)?;
+                }
             }
         }
         Ok(())
     }
 }
 
-/// The plan index of the new section a slide joins (`None`: outside
-/// every section). ADR-0037 §4b keeps ADR-0012 §5's invariant on blank
-/// decks: slides outside sections form a leading run (they land in the
-/// implicit `Default Section` once sections exist), and sectioned slides
-/// address non-decreasing plan indices, so no slide is ever reordered.
-fn section_of(plan: &Plan, slide: &Slide, index: usize) -> Result<Option<usize>> {
+/// Where a slide goes among sections (ADR-0037 §4b).
+enum Join {
+    /// Outside every section.
+    Outside,
+    /// The deck's last existing section (loaded decks only).
+    Last,
+    /// The plan's new section with this index.
+    New(usize),
+}
+
+/// ADR-0037 §4b keeps ADR-0012 §5's invariant: slides outside sections form
+/// a leading run (they land in the implicit `Default Section` once sections
+/// exist), slides joining the last existing section come next, and
+/// sectioned new slides address non-decreasing plan indices, so no slide is
+/// ever reordered. `existing` is the deck's section list (empty on a blank
+/// deck).
+fn section_of(plan: &Plan, existing: &[Section], slide: &Slide, index: usize) -> Result<Join> {
     let path = format!("/slides/{index}/section");
-    let Some(sel) = &slide.section else { return Ok(None) };
+    let Some(sel) = &slide.section else {
+        // add_slide would silently append to the last existing section.
+        if !existing.is_empty() {
+            return Err(invalid(&path, "slide must join a section on a deck with sections"));
+        }
+        return Ok(Join::Outside);
+    };
     match (sel.new_index, sel.existing) {
         (Some(n), None) => {
             if sel.name.is_some() {
@@ -441,19 +520,28 @@ fn section_of(plan: &Plan, slide: &Slide, index: usize) -> Result<Option<usize>>
             if n >= plan.sections.len() {
                 return Err(invalid(&format!("{path}/new"), "new section index out of range"));
             }
-            Ok(Some(n))
+            Ok(Join::New(n))
         }
-        (None, Some(_)) => {
-            if sel.name.is_none() {
+        (None, Some(k)) => {
+            let Some(name) = &sel.name else {
                 return Err(invalid(&path, "existing section needs a name"));
+            };
+            let Some(last) = existing.len().checked_sub(1) else {
+                return Err(error("SectionMismatch", &format!("{path}/existing"), "deck has no existing sections"));
+            };
+            if k != last {
+                return Err(error("SectionMismatch", &format!("{path}/existing"), "only the last existing section can take new slides"));
             }
-            Err(error("SectionMismatch", &format!("{path}/existing"), "blank deck has no existing sections"))
+            if existing[k].name != *name {
+                return Err(error("SectionMismatch", &format!("{path}/name"), "section name differs from deck"));
+            }
+            Ok(Join::Last)
         }
         _ => Err(invalid(&path, "expected exactly one of new and existing")),
     }
 }
 
-fn resolve<'a>(info: &'a DeckInfo, slide: &Slide, media: usize, path: &str) -> Result<&'a LayoutRef> {
+fn resolve<'a>(info: &'a DeckInfo, total: usize, media: usize, slide: &Slide, path: &str) -> Result<&'a LayoutRef> {
     let e = &slide.layout.existing;
     let mismatch = |field: &str| error("LayoutMismatch", &format!("{path}/layout/existing/{field}"), "layout reference differs from deck");
     let master = info.masters.get(e.master).ok_or_else(|| mismatch("master"))?;
@@ -473,7 +561,7 @@ fn resolve<'a>(info: &'a DeckInfo, slide: &Slide, media: usize, path: &str) -> R
     // Different selectors can identify the same layout placeholder.
     let mut used = vec![false; layout.placeholders.len()];
     for (i, obj) in slide.objects.iter().enumerate() {
-        obj.validate(layout, &mut used, media, &format!("{path}/objects/{i}"))?;
+        obj.validate(layout, &mut used, media, total, &format!("{path}/objects/{i}"))?;
     }
     Ok(&layout.layout)
 }
@@ -605,6 +693,7 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
     if base.is_some() && slide_size.is_some_and(|size| size != (info.slide_size.cx, info.slide_size.cy)) {
         return Err(error("PresentationSizeOnLoad", "/presentation/slideSize", "loaded deck size cannot change"));
     }
+    let total = info.slide_count + plan.slides.len();
     if base.is_some() && plan.presentation.theme_fonts.is_some() {
         return Err(error("ThemeOnLoad", "/presentation/themeFonts", "loaded deck theme cannot change"));
     }
@@ -615,33 +704,34 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
             }
         }
     }
-    // Sections on a loaded deck need the load unit (m1u13): name
-    // collisions, the last-existing-section rule and Default-N joins.
-    if base.is_some() {
-        if !plan.sections.is_empty() {
-            return Err(error("SectionsOnLoad", "/sections", "sections on a loaded deck are not supported yet"));
-        }
-        for (i, slide) in plan.slides.iter().enumerate() {
-            if slide.section.is_some() {
-                return Err(error("SectionsOnLoad", &format!("/slides/{i}/section"), "sections on a loaded deck are not supported yet"));
-            }
+    // A new section may not reuse an existing name (§4b); duplicates among
+    // new sections stay allowed, as on a blank deck.
+    for (k, section) in plan.sections.iter().enumerate() {
+        if info.sections.iter().any(|existing| existing.name == section.title) {
+            return Err(invalid(&format!("/sections/{k}/title"), "title equals an existing section name"));
         }
     }
-    let mut joined = false;
-    let mut floor = 0;
+    let (mut joined, mut floor, mut new_seen) = (false, 0, false);
+    let mut joins_last = vec![];
     for (i, slide) in plan.slides.iter().enumerate() {
-        match section_of(&plan, slide, i)? {
-            None if joined => return Err(invalid(&format!("/slides/{i}/section"), "slide after sectioned slides must join a section")),
-            None => {}
-            Some(n) => {
+        let join = section_of(&plan, &info.sections, slide, i)?;
+        // §4b: on a sectioned base every new slide starts in the last existing
+        // section; `add_section` then splits it, so new sections land at the end.
+        joins_last.push(!info.sections.is_empty() && !matches!(join, Join::Outside));
+        match join {
+            Join::Outside if joined => return Err(invalid(&format!("/slides/{i}/section"), "slide after sectioned slides must join a section")),
+            Join::Outside => {}
+            Join::Last if new_seen => return Err(invalid(&format!("/slides/{i}/section/existing"), "section order would reorder slides")),
+            Join::Last => joined = true,
+            Join::New(n) => {
                 if n < floor {
                     return Err(invalid(&format!("/slides/{i}/section/new"), "section order would reorder slides"));
                 }
-                (joined, floor) = (true, n);
+                (joined, floor, new_seen) = (true, n, true);
             }
         }
     }
-    let layouts = plan.slides.iter().enumerate().map(|(i, s)| resolve(&info, s, media.len(), &format!("/slides/{i}")))
+    let layouts = plan.slides.iter().enumerate().map(|(i, s)| resolve(&info, total, media.len(), s, &format!("/slides/{i}")))
         .collect::<Result<Vec<_>>>()?;
 
     let props = plan.presentation.props;
@@ -674,14 +764,31 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
     if let Some(bytes) = base {
         if assigned {
             pres.set_core_text_property("modified", &plan.created).at("/created")?;
-        } else if plan.slides.is_empty() && plan.presentation.rtl.is_none() {
+        } else if plan.slides.is_empty() && plan.sections.is_empty() && plan.presentation.rtl.is_none() {
             return Ok(bytes.to_vec());
         }
     }
+    // Every slide exists before any object is applied so that slide links,
+    // including forward references, resolve against the final deck.
     for (i, (slide, layout)) in plan.slides.iter().zip(layouts).enumerate() {
         let p = format!("/slides/{i}");
         let index = pres.slide_count();
         pres.add_slide(layout, None).at(&p)?.set_hidden(slide.hidden).at(&format!("{p}/hidden"))?;
+        // add_slide follows the previous slide's section, which is not the
+        // last section when that one is empty (no-op when it already is).
+        if joins_last[i] {
+            pres.move_slide_to_section(index, info.sections.len() - 1).at(&format!("{p}/section"))?;
+        }
+    }
+    let mut targets = HashMap::new();
+    for (i, slide) in plan.slides.iter().enumerate() {
+        for (j, obj) in slide.objects.iter().enumerate() {
+            obj.resolve_targets(&mut pres, &mut targets, &format!("/slides/{i}/objects/{j}"))?;
+        }
+    }
+    for (i, slide) in plan.slides.iter().enumerate() {
+        let p = format!("/slides/{i}");
+        let index = info.slide_count + i;
         if let Some(notes) = &slide.notes {
             let n = format!("{p}/notes");
             pres.notes_mut_or_create(index).at(&n)?.body_mut().at(&n)?.set_text(notes).at(&n)?;
@@ -695,7 +802,7 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
             None => {}
         }
         for (j, obj) in slide.objects.iter().enumerate() {
-            obj.apply(&mut out, &media, &format!("{p}/objects/{j}"))?;
+            obj.apply(&mut out, &media, &targets, &format!("{p}/objects/{j}"))?;
         }
         // Upstream writes the slide number after every object (gen-xml.ts:698).
         if let Some(sn) = &slide.slide_number {
@@ -706,7 +813,10 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
     // first slide; empty sections (equal boundaries) stay empty. The
     // first call also gathers leading unsectioned slides into the
     // implicit `Default Section`, as `add_section` does.
-    let mut boundary = plan.slides.iter().filter(|s| s.section.is_none()).count();
+    // On a loaded deck the new slides start after the existing ones, and
+    // slides joining the last existing section precede the new sections.
+    let mut boundary = info.slide_count
+        + plan.slides.iter().filter(|s| !matches!(&s.section, Some(sel) if sel.new_index.is_some())).count();
     for (k, section) in plan.sections.iter().enumerate() {
         pres.add_section(&section.title, boundary).at(&format!("/sections/{k}"))?;
         boundary += plan.slides.iter()

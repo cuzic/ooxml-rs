@@ -1,4 +1,6 @@
 import json
+import posixpath
+import re
 import os
 import sys
 import zipfile
@@ -43,10 +45,66 @@ def section_info(path):
     }))
 
 
+def link_info(path):
+    DRAWING = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    PRESENT = "http://schemas.openxmlformats.org/presentationml/2006/main"
+    REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    HLINK = f"{{{DRAWING}}}hlinkClick"
+    CNVPR = f"{{{PRESENT}}}cNvPr"
+    RPR = f"{{{DRAWING}}}rPr"
+    RID = f"{{{REL}}}id"
+
+    with zipfile.ZipFile(path) as archive:
+        names = sorted((n for n in archive.namelist()
+                        if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
+                       key=lambda n: int(re.search(r"(\d+)\.xml$", n).group(1)))
+        slides = []
+        for name in names:
+            rels_name = f"ppt/slides/_rels/{name.rsplit('/', 1)[1]}.rels"
+            try:
+                rels_root = ET.fromstring(archive.read(rels_name))
+            except KeyError:
+                rels_root = None
+            rels = {}
+            if rels_root is not None:
+                for rel in rels_root:
+                    kind = rel.get("Type", "").rsplit("/", 1)[-1]
+                    if kind in ("hyperlink", "slide"):
+                        rels[rel.get("Id")] = {
+                            "type": kind,
+                            "target": rel.get("Target"),
+                            "mode": rel.get("TargetMode", "Internal"),
+                        }
+            links = []
+
+            def walk(elem):
+                for child in elem:
+                    if child.tag == HLINK:
+                        rel = rels.get(child.get(RID), {})
+                        target = rel.get("target")
+                        if rel.get("type") == "slide" and target:
+                            target = posixpath.normpath(posixpath.join("ppt/slides", target))
+                        links.append({
+                            "on": "shape" if elem.tag == CNVPR else "run" if elem.tag == RPR else "?",
+                            "target": target,
+                            "action": child.get("action"),
+                            "tooltip": child.get("tooltip"),
+                        })
+                    walk(child)
+
+            walk(ET.fromstring(archive.read(name)))
+            slides.append({"rels": list(rels.values()), "links": links})
+    print(json.dumps({"slides": slides}))
+
+
 # Needs no python-pptx, so it runs before the pptx imports.
 if "--sections" in args:
     args.remove("--sections")
     section_info(args[0])
+    sys.exit()
+if "--links" in args:
+    args.remove("--links")
+    link_info(args[0])
     sys.exit()
 
 from lxml import etree
