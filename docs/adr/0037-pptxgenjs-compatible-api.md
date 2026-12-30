@@ -1463,10 +1463,13 @@ Unit 10 refused these; this unit supports them (owner decision 2026-12-30: SVG f
   the extent becomes the box and `x`/`y` stay. `cover`, `contain` and `crop` use upstream's formulas verbatim (rounded per edge). A falsy `type` records nothing.
   `sizing.w/h/x/y` accept the same inch/EMU/percent forms as `w`/`h` (negative `x`/`y` refused).
 - **rounding**: boolean only (`INVALID_VALUE` otherwise; upstream treats other types as `false`). `true` is an ellipse, as upstream, not `roundRect`.
-- **Known differences**: (1) a `sizing` whose srcRect would be negative is `UNSUPPORTED_OPTION` at `sizing`: `contain` always, `cover`/`crop` when the box
-  exceeds the image. ooxml-pptx's `PictureCrop` is unsigned, so this needs a signed crop in ooxml-pptx (Open question). (2) A DOM shim in Node rasterizes like a browser.
+- **Known differences**: (1) Owner decision 2 (2026-12-30) defers signed `PictureCrop` edges (i32) to **m1u18**.
+  Until then, any negative rounded `a:srcRect` edge causes `UNSUPPORTED_OPTION` at `sizing` before recording the picture.
+  This affects `contain` with mismatched aspect ratios and any `cover` or `crop` whose box produces a negative edge.
+  Matching ratios need no padding and remain supported.
+  (2) A DOM shim in Node rasterizes like a browser.
   (3) Upstream's `rounding` and `sizing` on a placeholder image are out of scope (`placeholder` stays refused).
 - **SVG reference policy** (review round fix): Rust refuses an `href`/`src` that starts with `data:` (`UnsupportedImage` at `…/svg`)
   before calling ooxml-pptx, which alone accepts it (§2). ooxml-pptx still refuses a same-document `#fragment` href and `url(#id)`,
-  which §2 permits: a known difference that is stricter than §2 (fail closed). Permitting them needs a change in ooxml-pptx (Open question).
+  which §2 permits: a known difference that is stricter than §2 (fail closed). Unit 12 retains the public ooxml-pptx validator’s stricter behavior.
 - Background images still refuse SVG (`UNSUPPORTED_OPTION`).

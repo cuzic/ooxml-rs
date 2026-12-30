@@ -1768,6 +1768,7 @@ test('addImage sizing and rounding', async () => {
   // ooxml-pptx cannot write (PictureCrop is unsigned).
   fail('UNSUPPORTED_OPTION', 'sizing', { sizing: { type: 'contain', w: 1, h: 1 } });
   fail('UNSUPPORTED_OPTION', 'sizing', { sizing: { type: 'crop', x: 0, y: 0, w: 3, h: 1 } });
+  fail('UNSUPPORTED_OPTION', 'sizing', { sizing: { type: 'crop', y: 0.75, w: 1, h: 0.5 } });
   fail('INVALID_VALUE', 'sizing.type', { sizing: { type: 'zoom' } });
   fail('INVALID_VALUE', 'sizing.w', { sizing: { type: 'cover', w: 'x' } });
   fail('INVALID_VALUE', 'sizing.x', { sizing: { type: 'crop', x: -1, w: 1, h: 1 } });
