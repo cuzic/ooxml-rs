@@ -1,6 +1,6 @@
 # ADR-0041 — Move a block of cells (`move_range`, ADR-0024 P6)
 
-- Status: **Proposed** (2026-12-30, draft 7 after `0041-opus-review-round6.md`: the owner's answers of 2026-12-30, Q1 = (B) and Q2 = (A), and the Excel spike of § 2.6)
+- Status: **Proposed** (2026-12-30, draft 8 after `0041-opus-review-round7.md`: the owner's answers of 2026-12-30, Q1 = (B) and Q2 = (A), and the Excel spike of § 2.6)
 - Date: 2026-12-30
 - Repository baseline: `3f7df7fd`
 - Tracks [#876](https://github.com/cuzic/ooxml-rs/issues/876) (openpyxl compat M3, unit 8 "MR").
@@ -56,7 +56,7 @@ source position has no `<c>` is removed. Source positions outside `D` are left w
 created as the cells require, with the rules a cell write uses (`row/@spans` as ADR-0018 §3 renumbering
 does); a `<row>` left with no cells is removed unless it carries attributes of its own (`ht`, `s`,
 `customFormat`, `hidden`, `outlineLevel`, unknown ones), which stay. `dimension` follows the rule of a cell
-write. Cell styles, inline strings, rich text, `cm`/`vm`, unknown attributes and children, and constant
+write. Cell styles, inline strings, rich text, unknown attributes and children, and constant
 values travel with the element. `sst/@count` falls by the `t="s"` cells of `D` that are overwritten;
 `uniqueCount` and the table are unchanged. What travels is Q2 (A)'s (§ 6).
 
@@ -89,7 +89,7 @@ as Excel's cut does (references follow the cells they name); with `translate == 
 | a reference in a rewritten place is **partial with an edge inside** (§ 2.1 rule E) or under **implicit intersection** (rule I) | Excel rewrites such a reference by rules we do not reproduce (§ 2.6) |
 | a range or cell attribute (rule R-attr of § 2.2) would become `#REF!` | the attribute cannot hold `#REF!` |
 | a place of § 2.2 marked XX holds content on the moved sheet, or a place marked X would change | as ADR-0018 G1 |
-| `translate == true` and a translated reference leaves the sheet (`OffSheet`), or the translator cannot lex the formula (`Lex`) or meets `NameCollision` (`formula/translate.rs` L12–17) | upstream raises `TranslatorError` above and left, and writes `A1048577` below and right: a known difference |
+| a rewritten formula (any `translate`) that the lexer cannot read (`Lex`); `translate == true` and a translated reference leaves the sheet (`OffSheet`), or the translator or meets `NameCollision` (`formula/translate.rs` L12–17) | upstream raises `TranslatorError` above and left, and writes `A1048577` below and right: a known difference |
 
 The refusals every cell write and every ADR-0018 plan already make (ADR-0003 §3.3 iterative
 calculation, a cell index missing `r`, a notes drawing that is not XML, `mc:AlternateContent` in
@@ -129,9 +129,12 @@ A reference `R` (a cell or a rectangle, on the moved sheet) in a rewritten place
 
 An edge line is the set of cells of `R` in its first row, last row, first column or last column. A
 single cell is F, X or U. A **whole-row or whole-column reference** (`A:A`, `2:4`, and `A1:A1048576`,
-which Excel writes as `A:A`) is F when it lies in `S` (c11, c15, c20) and otherwise U, never E: Excel
-kept every one of the 181 such references that the rule above would class E, and `SUM(A:A)` with
-`A1:A3 → C1` (c24, `spikes/adr-0041/fit3.py`).
+which Excel writes as `A:A`) takes the same rules, except that its **short edges at the sheet's border**
+(row 1 and row 1048576 of a column reference, column A and XFD of a row reference) are not edge lines
+for E. So `SUM(A:A)` with `A1:A3 → C1` is U (c24; Excel kept all 181 references of the whole-row/column
+spike that the plain rule would class E, `fit3.py`), while a move of whole columns or rows meets their
+long edges: `A:A → C:C` gives `SUM(C:C)` → `#REF!` (X), `SUM(A:A)` → `SUM(C:C)` (F), and `SUM(A:C)`,
+`SUM(C:D)`, `SUM(B:C)`, `SUM(A:B)` refuse (E; Excel trims some, c25–c27).
 
 **I — implicit intersection (refuse).** In a cell formula that is not an array formula (no
 `t="array"`, no `cm`), and in a CF or DV formula other than a list validation's source, a multi-cell
@@ -166,7 +169,7 @@ ADR-0018 §2.2 requires one rule per registry row and operation. The move column
 - **R-n**: a defined name: as R-f, but a reference that is relative on either axis of either endpoint
   (`=S!B2`, `=S!$A1`, `=S!A$1:B$2`, `=S!$A$1:B2`) is left unchanged, as Excel does (c8, c14, c16). A cell
   that reads a moved cell through such a name keeps reading the old position, as in Excel (the name's
-  text is Excel's; the cell's reading is the name's). The built-in names follow R-n
+  text is Excel's, c28; the cell's reading is the name's). The built-in names follow R-n
   (Excel moves `Print_Area` with the block, c16, c17) except `_xlnm._FilterDatabase`, which stays with
   the autofilter (P).
 - **R-attr**: a range or cell attribute: F gives `R + off`; X refuses (the attribute cannot hold
@@ -222,7 +225,7 @@ ADR-0018 §2.2 requires one rule per registry row and operation. The move column
 | L57 | P | bound to a table, which cannot meet `S ∪ D` |
 | L58, L59 | XX | as G1 |
 | L60 | K | |
-| L61 | C | `cm`/`vm` travel with the element |
+| L61 | – | a `vm` cell or `cm` formula in `S ∪ D` refuses (§ 1.4) |
 | L62 | P | |
 | L63 | X | as G1 |
 | L64 | – | |
@@ -276,7 +279,10 @@ calc invalidation is ADR-0018 §3.7's (§ 1.5).
   3-D, names, CF, DV, chart series, whole columns and rows, mixed `$`, `Print_Area`, hyperlinks,
   implicit intersection, `#REF!` across sheets); results in `*.out`.
 - `gen3.py`, `mvspike3r.ps1`, `fit3.py`: 120 random moves × 28 whole-row and whole-column references
-  (`cases3.txt`, `out3.txt`): F, U and the whole-row/column rule match Excel on all 3,360.
+  (`cases3.txt`, `out3.txt`): U (1490) and the short-edge exception (181) match Excel; the blocks are
+  small, so this spike has no F or X; whole-column and whole-row moves are c11, c25–c27.
+- `mvspike8.ps1`: c25–c27 (whole-column and whole-row moves), c28 (a relative name `RC[-5]` whose
+  using cell reads a moved cell: Excel keeps the name's text).
 - `gen.py`, `mvspike2.ps1`, `fit.py`, `fit2.py`: 240 random moves on a 12 × 12 grid (blocks up to 3 × 3,
   offsets up to 4 rows and 3 columns, a third of them diagonal), 70 random range references each
   (16,800 references; `cases.txt`, `out2.txt`). `fit2.py` checks rules F, X and U against every
@@ -361,7 +367,7 @@ Copies keep the current Q3 row.
    hyperlink) built in the test, with references elsewhere rewritten by § 2.1 written independently in
    the test; **the spike's 16,800 references** (`spikes/adr-0041/cases.txt`, `out2.txt`) as a table:
    every F, X and U reference gives Excel's text, every E reference refuses `PartialReference`
-   byte-identical; the spike's 3,360 whole-row/column references likewise; the named cases c1–c24 as
+   byte-identical; the spike's 3,360 whole-row/column references likewise; the named cases c1–c28 as
    unit tests (c1 E4, c18 and c22's `@` cases refuse `ImplicitIntersection`). `translate=True` formulas are also compared
    with openpyxl's `Translator` in the Python tests where § 2.3 agrees with it. Plus a table of cases
    over `S`/`D` shapes, each feature of 1.2 on a source cell, on a destination cell, and on both; each
