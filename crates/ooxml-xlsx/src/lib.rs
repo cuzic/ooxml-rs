@@ -110,6 +110,7 @@ mod sheet_ops;
 mod registry;
 mod setters;
 mod cell_style_read;
+mod condfmt_read; // ADR-0039 M3 CF
 mod canonical;
 mod cell_state;
 mod defined_names;
@@ -142,7 +143,8 @@ pub use registry::styles::NamedStyleSpec; // ADR-0039 N
 pub use registry::read::{DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DECLARED_FONT_NAME, DECLARED_FONT_OUTLINE, DECLARED_FONT_SHADOW, DECLARED_FONT_SIZE, DeclaredFont, FormatRead};
 pub use registry::format::{Alignment, Border, Color, DateKind, DxfFont, DxfFormat, Fill, Font, FontSize, Format, Gradient, NumFormat, Protection, Side, Tint, Underline, VertAlign};
 pub use workbook::{CalcPolicy, Workbook};
-pub use validation::{ErrorStyle, Validation, ValidationOperator, ValidationRuleAttributes, ValidationType};
+pub use validation::{ErrorStyle, Validation, ValidationOperator, ValidationRead, ValidationRuleAttributes, ValidationType};
+pub use condfmt_read::{CfBlockRead, CfColorScaleRead, CfDataBarRead, CfIconSetRead, CfRead, CfRuleRead, CfvoRead, DxfRead}; // ADR-0039 M3 CF
 pub use condfmt::{CfOperator, CfRemoval, Cfvo, ExtendedDataBar, ExtendedDataBarThreshold, ExtendedIconRule, IconSetValues, Rule, RuleKind};
 pub use hyperlink::{HyperlinkInfo, Link, LinkOptions, hyperlink_address};
 pub use layout::{ColumnRange, LineStyle, HeaderFooter, Margins, Orientation, Pane, PaneState, PageSetup, PrintOptions, RowDimension, RowPageBreak};

@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=90, known=43, unsupported=1, fail=0 (total 134)
+pass=104, known=54, unsupported=1, fail=0 (total 159)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -18,6 +18,12 @@ pass=90, known=43, unsupported=1, fail=0 (total 134)
 | c07_dates_unformatted | pass |  |
 | c08_dates_other_format | pass |  |
 | c09_read_then_append | pass |  |
+| c100_cf_factories | known | an explicit `fill_type='solid'` in a rule's differential style is written without `patternType` (Excel's own form for a dxf; the native has no explicit-solid dx |
+| c101_cf_rule_generic | pass |  |
+| c102_cf_priority | known | as c100: an explicit solid dxf fill reads back with fill_type None (ADR-0039 M3 CF, § 10) |
+| c103_cf_priority_collision | known | a priority that is taken (a user's explicit one, or the number upstream computes) gets the next free number and is set on the rule; upstream writes the duplicat |
+| c104_cf_refusals | known | a formula on another sheet and an alignment in a differential style are refused (InvalidInputError, UnsupportedFeatureError) and leave the sheet unchanged; upst |
+| c105_cf_structural | known | a conditional format follows its cells through insert_rows (the native moves it, owner decision 4 of 2026-12-27); upstream leaves it at A3:A5 (ADR-0039 M3 CF, § |
 | c10_delete_rows_far_read | pass |  |
 | c11_delete_cols_far_read | pass |  |
 | c12_structure_formulas | known | references are rewritten on insert/delete (owner decision 4); upstream leaves them stale |
@@ -104,6 +110,10 @@ pass=90, known=43, unsupported=1, fail=0 (total 134)
 | c93_rich_text_structural | known | a structural edit drops the layer's record of the sheet's CellRichText cells (the native moves the cell, the layer does not move its record), so the moved cell  |
 | c94_rich_text_fixture | pass |  |
 | c95_hyperlink_hash_forms | known | '#Sheet2!A1' is an internal link with a location, and a URL's '#fragment' is split into location (Excel's form); upstream writes one relationship target (ADR-00 |
+| c96_dv_write_read | pass |  |
+| c97_dv_live_updates | known | a validation with no cell is not written, so the sheet's validation list read back holds one fewer; upstream keeps the empty validation in its list (ADR-0039 M3 |
+| c98_dv_refusals | known | an overlapping validation and a list validation with an operator are refused and the Python object keeps its sqref; upstream writes both (ADR-0039 M3 DV, § 10) |
+| c99_dv_structural | known | a structural edit moves the sheet's validations in the file and detaches the registered object (a later change raises UnsupportedFeatureError); upstream leaves  |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
@@ -143,12 +153,27 @@ pass=90, known=43, unsupported=1, fail=0 (total 134)
 | u37_rich_text_reusable_fonts | pass |  |
 | u38_rich_text_whitespace_edit | pass |  |
 | u39_rich_text_assignment | pass |  |
+| u40_validation_list | pass |  |
+| u41_validation_numbers | pass |  |
+| u42_validation_any_kind | known | compat raises UnsupportedFeatureError: without the formulas its type needs (ADR section 10) |
+| u43_validation_text_and_range | pass |  |
+| u44_validation_custom | known | the formula's leading '=' is dropped (the file holds the formula text without it); upstream writes it as typed (ADR-0039 M3 DV, § 10) |
+| u45_formatting_rule_syntax | pass |  |
+| u46_formatting_colorscale_full | pass |  |
+| u47_formatting_colorscale_rule | pass |  |
+| u48_formatting_iconset_full | pass |  |
+| u49_formatting_iconset_rule | pass |  |
+| u50_formatting_databar_full | pass |  |
+| u51_formatting_databar_rule | pass |  |
+| u52_formatting_standard | known | as c100: an explicit solid dxf fill reads back with fill_type None (ADR-0039 M3 CF, § 10) |
+| u53_formatting_entire_rows | pass |  |
+| u54_formatting_contains_text | pass |  |
 
 ## Supported attributes (M1, unit C1)
 
 | class | attributes |
 | --- | --- |
 | Workbook | `active`, `add_named_style`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `defined_names`, `index`, `move_sheet`, `named_styles`, `read_only`, `remove`, `save`, `sheetnames`, `style_names`, `worksheets` |
-| Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `append`, `cell`, `column_dimensions`, `columns`, `defined_names`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
+| Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `add_data_validation`, `append`, `cell`, `column_dimensions`, `columns`, `conditional_formatting`, `data_validations`, `defined_names`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
 | Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `comment`, `coordinate`, `data_type`, `fill`, `font`, `hyperlink`, `is_date`, `number_format`, `parent`, `protection`, `row`, `style`, `value` |
 | module | `load_workbook` |

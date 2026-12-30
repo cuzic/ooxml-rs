@@ -89,7 +89,7 @@ fn group<T>(value: Option<T>) -> GroupRead<T> {
     value.map_or(GroupRead::NotExpressible, GroupRead::Value)
 }
 
-fn alignment_from_node(node: &RawNode) -> Option<Alignment> {
+pub(crate) fn alignment_from_node(node: &RawNode) -> Option<Alignment> {
     if node.elements().next().is_some() {
         return None;
     }
@@ -134,7 +134,7 @@ fn protection_from_node(node: &RawNode) -> Option<Protection> {
 }
 
 /// A boolean child element of a font: absent `None`, without `val` true.
-fn font_flag(font: &RawNode, local: &str) -> Option<bool> {
+pub(crate) fn font_flag(font: &RawNode, local: &str) -> Option<bool> {
     // the last repeat wins, as `read_font_with` and openpyxl
     let e = font.elements().filter(|e| e.name().local() == local).last()?;
     Some(e.attr(QName::new("", "val")).and_then(|v| ooxml_core::value::parse_bool(v.trim())).unwrap_or(true))
