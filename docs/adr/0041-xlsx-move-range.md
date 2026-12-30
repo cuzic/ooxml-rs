@@ -1,6 +1,6 @@
 # ADR-0041 — Move a block of cells (`move_range`, ADR-0024 P6)
 
-- Status: **Proposed** (2026-12-30, draft 2 after `0041-opus-review-round1.md`; Q1 and Q2 are the owner's)
+- Status: **Proposed** (2026-12-30, draft 3 after `0041-opus-review-round2.md`; Q1 and Q2 are the owner's)
 - Date: 2026-12-30
 - Repository baseline: `3f7df7fd`
 - Tracks [#876](https://github.com/cuzic/ooxml-rs/issues/876) (openpyxl compat M3, unit 8 "MR").
@@ -92,7 +92,7 @@ Q1 decides what happens to references **to** the moved cells.
 The refusals every cell write and every ADR-0018 plan already make (ADR-0003 §3.3 iterative
 calculation, a cell index missing `r`, a notes drawing that is not XML, `mc:AlternateContent` in
 `sheetData`, ADR-0018 §2.4) are returned unchanged. Under Q1 (C), add: a reference outside the block that
-meets `S ∪ D` (`ExternalReference`).
+meets `S ∪ D` (`Referenced`).
 
 A shared-formula group that intersects `S ∪ D` is first handed off as a write to its members would be
 (ADR-0003 §4.2): its members in `S ∪ D` and the master, if in `S ∪ D`, get their own formulas.
@@ -111,37 +111,70 @@ decision 4 says ooxml-rs semantics win where openpyxl "would leave references st
 already rewrites references on `insert_*`/`delete_*` against upstream. "Reference" below means any
 reference in a formula place of ADR-0018 §2.2's registry outside `S` (cell formulas on every sheet,
 defined names, CF/DV and x14 formulas, chart and sparkline ranges, pivot cache sources, table column
-formulas); a relative reference in a formula applied over a range (CF, DV, shared, table column) is taken
-at every cell of that range (its union), so the test is conservative.
+formulas). § 2.1.1 defines, for (C), which places are scanned.
 
 | | (A) as upstream | (B) references follow (Excel cut/paste) | (C) refuse if referenced |
 |---|---|---|---|
-| What happens | nothing outside the moved cells and 1.2 changes | references wholly inside `S` move by the offset; wholly inside `D \ S` become `#REF!`; partial overlaps unchanged | the move refuses (`ExternalReference`, `Err ⇒ byte-identical`) if any reference meets `S ∪ D` |
-| References left stale | yes (dependents recalculate, 1.5, but read the old positions) | partial overlaps only | never |
-| u20 | passes | passes | passes (nothing references the moved blocks) |
-| Work beyond (A) | — | a "move" rule for every registry row (L1–L74 and the extensions table, ADR-0018 §2.2 requires one per operation); the order of `translate` and the rewrite inside `S`; the per-cell rule for range-applied relative references; an Excel spike for the partial-overlap and `#REF!` rules | a read-only scan of the registry places for `S ∪ D` (ADR-0018's validate step already enumerates them) |
-| Later change | (B) or (C) change accepted results | — | (B) can be added later: it only changes moves (C) refuses |
+| What happens | nothing outside the moved cells and 1.2 changes | references wholly inside `S` move by the offset; wholly inside `D \ S` become `#REF!`; partial overlaps unchanged | the move refuses (`Referenced`, `Err ⇒ byte-identical`) if a scanned reference (§ 2.1.1) meets `S ∪ D`, or a moved formula's reference would not follow its cell |
+| References left stale | yes (dependents recalculate, 1.5, but read the old positions) | partial overlaps only | none among the scanned places; `INDIRECT`/`OFFSET` text is not seen (Excel's cut does not follow it either) |
+| u20 | passes | passes | passes: the first move's only formulas outside `S` are G4:H9, which lie in `D \ S` (overwritten, not scanned); the second move's formulas G10/H10 read A10:C10, outside `S ∪ D` |
+| Work beyond (A) | — | a rewrite rule in a new "move" column for every registry row (`locations.rs` `LOCATIONS` and `EXTENSIONS`, ADR-0018 §2.2 requires one per operation); the order of `translate` and the rewrite inside `S`; the per-cell rule for range-applied relative references; an Excel spike for the partial-overlap and `#REF!` rules | the same "move" column with only the three classes of § 2.1.1; an intersection test for cell formulas and names (from the ADR-0003 precedents, `formula::precedents`) and for plain range places (chart `c:f`/`cx:f`, sparkline, pivot source, `linkedCell`, parsed as ranges); the moved-formula rule |
+| Later change | (B) or (C) change accepted results | — | (B) can be added later and changes only moves (C) refuses, provided (B) keeps (C)'s moved-formula rule as its rule inside `S` |
 
-**Recommendation: (C).** It keeps decision 4's promise (no reference is silently left pointing at a moved
-or overwritten cell), matches upstream wherever it accepts, needs no Excel spike, and leaves (B) open as a
-later, purely additive change. (B) is the most useful but cannot be costed until its per-registry-row
+##### 2.1.1 What (C) scans
+
+Each registry row gets one of three classes in the new "move" column (the implementation PR fills the
+column for every row; a missing class fails ADR-0018's ADR ↔ data test as for the other operations):
+
+- **Scan** — value references: cell formulas on every sheet except those in `S` (the moved-formula rule
+  below) and in `D \ S` (overwritten), user defined names (not `_xlnm.*`), chart and chartex series
+  `c:f`/`cx:f`, sparkline data ranges, pivot cache sources, control `linkedCell`/`listFillRange`. A
+  reference that meets `S ∪ D` on the moved sheet refuses. A whole-row or whole-column reference meets the
+  block if it covers any cell of it; 3-D references meet it if the sheet span includes the moved sheet.
+- **Position** — places that belong to the position and stay (§ 1.2): CF/DV `sqref` **and their
+  formulas** (they are evaluated at their own positions, which do not move), merges, hyperlink `ref` and
+  `location`, built-in names `_xlnm.*` (print area, titles, filter database), `cellWatch`, selection,
+  `ignoredErrors`, `protectedRanges`, `singleXmlCell`, RTD `tp/tr/@r`, autofilter, breaks, dimensions.
+  Not scanned.
+- **Refuse if unreadable** — fail-closed as ADR-0018 §2.2's completeness scan: a Scan place whose text the
+  formula lexer cannot read, an unknown `ext` URI that could hold references, a cell formula whose
+  precedents ADR-0003 §2.3 (a) cannot make exact refuses the move (`Referenced`, the place named).
+
+**Moved formulas.** For each reference of a moved formula, let `R0` be it in the original text and `R1`
+in the text written at `D` (after `translate`, if asked). It is accepted if `R1` does not meet `S ∪ D`,
+or if `R0` lies wholly inside `S` and `R1 = R0 + (rows, cols)` (it followed its cell). Otherwise the move
+refuses (`Referenced`): `translate=False` with a reference to another moved cell (`B1: =A1`, move
+`A1:B1` right: `D1: =A1` would read an emptied cell), or `translate=True` with an absolute reference into
+`S`.
+
+Expected refusals: a move of data that a formula, name or chart elsewhere reads is refused; that is
+(C)'s point. No corpus count has been taken (the openpyxl corpus has one move, u20, which passes).
+
+**Recommendation: (C).** It keeps decision 4's promise (no scanned reference is silently left pointing
+at a moved or overwritten cell), matches upstream wherever it accepts, needs no Excel spike, and leaves
+(B) open as a later change that only affects moves (C) refuses. (B) is the most useful but cannot be costed until its per-registry-row
 rules are written; (A) is the smallest and accepts stale references.
 
 #### 2.2 Q2 — what a moved cell keeps (ADR-0024 Q3)
 
 ADR-0024 decided Q3 (A) (L3273–3301): its row "copy cells/rows inside the session (P6)" **drops** h1
 (unknown attributes and extension children), h5 (notes, hyperlinks, DV/CF membership) and h6, and drops
-h3 for formulas, because "a copy creates a new identity"; §5.6 defines a cut as copy + clear. § 1.1/1.2
-instead keep everything with the cell (upstream moves the comment too).
+h3 for formulas, because "a copy creates a new identity". §5.6 defines copies within or across sheets and
+a cut **across** sheets as copy + clear; a move within a sheet has no row yet. § 1.1/1.2 keep everything
+with the cell (upstream moves the comment too).
 
 - **(A) Split the row** with an ADR-0024 post-acceptance note: "move within a sheet (ADR-0041): h1, h2,
   h4 keep; h3 drop for formulas, keep for constants; h5: notes and hyperlinks move with the cell (§ 1.2),
-  DV/CF membership stays with the position; h6 drop (written as own formulas)". Copies keep the current row.
+  DV/CF membership stays with the position; h6 drop (written as own formulas)", plus a §5.6 row "move
+  within a sheet: as copy + clear at `S \ D`". For a formula cell "h3 drop" means what ADR-0003 strips
+  for a formula write (the cached `<v>` and `t`); `cm`/`vm` stay (h1); a `cm` formula is an array and is
+  refused anyway (1.4). Copies keep the current row.
 - **(B) Apply the current row**: a move drops unknown attributes, notes and hyperlinks of the moved cells
   (data loss against upstream, which keeps the comment).
 
 **Recommendation: (A)**: a move loses nothing the user did not overwrite, which is what a user of
-`move_range` expects and what ADR-0001 asks.
+`move_range` expects and what ADR-0001 asks. It does not contradict Q3's reason: a move does not
+duplicate the hidden data (`S \ D` is emptied), so nothing leaks into a second identity.
 
 ### 3. The Journal op (P6)
 
@@ -149,13 +182,15 @@ instead keep everything with the cell (upstream moves the comment too).
 public as `Journal::move_range(sheet, range, rows, cols, translate)` in `journal/public.rs`.
 
 - **Class.** Under Q1 (A) or (C): a **barrier op with targets** (ADR-0024 §4.1, as `merge_clearing`),
-  the targets being the cells of `S ∪ D` that exist before or after; keyed ops on other cells move past
-  it as across any barrier, and R2 keeps its byte-identical restore within the epoch. Under Q1 (B): an
+  the targets being the cells of `S ∪ D` that exist before or after, computed before the apply as
+  `barrier_targets`' `MergeClearing` branch does (`journal/mod.rs` L1334); keyed entries never move past it
+  (N7). R2's byte-identical restore covers the target cells only; the hyperlinks, comments and VML
+  changes of 1.2 are not restored by R2. Under Q1 (B): an
   **epoch-closing** op (ADR-0031 §2.2, as `Structural`, `Names` and `Table`), because it rewrites formulas
   anywhere in the workbook.
 - **Replay** calls the sequential op of § 1 on the shadow; a refusal of the sequential op is the Journal's
   refusal (`Err ⇒ byte-identical`, the session stays usable).
-- **Ids** (§5.6, "cut/paste = copy + clear at the source"): row and column ids do not change; the
+- **Ids** (the new §5.6 row of Q2 (A)): row and column ids do not change; the
   moved content is logged as new entries with the move's origin at `D`, the source positions as
   cleared. Echoes (§6.1) of cells of `S ∪ D` end at the move; moved content carries none.
 - **Hints:** the cells of `D` follow Q2's answer (under (A), the new "move within a sheet" row of
@@ -188,7 +223,7 @@ u20's `KNOWN_UNSUPPORTED`.
 
 `Error::MoveRefused { reason }` with `reason` one of `OutOfSheet`, `Merge`, `Array`, `Table`,
 `ThreadedComment`, `MultiCellHyperlink`, `SharedFormula`, `OffSheet`, `Lex`, `NameCollision` and, under
-Q1 (C), `ExternalReference`, each carrying the first offending range or formula place. The errors of
+Q1 (C), `Referenced`, each carrying the first offending range or formula place. The errors of
 1.4's last paragraph pass through unchanged. The Python binding maps it to `RefusedError` kind `("move", reason)`.
 
 ## Test oracles
