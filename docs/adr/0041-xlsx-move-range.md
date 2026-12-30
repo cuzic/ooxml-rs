@@ -1,6 +1,6 @@
 # ADR-0041 — Move a block of cells (`move_range`, ADR-0024 P6)
 
-- Status: **Proposed** (2026-12-30, draft 1; Q1 is the owner's)
+- Status: **Proposed** (2026-12-30, draft 2 after `0041-opus-review-round1.md`; Q1 and Q2 are the owner's)
 - Date: 2026-12-30
 - Repository baseline: `3f7df7fd`
 - Tracks [#876](https://github.com/cuzic/ooxml-rs/issues/876) (openpyxl compat M3, unit 8 "MR").
@@ -26,10 +26,15 @@ What openpyxl 3.1.5 does (`worksheet/worksheet.py` L771–816):
    `(row + rows, column + cols)`, replacing whatever was there. So the destination block becomes exactly
    the source block, cell by cell (an empty source cell empties its destination cell, style included), and
    every source position outside the destination is left with no cell.
-3. Everything the `Cell` object carries moves with it: value, formula text, style, hyperlink, comment.
+3. Everything the `Cell` object carries moves with it in memory: value, formula text, style, comment,
+   hyperlink. In the saved file the comment is at the new cell, but the hyperlink is **not**:
+   `Hyperlink.ref` is fixed when the link is assigned (`cell/cell.py` L243), so the link stays at the
+   old position (the same effect as `insert_rows`, ADR-0039 § 10 case c82).
 4. With `translate=True`, a moved formula (`data_type == "f"`) is rewritten by `Translator` with the
-   offset: relative references shift, absolute ones stay (`formula/translate.py`); a reference pushed off
-   the sheet raises `TranslatorError`. With `translate=False` the text is kept.
+   offset: relative references shift, absolute ones stay (`formula/translate.py`); a reference pushed above
+   row 1 or left of column A raises `TranslatorError` (one past the bottom or right edge is written as is,
+   e.g. `A1048577`). With `translate=False` the text is kept. Cells moved before a failure stay moved
+   (upstream is not atomic).
 5. Nothing else changes: formulas outside the block, defined names, merged ranges, data validations,
    conditional formats, tables, images and row/column dimensions keep their text and ranges. A formula
    elsewhere that referred to a moved cell now refers to whatever is at the old position.
@@ -46,23 +51,31 @@ Let `S` be the source block and `D = S + (rows, cols)`.
 
 **1.1 Cells.** The destination block becomes the source block: for each position `p` in `S`, the `<c>`
 element at `p` (if any) is moved to `p + (rows, cols)` with its attributes and children kept byte for byte
-except `@r` (and the formula text, 1.3); a destination cell whose source position has no `<c>` is removed.
-Source positions outside `D` are left with no `<c>`. Rows are created or dropped as the cells require,
-with the rules a cell write uses (`row/@spans` as ADR-0018 §3 renumbering does). Cell styles, inline and
-shared strings (`sst` reference counts move, nothing is added), rich text, `cm`/`vm` attributes and cached
-values travel with the element.
+except `@r`, the formula text (1.3) and a formula's cached value (stripped, 1.5); a destination cell whose
+source position has no `<c>` is removed. Source positions outside `D` are left with no `<c>`. Rows are
+created as the cells require, with the rules a cell write uses (`row/@spans` as ADR-0018 §3 renumbering
+does); a `<row>` left with no cells is removed unless it carries attributes of its own (`ht`, `s`,
+`customFormat`, `hidden`, `outlineLevel`, unknown ones), which stay. `dimension` follows the rule of a cell
+write. Cell styles, inline strings, rich text, `cm`/`vm`, unknown attributes and children, and constant
+values travel with the element. `sst/@count` falls by the `t="s"` cells of `D` that are overwritten;
+`uniqueCount` and the table are unchanged. What travels is Q2's to confirm (§ 2.2).
 
 **1.2 What travels with a cell.** Hyperlinks whose `ref` is one cell in `S` move to the new cell; legacy
 notes (comments part `ref` and the VML anchor's row and column) on a cell in `S` move likewise. A hyperlink
 or note on a cell of `D` whose source cell has none is removed (as upstream, where the cell object is
-replaced). Everything else stays where it is (5 above): merges, validations, conditional formats, tables,
-drawings and images, sparklines, row/column dimensions, breaks, the autofilter, defined names.
+replaced). Moving the hyperlink differs from upstream's saved file (Context 3): a known difference (§ 4).
+Everything else stays where it is (5 above): merges, validations, conditional formats (also x14), tables,
+pivot table areas (accepted as a cell write over them is today), drawings and images, sparklines,
+`singleXmlCell`s, RTD `tp/tr/@r`, `cellWatch`, `ignoredErrors`, `protectedRanges`, the sheet view
+selection, row/column dimensions, breaks, the autofilter, defined names.
 
 **1.3 Formulas inside the block.** With `translate == false` a moved formula keeps its text. With
 `translate == true` it is rewritten with the offset by the existing translator
 (`formula::translate::translate`, used by `translate_shared_formula`): relative references move, absolute
-ones stay. A translation that pushes a reference off the sheet refuses (`Error::MoveRefused`, reason
-`OffSheet`). Q1 adds what happens to references **to** the moved cells.
+ones stay. A translation that fails refuses: a reference pushed off any edge of the sheet (`OffSheet`;
+upstream accepts the bottom and right edges, a known difference), a formula the translator cannot lex
+(`Lex`), a name that collides with a moved reference (`NameCollision`) (`formula/translate.rs` L12–17).
+Q1 decides what happens to references **to** the moved cells.
 
 **1.4 Refusals** (all in the validate step, `Err ⇒ byte-identical`):
 
@@ -76,56 +89,83 @@ ones stay. A translation that pushes a reference off the sheet refuses (`Error::
 | a hyperlink `ref` of more than one cell intersects `S ∪ D` | it would have to be split |
 | a shared-formula group intersects `S ∪ D` and the hand-off (ADR-0003 §4.2, `edit.rs` L138) cannot expand it | as a write to a member would refuse |
 
+The refusals every cell write and every ADR-0018 plan already make (ADR-0003 §3.3 iterative
+calculation, a cell index missing `r`, a notes drawing that is not XML, `mc:AlternateContent` in
+`sheetData`, ADR-0018 §2.4) are returned unchanged. Under Q1 (C), add: a reference outside the block that
+meets `S ∪ D` (`ExternalReference`).
+
 A shared-formula group that intersects `S ∪ D` is first handed off as a write to its members would be
 (ADR-0003 §4.2): its members in `S ∪ D` and the master, if in `S ∪ D`, get their own formulas.
 
-**1.5 Calc state.** Every position of `S ∪ D` counts as written for ADR-0003 (moved formulas are formula
-writes, emptied positions are clears): the cached values that ADR-0003 strips for a write are stripped,
-and `calcChain.xml` is handled as for a write. The report lists the moved cells and, under Q1 (B), the
-rewritten places.
+**1.5 Calc state.** Every position of `S ∪ D` that has a cell before or after counts as written for
+ADR-0003 (moved formulas are formula writes, emptied positions are clears): the cached values that
+ADR-0003 strips for a write are stripped (so dependents recalculate), and `calcChain.xml` is handled as
+for a write. The report lists the moved cells and, under Q1 (B), the rewritten places.
 
-### 2. Q1 — references to the moved cells (owner)
+### 2. Owner questions
 
-openpyxl leaves every reference to a moved cell pointing at the old position (5 above). ADR-0039
+#### 2.1 Q1 — references to the moved cells
+
+openpyxl leaves every reference to a moved cell pointing at the old position (Context 5). ADR-0039
 decision 4 says ooxml-rs semantics win where openpyxl "would leave references stale", and the layer
-already rewrites references on `insert_*`/`delete_*` against upstream.
+already rewrites references on `insert_*`/`delete_*` against upstream. "Reference" below means any
+reference in a formula place of ADR-0018 §2.2's registry outside `S` (cell formulas on every sheet,
+defined names, CF/DV and x14 formulas, chart and sparkline ranges, pivot cache sources, table column
+formulas); a relative reference in a formula applied over a range (CF, DV, shared, table column) is taken
+at every cell of that range (its union), so the test is conservative.
 
-- **(A) As upstream.** Nothing outside the moved `<c>` elements and the items of 1.2 changes. Small:
-  one worksheet part, plus the comments/VML parts and `sst` counts. u20 passes unchanged. A formula
-  elsewhere that summed the moved block now sums empty cells.
-- **(B) References follow the cells (Excel's cut and paste).** In addition to (A), every reference in a
-  formula place of ADR-0018 §2.2's registry (cell formulas on every sheet, defined names, CF and DV
-  formulas, chart and sparkline ranges, pivot cache sources) that lies **wholly inside `S`** is moved by
-  the offset; a reference that lies wholly inside `D \ S` becomes `#REF!` (its cells were overwritten).
-  A reference that only partly overlaps `S` or `D` is unchanged. CF/DV `sqref`, merges and tables stay
-  as in (A). This reuses ADR-0018's one-plan rewrite with a block mapping in place of the row/column
-  shift. Before acceptance a spike checks the partial-overlap and `#REF!` rules against Excel on the VM
-  (the rules above are Excel's as we understand them, not yet measured). Every difference from upstream
-  is a known difference of the openpyxl layer (the moved values match; formulas elsewhere differ).
+| | (A) as upstream | (B) references follow (Excel cut/paste) | (C) refuse if referenced |
+|---|---|---|---|
+| What happens | nothing outside the moved cells and 1.2 changes | references wholly inside `S` move by the offset; wholly inside `D \ S` become `#REF!`; partial overlaps unchanged | the move refuses (`ExternalReference`, `Err ⇒ byte-identical`) if any reference meets `S ∪ D` |
+| References left stale | yes (dependents recalculate, 1.5, but read the old positions) | partial overlaps only | never |
+| u20 | passes | passes | passes (nothing references the moved blocks) |
+| Work beyond (A) | — | a "move" rule for every registry row (L1–L74 and the extensions table, ADR-0018 §2.2 requires one per operation); the order of `translate` and the rewrite inside `S`; the per-cell rule for range-applied relative references; an Excel spike for the partial-overlap and `#REF!` rules | a read-only scan of the registry places for `S ∪ D` (ADR-0018's validate step already enumerates them) |
+| Later change | (B) or (C) change accepted results | — | (B) can be added later: it only changes moves (C) refuses |
 
-**Recommendation: (B)**, because decision 4 already chose it for insert and delete, and because a
-moved total that silently sums empty cells is the data-integrity failure ADR-0039 exists to avoid.
-(A) is the choice if M3 should close sooner: (B) roughly doubles the unit (the block mapping in every
-registry place and the Excel spike).
+**Recommendation: (C).** It keeps decision 4's promise (no reference is silently left pointing at a moved
+or overwritten cell), matches upstream wherever it accepts, needs no Excel spike, and leaves (B) open as a
+later, purely additive change. (B) is the most useful but cannot be costed until its per-registry-row
+rules are written; (A) is the smallest and accepts stale references.
+
+#### 2.2 Q2 — what a moved cell keeps (ADR-0024 Q3)
+
+ADR-0024 decided Q3 (A) (L3273–3301): its row "copy cells/rows inside the session (P6)" **drops** h1
+(unknown attributes and extension children), h5 (notes, hyperlinks, DV/CF membership) and h6, and drops
+h3 for formulas, because "a copy creates a new identity"; §5.6 defines a cut as copy + clear. § 1.1/1.2
+instead keep everything with the cell (upstream moves the comment too).
+
+- **(A) Split the row** with an ADR-0024 post-acceptance note: "move within a sheet (ADR-0041): h1, h2,
+  h4 keep; h3 drop for formulas, keep for constants; h5: notes and hyperlinks move with the cell (§ 1.2),
+  DV/CF membership stays with the position; h6 drop (written as own formulas)". Copies keep the current row.
+- **(B) Apply the current row**: a move drops unknown attributes, notes and hyperlinks of the moved cells
+  (data loss against upstream, which keeps the comment).
+
+**Recommendation: (A)**: a move loses nothing the user did not overwrite, which is what a user of
+`move_range` expects and what ADR-0001 asks.
 
 ### 3. The Journal op (P6)
 
 `OpKind::MoveRange { range: CellRange, rows: i32, cols: i32, translate: bool }` on `OpInput::sheet`,
 public as `Journal::move_range(sheet, range, rows, cols, translate)` in `journal/public.rs`.
 
-- **Class: epoch-closing** (ADR-0024 §4.1), as `Structural`, `Names` and `Table` are: a move rewrites
-  cell content, hyperlinks and notes (barrier items) and, under (B), formulas anywhere, so no keyed or
-  barrier op is reordered across it and R2 never restores a cell across it.
+- **Class.** Under Q1 (A) or (C): a **barrier op with targets** (ADR-0024 §4.1, as `merge_clearing`),
+  the targets being the cells of `S ∪ D` that exist before or after; keyed ops on other cells move past
+  it as across any barrier, and R2 keeps its byte-identical restore within the epoch. Under Q1 (B): an
+  **epoch-closing** op (ADR-0031 §2.2, as `Structural`, `Names` and `Table`), because it rewrites formulas
+  anywhere in the workbook.
 - **Replay** calls the sequential op of § 1 on the shadow; a refusal of the sequential op is the Journal's
   refusal (`Err ⇒ byte-identical`, the session stays usable).
 - **Ids** (§5.6, "cut/paste = copy + clear at the source"): row and column ids do not change; the
   moved content is logged as new entries with the move's origin at `D`, the source positions as
-  cleared.
-- **Hints** (§6, the "copy cells/rows inside the session (P6)" row) apply to the cells of `D`; positions
-  of `S \ D` have no cell and no hints.
-- **Commit:** every position of `S ∪ D` is in the changed set (content and style marks), so the Commit's
-  calc inputs see the move as writes (1.5).
-- **Oracles:** P6 leaves Part B. Test oracle 1's generator draws `move_range` with blocks and offsets that
+  cleared. Echoes (§6.1) of cells of `S ∪ D` end at the move; moved content carries none.
+- **Hints:** the cells of `D` follow Q2's answer (under (A), the new "move within a sheet" row of
+  ADR-0024 Q3); positions of `S \ D` have no cell and no hints.
+- **Commit:** the positions of `S ∪ D` that have a cell before or after (not every position: a
+  full-column move must not take a million snapshots) are in the changed set with content and style
+  marks, so the Commit's calc inputs see the move as writes (1.5).
+- **Scope of P6:** only the within-sheet move leaves Part B; copying cells or rows and cut/paste across
+  sheets stay in Part B (an ADR-0024 note on the P6 row says so).
+- **Oracles:** Test oracle 1's generator draws `move_range` with blocks and offsets that
   hit each refusal of 1.4 and the overlap cases (`D` overlapping `S` in each direction); bisimulation
   (save, reopen, continue) and reach/coverage include it. These tests live in `crates/ooxml-xlsx-oracles`
   once ADR-0040 PR B has landed, else beside the other generated tests.
@@ -136,34 +176,42 @@ public as `Journal::move_range(sheet, range, rows, cols, translate)` in `journal
 `CellRange`; anything else raises `ValueError` as upstream (L782). `rows == cols == 0` returns without a
 native call. Otherwise one native call. On success the sheet's structure generation advances (§ 2: Cell
 proxies made before become `StaleCell`; the prefetch, the rich-text record of row 4 and the live DVs of
-row 5 are cleared/detached as those rows already say). A `TranslatorError`-shaped refusal (`OffSheet`)
-raises `openpyxl.formula.translate.TranslatorError` if the layer exports it, else `ValueError`; the other
-refusals raise `RefusedError`. Each refusal of 1.4 that upstream accepts, and under (B) the rewritten
-references, are rows of § 10 / `known-differences.toml` with upstream's `file:line`.
+row 5 are cleared/detached as those rows already say). A refusal for `OffSheet` above or left
+raises the layer's `ooxml_rs.openpyxl.formula.translate.TranslatorError` (as upstream); the other
+refusals raise `RefusedError`. Rows of § 10 / `known-differences.toml` with upstream's `file:line`: the
+moved hyperlink (Context 3, `cell/cell.py` L243), the bottom/right `OffSheet` refusal, atomicity (upstream
+keeps a partial move), each refusal of 1.4 that upstream accepts, and under Q1 (B) the rewritten
+references. The same PR updates ADR-0039's `move_range` row (§ 7 L459), the compat doc's u20 row and
+u20's `KNOWN_UNSUPPORTED`.
 
 ### 5. Errors
 
 `Error::MoveRefused { reason }` with `reason` one of `OutOfSheet`, `Merge`, `Array`, `Table`,
-`ThreadedComment`, `MultiCellHyperlink`, `SharedFormula`, `OffSheet`, each carrying the first offending
-range. The Python binding maps it to `RefusedError` kind `("move", reason)`.
+`ThreadedComment`, `MultiCellHyperlink`, `SharedFormula`, `OffSheet`, `Lex`, `NameCollision` and, under
+Q1 (C), `ExternalReference`, each carrying the first offending range or formula place. The errors of
+1.4's last paragraph pass through unchanged. The Python binding maps it to `RefusedError` kind `("move", reason)`.
 
 ## Test oracles
 
-1. Sequential: a table of cases over `S`/`D` shapes (disjoint, overlapping up/down/left/right, `D ⊂ S`
+1. Sequential, against an independent model: random `S`, offsets and contents (disjoint, overlapping
+   in each direction, diagonal), compared with a plain grid model (position → value, formula, `s`, note,
+   hyperlink) built in the test; `translate=True` formulas are also compared with openpyxl's
+   `Translator` in the Python tests. Plus a table of cases over `S`/`D` shapes (disjoint, overlapping up/down/left/right, `D ⊂ S`
    impossible since the offset is non-zero), each feature of 1.2 on a source cell, on a destination cell,
    and on both; every refusal of 1.4 byte-identical; locality (ADR-0001 T1/T1b): bytes outside the moved
    `<c>` elements, their `<row>` containers and the 1.2 items are unchanged (under (B), also outside the
    rewritten places).
 2. Python layer: u20 passes; own cases (next free ids) for each refusal that upstream accepts, an
-   overlap move, a moved hyperlink and note, `translate=True` with an absolute reference, and under (B) a
-   formula outside the block.
+   overlap move, a moved hyperlink and note, `translate=True` with an absolute reference, a formula outside the
+   block (refused under (C), rewritten under (B)).
 3. Journal: § 3's generator, bisimulation and reach/coverage, with `OOXML_FULL_ORACLES=1` filtered by
    name as AGENTS.md says.
 4. A hand mutation per new branch (the overlap walk order, the hyperlink move, each refusal).
 
 ## Delivery
 
-1. This ADR (and, under (B), the Excel spike before acceptance).
+1. This ADR with the owner's Q1 and Q2 (under Q1 (B), the Excel spike before acceptance), and the
+   ADR-0024 notes (Q3 row, P6 scope).
 2. Sequential op (§ 1, § 5) with tests 1 and 4.
 3. Journal op (§ 3) with tests 3.
 4. Layer (§ 4) with tests 2; scoreboard regenerated; M3's done-when (#876).
@@ -177,10 +225,11 @@ range. The Python binding maps it to `RefusedError` kind `("move", reason)`.
   values), and it would be many native calls rather than one.
 - **Move CF/DV ranges and merges with the cells (Excel moves cell formatting).** Not chosen: upstream
   keeps them, and ADR-0039 decision 4 is about references and data, not formatting ranges.
-- **Make the move a barrier op.** Rejected: under (B) it rewrites formulas outside the block, and even
-  under (A) it changes keyed cell content in bulk; epoch-closing is the class whose rules already cover
-  that (§ 3).
+- **Always epoch-closing.** Not chosen for Q1 (A)/(C): nothing outside `S ∪ D` changes, so a barrier op
+  with targets keeps R2's byte-identical restore, as `merge_clearing` does.
 
 ## Open questions for the project owner
 
-- **Q1** (§ 2): (A) as upstream, or (B) references to the moved cells follow. Recommended: (B).
+- **Q1** (§ 2.1): (A) as upstream, (B) references follow, or (C) refuse when referenced. Recommended: (C).
+- **Q2** (§ 2.2): (A) a move keeps what travels with the cell (an ADR-0024 Q3 note), or (B) apply the
+  current copy row. Recommended: (A).
