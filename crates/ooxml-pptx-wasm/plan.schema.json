@@ -1685,7 +1685,7 @@
         "objects": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Shape"
+            "$ref": "#/$defs/Object"
           }
         }
       },
@@ -1781,6 +1781,160 @@
         }
       },
       "additionalProperties": false
+    },
+    "Object": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Shape"
+        },
+        {
+          "$ref": "#/$defs/Table"
+        }
+      ]
+    },
+    "Table": {
+      "description": "A table object. The shape is the M2 one restricted to one row: M2 widens\nvalidation (several rows, spans, fills) without changing this format.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "rect": {
+          "$ref": "#/$defs/BoxRect"
+        },
+        "grid": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Number_0_2147483647"
+          }
+        },
+        "rowHeights": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Number_0_2147483647"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TableRow"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "rect",
+        "grid",
+        "rowHeights",
+        "rows"
+      ]
+    },
+    "TableRow": {
+      "type": "object",
+      "properties": {
+        "cells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TableCell"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cells"
+      ]
+    },
+    "TableCell": {
+      "type": "object",
+      "properties": {
+        "paragraphs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Paragraph"
+          }
+        },
+        "margins": {
+          "description": "Left, top, right, bottom, as `Body.insets`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Number_0_2147483647"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "borders": {
+          "$ref": "#/$defs/CellBorders"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "paragraphs",
+        "margins",
+        "borders"
+      ]
+    },
+    "CellBorders": {
+      "type": "object",
+      "properties": {
+        "left": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BorderLine"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "top": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BorderLine"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "right": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BorderLine"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bottom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BorderLine"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "BorderLine": {
+      "type": "object",
+      "properties": {
+        "w": {
+          "$ref": "#/$defs/Number_0_20116800"
+        },
+        "solid": {
+          "$ref": "#/$defs/Color"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "w",
+        "solid"
+      ]
     }
   }
 }

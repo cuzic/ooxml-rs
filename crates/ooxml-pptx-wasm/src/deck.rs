@@ -1,10 +1,10 @@
 use crate::plan::*;
 use ooxml_core::{ElementSpec, EnumType, RawNode};
 use ooxml_pptx::{
-    AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineEnd, LineSpec, LinkEvent,
-    LinkSpec, LinkTarget, NewOptions, Presentation, Rect, RunFill, RunFormat, ShadowKind, ShadowSpec,
-    ShapeFill, ShapeMut, ShapeRef, SlideBackground, SlideMut, TabStop, TextStyleKind, ThemeColor,
-    ThemeColorSlot, LayoutMut, PlaceholderKind,
+    AutofitSpec, Edge, FontRef, FormatChange::Set, Insets, LayoutRef, Line as TableLine, LineEnd,
+    LineSpec, LinkEvent, LinkSpec, LinkTarget, NewOptions, Presentation, Rect, RunFill, RunFormat,
+    ShadowKind, ShadowSpec, ShapeFill, ShapeMut, ShapeRef, Side, SlideBackground, SlideMut, TabStop,
+    TextBodyMut, TextStyleKind, ThemeColor, ThemeColorSlot, LayoutMut, PlaceholderKind,
 };
 use std::collections::HashMap;
 use ooxml_schema::pml::PlaceholderShape;
@@ -282,37 +282,7 @@ impl Shape {
             }
         }
         self.validate_shadow(path)?;
-        for (i, para) in self.paragraphs.iter().enumerate() {
-            let p = format!("{path}/paragraphs/{i}");
-            if let Some(b) = &para.bullet {
-                b.spec(&format!("{p}/bullet"))?;
-            }
-            if let Some(s) = &para.line_spacing {
-                s.spacing(&format!("{p}/lineSpacing"))?;
-            }
-            if let Some(s) = &para.space_before {
-                s.spacing(&format!("{p}/spaceBefore"))?;
-            }
-            if let Some(s) = &para.space_after {
-                s.spacing(&format!("{p}/spaceAfter"))?;
-            }
-            if let Some(stops) = &para.tab_stops
-                && stops.len() > 32 {
-                return Err(error("ValueOutOfRange", &format!("{p}/tabStops"), "at most 32 tab stops"));
-            }
-            for (j, run) in para.runs.iter().enumerate() {
-                if run.text.contains(['\r', '\n']) {
-                    return Err(invalid(&format!("{p}/runs/{j}/text"), "line break in run"));
-                }
-                if let Some(c) = &run.color {
-                    c.spec(&format!("{p}/runs/{j}/color"))?;
-                }
-                if let Some(link) = &run.link {
-                    link.check(total, &format!("{path}/paragraphs/{i}/runs/{j}/link"))?;
-                }
-            }
-        }
-        Ok(())
+        validate_paragraphs(&self.paragraphs, total, path)
     }
 
     fn apply_frame(&self, shape: &mut ShapeMut<'_>, path: &str) -> Result<()> {
@@ -461,59 +431,227 @@ impl Shape {
                 Fit::Shape => AutofitSpec::Shape,
             })).at(&format!("{path}/body/autofit"))?;
         }
-        for (i, para) in self.paragraphs.iter().enumerate() {
-            let p = format!("{path}/paragraphs/{i}");
-            let mut out = if i == 0 { body.paragraph_mut(0) } else { body.add_paragraph("") }.at(&p)?;
-            while out.run_count().at(&p)? > 0 {
-                out.remove_run(0).at(&p)?;
+        write_paragraphs(&mut body, &self.paragraphs, targets, path)
+    }
+}
+
+/// Two sides of one shared table edge hold the same line: both none, or
+/// the same width and colour. `set_border` couples both sides (ADR-0013
+/// §3) while upstream keeps each cell's edges independent, so a plan whose
+/// shared edges differ is refused rather than resolved by dropping a value.
+fn same_border(a: &Option<BorderLine>, b: &Option<BorderLine>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => {
+            x.w.0 == y.w.0
+                && match (&x.solid.rgb, &y.solid.rgb, x.solid.scheme, y.solid.scheme) {
+                    (Some(r), Some(s), None, None) => r.eq_ignore_ascii_case(s),
+                    (None, None, Some(p), Some(q)) => p.0 == q.0,
+                    _ => false,
+                }
+                && x.solid.alpha.is_none()
+                && y.solid.alpha.is_none()
+        }
+        _ => false,
+    }
+}
+
+/// Paragraph and run checks shared by shapes and table cells.
+fn validate_paragraphs(paragraphs: &[Paragraph], total: usize, path: &str) -> Result<()> {
+    for (i, para) in paragraphs.iter().enumerate() {
+        let p = format!("{path}/paragraphs/{i}");
+        if let Some(b) = &para.bullet {
+            b.spec(&format!("{p}/bullet"))?;
+        }
+        if let Some(s) = &para.line_spacing {
+            s.spacing(&format!("{p}/lineSpacing"))?;
+        }
+        if let Some(s) = &para.space_before {
+            s.spacing(&format!("{p}/spaceBefore"))?;
+        }
+        if let Some(s) = &para.space_after {
+            s.spacing(&format!("{p}/spaceAfter"))?;
+        }
+        if let Some(stops) = &para.tab_stops
+            && stops.len() > 32 {
+            return Err(error("ValueOutOfRange", &format!("{p}/tabStops"), "at most 32 tab stops"));
+        }
+        for (j, run) in para.runs.iter().enumerate() {
+            if run.text.contains(['\r', '\n']) {
+                return Err(invalid(&format!("{p}/runs/{j}/text"), "line break in run"));
             }
-            if let Some(a) = para.align {
-                out.align(a.0).at(&format!("{p}/align"))?;
+            if let Some(c) = &run.color {
+                c.spec(&format!("{p}/runs/{j}/color"))?;
             }
-            if let Some(l) = para.level {
-                out.level(l.0 as i32).at(&format!("{p}/level"))?;
+            if let Some(link) = &run.link {
+                link.check(total, &format!("{p}/runs/{j}/link"))?;
             }
-            if let Some(s) = &para.line_spacing {
-                out.line_spacing(s.spacing(&format!("{p}/lineSpacing"))?).at(&format!("{p}/lineSpacing"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Paragraph and run writes shared by shapes and table cells.
+fn write_paragraphs(body: &mut TextBodyMut<'_>, paragraphs: &[Paragraph], targets: &HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
+    for (i, para) in paragraphs.iter().enumerate() {
+        let p = format!("{path}/paragraphs/{i}");
+        let mut out = if i == 0 { body.paragraph_mut(0) } else { body.add_paragraph("") }.at(&p)?;
+        while out.run_count().at(&p)? > 0 {
+            out.remove_run(0).at(&p)?;
+        }
+        if let Some(a) = para.align {
+            out.align(a.0).at(&format!("{p}/align"))?;
+        }
+        if let Some(l) = para.level {
+            out.level(l.0 as i32).at(&format!("{p}/level"))?;
+        }
+        if let Some(s) = &para.line_spacing {
+            out.line_spacing(s.spacing(&format!("{p}/lineSpacing"))?).at(&format!("{p}/lineSpacing"))?;
+        }
+        if let Some(s) = &para.space_before {
+            out.space_before(s.spacing(&format!("{p}/spaceBefore"))?).at(&format!("{p}/spaceBefore"))?;
+        }
+        if let Some(s) = &para.space_after {
+            out.space_after(s.spacing(&format!("{p}/spaceAfter"))?).at(&format!("{p}/spaceAfter"))?;
+        }
+        if let Some(stops) = &para.tab_stops {
+            let stops: Vec<TabStop> = stops.iter()
+                .map(|s| TabStop { position: s.pos.0 as i32, alignment: s.algn.0 })
+                .collect();
+            out.tab_stops(&stops).at(&format!("{p}/tabStops"))?;
+        }
+        if let Some(b) = &para.bullet {
+            out.bullet(b.spec(&format!("{p}/bullet"))?).at(&format!("{p}/bullet"))?;
+        }
+        if let Some(m) = para.mar_l {
+            out.margin_left(m.0 as i32).at(&format!("{p}/marL"))?;
+        }
+        if let Some(v) = para.indent {
+            out.indent(v.0 as i32).at(&format!("{p}/indent"))?;
+        }
+        for (j, run) in para.runs.iter().enumerate() {
+            let r = format!("{p}/runs/{j}");
+            out.add_run(&run.text).at(&format!("{r}/text"))?;
+            let color = run.color.as_ref().map(|c| c.spec(&r)).transpose()?;
+            out.run_mut(j).at(&r)?.format(&RunFormat {
+                size: run.sz.map(|v| Set(v.0 as i32)),
+                bold: run.b.map(Set), italic: run.i.map(Set), underline: run.u.map(|v| Set(v.0)),
+                latin: run.font.clone().map(|s| Set(FontRef::Typeface(s))),
+                fill: color.map(|c| Set(RunFill::Solid(c))),
+                ..RunFormat::default()
+            }).at(&r)?;
+            if let Some(link) = &run.link {
+                let p = format!("{r}/link");
+                let spec = link.spec(targets, &p, true)?;
+                out.run_mut(j).at(&r)?.set_link(LinkEvent::Click, Some(&spec)).at(&p)?;
             }
-            if let Some(s) = &para.space_before {
-                out.space_before(s.spacing(&format!("{p}/spaceBefore"))?).at(&format!("{p}/spaceBefore"))?;
+        }
+    }
+    Ok(())
+}
+
+impl Table {
+    fn validate(&self, total: usize, path: &str) -> Result<()> {
+        if self.kind != "table" {
+            return Err(invalid(&format!("{path}/kind"), "expected table"));
+        }
+        if self.rows.is_empty() {
+            return Err(invalid(&format!("{path}/rows"), "expected one row"));
+        }
+        if self.rows.len() != 1 {
+            return Err(error("UnsupportedInUnit", &format!("{path}/rows"), "multi-row tables arrive in M2"));
+        }
+        let cells = &self.rows[0].cells;
+        if cells.is_empty() {
+            return Err(invalid(&format!("{path}/rows/0/cells"), "expected at least one cell"));
+        }
+        if self.grid.len() != cells.len() {
+            return Err(invalid(&format!("{path}/grid"), "grid length differs from cell count"));
+        }
+        if self.row_heights.len() != self.rows.len() {
+            return Err(invalid(&format!("{path}/rowHeights"), "rowHeights length differs from row count"));
+        }
+        for (c, cell) in cells.iter().enumerate() {
+            let cp = format!("{path}/rows/0/cells/{c}");
+            validate_paragraphs(&cell.paragraphs, total, &cp)?;
+            // Link targets are resolved for shapes only.
+            if cell.paragraphs.iter().flat_map(|p| &p.runs).any(|r| r.link.is_some()) {
+                return Err(error("UnsupportedInUnit", &format!("{cp}/paragraphs"), "links in table cells arrive in M2"));
             }
-            if let Some(s) = &para.space_after {
-                out.space_after(s.spacing(&format!("{p}/spaceAfter"))?).at(&format!("{p}/spaceAfter"))?;
-            }
-            if let Some(stops) = &para.tab_stops {
-                let stops: Vec<TabStop> = stops.iter()
-                    .map(|s| TabStop { position: s.pos.0 as i32, alignment: s.algn.0 })
-                    .collect();
-                out.tab_stops(&stops).at(&format!("{p}/tabStops"))?;
-            }
-            if let Some(b) = &para.bullet {
-                out.bullet(b.spec(&format!("{p}/bullet"))?).at(&format!("{p}/bullet"))?;
-            }
-            if let Some(m) = para.mar_l {
-                out.margin_left(m.0 as i32).at(&format!("{p}/marL"))?;
-            }
-            if let Some(v) = para.indent {
-                out.indent(v.0 as i32).at(&format!("{p}/indent"))?;
-            }
-            for (j, run) in para.runs.iter().enumerate() {
-                let r = format!("{p}/runs/{j}");
-                out.add_run(&run.text).at(&format!("{r}/text"))?;
-                let color = run.color.as_ref().map(|c| c.spec(&r)).transpose()?;
-                out.run_mut(j).at(&r)?.format(&RunFormat {
-                    size: run.sz.map(|v| Set(v.0 as i32)),
-                    bold: run.b.map(Set), italic: run.i.map(Set), underline: run.u.map(|v| Set(v.0)),
-                    latin: run.font.clone().map(|s| Set(FontRef::Typeface(s))),
-                    fill: color.map(|c| Set(RunFill::Solid(c))),
-                    ..RunFormat::default()
-                }).at(&r)?;
-                if let Some(link) = &run.link {
-                    let p = format!("{r}/link");
-                    let spec = link.spec(targets, &p, true)?;
-                    out.run_mut(j).at(&r)?.set_link(LinkEvent::Click, Some(&spec)).at(&p)?;
+            for (side, line) in [("left", &cell.borders.left), ("top", &cell.borders.top),
+                ("right", &cell.borders.right), ("bottom", &cell.borders.bottom)] {
+                if let Some(l) = line {
+                    l.line(&format!("{cp}/borders/{side}"))?;
                 }
             }
+        }
+        for c in 0..cells.len().saturating_sub(1) {
+            let next = c + 1;
+            if !same_border(&cells[c].borders.right, &cells[next].borders.left) {
+                return Err(invalid(
+                    &format!("{path}/rows/0/cells/{next}/borders/left"),
+                    "shared edge differs from neighbour cell",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn apply(&self, slide: &mut SlideMut<'_>, path: &str) -> Result<()> {
+        let r = &self.rect;
+        let rect = Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 };
+        let mut shape = slide.add_table(rect, 1, self.rows[0].cells.len()).at(path)?;
+        {
+            let mut table = shape.table_mut().at(path)?;
+            for (c, w) in self.grid.iter().enumerate() {
+                table.set_column_width(c, w.0).at(&format!("{path}/grid/{c}"))?;
+            }
+            table.set_row_height(0, self.row_heights[0].0).at(&format!("{path}/rowHeights/0"))?;
+        }
+        // The size edits move the frame to the grid total, but the heading
+        // table's frame differs from its grid, so restore the plan frame.
+        shape.set_rect(rect).at(&format!("{path}/rect"))?;
+        let ncells = self.rows[0].cells.len();
+        for (c, cell) in self.rows[0].cells.iter().enumerate() {
+            let cp = format!("{path}/rows/0/cells/{c}");
+            write_paragraphs(&mut shape.table_cell_mut(0, c).at(&cp)?, &cell.paragraphs, &HashMap::new(), &cp)?;
+            let mut table = shape.table_mut().at(&cp)?;
+            for (side, value) in [(Side::Left, cell.margins[0].0), (Side::Top, cell.margins[1].0),
+                (Side::Right, cell.margins[2].0), (Side::Bottom, cell.margins[3].0)] {
+                table.set_margin(0, c, side, Some(value)).at(&format!("{cp}/margins"))?;
+            }
+            // Top, bottom and the outer vertical edges are unshared in a
+            // one-row table, so they are written per cell. Each shared
+            // vertical edge is written once below: set_border couples both
+            // sides (ADR-0013 §3), so writing it from both cells would write
+            // the same line twice.
+            let mut edges = vec![("top", Edge::Top, &cell.borders.top),
+                ("bottom", Edge::Bottom, &cell.borders.bottom)];
+            if c == 0 {
+                edges.push(("left", Edge::Left, &cell.borders.left));
+            }
+            if c + 1 == ncells {
+                edges.push(("right", Edge::Right, &cell.borders.right));
+            }
+            for (name, edge, line) in edges {
+                let bp = format!("{cp}/borders/{name}");
+                let line = match line {
+                    None => TableLine::None,
+                    Some(l) => l.line(&bp)?,
+                };
+                table.set_border(0, c, edge, &line).at(&bp)?;
+            }
+        }
+        // Validation refused differing shared edges, so both sides hold the
+        // same line and one coupled write covers the edge (see the M1 unit 11
+        // note for the missing independent-edge API).
+        for c in 0..ncells.saturating_sub(1) {
+            let bp = format!("{path}/rows/0/cells/{c}/borders/right");
+            let line = match &self.rows[0].cells[c].borders.right {
+                None => TableLine::None,
+                Some(l) => l.line(&bp)?,
+            };
+            shape.table_mut().at(&bp)?.set_border(0, c, Edge::Right, &line).at(&bp)?;
         }
         Ok(())
     }
@@ -658,20 +796,26 @@ fn resolve<'a>(info: &'a DeckInfo, defined: &'a [LayoutInfo], total: usize, medi
     // Different selectors can identify the same layout placeholder.
     let mut used = vec![false; layout.placeholders.len()];
     for (i, obj) in slide.objects.iter_mut().enumerate() {
-        // add_slide regenerates shape names. Bind session names to the
-        // actual type/idx allocated by add_placeholder before cloning.
-        if let Some(ph) = &mut obj.placeholder
-            && let Some(name) = ph.name.take() {
-            let p = format!("{path}/objects/{i}/placeholder/name");
-            if !matches!(slide.layout, Layout::Defined(_)) || ph.r#type.is_some() || ph.idx.is_some() {
-                return Err(invalid(&p, "name alone requires a defined layout"));
+        let op = format!("{path}/objects/{i}");
+        match obj.typed_mut(&op)? {
+            TypedObject::Shape(shape) => {
+                // add_slide regenerates shape names. Bind session names to the
+                // actual type/idx allocated by add_placeholder before cloning.
+                if let Some(ph) = &mut shape.placeholder
+                    && let Some(name) = ph.name.take() {
+                    let p = format!("{op}/placeholder/name");
+                    if !matches!(slide.layout, Layout::Defined(_)) || ph.r#type.is_some() || ph.idx.is_some() {
+                        return Err(invalid(&p, "name alone requires a defined layout"));
+                    }
+                    let slot = layout.placeholders.iter().find(|s| s.name == name && s.r#type != "sldNum")
+                        .ok_or_else(|| error("PlaceholderNotFound", &p, "unknown placeholder name"))?;
+                    ph.r#type = ooxml_schema::pml::PlaceholderValues::parse(&slot.r#type).map(Token);
+                    ph.idx = slot.idx;
+                }
+                shape.validate(&layout.placeholders, &mut used, media, total, &op)?;
             }
-            let slot = layout.placeholders.iter().find(|s| s.name == name && s.r#type != "sldNum")
-                .ok_or_else(|| error("PlaceholderNotFound", &p, "unknown placeholder name"))?;
-            ph.r#type = ooxml_schema::pml::PlaceholderValues::parse(&slot.r#type).map(Token);
-            ph.idx = slot.idx;
+            TypedObject::Table(table) => table.validate(total, &op)?,
         }
-        obj.validate(&layout.placeholders, &mut used, media, total, &format!("{path}/objects/{i}"))?;
     }
     Ok(&layout.layout)
 }
@@ -901,7 +1045,9 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
     let mut targets = HashMap::new();
     for (i, slide) in plan.slides.iter().enumerate() {
         for (j, obj) in slide.objects.iter().enumerate() {
-            obj.resolve_targets(&mut pres, &mut targets, &format!("/slides/{i}/objects/{j}"))?;
+            if let TypedObject::Shape(shape) = obj.decoded() {
+                shape.resolve_targets(&mut pres, &mut targets, &format!("/slides/{i}/objects/{j}"))?;
+            }
         }
     }
     for (i, slide) in plan.slides.iter().enumerate() {
@@ -920,7 +1066,11 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
             None => {}
         }
         for (j, obj) in slide.objects.iter().enumerate() {
-            obj.apply(&mut Canvas::Slide(&mut out), &media, &targets, &format!("{p}/objects/{j}"))?;
+            let op = format!("{p}/objects/{j}");
+            match obj.decoded() {
+                TypedObject::Shape(shape) => shape.apply(&mut Canvas::Slide(&mut out), &media, &targets, &op)?,
+                TypedObject::Table(table) => table.apply(&mut out, &op)?,
+            }
         }
         // Upstream writes the slide number after every object (gen-xml.ts:698).
         let inherited = match slide.layout {

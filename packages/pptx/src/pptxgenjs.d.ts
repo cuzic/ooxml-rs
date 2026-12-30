@@ -122,12 +122,32 @@ export interface SlideNumberOptions {
   readonly margin?: number | readonly number[];
   readonly valign?: 'top' | 'middle' | 'bottom';
 }
+export interface TableBorder {
+  pt?: number | string;
+  color?: string;
+}
+export interface TableCellOptions {
+  color?: string;
+  margin?: number;
+  align?: 'left' | 'center' | 'right';
+  border?: [TableBorder | null | 0, TableBorder | null | 0, TableBorder | null | 0, TableBorder | null | 0];
+}
+export interface TableCell {
+  text: string;
+  options?: TableCellOptions;
+}
+export interface TableOptions {
+  x?: Coordinate;
+  y?: Coordinate;
+  colW?: number[];
+}
 export interface Slide {
   hidden: boolean;
   background: SlideBackground | null;
   slideNumber: SlideNumberOptions | null;
   addText(text: string | number | TextRun[], options?: TextOptions): this;
   addShape(name: string, options?: ShapeOptions): this;
+  addTable(rows: TableCell[][], options?: TableOptions): this;
   addImage(options: ImageOptions): this;
   addNotes(text: string): this;
 }

@@ -84,8 +84,8 @@ Draft 5 addresses the [round 4 review](0037-opus-review-round4.md):
   same `a:effectLst` form as shapes), each checked against the upstream output, so the
   `demo_image` slides stay in M1's score (still 10 slides).
 - **m3** The `colW` rule is written out: always inches (no 100 threshold); a one-item array means
-  the same width for every column; any other length mismatch is refused (upstream warns and
-  drops `colW`), listed as a known difference.
+  a stored total width `floor(colW[0] × n)` (corrected in the PR #889 round 1 note below); any
+  other length mismatch is refused (upstream warns and drops `colW`), listed as a known difference.
 
 Draft 6 addresses the [round 5 review](0037-opus-review-round5.md), which converged:
 
@@ -158,7 +158,7 @@ References are to the PptxGenJS git tag `v4.0.1` (source files under `src/`, dec
 |---|---|---|
 | `x y w h` | number `< 100` → inches × 914,400; `≥ 100` → already EMU; numeric string → number; `"NN%"` → share of the width/height of the layout **the slide captured at `addSlide`**; anything else → 0 | `src/gen-utils.ts:19-41`; the slide keeps `presLayout` from `addSlide` (`src/pptxgen.ts:679`, `src/slide.ts:63`) and text, shape and image coordinates are resolved at export against `slide._presLayout` (`src/gen-xml.ts:136-139`) |
 | layout-definition objects | same rule against the size current at `defineSlideMaster` (`src/pptxgen.ts:750`); the constructor's `DEFAULT` layout and master keep the constructor's 16:9 (`src/pptxgen.ts:334-347, 369`) | |
-| table `x y w h` | first the rule above (`< 100` inches, at add time against `slide._presLayout`, `src/slide.ts:231`, `src/gen-objects.ts:826-828, 901`); then a **result** `< 20` is treated as inches again. The second step matters for very small values and for the default width, `Math.floor(slideWidthInches − margins)` | `src/gen-objects.ts:899-910` |
+| table `x y w h` | first the rule above (`< 100` inches, at add time against `slide._presLayout`, `src/slide.ts:231`, `src/gen-objects.ts:826-828, 901`); then a **result** `< 20` is treated as inches again; at write time the stored `x`/`y`/`w` go through `getSmartParseNumber` a third time, so a stored value `< 100` is inches once more (`src/gen-xml.ts:136-139`) and a result outside the coordinate range is refused. The second step matters for very small values and for the default width, `Math.floor(slideWidthInches − margins)` | `src/gen-objects.ts:899-910`, `src/gen-xml.ts:136-139` |
 | line widths, shadow sizes, margins (pt) | × 12,700 | `src/gen-utils.ts:87-89` |
 | font size, spacing (pt) | × 100 | `src/gen-xml.ts:866, 878, 965, 985` |
 | rotation (degrees) | × 60,000, one `− 360` correction | `src/gen-utils.ts:97-99` |
@@ -645,7 +645,11 @@ form; anything else in `addTable` is refused at the call with `UNSUPPORTED_OPTIO
 (`src/gen-utils.ts:74-80`, the test at `:77`). The boundary differs from the `≥ 100` of
 `getSmartParseNumber`: `colW: [100]` is 100 inches (91,440,000 EMU),
 `colW: [150]` is 150 EMU, and the table's `x`/`y` rule does not apply to `colW`. A one-item array with several
-columns means that width for every column (`src/gen-objects.ts:891-894`). Any other length that
+columns stores `opt.w = Math.floor(colW[0] × n)` and unsets `colW` (`src/gen-objects.ts:891-894`):
+the frame and grid then follow the omitted-`colW` path (the 20 test on the stored width, the
+write-time smart parse for the frame, `Math.round(w / n)` per column; `src/gen-xml.ts:203-210`).
+PptxGenJS 4.0.1 on `LAYOUT_WIDE` with two cells: `[3.33]` is a 5,486,400 EMU frame with 2,743,200 per
+column, `[30]` is 54,864,000 EMU with 30 EMU per column. Any other length that
 differs from the number of cells in the row is refused with `INVALID_VALUE`; upstream warns and
 drops `colW` (`src/gen-objects.ts:895-898`). This is a known difference in the compatibility
 table.
@@ -1476,3 +1480,87 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
 - `addText` rejects `pic`, `chart`, `tbl` and `media` placeholders with
   `UNSUPPORTED_OPTION` before recording, whether selected by name, type
   or index. A layout prompt does not enable text editing.
+
+### M1 unit 11 (heading table)
+
+- An omitted cell `border` leaves all four edges empty. An explicit
+  `border: null` raises `UNSUPPORTED_OPTION`. Only individual entries
+  in the four-edge array may be `null`.
+
+- `slide.addTable` accepts the one-row heading-table form only: exactly one
+  row of `{ text: string, options }` cells with `color`/`margin`/`align`/
+  `border` cell options and `x`/`y`/`colW` table options. Anything else is
+  refused at the call with nothing recorded: unknown option keys with
+  `UNSUPPORTED_OPTION`; non-heading shapes (several rows, plain-string cells,
+  run-array or numeric text, scalar `colW`, `justify`, margin arrays,
+  non-4-item or object-form borders, border items with `type`) with
+  `UNSUPPORTED_OPTION` or `UNSUPPORTED_API`; malformed values (empty rows,
+  `colW` length mismatch, bad colors, negative `pt`, out-of-range numbers,
+  differing shared vertical borders) with `INVALID_VALUE`. Omitted `x` and
+  `y` default to 457,200 EMU. With a `colW` array the frame is 75 % of the captured width by 914,400 EMU (9,144,000 ×
+  914,400 on `LAYOUT_WIDE`); the grid is `inch2Emu(colW[i])` per column
+  (8,229,600 + 3,044,952 for the demos' `[9, 3.33]`). A one-item `colW`
+  follows `floor(colW[0] × n)` through the omitted-`colW` path (corrected
+  by the PR #889 round 1 note: `[30]` is a 54,864,000 EMU frame with 30 EMU
+  per column). Cell text line breaks (`\n`,
+  `\r\n`, lone `\r`) split paragraphs, so no recorded run contains a line
+  break.
+- To satisfy Rust `add_table`, the facade rejects more than 1,000 columns
+  or a resolved frame width below one EMU per column with `INVALID_VALUE`
+  before recording. A one-inch layout with omitted `colW` yields zero width.
+- M1 unit 11 follow-up for criterion 2. Omitting `colW` selects the
+  inch-floored slide width after two half-inch margins. The stored width
+  goes through the 20 test before division across columns, with each
+  column rounded separately (`src/gen-objects.ts:859,903,909`,
+  `src/gen-xml.ts:138,203-210`). On LAYOUT_WIDE two cells get 5,486,400
+  EMU each in a 10,972,800 EMU frame. Explicit `colW: undefined` remains
+  `INVALID_VALUE`. This uses the existing plan fields.
+- Plan: slide objects are buffered as raw JSON (top-level duplicate keys
+  refused while buffering, nested ones by derived decoding with the
+  enclosing path and the key named in the message) and dispatched on `kind`
+  (`shape`, `table`) with the object's path,
+  so table errors keep absolute JSON Pointers. A `table` object carries `rect`, `grid`
+  (EMU per column), `rowHeights`, and `rows` of cells with `paragraphs` (the
+  shape run shape), `margins` (left, top, right, bottom) and `borders` (per
+  side, null or `{ w, solid }`). M2 widens validation (several rows, spans,
+  fills) without changing this format. Rust refuses `rows` of length ≠ 1
+  with `UnsupportedInUnit`, structural mismatches (grid/cell counts, empty
+  rows, differing shared edges) with `InvalidPlan`, and out-of-range
+  widths/heights with `ValueOutOfRange`; table border colors take no alpha.
+  Application goes
+  through `add_table`, `table_mut` (`set_column_width`, `set_row_height`,
+  `set_margin`, `set_border`), `table_cell_mut` and `set_rect` (the frame is
+  restored after the size edits move it to the grid total). New refusal
+  tests assert no bytes are produced and the loaded base is unchanged.
+
+| Option | Known differences and exceptions for PptxGenJS 4.0.1 |
+| --- | --- |
+| Cell border `pt` | Under the §5 exception, any non-number (including a numeric string) becomes 1 pt (`src/gen-objects.ts:810`). Numeric values retain their point size. |
+| Other `colW` length mismatch | M1 raises `INVALID_VALUE`. Upstream warns and discards the array. |
+| Explicit `colW: undefined` | M1 raises `INVALID_VALUE`. Omit the key for automatic sizing. |
+| Different borders on a shared edge | M1 raises `INVALID_VALUE` because the Rust writer sets both sides together. Rust returns `InvalidPlan` at the later cell’s `borders/left`. Upstream writes them independently (`src/gen-xml.ts:344-362`). |
+
+- Owner decision (2026-12-30, M1 unit 11): keep the shared-edge refusal
+  above as a known difference. Compare the two lines after normalizing
+  border widths and colors. A later unit will add independent edge writes
+  to the public Rust API (see ADR-0013 §3 for `set_border`).
+
+### PR #889 round 1 (M1 unit 11 corrections)
+
+- M1: a one-item `colW` with several cells matches PptxGenJS 4.0.1.
+  Upstream stores `opt.w = Math.floor(colW[0] * n)` and unsets `colW`
+  (`src/gen-objects.ts:891-894`), so the frame and grid come from the
+  stored width exactly as with an omitted `colW` (`src/gen-xml.ts:203-210`).
+  This replaces the m3 text "that width for every column" and the known
+  difference row for it. A width that floors to zero is refused with
+  `INVALID_VALUE` (`w`), as for a zero default frame.
+- M2: table `x`/`y` get the write-time `getSmartParseNumber`
+  (`src/gen-xml.ts:136-137`) after the add-time 100 rule and the 20 test:
+  a stored value below 100 is inches again (`x: 0.00003` writes 24,688,800
+  EMU) and a result outside the valid coordinate range is refused with
+  `INVALID_VALUE` before anything is recorded (`x: -1`).
+- m1: the plan schema (`plan.schema.json`) now covers the table types, and
+  `Object` has a hand-written `JsonSchema` (`anyOf` shape or table).
+- Table cells accept the paragraph fields of shapes, but run links in cells
+  are refused with `UnsupportedInUnit` until M2 (targets are resolved for
+  shapes only).

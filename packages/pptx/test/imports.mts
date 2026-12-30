@@ -40,6 +40,10 @@ bg!.color = "000000";
 num!.margin = [1];
 slide.addText([{ text: "Example", options: { bold: true } }], { w: "40%" })
   .addShape(deck.ShapeType.roundRect, { line: { width: 1 } }).addNotes("Note");
+slide.addTable(
+  [[{ text: "Head", options: { color: "9F9F9F", margin: 3, align: "right", border: [null, null, { pt: "1", color: "CFCFCF" }, null] } }]],
+  { x: 0.5, y: 0.13, colW: [9, 3.33] },
+);
 const bytes: Promise<Uint8Array> = deck.write({ outputType: "uint8array" });
 const blob: Promise<Blob> = deck.write();
 const name: Promise<string> = deck.writeFile({ fileName: "Example" });
