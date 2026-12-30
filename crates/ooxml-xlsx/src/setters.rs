@@ -688,6 +688,39 @@ impl Workbook {
         }
     }
 
+    /// ADR-0039 N: adds a named cell style: one `xf` appended to `cellStyleXfs` and one `cellStyle`
+    /// to `cellStyles` (counts updated; nothing else in `styles.xml` moves). Apply it with
+    /// `CellMut::set_named_style`. Errors (nothing changed): an empty name, a name equal to an
+    /// existing one under the registry's case folding, [`Error::NotExpressible`] when either table is
+    /// missing, empty or cannot be appended to, [`Error::StyleTableFull`], [`Error::DanglingReference`]
+    /// and the group errors of a cell format.
+    pub fn add_named_style(&mut self, spec: &crate::NamedStyleSpec) -> Result<()> {
+        self.styles()?;
+        let st = self.registries.styles.take().expect("activated");
+        let plan = st.plan_named_style(self, spec);
+        self.registries.styles = Some(st);
+        let plan = plan?;
+        self.poisoned = Some("an edit was interrupted while being applied".into());
+        let result = (|| -> Result<()> {
+            if let Some(doc) = plan.staged {
+                *self.pkg.xml_part_mut(&plan.next.part)? = doc;
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.registries.styles = Some(plan.next);
+                self.poisoned = None;
+                Ok(())
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                self.poisoned = Some(msg.clone());
+                Err(Error::Poisoned(msg))
+            }
+        }
+    }
+
     /// The `cellXfs` entry `index` read back as a [`Format`]; see
     /// [`crate::Worksheet::format`].
     pub fn format_of_style(&mut self, index: u32) -> Result<crate::FormatRead> {
