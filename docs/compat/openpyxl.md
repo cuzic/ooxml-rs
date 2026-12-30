@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=79, known=40, unsupported=1, fail=0 (total 120)
+pass=82, known=42, unsupported=1, fail=0 (total 125)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -18,6 +18,11 @@ pass=79, known=40, unsupported=1, fail=0 (total 120)
 | c07_dates_unformatted | pass |  |
 | c08_dates_other_format | pass |  |
 | c09_read_then_append | pass |  |
+| c104_image_png_sizing | pass |  |
+| c105_image_jpeg_gif | pass |  |
+| c106_image_size_changed_before_add | pass |  |
+| c107_image_bmp_refused | known | a BMP (like EMF, WMF and any format other than PNG, JPEG, GIF) raises UnsupportedFeatureError at Image(); upstream converts it to PNG through Pillow (ADR-0039 M |
+| c108_image_structural_edit | known | rows inserted above (or at) a one-cell picture are refused (RefusedError, nothing changed): the native does not move a one-cell drawing anchor (ADR-0018); upstr |
 | c10_delete_rows_far_read | pass |  |
 | c11_delete_cols_far_read | pass |  |
 | c12_structure_formulas | known | references are rewritten on insert/delete (owner decision 4); upstream leaves them stale |
@@ -135,6 +140,6 @@ pass=79, known=40, unsupported=1, fail=0 (total 120)
 | class | attributes |
 | --- | --- |
 | Workbook | `active`, `add_named_style`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `defined_names`, `index`, `move_sheet`, `named_styles`, `read_only`, `remove`, `save`, `sheetnames`, `style_names`, `worksheets` |
-| Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `append`, `cell`, `column_dimensions`, `columns`, `defined_names`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
+| Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `add_image`, `append`, `cell`, `column_dimensions`, `columns`, `defined_names`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
 | Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `comment`, `coordinate`, `data_type`, `fill`, `font`, `is_date`, `number_format`, `parent`, `protection`, `row`, `style`, `value` |
 | module | `load_workbook` |

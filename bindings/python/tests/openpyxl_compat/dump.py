@@ -90,8 +90,22 @@ def dump(path, data_only):
             "comments": {c.coordinate: [c.comment.text, c.comment.author] for c in ws._cells.values() if c.comment},
             "boxes": box.get(ws.title, {}),
         }
+        if ws._images:  # ADR-0039 M3 IM: only when there are some
+            out[ws.title]["images"] = images(ws)
         if ws.defined_names:  # ADR-0039 M3 DN: only when there are some, so the other cases' paths are unchanged
             out[ws.title]["names"] = sorted(f"{n}={d.attr_text}|{d.comment}|{bool(d.hidden)}" for n, d in ws.defined_names.items())
+    return out
+
+
+# ADR-0039 M3 IM: [anchor kind, from col, from row, ext cx, ext cy, width, height, format, sha1 of the bytes]
+def images(ws):
+    import hashlib
+
+    out = []
+    for i in ws._images:
+        a = i.anchor
+        ext = getattr(a, "ext", None)
+        out.append([type(a).__name__, a._from.col, a._from.row, ext and ext.width, ext and ext.height, i.width, i.height, i.format, hashlib.sha1(i._data()).hexdigest()])
     return out
 
 

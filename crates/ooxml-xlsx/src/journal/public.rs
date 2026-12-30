@@ -909,6 +909,31 @@ impl Journal {
     }
 }
 
+// ADR-0039 M3 IM
+impl Journal {
+    /// Reads the format and pixel size of a picture's header (no workbook needed): `(format, width,
+    /// height)`, the pixels as declared whatever the picture's DPI. `None` for the size of a
+    /// format that has none (BMP, EMF, WMF, SVG); an unreadable header is an error.
+    pub fn image_pixel_size(bytes: &[u8]) -> Result<(&'static str, Option<(u32, u32)>)> {
+        let image = crate::Image::from_bytes(bytes)?;
+        Ok((image.format_name(), image.pixel_size()))
+    }
+
+    /// Inserts the picture `bytes` (stored as given) at `at` as a one-cell anchor of `width` by
+    /// `height` EMU; a caller with pixel sizes passes `px * 9525` (upstream's `ws.add_image`
+    /// conversion). Refused with the Journal and the bytes unchanged: an unreadable picture, a size
+    /// of 0 or past the EMU limit.
+    pub fn insert_image(
+        &mut self, sheet: SheetRef<'_>, at: CellIndex, bytes: &[u8], width: u64, height: u64,
+    ) -> Result<()> {
+        let image = crate::Image::from_bytes(bytes)?;
+        let size = crate::Size::Emu { width, height };
+        let anchor = crate::Anchor::one_cell(crate::Marker::from(at), size);
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::InsertImage(anchor, image) })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1407,5 +1432,61 @@ mod tests {
         let mut fresh = Journal::from_bytes(array_base()).unwrap();
         fresh.write_cells(SheetRef::Index(0), &[(at("E2"), CellWrite::Number(1.0))]).unwrap();
         assert_eq!(j.to_bytes().unwrap(), fresh.to_bytes().unwrap());
+    }
+
+    // ADR-0039 M3 IM
+    fn png_size(w: u32, h: u32, phys: Option<u32>) -> Vec<u8> {
+        let mut b = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
+        b.extend_from_slice(b"IHDR");
+        b.extend_from_slice(&w.to_be_bytes());
+        b.extend_from_slice(&h.to_be_bytes());
+        b.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
+        if let Some(ppm) = phys {
+            b.extend_from_slice(&[0, 0, 0, 9]);
+            b.extend_from_slice(b"pHYs");
+            b.extend_from_slice(&ppm.to_be_bytes());
+            b.extend_from_slice(&ppm.to_be_bytes());
+            b.extend_from_slice(&[1, 0, 0, 0, 0, 0]);
+        }
+        b.extend_from_slice(&[0, 0, 0, 0]);
+        b.extend_from_slice(b"IEND");
+        b.extend_from_slice(&[0, 0, 0, 0]);
+        b
+    }
+
+    /// The pixel size ignores the DPI the natural EMU size follows (72 dpi = 2835 px/m).
+    #[test]
+    fn image_pixel_size_ignores_dpi() {
+        let png = png_size(40, 30, Some(2835));
+        assert_eq!(Journal::image_pixel_size(&png).unwrap(), ("png", Some((40, 30))));
+        let gif = b"GIF89a\x02\x00\x03\x00".to_vec();
+        assert_eq!(Journal::image_pixel_size(&gif).unwrap(), ("gif", Some((2, 3))));
+        let mut bmp = [0u8; 54];
+        bmp[..2].copy_from_slice(b"BM");
+        bmp[14..18].copy_from_slice(&40_u32.to_le_bytes());
+        bmp[18..22].copy_from_slice(&2_i32.to_le_bytes());
+        bmp[22..26].copy_from_slice(&3_i32.to_le_bytes());
+        assert_eq!(Journal::image_pixel_size(&bmp).unwrap(), ("bmp", None));
+        assert!(Journal::image_pixel_size(b"not a picture").is_err());
+    }
+
+    /// The anchor is one cell sized width x 9525 by height x 9525 EMU; a refusal changes nothing.
+    #[test]
+    fn insert_image_sizes_in_pixels_and_refusals_are_byte_identical() {
+        let mut j = Journal::from_bytes(array_base()).unwrap();
+        let (before, seq) = (j.to_bytes().unwrap(), j.current_seq());
+        let at = CellIndex::parse("B2").unwrap();
+        for (bytes, w, h) in [(png_size(4, 3, None), 0, 5), (png_size(4, 3, None), 5, 0), (b"junk".to_vec(), 1, 1)] {
+            assert!(j.insert_image(SheetRef::Index(0), at, &bytes, w * 9525, h * 9525).is_err());
+            assert_eq!(j.to_bytes().unwrap(), before);
+            assert_eq!(j.current_seq(), seq, "nothing logged");
+        }
+        j.insert_image(SheetRef::Index(0), at, &png_size(4, 3, Some(2835)), 40 * 9525, 30 * 9525).unwrap();
+        let z = zip::ZipArchive::new(std::io::Cursor::new(j.to_bytes().unwrap())).unwrap();
+        let drawing = (0..z.len()).map(|i| z.name_for_index(i).unwrap().unwrap().into_owned()).find(|n| n.contains("drawings/drawing")).unwrap();
+        let mut z = z;
+        let mut xml = String::new();
+        std::io::Read::read_to_string(&mut z.by_name(&drawing).unwrap(), &mut xml).unwrap();
+        assert!(xml.contains(r#"cx="381000" cy="285750""#), "{xml}");
     }
 }

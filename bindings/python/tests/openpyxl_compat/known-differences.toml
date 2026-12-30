@@ -431,3 +431,21 @@ upstream = "workbook/defined_name.py DefinedNameDict.__setitem__; workbook/_writ
 "formulas|names_full" = ["Mixed=Sheet!$A$1|None|False"]
 "cached|names" = ["Mixed=Sheet!$A$1"]
 "cached|names_full" = ["Mixed=Sheet!$A$1|None|False"]
+
+[[difference]]
+case = "c107_image_bmp_refused"
+reason = "a BMP (like EMF, WMF and any format other than PNG, JPEG, GIF) raises UnsupportedFeatureError at Image(); upstream converts it to PNG through Pillow (ADR-0039 M3 IM, no Pillow)"
+upstream = "drawing/image.py L47-52"
+
+[difference.expect]
+"record|0|bmp" = "UnsupportedFeatureError"
+"formulas|Sheet|images" = [["OneCellAnchor", 3, 3, 28575, 28575, 3, 3, "png", "73416865fff2efe32aeb70cc22caab2d42ad3d98"]]
+"cached|Sheet|images" = [["OneCellAnchor", 3, 3, 28575, 28575, 3, 3, "png", "73416865fff2efe32aeb70cc22caab2d42ad3d98"]]
+
+[[difference]]
+case = "c108_image_structural_edit"
+reason = "rows inserted above (or at) a one-cell picture are refused (RefusedError, nothing changed): the native does not move a one-cell drawing anchor (ADR-0018); upstream leaves the anchor at its cell. Rows inserted below it work in both (ADR-0039 M3 IM)"
+upstream = "worksheet/worksheet.py L689-760"
+
+[difference.expect]
+"record|0|above" = "RefusedError"

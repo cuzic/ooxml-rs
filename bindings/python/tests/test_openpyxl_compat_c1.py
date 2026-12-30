@@ -267,7 +267,7 @@ def test_flags():
 UNSUPPORTED = {
     "Workbook": ["properties", "create_chartsheet", "calculation", "security"],
     "Worksheet": [
-        "move_range", "add_chart", "add_image", "conditional_formatting", "data_validations", "add_data_validation",
+        "move_range", "add_chart", "conditional_formatting", "data_validations", "add_data_validation",
         "auto_filter", "print_area", "sheet_properties", "protection", "sheet_view", "add_table",
         "sheet_state", "sheet_format", "print_title_rows", "print_title_cols", "tables", "page_margins",
     ],
