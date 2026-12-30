@@ -1,6 +1,6 @@
 # ADR-0041 — Move a block of cells (`move_range`, ADR-0024 P6)
 
-- Status: **Proposed** (2026-12-30, draft 4 after `0041-opus-review-round3.md`; Q1 and Q2 are the owner's)
+- Status: **Proposed** (2026-12-30, draft 5 after `0041-opus-review-round4.md`; Q1 and Q2 are the owner's)
 - Date: 2026-12-30
 - Repository baseline: `3f7df7fd`
 - Tracks [#876](https://github.com/cuzic/ooxml-rs/issues/876) (openpyxl compat M3, unit 8 "MR").
@@ -119,7 +119,7 @@ formulas). § 2.1.1 defines, for (C), which places are scanned.
 | References left stale | yes (dependents recalculate, 1.5, but read the old positions) | partial overlaps only | none among the Scan places; CF/DV references without `$` stay with their positions by design; `INDIRECT`/`OFFSET` text is not seen (Excel's cut does not follow it either) |
 | u20 | passes | passes | passes: in the first move the formulas G4:H9 lie in `D \ S` (overwritten, not scanned) and G10:H10 (scanned) read A10:C10, outside `S ∪ D`; in the second move every formula is in `S`, and the moved-formula rule accepts `=B11+C11`, `=D11*2` |
 | Work beyond (A) | — | a rewrite rule in a new "move" column for every registry row (`locations.rs` `LOCATIONS` and `EXTENSIONS`, ADR-0018 §2.2 requires one per operation); the order of `translate` and the rewrite inside `S`; the per-cell rule for range-applied relative references; an Excel spike for the partial-overlap and `#REF!` rules | the same "move" column with the classes of § 2.1.1; an intersection test over the lexer's reference tokens for formula places and over parsed ranges for range places; the moved-formula rule |
-| Later change | (B) or (C) change accepted results | — | (B) can be added later and changes only moves (C) refuses, provided (B) keeps (C)'s moved-formula rule as its rule inside `S` |
+| Later change | (B) or (C) change accepted results | — | (B) can be added later and changes only moves (C) refuses, provided (B) keeps (C)'s moved-formula rule as its rule inside `S` and leaves CF/DV references without `$` with their positions |
 
 ##### 2.1.1 What (C) scans
 
@@ -127,20 +127,28 @@ Each row of ADR-0018 §2.2's registry (`locations.rs` `LOCATIONS`, `EXTENSIONS`)
 "move" column; the rows are named here so the ADR ↔ data test decides from this text. **Default: a row not
 listed under Position or Refuse is Scan.**
 
-- **Position** (belongs to the position, stays as § 1.2 says, not scanned): L1–L3 and L5–L6 (moved or
+- **Position** (belongs to the position, stays as § 1.2 says, not scanned): L1–L3 and L5 (moved or
   refused by § 1), L7–L13, L14 and L71 (hyperlink `location`: a navigation target, as ADR-0018 keeps it on
   copy), L15, L16, L18, L22–L26, L33, L34 (§ 1.5), L35, L36, L38 (tables are refused by 1.4), L39–L41
   (notes move by 1.2), L43 (refused by 1.4), L44, L45, L49, L51, L54, L57 (bound to a table), L60 (another
   workbook), L61, L62, L64 (names a table), L66–L69, L72–L74; and in L32 the built-in names
   `_xlnm.Print_Area`, `_xlnm.Print_Titles`, `_xlnm._FilterDatabase` (layout, not values).
 - **Position, but `$` references scanned:** L17, L19, L20 (CF and DV formulas, also x14). A reference
-  with no `$` is evaluated at each cell of its `sqref`, which does not move, so it stays with the position.
-  A reference with a `$` on either axis (a dropdown source `$A$1:$A$10`, `$A1`) is scanned as below, taken
-  at every cell of the `sqref` (its union).
+  with a `$` on either axis (a dropdown source `$A$1:$A$10`, `$A1`) is scanned as below, taken at every
+  cell of the `sqref` (its union). A reference with no `$` is **not** scanned: scanning it would refuse
+  every move under a rule that reads its own cells (`A1>0` on `A1:J100`). This is a known limit of (C): a
+  rule such as `=B1>0` on `A1:A10` reads `B` by position and, after `B1:B10` is moved, reads the emptied
+  cells, as under (A).
+- **Per attribute** in mixed rows: L21 data and date-axis `xm:f` are Scan, the host `xm:sqref` is
+  Position; L27 `inputCells/@r` is Scan, `scenarios/@sqref` is Position; L30 `@linkedCell` and
+  `@listFillRange` are Scan, the anchors (`Marker`) are Position; L6 `@r1`/`@r2` (a data table's input
+  cells) are Scan, so moving an input cell or overwriting it refuses.
 - **Refuse** when the part concerns the moved sheet (its content cannot be read as references): L31
   (already refused by ADR-0018 §2.4), L58 (revisions), L59 (ActiveX binaries), L65 (RTD topics).
 - **Scan** (the default; named for clarity): L4 (cell formulas, except those in `S`, ruled below, and
-  in `D \ S`, overwritten), L21, L27–L30, L32 (user names and the other `_xlnm.*`: `Criteria`, `Extract`,
+  in `D \ S`, overwritten; a shared group's member is scanned with its own text, the master's translated
+  to the member as `translate_shared_formula` does, or equivalently each master token swept over the
+  group's `@ref`), L6 `@r1`/`@r2`, L21, L27–L30, L32 (user names and the other `_xlnm.*`: `Criteria`, `Extract`,
   `Consolidate_Area`), L37, L42, L46–L48, L50, L52 (a pivot table area meeting the block also refuses, as
   ADR-0018 G1 does when an edit crosses it), L53, L55, L56, L63, L70.
 
@@ -148,7 +156,9 @@ A Scan place is read with the formula lexer (the reference tokens it finds, not 
 so `SUBTOTAL`, `XLOOKUP`, UDFs and `ca="1"` formulas are scanned like any other). A reference that meets
 `S ∪ D` on the moved sheet refuses (`Referenced`, the place named). A whole-row or whole-column
 reference meets the block if it covers any cell of it; a 3-D reference meets it if its sheet span
-includes the moved sheet; a reference through a defined name is covered by scanning the name itself.
+includes the moved sheet; a reference through a defined name is covered by scanning the name itself. A user name whose text holds
+a **relative** reference to the moved sheet is read differently at each cell that uses it, so a move on
+that sheet refuses if any formula uses the name (`Referenced`, the name).
 A Scan place the lexer cannot read, or an `ext` URI the registry does not know, refuses (fail-closed, as
 ADR-0018's completeness scan). Text inside `INDIRECT`/`OFFSET` arguments is not a reference token and is
 not seen (Excel's cut does not follow it either).
