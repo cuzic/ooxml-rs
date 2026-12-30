@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { validatePlan } from './plan-schema-validate.mjs';
 import { createPptxGenJS, PptxGenJSCompatError } from '../src/pptxgenjs/index.mjs';
 
 // plan.rs v1. Every object key is checked on the JSON actually crossing the boundary.
@@ -80,6 +81,7 @@ function fixture(build = () => Uint8Array.of(10, 0, 255, 42).subarray(1, 3)) {
       assert.equal(base, null);
       const plan = JSON.parse(json);
       verify(plan, schema);
+      validatePlan(plan);
       plans.push(plan);
       compressedFlags.push(compressed);
       return build();
