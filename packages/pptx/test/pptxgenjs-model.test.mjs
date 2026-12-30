@@ -1302,15 +1302,15 @@ test('empty tabStops reaches the plan as an empty list', async () => {
   assert.deepEqual(p.tabStops, []);
 });
 
-// src/pptxgen.ts:694 takes the first match; we take the last (ADR-0037 §4b note, review m1 of #861)
-test('duplicate section titles resolve to the last match', async () => {
+// src/pptxgen.ts:694 takes the first match
+test('duplicate section titles resolve to the first match', async () => {
   const { pres, plan } = fixture();
   pres.addSection({ title: 'A' });
   pres.addSection({ title: 'A' });
   const before = await plan();
   assert.deepEqual(before.sections, [{ title: 'A' }, { title: 'A' }]);
-  pres.addSlide({ sectionTitle: 'A' });
-  assert.equal((await plan()).slides[0].section.new, 1);
+  assert.throws(() => pres.addSlide({ sectionTitle: 'A' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
+  assert.deepEqual(await plan(), before);
 });
 
 // src/pptxgen.ts:697-710
@@ -1701,10 +1701,10 @@ test('hyperlink refusals record nothing', async () => {
 });
 
 // Review m1/m2 of #861.
-test('a title repeated among existing sections resolves to the last one', async () => {
+test('a title repeated among existing sections resolves to the first one', async () => {
   const { pres, plan } = await loaded(deckInfo({ sections: [{ name: 'A', slideCount: 1 }, { name: 'B', slideCount: 1 }, { name: 'A', slideCount: 1 }] }));
-  pres.addSlide({ sectionTitle: 'A' });
-  assert.deepEqual((await plan()).slides[0].section, { existing: 2, name: 'A' });
+  assert.throws(() => pres.addSlide({ sectionTitle: 'A' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
+  assert.deepEqual((await plan()).slides, []);
   assert.throws(() => pres.addSlide({ sectionTitle: 'B' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
 });
 
