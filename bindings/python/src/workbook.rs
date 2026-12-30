@@ -952,6 +952,25 @@ impl Workbook {
             j.remove_defined_name(&name, scope)
         })
     }
+
+    // ADR-0039 M3 CF: one rule (the layer's dict, priority included) on `range` with an optional differential
+    // format `{font, fill, border, num_format}`, in one call. No `dxfs` index crosses.
+    #[pyo3(signature = (sheet, range, rule, dxf=None))]
+    fn add_conditional_format(
+        &self, py: Python<'_>, sheet: &Bound<'_, PyAny>, range: String, rule: &Bound<'_, PyDict>, dxf: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let rule = crate::cf::rule_arg(rule)?;
+        let dxf = dxf.map(crate::cf::dxf_arg).transpose()?;
+        self.on_sheet(py, &sheet, |j| j.add_conditional_format(sheet.as_ref(), &range, &rule, dxf))
+    }
+
+    // ADR-0039 M3 CF: the sheet's standard conditional formats as `{blocks, used_priorities, standalone_x14}`.
+    fn conditional_formats<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let read = self.on_sheet(py, &sheet, |j| j.conditional_formats(sheet.as_ref()))?;
+        crate::cf::read_dict(py, &read)
+    }
 }
 
 impl Workbook {
@@ -1098,7 +1117,7 @@ fn cells_arg(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Vec<CellIndex>>
 
 /// `"RRGGBB"` (opaque) or `"AARRGGBB"`; or (ADR-0039 M2 C) a dict `{"theme": n, "tint": t}`, `{"indexed": n}`
 /// or `{"auto": True}`, the shape `cell_styles` reads.
-fn color_arg(obj: &Bound<'_, PyAny>) -> PyResult<Color> {
+pub(crate) fn color_arg(obj: &Bound<'_, PyAny>) -> PyResult<Color> {
     if let Ok(d) = obj.cast::<PyDict>() {
         let get = |k: &str| d.get_item(k);
         let byte = |v: Bound<'_, PyAny>| -> PyResult<u8> {
@@ -1149,11 +1168,11 @@ fn font_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Font> {
     Ok(f)
 }
 
-fn font_size(size: f64) -> PyResult<FontSize> {
+pub(crate) fn font_size(size: f64) -> PyResult<FontSize> {
     FontSize::new(size).ok_or_else(|| PyValueError::new_err(format!("size must be between 1 and 409, got {size}")))
 }
 
-fn font_parts(fields: Option<&Bound<'_, PyDict>>, declared: bool) -> PyResult<(Font, Option<String>, Option<f64>)> {
+pub(crate) fn font_parts(fields: Option<&Bound<'_, PyDict>>, declared: bool) -> PyResult<(Font, Option<String>, Option<f64>)> {
     let mut f = Font { color: None, family: None, scheme: None, ..Font::default() };
     let (mut name, mut size) = (None, None);
     // ADR-0039 M2 C: the fields of a font Excel made; condense/extend are for `set_declared_font` only
@@ -1204,7 +1223,7 @@ fn font_parts(fields: Option<&Bound<'_, PyDict>>, declared: bool) -> PyResult<(F
     Ok((f, name, size))
 }
 
-fn fill_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Fill> {
+pub(crate) fn fill_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Fill> {
     let (mut pattern, mut fg, mut bg) = ("solid".to_owned(), None, None);
     for (k, v) in fields_of(fields, &["pattern", "fg", "bg", "gradient"])? {
         match k.as_str() {
@@ -1217,7 +1236,7 @@ fn fill_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Fill> {
     Ok(if pattern == "none" { Fill::NoFill } else { Fill::Pattern { pattern, fg, bg } })
 }
 
-fn border_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Border> {
+pub(crate) fn border_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Border> {
     let side = |v: &Bound<'_, PyAny>| -> PyResult<Option<Side>> {
         if v.is_none() {
             return Ok(None);

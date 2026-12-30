@@ -10,7 +10,7 @@ use pyo3::types::{PyDict, PyList};
 
 const NOT_EXPRESSIBLE: &str = "not_expressible";
 
-fn color<'py>(py: Python<'py>, c: &Option<Color>) -> PyResult<Option<Bound<'py, PyDict>>> {
+pub(crate) fn color<'py>(py: Python<'py>, c: &Option<Color>) -> PyResult<Option<Bound<'py, PyDict>>> {
     let Some(c) = c else { return Ok(None) };
     let d = PyDict::new(py);
     match c {
@@ -25,7 +25,7 @@ fn color<'py>(py: Python<'py>, c: &Option<Color>) -> PyResult<Option<Bound<'py, 
     Ok(Some(d))
 }
 
-fn group<'py, T>(
+pub(crate) fn group<'py, T>(
     py: Python<'py>, g: &GroupRead<T>, f: impl FnOnce(Python<'py>, &T) -> PyResult<Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     match g {
@@ -34,7 +34,7 @@ fn group<'py, T>(
     }
 }
 
-fn font<'py>(py: Python<'py>, f: &DeclaredFont, fl: &DeclaredFlags) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn font<'py>(py: Python<'py>, f: &DeclaredFont, fl: &DeclaredFlags) -> PyResult<Bound<'py, PyAny>> {
     let (d, x, has) = (PyDict::new(py), &f.font, |bit| f.fields & bit != 0);
     d.set_item("name", has(DECLARED_FONT_NAME).then_some(&x.name))?;
     d.set_item("size", has(DECLARED_FONT_SIZE).then(|| x.size.get()))?;
@@ -63,7 +63,7 @@ fn font<'py>(py: Python<'py>, f: &DeclaredFont, fl: &DeclaredFlags) -> PyResult<
     Ok(d.into_any())
 }
 
-fn fill<'py>(py: Python<'py>, f: &Fill) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn fill<'py>(py: Python<'py>, f: &Fill) -> PyResult<Bound<'py, PyAny>> {
     let d = PyDict::new(py);
     match f {
         Fill::Pattern { pattern, fg, bg } => {
@@ -91,7 +91,7 @@ fn fill<'py>(py: Python<'py>, f: &Fill) -> PyResult<Bound<'py, PyAny>> {
     Ok(d.into_any())
 }
 
-fn border<'py>(py: Python<'py>, b: &Border) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn border<'py>(py: Python<'py>, b: &Border) -> PyResult<Bound<'py, PyAny>> {
     let d = PyDict::new(py);
     let side = |s: &Option<Side>| -> PyResult<Option<Bound<'py, PyDict>>> {
         let Some(s) = s else { return Ok(None) };

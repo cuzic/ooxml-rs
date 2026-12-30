@@ -730,6 +730,14 @@ class Worksheet:
         self._check()
         return _NameMap(self._wb, self)
 
+    # ADR-0039 M3 CF
+    @property
+    def conditional_formatting(self):
+        from .formatting.formatting import ConditionalFormattingList
+
+        self._check()
+        return ConditionalFormattingList(self)
+
 
 @_guarded
 class Workbook:

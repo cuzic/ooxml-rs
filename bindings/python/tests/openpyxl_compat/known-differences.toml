@@ -431,3 +431,82 @@ upstream = "workbook/defined_name.py DefinedNameDict.__setitem__; workbook/_writ
 "formulas|names_full" = ["Mixed=Sheet!$A$1|None|False"]
 "cached|names" = ["Mixed=Sheet!$A$1"]
 "cached|names_full" = ["Mixed=Sheet!$A$1|None|False"]
+
+# ADR-0039 M3 CF
+[[difference]]
+case = "c100_cf_factories"
+reason = "an explicit `fill_type='solid'` in a rule's differential style is written without `patternType` (Excel's own form for a dxf; the native has no explicit-solid dxf fill), so a rule read back has fill_type None where upstream reads 'solid'; the colours are equal. A solid fill whose fgColor differs from its bgColor is refused (ADR-0039 M3 CF, \u00a7 10)"
+upstream = "formatting/formatting.py L75-77; styles/fills.py"
+
+[difference.expect]
+"formulas|Sheet|cf|A1:A10" = [["cellIs", 1, "greaterThan", ["5"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [[{ "$null" = true }, { "$null" = true }, true, false, { "$null" = true }, false, "rgb:009C0006"], [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
+"formulas|Sheet|cf|C1:C10" = [["expression", 3, { "$null" = true }, ["MOD(ROW(),2)=0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|A1:A10" = [["cellIs", 1, "greaterThan", ["5"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [[{ "$null" = true }, { "$null" = true }, true, false, { "$null" = true }, false, "rgb:009C0006"], [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|C1:C10" = [["expression", 3, { "$null" = true }, ["MOD(ROW(),2)=0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
+
+[[difference]]
+case = "c102_cf_priority"
+reason = "as c100: an explicit solid dxf fill reads back with fill_type None (ADR-0039 M3 CF, \u00a7 10)"
+upstream = "styles/fills.py"
+
+[difference.expect]
+"formulas|Sheet|cf|A1" = [["cellIs", 1, "equal", ["0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"formulas|Sheet|cf|A2" = [["cellIs", 2, "equal", ["1"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"formulas|Sheet|cf|A3" = [["cellIs", 3, "equal", ["2"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"formulas|Sheet|cf|B1:B3" = [["expression", 4, { "$null" = true }, ["A1>0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"formulas|Sheet|cf|D1:D3" = [["expression", 6, { "$null" = true }, ["C1>0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|A1" = [["cellIs", 1, "equal", ["0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|A2" = [["cellIs", 2, "equal", ["1"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|A3" = [["cellIs", 3, "equal", ["2"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|B1:B3" = [["expression", 4, { "$null" = true }, ["A1>0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|D1:D3" = [["expression", 6, { "$null" = true }, ["C1>0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+
+[[difference]]
+case = "c103_cf_priority_collision"
+reason = "a priority that is taken (a user's explicit one, or the number upstream computes) gets the next free number and is set on the rule; upstream writes the duplicate, which the native refuses (ADR-0039 M3 CF, \u00a7 10)"
+upstream = "formatting/formatting.py L61, L75-77"
+
+[difference.expect]
+"record|0|priorities" = [2, 3, 4]
+"formulas|Sheet|cf|B1:B3" = [["expression", 3, { "$null" = true }, ["B1>0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, { "$null" = true }]]
+"formulas|Sheet|cf|C1:C3" = [["expression", 4, { "$null" = true }, ["C1>0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|B1:B3" = [["expression", 3, { "$null" = true }, ["B1>0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, { "$null" = true }]]
+"cached|Sheet|cf|C1:C3" = [["expression", 4, { "$null" = true }, ["C1>0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+
+[[difference]]
+case = "c104_cf_refusals"
+reason = "a formula on another sheet and an alignment in a differential style are refused (InvalidInputError, UnsupportedFeatureError) and leave the sheet unchanged; upstream writes both (ADR-0039 M3 CF, \u00a7 10)"
+upstream = "worksheet/_writer.py write_conditional_formatting"
+
+[difference.expect]
+"record|0|other sheet" = "refused"
+"record|1|alignment" = "refused"
+"record|4|rules" = ["A1:A3"]
+"formulas|Sheet|cf|B1:B3" = "<absent>"
+"formulas|Sheet|cf|C1:C3" = "<absent>"
+"cached|Sheet|cf|B1:B3" = "<absent>"
+"cached|Sheet|cf|C1:C3" = "<absent>"
+
+[[difference]]
+case = "c105_cf_structural"
+reason = "a conditional format follows its cells through insert_rows (the native moves it, owner decision 4 of 2026-12-27); upstream leaves it at A3:A5 (ADR-0039 M3 CF, \u00a7 10)"
+upstream = "worksheet/worksheet.py (conditional formats are not moved)"
+
+[difference.expect]
+"formulas|Sheet|cf|A3:A5" = "<absent>"
+"formulas|Sheet|cf|A5:A7" = [["cellIs", 1, "greaterThan", ["3"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|A3:A5" = "<absent>"
+"cached|Sheet|cf|A5:A7" = [["cellIs", 1, "greaterThan", ["3"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00FFC7CE", "rgb:00FFC7CE"], { "$null" = true }, { "$null" = true }]]]
+
+[[difference]]
+case = "u52_formatting_standard"
+reason = "as c100: an explicit solid dxf fill reads back with fill_type None (ADR-0039 M3 CF, \u00a7 10)"
+upstream = "styles/fills.py"
+
+[difference.expect]
+"formulas|Sheet|cf|C2:C10" = [["cellIs", 3, "lessThan", ["C$1"], true, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
+"formulas|Sheet|cf|D2:D10" = [["cellIs", 4, "between", ["1", "5"], true, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
+"formulas|Sheet|cf|E1:E10" = [["expression", 5, { "$null" = true }, ["ISBLANK(E1)"], true, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]], ["expression", 6, { "$null" = true }, ["E1=0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [[{ "$null" = true }, { "$null" = true }, false, false, { "$null" = true }, false, { "$null" = true }], [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }], { "$null" = true }]]]
+"cached|Sheet|cf|C2:C10" = [["cellIs", 3, "lessThan", ["C$1"], true, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|D2:D10" = [["cellIs", 4, "between", ["1", "5"], true, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
+"cached|Sheet|cf|E1:E10" = [["expression", 5, { "$null" = true }, ["ISBLANK(E1)"], true, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]], ["expression", 6, { "$null" = true }, ["E1=0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [[{ "$null" = true }, { "$null" = true }, false, false, { "$null" = true }, false, { "$null" = true }], [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }], { "$null" = true }]]]

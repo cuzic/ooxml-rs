@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use super::ids::{Axis, StepKind};
 use super::op::{
-    Api, BarrierCall, CellCall, ColCall, DeleteMode, NameCall, NameEdit, OpInput, OpKind, RowCall, SheetCall, TableCall,
+    Api, BarrierCall, CellCall, CfMode, ColCall, DeleteMode, NameCall, NameEdit, OpInput, OpKind, RowCall, SheetCall, TableCall,
 };
 use super::range_writes::write_value;
 use super::{Journal as Inner, JournalError};
@@ -906,6 +906,41 @@ impl Journal {
         };
         let edits = vec![edit];
         self.append(0, OpKind::Names(NameCall::Set { edits }))
+    }
+}
+
+// ADR-0039 M3 CF
+impl Journal {
+    /// Adds the rule `rule` on `range` (A1 refs separated by spaces) with the lowest priority the rule
+    /// carries (`Rule::with_priority`), formatted by `dxf` when given. One call: the differential format
+    /// (`dxfs` only ever grows, so an equal one is reused and its index is the saved one) and the rule
+    /// stay together or neither does. No `dxfs` index is exposed. Refused with the Journal and the bytes
+    /// unchanged: what `Worksheet::add_conditional_format` refuses (a formula that does not lex, another
+    /// sheet in a formula, a taken priority, a pivot block) and what `add_differential_format` refuses.
+    pub fn add_conditional_format(
+        &mut self, sheet: SheetRef<'_>, range: &str, rule: &crate::Rule, dxf: Option<crate::DxfFormat>,
+    ) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        let index = match &dxf {
+            Some(d) => Some(self.run(|j| j.with_workbook(|w| w.planned_dxf_index(d)))?),
+            None => None,
+        };
+        let rule = match index {
+            Some(i) => rule.clone().with_dxf(i),
+            None => rule.clone(),
+        };
+        self.multi_op_call(|j| {
+            if let Some(d) = dxf {
+                j.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::AddDxf(d) })?;
+            }
+            j.append(sheet, OpKind::Barrier { range: Some(range.to_owned()), call: BarrierCall::AddConditionalFormat(rule, CfMode::Add) })
+        })
+    }
+
+    /// The sheet's standard conditional formats, typed (see [`crate::CfRead`]).
+    pub fn conditional_formats(&mut self, sheet: SheetRef<'_>) -> Result<crate::CfRead> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.conditional_formats()))
     }
 }
 
