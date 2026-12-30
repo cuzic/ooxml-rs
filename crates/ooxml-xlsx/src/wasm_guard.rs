@@ -82,7 +82,7 @@ fn library_lines(src: &str) -> Vec<(usize, String)> {
         let code = code_of(raw);
         let t = code.trim();
         if skipping.is_none() {
-            if t.starts_with("#[cfg(test)]") || t.starts_with(TEST_GATE) || t == "#![cfg(test)]" {
+            if t.starts_with("#[cfg(test)]") || raw.trim().starts_with(TEST_GATE) || t == "#![cfg(test)]" {
                 skipping = Some(0);
                 opened = false;
             } else {
