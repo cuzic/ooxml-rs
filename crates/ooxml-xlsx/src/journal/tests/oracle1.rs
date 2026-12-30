@@ -2772,6 +2772,25 @@ fn a_chart_sheet_after_a_structural_op_matches_the_sequential_call() {
     p.finish();
 }
 
+/// #898: an array over `C2:C3` leaves the literal `C3` in the sequential output, which the
+/// chart over `C1:C3` reads; the Journal save strips it as a result cell, so its chart lacks
+/// that point. The chart-cache allowance lets it omit exactly such a point.
+#[test]
+fn a_chart_over_an_array_result_cell_may_omit_the_leftover_literal_point() {
+    let case = Case {
+        fx: Fx::Group,
+        ops: vec![
+            GenOp::Content(Where::Earlier(0), Value::Revert),
+            GenOp::SharedBait,
+            GenOp::Content(Where::Hot(3), Value::Repeat),
+            GenOp::Content(Where::Earlier(0), Value::Lit(Lit::Array("A1:A3*2", 1, 0))),
+            GenOp::SheetOp(SheetG { kind: 3, which: 235, name: 227 }),
+        ],
+        fault: None,
+    };
+    drive_with_mutant(&case, None);
+}
+
 #[test]
 fn writing_an_old_sheet_reference_after_rename_changes_formula_content() {
     use crate::journal::op::SheetCall;
