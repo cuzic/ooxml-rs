@@ -57,5 +57,5 @@ if not killed and rc != 0 and not failed_any:
     killed = 2  # abnormal exit that is not a test failure: not a survivor
 print(killed, int(time.time() - t0), open("/proc/loadavg").read().split()[0])
 # a failing proptest case under a mutant is persisted into the tree: drop it, so it neither dirties the tree nor replays in the next run
-subprocess.run(["git", "checkout", "-q", "--", "crates/ooxml-xlsx/proptest-regressions", "crates/ooxml-xlsx-oracles/proptest-regressions"], check=False)
+subprocess.run(["git", "checkout", "-q", "--", "crates/ooxml-xlsx-oracles/proptest-regressions"], check=False)
 subprocess.run(["git", "clean", "-fdq", "--", "crates/ooxml-xlsx/proptest-regressions", "crates/ooxml-xlsx-oracles/proptest-regressions"], check=False)

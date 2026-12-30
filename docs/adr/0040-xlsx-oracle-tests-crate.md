@@ -174,3 +174,36 @@ owner.
 - Q2. **Stop rule:** 25% on the `ooxml-xlsx` lib test binary (185 s → ≤139 s), as proposed.
 - Accepted without a separate Opus review round. Implementation goes to a Sonnet subagent, in the two
   PRs of D5.
+
+## Post-acceptance note: PR B (the move)
+
+- Moved: `journal/tests/` and the inline test modules of `journal/{replay,project,read_range,public,state,extent}.rs`
+  (whole `mod tests`, and `mod m3_h_tests` of `public.rs`) now live in `crates/ooxml-xlsx-oracles/src/journal/`.
+  The library keeps the rest of those files. No test was split: every item the tests need was widened or got an
+  accessor, so there was no private-detail test to leave behind.
+- Test list: 1623 tests on main = 464 (library) + 1159 (oracles), identical after mapping `journal::tests::X` to
+  `journal::X` (and `journal::<module>::tests::X` to `journal::<module>::X`).
+- Widening (D3.3): about 40 types and items from `pub(crate)` to `pub`, `pub(crate) mod` for the journal child
+  modules the oracles name, and `ts_<field>()` / `ts_<field>_mut()` / `ts_new(..)` helpers, all
+  `#[doc(hidden)]` and `#[cfg(feature = "test-support")]`. Fields stay private. Without the feature the library
+  builds as before and `cargo doc` shows no `test_support`.
+- Review minors: m1 the crate-wide `allow(dead_code, ...)` is gone (four items carry a one-line
+  `expect(dead_code)`); m2 the `pub(crate) use` mutant shims are gone; m3 AGENTS.md says perf runs use
+  `-p ooxml-bench` alone.
+- The panic-location filter of `caught()` in `ledger.rs` now matches `ooxml-xlsx-oracles/src/` (it matched
+  `journal/tests/`); without it every mutant test failed as "survives". Proptest persistence paths dropped the
+  `tests/` segment.
+- Stop-rule measurement (local, separate target dirs, no sccache, `CARGO_INCREMENTAL=0`, opt-level 1 as in CI,
+  main and PR alternated three times, `touch crates/ooxml-xlsx/src/escape.rs`, then
+  `cargo test -p ooxml-xlsx --all-features --lib --no-run`; load average 9.6-12.1 during all runs):
+
+  | run | main (s) | PR (s) |
+  | --- | --- | --- |
+  | 1 | 64.8 | 33.7 |
+  | 2 | 60.3 | 34.5 |
+  | 3 | 61.1 | 34.0 |
+  | median | 61.1 | 34.0 (44% faster) |
+
+  Touching one moved test file: main rebuilds the lib test binary in 62.5 s (median), the PR rebuilds the
+  oracles test binary in 56.5 s (10% faster; the oracles are one crate, so the saving here is small). The
+  25% rule applies to the library binary and passes.
