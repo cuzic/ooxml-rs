@@ -1570,16 +1570,23 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
 The v1 plan retains the heading form. Each row lists the cells starting in
 it, skipping positions covered by earlier spans. Optional cell fields are
 `colspan` and `rowspan` (1–1000, default 1), `anchor` (DrawingML vertical
-alignment), and `fill` (RGB or scheme color without alpha). Paragraphs use
+alignment), and `fill` (RGB or scheme color with optional alpha).
+Cell fills map transparency to alpha via src/gen-utils.ts:197-200.
+`TableMut::set_solid_fill` validates a `ColorSpec` and writes its color
+transforms using the same guarded cell edit as `set_fill`.
+Borders still reject alpha. Runs can set paragraph alignment and bullets
+including numbering. Empty linked runs survive normalization even for an
+empty array or newline-only cell, so slide targets are checked. Paragraphs use
 the existing run font and link fields. JS resolves table, cell and run
 defaults in that order. The default font size remains 12 pt. Without
 `rowH`, an explicit height is divided across rows, otherwise row heights
 are zero. Frame dimensions remain independent of grid and row totals.
 
-JS rejects unknown keys (including autoPage), unsupported border types
-and fill transparency with `UNSUPPORTED_OPTION`. It requires one height per
+JS rejects unknown keys (including autoPage) and unsupported border types with `UNSUPPORTED_OPTION`. It requires one height per
 row for array rowH, a complete rectangular grid, and at most 1000 rows
-and columns. Invalid sizes, overlaps and gaps raise `INVALID_VALUE`.
+and columns. Both sides limit each expanded table to 10,000 physical
+cells before creating the grid, including positions covered by spans.
+Invalid sizes, overlaps and gaps raise `INVALID_VALUE`.
 Rust checks the compact grid independently and reports `InvalidPlan`,
 `ValueOutOfRange` or `LinkSlideNotFound` with the original cell index.
 Slide links use the completed deck, including forward targets.

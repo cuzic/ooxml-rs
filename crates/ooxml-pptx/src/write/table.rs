@@ -1117,6 +1117,15 @@ impl TableMut<'_> {
         })
     }
 
+    /// Replaces the cell fill with a solid colour including its DrawingML transforms.
+    pub fn set_solid_fill(&mut self, r: usize, c: usize, color: &crate::ColorSpec) -> Result<()> {
+        color.validate()?;
+        self.tcpr_edit(r, c, true, |mut pr| {
+            remove_fills(&mut pr);
+            color.write(&mut pr.insert::<SolidFill>()?)
+        })
+    }
+
     fn tcpr_edit(
         &mut self,
         r: usize,

@@ -386,7 +386,8 @@ export function slideNumberProp(input, size) {
 }
 
 const api = 'slide.addText';
-function choice(map, value, key) {
+const alignments = { left: 'l', center: 'ctr', right: 'r', justify: 'just' };
+function choice(map, value, key, api = 'slide.addText') {
   check(typeof value === 'string' && Object.hasOwn(map, value), api, key, value);
   return map[value];
 }
@@ -581,7 +582,7 @@ function cellBorder(border, prefix) {
 function cellDefaults(o, prefix, parent = {}) {
   const result = { ...parent, format: style(o, prefix, parent.format ?? { sz: 1200 }, true, tableApi) };
   for (const [key, field, tokens] of [
-    ['align', 'align', { left: 'l', center: 'ctr', right: 'r', justify: 'just' }],
+    ['align', 'align', alignments],
     ['valign', 'anchor', { top: 't', middle: 'ctr', center: 'ctr', bottom: 'b', btm: 'b', c: 'ctr', m: 'ctr' }],
   ]) {
     if (o[key] === undefined) continue;
@@ -589,8 +590,10 @@ function cellDefaults(o, prefix, parent = {}) {
     result[field] = tokens[o[key]];
   }
   if (o.fill !== undefined) {
-    const value = typeof o.fill === 'string' ? o.fill : options(tableApi, o.fill, 'tableFill', prefix + 'fill.').color;
-    result.fill = color(value, tableApi, prefix + 'fill.');
+    // src/gen-utils.ts:197-200
+    const f = typeof o.fill === 'string' ? { color: o.fill } : options(tableApi, o.fill, 'tableFill', prefix + 'fill.');
+    result.fill = color(f.color, tableApi, prefix + 'fill.');
+    if (f.transparency !== undefined) result.fill.alpha = alpha(f.transparency, tableApi, prefix + 'fill.transparency');
   }
   if (o.hyperlink !== undefined) result.target = link(o.hyperlink, tableApi, prefix + 'hyperlink');
   if (o.margin !== undefined || !parent.margins) result.margins = cellMargins(o.margin, prefix);
@@ -610,8 +613,10 @@ function tableCell(input, base, defaults) {
     const n = o[key];
     if (n !== undefined) check(Number.isInteger(n) && n >= 1 && n <= 1000, tableApi, prefix + key, n);
   }
-  const paragraphs = [{ align, runs: [] }];
-  const items = Array.isArray(text) ? text : [{ text }];
+  const paragraphs = [];
+  const indents = new Map();
+  let paragraph;
+  const items = Array.isArray(text) ? (text.length ? text : [{ text: '' }]) : [{ text }];
   for (const [i, item] of items.entries()) {
     const path = base + '.text' + (Array.isArray(text) ? '[' + i + ']' : '');
     const { text: raw, options: props = {} } = options(tableApi, item, 'run', path + '.');
@@ -621,12 +626,22 @@ function tableCell(input, base, defaults) {
     const run = style(r, key, format, true, tableApi);
     run.link = r.hyperlink === undefined ? target : link(r.hyperlink, tableApi, key + 'hyperlink');
     if (run.link) run.u ??= 'sng';
+    // src/gen-xml.ts:1237,1280-1284. Start a paragraph on bullet or alignment change.
+    const token = r.align === undefined ? align : choice(alignments, r.align, key + 'align', tableApi);
+    const own = { bullet: bullet(r.bullet, key, tableApi) };
+    if (paragraph?.align !== token || (own.bullet && !own.bullet.value.none)) paragraph = undefined;
     for (const [j, line] of String(raw).split(/\r*\n|\r/).entries()) {
-      if (j) paragraphs.push({ align, runs: [] });
-      if (line) paragraphs.at(-1).runs.push({ ...run, text: line });
+      if (j || !paragraph) {
+        paragraph = { align: token, runs: [] };
+        paragraphs.push(paragraph);
+      }
+      adoptParagraph(paragraph, {}, own, r, key, indents, tableApi);
+      // Keep empty links for completed-deck validation, as in addText.
+      if (line || run.link !== undefined) paragraph.runs.push({ ...run, text: line });
     }
-    if (r.breakLine && i + 1 < items.length) paragraphs.push({ align, runs: [] });
+    if (r.breakLine) paragraph = undefined;
   }
+  for (const p of paragraphs) if (p.bullet) p.bullet = p.bullet.value;
   return { paragraphs, margins, borders, anchor, fill, colspan: o.colspan, rowspan: o.rowspan };
 }
 
@@ -665,6 +680,7 @@ export function tableObject(rows, input, size) {
       check(bottom <= rows.length, tableApi, base + '.options.rowspan', bottom);
       check(end <= (r ? until.length : 1000) && !until.slice(c, end).some(n => n > r),
         tableApi, base + '.options.colspan', end);
+      check(end * rows.length <= 10000, tableApi, 'rows', rows);
       if (i && c === start && !sameBorder(cells.at(-1).borders.right, cell.borders.left)) {
         throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, base + '.options.border[3]', cell.borders.left);
       }
@@ -764,7 +780,7 @@ function tabStops(value, prefix) {
 // src/gen-xml.ts:887-935; src/core-enums.ts:16,760; src/gen-utils.ts:87-90.
 // Returns the assembly form { value, indentEmu, rawIndent }; textObject
 // strips it to the plan `value` after deriving marL/indent.
-function bullet(value, prefix) {
+function bullet(value, prefix, api = 'slide.addText') {
   if (value === undefined) return undefined;
   const key = prefix + 'bullet';
   if (value === false) return { value: { none: true }, indentEmu: 0, rawIndent: undefined };
@@ -832,7 +848,7 @@ function paragraphEqual(a, b) {
   return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
 }
 
-function adoptParagraph(paragraph, defaults, own, raw, prefix, indents) {
+function adoptParagraph(paragraph, defaults, own, raw, prefix, indents, api = 'slide.addText') {
   const keys = [
     ['bullet', 'bullet'], ['level', 'indentLevel'],
     ['spaceBefore', 'paraSpaceBefore'], ['spaceAfter', 'paraSpaceAfter'], ['tabStops', 'tabStops'],
@@ -945,7 +961,6 @@ export function textObject(text, input, size, index, layout) {
   }
   const defaults = style(o, '', {}, inherit);
   const paraDefaults = paragraphOpts(o, '');
-  const alignments = { left: 'l', center: 'ctr', right: 'r', justify: 'just' };
   if (o.align !== undefined) choice(alignments, o.align, 'align');
   // src/slide.ts:242, src/gen-xml.ts:1202-1211,1065: numeric zero becomes empty.
   const scalar = typeof text === 'string' || typeof text === 'number';

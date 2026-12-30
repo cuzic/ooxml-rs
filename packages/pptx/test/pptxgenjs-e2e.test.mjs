@@ -723,3 +723,28 @@ test('M2 table spans, heights, fills, formatting and links reach the package', a
   assert.match(rels, /slide2\.xml/);
   assert.ok(rels.includes('https://example.org/'));
 });
+
+test('M2 table paragraphs and alpha reach slide XML', async () => {
+  const deck = new PptxGenJS();
+  deck.addSlide().addTable([[{ text: [
+    { text: 'first', options: { align: 'center', bullet: true, hyperlink: { slide: 1 }, breakLine: true } },
+    { text: 'second', options: { align: 'right', bullet: { type: 'number' } } },
+  ], options: { fill: { color: 'ABCDEF', transparency: 25 } } }]]);
+  const xml = zipParts(await deck.write('uint8array')).get('ppt/slides/slide1.xml').toString();
+  assert.match(xml, /algn="ctr".*?buChar.*?hlinkClick.*?first.*?algn="r".*?buAutoNum.*?arabicPeriod.*?second/s);
+  assert.match(xml, /ABCDEF".*?<a:alpha val="75000"/s);
+});
+
+test('M2 empty linked cells validate against the loaded deck', async () => {
+  const source = new PptxGenJS();
+  source.addSlide();
+  const base = await source.write('uint8array');
+  const copy = Uint8Array.from(base);
+  for (const text of ['', [], '\n', [{ text: '', options: { hyperlink: { slide: 99 } } }]]) {
+    const deck = await PptxGenJS.load(base);
+    deck.addSlide().addTable([[{ text, options: text.length && Array.isArray(text) ? {} : { hyperlink: { slide: 99 } } }]]);
+    await assert.rejects(deck.write(), { code: 'BUILD', rustCode: 'LinkSlideNotFound',
+      path: '/slides/0/objects/0/rows/0/cells/0/paragraphs/0/runs/0/link/slide' });
+    assert.deepEqual(base, copy);
+  }
+});

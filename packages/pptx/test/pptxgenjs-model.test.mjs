@@ -15,7 +15,8 @@ const run = { text: true, sz: true, b: true, i: true, u: true, font: true, color
 const borderLine = { w: true, solid: color };
 const tableCell = {
   anchor: true, fill: color, colspan: true, rowspan: true,
-  paragraphs: [{ align: true, level: true, runs: [run] }],
+  paragraphs: [{ align: true, level: true, marL: true, indent: true, runs: [run],
+    bullet: { none: true, char: { char: true, sizePct: true }, autoNum: { scheme: true, startAt: true } } }],
   margins: [true],
   borders: { left: borderLine, top: borderLine, right: borderLine, bottom: borderLine },
 };
@@ -698,7 +699,7 @@ test('malformed and unsupported tables are refused atomically', async () => {
   for (const key of ['colspan', 'rowspan', 'fontSize', 'fontFace', 'valign', 'bold']) {
     invalid(cell({ [key]: -1 }), {}, 'rows[0][0].options.' + key);
   }
-  unsupported(cell({ fill: { color: 'ABCDEF', transparency: 1 } }), {}, 'rows[0][0].options.fill.transparency');
+  invalid(cell({ fill: { color: 'ABCDEF', transparency: 101 } }), {}, 'rows[0][0].options.fill.transparency');
   unsupported(cell({ bogus: 1 }), {}, 'rows[0][0].options.bogus');
   invalid(cell({ margin: [1, 1] }), {}, 'rows[0][0].options.margin');
   invalid(cell({ margin: [1, 1, 1, 1, 1] }), {}, "rows[0][0].options.margin");
@@ -2331,4 +2332,31 @@ test('table defaults apply to each run and explicit sizes leave the grid indepen
   assert.deepEqual(cell.paragraphs[0].runs, [
     { ...format, text: 'A' }, { ...format, text: 'B', color: { rgb: 'FFFFFF' } },
   ]);
+});
+
+test('M2 table run paragraphs and translucent fill', async () => {
+  const t = await table([[{ text: [
+    { text: 'one', options: { align: 'right', bullet: true } },
+    { text: 'two', options: { align: 'right', bullet: { type: 'number' } } },
+    { text: 'three', options: { align: 'center' } },
+  ] }]], { fill: { color: 'accent1', transparency: 25 } });
+  const cell = t.rows[0].cells[0];
+  assert.deepEqual(cell.fill, { scheme: 'accent1', alpha: 75000 });
+  assert.deepEqual(cell.paragraphs.map(p => p.align), ['r', 'r', 'ctr']);
+  assert.equal(cell.paragraphs[0].bullet.char.char, '•');
+  assert.equal(cell.paragraphs[1].bullet.autoNum.scheme, 'arabicPeriod');
+  assert.equal(cell.paragraphs[1].indent, -342900);
+});
+
+test('M2 physical cell budget and run validation precede recording', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  const before = await plan();
+  const rows = [[{ text: '', options: { colspan: 1000, rowspan: 1000 } }], ...Array(999).fill([])];
+  assert.throws(() => slide.addTable(rows), refusal('INVALID_VALUE', 'slide.addTable', 'rows'));
+  for (const [options, key] of [[{ align: 'bad' }, 'align'], [{ bullet: { indent: -1 } }, 'bullet.indent']]) {
+    assert.throws(() => slide.addTable([[{ text: [{ text: 'x', options }] }]]),
+      refusal('INVALID_VALUE', 'slide.addTable', 'rows[0][0].text[0].options.' + key));
+  }
+  assert.deepEqual(await plan(), before);
 });

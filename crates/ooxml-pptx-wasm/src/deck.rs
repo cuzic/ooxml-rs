@@ -568,8 +568,8 @@ impl Table {
         if !(1..=1000).contains(&cols) || self.rows[0].cells.iter().map(TableCell::width).sum::<usize>() != cols {
             return Err(invalid(&format!("{path}/grid"), "expected 1..1000 columns matching first row"));
         }
-        if self.rows.len() > 1000 {
-            return Err(invalid(&format!("{path}/rows"), "too many rows"));
+        if self.rows.len() > 1000 || self.rows.len() * cols > 10_000 {
+            return Err(invalid(&format!("{path}/rows"), "table exceeds 1000 rows or 10000 physical cells"));
         }
         if self.row_heights.len() != self.rows.len() {
             return Err(invalid(&format!("{path}/rowHeights"), "rowHeights length differs from row count"));
@@ -577,7 +577,7 @@ impl Table {
         self.visit(path, |_, _, cell, cp| {
             validate_paragraphs(&cell.paragraphs, total, cp)?;
             if let Some(fill) = &cell.fill {
-                fill.table_color(&format!("{cp}/fill"))?;
+                fill.spec(&format!("{cp}/fill"))?;
             }
             for (side, line) in [("left", &cell.borders.left), ("top", &cell.borders.top),
                 ("right", &cell.borders.right), ("bottom", &cell.borders.bottom)] {
@@ -645,7 +645,7 @@ impl Table {
             }
             if let Some(fill) = &cell.fill {
                 let fp = format!("{cp}/fill");
-                table.set_fill(r, c, &ooxml_pptx::CellFill::Solid(fill.table_color(&fp)?)).at(&fp)?;
+                table.set_solid_fill(r, c, &fill.spec(&fp)?).at(&fp)?;
             }
             for (side, value) in [(Side::Left, cell.margins[0].0), (Side::Top, cell.margins[1].0),
                 (Side::Right, cell.margins[2].0), (Side::Bottom, cell.margins[3].0)] {

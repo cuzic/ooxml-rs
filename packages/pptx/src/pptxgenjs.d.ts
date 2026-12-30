@@ -131,7 +131,7 @@ interface TableFont extends Omit<Style, 'align' | 'transparency'> {
   hyperlink?: HyperlinkOptions;
 }
 interface TableFormat extends TableFont {
-  fill?: string | { color: string };
+  fill?: string | { color: string; transparency?: number };
   valign?: 'top' | 'middle' | 'center' | 'bottom' | 'btm' | 'c' | 'm';
   margin?: number | [number, number, number, number];
   align?: Style['align'];
@@ -142,7 +142,7 @@ export interface TableCellOptions extends TableFormat {
   rowspan?: number;
 }
 export interface TableCell {
-  text: string | number | { text: string | number; options?: TableFont & { breakLine?: boolean } }[];
+  text: string | number | { text: string | number; options?: TableFont & { breakLine?: boolean; align?: Style['align']; bullet?: Paragraph['bullet'] } }[];
   options?: TableCellOptions;
 }
 export interface TableOptions extends TableFormat {

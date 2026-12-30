@@ -1151,13 +1151,13 @@ fn table_spans_and_styles() {
     t["rows"][0]["cells"][1]["rowspan"] = json!(2);
     let cell = &mut t["rows"][1]["cells"][0];
     cell["anchor"] = json!("ctr");
-    cell["fill"] = json!({"rgb":"ABCDEF"});
+    cell["fill"] = json!({"rgb":"ABCDEF","alpha":75000});
     cell["paragraphs"][0]["runs"][0]["link"] = json!({"slide":1});
     let second = format!("{TABLE}/rows/1/cells");
     reject(p.clone(), "InvalidPlan", &format!("{second}/1/colspan"));
     p.pointer_mut(&second).unwrap().as_array_mut().unwrap().pop();
     let xml = slide_xml(&build(Some(&BASE), &p.to_string(), None).unwrap(), "ppt/slides/slide1.xml");
-    for attr in [r#"rowSpan="2""#, r#"anchor="ctr""#, "ABCDEF", "hlinkClick"] {
+    for attr in [r#"rowSpan="2""#, r#"anchor="ctr""#, "ABCDEF", r#"alpha val="75000""#, "hlinkClick"] {
         assert!(xml.contains(attr), "{attr} in {xml}");
     }
     p.pointer_mut(&second).unwrap()[0]["colspan"] = json!(2);
@@ -1167,6 +1167,26 @@ fn table_spans_and_styles() {
     let cell = format!("{TABLE}/rows/0/cells/0");
     table_change(&format!("{cell}/colspan"), json!(0), "ValueOutOfRange");
     table_change(&format!("{cell}/rowspan"), json!(2), "InvalidPlan");
-    table_change(&format!("{cell}/fill"), json!({"rgb":"FFFFFF","alpha":10}), "InvalidPlan");
+    let mut bad = table_plan();
+    bad.pointer_mut(&cell).unwrap()["fill"] = json!({"rgb":"FFFFFF","alpha":100001});
+    reject(bad, "ValueOutOfRange", &format!("{cell}/fill/alpha"));
     table_change(&format!("{cell}/anchor"), json!("middle"), "InvalidPlan");
+}
+
+#[test]
+fn table_physical_cell_limit() {
+    let mut p = table_plan();
+    let t = p.pointer_mut(TABLE).unwrap();
+    let mut cell = t["rows"][0]["cells"][0].clone();
+    cell["colspan"] = json!(101);
+    cell["rowspan"] = json!(100);
+    t["grid"] = json!(vec![10000; 101]);
+    t["rowHeights"] = json!(vec![0; 100]);
+    t["rows"] = json!(vec![json!({"cells":[]}); 100]);
+    t["rows"][0]["cells"] = json!([cell]);
+    // The budget must fire before even checking row heights.
+    let mut short = p.clone();
+    short.pointer_mut(TABLE).unwrap()["rowHeights"] = json!([]);
+    reject(short, "InvalidPlan", &format!("{TABLE}/rows"));
+    reject(p, "InvalidPlan", &format!("{TABLE}/rows"));
 }

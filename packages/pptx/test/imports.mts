@@ -57,6 +57,6 @@ bundled.addSlide().addText("Bundled");
 void bundled.write({ outputType: "uint8array" });
 
 slide.addTable([
-  [{ text: [{ text: "Next", options: { hyperlink: { slide: 2 } } }], options: { rowspan: 2, colspan: 2 } }, "A"],
+  [{ text: [{ text: "Next", options: { align: "right", bullet: { type: "number" }, hyperlink: { slide: 2 } } }], options: { rowspan: 2, colspan: 2 } }, "A"],
   [2],
-], { w: "50%", h: 2, rowH: [1, 1], fill: { color: "ABCDEF" }, valign: "middle", fontFace: "Arial" });
+], { w: "50%", h: 2, rowH: [1, 1], fill: { color: "ABCDEF", transparency: 25 }, valign: "middle", fontFace: "Arial" });

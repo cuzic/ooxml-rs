@@ -30,8 +30,8 @@ These rows list the option keys each API accepts. A listed key can have value re
 | `slide.addTable` | `x`, `y`, `w`, `h`, `colW`, `rowH`, `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `hyperlink`, `margin`, `align`, `border`, `fill`, `valign` | `UNSUPPORTED_OPTION` |
 | `tableCell` | `text`, `options` | `UNSUPPORTED_OPTION` |
 | `tableCellOptions` | `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `hyperlink`, `margin`, `align`, `border`, `fill`, `valign`, `colspan`, `rowspan` | `UNSUPPORTED_OPTION` |
-| `tableRun` | `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `hyperlink`, `breakLine` | `UNSUPPORTED_OPTION` |
-| `tableFill` | `color` | `UNSUPPORTED_OPTION` |
+| `tableRun` | `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `hyperlink`, `breakLine`, `align`, `bullet` | `UNSUPPORTED_OPTION` |
+| `tableFill` | `color`, `transparency` | `UNSUPPORTED_OPTION` |
 | `tableBorder` | `pt`, `color`, `type` | `UNSUPPORTED_OPTION` |
 | `slide.addText` | `x`, `y`, `w`, `h`, `objectName`, `fill`, `line`, `rectRadius`, `rotate`, `flipH`, `flipV`, `shadow`, `hyperlink`, `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `transparency`, `align`, `valign`, `margin`, `shape`, `fit`, `wrap`, `placeholder`, `bullet`, `paraSpaceBefore`, `paraSpaceAfter`, `lineSpacing`, `lineSpacingMultiple`, `tabStops`, `indentLevel` | `UNSUPPORTED_OPTION` |
 | `run` | `text`, `options` | `UNSUPPORTED_OPTION` |
