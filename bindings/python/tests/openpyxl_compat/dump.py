@@ -129,6 +129,14 @@ def dump(path, data_only):
             out[ws.title]["cf"] = cf_dump(ws)
         if ws.defined_names:  # ADR-0039 M3 DN: only when there are some, so the other cases' paths are unchanged
             out[ws.title]["names"] = sorted(f"{n}={d.attr_text}|{d.comment}|{bool(d.hidden)}" for n, d in ws.defined_names.items())
+        # ADR-0039 M3 DV: only when there are some; defaults the files may state or omit are normalised (operator "between",
+        # errorStyle "stop")
+        dvs = [[str(d.sqref), d.type, d.operator or ("between" if d.type in ("whole", "decimal", "date", "time", "textLength") else None),
+                d.formula1, d.formula2, bool(d.allowBlank), bool(d.showDropDown), bool(d.showInputMessage),
+                bool(d.showErrorMessage), d.errorStyle or "stop", d.errorTitle, d.error, d.promptTitle, d.prompt]
+               for d in ws.data_validations.dataValidation]
+        if dvs:
+            out[ws.title]["dvs"] = sorted(dvs, key=str)
     return out
 
 

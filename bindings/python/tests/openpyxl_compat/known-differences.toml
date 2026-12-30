@@ -463,6 +463,47 @@ upstream = "workbook/defined_name.py DefinedNameDict.__setitem__; workbook/_writ
 "cached|names" = ["Mixed=Sheet!$A$1"]
 "cached|names_full" = ["Mixed=Sheet!$A$1|None|False"]
 
+[[difference]]
+case = "c97_dv_live_updates"
+reason = "a validation with no cell is not written, so the sheet's validation list read back holds one fewer; upstream keeps the empty validation in its list (ADR-0039 M3 DV)"
+upstream = "worksheet/datavalidation.py DataValidationList.to_tree (skips empty ranges at save only)"
+
+[difference.expect]
+"record|1|len" = 2
+
+[[difference]]
+case = "c98_dv_refusals"
+reason = "an overlapping validation and a list validation with an operator are refused and the Python object keeps its sqref; upstream writes both (ADR-0039 M3 DV, \u00a7 10)"
+upstream = "worksheet/datavalidation.py DataValidation.add; worksheet/_writer.py write_data_validation"
+
+[difference.expect]
+"record|0|overlap" = "refused"
+"record|1|two sqref" = "C1"
+"record|2|list operator" = "refused"
+"record|3|bad sqref" = ""
+"formulas|Sheet|dvs" = [["A1:A5", "whole", "equal", "1", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }], ["C1", "whole", "equal", "2", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }]]
+"cached|Sheet|dvs" = [["A1:A5", "whole", "equal", "1", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }], ["C1", "whole", "equal", "2", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }]]
+
+[[difference]]
+case = "c99_dv_structural"
+reason = "a structural edit moves the sheet's validations in the file and detaches the registered object (a later change raises UnsupportedFeatureError); upstream leaves the validation where it was and keeps the object live (ADR-0039 M3 DV, \u00a7 10)"
+upstream = "worksheet/worksheet.py insert_rows (_move_cells only)"
+
+[difference.expect]
+"record|0|after insert" = "refused"
+"record|1|sqref" = ["A5:A6", "E1"]
+"formulas|Sheet|dvs" = [["A7:A8", "list", { "$null" = true }, "\"p,q\"", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }], ["E1", "list", { "$null" = true }, "\"r,s\"", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }]]
+"cached|Sheet|dvs" = [["A7:A8", "list", { "$null" = true }, "\"p,q\"", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }], ["E1", "list", { "$null" = true }, "\"r,s\"", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }]]
+
+[[difference]]
+case = "u44_validation_custom"
+reason = "the formula's leading '=' is dropped (the file holds the formula text without it); upstream writes it as typed (ADR-0039 M3 DV, \u00a7 10)"
+upstream = "worksheet/datavalidation.py (formula1 is written as given)"
+
+[difference.expect]
+"formulas|Sheet|dvs" = [["A1", "custom", { "$null" = true }, "SOMEFORMULA", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }]]
+"cached|Sheet|dvs" = [["A1", "custom", { "$null" = true }, "SOMEFORMULA", { "$null" = true }, false, false, false, false, "stop", { "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }]]
+
 # ADR-0039 M3 CF
 [[difference]]
 case = "c100_cf_factories"

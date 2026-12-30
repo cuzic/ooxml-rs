@@ -1148,6 +1148,52 @@ impl Journal {
     }
 }
 
+// ADR-0039 M3 DV
+impl Journal {
+    /// Replaces the validation whose `sqref` is exactly `old_sqref` (a validation that is not there,
+    /// or `None`, is skipped) by `validation` on `new_sqref`, as one call; an empty `new_sqref`
+    /// only removes. The new rule goes to the end of the sheet's list. Refused, with the Journal
+    /// and the bytes unchanged, whatever `Worksheet::add_validation` refuses (overlap with another
+    /// validation, a list over 255 characters, a formula on another sheet, ...); the removal is
+    /// then undone too. Upstream writes overlapping validations; this does not.
+    pub fn replace_validation(
+        &mut self, sheet: SheetRef<'_>, old_sqref: Option<&str>, new_sqref: &str, validation: &crate::Validation,
+    ) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        let parse = |text: &str| text.split_ascii_whitespace().map(CellRange::parse).collect::<Result<Vec<_>>>();
+        let stored = match old_sqref {
+            None => None,
+            Some(old) => {
+                let want = parse(old)?;
+                self.run(|j| {
+                    j.with_sheet(sheet, |w| {
+                        Ok(w.validation_rules()?.into_iter().find(|r| parse(&r.reference).is_ok_and(|have| have == want)).map(|r| r.reference))
+                    })
+                })?
+            }
+        };
+        let add = !new_sqref.trim().is_empty();
+        if stored.is_none() && !add {
+            return Ok(());
+        }
+        self.multi_op_call(|j| {
+            if let Some(reference) = stored {
+                j.append(sheet, OpKind::Barrier { range: Some(reference), call: BarrierCall::RemoveValidation })?;
+            }
+            if add {
+                j.append(sheet, OpKind::Barrier { range: Some(new_sqref.into()), call: BarrierCall::AddValidation(validation.clone()) })?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The sheet's validations as typed values, file order (see [`crate::ValidationRead`]).
+    pub fn validations(&mut self, sheet: SheetRef<'_>) -> Result<Vec<crate::ValidationRead>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.validations()))
+    }
+}
+
 // ADR-0039 M3 CF
 impl Journal {
     /// Adds the rule `rule` on `range` (A1 refs separated by spaces) with the lowest priority the rule
