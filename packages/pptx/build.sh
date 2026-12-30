@@ -14,7 +14,7 @@ build_wasm() {
     CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
         CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
         cargo build --release --target wasm32-unknown-unknown -p ooxml-pptx-wasm "$@"
-    wasm-bindgen --target web --out-dir "$out_dir" \
+    wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir "$out_dir" \
         "$target_dir/wasm32-unknown-unknown/release/ooxml_pptx_wasm.wasm"
 }
 
