@@ -123,6 +123,16 @@ pub fn inspect(bytes: &[u8]) -> Result<DeckInfo> {
     facts(&mut Presentation::from_bytes(bytes.to_vec()).at("/base")?, digest(bytes))
 }
 
+/// True when an `href`/`src` attribute starts with `data:` (ADR-0037 §2). An unparsable
+/// document is left to ooxml-pptx, which refuses it.
+fn has_data_reference(svg: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(svg) else { return false };
+    let Ok(xml) = roxmltree::Document::parse(text) else { return false };
+    xml.descendants().filter(|n| n.is_element()).flat_map(|n| n.attributes()).any(|a| {
+        matches!(a.name(), "href" | "src") && a.value().get(..5).is_some_and(|s| s.eq_ignore_ascii_case("data:"))
+    })
+}
+
 impl Placeholder {
     fn matches(&self, ph: &PlaceholderInfo) -> bool {
         self.r#type.is_none_or(|t| t.0.as_str() == ph.r#type)
@@ -374,6 +384,10 @@ impl Shape {
         };
         // ooxml-pptx refuses a DTD, external reference or script in the SVG before anything is written.
         let at = if self.svg.is_some() { "svg" } else { "media" };
+        // ADR-0037 §2 also refuses `data:` references, which ooxml-pptx accepts.
+        if let Some(svg) = self.svg.map(|i| media[i]) && has_data_reference(svg) {
+            return Err(error("UnsupportedImage", &format!("{path}/svg"), "an svg may not embed data: references"));
+        }
         let mut pic = slide.add_picture_with_options(rect, bytes, options).at(&format!("{path}/{at}"))?;
         self.apply_frame(&mut pic, path)?;
         // PptxGenJS v4.0.1 src/gen-xml.ts:559 writes `altText || image` into descr; the

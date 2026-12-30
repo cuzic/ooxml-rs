@@ -239,6 +239,12 @@ fn svg_and_crop_refusals_produce_no_output() {
         &b"<!DOCTYPE svg [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><svg xmlns=\"http://www.w3.org/2000/svg\">&x;</svg>"[..],
         b"<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:l=\"http://www.w3.org/1999/xlink\"><image href=\"http://example.test/a.png\"/></svg>",
         b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>1</script></svg>",
+        // ADR-0037 §2: embedded data: references are refused (ooxml-pptx alone would accept them);
+        // a same-document #fragment href and url(#id) are refused too (stricter than §2, see the ADR note).
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"data:image/png;base64,AAAA\"/></svg>",
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"DATA:image/svg+xml,%3Csvg/%3E\"/></svg>",
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><defs><g id=\"a\"/></defs><use href=\"#a\"/></svg>",
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect style=\"fill:url(#a)\"/></svg>",
         b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>@import url(http://example.test/a.css);</style></svg>",
     ] {
         let (p, blob) = plan(&[("svg", bad), ("png", &png)], json!({"objects":[svg_picture(0, 1)]}));

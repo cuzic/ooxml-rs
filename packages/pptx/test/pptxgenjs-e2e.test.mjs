@@ -536,6 +536,10 @@ test('addImage svg refused by Rust leaves no output', async () => {
     '<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg">&x;</svg>',
     '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.test/a.png"/></svg>',
     '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+    // ADR-0037 §2: data: references are refused; a local #fragment href and url(#id) are refused too.
+    '<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,AAAA"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><defs><g id="a"/></defs><use href="#a"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:url(#a)"/></svg>',
   ]) {
     const deck = new PptxGenJS();
     deck.addSlide().addImage({ data: 'image/svg+xml;base64,' + Buffer.from(svg).toString('base64') });

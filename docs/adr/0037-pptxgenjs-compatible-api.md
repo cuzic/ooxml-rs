@@ -1449,7 +1449,7 @@ Unit 10 refused these; this unit supports them (owner decision 2026-12-30: SVG f
 - **Plan v1** picture object gains `svg` (media index of an `svg` item; `media` is then its PNG fallback), `crop`
   `{ l, t, r, b }` (each `0..=99999`, thousandths of a percent, written as `a:srcRect`) and `rounding: true`
   (clip to `ellipse`, `src/gen-xml.ts:611`). The media `kind` list gains `"svg"` (no magic number: the bytes must be UTF-8;
-  ooxml-pptx's `add_picture_with_options` then refuses a DTD, `foreignObject`, `script`, non-`data:` `href`/`src` and CSS URLs).
+  ooxml-pptx's `add_picture_with_options` then refuses a DTD, `foreignObject`, `script`, every `href`/`src` that is not `data:` and CSS URLs; Rust adds the `data:` refusal).
   All three fields are picture-only (`InvalidPlan` on a shape).
 - **Rust checks** (before anything is applied): `svg` must index an `svg` item (`InvalidPlan` at `…/svg`), the fallback `media`
   must be `png` (`InvalidPlan` at `…/media`), an edge over 99999 is `ValueOutOfRange` at `…/crop/<edge>`, opposite edges totalling
@@ -1466,4 +1466,7 @@ Unit 10 refused these; this unit supports them (owner decision 2026-12-30: SVG f
 - **Known differences**: (1) a `sizing` whose srcRect would be negative is `UNSUPPORTED_OPTION` at `sizing`: `contain` always, `cover`/`crop` when the box
   exceeds the image. ooxml-pptx's `PictureCrop` is unsigned, so this needs a signed crop in ooxml-pptx (Open question). (2) A DOM shim in Node rasterizes like a browser.
   (3) Upstream's `rounding` and `sizing` on a placeholder image are out of scope (`placeholder` stays refused).
+- **SVG reference policy** (review round fix): Rust refuses an `href`/`src` that starts with `data:` (`UnsupportedImage` at `…/svg`)
+  before calling ooxml-pptx, which alone accepts it (§2). ooxml-pptx still refuses a same-document `#fragment` href and `url(#id)`,
+  which §2 permits: a known difference that is stricter than §2 (fail closed). Permitting them needs a change in ooxml-pptx (Open question).
 - Background images still refuse SVG (`UNSUPPORTED_OPTION`).
