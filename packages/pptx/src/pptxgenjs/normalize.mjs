@@ -661,7 +661,7 @@ export function textObject(text, input, size, index, layout) {
     target = placeholderOf(o.placeholder, layout);
     check(!layout.used.has(target.index), api, 'placeholder', o.placeholder);
     // The layout supplies geometry and style; overriding them is not in the contract.
-    for (const key of ['x', 'y', 'w', 'h', 'fill', 'line', 'shape']) {
+    for (const key of ['x', 'y', 'w', 'h', 'fill', 'line', 'shape', 'rectRadius', 'rotate', 'flipH', 'flipV', 'shadow', 'hyperlink']) {
       if (o[key] !== undefined) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, key, o[key]);
     }
     if (o.objectName !== undefined) check(typeof o.objectName === 'string', api, 'objectName', o.objectName);

@@ -1542,6 +1542,12 @@ test('placeholder refusals record nothing', async () => {
     [{ placeholder: { idx: 3 }, fill: { color: 'FF0000' } }, 'UNSUPPORTED_OPTION', 'fill'],
     [{ placeholder: { idx: 3 }, shape: 'rect' }, 'UNSUPPORTED_OPTION', 'shape'],
     [{ placeholder: { idx: 3 }, transparency: 20 }, 'INVALID_VALUE', 'transparency'],
+    [{ placeholder: { idx: 3 }, rectRadius: 1 }, 'UNSUPPORTED_OPTION', 'rectRadius'],
+    [{ placeholder: { idx: 3 }, rotate: 45 }, 'UNSUPPORTED_OPTION', 'rotate'],
+    [{ placeholder: { idx: 3 }, flipH: true }, 'UNSUPPORTED_OPTION', 'flipH'],
+    [{ placeholder: { idx: 3 }, flipV: true }, 'UNSUPPORTED_OPTION', 'flipV'],
+    [{ placeholder: { idx: 3 }, shadow: { type: 'outer' } }, 'UNSUPPORTED_OPTION', 'shadow'],
+    [{ placeholder: { idx: 3 }, hyperlink: { url: 'https://example.org/link' } }, 'UNSUPPORTED_OPTION', 'hyperlink'],
   ];
   for (const [input, code, option] of refused) {
     assert.throws(() => slide.addText('bad', input), refusal(code, 'slide.addText', option));
