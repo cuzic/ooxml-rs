@@ -770,3 +770,14 @@ test('demo table color constants and dashed horizontal edges reach XML', async (
   assert.match(xml, /<a:lnL><a:noFill\/><\/a:lnL>/);
   assert.match(xml, /<a:lnR><a:noFill\/><\/a:lnR>/);
 });
+
+test('M2 multiline table run followed by another run writes three XML paragraphs', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const pptx = new PptxGenJS();
+  pptx.addSlide().addTable([[{ text: [{ text: 'A\nB' }, { text: 'C' }] }]]);
+  const zip = new PizZip(await pptx.write('uint8array'));
+  const xml = zip.file('ppt/slides/slide1.xml').asText();
+  const paragraphs = Array.from(xml.matchAll(/<a:p\b[^>]*>(.*?)<\/a:p>/gs),
+    ([, p]) => Array.from(p.matchAll(/<a:t>(.*?)<\/a:t>/gs), m => m[1]));
+  assert.deepEqual(paragraphs, [['A'], ['B'], ['C']]);
+});

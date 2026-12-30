@@ -2375,3 +2375,9 @@ test('table scheme constants and dashed defaults', async () => {
   assert.equal(borders.left, null);
   assert.equal(borders.right, null);
 });
+
+test('M2 multiline table runs close the last paragraph', async () => {
+  const t = await table([[{ text: [{ text: 'A\nB' }, { text: 'C' }, { text: 'D' }] }]], {});
+  assert.deepEqual(t.rows[0].cells[0].paragraphs.map(p => p.runs.map(r => r.text)),
+    [['A'], ['B'], ['C', 'D']]);
+});

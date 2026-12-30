@@ -633,7 +633,8 @@ function tableCell(input, base, defaults) {
     const token = r.align === undefined ? align : choice(alignments, r.align, key + 'align', tableApi);
     const own = { bullet: bullet(r.bullet, key, tableApi) };
     if (paragraph?.align !== token || (own.bullet && !own.bullet.value.none)) paragraph = undefined;
-    for (const [j, line] of String(raw).split(/\r*\n|\r/).entries()) {
+    const lines = String(raw).split(/\r*\n|\r/);
+    for (const [j, line] of lines.entries()) {
       if (j || !paragraph) {
         paragraph = { align: token, runs: [] };
         paragraphs.push(paragraph);
@@ -642,7 +643,8 @@ function tableCell(input, base, defaults) {
       // Keep empty links for completed-deck validation, as in addText.
       if (line || run.link !== undefined) paragraph.runs.push({ ...run, text: line });
     }
-    if (r.breakLine) paragraph = undefined;
+    // src/gen-xml.ts:1214-1222,1246-1253. Every split line gets breakLine, including the last.
+    if (r.breakLine || lines.length > 1) paragraph = undefined;
   }
   for (const p of paragraphs) if (p.bullet) p.bullet = p.bullet.value;
   return { paragraphs, margins, borders, anchor, fill, colspan: o.colspan, rowspan: o.rowspan };
