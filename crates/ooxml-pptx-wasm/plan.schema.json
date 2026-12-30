@@ -35,6 +35,12 @@
         "$ref": "#/$defs/NewSection"
       }
     },
+    "layouts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Definition"
+      }
+    },
     "slides": {
       "type": "array",
       "items": {
@@ -215,14 +221,11 @@
         "title"
       ]
     },
-    "Slide": {
+    "Definition": {
       "type": "object",
       "properties": {
-        "layout": {
-          "$ref": "#/$defs/Layout"
-        },
-        "hidden": {
-          "type": "boolean"
+        "name": {
+          "type": "string"
         },
         "background": {
           "anyOf": [
@@ -244,74 +247,24 @@
             }
           ]
         },
-        "notes": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "section": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SlideSection"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "objects": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/Shape"
           }
+        },
+        "placeholders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Slot"
+          }
         }
       },
       "additionalProperties": false,
       "required": [
-        "layout",
-        "hidden",
-        "objects"
-      ]
-    },
-    "Layout": {
-      "type": "object",
-      "properties": {
-        "existing": {
-          "$ref": "#/$defs/Existing"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "existing"
-      ]
-    },
-    "Existing": {
-      "type": "object",
-      "properties": {
-        "master": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "layout": {
-          "type": "integer",
-          "format": "uint",
-          "minimum": 0
-        },
-        "name": {
-          "type": "string"
-        },
-        "part": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "master",
-        "layout",
         "name",
-        "part"
+        "objects",
+        "placeholders"
       ]
     },
     "Background": {
@@ -565,34 +518,6 @@
       "type": "integer",
       "minimum": 100,
       "maximum": 400000
-    },
-    "SlideSection": {
-      "type": "object",
-      "properties": {
-        "new": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint",
-          "minimum": 0
-        },
-        "existing": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint",
-          "minimum": 0
-        },
-        "name": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "additionalProperties": false
     },
     "Shape": {
       "type": "object",
@@ -965,6 +890,12 @@
     "Placeholder": {
       "type": "object",
       "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "type": {
           "anyOf": [
             {
@@ -1679,6 +1610,177 @@
         "wavyHeavy",
         "wavyDbl"
       ]
+    },
+    "Slot": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "rect": {
+          "$ref": "#/$defs/BoxRect"
+        },
+        "prompt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind",
+        "rect"
+      ]
+    },
+    "Slide": {
+      "type": "object",
+      "properties": {
+        "layout": {
+          "$ref": "#/$defs/Layout"
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "background": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Background"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slideNumber": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SlideNumber"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "section": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SlideSection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "objects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Shape"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "layout",
+        "hidden",
+        "objects"
+      ]
+    },
+    "Layout": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "existing": {
+              "$ref": "#/$defs/Existing"
+            }
+          },
+          "required": [
+            "existing"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "defined": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "defined"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Existing": {
+      "type": "object",
+      "properties": {
+        "master": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "layout": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "part": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "master",
+        "layout",
+        "name",
+        "part"
+      ]
+    },
+    "SlideSection": {
+      "type": "object",
+      "properties": {
+        "new": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "existing": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

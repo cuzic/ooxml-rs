@@ -166,7 +166,7 @@ fn free_placeholder_idx(layout: &[Placeholder], slide: &[Placeholder]) -> u32 {
     idx
 }
 
-fn field_ids(root: &RawNode) -> Vec<String> {
+pub(super) fn field_ids(root: &RawNode) -> Vec<String> {
     let mut out = Vec::new();
     walk(root, &mut |n| {
         if n.is(dml::Field::QNAME)
@@ -182,7 +182,7 @@ fn field_ids(root: &RawNode) -> Vec<String> {
 /// (`table_style.rs`'s SHA-256 seed method): the slide part and the new
 /// shape id seed the hash, existing field ids join the seed, and the
 /// attempt counter retries past a collision.
-fn field_id(slide_part: &str, shape_id: u32, existing: &[String]) -> String {
+pub(super) fn field_id(slide_part: &str, shape_id: u32, existing: &[String]) -> String {
     let mut seed = Sha256::new();
     let shape = shape_id.to_string();
     for value in [slide_part, shape.as_str()]

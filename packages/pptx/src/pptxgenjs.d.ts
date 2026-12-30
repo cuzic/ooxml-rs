@@ -158,6 +158,20 @@ export default class PptxGenJS {
   subject: string;
   revision: string;
   readonly ShapeType: Readonly<Record<string, string>>;
+  defineSlideMaster(options: {
+    title: string;
+    background?: SlideBackground;
+    slideNumber?: SlideNumberOptions;
+    objects?: Array<
+      | { rect: Omit<ShapeOptions, 'hyperlink'> }
+      | { line: Omit<ShapeOptions, 'hyperlink'> }
+      | { image: Omit<ImageOptions, 'hyperlink'> }
+      | { text: { text: string; options?: Omit<TextOptions, 'hyperlink' | 'placeholder'> } }
+      | { placeholder: { text?: string; options: Pick<ShapeOptions, 'x' | 'y' | 'w' | 'h'> & {
+          name: string; type?: 'body' | 'title' | 'pic' | 'chart' | 'tbl' | 'media'
+        } } }
+    >;
+  }): void;
   defineLayout(options: { name: string; width: number; height: number }): void;
   addSection(options: { title: string; order?: number }): void;
   addSlide(options?: { sectionTitle?: string; masterName?: string; layoutPart?: string }): Slide;

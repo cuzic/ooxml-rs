@@ -1441,3 +1441,38 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
   error (ours refuses); it checks no HTTP status on https and substitutes a placeholder image on a
   failed read (ours rejects the write); `http://` paths go through `https.get` upstream and fail
   there (ours refuses them in the call).
+
+### M2 unit 2 — defineSlideMaster (continuation of M1 unit 3)
+
+- Plan v1 accepts optional `layouts[]` as in §1 and `layout: { defined: i }`.
+  Existing references still use the pre-build snapshot. A defined layout may
+  use a slide object selector `placeholder: { name }`. Rust resolves it to
+  the actual type and idx before cloning because ADR-0036 allocates indices
+  against master 0 and ADR-0012 regenerates slide shape names.
+- Empty or duplicate layout and placeholder names, bad kinds, mixed name
+  selectors and invalid references fail with `InvalidPlan` at the offending
+  field. Missing named slots return `PlaceholderNotFound`. JS rejects
+  collisions with `INVALID_VALUE` and unsupported keys with `UNSUPPORTED_OPTION`.
+  For compatibility with the earlier entry an empty options object still
+  raises `UNSUPPORTED_API` and blank decks enable masterName after the first
+  definition.
+- Fixed text, rect, line and image objects reuse slide normalization at
+  definition time. Layout links and placeholder styling are outside this
+  subset. Placeholders take name, type (default body), x/y/w/h and prompt
+  text. Known difference: upstream writes no `p:ph@type` when `type` is
+  omitted (an `obj` placeholder); `PlaceholderKind` has no such kind, so
+  we write `body`. The layout's slide-number placeholder holds an
+  `a:fld type="slidenum"` with the requested size, bold, colour and font
+  (`LayoutMut::add_slide_number`, PR #877 M1, resolved). Fixed objects precede placeholders in the layout. The layout has
+  a slide-number placeholder and slides get the formatted number field
+  unless overridden. The master receives no number copy. Only the first
+  master and its relationships register new layouts.
+- For a defined layout, omitted slide `slideNumber` inherits the definition,
+  explicit `null` suppresses the slide field and an object overrides it.
+  The getter starts with the frozen definition options. Inspection exposes
+  `masters[].placeholderIndices` so synchronous selectors can mirror ADR-0036
+  before writing (title has no idx, other slots take free indices from 10).
+  Rust still checks selectors against the created layout.
+- `addText` rejects `pic`, `chart`, `tbl` and `media` placeholders with
+  `UNSUPPORTED_OPTION` before recording, whether selected by name, type
+  or index. A layout prompt does not enable text editing.

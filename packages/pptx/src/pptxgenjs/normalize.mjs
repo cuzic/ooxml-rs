@@ -615,7 +615,8 @@ const NO_BULLET = { value: { none: true }, indentEmu: 0, rawIndent: undefined };
 // one of the chosen layout's placeholders (PptxGenJS: `src/gen-objects.ts`
 // placeholder text via its own layouts). Returns the placeholder's index in
 // `layout.placeholders` and the selector the plan carries.
-const unfilled = ['dt', 'ftr', 'sldNum'];
+// ADR-0036: a prompt does not make a picture, chart, table or media slot text-editable.
+const unfilled = ['dt', 'ftr', 'sldNum', 'pic', 'chart', 'tbl', 'media'];
 function placeholderOf(value, layout) {
   const list = layout.placeholders;
   let hits, selector;
@@ -623,10 +624,14 @@ function placeholderOf(value, layout) {
     hits = list.flatMap((p, i) => (p.name === value ? [i] : []));
     if (hits.length === 1) {
       const { type, idx } = list[hits[0]];
-      selector = idx === null || idx === undefined ? { type } : { type, idx };
-      // The plan carries `{ type, idx }`, so the name is only usable when that selector is as unique as the name (§5).
-      if (list.filter(p => p.type === type && (selector.idx === undefined || p.idx === idx)).length > 1) {
-        throw new PptxGenJSCompatError('AMBIGUOUS', api, 'placeholder', value);
+      if (layout.defined) {
+        selector = { name: value };
+      } else {
+        selector = idx === null || idx === undefined ? { type } : { type, idx };
+        // The plan carries `{ type, idx }`, so the name is only usable when that selector is as unique as the name (§5).
+        if (list.filter(p => p.type === type && (selector.idx === undefined || p.idx === idx)).length > 1) {
+          throw new PptxGenJSCompatError('AMBIGUOUS', api, 'placeholder', value);
+        }
       }
     }
   } else {
@@ -656,7 +661,7 @@ export function textObject(text, input, size, index, layout) {
     target = placeholderOf(o.placeholder, layout);
     check(!layout.used.has(target.index), api, 'placeholder', o.placeholder);
     // The layout supplies geometry and style; overriding them is not in the contract.
-    for (const key of ['x', 'y', 'w', 'h', 'fill', 'line', 'shape']) {
+    for (const key of ['x', 'y', 'w', 'h', 'fill', 'line', 'shape', 'rectRadius', 'rotate', 'flipH', 'flipV', 'shadow', 'hyperlink']) {
       if (o[key] !== undefined) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, key, o[key]);
     }
     if (o.objectName !== undefined) check(typeof o.objectName === 'string', api, 'objectName', o.objectName);
@@ -733,4 +738,47 @@ export function textObject(text, input, size, index, layout) {
   }
   if (target) layout.used.add(target.index);
   return object;
+}
+
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:742-772 captures the size and copies
+// options now. Keep the draft private until every object has normalized.
+export function masterDefinition(input, size, taken) {
+  const api = 'pres.defineSlideMaster';
+  const { title, objects = [], background, slideNumber } = options(api, input, api);
+  if (!Reflect.ownKeys(input).length) throw new PptxGenJSCompatError('UNSUPPORTED_API', api);
+  check(typeof title === 'string' && title.length && !taken(title), api, 'title', title);
+  check(Array.isArray(objects), api, 'objects', objects);
+  const fixed = [], placeholders = [];
+  let images = 0;
+  // src/gen-objects.ts:66-84 dispatches by object key and remaps name/type.
+  for (const [i, item] of objects.entries()) {
+    const entry = options(api, item, 'pres.defineSlideMaster.object');
+    check(Object.keys(entry).length === 1, api, 'objects', item);
+    const [[key, value]] = Object.entries(entry);
+    let object;
+    if (key === 'text' || key === 'placeholder') {
+      const { text = '', options: opts = {} } = options(api, value, 'pres.defineSlideMaster.text');
+      check(typeof text === 'string', api, 'text', text);
+      if (key === 'placeholder') {
+        const { name, type = 'body', ...position } = options(api, opts, 'pres.defineSlideMaster.placeholder');
+        check(typeof name === 'string' && name.length && !placeholders.some(p => p.name === name), api, 'name', name);
+        check(['body', 'title', 'pic', 'chart', 'tbl', 'media'].includes(type)
+          && !(type === 'title' && placeholders.some(p => p.kind === type)), api, 'type', type);
+        const { rect } = textObject('', position, size, i);
+        placeholders.push({ name, kind: type, rect, prompt: text || null });
+        continue;
+      }
+      if (opts?.placeholder !== undefined) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, 'placeholder', opts.placeholder);
+      object = textObject(text, opts, size, i);
+    } else if (key === 'image') object = imageObject(value, size, images++);
+    else object = shapeObject(key, value, size, i);
+    if (object.link) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, 'hyperlink', object.link);
+    fixed.push(object);
+  }
+  // src/pptxgen.ts:756-769, src/gen-objects.ts:102-103
+  const number = slideNumber === undefined ? null : slideNumberProp(slideNumber, size);
+  return { numberSrc: number?.src ?? null, plan: { name: title, objects: fixed, placeholders,
+    background: background === undefined ? null : backgroundProp(background).plan,
+    slideNumber: number?.plan ?? null } };
 }
