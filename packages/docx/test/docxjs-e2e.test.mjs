@@ -73,3 +73,12 @@ test('same plan, same bytes apart from the clock; refusals are Errors with code,
   // JS refusal stays a DocxJSCompatError and happens at the constructor.
   assert.throws(() => new Paragraph({ text: 'x', bogus: 1 }), DocxJSCompatError);
 });
+
+test('Packer refuses prettify and overrides with UNSUPPORTED_OPTION and the argument name', async () => {
+  const doc = new Document({ sections: [{ children: [new Paragraph('x')] }] });
+  for (const m of ['toBuffer', 'toBlob', 'toArrayBuffer', 'toBase64String', 'toString']) {
+    await assert.rejects(Packer[m](doc, true), e => e.code === 'UNSUPPORTED_OPTION' && e.option === 'prettify');
+    await assert.rejects(Packer[m](doc, undefined, []), e => e.code === 'UNSUPPORTED_OPTION' && e.option === 'overrides');
+  }
+  assert.throws(() => Packer.toStream(doc, true), e => e.code === 'UNSUPPORTED_OPTION' && e.option === 'prettify');
+});

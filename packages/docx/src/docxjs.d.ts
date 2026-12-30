@@ -74,13 +74,12 @@ export class Document { constructor(options: IDocumentOptions); }
 
 // Use Buffer when Node types are present without requiring them in browsers.
 type NodeBuffer = typeof globalThis extends { Buffer: { prototype: infer B } } ? B : Uint8Array;
+/** `prettify` and `overrides` are outside the contract: passing either rejects with UNSUPPORTED_OPTION. */
 export const Packer: {
-  toBuffer(doc: Document): Promise<NodeBuffer>;
-  toBlob(doc: Document): Promise<Blob>;
-  toArrayBuffer(doc: Document): Promise<ArrayBuffer>;
-  toBase64String(doc: Document): Promise<string>;
+  toBuffer(doc: Document, prettify?: undefined, overrides?: undefined): Promise<NodeBuffer>;
+  toBlob(doc: Document, prettify?: undefined, overrides?: undefined): Promise<Blob>;
+  toArrayBuffer(doc: Document, prettify?: undefined, overrides?: undefined): Promise<ArrayBuffer>;
+  toBase64String(doc: Document, prettify?: undefined, overrides?: undefined): Promise<string>;
   /** A binary string, one character per byte, as upstream's JSZip `string` output. */
-  toString(doc: Document): Promise<string>;
-  /** Node only (the `node` export condition). */
-  toStream?(doc: Document): import('node:stream').Readable;
+  toString(doc: Document, prettify?: undefined, overrides?: undefined): Promise<string>;
 };

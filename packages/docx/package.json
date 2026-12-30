@@ -6,8 +6,8 @@
   "license": "MIT OR Apache-2.0",
   "exports": {
     "./docxjs": {
+      "node": { "types": "./src/docxjs-node.d.ts", "default": "./src/docxjs-node.js" },
       "types": "./src/docxjs.d.ts",
-      "node": "./src/docxjs-node.js",
       "default": "./src/docxjs.js"
     }
   },

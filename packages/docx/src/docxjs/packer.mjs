@@ -1,4 +1,4 @@
-import { DocxJSCompatError } from './contract.mjs';
+import { DocxJSCompatError, PACKER_REFUSED_ARGS } from './contract.mjs';
 import { toPlan } from './normalize.mjs';
 
 const MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -14,7 +14,10 @@ function buildError(thrown) {
 }
 
 export function createPacker(build, { Readable } = {}) {
-  const bytes = doc => {
+  const bytes = (api, doc, extra) => {
+    extra.forEach((v, i) => {
+      if (v !== undefined) throw new DocxJSCompatError('UNSUPPORTED_OPTION', 'Packer.' + api, PACKER_REFUSED_ARGS[i], v);
+    });
     // Second precision, UTC; the Wasm side never reads a clock (ADR-0038 §1).
     const created = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
     try {
@@ -23,17 +26,17 @@ export function createPacker(build, { Readable } = {}) {
       throw e instanceof DocxJSCompatError ? e : buildError(e);
     }
   };
-  // src/export/packer/packer.ts:94-190 — async; the prettify and overrides arguments are ignored.
+  // src/export/packer/packer.ts:94-190 — async.
   // toStream gives one Buffer, then ends (packer.ts:177-205); errors are thrown at the call here.
-  const toBuffer = async doc => (typeof Buffer === 'undefined' ? bytes(doc) : Buffer.from(bytes(doc)));
+  const toBuffer = async (doc, ...x) => { const b = bytes('toBuffer', doc, x); return typeof Buffer === 'undefined' ? b : Buffer.from(b); };
   return {
     toBuffer,
-    toBlob: async doc => new Blob([bytes(doc)], { type: MIME }),
-    toArrayBuffer: async doc => { const b = bytes(doc); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); },
-    toBase64String: async doc => toBase64(bytes(doc)),
+    toBlob: async (doc, ...x) => new Blob([bytes('toBlob', doc, x)], { type: MIME }),
+    toArrayBuffer: async (doc, ...x) => { const b = bytes('toArrayBuffer', doc, x); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); },
+    toBase64String: async (doc, ...x) => toBase64(bytes('toBase64String', doc, x)),
     // upstream: JSZip generateAsync({ type: 'string' }) — a binary string, one char per byte.
-    toString: async doc => Array.from(bytes(doc), c => String.fromCharCode(c)).join(''),
-    ...(Readable && { toStream: doc => Readable.from([Buffer.from(bytes(doc))]) }),
+    toString: async (doc, ...x) => Array.from(bytes('toString', doc, x), c => String.fromCharCode(c)).join(''),
+    ...(Readable && { toStream: (doc, ...x) => Readable.from([Buffer.from(bytes('toStream', doc, x))]) }),
   };
 }
 
