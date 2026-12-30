@@ -103,3 +103,37 @@ fn chart_cache_stays_masked_after_an_array_write() {
     .unwrap();
     p.finish_live();
 }
+
+/// #878 (oracle 12's failing case): `C1 = A1*2` is overwritten with a number and then by an array
+/// over `C1:D1` (`D1` a plain string). The net formula set is the Base's, but the sequential calls
+/// each changed it; the Journal's net rule leaves `fullCalcOnLoad` down (the oracle's Journal
+/// side expects that), so its save must not raise it for the strip of the result cell `D1`.
+fn full_calc_scenario() {
+    let s1 = r#"<dimension ref="A1:D1"/><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1" t="inlineStr"><is><t>b</t></is></c><c r="C1"><f>A1*2</f><v>2</v></c><c r="D1" t="inlineStr"><is><t>d</t></is></c></row></sheetData>"#;
+    let mut p = Pair::new(&package(&[("Sheet1", s1.to_owned())], &[], None, &custom_styles(false)));
+    p.step(num("C1", 5.0)).unwrap();
+    p.step(array("C1", "SUM(B1:C2)", 0, 1)).unwrap();
+    assert!(p.seq.full_calc_on_load());
+    p.finish();
+}
+
+#[test]
+fn array_over_a_rewritten_formula_cell_meets_the_flag_predicate() {
+    full_calc_scenario();
+}
+
+/// The array range holds `C1`, which its formula reads, so `D1` (a result cell) is its dependent and is stripped: counting that as
+/// beyond the written cells raises the flag the net rule leaves down.
+#[test]
+fn mutant_array_results_strip_counts_is_killed() {
+    kills_hook(Hook::ArrayResultsStripCounts, full_calc_scenario);
+}
+
+/// #878, the minimal case: one array write whose formula reads its own anchor (`A1:A3*2` over
+/// `A1:B1` of the second sheet) on the group workbook.
+#[test]
+fn a_single_self_reading_array_write_meets_the_flag_predicate() {
+    let mut p = Pair::new(&group_workbook("A1:H6"));
+    p.step(cell(1, "A1", CellCall::ArrayFormula { text: "A1:A3*2".into(), rows: 0, cols: 1 })).unwrap();
+    p.finish();
+}
