@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=69, known=33, unsupported=0, fail=0 (total 102)
+pass=72, known=34, unsupported=0, fail=0 (total 106)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -87,6 +87,10 @@ pass=69, known=33, unsupported=0, fail=0 (total 102)
 | c76_array_write_basic | pass |  |
 | c77_array_write_over_constants | known | the constant in A2 is stripped from the file: B1 and B2, the array's inputs, were written first, so the save strips the new array's result range (ADR-0039 secti |
 | c78_array_write_anchor_not_first | known | an ArrayFormula whose anchor is not the first cell of its ref is refused (ADR-0039 section 10); upstream writes it as given |
+| c79_hyperlink_external | pass |  |
+| c80_hyperlink_internal | pass |  |
+| c81_hyperlink_replace_remove | pass |  |
+| c82_hyperlink_insert_rows | known | insert_rows moves the link with its cell in ooxml-rs; upstream leaves the link at the ref fixed at the assignment, and its loader then writes the target into th |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
@@ -118,5 +122,5 @@ pass=69, known=33, unsupported=0, fail=0 (total 102)
 | --- | --- |
 | Workbook | `active`, `add_named_style`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `index`, `move_sheet`, `named_styles`, `read_only`, `remove`, `save`, `sheetnames`, `style_names`, `worksheets` |
 | Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `append`, `cell`, `column_dimensions`, `columns`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
-| Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `coordinate`, `data_type`, `fill`, `font`, `is_date`, `number_format`, `parent`, `protection`, `row`, `style`, `value` |
+| Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `coordinate`, `data_type`, `fill`, `font`, `hyperlink`, `is_date`, `number_format`, `parent`, `protection`, `row`, `style`, `value` |
 | module | `load_workbook` |

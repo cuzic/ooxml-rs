@@ -26,6 +26,7 @@ from .styles.named_styles import NamedStyle, builtin as _builtin_style  # ADR-00
 from .utils.cell import column_index_from_string, coordinate_to_tuple, get_column_letter, range_boundaries
 from .worksheet.cell_range import CellRange, MultiCellRange
 from .worksheet.dimensions import ColumnDimensions, RowDimensions
+from .worksheet.hyperlink import Hyperlink
 from .worksheet.page import PrintPageSetup
 from .utils.exceptions import IllegalCharacterError, ReadOnlyWorkbookException
 
@@ -137,6 +138,7 @@ def _guarded(cls):
     return cls
 
 
+_SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):")
 _STYLE_GROUPS = {"font": (Font, "set_declared_font"), "fill": (Fill, "set_fill"), "border": (Border, "set_border"),
                  "alignment": (Alignment, "set_alignment"),
                  "protection": (Protection, "set_protection")}  # ADR-0039 P
@@ -165,6 +167,9 @@ class Cell:
         elif name == "style":  # ADR-0039 N
             with self._ws._wb._state_lock:
                 self._set_named_style(value)
+        elif name == "hyperlink":  # ADR-0039 M3 H
+            with self._ws._wb._state_lock:
+                self._set_hyperlink(value)
         else:
             raise unsupported(f"Cell.{name} (assignment)")
 
@@ -282,6 +287,49 @@ class Cell:
     border = property(lambda s: s._style("border"))
     alignment = property(lambda s: s._style("alignment"))
     protection = property(lambda s: s._style("protection"))  # ADR-0039 P
+
+    # ADR-0039 M3 H
+    def _set_hyperlink(self, value):  # the caller holds the lock
+        self._guard(write=True)
+        ws = self._ws
+        native, r, c = ws._wb._native, self._row, self._col
+        try:
+            if value is None:
+                native.remove_hyperlink(ws._name, r, c)
+                return
+            if not isinstance(value, Hyperlink):
+                value = Hyperlink(ref="", target=value)
+            if value.id is not None or (value.target is None) == (value.location is None):
+                raise unsupported("Cell.hyperlink with an id, or with both or neither of target and location")
+            text = value.target if value.target is not None else value.location
+            for f in (text, value.display, value.tooltip):
+                if f is not None and not isinstance(f, str):
+                    raise TypeError("expected <class 'str'>")
+            if value.location is not None:
+                kind = "location"
+            else:
+                m = _SCHEME.match(text)
+                kind = "url" if m and len(m.group(1)) > 1 else "file"  # a drive letter is not a scheme
+            value.ref = self.coordinate  # upstream sets the ref at the assignment
+            try:
+                native.set_hyperlink(ws._name, r, c, kind, text, value.display, value.tooltip)
+            except OoxmlError as e:
+                if e.kind == "HyperlinkOverlap":
+                    raise unsupported("Cell.hyperlink inside a multi-cell link range") from e
+                raise
+        finally:
+            ws._cache.pop((r, c), None)  # an empty cell's value becomes the target
+
+    @property
+    def hyperlink(self):
+        with self._ws._wb._state_lock:
+            self._guard()
+            r, c = self._row, self._col
+            for d in self._ws._wb._native.hyperlinks(self._ws._name):
+                c1, r1, c2, r2 = range_boundaries(d["ref"])
+                if r1 <= r <= r2 and c1 <= c <= c2:
+                    return Hyperlink(ref=d["ref"], location=d["location"], tooltip=d["tooltip"], display=d["display"], target=d["target"])
+            return None
 
     @property
     def data_type(self):

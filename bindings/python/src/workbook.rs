@@ -898,6 +898,49 @@ impl Workbook {
         let st = self.on_sheet(py, &sheet, |j| j.column_style(sheet.as_ref(), col))?;
         crate::cell_styles::to_py(py, &st)
     }
+
+    // ADR-0039 M3 H: sets one cell's link (`kind` is "url", "file" or "location") and replaces its own link.
+    #[pyo3(signature = (sheet, row, column, kind, text, display=None, tooltip=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn set_hyperlink(
+        &self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>, kind: &str, text: String,
+        display: Option<String>, tooltip: Option<String>,
+    ) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        let link = match kind {
+            "url" => ooxml_xlsx::Link::Url(text),
+            "file" => ooxml_xlsx::Link::File(text),
+            "location" => ooxml_xlsx::Link::Location(text),
+            _ => return Err(PyValueError::new_err("kind is url, file or location")),
+        };
+        self.on_sheet(py, &sheet, |j| j.set_hyperlink(sheet.as_ref(), at, &link, display.as_deref(), tooltip.as_deref()))
+    }
+
+    // ADR-0039 M3 H: removes the link whose ref is exactly the cell (a no-op without one).
+    fn remove_hyperlink(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        self.on_sheet(py, &sheet, |j| j.remove_hyperlink(sheet.as_ref(), at))
+    }
+
+    // ADR-0039 M3 H: one dict per link (`ref`, `target`, `location`, `display`, `tooltip`).
+    fn hyperlinks<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let links = self.on_sheet(py, &sheet, |j| j.hyperlinks(sheet.as_ref()))?;
+        links
+            .into_iter()
+            .map(|l| {
+                let d = PyDict::new(py);
+                d.set_item("ref", l.range)?;
+                d.set_item("target", l.target)?;
+                d.set_item("location", l.location)?;
+                d.set_item("display", l.display)?;
+                d.set_item("tooltip", l.tooltip)?;
+                Ok(d)
+            })
+            .collect()
+    }
 }
 
 impl Workbook {
