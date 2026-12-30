@@ -4,7 +4,7 @@ openpyxl documentation examples (corpus/upstream)
 Source: the openpyxl 3.1.5 documentation,
 https://openpyxl.readthedocs.io/en/3.1.5/ (reST sources:
 https://foss.heptapod.net/openpyxl/openpyxl/-/tree/3.1.5/doc), pages tutorial, usage,
-simple_formulae, datetime, styles, editing_worksheets and formula. Each case file names its page,
+simple_formulae, datetime, styles, editing_worksheets and formula (M3: rich_text, u35-u39). Each case file names its page,
 section and URL in its header comment.
 
 The files are ADAPTED, not verbatim: they save to the path in the OUT environment variable,
@@ -21,9 +21,10 @@ Snippets not vendored
   builtin style names (not code).
 - simple_formulae: ws.array_formulae / ws.table_formulae (prose only).
 - editing_worksheets: none.
+- rich_text: none (all of the page; the editing examples run on cells that are put in a workbook and saved).
 
 Not vendored: outside M1 (pages): charts/, images, pivot, validation, worksheet_tables, comments,
-rich_text, optimized (write_only), pandas, filters, print_settings, protection, formatting
+optimized (write_only), pandas, filters, print_settings, protection, formatting
 (conditional formatting), defined_names, workbook_custom_doc_props, worksheet_properties.
 
 openpyxl licence (LICENCE.rst of openpyxl 3.1.5)

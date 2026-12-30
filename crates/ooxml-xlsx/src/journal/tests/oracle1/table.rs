@@ -116,11 +116,12 @@ pub(super) fn run_all(rows: &[Row]) {
 
 const STATES: [&str; 5] = ["base", "empty", "shared", "array", "again"];
 
-const LITS: [(&str, Lit); 12] = [
+const LITS: [(&str, Lit); 13] = [
     ("number", Lit::Number(7.0)),
     ("str", Lit::Str("abc")),
     ("inline", Lit::Inline("x")),
     ("rich", Lit::Rich(false)),
+    ("rich_declared", Lit::RichDecl(false)),
     ("bool", Lit::Bool(true)),
     ("error", Lit::Error("#N/A")),
     ("datetime", Lit::DateTime),

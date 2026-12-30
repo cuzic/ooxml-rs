@@ -410,7 +410,7 @@ fn formatted_text(runs: &[crate::RichTextRun]) -> Result<String> {
         if let Some(font) = font {
             crate::Format::with_font(font.clone()).validate()?;
         }
-        build_run(&mut text, &RichRun { font: font.clone(), escaped: escape::encode(value).into_owned() })?;
+        build_run(&mut text, &RichRun { font: font.clone(), escaped: escape::encode(value).into_owned(), fields: u8::MAX })?;
     }
     Ok(doc.serialize())
 }

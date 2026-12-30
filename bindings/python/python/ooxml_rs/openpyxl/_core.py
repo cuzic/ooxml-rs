@@ -19,8 +19,10 @@ import ooxml_rs
 from ooxml_rs import CLEAR, CellError, Formula, OoxmlError, RefusedError
 
 from .exceptions import unsupported
+from ._rich import CellRichText, InlineFont, TextBlock  # ADR-0039 M3 RT
 from .worksheet.formula import ArrayFormula
 from .styles import Alignment, Border, Fill, Font, PatternFill, Protection
+from .styles._base import Color
 from .styles._read import build as _read_style
 from .styles.named_styles import NamedStyle, builtin as _builtin_style  # ADR-0039 N
 from .utils.cell import column_index_from_string, coordinate_to_tuple, get_column_letter, range_boundaries
@@ -57,6 +59,8 @@ def _bind(value):
         return CLEAR
     if isinstance(value, ArrayFormula):  # a single-cell write only (`Cell._set`); not in append
         raise unsupported("writing an ArrayFormula outside a cell assignment")
+    if isinstance(value, CellRichText):  # ADR-0039 M3 RT: `append` writes it by its own native call
+        return value
     if isinstance(value, bool):
         return value
     if isinstance(value, Decimal):
@@ -77,6 +81,37 @@ def _bind(value):
     if isinstance(value, _TIME_TYPES):
         return value
     raise ValueError(f"Cannot convert {value!r} to Excel")
+
+
+# ADR-0039 M3 RT
+def _rich_runs(value):
+    """The native runs ``(text, fields | None)`` of a CellRichText; refuses before anything is written."""
+    runs = []
+    for el in value:
+        if isinstance(el, str):
+            runs.append((el, None))
+        elif isinstance(el, TextBlock):
+            runs.append((el.text, el.font._native_fields()))
+        else:  # upstream accepts a number in the list but cannot write it
+            raise unsupported("a number inside a CellRichText")
+    return runs
+
+
+def _rich_value(runs):
+    """What upstream's ``rich_text=True`` loader returns for a cell with runs (``reader/strings.py``)."""
+    out = []
+    for text, f in runs:
+        if f is None:
+            out.append(text)
+            continue
+        out.append(TextBlock(InlineFont(
+            rFont=f["name"], charset=f["charset"], family=None if f["family"] is None else float(f["family"]),
+            b=f["bold"], i=f["italic"], strike=f["strike"], outline=f["outline"], shadow=f["shadow"],
+            condense=f["condense"], extend=f["extend"], color=Color._read(f["color"]), sz=f["size"], u=f["underline"],
+            vertAlign=f["vert_align"], scheme=f["scheme"]), text))
+    if len(out) == 1 and isinstance(out[0], str):
+        return out[0]
+    return CellRichText(out)
 
 
 class _DataTable:  # ADR-0039 A-read: a data-table anchor; reading it as a value is unsupported
@@ -198,6 +233,15 @@ class Cell:
                 wb._native.set_array_formula(ws._name, (r, c), value.ref, value.text)
             finally:
                 ws._cache.clear()  # the result cells change too
+                ws._rich.clear()
+            return
+        if isinstance(value, CellRichText):  # ADR-0039 M3 RT
+            runs = _rich_runs(value)  # refuses before any write
+            try:
+                wb._native.set_rich_text(ws._name, (r, c), runs)
+            finally:
+                ws._cache.pop((r, c), None)
+            ws._rich[(r, c)] = value  # upstream keeps the assigned object; a later write drops it
             return
         v = _bind(value)
         wb._check_formula(v)
@@ -205,6 +249,7 @@ class Cell:
             wb._write(ws._name, r, c, v)
         finally:
             ws._cache.pop((r, c), None)  # per written cell (post-acceptance note of ADR-0039 §2)
+            ws._rich.pop((r, c), None)
 
     def _set_number_format(self, code):
         self._guard(write=True)
@@ -294,7 +339,7 @@ class Cell:
             return "b"
         if isinstance(v, (int, float)):
             return "n"
-        if isinstance(v, str):
+        if isinstance(v, (str, CellRichText)):
             return "s"
         if isinstance(v, (Formula, ArrayFormula)):
             return "f"
@@ -312,7 +357,7 @@ class Cell:
 @_guarded
 class Worksheet:
     __slots__ = (
-        "_wb", "_name", "_dead", "_sgen", "_touched", "_tx", "_current_row", "_cache", "__weakref__",
+        "_wb", "_name", "_dead", "_sgen", "_touched", "_tx", "_current_row", "_cache", "_rich", "__weakref__",
     )
 
     def __init__(self, wb, name):
@@ -324,6 +369,7 @@ class Worksheet:
         s(self, "_touched", [])  # (r1, c1, r2, c2) rectangles handed out as Cells (upstream creates them)
         s(self, "_tx", None)  # their bounding extent, kept incrementally
         s(self, "_cache", {})
+        s(self, "_rich", {})  # ADR-0039 M3 RT: (row, col) -> the CellRichText the script assigned
         # upstream's loader sets _current_row to the last stored row
         rng = wb._native.used_range(name, "stored")
         s(self, "_current_row", range_boundaries(rng)[3] if rng else 0)
@@ -369,6 +415,8 @@ class Worksheet:
         return (min(r[0] for r in rs), min(r[1] for r in rs), max(r[2] for r in rs), max(r[3] for r in rs))
 
     def _read(self, r, c):
+        if (r, c) in self._rich:  # ADR-0039 M3 RT: what the script assigned, whatever the load flag
+            return self._rich[(r, c)]
         cache = self._cache
         if (r, c) not in cache:
             cache[(r, c)] = self._read_native(((r, c), (r, c)))[0][0]
@@ -382,6 +430,10 @@ class Worksheet:
                 for j, v in enumerate(row):
                     if type(v) is tuple:
                         row[j] = ArrayFormula(v[1], "=" + v[2]) if v[0] == "array" else _DataTable()
+            if wb._rich_text:  # ADR-0039 M3 RT: the cells with runs read as CellRichText
+                (r1, c1), (r2, c2) = ref
+                for (r, c), runs in wb._native.rich_text(self._name, ((r1, c1), (r2, c2))).items():
+                    rows[r - r1][c - c1] = _rich_value(runs)
             return rows
         except OoxmlError as e:
             if e.kind == "FormulaUnavailable":  # §3: never return the cached value in place of the formula
@@ -480,17 +532,24 @@ class Worksheet:
             bound = [(c, _bind(v)) for c, v in items]  # refuse before any write
             for _, v in bound:
                 wb._check_formula(v)
+            rich = {c: _rich_runs(v) for c, v in bound if isinstance(v, CellRichText)}  # refuses before any write
             try:
                 with wb._native.transaction():  # all-or-nothing: a refused date rolls the whole row back
-                    plain = [((row, c), v) for c, v in bound if not isinstance(v, _TIME_TYPES)]
+                    plain = [((row, c), v) for c, v in bound if not isinstance(v, (*_TIME_TYPES, CellRichText))]
                     if plain:
                         wb._native.write_cells(self._name, plain)
                     for c, v in bound:
                         if isinstance(v, _TIME_TYPES):
                             wb._write(self._name, row, c, v)
+                    for c, runs in rich.items():
+                        wb._native.set_rich_text(self._name, (row, c), runs)
             finally:
                 for c, _ in bound:
                     self._cache.pop((row, c), None)
+                    self._rich.pop((row, c), None)
+            for c, v in bound:  # after success only: the record of what the script assigned
+                if c in rich:
+                    self._rich[(row, c)] = v
             if bound:  # after success only, so a refusal moves neither max_row nor _current_row
                 self._touch(row, min(c for c, _ in bound), row, max(c for c, _ in bound))
             object.__setattr__(self, "_current_row", row)
@@ -574,6 +633,9 @@ class Worksheet:
                 wb._native.merge_cells(self._name, cr.coord, True)  # Q1: the covered values are cleared, as upstream
             finally:
                 wb._clear_all()  # merges drop every prefetch (post-acceptance note, § 2)
+                for k in [k for k in self._rich if cr.min_row <= k[0] <= cr.max_row and cr.min_col <= k[1] <= cr.max_col]:
+                    if k != (cr.min_row, cr.min_col):
+                        del self._rich[k]  # ADR-0039 M3 RT: the covered cells' values are cleared; the anchor keeps its
             self._touch(cr.min_row, cr.min_col, cr.min_row, cr.min_col)
 
     def unmerge_cells(self, range_string=None, start_row=None, start_column=None, end_row=None, end_column=None):
@@ -638,6 +700,7 @@ class Worksheet:
                 getattr(wb._native, op)(self._name, at, n)
             finally:
                 wb._clear_all()
+                self._rich.clear()  # ADR-0039 M3 RT: the coordinates moved
             if axis == 1 and isinstance(at, str):
                 at = column_index_from_string(at)
             f = _axis_insert if op.startswith("insert") else _axis_delete
@@ -688,9 +751,9 @@ class Worksheet:
 
 @_guarded
 class Workbook:
-    __slots__ = ("_native", "_data_only", "_read_only", "_state_lock", "_proxies", "_new", "_idx", "_named_objs")
+    __slots__ = ("_native", "_data_only", "_read_only", "_state_lock", "_proxies", "_new", "_idx", "_named_objs", "_rich_text")
 
-    def __init__(self, write_only=False, *, _native=None, _data_only=False, _read_only=False):
+    def __init__(self, write_only=False, *, _native=None, _data_only=False, _read_only=False, _rich_text=False):
         if write_only:
             raise unsupported("Workbook(write_only=True)")
         s = object.__setattr__
@@ -698,6 +761,7 @@ class Workbook:
         s(self, "_native", _native or ooxml_rs.Workbook.new())
         s(self, "_data_only", _data_only)
         s(self, "_read_only", _read_only)
+        s(self, "_rich_text", _rich_text)  # ADR-0039 M3 RT: load_workbook(rich_text=True)
         s(self, "_proxies", {})
         s(self, "_named_objs", {})  # ADR-0039 N: the NamedStyle objects this workbook object added, by name
         s(self, "_idx", None)  # upstream's _active_sheet_index; None while the native build cannot read it
@@ -907,11 +971,9 @@ class Workbook:
 
 
 def load_workbook(filename, read_only=False, keep_vba=False, data_only=False, keep_links=True, rich_text=False):
-    if rich_text:
-        raise unsupported("load_workbook(rich_text=True)")
     # keep_vba, keep_links: ooxml-rs keeps everything, so both are accepted and ignored (§6)
     if hasattr(filename, "read"):
         native = ooxml_rs.Workbook.from_bytes(filename.read())
     else:
         native = ooxml_rs.Workbook.open(os.fspath(filename))
-    return Workbook(_native=native, _data_only=data_only, _read_only=read_only)
+    return Workbook(_native=native, _data_only=data_only, _read_only=read_only, _rich_text=bool(rich_text))

@@ -473,6 +473,8 @@ pub(crate) enum CellCall {
     String(String),
     StringInline(String),
     RichString(Vec<(Font, String)>),
+    /// `CellMut::set_rich_string_declared` (ADR-0039 RT): run fonts declare only some fields.
+    RichStringDeclared(Vec<(Option<crate::DeclaredFont>, String)>),
     Bool(bool),
     Error(String),
     DateTime(ExcelDateTime),
@@ -701,7 +703,7 @@ const PROTECTION: [Field; 1] = [Field::Style(StyleGroup::Protection)];
 pub(crate) fn fields(call: &CellCall) -> &'static [Field] {
     use CellCall::*;
     match call {
-        Number(_) | String(_) | StringInline(_) | RichString(_) | Bool(_) | Error(_)
+        Number(_) | String(_) | StringInline(_) | RichString(_) | RichStringDeclared(_) | Bool(_) | Error(_)
         | IsoDate(_) | Formula(_) | RemoveFormula | ClearValue | DynamicFormula(_) | ArrayFormula { .. } => &CONTENT,
         DateTime(_) | DateTimeKind(..) | Duration(_) | DateTimeNumFormat(..) | DurationNumFormat(..) => &DATE,
         NumberWithFormat(..)
@@ -799,6 +801,10 @@ pub(crate) fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Re
         RichString(runs) => {
             let rs: Vec<(&crate::Font, &str)> = runs.iter().map(|(f, t)| (f, t.as_str())).collect();
             wb.plan_rich_write(at, &rs)?
+        }
+        RichStringDeclared(runs) => {
+            let rs: Vec<(Option<&crate::DeclaredFont>, &str)> = runs.iter().map(|(f, t)| (f.as_ref(), t.as_str())).collect();
+            wb.plan_declared_rich_write(at, &rs)?
         }
         Bool(b) => (CellOp::Bool(*b), Extra::default()),
         Error(e) => (CellOp::Error(error_value(at, e)?), Extra::default()),
@@ -985,6 +991,10 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                     let runs: Vec<(&Font, &str)> =
                         runs.iter().map(|(f, t)| (f, t.as_str())).collect();
                     c.set_rich_string(&runs)
+                }
+                CellCall::RichStringDeclared(runs) => {
+                    let runs: Vec<(Option<&crate::DeclaredFont>, &str)> = runs.iter().map(|(f, t)| (f.as_ref(), t.as_str())).collect();
+                    c.set_rich_string_declared(&runs)
                 }
                 CellCall::Bool(b) => c.set_bool(*b),
                 CellCall::Error(e) => c.set_error(e),

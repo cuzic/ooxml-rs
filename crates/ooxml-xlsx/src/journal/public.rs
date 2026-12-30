@@ -514,6 +514,35 @@ impl Journal {
         self.style_cells(sheet, cells, CellCall::DeclaredFont(font.clone()))
     }
 
+    // ADR-0039 M3 RT: a rich string over declared run fonts.
+
+    /// Writes `cell` as a rich string whose runs declare only the font fields they set
+    /// (`None`: no `rPr`). One content op with the rules of `CellMut::set_rich_string`; a refusal
+    /// leaves the workbook as it was.
+    pub fn set_rich_string_declared(&mut self, sheet: SheetRef<'_>, cell: CellIndex, runs: &[(Option<crate::DeclaredFont>, String)]) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Cell { at: cell, call: CellCall::RichStringDeclared(runs.to_vec()) })
+    }
+
+    /// The rich-text runs of the cells of `range` that have any, in document order, with fonts as
+    /// written ([`crate::DeclaredFont`]); a plain string has none and is left out.
+    pub fn declared_rich_text(&mut self, sheet: SheetRef<'_>, range: CellRange) -> Result<Vec<(CellIndex, Vec<(String, Option<crate::DeclaredFont>)>)>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| {
+            j.with_sheet(sheet, |w| {
+                let mut out = Vec::new();
+                for cell in w.cells_in_range(range) {
+                    let cell = cell?;
+                    let runs = cell.declared_rich_text()?;
+                    if !runs.is_empty() {
+                        out.push((cell.index(), runs));
+                    }
+                }
+                Ok(out)
+            })
+        })
+    }
+
     // ADR-0039 G-W2: merges.
 
     /// As `Worksheet::merge_clearing` (`clearing`) or `Worksheet::merge`.

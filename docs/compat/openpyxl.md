@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=69, known=33, unsupported=0, fail=0 (total 102)
+pass=77, known=34, unsupported=0, fail=0 (total 111)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -87,6 +87,10 @@ pass=69, known=33, unsupported=0, fail=0 (total 102)
 | c76_array_write_basic | pass |  |
 | c77_array_write_over_constants | known | the constant in A2 is stripped from the file: B1 and B2, the array's inputs, were written first, so the save strips the new array's result range (ADR-0039 secti |
 | c78_array_write_anchor_not_first | known | an ArrayFormula whose anchor is not the first cell of its ref is refused (ADR-0039 section 10); upstream writes it as given |
+| c91_rich_text_write_read | pass |  |
+| c92_rich_text_rewrite | pass |  |
+| c93_rich_text_structural | known | a structural edit drops the layer's record of the sheet's CellRichText cells (the native moves the cell, the layer does not move its record), so the moved cell  |
+| c94_rich_text_fixture | pass |  |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
@@ -111,6 +115,11 @@ pass=69, known=33, unsupported=0, fail=0 (total 102)
 | u22_formula_tokenizer | pass |  |
 | u23_formula_translator | pass |  |
 | u24_styles_colours_indexed_theme | pass |  |
+| u35_rich_text_intro | pass |  |
+| u36_rich_text_from_font | pass |  |
+| u37_rich_text_reusable_fonts | pass |  |
+| u38_rich_text_whitespace_edit | pass |  |
+| u39_rich_text_assignment | pass |  |
 
 ## Supported attributes (M1, unit C1)
 

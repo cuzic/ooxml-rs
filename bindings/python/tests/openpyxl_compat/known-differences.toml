@@ -358,3 +358,11 @@ upstream = "styles/fills.py PatternFill.to_tree"
 "cached|Sheet|cells|A1|fill" = ["solid", "rgb:FFC6EFCE", "indexed:64"]
 "cached|Sheet|cells|A2|fill" = ["solid", "rgb:FFFFC7CE", "indexed:64"]
 "cached|Sheet|cells|A3|fill" = ["solid", "rgb:FFFFEB9C", "indexed:64"]
+
+[[difference]]
+case = "c93_rich_text_structural"
+reason = "a structural edit drops the layer's record of the sheet's CellRichText cells (the native moves the cell, the layer does not move its record), so the moved cell reads as its plain text in the session; upstream moves the object (ADR-0039 M3 RT; after a reload the rich_text flag decides)"
+upstream = "worksheet/worksheet.py L689-760 (cells move with their values)"
+
+[difference.expect]
+"record|1|A2 in session" = ["str", "moves"]

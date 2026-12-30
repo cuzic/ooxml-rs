@@ -142,6 +142,19 @@ pub(crate) fn bold() -> Font {
     }
 }
 
+/// ADR-0039 RT: run fonts that declare only some fields (a bold run with no name or size; an
+/// italic run declaring `sz`; a run with no `rPr`).
+pub(crate) fn declared_rich_runs(b: bool) -> Vec<(Option<crate::DeclaredFont>, String)> {
+    let blank = Font { color: None, family: None, scheme: None, name: String::new(), ..Font::default() };
+    let bold = crate::DeclaredFont { font: Font { bold: true, ..blank.clone() }, fields: 0 };
+    if b {
+        let italic = crate::DeclaredFont { font: Font { italic: true, ..blank }, fields: crate::DECLARED_FONT_SIZE };
+        vec![(Some(bold), "a".into()), (Some(italic), "bc".into())]
+    } else {
+        vec![(Some(bold), "ab".into()), (None, "c".into())]
+    }
+}
+
 pub(crate) fn italic() -> Font {
     Font {
         italic: true,
@@ -1305,3 +1318,4 @@ pub(crate) fn probe_report() -> (u32, u32) {
     assert!(total < 20 || skipped * 2 <= total, "the probe clause is skipped in {skipped} of {total} cases ({} held to P)", held_to_p());
     (skipped, total)
 }
+mod rich_declared; // ADR-0039 M3 RT
