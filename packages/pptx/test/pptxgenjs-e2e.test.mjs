@@ -133,3 +133,33 @@ test('option refusal is synchronous and Rust errors retain the plan path', async
     path: '/presentation/props/title', rustCode: 'InvalidXmlChar',
   });
 });
+
+// Read the generated XML even on hosts without python-pptx.
+test('heading frame and grid are independent in slide XML', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const { DOMParser } = await import('@xmldom/xmldom');
+  const deck = new PptxGenJS();
+  deck.layout = 'LAYOUT_WIDE';
+  const slide = deck.addSlide();
+  const rows = [['7', 2].map(pt => ({
+    text: 'Heading', options: { border: [0, null, { pt, color: 'CFCFCF' }, null] },
+  }))];
+  slide.addTable(rows, { x: 50, colW: [9, 3.33] })
+    .addTable(rows, { x: 150, colW: [100, 150] })
+    .addTable(rows, { colW: [150] })
+    .addTable(rows);
+  const zip = new PizZip(await deck.write({ outputType: 'uint8array' }));
+  const xml = new DOMParser().parseFromString(zip.file('ppt/slides/slide1.xml').asText(), 'application/xml');
+  const frames = Array.from(xml.getElementsByTagNameNS('*', 'graphicFrame'));
+  const values = (frame, tag, key) =>
+    Array.from(frame.getElementsByTagNameNS('*', tag), el => Number(el.getAttribute(key)));
+  assert.deepEqual(frames.map(f => [
+    ...values(f, 'off', 'x'), ...values(f, 'ext', 'cx'), ...values(f, 'ext', 'cy'), values(f, 'gridCol', 'w'),
+  ]), [
+    [45720000, 9144000, 914400, [8229600, 3044952]],
+    [150, 9144000, 914400, [91440000, 150]],
+    [457200, 9144000, 914400, [150, 150]],
+    [457200, 10972800, 914400, [5486400, 5486400]],
+  ]);
+  assert.deepEqual(values(frames[0], 'lnB', 'w'), [12700, 25400]);
+});

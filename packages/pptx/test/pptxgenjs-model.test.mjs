@@ -661,3 +661,17 @@ test('strip leading hash before matching scheme colors', async () => {
   assert.deepEqual(obj.fill.solid, { scheme: 'bg2' });
   assert.deepEqual(obj.line.solid, { scheme: 'accent6' });
 });
+
+// src/gen-objects.ts:859,903,909 and src/gen-xml.ts:203-210
+test('omitting colW divides the inch-floored default width across cells', async () => {
+  const wide = await table(headingRows(), {});
+  assert.equal(wide.rect.cx, 10972800);
+  assert.deepEqual(wide.grid, [5486400, 5486400]);
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  pres.layout = 'LAYOUT_WIDE';
+  slide.addTable(headingRows());
+  const captured = (await plan()).slides[0].objects[0];
+  assert.equal(captured.rect.cx, 8229600);
+  assert.deepEqual(captured.grid, [4114800, 4114800]);
+});

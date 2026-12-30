@@ -1020,15 +1020,21 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   non-4-item or object-form borders, border items with `type`) with
   `UNSUPPORTED_OPTION` or `UNSUPPORTED_API`; malformed values (empty rows,
   `colW` length mismatch, bad colors, negative `pt`, out-of-range numbers,
-  differing shared vertical borders) with `INVALID_VALUE`. `colW` is required
-  in M1; `x`/`y` default to 457,200
-  EMU. The frame is 75 % of the captured width by 914,400 EMU (9,144,000 ×
+  differing shared vertical borders) with `INVALID_VALUE`. Omitted `x` and
+  `y` default to 457,200 EMU. With a `colW` array the frame is 75 % of the captured width by 914,400 EMU (9,144,000 ×
   914,400 on `LAYOUT_WIDE`); the grid is `inch2Emu(colW[i])` per column
   (8,229,600 + 3,044,952 for the demos' `[9, 3.33]`). A one-item `colW`
   repeats `inch2Emu` for every column with the same 75 % frame (so `[30]`
   is 27,432,000 EMU per column, not 30 EMU). Cell text line breaks (`\n`,
   `\r\n`, lone `\r`) split paragraphs, so no recorded run contains a line
   break.
+- M1 unit 11 follow-up for criterion 2. Omitting `colW` selects the
+  inch-floored slide width after two half-inch margins. The stored width
+  goes through the 20 test before division across columns, with each
+  column rounded separately (`src/gen-objects.ts:859,903,909`,
+  `src/gen-xml.ts:138,203-210`). On LAYOUT_WIDE two cells get 5,486,400
+  EMU each in a 10,972,800 EMU frame. Explicit `colW: undefined` remains
+  `INVALID_VALUE`. This uses the existing plan fields.
 - Plan: slide objects are buffered as raw JSON (top-level duplicate keys
   refused while buffering, nested ones by derived decoding with the
   enclosing path and the key named in the message) and dispatched on `kind`
@@ -1046,14 +1052,15 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   `set_margin`, `set_border`), `table_cell_mut` and `set_rect` (the frame is
   restored after the size edits move it to the grid total). New refusal
   tests assert no bytes are produced and the loaded base is unchanged.
-- Known differences: the border `pt` substitution (a non-numeric `pt` becomes
-  1 pt, `src/gen-objects.ts:810`) is the §5 exception this ADR allows; a
-  `colW` length mismatch is refused while upstream warns and drops `colW`;
-  a shared edge whose two sides differ is refused (JS `INVALID_VALUE` at the
-  call, Rust `InvalidPlan` at the later cell's `borders/left`) while upstream
-  keeps each cell's edges independent (`src/gen-xml.ts:344-362`): `set_border`
-  couples both sides (ADR-0013 §3) and only equal sides (both none, as in the
-  demos, or the same line) share one coupled write.
+
+| Option | Known differences and exceptions for PptxGenJS 4.0.1 |
+| --- | --- |
+| Cell border `pt` | Under the §5 exception, any non-number (including a numeric string) becomes 1 pt (`src/gen-objects.ts:810`). Numeric values retain their point size. |
+| Single-item `colW` with multiple cells | M1 repeats the converted width and keeps the 75% frame. Upstream floors the total width before dividing it across cells. |
+| Other `colW` length mismatch | M1 raises `INVALID_VALUE`. Upstream warns and discards the array. |
+| Explicit `colW: undefined` | M1 raises `INVALID_VALUE`. Omit the key for automatic sizing. |
+| Different borders on a shared edge | M1 raises `INVALID_VALUE` because the Rust writer sets both sides together. Rust returns `InvalidPlan` at the later cell’s `borders/left`. Upstream writes them independently (`src/gen-xml.ts:344-362`). |
+
 - Open question (owner decision needed before merge): `ooxml-pptx` has no
   public API that writes the two sides of a shared table edge independently
   (`set_border` couples both sides, ADR-0013 §3), so heading tables whose

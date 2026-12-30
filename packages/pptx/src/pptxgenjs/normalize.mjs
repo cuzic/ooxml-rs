@@ -200,7 +200,19 @@ function tableCoordinate(value, axis, key) {
 // (src/gen-xml.ts:195). A one-item array means that width for every column
 // (:891-894); any other length mismatch warns and drops colW upstream
 // (:895-898), which M1 refuses instead (known difference).
-function tableGrid(colW, ncols) {
+function tableGrid(opts, ncols, slideWidth) {
+  // src/core-enums.ts:30, src/gen-objects.ts:859,903,909. Without
+  // colW, subtract two half-inch slide margins before flooring.
+  if (!Object.hasOwn(opts, 'colW')) {
+    const inches = Math.floor(slideWidth / 914400 - 1);
+    const width = inches < 20 ? inches * 914400 : inches;
+    // src/gen-xml.ts:138,203-210. The frame goes through smart parsing
+    // again, while the grid divides the stored width directly.
+    const frameCx = coordinate(width, slideWidth, tableApi, 'w');
+    const column = width ? Math.round(width / ncols) : 914400;
+    return { frameCx, grid: Array(ncols).fill(column) };
+  }
+  const { colW } = opts;
   if (colW === undefined || colW === null) {
     throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, 'colW', colW);
   }
@@ -359,7 +371,7 @@ export function tableObject(rows, input, size, index) {
       throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, `rows[0][${next}].options.border[3]`, original);
     }
   }
-  const { frameCx, grid } = tableGrid(o.colW, cells.length);
+  const { frameCx, grid } = tableGrid(o, cells.length, size.cx);
   return {
     kind: 'table',
     rect: {

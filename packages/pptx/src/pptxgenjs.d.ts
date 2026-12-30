@@ -56,13 +56,13 @@ export interface TableCell {
 export interface TableOptions {
   x?: Coordinate;
   y?: Coordinate;
-  colW: number[];
+  colW?: number[];
 }
 export interface Slide {
   hidden: boolean;
   addText(text: string | number | TextRun[], options?: TextOptions): this;
   addShape(name: string, options?: ShapeOptions): this;
-  addTable(rows: TableCell[][], options: TableOptions): this;
+  addTable(rows: TableCell[][], options?: TableOptions): this;
   addNotes(text: string): this;
 }
 
