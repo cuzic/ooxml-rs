@@ -1702,6 +1702,10 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   final census as a dependent of that seed; the sequential call, which wrote the input before the
   anchor existed, keeps them; writing the input after the array makes the sequential call strip
   too: history independence). ADR-0039 § 10 lists it.
+  (#878) The result cells of a written array anchor are changed cells for R3's `fullCalcOnLoad`
+  clause too: a dependent or strip that is one of them (an array whose formula reads a cell of its own range) is not
+  "beyond the written cells". The sequential call flags per call, so the Journal flags less there
+  (R3, C3a (b)); mutant `ArrayResultsStripCounts` (`array_write.rs`).
   Order of work: the ADR-0039 M2 units D, N and A-write each land their Part A method, Journal
   op, registry or calc changes above, oracle 1 generator entry, public method and binding in one
   PR; D and N in parallel, A-write after either (they share `op.rs`).
