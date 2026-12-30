@@ -28,6 +28,7 @@ plan PRs (#3–#5) merged ADR-0003/0004/0005 while still Proposed.
 | [0023](0023-xlsx-range-io-and-python-binding.md) | xlsx range reads and writes at workbook scope, and the Python binding policy | **Accepted** (rev 8, 2026-11-30); U1, U6, U7, U9 implemented in [#171](https://github.com/cuzic/ooxml-rs/pull/171)–[#174](https://github.com/cuzic/ooxml-rs/pull/174) | [r1](0023-opus-review-round1.md)–[r5](0023-opus-review-round5.md) |
 | [0028](0028-pptx-template-fill-wasm.md) | PowerPoint templates filled from JSON, in the browser (`@ooxml-rs/pptx`) | **Accepted** (rev 6, 2026-12-08) | [r1](0028-opus-review-round1.md)–[r5](0028-opus-review-round5.md) |
 | [0039](0039-openpyxl-compatible-api.md) | openpyxl-compatible Python API over the xlsx Journal (`ooxml_rs.openpyxl`) | **Accepted** (2026-12-27) | [r1](0039-opus-review-round1.md)–[r3](0039-opus-review-round3.md) |
+| [0040](0040-xlsx-oracle-tests-crate.md) | xlsx Journal oracle tests in `ooxml-xlsx-oracles` behind a `test-support` feature | Proposed (2026-12-30) | — |
 
 Reviews of implementation and core PRs that have no ADR of their own are in
 [`docs/reviews/`](../reviews/), for example `pr16-round*.md` (core depth limit),
