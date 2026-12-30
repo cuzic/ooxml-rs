@@ -376,6 +376,7 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           }
         },
         defineSlideMaster(input) {
+          if (!deck.masters.length) throw new PptxGenJSCompatError('NOT_FOUND', 'pres.defineSlideMaster', 'master');
           const taken = name => definitions.some(d => d.plan.name === name)
             || deck.masters.some(m => m.layouts.some(l => l.name === name));
           const definition = masterDefinition(input, slideSize, taken);
@@ -392,7 +393,7 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           definitions.push(definition);
         },
         addSlide(input = {}) {
-          const { sectionTitle, ...pick } = options('pres.addSlide', input, loaded ? 'pres.addSlide.loaded' : definitions.length ? ['masterName', 'sectionTitle'] : 'pres.addSlide');
+          const { sectionTitle, ...pick } = options('pres.addSlide', input, loaded ? 'pres.addSlide.loaded' : definitions.length ? 'pres.addSlide.defined' : 'pres.addSlide');
           // Blank decks: the template's Blank layout (ADR-0012 §8). Resolve
           // before touching the sections so a refusal records nothing.
           const blank = deck.masters[0].layouts[6];

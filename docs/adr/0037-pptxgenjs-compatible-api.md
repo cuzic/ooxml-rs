@@ -1459,7 +1459,11 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
 - Fixed text, rect, line and image objects reuse slide normalization at
   definition time. Layout links and placeholder styling are outside this
   subset. Placeholders take name, type (default body), x/y/w/h and prompt
-  text. Fixed objects precede placeholders in the layout. The layout has
+  text. Known difference: upstream writes no `p:ph@type` when `type` is
+  omitted (an `obj` placeholder); `PlaceholderKind` has no such kind, so
+  we write `body`. The layout's slide-number placeholder is created empty
+  (no `slidenum` field or run formatting) until ooxml-pptx can add a field
+  to a layout paragraph (PR #877 M1, open question). Fixed objects precede placeholders in the layout. The layout has
   a slide-number placeholder and slides get the formatted number field
   unless overridden. The master receives no number copy. Only the first
   master and its relationships register new layouts.

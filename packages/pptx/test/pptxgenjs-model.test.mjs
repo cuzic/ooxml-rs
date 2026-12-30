@@ -1946,3 +1946,8 @@ test('addText refuses non-text master slots without recording an object', async 
   }
   assert.deepEqual(await plan(), before);
 });
+
+test('defineSlideMaster on a loaded deck without a master raises a compat error (PR #877 m1)', async () => {
+  const { pres } = await loaded(deckInfo({ masters: [] }));
+  assert.throws(() => pres.defineSlideMaster({ title: 'A' }), { name: 'PptxGenJSCompatError', code: 'NOT_FOUND' });
+});

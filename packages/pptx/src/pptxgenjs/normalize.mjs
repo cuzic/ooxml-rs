@@ -745,7 +745,7 @@ export function textObject(text, input, size, index, layout) {
 // options now. Keep the draft private until every object has normalized.
 export function masterDefinition(input, size, taken) {
   const api = 'pres.defineSlideMaster';
-  const { title, objects = [], background, slideNumber } = options(api, input, ['title', 'objects', 'background', 'slideNumber']);
+  const { title, objects = [], background, slideNumber } = options(api, input, api);
   if (!Reflect.ownKeys(input).length) throw new PptxGenJSCompatError('UNSUPPORTED_API', api);
   check(typeof title === 'string' && title.length && !taken(title), api, 'title', title);
   check(Array.isArray(objects), api, 'objects', objects);
@@ -753,15 +753,15 @@ export function masterDefinition(input, size, taken) {
   let images = 0;
   // src/gen-objects.ts:66-84 dispatches by object key and remaps name/type.
   for (const [i, item] of objects.entries()) {
-    const entry = options(api, item, ['image', 'line', 'rect', 'text', 'placeholder']);
+    const entry = options(api, item, 'pres.defineSlideMaster.object');
     check(Object.keys(entry).length === 1, api, 'objects', item);
     const [[key, value]] = Object.entries(entry);
     let object;
     if (key === 'text' || key === 'placeholder') {
-      const { text = '', options: opts = {} } = options(api, value, ['text', 'options']);
+      const { text = '', options: opts = {} } = options(api, value, 'pres.defineSlideMaster.text');
       check(typeof text === 'string', api, 'text', text);
       if (key === 'placeholder') {
-        const { name, type = 'body', ...position } = options(api, opts, ['name', 'type', 'x', 'y', 'w', 'h']);
+        const { name, type = 'body', ...position } = options(api, opts, 'pres.defineSlideMaster.placeholder');
         check(typeof name === 'string' && name.length && !placeholders.some(p => p.name === name), api, 'name', name);
         check(['body', 'title', 'pic', 'chart', 'tbl', 'media'].includes(type)
           && !(type === 'title' && placeholders.some(p => p.kind === type)), api, 'type', type);
