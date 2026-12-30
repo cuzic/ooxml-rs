@@ -1705,9 +1705,11 @@ impl Workbook {
         (deps, exclusion, others)
     }
 
-    /// Each content seed with its rectangle ([`content_seed_rect`](Self::content_seed_rect)).
+    /// Each content seed with a rectangle of more than one cell ([`content_seed_rect`](Self::content_seed_rect)).
     fn seed_result_rects(&self, inputs: &CalcInputs) -> Vec<((usize, CellIndex), Rect)> {
-        inputs.seeds.iter().map(|&k| (k, self.content_seed_rect(k.0, k.1))).collect()
+        let rects = inputs.seeds.iter().map(|&k| (k, self.content_seed_rect(k.0, k.1)));
+        // (n1: a one-cell rect exempts nothing)
+        rects.filter(|(_, r)| (r.r1, r.c1) != (r.r2, r.c2)).collect()
     }
 
     /// ADR-0039 A-write: a content seed's rectangle for both R3 walks: the

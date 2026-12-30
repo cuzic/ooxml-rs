@@ -137,3 +137,25 @@ fn a_single_self_reading_array_write_meets_the_flag_predicate() {
     p.step(cell(1, "A1", CellCall::ArrayFormula { text: "A1:A3*2".into(), rows: 0, cols: 1 })).unwrap();
     p.finish();
 }
+
+/// m1 (PR #884 round 1): `X1` is written, then an array over `A4:B4` reads it. `B4` is a dependent of
+/// `X1` inside the array's range, so the Journal's flag stays down (the oracle's net rule); with an
+/// outside formula `D4 = SUM(A4:B4)` reading the result range the flag must go up.
+fn x1_array(outside_reader: bool) {
+    let d4 = if outside_reader { r#"<c r="D4"><f>SUM(A4:B4)</f><v>0</v></c>"# } else { "" };
+    let s1 = format!(r#"<dimension ref="A1:D4"/><sheetData><row r="1"><c r="X1"><v>1</v></c></row><row r="4">{d4}</row></sheetData>"#);
+    let mut p = Pair::new(&package(&[("Sheet1", s1)], &[], None, &custom_styles(false)));
+    p.step(num("X1", 2.0)).unwrap();
+    p.step(array("A4", "X1*2", 0, 1)).unwrap();
+    p.finish();
+}
+
+#[test]
+fn array_results_that_depend_on_a_written_cell_keep_the_flag_down() {
+    x1_array(false);
+}
+
+#[test]
+fn an_outside_reader_of_the_array_results_raises_the_flag() {
+    x1_array(true);
+}
