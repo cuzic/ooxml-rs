@@ -21,7 +21,7 @@ pub(super) fn set(name: &str, formula: &str, scope: Option<usize>) -> OpInput {
     OpInput {
         sheet: 0,
         kind: OpKind::Names(NameCall::Set {
-            edits: vec![NameEdit { name: name.into(), formula: formula.into(), scope, comment: None }],
+            edits: vec![NameEdit { name: name.into(), formula: formula.into(), scope, comment: None, hidden: None, clear_comment: false }],
         }),
     }
 }
@@ -298,8 +298,8 @@ fn name_ops_equal_the_sequential_calls() {
         sheet: 0,
         kind: OpKind::Names(NameCall::Set {
             edits: vec![
-                NameEdit { name: "Nn".into(), formula: "7".into(), scope: None, comment: Some("c".into()) },
-                NameEdit { name: "MyRange".into(), formula: "Sheet1!$A$1:$A$5".into(), scope: Some(0), comment: None },
+                NameEdit { name: "Nn".into(), formula: "7".into(), scope: None, comment: Some("c".into()), hidden: None, clear_comment: false },
+                NameEdit { name: "MyRange".into(), formula: "Sheet1!$A$1:$A$5".into(), scope: Some(0), comment: None, hidden: None, clear_comment: false },
             ],
         }),
     };

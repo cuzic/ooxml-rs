@@ -14,6 +14,9 @@ RANGE_EXPR = r"""
 [$]?(?P<max_row>\d+)?)?
 """
 ABSOLUTE_RE = re.compile("^" + RANGE_EXPR + "$", re.VERBOSE)
+SHEET_TITLE = r"""
+(('(?P<quoted>([^']|'')*)')|(?P<notquoted>[^'^ ^!]*))!"""  # ADR-0039 M3 DN (DefinedName.destinations)
+SHEETRANGE_RE = re.compile("""{0}(?P<cells>{1})(?=,?)""".format(SHEET_TITLE, RANGE_EXPR), re.VERBOSE)
 
 
 def coordinate_from_string(coord_string):
@@ -103,3 +106,30 @@ def coordinate_to_tuple(coordinate):
 from .._stub import module_getattr as _module_getattr
 
 __getattr__ = _module_getattr(__name__)
+
+
+def absolute_coordinate(coord_string):  # ADR-0039 M3 DN: openpyxl 3.1.5 utils/cell.py
+    """Convert a coordinate to an absolute coordinate string (B12 -> $B$12)"""
+    m = ABSOLUTE_RE.match(coord_string)
+    if not m:
+        raise ValueError(f"{coord_string} is not a valid coordinate range")
+
+    d = m.groupdict("")
+    for k, v in d.items():
+        if v:
+            d[k] = f"${v}"
+
+    if d["max_col"] or d["max_row"]:
+        fmt = "{min_col}{min_row}:{max_col}{max_row}"
+    else:
+        fmt = "{min_col}{min_row}"
+    return fmt.format(**d)
+
+
+def quote_sheetname(sheetname):  # ADR-0039 M3 DN: openpyxl 3.1.5 utils/cell.py
+    """Add quotes around sheetnames if they contain spaces."""
+    if "'" in sheetname:
+        sheetname = sheetname.replace("'", "''")
+
+    sheetname = "'{0}'".format(sheetname)
+    return sheetname

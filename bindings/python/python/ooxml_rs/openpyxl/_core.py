@@ -685,6 +685,14 @@ class Worksheet:
         self._check()
         return PrintPageSetup(self)
 
+    # ADR-0039 M3 DN
+    @property
+    def defined_names(self):
+        from .workbook.defined_name import _NameMap
+
+        self._check()
+        return _NameMap(self._wb, self)
+
 
 @_guarded
 class Workbook:
@@ -904,6 +912,13 @@ class Workbook:
 
     def close(self):
         pass
+
+    # ADR-0039 M3 DN
+    @property
+    def defined_names(self):
+        from .workbook.defined_name import _NameMap
+
+        return _NameMap(self)
 
 
 def load_workbook(filename, read_only=False, keep_vba=False, data_only=False, keep_links=True, rich_text=False):

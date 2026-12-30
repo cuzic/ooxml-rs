@@ -898,6 +898,35 @@ impl Workbook {
         let st = self.on_sheet(py, &sheet, |j| j.column_style(sheet.as_ref(), col))?;
         crate::cell_styles::to_py(py, &st)
     }
+
+    // ADR-0039 M3 DN: makes the name exactly `formula` with `comment` and `hidden`, as one op
+    // (what the name had before is replaced); an equal name is not logged.
+    #[pyo3(signature = (name, formula, scope=None, comment=None, hidden=false))]
+    fn replace_defined_name(
+        &self, py: Python<'_>, name: String, formula: String, scope: Option<&Bound<'_, PyAny>>, comment: Option<String>, hidden: bool,
+    ) -> PyResult<()> {
+        let scope = scope.map(SheetArg::parse).transpose()?;
+        run(py, &self.handle, None, None, |j| {
+            let scope = match &scope {
+                None => None,
+                Some(s) => Some(u32::try_from(s.index_in(&j.sheet_names()?)?).unwrap_or(u32::MAX)),
+            };
+            j.replace_defined_name(&name, &formula, scope, comment.as_deref(), hidden)
+        })
+    }
+
+    // ADR-0039 M3 DN: removes a name of the scope; a name that is not there is a no-op.
+    #[pyo3(signature = (name, scope=None))]
+    fn remove_defined_name(&self, py: Python<'_>, name: String, scope: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let scope = scope.map(SheetArg::parse).transpose()?;
+        run(py, &self.handle, None, None, |j| {
+            let scope = match &scope {
+                None => None,
+                Some(s) => Some(u32::try_from(s.index_in(&j.sheet_names()?)?).unwrap_or(u32::MAX)),
+            };
+            j.remove_defined_name(&name, scope)
+        })
+    }
 }
 
 impl Workbook {
