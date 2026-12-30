@@ -356,7 +356,8 @@ export function tableObject(rows, input, size, index) {
   }
   const cells = rows[0];
   if (!Array.isArray(cells)) throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, 'rows[0]', cells);
-  check(cells.length > 0, tableApi, 'rows[0]', cells);
+  // ooxml-pptx table_add.rs:79-86 caps columns before allocating the grid.
+  check(cells.length > 0 && cells.length <= 1000, tableApi, 'rows[0]', cells);
   const o = options(tableApi, input);
   // Cells before coordinates and widths, as upstream runs STEP 2 first.
   // Holes read as undefined at every index, but map skips them and would
@@ -370,14 +371,16 @@ export function tableObject(rows, input, size, index) {
       throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, `rows[0][${next}].options.border[3]`, original);
     }
   }
-  const { frameCx, grid } = tableGrid(o, cells.length, size.cx);
+  // src/gen-xml.ts:109,180: with colW the frame defaults to 75% of the
+  // captured width. Without h the height is always 914400 EMU.
+  const { frameCx: cx = Math.round(0.75 * size.cx), grid } = tableGrid(o, cells.length, size.cx);
+  // add_table divides the frame equally before applying the explicit grid.
+  check(cx >= cells.length, tableApi, 'w', cx);
   return {
     kind: 'table',
     rect: {
       x: tableCoordinate(o.x, size.cx, 'x'), y: tableCoordinate(o.y, size.cy, 'y'),
-      // src/gen-xml.ts:109: with a colW array and no w the frame starts at
-      // 75% of the captured width; src/gen-xml.ts:180: with no h cy is EMU.
-      cx: frameCx ?? Math.round(0.75 * size.cx), cy: 914400,
+      cx, cy: 914400,
     },
     grid, rowHeights: [0], rows: [{ cells: normalized }],
   };

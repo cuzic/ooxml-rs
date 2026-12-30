@@ -1028,6 +1028,9 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   is 27,432,000 EMU per column, not 30 EMU). Cell text line breaks (`\n`,
   `\r\n`, lone `\r`) split paragraphs, so no recorded run contains a line
   break.
+- To satisfy Rust `add_table`, the facade rejects more than 1,000 columns
+  or a resolved frame width below one EMU per column with `INVALID_VALUE`
+  before recording. A one-inch layout with omitted `colW` yields zero width.
 - M1 unit 11 follow-up for criterion 2. Omitting `colW` selects the
   inch-floored slide width after two half-inch margins. The stored width
   goes through the 20 test before division across columns, with each

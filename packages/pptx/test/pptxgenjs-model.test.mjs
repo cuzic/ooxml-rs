@@ -682,3 +682,26 @@ test('omitting colW divides the inch-floored default width across cells', async 
   assert.equal(captured.rect.cx, 8229600);
   assert.deepEqual(captured.grid, [4114800, 4114800]);
 });
+
+test('addTable respects the add_table limit of 1000 columns before recording', async () => {
+  const { pres, plan } = fixture();
+  const cells = Array(1000).fill({ text: 'cell' });
+  const slide = pres.addSlide().addTable([cells]);
+  const before = await plan();
+  assert.equal(before.slides[0].objects[0].grid.length, 1000);
+  assert.throws(() => slide.addTable([[...cells, { text: 'extra' }]]),
+    refusal('INVALID_VALUE', 'slide.addTable', 'rows[0]'));
+  assert.deepEqual(await plan(), before);
+});
+
+test('addTable rejects a zero default frame before recording (src/gen-objects.ts:903)', async () => {
+  const { pres, plan } = fixture();
+  pres.defineLayout({ name: 'narrow', width: 1, height: 3 });
+  pres.layout = 'narrow';
+  const slide = pres.addSlide().addTable(headingRows(), { colW: [0.25] });
+  const before = await plan();
+  assert.equal(before.slides[0].objects[0].rect.cx, 685800);
+  assert.throws(() => slide.addTable(headingRows()),
+    refusal('INVALID_VALUE', 'slide.addTable', 'w'));
+  assert.deepEqual(await plan(), before);
+});
