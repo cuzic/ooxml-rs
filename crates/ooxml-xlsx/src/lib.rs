@@ -72,7 +72,7 @@ mod formula;
 mod graph;
 mod condfmt;
 mod hyperlink;
-mod images;
+pub(crate) mod images;
 mod comments;
 pub use comments::{Comment, Note, NoteBox, NoteEditAs, NoteSource, Person, PersonId};
 pub use images::{Anchor, CellImage, EditAs, Image, ImageInfo, ImageMedia, Marker, Size};
@@ -174,6 +174,7 @@ pub const SML_NS: &str = ooxml_schema::sml::NS_X;
 pub mod test_support {
     // Re-exports for `ooxml-xlsx-oracles`; each module mirrors its library path.
     pub use crate::*;
+    pub mod images { pub use crate::images::MAX_EMU; }
     pub mod workbook { pub use crate::workbook::*; }
     pub mod mutant_hooks { pub use crate::mutant_hooks::*; }
     pub mod sheet_ops { pub use crate::sheet_ops::*; }

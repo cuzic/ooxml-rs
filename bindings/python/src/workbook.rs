@@ -1031,6 +1031,20 @@ impl Workbook {
         })
     }
 
+    // ADR-0039 M3 IM: `(format, (width, height) in pixels or None)` of a picture's header
+    #[staticmethod]
+    fn image_pixel_size(py: Python<'_>, data: &[u8]) -> PyResult<(&'static str, Option<(u32, u32)>)> {
+        Journal::image_pixel_size(data).map_err(|e| convert(py, e, None, None))
+    }
+
+    // ADR-0039 M3 IM: a one-cell picture at the cell, `width` by `height` EMU; the bytes are stored as given.
+    #[expect(clippy::too_many_arguments)]
+    fn insert_image(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>, data: Vec<u8>, width: u64, height: u64) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        self.on_sheet(py, &sheet, |j| j.insert_image(sheet.as_ref(), at, &data, width, height))
+    }
+
     // ADR-0039 M3 DV: removes the validation whose sqref is exactly `old` (if any) and adds `fields` on `new`, one call;
     // an empty `new` only removes. `fields`: type, operator, formula1, formula2, allow_blank, hide_dropdown, show_input,
     // show_error, error_style, error_title, error, prompt_title, prompt.

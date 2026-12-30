@@ -1089,8 +1089,15 @@ pub(super) fn chart_cache_parts(xml: &str) -> (String, NumRefs) {
 /// cache of a cell whose content and inputs (style-sensitive ones included)
 /// are back to Base. Within one cache the points of both sides have strictly
 /// increasing `idx` (no duplicate, no reordering), and the Journal's points
-/// the sequential side has are the sequential ones.
-fn chart_cache_allowed(base: &dyn Fn(usize, usize) -> Option<String>, seq: &str, journal: &str) -> Result<(), String> {
+/// the sequential side has are the sequential ones. #898: the Journal may also omit a
+/// sequential point when `stripped(formula, idx)` says its source cell is a result cell of
+/// an array anchor (the sheet part's P treats such a cell as a cache: R3 strips it).
+fn chart_cache_allowed(
+    base: &dyn Fn(usize, usize) -> Option<String>,
+    stripped: &dyn Fn(&str, usize) -> bool,
+    seq: &str,
+    journal: &str,
+) -> Result<(), String> {
     let (s_skel, s_refs) = chart_cache_parts(seq);
     let (j_skel, j_refs) = chart_cache_parts(journal);
     if s_skel != j_skel || s_refs.len() != j_refs.len() {
@@ -1102,7 +1109,8 @@ fn chart_cache_allowed(base: &dyn Fn(usize, usize) -> Option<String>, seq: &str,
             return Err(format!("{f}: duplicate or reordered points"));
         }
         let shared: Vec<_> = jp.iter().filter(|(i, _)| sp.iter().any(|(j, _)| j == i)).cloned().collect();
-        if &shared != sp {
+        let kept: Vec<_> = sp.iter().filter(|(i, _)| jp.iter().any(|(j, _)| j == i) || !stripped(f, *i)).cloned().collect();
+        if shared != kept {
             return Err(format!("{f}: the sequential points {sp:?} are not the Journal's {shared:?}"));
         }
         for (idx, v) in jp.iter().filter(|(i, _)| !sp.iter().any(|(j, _)| j == i)) {
@@ -1121,9 +1129,9 @@ fn chart_cache_allowed(base: &dyn Fn(usize, usize) -> Option<String>, seq: &str,
 /// a later structural op moves the range but renumbers nothing.
 pub(crate) type ChartOrigins = std::collections::BTreeMap<String, Vec<Vec<Option<Cell>>>>;
 
-/// The cells of `f` (`Sheet1!$C$1:$C$3`: one column or one row) as Base ids, in point order.
-/// `names` are the sheet names by position now.
-pub(crate) fn range_origin(f: &str, names: &[String], model: &Model) -> Vec<Option<Cell>> {
+/// The cells of `f` (`Sheet1!$C$1:$C$3`: one column or one row) as `(sheet position, cell)`,
+/// in point order. `names` are the sheet names by position now.
+fn range_cells(f: &str, names: &[String]) -> Vec<(usize, CellIndex)> {
     let range = || {
         let (sheet, range) = f.split_once('!')?;
         let position = names.iter().position(|n| n.eq_ignore_ascii_case(sheet.trim_matches('\'')))?;
@@ -1138,9 +1146,14 @@ pub(crate) fn range_origin(f: &str, names: &[String], model: &Model) -> Vec<Opti
     } else {
         Vec::new()
     };
-    cells
+    cells.into_iter().map(|c| (position, c)).collect()
+}
+
+/// [`range_cells`] as Base ids (`None`: a line the case inserted).
+pub(crate) fn range_origin(f: &str, names: &[String], model: &Model) -> Vec<Option<Cell>> {
+    range_cells(f, names)
         .into_iter()
-        .map(|c| model.id_of((position, c)))
+        .map(|c| model.id_of(c))
         .map(|id| (id.1.row < FRESH && id.1.col < FRESH).then_some(id))
         .collect()
 }
@@ -1179,6 +1192,7 @@ pub(super) fn chart_output_allowance(seq: &[u8], journal: &[u8], base: &[u8], or
     }
     let base_wb = std::cell::RefCell::new(Workbook::from_bytes(base.to_vec()).unwrap());
     let base_names: Vec<String> = base_wb.borrow().sheet_names().map(str::to_owned).collect();
+    let seq_wb = std::cell::RefCell::new(Workbook::from_bytes(seq.to_vec()).unwrap());
     for k in &keys {
         // the Base cell each point came from, never a position in the output's range
         let lookup = |ref_i: usize, idx: usize| {
@@ -1186,7 +1200,14 @@ pub(super) fn chart_output_allowance(seq: &[u8], journal: &[u8], base: &[u8], or
             base_cache(&base_wb, &base_names, id)
         };
         let read = |bytes: &[u8]| String::from_utf8(Workbook::from_bytes(bytes.to_vec()).unwrap().ts_pkg().read_part(k).unwrap().to_vec()).unwrap();
-        chart_cache_allowed(&lookup, &read(seq), &read(journal)).map_err(|e| format!("{k}: {e}"))?;
+        // #898: the sequential output's cell under the point is an array result cell
+        let stripped = |f: &str, idx: usize| {
+            let names: Vec<String> = seq_wb.borrow().sheet_names().map(str::to_owned).collect();
+            let Some((sheet, at)) = range_cells(f, &names).get(idx).copied() else { return false };
+            let mut wb = seq_wb.borrow_mut();
+            wb.worksheet_by_index(sheet).is_ok_and(|ws| ws.is_array_result_cell(at))
+        };
+        chart_cache_allowed(&lookup, &stripped, &read(seq), &read(journal)).map_err(|e| format!("{k}: {e}"))?;
     }
     Ok(keys.len())
 }
@@ -1236,39 +1257,40 @@ fn chart_equals_plain_chart_over_saved_prefix(base: &[u8], ops: &[OpInput], char
 #[test]
 fn the_chart_allowance_is_exact() {
     let base = |_: usize, i: usize| (i == 0).then(|| "2".to_owned());
+    let no = |_: &str, _: usize| false;
     let chart = |pts: &str, extra: &str| {
         format!("<c:x/><c:numRef><c:f>S!$C$1:$C$3</c:f><c:numCache><c:ptCount val=\"3\"/>{pts}</c:numCache></c:numRef><c:y>{extra}</c:y>")
     };
     let pt = |i: usize, v: &str| format!("<c:pt idx=\"{i}\"><c:v>{v}</c:v></c:pt>");
     // the Journal holds the Base cache where sequential holds none: allowed
-    assert_eq!(chart_cache_allowed(&base, &chart("", ""), &chart(&pt(0, "2"), "")), Ok(()));
+    assert_eq!(chart_cache_allowed(&base, &no, &chart("", ""), &chart(&pt(0, "2"), "")), Ok(()));
     // not the Base cache
-    assert!(chart_cache_allowed(&base, &chart("", ""), &chart(&pt(0, "3"), "")).is_err());
+    assert!(chart_cache_allowed(&base, &no, &chart("", ""), &chart(&pt(0, "3"), "")).is_err());
     // a point the Base has none for
-    assert!(chart_cache_allowed(&base, &chart("", ""), &chart(&pt(1, "2"), "")).is_err());
+    assert!(chart_cache_allowed(&base, &no, &chart("", ""), &chart(&pt(1, "2"), "")).is_err());
     // the sequential side's value is the Journal's own, or it is a difference
-    assert!(chart_cache_allowed(&base, &chart(&pt(0, "2"), ""), &chart(&pt(0, "5"), "")).is_err());
-    assert!(chart_cache_allowed(&base, &chart(&pt(0, "2"), ""), &chart("", "")).is_err());
+    assert!(chart_cache_allowed(&base, &no, &chart(&pt(0, "2"), ""), &chart(&pt(0, "5"), "")).is_err());
+    assert!(chart_cache_allowed(&base, &no, &chart(&pt(0, "2"), ""), &chart("", "")).is_err());
     // anything else of the chart
-    assert!(chart_cache_allowed(&base, &chart("", "a"), &chart(&pt(0, "2"), "b")).is_err());
+    assert!(chart_cache_allowed(&base, &no, &chart("", "a"), &chart(&pt(0, "2"), "b")).is_err());
     // m4: only the missing point may differ. A second point of the same idx
     let dup = format!("{}{}", pt(0, "2"), pt(0, "99"));
-    assert!(chart_cache_allowed(&base, &chart("", ""), &chart(&dup, "")).is_err());
-    assert!(chart_cache_allowed(&base, &chart(&pt(0, "2"), ""), &chart(&dup, "")).is_err());
+    assert!(chart_cache_allowed(&base, &no, &chart("", ""), &chart(&dup, "")).is_err());
+    assert!(chart_cache_allowed(&base, &no, &chart(&pt(0, "2"), ""), &chart(&dup, "")).is_err());
     // reordered points (the second is the Base cache too)
     let base2 = |_: usize, i: usize| (i < 2).then(|| "2".to_owned());
     let (p0, p1) = (pt(0, "2"), pt(1, "2"));
-    assert_eq!(chart_cache_allowed(&base2, &chart("", ""), &chart(&format!("{p0}{p1}"), "")), Ok(()));
-    assert!(chart_cache_allowed(&base2, &chart("", ""), &chart(&format!("{p1}{p0}"), "")).is_err());
-    assert!(chart_cache_allowed(&base2, &chart(&format!("{p1}{p0}"), ""), &chart(&format!("{p1}{p0}"), "")).is_err());
+    assert_eq!(chart_cache_allowed(&base2, &no, &chart("", ""), &chart(&format!("{p0}{p1}"), "")), Ok(()));
+    assert!(chart_cache_allowed(&base2, &no, &chart("", ""), &chart(&format!("{p1}{p0}"), "")).is_err());
+    assert!(chart_cache_allowed(&base2, &no, &chart(&format!("{p1}{p0}"), ""), &chart(&format!("{p1}{p0}"), "")).is_err());
     // an extra attribute on the point
     let attr = "<c:pt idx=\"0\" formatCode=\"0.0\"><c:v>2</c:v></c:pt>";
-    assert!(chart_cache_allowed(&base, &chart("", ""), &chart(attr, "")).is_err());
+    assert!(chart_cache_allowed(&base, &no, &chart("", ""), &chart(attr, "")).is_err());
     // content after the points inside the cache, or a second cache run
     let trail = format!("{}<c:extLst/>", pt(0, "2"));
-    assert!(chart_cache_allowed(&base, &chart("", ""), &chart(&trail, "")).is_err());
+    assert!(chart_cache_allowed(&base, &no, &chart("", ""), &chart(&trail, "")).is_err());
     let later = format!("{}<c:extLst/>{}", pt(0, "2"), pt(1, "2"));
-    assert!(chart_cache_allowed(&base2, &chart("", ""), &chart(&later, "")).is_err());
+    assert!(chart_cache_allowed(&base2, &no, &chart("", ""), &chart(&later, "")).is_err());
     // m6: a point whose idx is past the referenced range (3 points)
     let wb = std::cell::RefCell::new(Workbook::from_bytes(oracle_workbook("A1:C5")).unwrap());
     let names = vec!["Sheet1".to_owned()];
@@ -1279,10 +1301,16 @@ fn the_chart_allowance_is_exact() {
     assert_eq!(look("Sheet1!$A$1:$C$1", 3), None, "past a one-row range");
     // n3: a non-canonical idx literal is no point
     let zeros = "<c:pt idx=\"00\"><c:v>2</c:v></c:pt>";
-    assert!(chart_cache_allowed(&base, &chart("", ""), &chart(zeros, "")).is_err());
+    assert!(chart_cache_allowed(&base, &no, &chart("", ""), &chart(zeros, "")).is_err());
+    // #898: a sequential point may be missing from the Journal only where `stripped` says so
+    let only = |i: usize| move |_: &str, j: usize| j == i;
+    let seq0 = chart(&pt(0, "2"), "");
+    assert_eq!(chart_cache_allowed(&base, &only(0), &seq0, &chart("", "")), Ok(()));
+    assert!(chart_cache_allowed(&base, &only(1), &seq0, &chart("", "")).is_err(), "a point of a cell that is not stripped");
+    assert!(chart_cache_allowed(&base, &only(0), &seq0, &chart(&pt(0, "5"), "")).is_err(), "a changed value is no omission");
     // a changed ptCount does not follow from a missing point
     let count = chart(&pt(0, "2"), "").replace("ptCount val=\"3\"", "ptCount val=\"1\"");
-    assert!(chart_cache_allowed(&base, &chart("", ""), &count).is_err());
+    assert!(chart_cache_allowed(&base, &no, &chart("", ""), &count).is_err());
 }
 
 /// `C5 = CELL("format",B9)` (8) and `D5 = C5+1` (9) over the sensitive

@@ -1013,6 +1013,31 @@ impl Journal {
     }
 }
 
+// ADR-0039 M3 IM
+impl Journal {
+    /// Reads the format and pixel size of a picture's header (no workbook needed): `(format, width,
+    /// height)`, the pixels as declared whatever the picture's DPI. `None` for the size of a
+    /// format that has none (BMP, EMF, WMF, SVG); an unreadable header is an error.
+    pub fn image_pixel_size(bytes: &[u8]) -> Result<(&'static str, Option<(u32, u32)>)> {
+        let image = crate::Image::from_bytes(bytes)?;
+        Ok((image.format_name(), image.pixel_size()))
+    }
+
+    /// Inserts the picture `bytes` (stored as given) at `at` as a one-cell anchor of `width` by
+    /// `height` EMU; a caller with pixel sizes passes `px * 9525` (upstream's `ws.add_image`
+    /// conversion). Refused with the Journal and the bytes unchanged: an unreadable picture, a size
+    /// of 0 or past the EMU limit.
+    pub fn insert_image(
+        &mut self, sheet: SheetRef<'_>, at: CellIndex, bytes: &[u8], width: u64, height: u64,
+    ) -> Result<()> {
+        let image = crate::Image::from_bytes(bytes)?;
+        let size = crate::Size::Emu { width, height };
+        let anchor = crate::Anchor::one_cell(crate::Marker::from(at), size);
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::InsertImage(anchor, image) })
+    }
+}
+
 // ADR-0039 M3 DV
 impl Journal {
     /// Replaces the validation whose `sqref` is exactly `old_sqref` (a validation that is not there,

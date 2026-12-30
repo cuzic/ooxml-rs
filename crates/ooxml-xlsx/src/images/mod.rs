@@ -2,7 +2,8 @@
 
 pub(crate) mod drawing;
 mod header;
-pub(crate) use header::{MAX_EMU, valid_extent};
+pub(crate) use header::valid_extent;
+pub use header::MAX_EMU;
 mod rich;
 pub(crate) use rich::image as cell_image;
 
@@ -127,6 +128,7 @@ pub struct Image {
     bytes: Vec<u8>,
     format: Format,
     extent: (u64, u64),
+    pixels: Option<(u32, u32)>,
     svg: Option<Vec<u8>>,
     name: Option<String>,
     alt_text: Option<String>,
@@ -139,10 +141,12 @@ impl Image {
     pub fn from_bytes(bytes: impl Into<Vec<u8>>) -> Result<Self> {
         let bytes = bytes.into();
         let (format, extent) = header::read(&bytes)?;
+        let pixels = header::pixel_size(&bytes, format);
         Ok(Self {
             bytes,
             format,
             extent,
+            pixels,
             svg: None,
             name: None,
             alt_text: None,
@@ -189,6 +193,17 @@ impl Image {
     pub fn hyperlink_tooltip(mut self, text: impl Into<String>) -> Self {
         self.hyperlink_tooltip = Some(text.into());
         self
+    }
+
+    /// Width and height in pixels as the header declares them, whatever its DPI (ADR-0039 M3 IM);
+    /// `None` unless the picture is a PNG, JPEG or GIF.
+    pub fn pixel_size(&self) -> Option<(u32, u32)> {
+        self.pixels
+    }
+
+    /// The format's file extension: `png`, `jpeg`, `gif`, `bmp`, `emf`, `wmf` or `svg`.
+    pub fn format_name(&self) -> &'static str {
+        self.format.extension()
     }
 
     /// Natural width and height in English Metric Units (EMU).
