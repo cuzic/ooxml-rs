@@ -8,6 +8,7 @@ edits, renames, sheet operations) clears every prefetch.
 
 from __future__ import annotations
 
+import copy
 import datetime as _dt
 import os
 import re
@@ -233,7 +234,7 @@ class Cell:
                 wb._native.set_array_formula(ws._name, (r, c), value.ref, value.text)
             finally:
                 ws._cache.clear()  # the result cells change too
-                ws._rich.clear()
+            ws._rich.clear()  # only after the write succeeded: a refusal keeps what the script assigned
             return
         if isinstance(value, CellRichText):  # ADR-0039 M3 RT
             runs = _rich_runs(value)  # refuses before any write
@@ -432,7 +433,18 @@ class Worksheet:
                         row[j] = ArrayFormula(v[1], "=" + v[2]) if v[0] == "array" else _DataTable()
             if wb._rich_text:  # ADR-0039 M3 RT: the cells with runs read as CellRichText
                 (r1, c1), (r2, c2) = ref
-                for (r, c), runs in wb._native.rich_text(self._name, ((r1, c1), (r2, c2))).items():
+                try:
+                    found = wb._native.rich_text(self._name, ((r1, c1), (r2, c2)))
+                except OoxmlError:  # a run font the native cannot read: only that cell falls back to its plain text
+                    found = {}
+                    for r in range(r1, r2 + 1):
+                        for c in range(c1, c2 + 1):
+                            if isinstance(rows[r - r1][c - c1], str):
+                                try:
+                                    found.update(wb._native.rich_text(self._name, ((r, c), (r, c))))
+                                except OoxmlError:
+                                    pass
+                for (r, c), runs in found.items():
                     rows[r - r1][c - c1] = _rich_value(runs)
             return rows
         except OoxmlError as e:
@@ -633,9 +645,9 @@ class Worksheet:
                 wb._native.merge_cells(self._name, cr.coord, True)  # Q1: the covered values are cleared, as upstream
             finally:
                 wb._clear_all()  # merges drop every prefetch (post-acceptance note, § 2)
-                for k in [k for k in self._rich if cr.min_row <= k[0] <= cr.max_row and cr.min_col <= k[1] <= cr.max_col]:
-                    if k != (cr.min_row, cr.min_col):
-                        del self._rich[k]  # ADR-0039 M3 RT: the covered cells' values are cleared; the anchor keeps its
+            for k in [k for k in self._rich if cr.min_row <= k[0] <= cr.max_row and cr.min_col <= k[1] <= cr.max_col]:
+                if k != (cr.min_row, cr.min_col):
+                    del self._rich[k]  # ADR-0039 M3 RT: the covered cells' values are cleared; the anchor keeps its
             self._touch(cr.min_row, cr.min_col, cr.min_row, cr.min_col)
 
     def unmerge_cells(self, range_string=None, start_row=None, start_column=None, end_row=None, end_column=None):
@@ -700,7 +712,7 @@ class Worksheet:
                 getattr(wb._native, op)(self._name, at, n)
             finally:
                 wb._clear_all()
-                self._rich.clear()  # ADR-0039 M3 RT: the coordinates moved
+            self._rich.clear()  # ADR-0039 M3 RT: the coordinates moved (a refusal changes nothing, keeps the record)
             if axis == 1 and isinstance(at, str):
                 at = column_index_from_string(at)
             f = _axis_insert if op.startswith("insert") else _axis_delete
@@ -941,7 +953,9 @@ class Workbook:
             self._native.copy_sheet(from_worksheet._name, new)
             self._restore_active()
             self._clear_all()
-            return self._proxy(new)
+            ws = self._proxy(new)
+            object.__setattr__(ws, "_rich", {k: copy.deepcopy(v) for k, v in from_worksheet._rich.items()})  # ADR-0039 M3 RT
+            return ws
 
     def move_sheet(self, sheet, offset=0):
         with self._state_lock:

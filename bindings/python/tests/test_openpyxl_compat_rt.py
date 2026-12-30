@@ -13,6 +13,7 @@ from ooxml_rs.openpyxl import Workbook, load_workbook
 from ooxml_rs.openpyxl.cell.rich_text import CellRichText, TextBlock
 from ooxml_rs.openpyxl.cell.text import InlineFont
 from ooxml_rs.openpyxl.exceptions import UnsupportedFeatureError
+from ooxml_rs.openpyxl.worksheet.formula import ArrayFormula
 from ooxml_rs.openpyxl.styles import Font
 from ooxml_rs.openpyxl.styles._base import Color
 
@@ -201,3 +202,58 @@ def test_rich_cell_in_a_loaded_file_with_shared_strings():
     back = _reload(again, rich_text=True).active
     assert [str(back[c].value) for c in ("A1", "A2", "A3")] == ["ab", "plain", "xy"]
     assert isinstance(back["A3"].value, CellRichText) and back["A3"].value[1].font.i is True and back["A3"].value[1].font.sz == 12.0
+
+
+def _rich_book():
+    wb = Workbook()
+    ws = wb.active
+    ws["A1"] = CellRichText([TextBlock(InlineFont(b=True), "a"), "b"])
+    return wb, ws
+
+
+def test_a_refused_array_write_or_merge_keeps_the_record():  # m3
+    wb, ws = _rich_book()
+    ws["B2"] = CellRichText(["q", TextBlock(InlineFont(i=True), "r")])
+    before = _bytes(wb)
+    with pytest.raises(Exception):
+        ws["A1"] = ArrayFormula("A1:A", "=1")
+    with pytest.raises(Exception):
+        ws.merge_cells("A1:A1")
+    assert isinstance(ws["A1"].value, CellRichText) and isinstance(ws["B2"].value, CellRichText)
+    assert _bytes(wb) == before
+
+
+def test_a_refused_structural_edit_keeps_the_record():  # m3
+    wb, ws = _rich_book()
+    before = _bytes(wb)
+    with pytest.raises(Exception):
+        ws.insert_rows(1, 10**9)
+    assert isinstance(ws["A1"].value, CellRichText)
+    assert _bytes(wb) == before
+
+
+def test_copy_worksheet_copies_the_record():  # m4
+    wb, ws = _rich_book()
+    cp = wb.copy_worksheet(ws)
+    assert cp["A1"].value == ws["A1"].value and cp["A1"].value is not ws["A1"].value
+    cp["A1"] = "z"
+    assert isinstance(ws["A1"].value, CellRichText)
+
+
+def test_an_unreadable_run_font_falls_back_to_that_cells_plain_text():  # m2
+    wb, ws = _rich_book()
+    ws["A2"] = CellRichText([TextBlock(InlineFont(b=True), "c"), "d"])
+    ws["A3"] = "plain"
+    src = io.BytesIO(_bytes(wb))
+    out = io.BytesIO()
+    with zipfile.ZipFile(src) as zi, zipfile.ZipFile(out, "w") as zo:
+        for n in zi.namelist():
+            d = zi.read(n)
+            if n == "xl/sharedStrings.xml":
+                t = d.decode()
+                i = t.index("<rPr>")  # the first rich string only (A1)
+                d = (t[:i] + "<rPr><bogus/>" + t[i + 5:]).encode()
+            zo.writestr(n, d)
+    ws2 = load_workbook(io.BytesIO(out.getvalue()), rich_text=True).active
+    assert [str(c.value) for c in ws2["A"]] == ["ab", "cd", "plain"]
+    assert isinstance(ws2["A2"].value, CellRichText) and ws2["A1"].value == "ab"

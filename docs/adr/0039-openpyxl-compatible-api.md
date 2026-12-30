@@ -862,7 +862,11 @@ texts are kept below for the record.
   `InlineFont()` has an empty one, as upstream). The session's record is `Worksheet._rich`
   (coordinate to the assigned object): dropped by a later value write to the cell (assignment, `append`), an
   array-formula write and a structural edit (the sheet); `merge_cells` drops the covered cells' records and keeps
-  the anchor's; a style write and a rename keep it. `move_range` (unit 8) must clear it as a structural edit.
+  the anchor's; a style write and a rename keep it. The record is dropped only after the native call succeeds (a refused
+  edit keeps it, review m3); `copy_worksheet` deep-copies it to the new sheet (m4). With `rich_text=True`, a cell whose
+  run font the native cannot read (an `rPr` child it has no field for) reads as its plain text, and the other cells of
+  the range still read as rich (m2; upstream reads any `rPr`; the retry is one call per cell, only on that error).
+  `move_range` (unit 8) must clear it as a structural edit.
   Known differences are in § 10.
 
 ## Sources
