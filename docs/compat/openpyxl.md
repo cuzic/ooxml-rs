@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=107, known=55, unsupported=1, fail=1 (total 164)
+pass=107, known=56, unsupported=1, fail=0 (total 164)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ pass=107, known=55, unsupported=1, fail=1 (total 164)
 | c110_image_jpeg_gif | pass |  |
 | c111_image_size_changed_before_add | pass |  |
 | c112_image_bmp_refused | known | a BMP (like EMF, WMF and any format other than PNG, JPEG, GIF) raises UnsupportedFeatureError at Image(); upstream converts it to PNG through Pillow (ADR-0039 M |
-| c113_image_structural_edit | fail | 1 diff(s); first formulas/Sheet/images: upstream=[['OneCellAnchor', 1, 3, 114300, 114300, 12, 12, 'png', '10cc7b6ea2619050d305b7092e1c150a15adbecb']] compat=[['OneCellAnchor', 1, 6, 114300, 114300, 12, 12, 'png', '10cc7b6ea2619050 |
+| c113_image_structural_edit | known | rows inserted above (or at) a one-cell picture move its anchor with the cell (the native, ADR-0018 §3.6.3, #896; owner decision 4 of 2026-12-27); upstream leave |
 | c11_delete_cols_far_read | pass |  |
 | c12_structure_formulas | known | references are rewritten on insert/delete (owner decision 4); upstream leaves them stale |
 | c13_sheet_rename_refs | known | ws.title = new rewrites other sheets' formulas (owner decision 4); upstream keeps the old name |

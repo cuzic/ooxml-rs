@@ -475,11 +475,11 @@ upstream = "drawing/image.py L47-52"
 
 [[difference]]
 case = "c113_image_structural_edit"
-reason = "rows inserted above (or at) a one-cell picture are refused (RefusedError, nothing changed): the native does not move a one-cell drawing anchor (ADR-0018); upstream leaves the anchor at its cell. Rows inserted below it work in both (ADR-0039 M3 IM)"
+reason = "rows inserted above (or at) a one-cell picture move its anchor with the cell (the native, ADR-0018 §3.6.3, #896; owner decision 4 of 2026-12-27); upstream leaves the anchor at its cell (ADR-0039 M3 IM, § 10)"
 upstream = "worksheet/worksheet.py L689-760"
 
 [difference.expect]
-"record|0|above" = "RefusedError"
+"formulas|Sheet|images" = [["OneCellAnchor", 1, 6, 114300, 114300, 12, 12, "png", "10cc7b6ea2619050d305b7092e1c150a15adbecb"]]
 
 [[difference]]
 case = "c97_dv_live_updates"
