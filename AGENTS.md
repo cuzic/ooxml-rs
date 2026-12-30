@@ -67,6 +67,18 @@ cargo xtask codegen --check
 同じマシンで複数のエージェントが同時に作業する。重いコマンドを重ねると全員が遅くなり、計測値も信用できなくなる。
 
 - cargo の並列数は 8 を標準にする: `export CARGO_BUILD_JOBS=8`（CI には設定しない）。
+- worktree 間で依存クレートのビルド結果を再利用したい場合は、任意で sccache を使える。
+  初回は `cargo install --locked sccache` でインストールし、使うシェルで次を設定する。
+  キャッシュは worktree 間で共有し、上限を 4 GiB にする。ユーザーやリポジトリの Cargo 設定は変更しない。
+
+  ```sh
+  export SCCACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/sccache"
+  export SCCACHE_CACHE_SIZE=4G
+  export RUSTC_WRAPPER=sccache
+  ```
+
+  サーバーを初めて起動するときは `tools/heavy.sh` の外で `sccache --start-server` を実行する。
+  ビルド後に `sccache --show-stats` でヒット率を確認できる。インクリメンタルビルドはキャッシュ対象外。
 - workspace 全体のテストと clippy、ADR が求める長時間の oracle（20,000 ケースなど）、性能計測は、
   `tools/heavy.sh <コマンド>` で実行する。同じユーザーの中で 1 本ずつ順番に走る。
   `CARGO_BUILD_JOBS` が未設定なら 8 にする（設定済みの値はそのまま使う）。これはビルドの並列数で、テストのスレッド数は変えない。
