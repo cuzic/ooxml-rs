@@ -26,7 +26,7 @@ fn put(j: &mut Journal, op: OpInput) {
 /// the save refreshed is kept).
 fn registry_is_a_whole_scan(j: &mut Journal) -> bool {
     let kept = j.ts_shadow().ts_registries().ts_styles().as_ref().map(Styles::dump);
-    let fresh = Styles::activate(&mut j.ts_shadow_mut()).ok().map(|s| s.dump());
+    let fresh = Styles::activate(j.ts_shadow_mut()).ok().map(|s| s.dump());
     kept == fresh
 }
 
@@ -318,8 +318,8 @@ fn detached_scan_is_whole() -> bool {
     let mut wb = crate::workbook::Workbook::from_bytes(base).unwrap();
     Styles::activate_with(&mut wb, true).unwrap();
     let doc = ooxml_core::XmlDocument::parse(br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" s="1"><v>5</v></c></row></sheetData></worksheet>"#).unwrap();
-    let mut plan = ooxml_core::RegistryPlan::new(&wb.ts_pkg());
-    plan.stage_part(&wb.ts_pkg(), sheet2, doc).unwrap();
+    let mut plan = ooxml_core::RegistryPlan::new(wb.ts_pkg());
+    plan.stage_part(wb.ts_pkg(), sheet2, doc).unwrap();
     wb.ts_pkg_mut().apply(plan).unwrap();
     assert!(wb.ts_pkg().is_detached(sheet2) && wb.ts_pkg().state(sheet2) == Some(ooxml_core::PartStateKind::Parsed { dirty: false }));
     let (with, with_scan) = Styles::activate_with(&mut wb, true).unwrap();
@@ -509,8 +509,8 @@ fn output_memo_of_a_detached_sheet() -> Option<crate::registry::text_memo::TextS
     let mut wb = crate::workbook::Workbook::from_bytes(base).unwrap();
     Styles::activate_with(&mut wb, true).unwrap();
     let doc = ooxml_core::XmlDocument::parse(br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" s="1"><v>5</v></c></row></sheetData></worksheet>"#).unwrap();
-    let mut plan = ooxml_core::RegistryPlan::new(&wb.ts_pkg());
-    plan.stage_part(&wb.ts_pkg(), sheet2, doc).unwrap();
+    let mut plan = ooxml_core::RegistryPlan::new(wb.ts_pkg());
+    plan.stage_part(wb.ts_pkg(), sheet2, doc).unwrap();
     wb.ts_pkg_mut().apply(plan).unwrap();
     assert!(wb.ts_pkg().is_detached(sheet2));
     crate::registry::styles::output_scans(&wb).into_iter().find(|(n, _)| n == sheet2).map(|(_, e)| e)

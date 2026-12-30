@@ -4,7 +4,8 @@
 //! ([`Pair`]), `Err` => byte-identical, replay, and a `save()` round trip
 //! compared with the sequential output in P.
 
-use super::barrier::{BarrierMutant, assert_replays, barrier, barrier_seqs, refuse};
+use crate::lib_journal::BarrierMutant;
+use super::barrier::{assert_replays, barrier, barrier_seqs, refuse};
 use super::fixtures::oracle_workbook;
 use super::*;
 use crate::lib_journal::op::{BarrierCall, UNSUPPORTED};

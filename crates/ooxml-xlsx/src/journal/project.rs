@@ -987,6 +987,7 @@ impl BaseCell {
 #[cfg(feature = "test-support")]
 impl BaseCell {
     #[doc(hidden)]
+    #[expect(clippy::too_many_arguments)]
     pub fn ts_new(sheet: usize, at: CellIndex, value: Val, formula: Option<String>, group: bool, inline: bool, style: String, formula_shape: String, raw: Option<(Option<String>, String)>) -> Self {
         Self { sheet, at, value, formula, group, inline, style, formula_shape, raw }
     }

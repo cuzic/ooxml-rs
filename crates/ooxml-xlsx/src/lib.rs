@@ -170,7 +170,7 @@ pub const SML_NS: &str = ooxml_schema::sml::NS_X;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod test_support {
-    //! Re-exports for `ooxml-xlsx-oracles`; each module mirrors its library path.
+    // Re-exports for `ooxml-xlsx-oracles`; each module mirrors its library path.
     pub use crate::*;
     pub mod workbook { pub use crate::workbook::*; }
     pub mod mutant_hooks { pub use crate::mutant_hooks::*; }

@@ -1071,7 +1071,7 @@ fn table_validation_prefix_replays_the_raw_session_style_index() {
         pair.j.ts_raw_input().get(&(cutoff - 1)).map(|input| input.ts_kind()),
         Some(OpKind::Cell { call: CellCall::StyleIndex(4), .. })
     ));
-    let prefix = Journal::table_validation_prefix(&pair.j.ts_base().0, &pair.j.ts_raw_input(), cutoff).unwrap();
+    let prefix = Journal::table_validation_prefix(&pair.j.ts_base().0, pair.j.ts_raw_input(), cutoff).unwrap();
     assert_eq!(prefix.to_bytes().unwrap(), pair.seq.to_bytes().unwrap());
 }
 
@@ -1106,7 +1106,7 @@ fn add_table_array_validation_excludes_recovered_writes() {
 
 #[test]
 fn add_table_projection_failure_is_internal_and_leaves_state_unchanged() {
-    use super::barrier::BarrierMutant;
+    use crate::lib_journal::BarrierMutant;
 
     let mut pair = Pair::new(&group());
     pair.step(num("A2", 99.0)).unwrap();

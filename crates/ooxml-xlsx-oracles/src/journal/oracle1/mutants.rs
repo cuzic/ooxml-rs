@@ -29,7 +29,7 @@ use super::*;
 use crate::lib_journal::commit::SaveMutant as M;
 use crate::lib_journal::sheets::SheetMutant as SH;
 use super::super::ledger::caught;
-use super::super::structural::StructuralMutant as SM;
+use crate::lib_journal::structural::StructuralMutant as SM;
 
 #[derive(Clone, Copy, Debug)]
 enum Mut {

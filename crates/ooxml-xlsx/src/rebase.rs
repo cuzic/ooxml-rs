@@ -927,6 +927,7 @@ impl WorkbookRebase {
 #[cfg(feature = "test-support")]
 impl<'a> CensusReuse<'a> {
     #[doc(hidden)]
+    #[expect(clippy::too_many_arguments)]
     pub fn ts_new(old: &'a Census, old_sheets: &'a [SheetEntry], replaced: &'a HashSet<String>, keep_results_stripped: bool, ignore_disturbed: bool, keep_shared_strings: bool, skip: Option<usize>, stale_dynamic_cms: Option<HashSet<u32>>, old_of: Option<&'a [Option<usize>]>, moved: Option<&'a crate::sheet_ops::grid::RowMove>) -> Self {
         Self { old, old_sheets, replaced, keep_results_stripped, ignore_disturbed, keep_shared_strings, skip, stale_dynamic_cms, old_of, moved }
     }

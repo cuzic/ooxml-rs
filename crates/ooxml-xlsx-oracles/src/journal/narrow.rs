@@ -106,7 +106,7 @@ fn fresh_diff(live: &mut Workbook) -> Result<(), String> {
         dist.sort_unstable();
         format!("{pos:?} {vm:?} {imp:?} {:?} {} {cms:?} {dist:?}", c.ts_block(), c.ts_bx_any())
     };
-    same!("census index", sorted(&live.ts_census()), sorted(&fresh.ts_census()));
+    same!("census index", sorted(live.ts_census()), sorted(fresh.ts_census()));
     for (k, c) in live.ts_contexts() {
         same!("context", Some(c), fresh.ts_contexts().get(k));
     }
@@ -599,7 +599,7 @@ fn a_map_that_drops_a_listed_sheet_is_not_vouched_for() {
     let old = wb.ts_sheets().clone();
     let touched = std::collections::HashSet::new();
     let reuse = |map: &[Option<usize>], new: &[crate::census::SheetEntry]| {
-        crate::rebase::CensusReuse::ts_new(&wb.ts_census(), &old, &touched, false, false, false, None, None, Some(map), None)
+        crate::rebase::CensusReuse::ts_new(wb.ts_census(), &old, &touched, false, false, false, None, None, Some(map), None)
         .maps_sheets(new)
     };
     let without_1: Vec<_> = old.iter().enumerate().filter(|(i, _)| *i != 1).map(|(_, s)| s.clone()).collect();

@@ -1,6 +1,6 @@
 //! The 20,000-case run of oracle 11, by hand:
 //! `OOXML_J1_CASES=20000 cargo test --release -p ooxml-xlsx --lib history_independence_20k -- --ignored`.
-//! Its own regression file (`proptest-regressions/journal/tests/history/twenty_k.txt`)
+//! Its own regression file (`proptest-regressions/journal/history/twenty_k.txt`)
 //! keeps the seeds of differences that are still open, so the default 256-case
 //! run in CI does not replay them.
 

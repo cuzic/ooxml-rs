@@ -1226,6 +1226,7 @@ impl CalcInputs {
 #[cfg(feature = "test-support")]
 impl CalcInputs {
     #[doc(hidden)]
+    #[expect(clippy::too_many_arguments)]
     pub fn ts_new(seeds: Vec<(usize, CellIndex)>, style_seeds: Vec<(usize, CellIndex, u64)>, written: Vec<(usize, CellIndex, u64)>, cached: Vec<(usize, CellIndex)>, formula_set_changed: bool, structural: Vec<(usize, CellIndex, u64)>, structural_full_calc: bool, structural_chain: bool, sst_cells_removed: u64) -> Self {
         Self { seeds, style_seeds, written, cached, formula_set_changed, structural, structural_full_calc, structural_chain, sst_cells_removed }
     }

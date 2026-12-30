@@ -571,7 +571,7 @@ fn runner() -> TestRunner {
     TestRunner::new(Config {
         cases: cases(),
         failure_persistence: Some(Box::new(FileFailurePersistence::Direct(
-            "proptest-regressions/journal/tests/poi.txt",
+            "proptest-regressions/journal/poi.txt",
         ))),
         ..Config::default()
     })

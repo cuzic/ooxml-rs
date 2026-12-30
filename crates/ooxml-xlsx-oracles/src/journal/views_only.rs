@@ -92,8 +92,8 @@ fn restage_with(wb: &mut crate::Workbook, f: &str) {
         r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1" s="3"><v>2</v></c><c r="C1"><f>{f}</f><v>2</v></c></row><row r="2"><c r="A2"><v>3</v></c></row></sheetData></worksheet>"#
     );
     let doc = ooxml_core::XmlDocument::parse(text.as_bytes()).unwrap();
-    let mut plan = ooxml_core::RegistryPlan::new(&wb.ts_pkg());
-    plan.stage_part(&wb.ts_pkg(), SHEET1, doc).unwrap();
+    let mut plan = ooxml_core::RegistryPlan::new(wb.ts_pkg());
+    plan.stage_part(wb.ts_pkg(), SHEET1, doc).unwrap();
     wb.apply_registry_edit(plan, |_| Ok(())).unwrap();
 }
 
@@ -149,11 +149,11 @@ fn restaged_views_only_save_is_right(restage_first: bool) -> Result<(), String> 
     let r = std::panic::catch_unwind(|| {
         let mut j = open(&base(), None);
         if restage_first {
-            restage_with(&mut j.ts_shadow_mut(), "A1*5+A2");
+            restage_with(j.ts_shadow_mut(), "A1*5+A2");
         }
         run_ops(&mut j, &[del("Extra")]);
         if !restage_first {
-            restage_with(&mut j.ts_shadow_mut(), "A1*5+A2");
+            restage_with(j.ts_shadow_mut(), "A1*5+A2");
         }
         run_ops(&mut j, &[num("A2", 6.0)]);
         let out = j.save().unwrap();
@@ -273,7 +273,7 @@ fn a_detached_sheet_with_a_new_formula_is_scanned_by_the_rebase() {
     let mut j = open(&base(), None);
     run_ops(&mut j, &[num("A1", 4.0)]);
     j.save().unwrap();
-    restage_with(&mut j.ts_shadow_mut(), "A1*5+A2");
+    restage_with(j.ts_shadow_mut(), "A1*5+A2");
     assert!(j.ts_shadow().ts_pkg().is_detached(SHEET1) && !j.ts_shadow().views_only_original(SHEET1));
     run_ops(&mut j, &[num("A2", 6.0)]);
     let full = super::rebase::full_outcomes();

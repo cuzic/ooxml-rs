@@ -9,7 +9,7 @@ use super::fixtures::{custom_styles, group_workbook, oracle_workbook, package, p
 use super::ledger::{kills, kills_hook};
 use super::model::{Axis, StructOp};
 use super::predicates::Doc;
-use super::structural::StructuralMutant;
+use crate::lib_journal::structural::StructuralMutant;
 use super::*;
 use crate::lib_journal::commit::SaveMutant as M;
 use crate::lib_journal::op::CellCall;

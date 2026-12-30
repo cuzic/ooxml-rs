@@ -4,6 +4,8 @@
 // As in the library before the move (`cfg_attr(test, allow(dead_code))` on `journal`): the shared `p4`/`adr14_rows`
 // helper files and some fixtures are only partly used by these tests.
 #![allow(dead_code)]
+// `JournalError` is 128+ bytes; the tests wrap `Journal::save` and friends in closures and helper fns.
+#![allow(clippy::result_large_err)]
 
 pub(crate) mod barrier;
 mod barrier2;
@@ -252,7 +254,7 @@ pub(crate) struct Pair {
     /// A `SaveMutant` for the Journal that `finish` saves (mutation checks).
     pub(crate) mutant: Option<crate::lib_journal::commit::SaveMutant>,
     /// A structural mutant for the Journal that `finish` saves.
-    pub(crate) struct_mutant: Option<structural::StructuralMutant>,
+    pub(crate) struct_mutant: Option<crate::lib_journal::structural::StructuralMutant>,
     /// The test-side vectors (J2h): position -> id after the structural ops
     /// the sequential side accepted; the records are keyed by id through it.
     pub(crate) model: Model,
@@ -645,7 +647,7 @@ impl Pair {
         let strips_unwritten = unwritten_strip(&mut self.seq, &targets);
         // R3 (c): a style write is a seed only if the workbook was
         // style-sensitive when the call found it
-        let style_call = crate::lib_journal::op::writes_style(&input.ts_kind());
+        let style_call = crate::lib_journal::op::writes_style(input.ts_kind());
         let sensitive = style_call && self.seq.style_sensitive().unwrap_or(true);
         let r = crate::lib_journal::op::apply_seq(&mut self.seq, input);
         if r.is_ok() {

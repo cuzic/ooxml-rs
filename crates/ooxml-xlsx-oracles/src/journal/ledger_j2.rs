@@ -9,7 +9,7 @@ use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
 
 use super::oracle1::{Case, FaultQueue, Tally, carried_case_s, drive, structural_case_s};
-use super::structural::StructuralMutant as SM;
+use crate::lib_journal::structural::StructuralMutant as SM;
 use crate::lib_journal::commit::SaveMutant as M;
 
 /// Cases of the structural generator that fail with the mutant on, out of `n`.

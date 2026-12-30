@@ -373,7 +373,7 @@ fn would_strip_cost() {
     let t = Instant::now();
     let n = j
         .shadow_mut()
-        .pending_strips(&crate::edit::CalcInputs::new(&inputs.ts_seeds(), &inputs.ts_style_seeds(), &inputs.ts_written(), &inputs.ts_cached()))
+        .pending_strips(&crate::edit::CalcInputs::new(inputs.ts_seeds(), inputs.ts_style_seeds(), inputs.ts_written(), inputs.ts_cached()))
         .unwrap()
         .len();
     println!("pending_strips (whole set, {n} cells) once: {:?}", t.elapsed());

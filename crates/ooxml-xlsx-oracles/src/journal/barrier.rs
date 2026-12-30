@@ -5,7 +5,7 @@
 
 use super::fixtures::{custom_styles, group_workbook, oracle_workbook, package, plain};
 use super::*;
-pub(crate) use crate::lib_journal::BarrierMutant;
+use crate::lib_journal::BarrierMutant;
 use crate::lib_journal::op::{BarrierCall, CfMode, Op};
 use crate::{
     CfOperator, DxfFormat, DxfFont, Link, LinkOptions, Rule, RuleKind, Validation,
@@ -441,7 +441,7 @@ fn scenario(m: Option<BarrierMutant>) {
     // this keeps `ReplayCanonical` killed with and without debug assertions.
     assert_eq!(p.j.log().len(), p.applied.len());
     for (l, given) in p.j.log().iter().zip(&p.applied) {
-        let back = p.j.input_of(&l.ts_op()).expect("input_of");
+        let back = p.j.input_of(l.ts_op()).expect("input_of");
         assert_eq!(format!("{:?}", back.ts_kind()), format!("{:?}", given.ts_kind()), "seq {}: input_of gives back what was appended", l.ts_seq());
     }
 }

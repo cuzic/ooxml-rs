@@ -726,7 +726,7 @@ impl Doc {
         formula.and_then(|text| lex(text).ok()).is_some_and(|tokens| {
             tokens.iter().any(|token| {
                 let prefix = match &token.ts_kind() {
-                    TokKind::Ref(r) => &r.ts_prefix(),
+                    TokKind::Ref(r) => r.ts_prefix(),
                     TokKind::Name { prefix, .. } => prefix,
                     _ => return false,
                 };

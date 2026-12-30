@@ -47,7 +47,7 @@ pub(super) fn caught(f: impl FnOnce()) -> bool {
     install_panic_hook();
     LAST_PANIC.with(|l| *l.borrow_mut() = None);
     let r = catch_unwind(AssertUnwindSafe(f));
-    r.is_err() && LAST_PANIC.with(|l| l.borrow().as_deref().is_some_and(|f| f.contains("journal/tests/") || f.contains("tests/common/")))
+    r.is_err() && LAST_PANIC.with(|l| l.borrow().as_deref().is_some_and(|f| f.contains("ooxml-xlsx-oracles/src/") || f.contains("tests/common/")))
 }
 
 /// `scenario` passes unmutated and an oracle fails it with `m` on.

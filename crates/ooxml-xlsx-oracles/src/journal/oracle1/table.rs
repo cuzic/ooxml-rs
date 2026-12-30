@@ -740,7 +740,7 @@ fn replays(p: &mut Pair, name: &str, inputs: bool, ids: bool, refused_last: bool
     if inputs {
         assert_eq!(p.j.log().len(), p.applied.len() - usize::from(refused_last), "row {name}: every accepted op is logged once");
         for (l, given) in p.j.log().iter().zip(&p.applied) {
-            let back = p.j.input_of(&l.ts_op()).expect("input_of");
+            let back = p.j.input_of(l.ts_op()).expect("input_of");
             assert_eq!(format!("{:?}", back.ts_kind()), format!("{:?}", given.ts_kind()), "row {name}: seq {} input_of", l.ts_seq());
         }
         // §4.1: a barrier op is keyed by its `seq` (and nothing else), so the barrier entries' seqs are the keys'
@@ -884,7 +884,7 @@ fn assert_killed(rows: &[Row], inputs: bool, mutant: &str, row: &str, hook: &dyn
 /// write (§4.5; `dt2_group_table`), and the salt a replayed protection needs (§3.2).
 #[test]
 fn dt2_rows_kill_every_barrier_mutant() {
-    use super::super::barrier::BarrierMutant as M;
+    use crate::lib_journal::BarrierMutant as M;
     let rows = dt2_rows();
     for (m, row) in [
         (M::NoTargets, "dt2/merge_clearing/free"),
@@ -959,7 +959,7 @@ fn dt3_structural_and_sheet_ops() {
 /// array a name feeds).
 #[test]
 fn dt3_rows_kill_the_reachable_mutants() {
-    use super::super::structural::StructuralMutant as S;
+    use crate::lib_journal::structural::StructuralMutant as S;
     use crate::lib_journal::sheets::SheetMutant as M;
     let rows = dt3_rows();
     // §5.1 / §3.2: ids are issued once and a replay reuses the logged ones

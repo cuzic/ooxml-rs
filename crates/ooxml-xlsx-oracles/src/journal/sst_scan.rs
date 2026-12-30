@@ -76,9 +76,9 @@ fn the_count_from_the_edits_equals_a_whole_scan() {
     for (i, (op, taken)) in ops().into_iter().enumerate() {
         j.append(Api::Native, op).unwrap_or_else(|e| panic!("{i}: {e:?}"));
         let hits = SST_SCAN_HITS.get();
-        let with = dump(SharedStrings::activate_with(&mut j.ts_shadow_mut(), true));
+        let with = dump(SharedStrings::activate_with(j.ts_shadow_mut(), true));
         assert_eq!(SST_SCAN_HITS.get() - hits, taken, "op {i}");
-        assert_eq!(with, dump(SharedStrings::activate(&mut j.ts_shadow_mut())), "op {i}");
+        assert_eq!(with, dump(SharedStrings::activate(j.ts_shadow_mut())), "op {i}");
     }
     VERIFY_SST_SCAN.set(true);
 }
@@ -101,7 +101,7 @@ fn saves_with_the_open_counts_equal_saves_without_them() {
                 // a rebase keeps the output's entries only (ADR-0032 §3)
                 assert!(j.ts_shadow().ts_text_memo().archives().iter().all(|&a| a == j.ts_shadow().ts_pkg().archive_id()));
                 let kept = j.ts_shadow().ts_registries().ts_strings().as_ref().map(SharedStrings::lookup_dump);
-                assert_eq!(kept, dump(SharedStrings::activate(&mut j.ts_shadow_mut())), "the kept registry");
+                assert_eq!(kept, dump(SharedStrings::activate(j.ts_shadow_mut())), "the kept registry");
             }
             (out, SST_SCAN_HITS.get() - hits)
         };
@@ -159,9 +159,9 @@ fn killed(hook: Hook) {
     j.append(Api::Native, on(0, 0, 0, CellCall::Number(1.0))).unwrap();
     let with = {
         let _g = Guard::set(hook);
-        dump(SharedStrings::activate_with(&mut j.ts_shadow_mut(), true))
+        dump(SharedStrings::activate_with(j.ts_shadow_mut(), true))
     };
-    assert_ne!(with, dump(SharedStrings::activate(&mut j.ts_shadow_mut())), "{hook:?} survives");
+    assert_ne!(with, dump(SharedStrings::activate(j.ts_shadow_mut())), "{hook:?} survives");
     VERIFY_SST_SCAN.set(true);
 }
 
@@ -183,10 +183,10 @@ fn guarded(edit: impl FnOnce(&mut Journal), taken: u64) {
     let mut j = Journal::open(guarded_base()).unwrap();
     edit(&mut j);
     let hits = SST_SCAN_HITS.get();
-    let with = dump(SharedStrings::activate_with(&mut j.ts_shadow_mut(), true));
+    let with = dump(SharedStrings::activate_with(j.ts_shadow_mut(), true));
     let took = SST_SCAN_HITS.get() - hits;
     // the values first: a guard's mutant shows as a wrong count, not only as a sheet taken
-    assert_eq!(with, dump(SharedStrings::activate(&mut j.ts_shadow_mut())));
+    assert_eq!(with, dump(SharedStrings::activate(j.ts_shadow_mut())));
     assert_eq!(took, taken);
     VERIFY_SST_SCAN.set(true);
 }

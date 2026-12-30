@@ -421,7 +421,7 @@ fn input_of_round_trips() {
     let mut j = Journal::open(oracle()).unwrap();
     let ok = feed(&mut j, &oracle_prefix());
     for (lo, input) in j.log().to_vec().iter().zip(&ok) {
-        let back = j.input_of(&lo.ts_op()).unwrap();
+        let back = j.input_of(lo.ts_op()).unwrap();
         assert_eq!(format!("{back:?}"), format!("{input:?}"));
     }
 }

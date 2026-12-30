@@ -715,7 +715,7 @@ fn metadata_guard_cases() -> Result<(), String> {
     }
     // the relationship that names the part is gone
     let mut j = session(&meta_workbook(), &[num("A1", 6.0)]);
-    let rels_name = ooxml_core::opc::rels_part_name(Some(&j.shadow().ts_workbook_part()));
+    let rels_name = ooxml_core::opc::rels_part_name(Some(j.shadow().ts_workbook_part()));
     let rels = String::from_utf8(j.shadow().ts_pkg().read_part(&rels_name).unwrap()).unwrap();
     let kept: String = rels
         .split_inclusive("/>")

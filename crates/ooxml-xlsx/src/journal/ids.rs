@@ -152,6 +152,7 @@ impl Run {
         }
     }
 
+    #[expect(clippy::len_without_is_empty)]
     pub fn len(self) -> u32 {
         match self {
             Run::Base { len, .. } | Run::New { len, .. } => len,
@@ -235,6 +236,7 @@ impl<I: AxisId> AxisVec<I> {
         v
     }
 
+    #[expect(clippy::len_without_is_empty)]
     pub fn len(&self) -> u32 {
         self.len
     }
@@ -385,6 +387,37 @@ impl<I: AxisId> AxisVec<I> {
     }
 }
 
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl StepMap {
+    #[doc(hidden)]
+    pub fn ts_count(&self) -> u32 {
+        self.count
+    }
+    #[doc(hidden)]
+    pub fn ts_count_mut(&mut self) -> &mut u32 {
+        &mut self.count
+    }
+
+    #[doc(hidden)]
+    pub fn ts_kind(&self) -> StepKind {
+        self.kind
+    }
+    #[doc(hidden)]
+    pub fn ts_kind_mut(&mut self) -> &mut StepKind {
+        &mut self.kind
+    }
+}
+
+// ADR-0040 D3.3: constructor for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl StepMap {
+    #[doc(hidden)]
+    pub fn ts_new(axis: Axis, kind: StepKind, at: u32, count: u32) -> Self {
+        Self { axis, kind, at, count }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -527,36 +560,5 @@ mod tests {
         let again = v.insert(0, 1, &mut ids);
         assert_eq!(again, vec![Run::New { first: 2, len: 1 }]);
         assert_eq!(v.id_at(0), ColId::New(3));
-    }
-}
-
-// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
-#[cfg(feature = "test-support")]
-impl StepMap {
-    #[doc(hidden)]
-    pub fn ts_count(&self) -> u32 {
-        self.count
-    }
-    #[doc(hidden)]
-    pub fn ts_count_mut(&mut self) -> &mut u32 {
-        &mut self.count
-    }
-
-    #[doc(hidden)]
-    pub fn ts_kind(&self) -> StepKind {
-        self.kind
-    }
-    #[doc(hidden)]
-    pub fn ts_kind_mut(&mut self) -> &mut StepKind {
-        &mut self.kind
-    }
-}
-
-// ADR-0040 D3.3: constructor for ooxml-xlsx-oracles (fields stay private).
-#[cfg(feature = "test-support")]
-impl StepMap {
-    #[doc(hidden)]
-    pub fn ts_new(axis: Axis, kind: StepKind, at: u32, count: u32) -> Self {
-        Self { axis, kind, at, count }
     }
 }

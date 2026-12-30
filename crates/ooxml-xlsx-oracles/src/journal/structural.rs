@@ -11,9 +11,9 @@ use proptest::prelude::*;
 
 use super::fixtures::{oracle_workbook, package, custom_styles, plain};
 use super::*;
-pub(crate) use crate::lib_journal::structural::{StructuralMutant};
 use crate::lib_journal::ids::{Axis, Epoch, HandleId, Run, StepKind, StepMap};
 use crate::lib_journal::op::{BarrierCall, Op, OpKind};
+use crate::lib_journal::structural::StructuralMutant;
 use crate::journal::replay::{feed, maps, same, twin};
 use crate::reference::CellRange;
 

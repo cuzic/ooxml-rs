@@ -1395,7 +1395,7 @@ pub(super) struct Tally {
     /// A hand mutant of the normalized read (DT-9's mutant rows).
     pub(super) norm_mutant: Option<crate::lib_journal::normalized::NormMutant>,
     /// A hand mutant of the structural ops (J2e's ledger over generated cases).
-    pub(super) struct_mutant: Option<super::structural::StructuralMutant>,
+    pub(super) struct_mutant: Option<crate::lib_journal::structural::StructuralMutant>,
     /// A hand mutant of the sheet ops (J3e-a: the chart sheets of the generated cases).
     pub(super) sheet_mutant: Option<crate::lib_journal::sheets::SheetMutant>,
     /// Accepted chart sheets (`AddChart`).
@@ -1614,11 +1614,11 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
             continue;
         }
         let input = r.resolve(op);
-        let (rc, clear, dynamic) = family(&input.ts_kind());
+        let (rc, clear, dynamic) = family(input.ts_kind());
         // the fault goes to the first op at or after its index that can
         // reach its step
         let fault = pending.filter(|&(at, step, _)| {
-            i >= at % case.ops.len() && reachable(&input.ts_kind()).contains(&step)
+            i >= at % case.ops.len() && reachable(input.ts_kind()).contains(&step)
         });
         if fault.is_some() {
             pending = None;

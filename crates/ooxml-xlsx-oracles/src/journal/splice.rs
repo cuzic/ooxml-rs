@@ -12,9 +12,9 @@ use proptest::prelude::*;
 
 use super::fixtures::oracle_workbook;
 use super::*;
-pub(crate) use crate::lib_journal::splice::SpliceMutant;
 use crate::lib_journal::ids::{Axis, ColId, RowId, StepKind};
 use crate::lib_journal::commit::SaveMutant;
+use crate::lib_journal::splice::SpliceMutant;
 use crate::lib_journal::op::{Field, Op, OpKind, SpliceStep, apply_seq};
 use crate::journal::replay::{feed, same, twin};
 use crate::lib_journal::view::Echo;

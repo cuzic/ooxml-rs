@@ -217,7 +217,7 @@ fn every_sheet_op_closes_every_snapshot_and_bumps_the_epoch() {
 #[test]
 fn mutant_closing_only_the_own_sheet_misses_a_sheet_op() {
     let mut j = j();
-    *j.ts_structural_mutant_mut() = Some(crate::journal::structural::StructuralMutant::OwnSheetOnly);
+    *j.ts_structural_mutant_mut() = Some(crate::lib_journal::structural::StructuralMutant::OwnSheetOnly);
     crate::mutant_env::own();
     j.append(Api::Native, num("A3", 9.0)).unwrap();
     j.append(Api::Native, add("Sn", 4)).unwrap();
@@ -255,7 +255,7 @@ fn round_9_m1_a_sheet_op_keeps_the_mark_of_a_written_back_cell() {
 fn round_9_m1_mutant_own_sheet_only_loses_the_mark() {
     for (what, op) in m1_ops() {
         let mut j = j();
-        *j.ts_structural_mutant_mut() = Some(crate::journal::structural::StructuralMutant::OwnSheetOnly);
+        *j.ts_structural_mutant_mut() = Some(crate::lib_journal::structural::StructuralMutant::OwnSheetOnly);
         crate::mutant_env::own();
         j.append(Api::Native, num("A6", 9.0)).unwrap();
         j.append(Api::Native, op).unwrap();
@@ -428,7 +428,7 @@ fn replay_reproduces_vectors_records_and_bytes() {
     assert!(accepted >= 8, "{accepted}");
     // the logged ops round-trip through `input_of` (a dead sheet's are stale)
     for l in live.log().to_vec() {
-        if let Err(e) = live.input_of(&l.ts_op()) {
+        if let Err(e) = live.input_of(l.ts_op()) {
             assert!(matches!(e, JournalError::StaleHandle { .. }), "{e:?}");
         }
     }

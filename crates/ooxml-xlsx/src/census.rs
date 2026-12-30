@@ -794,113 +794,6 @@ pub(crate) fn scan_dynamic_array_cms(
     Ok(out)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const NS: &str = r#"xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#;
-
-    /// Corpus check for F-8 (review of PR #67, n2): no sheet part of any
-    /// fixture has a cell naming another row, checked on each part on its
-    /// own (so an earlier block of another kind cannot hide it).
-    #[test]
-    fn no_fixture_sheet_has_a_row_mismatch() {
-        fn collect(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for e in std::fs::read_dir(dir).unwrap().flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    collect(&p, out);
-                } else if p.extension().is_some_and(|x| x == "xlsx" || x == "xlsm") {
-                    out.push(p);
-                }
-            }
-        }
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference");
-        let mut files = Vec::new();
-        collect(&root.join("fixtures/xlsx"), &mut files);
-        collect(&root.join("round_trip_corpus"), &mut files);
-        let mut sheets = 0;
-        for f in &files {
-            let Ok(pkg) = ooxml_core::Package::from_bytes(std::fs::read(f).unwrap()) else { continue };
-            for part in pkg.part_names().filter(|n| (n.contains("worksheets/") || n.contains("macrosheets/")) && n.ends_with(".xml")) {
-                let mut c = Census::default();
-                let _ = scan_sheet(&pkg.read_part(part).unwrap(), part, 0, &HashSet::new(), &mut c);
-                assert!(!matches!(c.block, Some(EditBlock::RowMismatch { .. })), "{} {part}: {:?}", f.display(), c.block);
-                sheets += 1;
-            }
-        }
-        assert!(sheets >= 60, "{sheets} sheet parts checked");
-    }
-
-    fn scan(body: &str, dynamic: &[u32]) -> (Census, Result<(), String>) {
-        let mut c = Census::default();
-        let xml = format!("<worksheet {NS}><sheetData>{body}</sheetData></worksheet>");
-        let r = scan_sheet(xml.as_bytes(), "s.xml", 0, &dynamic.iter().copied().collect(), &mut c);
-        (c, r)
-    }
-
-    #[test]
-    fn formula_cells_and_kinds() {
-        let (c, r) = scan(
-            r#"<row r="1"><c r="A1"><f>B1&amp;"x"</f><v>1</v></c><c r="B1" t="str"><f t="shared" ref="B1:B3" si="0">A1+1</f><v>x</v></c><c r="C1" cm="1"><f t="array" ref="C1:C4">SEQUENCE(4)</f><v>1</v></c><c r="D1" t="e"><f>SEQUENCE(9)</f><v>#SPILL!</v></c></row><row r="2"><c r="B2"><f t="shared" si="0"/></c><c r="E2" vm="1"><v>0</v></c></row>"#,
-            &[1],
-        );
-        r.unwrap();
-        assert!(c.block.is_none());
-        let a1 = c.get(c.at(0, CellIndex::parse("A1").unwrap()).unwrap()).unwrap();
-        assert_eq!(a1.text, "B1&\"x\"");
-        assert!(a1.has_cache);
-        let b1 = c.get(c.at(0, CellIndex::parse("B1").unwrap()).unwrap()).unwrap();
-        assert_eq!(b1.kind, FKind::Shared { si: 0, master: true });
-        let b2 = c.get(c.at(0, CellIndex::parse("B2").unwrap()).unwrap()).unwrap();
-        assert_eq!(b2.kind, FKind::Shared { si: 0, master: false });
-        assert!(!b2.has_cache);
-        assert!(c.get(c.at(0, CellIndex::parse("C1").unwrap()).unwrap()).unwrap().dynamic);
-        assert!(c.get(c.at(0, CellIndex::parse("D1").unwrap()).unwrap()).unwrap().spill_error);
-        assert!(c.vm_cells.contains(&(0, CellIndex::parse("E2").unwrap())));
-        assert_eq!(c.result_anchor(0, CellIndex::parse("C3").unwrap()), c.at(0, CellIndex::parse("C1").unwrap()));
-    }
-
-    #[test]
-    fn blocks() {
-        let (c, _) = scan(r#"<row r="1"><c r="A1" cm="2"><f t="array" ref="A1">1</f></c></row>"#, &[1]);
-        assert!(matches!(c.block, Some(EditBlock::UnknownCellMetadata { .. })));
-        let (c, _) = scan(r#"<row r="1"><c r="A1" cm="1"><v>1</v></c></row>"#, &[1]);
-        assert!(matches!(c.block, Some(EditBlock::UnknownCellMetadata { .. })), "cm without f");
-        let (c, _) = scan(r#"<row><c><f>1</f></c></row>"#, &[]);
-        assert!(matches!(c.block, Some(EditBlock::MissingReference { .. })));
-        // F-8: a cell naming another row, with or without a formula
-        let (c, _) = scan(r#"<row r="1"><c r="A1"><v>1</v></c><c r="B2"><f>A1*2</f></c></row>"#, &[]);
-        assert!(matches!(&c.block, Some(EditBlock::RowMismatch { cell, row: 1, .. }) if cell == "B2"));
-        let (c, _) = scan(r#"<row r="3"><c r="A2"><v>1</v></c></row>"#, &[]);
-        assert!(matches!(c.block, Some(EditBlock::RowMismatch { row: 3, .. })), "values only");
-        let (c, _) = scan(r#"<row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="B2"><f>A1*2</f></c></row>"#, &[]);
-        assert!(c.block.is_none(), "cells in their own rows");
-        let (c, _) = scan(r#"<row><c r="B2"><v>1</v></c></row>"#, &[]);
-        assert!(c.block.is_none(), "a row without r cannot disagree (Phase0's MissingReference covers it)");
-        // row/@r read like the row index reads it (review of PR #67, M1, m1)
-        for r in [" 1", "\t1", "1 ", "\n1\r"] {
-            let (c, _) = scan(&format!(r#"<row r="{r}"><c r="A1"><v>1</v></c><c r="B2"><f>A1*2</f></c></row>"#), &[]);
-            assert!(matches!(&c.block, Some(EditBlock::RowMismatch { cell, row: 1, .. }) if cell == "B2"), "row r={r:?}: {:?}", c.block);
-        }
-        let (c, _) = scan(r#"<row r=" 2 "><c r="B2"><f>1</f></c></row>"#, &[]);
-        assert!(c.block.is_none(), "padded row number, cell in its own row");
-        let (c, _) = scan(r#"<row r="0"><c r="A1"><v>1</v></c></row>"#, &[]);
-        assert!(c.block.is_none(), "row 0 is the row index's BadRowR for that sheet, not a mismatch");
-        let (c, _) = scan(r#"<row><c><v>1</v></c></row>"#, &[]);
-        assert!(c.block.is_none(), "no formulas: only that sheet's own edits are refused (Phase0)");
-        let mut c = Census::default();
-        let xml = format!("<worksheet {NS}><f>1</f></worksheet>");
-        assert!(scan_sheet(xml.as_bytes(), "s", 0, &HashSet::new(), &mut c).is_err());
-    }
-
-    #[test]
-    fn metadata() {
-        let xml = r#"<metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="2"><metadataType name="XLRICHVALUE"/><metadataType name="XLDAPR"/></metadataTypes><futureMetadata name="XLDAPR" count="2"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk><bk><extLst><ext uri="x"><xda:dynamicArrayProperties fDynamic="0"/></ext></extLst></bk></futureMetadata><cellMetadata count="3"><bk><rc t="2" v="0"/></bk><bk><rc t="2" v="1"/></bk><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>"#;
-        assert_eq!(dynamic_array_cms(xml.as_bytes()).unwrap(), HashSet::from([1]));
-    }
-}
-
 // ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
 #[cfg(feature = "test-support")]
 impl Census {
@@ -1093,5 +986,112 @@ impl SheetEntry {
     #[doc(hidden)]
     pub fn ts_kind_mut(&mut self) -> &mut SheetKind {
         &mut self.kind
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NS: &str = r#"xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#;
+
+    /// Corpus check for F-8 (review of PR #67, n2): no sheet part of any
+    /// fixture has a cell naming another row, checked on each part on its
+    /// own (so an earlier block of another kind cannot hide it).
+    #[test]
+    fn no_fixture_sheet_has_a_row_mismatch() {
+        fn collect(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    collect(&p, out);
+                } else if p.extension().is_some_and(|x| x == "xlsx" || x == "xlsm") {
+                    out.push(p);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference");
+        let mut files = Vec::new();
+        collect(&root.join("fixtures/xlsx"), &mut files);
+        collect(&root.join("round_trip_corpus"), &mut files);
+        let mut sheets = 0;
+        for f in &files {
+            let Ok(pkg) = ooxml_core::Package::from_bytes(std::fs::read(f).unwrap()) else { continue };
+            for part in pkg.part_names().filter(|n| (n.contains("worksheets/") || n.contains("macrosheets/")) && n.ends_with(".xml")) {
+                let mut c = Census::default();
+                let _ = scan_sheet(&pkg.read_part(part).unwrap(), part, 0, &HashSet::new(), &mut c);
+                assert!(!matches!(c.block, Some(EditBlock::RowMismatch { .. })), "{} {part}: {:?}", f.display(), c.block);
+                sheets += 1;
+            }
+        }
+        assert!(sheets >= 60, "{sheets} sheet parts checked");
+    }
+
+    fn scan(body: &str, dynamic: &[u32]) -> (Census, Result<(), String>) {
+        let mut c = Census::default();
+        let xml = format!("<worksheet {NS}><sheetData>{body}</sheetData></worksheet>");
+        let r = scan_sheet(xml.as_bytes(), "s.xml", 0, &dynamic.iter().copied().collect(), &mut c);
+        (c, r)
+    }
+
+    #[test]
+    fn formula_cells_and_kinds() {
+        let (c, r) = scan(
+            r#"<row r="1"><c r="A1"><f>B1&amp;"x"</f><v>1</v></c><c r="B1" t="str"><f t="shared" ref="B1:B3" si="0">A1+1</f><v>x</v></c><c r="C1" cm="1"><f t="array" ref="C1:C4">SEQUENCE(4)</f><v>1</v></c><c r="D1" t="e"><f>SEQUENCE(9)</f><v>#SPILL!</v></c></row><row r="2"><c r="B2"><f t="shared" si="0"/></c><c r="E2" vm="1"><v>0</v></c></row>"#,
+            &[1],
+        );
+        r.unwrap();
+        assert!(c.block.is_none());
+        let a1 = c.get(c.at(0, CellIndex::parse("A1").unwrap()).unwrap()).unwrap();
+        assert_eq!(a1.text, "B1&\"x\"");
+        assert!(a1.has_cache);
+        let b1 = c.get(c.at(0, CellIndex::parse("B1").unwrap()).unwrap()).unwrap();
+        assert_eq!(b1.kind, FKind::Shared { si: 0, master: true });
+        let b2 = c.get(c.at(0, CellIndex::parse("B2").unwrap()).unwrap()).unwrap();
+        assert_eq!(b2.kind, FKind::Shared { si: 0, master: false });
+        assert!(!b2.has_cache);
+        assert!(c.get(c.at(0, CellIndex::parse("C1").unwrap()).unwrap()).unwrap().dynamic);
+        assert!(c.get(c.at(0, CellIndex::parse("D1").unwrap()).unwrap()).unwrap().spill_error);
+        assert!(c.vm_cells.contains(&(0, CellIndex::parse("E2").unwrap())));
+        assert_eq!(c.result_anchor(0, CellIndex::parse("C3").unwrap()), c.at(0, CellIndex::parse("C1").unwrap()));
+    }
+
+    #[test]
+    fn blocks() {
+        let (c, _) = scan(r#"<row r="1"><c r="A1" cm="2"><f t="array" ref="A1">1</f></c></row>"#, &[1]);
+        assert!(matches!(c.block, Some(EditBlock::UnknownCellMetadata { .. })));
+        let (c, _) = scan(r#"<row r="1"><c r="A1" cm="1"><v>1</v></c></row>"#, &[1]);
+        assert!(matches!(c.block, Some(EditBlock::UnknownCellMetadata { .. })), "cm without f");
+        let (c, _) = scan(r#"<row><c><f>1</f></c></row>"#, &[]);
+        assert!(matches!(c.block, Some(EditBlock::MissingReference { .. })));
+        // F-8: a cell naming another row, with or without a formula
+        let (c, _) = scan(r#"<row r="1"><c r="A1"><v>1</v></c><c r="B2"><f>A1*2</f></c></row>"#, &[]);
+        assert!(matches!(&c.block, Some(EditBlock::RowMismatch { cell, row: 1, .. }) if cell == "B2"));
+        let (c, _) = scan(r#"<row r="3"><c r="A2"><v>1</v></c></row>"#, &[]);
+        assert!(matches!(c.block, Some(EditBlock::RowMismatch { row: 3, .. })), "values only");
+        let (c, _) = scan(r#"<row r="1"><c r="A1"><v>1</v></c></row><row r="2"><c r="B2"><f>A1*2</f></c></row>"#, &[]);
+        assert!(c.block.is_none(), "cells in their own rows");
+        let (c, _) = scan(r#"<row><c r="B2"><v>1</v></c></row>"#, &[]);
+        assert!(c.block.is_none(), "a row without r cannot disagree (Phase0's MissingReference covers it)");
+        // row/@r read like the row index reads it (review of PR #67, M1, m1)
+        for r in [" 1", "\t1", "1 ", "\n1\r"] {
+            let (c, _) = scan(&format!(r#"<row r="{r}"><c r="A1"><v>1</v></c><c r="B2"><f>A1*2</f></c></row>"#), &[]);
+            assert!(matches!(&c.block, Some(EditBlock::RowMismatch { cell, row: 1, .. }) if cell == "B2"), "row r={r:?}: {:?}", c.block);
+        }
+        let (c, _) = scan(r#"<row r=" 2 "><c r="B2"><f>1</f></c></row>"#, &[]);
+        assert!(c.block.is_none(), "padded row number, cell in its own row");
+        let (c, _) = scan(r#"<row r="0"><c r="A1"><v>1</v></c></row>"#, &[]);
+        assert!(c.block.is_none(), "row 0 is the row index's BadRowR for that sheet, not a mismatch");
+        let (c, _) = scan(r#"<row><c><v>1</v></c></row>"#, &[]);
+        assert!(c.block.is_none(), "no formulas: only that sheet's own edits are refused (Phase0)");
+        let mut c = Census::default();
+        let xml = format!("<worksheet {NS}><f>1</f></worksheet>");
+        assert!(scan_sheet(xml.as_bytes(), "s", 0, &HashSet::new(), &mut c).is_err());
+    }
+
+    #[test]
+    fn metadata() {
+        let xml = r#"<metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="2"><metadataType name="XLRICHVALUE"/><metadataType name="XLDAPR"/></metadataTypes><futureMetadata name="XLDAPR" count="2"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk><bk><extLst><ext uri="x"><xda:dynamicArrayProperties fDynamic="0"/></ext></extLst></bk></futureMetadata><cellMetadata count="3"><bk><rc t="2" v="0"/></bk><bk><rc t="2" v="1"/></bk><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>"#;
+        assert_eq!(dynamic_array_cms(xml.as_bytes()).unwrap(), HashSet::from([1]));
     }
 }

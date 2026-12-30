@@ -60,21 +60,21 @@ fn every_xlsx_package_splits_a_large_sheet() {
         ("Workbook::fork", Workbook::from_package(Package::from_bytes(base.clone()).unwrap()).unwrap().fork()),
     ];
     for (path, mut wb) in books {
-        assert!(splits(&mut wb.ts_pkg_mut(), SHEET, &body), "{path}");
+        assert!(splits(wb.ts_pkg_mut(), SHEET, &body), "{path}");
     }
     let mut empty = Workbook::new_empty_at(time).unwrap();
     empty.add_sheet("S", 0).unwrap();
     let part = empty.ts_sheets()[0].ts_part().clone().unwrap();
-    assert!(splits(&mut empty.ts_pkg_mut(), &part, &body), "Workbook::new_empty_at");
+    assert!(splits(empty.ts_pkg_mut(), &part, &body), "Workbook::new_empty_at");
 
     let mut shadow = Inner::open(base.clone()).unwrap();
-    assert!(splits(&mut shadow.shadow_mut().ts_pkg_mut(), SHEET, &body), "Journal shadow at open");
+    assert!(splits(shadow.shadow_mut().ts_pkg_mut(), SHEET, &body), "Journal shadow at open");
     let mut replayed = Inner::open(base.clone()).unwrap();
     replayed.rebuild().unwrap();
-    assert!(splits(&mut replayed.shadow_mut().ts_pkg_mut(), SHEET, &body), "Journal shadow after a replay (recover)");
+    assert!(splits(replayed.shadow_mut().ts_pkg_mut(), SHEET, &body), "Journal shadow after a replay (recover)");
     let mut saved = Inner::open(base.clone()).unwrap();
     saved.save().unwrap();
-    assert!(splits(&mut saved.shadow_mut().ts_pkg_mut(), SHEET, &body), "Journal shadow after a save (rebased)");
+    assert!(splits(saved.shadow_mut().ts_pkg_mut(), SHEET, &body), "Journal shadow after a save (rebased)");
 }
 
 fn edit(wb: &mut Workbook, row: u32, value: f64) {

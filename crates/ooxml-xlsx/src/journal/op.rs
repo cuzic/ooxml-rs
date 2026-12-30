@@ -1140,22 +1140,6 @@ pub fn array_range(at: CellIndex, rows: u32, cols: u32) -> crate::CellRange {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn typed_temporal_calls_write_content_and_number_format_fields() {
-        let date = ExcelDateTime::from_ymd(2026, 12, 1).unwrap();
-        for call in [
-            CellCall::DateTimeKind(date, DateKind::Date),
-            CellCall::Duration(25.0 / 24.0),
-        ] {
-            assert_eq!(fields(&call), &[Field::Content, Field::Style(StyleGroup::NumFmt)]);
-        }
-    }
-}
-
 // ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
 #[cfg(feature = "test-support")]
 impl OpInput {
@@ -1282,5 +1266,21 @@ impl<S> NameEdit<S> {
     #[doc(hidden)]
     pub fn ts_new(name: String, formula: String, scope: Option<S>, comment: Option<String>, hidden: Option<bool>, clear_comment: bool) -> Self {
         Self { name, formula, scope, comment, hidden, clear_comment }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_temporal_calls_write_content_and_number_format_fields() {
+        let date = ExcelDateTime::from_ymd(2026, 12, 1).unwrap();
+        for call in [
+            CellCall::DateTimeKind(date, DateKind::Date),
+            CellCall::Duration(25.0 / 24.0),
+        ] {
+            assert_eq!(fields(&call), &[Field::Content, Field::Style(StyleGroup::NumFmt)]);
+        }
     }
 }

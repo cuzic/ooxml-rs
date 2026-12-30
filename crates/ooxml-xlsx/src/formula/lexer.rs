@@ -554,6 +554,32 @@ pub(crate) fn render_area(a: &Area) -> String {
     }
 }
 
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Token {
+    #[doc(hidden)]
+    pub fn ts_kind(&self) -> &TokKind {
+        &self.kind
+    }
+    #[doc(hidden)]
+    pub fn ts_kind_mut(&mut self) -> &mut TokKind {
+        &mut self.kind
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl RefTok {
+    #[doc(hidden)]
+    pub fn ts_prefix(&self) -> &Prefix {
+        &self.prefix
+    }
+    #[doc(hidden)]
+    pub fn ts_prefix_mut(&mut self) -> &mut Prefix {
+        &mut self.prefix
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -654,31 +680,5 @@ mod tests {
                 k => panic!("{s}: {k:?}"),
             }
         }
-    }
-}
-
-// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
-#[cfg(feature = "test-support")]
-impl Token {
-    #[doc(hidden)]
-    pub fn ts_kind(&self) -> &TokKind {
-        &self.kind
-    }
-    #[doc(hidden)]
-    pub fn ts_kind_mut(&mut self) -> &mut TokKind {
-        &mut self.kind
-    }
-}
-
-// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
-#[cfg(feature = "test-support")]
-impl RefTok {
-    #[doc(hidden)]
-    pub fn ts_prefix(&self) -> &Prefix {
-        &self.prefix
-    }
-    #[doc(hidden)]
-    pub fn ts_prefix_mut(&mut self) -> &mut Prefix {
-        &mut self.prefix
     }
 }
