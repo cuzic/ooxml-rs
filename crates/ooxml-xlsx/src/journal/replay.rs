@@ -22,7 +22,7 @@ pub(super) struct Mark {
     pub(super) next_seq: u64,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Tests only: the `max_part_bytes` of every shadow `open_shadow` builds (`None`: the default).
     pub(crate) static SHADOW_MAX_PART_BYTES: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
@@ -35,7 +35,7 @@ impl Journal {
     /// `ArchiveId` (ADR-0032 §3). `open` and replay both use it, so a replayed shadow cannot
     /// differ in policy, and its parts have the source ids the text memo holds.
     pub(super) fn open_shadow(base: &Arc<[u8]>, id: ooxml_core::ArchiveId) -> Result<Workbook> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let options = {
             let mut options = ooxml_core::ParseOptions::default();
             if let Some(limit) = SHADOW_MAX_PART_BYTES.get() {
@@ -46,7 +46,7 @@ impl Journal {
             }
             options
         };
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let options = ooxml_core::ParseOptions::default();
         let mut shadow = Workbook::from_package(ooxml_core::Package::from_bytes_under(base.clone(), options, id)?)?;
         Self::configure_shadow(&mut shadow);
@@ -214,8 +214,8 @@ impl Journal {
         self.next_seq = mark.next_seq;
         self.stale = None;
         // mutant: the shadow is kept after a failed call (round 2 M4)
-        #[cfg(test)]
-        if self.structural_mutant() == Some(super::tests::structural::StructuralMutant::NoRecover) {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.structural_mutant() == Some(super::structural::StructuralMutant::NoRecover) {
             return JournalError::Internal { seq, source };
         }
         match self.replay() {
@@ -262,12 +262,12 @@ impl Journal {
     }
 
     fn replay_inner(&mut self) -> Result<()> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let stats = self.stats.clone();
         // under the Base's id, so the text memo's entries hold for the fresh shadow (ADR-0032 §3)
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let id = if crate::mutant_hooks::on(crate::mutant_hooks::Hook::ReplayUnderFreshArchiveId) { ooxml_core::ArchiveId::fresh() } else { self.base.1 };
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let id = self.base.1;
         let mut fresh = Journal::open_shadow(&self.base.0, id)?;
         fresh.text_memo = std::mem::take(&mut self.shadow.text_memo);
@@ -293,12 +293,12 @@ impl Journal {
         self.quiet_keys = false;
         self.tracked.clear();
         self.seed_keys(true);
-        #[cfg(all(test, feature = "fault-injection"))]
+        #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
         {
             self.shadow.fault = self.replay_fault.take();
         }
         let r = self.replay_log();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             self.stats = stats;
         }
@@ -310,9 +310,9 @@ impl Journal {
             JournalError::Op(e) | JournalError::Internal { source: e, .. } => e,
             other => Error::Malformed(format!("replay: {other:?}")),
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let n = self.log.len() - usize::from(self.is_mutant(super::commit::SaveMutant::RecoveryDropsLastOp) && !self.log.is_empty());
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let n = self.log.len();
         for i in 0..n {
             let logged = self.log[i].clone();
@@ -343,7 +343,7 @@ impl Journal {
                 format!("{:?}", logged.op),
                 "a replayed op is logged as it was"
             );
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             drop(acc.op);
             self.r2(&input, &acc.targets, acc.snapshot_failed, logged.seq, acc.style_sensitive)
                 .map_err(as_error)?;

@@ -207,7 +207,7 @@ fn known_ids(pkg: &Package) -> Result<HashSet<String>> {
     Ok(ids)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Tests: a Journal copy (`Record`) draws its GUIDs from the workbook's state, so a twin
     /// Journal that appends the same copy to the same state (oracles 7, 8, 13, 14) draws the
@@ -216,17 +216,17 @@ thread_local! {
 }
 
 /// Turns [`STATE_GUIDS`] on for a twin oracle and back to what it was on drop.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) struct StateGuids(bool);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl StateGuids {
     pub(crate) fn on() -> Self {
         Self(STATE_GUIDS.replace(true))
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Drop for StateGuids {
     fn drop(&mut self) {
         STATE_GUIDS.set(self.0);
@@ -234,11 +234,11 @@ impl Drop for StateGuids {
 }
 
 fn random_bytes(_wb: &Workbook, _attempt: u32) -> Result<[u8; 16]> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(source) = _wb.comment_random {
         return Ok(source());
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let crate::workbook::GuidSource::Record(log) = &_wb.guid_source
         && STATE_GUIDS.with(std::cell::Cell::get)
     {

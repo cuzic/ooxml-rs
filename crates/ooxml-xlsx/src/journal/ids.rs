@@ -85,7 +85,7 @@ impl IdCounter {
     }
 
     /// Test hook of `TruncMutant::RollsBackIdCounter`: gives `n` ids back.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn give_back(&mut self, n: u64) {
         self.next -= n;
     }

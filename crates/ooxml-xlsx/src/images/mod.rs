@@ -660,7 +660,7 @@ pub(crate) fn note_shape_numbers(wb: &mut Workbook, sheet: &str) -> Result<(u32,
 /// `workbook_diff` covers that), each worksheet's drawing and the next shape id, the next numbered
 /// part names of drawings, media and charts, and the next relationship id of
 /// each drawing. Nothing is changed.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn allocator_probe(wb: &mut Workbook) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();

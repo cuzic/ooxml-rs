@@ -84,16 +84,16 @@ pub(super) struct StyleComparison {
     different_pairs: HashSet<(u32, u32)>,
     components: [StyleClasses<Tree>; 3],
     parents: StyleClasses<CalcXf>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     resolutions: usize,
 }
 
 impl StyleComparison {
     pub(super) fn reset(&mut self) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let resolutions = self.resolutions;
         *self = Self::default();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             self.resolutions = resolutions;
         }
@@ -172,7 +172,7 @@ impl StyleComparison {
 
     fn class(&mut self, lookup: Option<&StyleLookup<'_>>, index: u32) -> Option<usize> {
         *self.by_index.entry(index).or_insert_with(|| {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 self.resolutions += 1;
             }

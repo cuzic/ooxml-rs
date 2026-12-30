@@ -218,7 +218,7 @@ fn scan(part: &str, bytes: &[u8], kind: PartKind, name: &str, edit: Option<&Pref
 /// `perchar(value)`, whatever the neighbours of a value in the raw part are
 /// (`fold` of one character is `perchar` of it, up to `ς`: tested for every
 /// character). The raw text can only contain more than any one value.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn cannot_mention(bytes: &[u8], name: &str) -> bool {
     Needle::new(name).part_cannot_mention(bytes)
 }
@@ -228,7 +228,7 @@ pub(super) fn cannot_mention(bytes: &[u8], name: &str) -> bool {
 /// delimiter. `None`: nothing to search for, nothing is skipped.
 pub(super) struct Needle {
     run: Option<String>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     name: String,
 }
 
@@ -245,7 +245,7 @@ impl Needle {
             .map(str::to_owned);
         Needle {
             run,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             name: name.to_owned(),
         }
     }
@@ -253,7 +253,7 @@ impl Needle {
     /// `true` only if no text or attribute value of this raw part can satisfy
     /// `mentions_prefix(value, name)`.
     pub(super) fn part_cannot_mention(&self, bytes: &[u8]) -> bool {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(answer) = prefilter_mode::answer(bytes, &self.name) {
             return answer;
         }
@@ -262,16 +262,16 @@ impl Needle {
             return false;
         }
         let Ok(text) = std::str::from_utf8(bytes) else { return false };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let hazards = prefilter_mode::MODE.get() != prefilter_mode::Mode::IgnoresHazards;
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let hazards = true;
         if hazards && has_markup_hazard(text) {
             return false;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let split = prefilter_mode::MODE.get() != prefilter_mode::Mode::IgnoresSplitText;
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let split = true;
         if split && has_text_before_a_child(text) {
             return false;
@@ -285,7 +285,7 @@ impl Needle {
     /// (such a prefix is `fold(a) == fold(name)`, `a` the prefix text with its
     /// quotes undone: it holds every run of `perchar(name)`).
     pub(super) fn text_cannot_mention(&self, text: &str) -> bool {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(answer) = prefilter_mode::answer(text.as_bytes(), &self.name) {
             return answer;
         }
@@ -376,7 +376,7 @@ fn has_markup_hazard(text: &str) -> bool {
 /// when it fails; that holds the literal marker too. A part that is not UTF-8
 /// (a UTF-16 BOM included: 0xFE and 0xFF never occur in UTF-8) is parsed.
 pub(super) fn part_lacks_markers(bytes: &[u8], markers: &[&str]) -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if prefilter_mode::MARKERS_OFF.get() {
         return false;
     }
@@ -386,7 +386,7 @@ pub(super) fn part_lacks_markers(bytes: &[u8], markers: &[&str]) -> bool {
 
 /// Test switches for the prefilter: off (the reference), and two mutants that
 /// look for fewer spellings than `mentions_prefix` accepts.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod prefilter_mode {
     use std::cell::Cell;
 

@@ -34,9 +34,9 @@ impl Journal {
         // and only a formula cell holding a cache asks the mask. A first pass
         // that stops at that ask serves every other range without them.
         let mut asked = false;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let skip_probe = self.norm_mutant() == Some(super::normalized::NormMutant::ReadAlwaysInputs);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let skip_probe = false;
         if !skip_probe {
             let first = self.shadow.worksheet_by_index(sheet).and_then(|mut worksheet| {
