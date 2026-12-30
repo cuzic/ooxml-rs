@@ -68,7 +68,7 @@ converged: **yes**。行全体・列全体の参照は、F/X/U/E と同じ規則
   ただし、spike をやり直すときは `F1.Value2`（移動後は空なので 0、従っていれば 1）も出すと、それだけで判定できる。
 - § 1.4 L92 の「or the translator or meets `NameCollision`」は、語が抜けている（「or the translator meets」）。
   また、Why 列は upstream の `translate == true` の話だけなので、`translate == false` の `Lex` が拒否される理由（文字列を書き換えられない）を 1 句足すとよい。
-- Test oracles 1 は、`ImplicitIntersection` で拒否される名前付きケースを挙げている。draft 8 で E に変わった c11b E2 と、c25–c27 の E の 9 件も、
+- Test oracles 1 は、`ImplicitIntersection` で拒否される名前付きケースを挙げている。draft 8 で E に変わった c11b E2 と、c25–c27 の E の 10 件も、
   `PartialReference` で拒否されるケースとして同じように挙げると、実装者が c11b を draft 7 の U のまま書く取り違えを防げる。
 
 ## 判定
