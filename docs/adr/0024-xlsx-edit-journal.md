@@ -1721,7 +1721,8 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   across sheets stay in Part B. Q3 gets a row **"move within a sheet (ADR-0041)"**: h1 keep, h2 keep,
   h3 drop for formulas (the cached `<v>` and `t` that ADR-0003 strips for a formula write), keep for
   constants, h4 keep, h5 notes and hyperlinks move with the cell and DV/CF membership stays with the
-  position, h6 drop (written as own formulas). `cm`/`vm` stay with the cell (h1). Q3's reason holds:
+  position, h6 drop (written as own formulas). `cm`/`vm` (h3) do not arise: ADR-0041 refuses a
+  move whose block holds a `vm` cell or a `cm` (array) formula. Q3's reason holds:
   the source positions outside the destination are emptied, so no hidden data is duplicated into a
   second identity. §5.6 gets a row **"move within a sheet: as copy + clear at the source positions
   outside the destination; row and column ids unchanged"**. The op is epoch-closing (ADR-0041 § 3)

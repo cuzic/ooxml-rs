@@ -1,6 +1,6 @@
 # ADR-0041 — Move a block of cells (`move_range`, ADR-0024 P6)
 
-- Status: **Proposed** (2026-12-30, draft 6: the owner's answers of 2026-12-30, Q1 = (B) and Q2 = (A), and the Excel spike of § 2.6)
+- Status: **Proposed** (2026-12-30, draft 7 after `0041-opus-review-round6.md`: the owner's answers of 2026-12-30, Q1 = (B) and Q2 = (A), and the Excel spike of § 2.6)
 - Date: 2026-12-30
 - Repository baseline: `3f7df7fd`
 - Tracks [#876](https://github.com/cuzic/ooxml-rs/issues/876) (openpyxl compat M3, unit 8 "MR").
@@ -82,10 +82,11 @@ as Excel's cut does (references follow the cells they name); with `translate == 
 | `S ∪ D` intersects an array formula's or data table's `ref`, or a spill range | the group would be split |
 | `S ∪ D` intersects a table (`ref` of any table part) | table header cells must equal the column names |
 | `S ∪ D` intersects a pivot table's `location/@ref` | as ADR-0018 G1 refuses an edit that crosses a pivot table (L52) |
+| a cell of `S ∪ D` has `vm` (a rich value) | as a write to it (ADR-0003 `RichValueCell`) |
 | a cell of `S ∪ D` has a threaded comment | the threaded comment's person and reply parts are not moved by this op |
 | a hyperlink `ref` of more than one cell intersects `S ∪ D` | it would have to be split |
 | a shared-formula group intersects `S ∪ D` and the hand-off (ADR-0003 §4.2, `edit.rs` L138) cannot expand it | as a write to a member would refuse |
-| a reference in a rewritten place is **partial with an edge inside** (§ 2.1 rule E) | Excel rewrites such a reference by rules we do not reproduce (§ 2.6) |
+| a reference in a rewritten place is **partial with an edge inside** (§ 2.1 rule E) or under **implicit intersection** (rule I) | Excel rewrites such a reference by rules we do not reproduce (§ 2.6) |
 | a range or cell attribute (rule R-attr of § 2.2) would become `#REF!` | the attribute cannot hold `#REF!` |
 | a place of § 2.2 marked XX holds content on the moved sheet, or a place marked X would change | as ADR-0018 G1 |
 | `translate == true` and a translated reference leaves the sheet (`OffSheet`), or the translator cannot lex the formula (`Lex`) or meets `NameCollision` (`formula/translate.rs` L12–17) | upstream raises `TranslatorError` above and left, and writes `A1048577` below and right: a known difference |
@@ -121,14 +122,27 @@ A reference `R` (a cell or a rectangle, on the moved sheet) in a rewritten place
 
 | Rule | When | Result | Excel (§ 2.6) |
 |---|---|---|---|
-| **F** follow | `R ⊆ S` | `R + off`, `$` marks kept | 217 / 217 random; c1, c2, c7, c11, c12 |
-| **X** overwritten | `R ⊆ D` and `R ∩ S = ∅` | `#REF!` (the token, sheet prefix kept as Excel writes it: `S!#REF!` in a name) | 133 / 133; c4, c5, c6, c8 |
+| **F** follow | `R ⊆ S` (and rule I does not apply) | `R + off`, `$` marks kept | 217 / 217 random; c1 (E1–E3, E5), c2, c7, c11, c12, c18 `INDEX`, c22 |
+| **X** overwritten | `R ⊆ D` and `R ∩ S = ∅` (and rule I does not apply) | `#REF!`; a sheet-prefixed reference keeps its prefix (`S!#REF!`, in names and in formulas on other sheets) | 133 / 133; c4, c5, c6, c8, c23 |
 | **U** unchanged | `R ∩ (S ∪ D) = ∅`, or none of `R`'s four edge lines lies wholly in `S ∪ D` | `R` | 5949 / 5949 disjoint; 7791 / 7791 partial without an edge inside |
 | **E** refuse | otherwise: `R` meets `S ∪ D`, is neither F nor X, and its top row, bottom row, left column or right column (each across all of `R`) lies wholly in `S ∪ D` | `MoveRefused { reason: PartialReference }` | Excel changed 1016 of these 2710 and kept 1694, by rules that also depend on the direction of the move (c3, c4 `H7`) |
 
 An edge line is the set of cells of `R` in its first row, last row, first column or last column. A
-single cell is F, X or U. A whole-row or whole-column reference (`A:A`, `2:2`) is the rectangle it
-denotes (c11, c15). Rule E covers the cases where Excel extends or shrinks a range whose end moved
+single cell is F, X or U. A **whole-row or whole-column reference** (`A:A`, `2:4`, and `A1:A1048576`,
+which Excel writes as `A:A`) is F when it lies in `S` (c11, c15, c20) and otherwise U, never E: Excel
+kept every one of the 181 such references that the rule above would class E, and `SUM(A:A)` with
+`A1:A3 → C1` (c24, `spikes/adr-0041/fit3.py`).
+
+**I — implicit intersection (refuse).** In a cell formula that is not an array formula (no
+`t="array"`, no `cm`), and in a CF or DV formula other than a list validation's source, a multi-cell
+reference that meets `S ∪ D` and is not a whole argument at one of these **verified range
+parameters** refuses (`ImplicitIntersection`): `SUM` (any argument), `SUMPRODUCT` (any), `INDEX` (1st),
+`MATCH` (2nd), `VLOOKUP` (2nd), `ROWS` (1st). Excel evaluates such a reference by implicit
+intersection (its `Formula2` shows `@A1:B1`) and rewrites it only in some cases: `=A1:B1` in E4 stays
+while `=A1:A2` in E2 becomes `=C5:C6` (c1, c18), and `=ABS(A1:A2)` in E8 stays (c22). A function or
+parameter is added to the list only after a spike; adding one changes only refused moves. Defined
+names, chart and other R-f places outside cells are reference contexts and do not take rule I
+(c8 `nmA`, c12). Rule E covers the cases where Excel extends or shrinks a range whose end moved
 (`SUM(A1:A10)`, `A10 → A12` gives `SUM(A1:A12)` in Excel) and where it trims an edge it overwrote
 (`SUM(F6:G6)` gives `SUM(G6:G6)`): a later ADR can accept them with Excel's rule, which changes only
 refused moves.
@@ -147,9 +161,12 @@ ADR-0018 §2.2 requires one rule per registry row and operation. The move column
 - **R-a**: the same, anchored: a formula stored relative to a range's first cell (CF, DV, table
   column formulas) is rewritten **as text, once**, relative to that anchor, as Excel does: `=A1>0` on
   `H1:H10` becomes `=C1>0` when only `A1` moves to `C1` (c9b, c9c, c9d, c10). There is no per-cell rule:
-  the cells of the range after the first read the shifted positions, as in Excel.
-- **R-n**: a defined name: as R-f, but a reference that is relative on either axis is left unchanged,
-  as Excel does (`=S!B2`, `=S!$A1`, `=S!A$1:B$2` stay; c8, c14, c16). The built-in names follow R-n
+  the cells of the range after the first read the shifted positions, as in Excel (c9b, c9c: `A1:A5`
+  or only `A1` moved, and the rule on `H1:H10` reads column C everywhere).
+- **R-n**: a defined name: as R-f, but a reference that is relative on either axis of either endpoint
+  (`=S!B2`, `=S!$A1`, `=S!A$1:B$2`, `=S!$A$1:B2`) is left unchanged, as Excel does (c8, c14, c16). A cell
+  that reads a moved cell through such a name keeps reading the old position, as in Excel (the name's
+  text is Excel's; the cell's reading is the name's). The built-in names follow R-n
   (Excel moves `Print_Area` with the block, c16, c17) except `_xlnm._FilterDatabase`, which stays with
   the autofilter (P).
 - **R-attr**: a range or cell attribute: F gives `R + off`; X refuses (the attribute cannot hold
@@ -165,7 +182,7 @@ ADR-0018 §2.2 requires one rule per registry row and operation. The move column
 | L2 | C | `spans` as a cell write sets it |
 | L3 | C | |
 | L4 | R-f | in `S`: § 2.3; in `D \ S`: overwritten; shared groups: § 2.4 |
-| L5 | P | array and data-table `ref` meeting `S ∪ D` refuse (§ 1.4); shared `ref` by § 2.4 |
+| L5 | P (shared `ref` by § 2.4) | array and data-table `ref` meeting `S ∪ D` refuse (§ 1.4) |
 | L6 | R-attr | a data table's input cell that moves follows it; one overwritten refuses |
 | L7 | C | as a cell write |
 | L8–L11 | P | |
@@ -179,7 +196,8 @@ ADR-0018 §2.2 requires one rule per registry row and operation. The move column
 | L20 | `xm:sqref` P; `xm:f` R-a | |
 | L21 | `xm:f` (data, date axis) R-f; host `xm:sqref` P | |
 | L22–L26 | P | |
-| L27–L30 | XX | as G1 (0–6 in the corpus) |
+| L27–L29 | XX | as G1 (0–1 in the corpus) |
+| L30 | anchors P; `@linkedCell`, `@listFillRange` X | a control or OLE object elsewhere does not block a move; one whose linked cell or list would change refuses |
 | L31 | XX | as ADR-0018 §2.4 |
 | L32 | R-n | |
 | L33 | – | |
@@ -193,7 +211,7 @@ ADR-0018 §2.2 requires one rule per registry row and operation. The move column
 | L44 | P | |
 | L45 | P | |
 | L46, L47 | R-f | chart series follow (c12) |
-| L48 | R-f | |
+| L48 | X | as every other operation: no `cx:f` rewriter |
 | L49 | K | |
 | L50 | R-attr | |
 | L51 | – | |
@@ -254,9 +272,11 @@ calc invalidation is ADR-0018 §3.7's (§ 1.5).
 
 `spikes/adr-0041/` (Excel M365 on the project's Windows VM, COM `Range.Cut(Destination)`):
 
-- `mvspike.ps1`, `mvspike3.ps1`, `mvspike4.ps1`: named cases c1–c17 (cell formulas, other sheets,
-  3-D, names, CF, DV, chart series, whole columns and rows, mixed `$`, `Print_Area`, hyperlinks);
-  results in `*.out`.
+- `mvspike.ps1`, `mvspike3.ps1` to `mvspike7.ps1`: named cases c1–c24 (cell formulas, other sheets,
+  3-D, names, CF, DV, chart series, whole columns and rows, mixed `$`, `Print_Area`, hyperlinks,
+  implicit intersection, `#REF!` across sheets); results in `*.out`.
+- `gen3.py`, `mvspike3r.ps1`, `fit3.py`: 120 random moves × 28 whole-row and whole-column references
+  (`cases3.txt`, `out3.txt`): F, U and the whole-row/column rule match Excel on all 3,360.
 - `gen.py`, `mvspike2.ps1`, `fit.py`, `fit2.py`: 240 random moves on a 12 × 12 grid (blocks up to 3 × 3,
   offsets up to 4 rows and 3 columns, a third of them diagonal), 70 random range references each
   (16,800 references; `cases.txt`, `out2.txt`). `fit2.py` checks rules F, X and U against every
@@ -310,9 +330,10 @@ and u20's `KNOWN_UNSUPPORTED`.
 ### 5. Errors
 
 `Error::MoveRefused { reason }` with `reason` one of `OutOfSheet`, `Merge`, `Array`, `Table`, `Pivot`,
-`ThreadedComment`, `MultiCellHyperlink`, `SharedFormula`, `PartialReference`, `AttributeRef`,
+`RichValue`, `ThreadedComment`, `MultiCellHyperlink`, `SharedFormula`, `PartialReference`,
+`ImplicitIntersection`, `AttributeRef`,
 `OffSheet`, `Lex`, `NameCollision`, each carrying the first offending range or place (for
-`PartialReference` and `AttributeRef`: the registry row, the part and the reference). The errors of
+`PartialReference`, `ImplicitIntersection` and `AttributeRef`: the registry row, the part and the reference). The errors of
 1.4's last paragraphs (including ADR-0018's `UnrewritableReference` and X/XX refusals) pass through
 unchanged. The Python binding maps it to `RefusedError` kind `("move", reason)`.
 
@@ -327,7 +348,7 @@ keep everything with the cell. ADR-0024 gets a post-acceptance note (in this PR)
 - a Q3 row "move within a sheet (ADR-0041)": h1, h2, h4 keep; h3 drop for formulas (what ADR-0003
   strips for a formula write: the cached `<v>` and `t`), keep for constants; h5: notes and hyperlinks
   move with the cell, DV/CF membership stays with the position; h6 drop (written as own formulas).
-  `cm`/`vm` stay (h1); a `cm` formula is an array and is refused anyway (1.4);
+  `cm`/`vm` (h3 in Q3) do not arise: a `vm` cell and a `cm` (array) formula in `S ∪ D` refuse (1.4);
 - a §5.6 row "move within a sheet: as copy + clear at `S \ D`, ids of rows and columns unchanged";
 - on the P6 row: only the within-sheet move leaves Part B.
 
@@ -340,7 +361,8 @@ Copies keep the current Q3 row.
    hyperlink) built in the test, with references elsewhere rewritten by § 2.1 written independently in
    the test; **the spike's 16,800 references** (`spikes/adr-0041/cases.txt`, `out2.txt`) as a table:
    every F, X and U reference gives Excel's text, every E reference refuses `PartialReference`
-   byte-identical; the named cases c1–c17 as unit tests. `translate=True` formulas are also compared
+   byte-identical; the spike's 3,360 whole-row/column references likewise; the named cases c1–c24 as
+   unit tests (c1 E4, c18 and c22's `@` cases refuse `ImplicitIntersection`). `translate=True` formulas are also compared
    with openpyxl's `Translator` in the Python tests where § 2.3 agrees with it. Plus a table of cases
    over `S`/`D` shapes, each feature of 1.2 on a source cell, on a destination cell, and on both; each
    registry row of § 2.2 with R-f, R-a, R-n or R-attr has a case; every refusal of 1.4 byte-identical;
@@ -351,7 +373,8 @@ Copies keep the current Q3 row.
    formula and a name on another sheet that follow the block, a `#REF!` from an overwritten cell.
 3. Journal: § 3's generator, bisimulation and reach/coverage, with `OOXML_FULL_ORACLES=1` filtered by
    name as AGENTS.md says.
-4. A hand mutation per new branch (the overlap walk order, the hyperlink move, rules F, X and E, the
+4. A hand mutation per new branch (the overlap walk order, the hyperlink move, rules F, X, E and I, the
+   whole-row/column exception, the
    rewrite-before-translate order, the relative-name exception, each refusal).
 
 ## Delivery
