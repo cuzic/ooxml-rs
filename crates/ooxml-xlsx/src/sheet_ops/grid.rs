@@ -1384,6 +1384,8 @@ mod features;
 pub(crate) mod move_ref;
 mod move_range;
 #[cfg(test)]
+mod move_cases_tests;
+#[cfg(test)]
 mod move_vectors_tests;
 pub use move_range::MoveReport;
 mod row_move;

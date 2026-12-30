@@ -234,20 +234,22 @@ fn shared_formulas_keep_the_group_when_the_survivors_agree() {
     assert!(!text(&out, S1).contains("shared"), "{}", text(&out, S1));
 }
 
-#[test]
-fn notes_move_with_their_cells_and_overwritten_ones_go() {
-    const NOTES: &str = "xl/comments1.xml";
-    const VML: &str = "xl/drawings/vmlDrawing1.vml";
+const NOTES: &str = "xl/comments1.xml";
+const VML: &str = "xl/drawings/vmlDrawing1.vml";
+
+/// `two()` with a legacy note on each of `cells` (A1, C1).
+fn with_notes(cells: &[(&str, u32, u32, u32)]) -> Vec<u8> {
     const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     let shape = |row: u32, col: u32, id: u32| {
         format!("<v:shape id='_x0000_s{id}'><x:ClientData ObjectType='Note'><x:Anchor> 1, 21, 1, 31, 5, 22, 5, 32 </x:Anchor><x:Row> {row} </x:Row><x:Column> {col} </x:Column></x:ClientData></v:shape>")
     };
     let mut pkg = Package::from_bytes(two()).unwrap();
-    let comments = "<comments xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'><authors><author>A</author></authors><commentList>\
-        <comment ref='A1' authorId='0'><text><t>one</t></text></comment><comment ref='C1' authorId='0'><text><t>two</t></text></comment></commentList></comments>";
-    let vml = format!("<xml xmlns:v='urn:schemas-microsoft-com:vml' xmlns:x='urn:schemas-microsoft-com:office:excel'>{}{}</xml>", shape(0, 0, 1025), shape(0, 2, 1026));
+    let list: String = cells.iter().map(|(at, _, _, _)| format!("<comment ref='{at}' authorId='0'><text><t>note {at}</t></text></comment>")).collect();
+    let comments = format!("<comments xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'><authors><author>A</author></authors><commentList>{list}</commentList></comments>");
+    let shapes: String = cells.iter().map(|(_, r, c, id)| shape(*r, *c, *id)).collect();
+    let vml = format!("<xml xmlns:v='urn:schemas-microsoft-com:vml' xmlns:x='urn:schemas-microsoft-com:office:excel'>{shapes}</xml>");
     for (name, ct, bytes) in [
-        (NOTES, "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml", comments.to_owned()),
+        (NOTES, "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml", comments),
         (VML, "application/vnd.openxmlformats-officedocument.vmlDrawing", vml),
     ] {
         pkg.add_part(PartNameRequest::Exact(name.into()), ct, bytes.into_bytes()).unwrap();
@@ -256,15 +258,31 @@ fn notes_move_with_their_cells_and_overwritten_ones_go() {
     let rel = pkg.add_relationship(Some(S1), &format!("{REL}/vmlDrawing"), Target::Part(VML.into())).unwrap();
     let sheet = String::from_utf8(pkg.read_part(S1).unwrap()).unwrap().replace("</worksheet>", &format!("<legacyDrawing xmlns:r='{REL}' r:id='{rel}'/></worksheet>"));
     pkg.set_part(S1, sheet.into_bytes()).unwrap();
-    let input = pkg.to_bytes().unwrap();
+    pkg.to_bytes().unwrap()
+}
+
+#[test]
+fn notes_move_with_their_cells_and_overwritten_ones_go() {
+    let input = with_notes(&[("A1", 0, 0, 1025), ("C1", 0, 2, 1026)]);
     // A1 -> C1 overwrites the note at C1
     let (out, _) = moved(&input, "A1:A2", 0, 2, false);
     let notes = text(&out, NOTES);
-    assert!(notes.contains("ref='C1'") && notes.contains("one") && !notes.contains("two"), "{notes}");
+    assert!(notes.contains("ref='C1'") && notes.contains("note A1") && !notes.contains("note C1"), "{notes}");
     let vml = text(&out, VML);
     assert!(vml.contains("<x:Column> 2 </x:Column>") && !vml.contains("_x0000_s1026"), "{vml}");
     assert!(vml.contains("<x:Anchor> 3, 21, 1, 31, 7, 22, 5, 32 </x:Anchor>"), "{vml}");
     assert_ne!(part(&out, NOTES), part(&input, NOTES));
+}
+
+#[test]
+fn a_note_on_the_source_only_moves_and_one_on_the_destination_only_goes() {
+    let (out, _) = moved(&with_notes(&[("A1", 0, 0, 1025)]), "A1:A2", 0, 2, false);
+    let (notes, vml) = (text(&out, NOTES), text(&out, VML));
+    assert!(notes.contains("ref='C1'") && !notes.contains("ref='A1'"), "{notes}");
+    assert!(vml.contains("_x0000_s1025") && vml.contains("<x:Column> 2 </x:Column>"), "{vml}");
+    let (out, _) = moved(&with_notes(&[("C1", 0, 2, 1026)]), "A1:A2", 0, 2, false);
+    let (notes, vml) = (text(&out, NOTES), text(&out, VML));
+    assert!(!notes.contains("note C1") && !vml.contains("_x0000_s1026"), "{notes} {vml}");
 }
 
 /// An independent grid model: constants in A1:H8, formulas `=<cell>` in column K, a random move.
@@ -348,4 +366,50 @@ fn random_moves_match_a_grid_model() {
 
 fn common_full() -> bool {
     std::env::var_os("OOXML_FULL_ORACLES").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+const FEATURE_SRC: &str = "<c r='A1' s='3' t='inlineStr' xmlns:u='urn:u' u:flag='1'><is><r><rPr><b/></rPr><t>rich</t></r><r><t> text</t></r></is><u:extra a='1'/></c>";
+const FEATURE_DST: &str = "<c r='C1' s='5' t='inlineStr'><is><t>dst</t></is></c>";
+
+fn feature_book(source: bool, destination: bool) -> Vec<u8> {
+    let cells = format!("{}{}", if source { FEATURE_SRC } else { "" }, if destination { FEATURE_DST } else { "" });
+    let links = format!(
+        "<hyperlinks>{}{}</hyperlinks>",
+        if source { "<hyperlink ref=\"A1\" location=\"Data!E9\"/>" } else { "" },
+        if destination { "<hyperlink ref=\"C1\" location=\"Data!F9\"/>" } else { "" },
+    );
+    p1::book(&[("Data", &format!("<row r='1'>{cells}</row>"))], "", "")
+        .pipe_with_tail(&links)
+}
+
+trait Tail {
+    fn pipe_with_tail(self, tail: &str) -> Vec<u8>;
+}
+
+impl Tail for Vec<u8> {
+    fn pipe_with_tail(self, tail: &str) -> Vec<u8> {
+        let sheet = text(&self, S1).replace("</sheetData>", &format!("</sheetData>{tail}")).replace("<hyperlinks></hyperlinks>", "");
+        common::rebuild(&self, &[(S1, sheet.into_bytes())])
+    }
+}
+
+/// ADR-0041 § 1.2: the whole cell (style, strings, unknown attributes and children) and its
+/// hyperlink travel; the destination's own are gone, source only, destination only, or both.
+#[test]
+fn cell_features_travel_from_the_source_and_vanish_from_the_destination() {
+    for (source, destination) in [(true, false), (false, true), (true, true)] {
+        let (out, _) = moved(&feature_book(source, destination), "A1", 0, 2, false);
+        let sheet = text(&out, S1);
+        let label = format!("source={source} destination={destination}: {sheet}");
+        assert!(!sheet.contains("r='A1'") && !sheet.contains("r=\"A1\""), "{label}");
+        assert!(!sheet.contains("dst") && !sheet.contains("s='5'"), "{label}");
+        assert!(!sheet.contains("location=\"Data!F9\""), "{label}");
+        if source {
+            let moved_cell = FEATURE_SRC.replace("r='A1'", "r='C1'");
+            assert!(sheet.contains(&moved_cell), "{label}");
+            assert!(sheet.contains("<hyperlink ref=\"C1\" location=\"Data!E9\"/>"), "{label}");
+        } else {
+            assert!(!sheet.contains("r='C1'") && !sheet.contains("<hyperlink"), "{label}");
+        }
+    }
 }
