@@ -736,3 +736,10 @@ value rules, each citing upstream `src/<file>:<line>`) and `index.mjs` (`Documen
   (`start`, `end`, kashida…), `LineRuleType.EXACTLY`, `lineRule` without `line`, a measure string for
   `line` under `auto`, `firstLine` together with `hanging`, `underline.color`, font `name`/`hint`/
   `theme`, `NEXT_COLUMN`, more or fewer than one section.
+- **`TextRun.break` is capped at 100,000** (`INVALID_VALUE`, path `break`), checked before the loop.
+  One break is at least 31 bytes of plan, so more than 541,187 always exceeds the 16 MiB plan
+  limit; without a cap `break: 1e9` exhausts the heap before the plan exists. Upstream loops
+  without a cap and would also fail; the cap makes the refusal immediate and catchable.
+- **Empty `creator`/`lastModifiedBy`/`title`/`subject`/`keywords`/`description`** are left out of
+  the plan, so core.xml has no element (`properties.ts:182-203` tests truthiness). The exported
+  enum objects are frozen.

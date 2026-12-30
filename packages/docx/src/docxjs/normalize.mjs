@@ -88,6 +88,8 @@ function runProperties(o, api) {
   return rPr;
 }
 
+const MAX_BREAKS = 100_000;
+
 export function textRun(input) {
   const api = 'TextRun';
   const o = typeof input === 'string' ? { text: input } : options(api, input);
@@ -99,6 +101,8 @@ export function textRun(input) {
   if (o.break) {
     const n = o.break === true ? 1 : typeof o.break === 'number' || typeof o.break === 'string' ? Number(o.break) : NaN;
     check(Number.isFinite(n), api, 'break', o.break);
+    // M1: 1 break is >= 31 bytes of plan, so > 541,187 always exceeds the 16 MiB plan limit; refuse before the loop
+    check(n <= MAX_BREAKS, api, 'break', o.break);
     for (let i = 0; i < n; i++) inlines.push({ kind: 'break', type: 'line' });
   }
   // run.ts:206 (`children`) and 247 (`else if`): `children` wins over `text`
@@ -231,9 +235,12 @@ export function document(input) {
   });
   const props = {};
   // src/file/file.ts:230-232 (`??`, so null is "Un-named" too: m4); core-properties/properties.ts:182-203
-  props.creator = o.creator == null ? 'Un-named' : text(o.creator, api, 'creator');
-  props.lastModifiedBy = o.lastModifiedBy == null ? 'Un-named' : text(o.lastModifiedBy, api, 'lastModifiedBy');
-  for (const k of ['title', 'subject', 'keywords', 'description']) if (o[k] != null) props[k] = text(o[k], api, k);
+  // m1: core-properties/properties.ts:182-203 tests `if (options.creator)` etc., so "" writes no element
+  for (const k of ['creator', 'lastModifiedBy']) {
+    const v = o[k] == null ? 'Un-named' : text(o[k], api, k);
+    if (v !== '') props[k] = v;
+  }
+  for (const k of ['title', 'subject', 'keywords', 'description']) if (o[k] != null) { const v = text(o[k], api, k); if (v !== '') props[k] = v; }
   return { props, section: { ...sectionProperties(s.properties, api), blocks } };
 }
 

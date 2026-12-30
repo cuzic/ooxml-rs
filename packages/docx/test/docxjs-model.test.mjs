@@ -73,6 +73,18 @@ test('document props (core-properties/properties.ts:182-203)', () => {
   const p = plan(one([], { title: 'T', subject: 'S', creator: 'C', keywords: 'K', description: 'D', lastModifiedBy: 'L' }));
   assert.deepEqual(p.props, { creator: 'C', lastModifiedBy: 'L', title: 'T', subject: 'S', keywords: 'K', description: 'D' });
   refused(() => one([], { title: 1 }), 'INVALID_VALUE', 'title');
+  // m1: "" writes no element upstream
+  const e = plan(one([], { title: '', subject: '', creator: '', keywords: '', description: '', lastModifiedBy: '' }));
+  assert.deepEqual(e.props, {});
+});
+
+test('break count is capped before any loop (M1) and enums are frozen (n1)', () => {
+  const t0 = Date.now();
+  for (const b of [1e9, '1e9', 100_001]) refused(() => new TextRun({ text: 'x', break: b }), 'INVALID_VALUE', 'break');
+  assert.ok(Date.now() - t0 < 1000);
+  assert.doesNotThrow(() => new TextRun({ text: 'x', break: 100_000 }));
+  assert.ok(Object.isFrozen(AlignmentType));
+  assert.throws(() => { 'use strict'; AlignmentType.FOO = 'weird'; }, TypeError);
 });
 
 test('universal measures convert to integer twips, half away from zero (ADR-0038 §2; values.ts:317-328)', () => {

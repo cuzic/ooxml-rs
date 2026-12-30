@@ -36,7 +36,7 @@ export const CONTRACTS = {
 
 // Every member of upstream's enum constants (src/file/...), exported as upstream does so that
 // `AlignmentType.START` is the string upstream writes and not `undefined` (M1).
-export const ENUMS = {
+export const ENUMS = Object.fromEntries(Object.entries({
   HeadingLevel: { HEADING_1: 'Heading1', HEADING_2: 'Heading2', HEADING_3: 'Heading3', HEADING_4: 'Heading4', HEADING_5: 'Heading5', HEADING_6: 'Heading6', TITLE: 'Title' },
   // paragraph/formatting/alignment.ts:45-70
   AlignmentType: {
@@ -58,7 +58,7 @@ export const ENUMS = {
   },
   PageOrientation: { PORTRAIT: 'portrait', LANDSCAPE: 'landscape' },
   SectionType: { NEXT_PAGE: 'nextPage', NEXT_COLUMN: 'nextColumn', CONTINUOUS: 'continuous', EVEN_PAGE: 'evenPage', ODD_PAGE: 'oddPage' },
-};
+}).map(([k, v]) => [k, Object.freeze(v)])); // n1: a changed enum object must not widen `enumValue`
 
 // Values that exist upstream but have no plan field: refused as UNSUPPORTED_OPTION, never dropped (M1).
 // `exactly` is also not a value the schema allows (spacing.ts:23-30).
