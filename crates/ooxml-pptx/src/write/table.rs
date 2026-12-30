@@ -1157,6 +1157,21 @@ impl TableMut<'_> {
         self.edit(|doc, _, tbl| write_lines(doc, tbl, &writes, line))
     }
 
+    /// Sets one edge of cell (r, c) — of its merged range, if any — only on
+    /// the cells along it; the neighbour across the edge is not touched.
+    /// The explicit exception to ADR-0013 §3 (PptxGenJS writes each cell's
+    /// edges independently).
+    pub fn set_cell_edge(&mut self, r: usize, c: usize, edge: Edge, line: &Line) -> Result<()> {
+        check_line(line)?;
+        let g = self.grid()?;
+        if r >= g.nrows || c >= g.ncols {
+            return Err(Error::CellNotFound { row: r, col: c });
+        }
+        // border_cells lists each cell's own edge and the neighbour's paired edge.
+        let writes: Vec<_> = border_cells(&g, r, c, edge).into_iter().filter(|w| w.2 == edge).collect();
+        self.edit(|doc, _, tbl| write_lines(doc, tbl, &writes, line))
+    }
+
     /// Sets every edge of every cell to `line`.
     pub fn set_borders(&mut self, line: &Line) -> Result<()> {
         check_line(line)?;

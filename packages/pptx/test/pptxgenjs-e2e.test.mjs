@@ -91,6 +91,12 @@ test('Wasm writes readable decks through all Node paths', async t => {
     .addShape('roundRect', {
       x: 2, y: 4, w: 5, h: 2, fill: { color: 'AABBCC' }, line: { color: '112233', width: 2 },
     })
+    .addShape('roundRect', {
+      x: 1, y: 1, w: 2, h: 2, rectRadius: 0.5, rotate: 45, flipH: true,
+      fill: { color: 'AABBCC' },
+      line: { color: '112233', width: 1, dashType: 'dash', beginArrowType: 'triangle', endArrowType: 'oval' },
+      shadow: { type: 'outer', blur: 8, offset: 4, angle: 90, opacity: 0.5, color: 'FF0000' },
+    })
     .addNotes('Speaker notes');
   const second = deck.addSlide();
   second.hidden = true;
@@ -98,6 +104,9 @@ test('Wasm writes readable decks through all Node paths', async t => {
     { text: 'First', options: { breakLine: true } },
     { text: 'Second', options: { fontSize: 18, color: '654321' } },
   ], { x: 0, y: 1, w: '50%', h: 3, ...style });
+  second.addText('Shadowed', {
+    x: 0, y: 4, w: 3, h: 1, flipV: true, shadow: { type: 'inner', angle: 0, opacity: 0 }, ...style,
+  });
 
   const start = Date.now();
   const bytes = await deck.write({ outputType: 'uint8array' });
@@ -118,17 +127,101 @@ test('Wasm writes readable decks through all Node paths', async t => {
     assert.deepEqual(result, {
       size: [12192000, 6858000], title: 'Research & design', author: 'Alex',
       slides: [
-        { hidden: false, notes: 'Speaker notes', shapes: [
+        { hidden: false, background: null, slideNumber: null, notes: 'Speaker notes', shapes: [
           { rect: [914400, 1828800, 2743200, 914400], text: 'Heading', fill: 'ABCDEF',
             paragraphs: [[['Heading', 24, '123456', true]]] },
           { rect: [1828800, 3657600, 4572000, 1828800], text: '', fill: 'AABBCC', line: ['112233', 2] },
+          { rect: [914400, 914400, 1828800, 1828800], text: '', fill: 'AABBCC', line: ['112233', 1],
+            rot: 2700000, flipH: true, adj: [['adj', 'val 25000']],
+            dash: 'dash', head: 'triangle', tail: 'oval',
+            shadow: { type: 'outer', blur: 101600, dist: 50800, dir: 5400000, color: 'FF0000', alpha: 50000 } },
         ] },
-        { hidden: true, notes: null, shapes: [
+        { hidden: true, background: null, slideNumber: null, notes: null, shapes: [
           { rect: [0, 914400, 6096000, 2743200], text: 'First\nSecond', fill: 'ABCDEF',
             paragraphs: [[['First', 24, '123456', true]], [['Second', 18, '654321', true]]] },
+          { rect: [0, 3657600, 2743200, 914400], text: 'Shadowed', fill: 'ABCDEF', flipV: true,
+            paragraphs: [[['Shadowed', 24, '123456', true]]],
+            shadow: { type: 'inner', blur: 101600, dist: 50800, dir: 16200000, color: '000000', alpha: 75000 } },
         ] },
       ],
     });
+  }
+});
+
+test('hyperlinks resolve to relationship targets with tooltips', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const deck = new PptxGenJS();
+  deck.addSlide()
+    .addText([{ text: 'Docs', options: { hyperlink: { url: 'https://example.com/docs', tooltip: 'Read the docs' } } }],
+      { x: 1, y: 1, w: 3, h: 1 })
+    .addText([{ text: 'Next', options: { hyperlink: { slide: 2 } } }], { x: 1, y: 2, w: 3, h: 1 })
+    .addShape('rect', { x: 1, y: 3, w: 2, h: 1, hyperlink: { url: 'https://example.com/shape' } })
+    .addShape('ellipse', { x: 4, y: 3, w: 2, h: 1, hyperlink: { slide: 2, tooltip: 'Go' } });
+  deck.addSlide().addText('Second', { x: 1, y: 1, w: 2, h: 1 });
+  const path = join(dir, 'links.pptx');
+  await writeFile(path, await deck.write({ outputType: 'uint8array' }));
+  const links = JSON.parse(execFileSync('python3', ['-I', reader, path, '--links']));
+  assert.deepEqual(links, {
+    slides: [
+      {
+        rels: [
+          { type: 'hyperlink', target: 'https://example.com/docs', mode: 'External' },
+          { type: 'slide', target: 'slide2.xml', mode: 'Internal' },
+          { type: 'hyperlink', target: 'https://example.com/shape', mode: 'External' },
+          { type: 'slide', target: 'slide2.xml', mode: 'Internal' },
+        ],
+        links: [
+          { on: 'run', target: 'https://example.com/docs', action: null, tooltip: 'Read the docs' },
+          { on: 'run', target: 'ppt/slides/slide2.xml', action: 'ppaction://hlinksldjump', tooltip: null },
+          { on: 'shape', target: 'https://example.com/shape', action: null, tooltip: null },
+          { on: 'shape', target: 'ppt/slides/slide2.xml', action: 'ppaction://hlinksldjump', tooltip: 'Go' },
+        ],
+      },
+      { rels: [], links: [] },
+    ],
+  });
+  for (const text of ['bad', '', 0]) {
+    const bad = new PptxGenJS();
+    bad.addSlide().addText([{ text, options: { hyperlink: { slide: 9 } } }]);
+    await assert.rejects(bad.write(), {
+      constructor: PptxGenJSCompatError, code: 'BUILD',
+      path: '/slides/0/objects/0/paragraphs/0/runs/0/link/slide', rustCode: 'LinkSlideNotFound',
+    });
+  }
+});
+
+test('slide background and slide number read back position and formatting', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const deck = new PptxGenJS();
+  deck.addSlide().addText('Plain', { x: 1, y: 1, w: 2, h: 1, fontSize: 24, color: '123456', bold: true });
+  const slide = deck.addSlide();
+  slide.background = { color: '112233' };
+  slide.slideNumber = {
+    x: 1, y: 2, w: 3, h: 0.5, align: 'right', bold: true, color: '445566',
+    fontFace: 'Arial', fontSize: 14, margin: [1, 2, 3, 4], valign: 'bottom',
+  };
+  // Upstream writes b="0" for both omitted and explicit non-bold (gen-xml.ts:746).
+  deck.addSlide().slideNumber = {};
+  deck.addSlide().slideNumber = { bold: false };
+  const path = join(dir, 'number.pptx');
+  await writeFile(path, await deck.write({ outputType: 'uint8array' }));
+  const result = JSON.parse(execFileSync('python3', ['-I', reader, path, ...await pythonArgs()]));
+  assert.equal(result.slides[0].background, null);
+  assert.equal(result.slides[0].slideNumber, null);
+  assert.equal(result.slides[1].background, '112233');
+  assert.deepEqual(result.slides[1].slideNumber, {
+    rect: [914400, 1828800, 2743200, 457200], text: '2',
+    sz: 14, bold: true, b: '1', color: '445566', font: 'Arial',
+    eastAsian: 'Arial', complexScript: 'Arial',
+    align: 'r', anchor: 'b', insets: [50800, 12700, 25400, 38100],
+  });
+  for (const i of [2, 3]) {
+    const sn = result.slides[i].slideNumber;
+    assert.equal(sn.text, String(i + 1));
+    assert.equal(sn.bold, false);
+    assert.equal(sn.b, '0');
   }
 });
 
@@ -197,8 +290,8 @@ test('sections concatenate to the slide order', async t => {
 test('option refusal is synchronous and Rust errors retain the plan path', async () => {
   const deck = new PptxGenJS();
   const slide = deck.addSlide();
-  assert.throws(() => slide.addText('x', { rotate: 10 }),
-    { constructor: PptxGenJSCompatError, code: 'UNSUPPORTED_OPTION', option: 'rotate' });
+  assert.throws(() => slide.addText('x', { glow: { size: 1 } }),
+    { constructor: PptxGenJSCompatError, code: 'UNSUPPORTED_OPTION', option: 'glow' });
   deck.title = '\0';
   await assert.rejects(deck.write(), {
     constructor: PptxGenJSCompatError, code: 'BUILD',

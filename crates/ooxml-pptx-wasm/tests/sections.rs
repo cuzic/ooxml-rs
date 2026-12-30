@@ -107,7 +107,7 @@ fn sections_concatenate_to_slide_list() {
 
 // Loaded decks have their own section rules; tests/load.rs covers them.
 #[test]
-fn sections_on_load_need_matching_existing_sections() {
+fn sections_on_load() {
     // A blank-deck base has no sections: `existing` has nothing to join,
     // and a null section stays a leading run as before.
     let mut p = plan();

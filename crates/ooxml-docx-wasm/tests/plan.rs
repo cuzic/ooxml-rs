@@ -151,13 +151,14 @@ fn inspect_reports_the_base() {
     let info = serde_json::to_value(inspect(BLANK).unwrap()).unwrap();
     assert_eq!(info["sha256"], "f3a2813aaf06c0b0fae536fd1af4bfdbac968c2a5f15599d0447c4919a5e903b");
     assert!(info["styles"].as_array().unwrap().iter().any(|s| s["id"] == "Heading1" && s["type"] == "paragraph" && s["name"] == "heading 1"));
-    // Open questions (du1): ooxml-docx has no public read API for numbering ids,
-    // bookmark names, or section page size yet, so these stay empty until one lands.
-    assert_eq!(info["numIds"], json!([]));
+    assert_eq!(info["numIds"], json!([1]));
     assert_eq!(info["footnoteCount"], 0);
     assert_eq!(info["bookmarks"], json!([]));
     assert_eq!(info["writeGate"]["ok"], true);
-    assert_eq!(info["section"]["page"], json!(null));
+    assert_eq!(info["section"]["page"]["w"], 11906);
+    assert_eq!(info["section"]["page"]["h"], 16838);
+    assert_eq!(info["section"]["page"]["orient"], "portrait");
+    assert_eq!(info["section"]["page"]["margin"]["top"], 1440);
     assert_eq!(info["section"]["headers"], json!([]));
 }
 

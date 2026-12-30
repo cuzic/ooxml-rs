@@ -686,3 +686,63 @@ ooxml-docx's public API is used, so no ooxml-docx change.
 - **Wasm size** (S1 item 5, `cargo build --release --target wasm32-unknown-unknown -p
   ooxml-docx-wasm`, the `.wasm` before wasm-bindgen or wasm-opt): 2,782,432 bytes raw, 751,428 bytes
   gzip -9. Timings are measured when the JS entry exists (du3).
+
+### M1 unit du2 (object model and normalizer)
+
+New package `packages/docx` (`@ooxml-rs/docx`, private for now, no dependencies). `src/docxjs/` holds
+`contract.mjs` (the supported classes and option paths, `DocxJSCompatError`), `normalize.mjs` (the
+value rules, each citing upstream `src/<file>:<line>`) and `index.mjs` (`Document`, `Paragraph`,
+`TextRun`, `Tab`, `PageBreak`, `HeadingLevel`, `AlignmentType`, `UnderlineType`, `LineRuleType`,
+`HighlightColor`, `PageOrientation`, `SectionType`, `convertInchesToTwip`,
+`convertMillimetersToTwip`, `toPlan`). Pure JS; Wasm is not called (du3).
+`docxjs-option-contracts.mjs` is generated from the code by `node scripts/gen-contracts.mjs`;
+`--check` and a unit test fail when it is stale. Tests: `node --test test/*.test.mjs`.
+
+- **Constructors record only.** Each constructor stores its normalized plan fragment in a private
+  `WeakMap`; `toPlan(doc, created)` assembles `{ version: 1, base: null, created, props, sections }`.
+  A refused option throws before anything is recorded: `UNSUPPORTED_OPTION` (key, enum value or
+  shape outside the contract) or `INVALID_VALUE` (malformed value), both with `api` and `option`.
+- **Defaults**: A4 11906×16838, margins 1440 (header/footer 708, gutter 0), `orient` `portrait`,
+  `creator` and `lastModifiedBy` `"Un-named"`. The page and all seven margins are always written
+  (upstream always writes `pgSz` and `pgMar`).
+- **Units**: numbers floor, numeric strings are read as numbers, universal-measure strings (`mm cm in
+  pt pc pi`) become integer twips (half-points for `size`), rounding half away from zero. Unsigned
+  fields (page size, side margins, header/footer/gutter, `firstLine`, `hanging`, `size`) refuse
+  negatives with `INVALID_VALUE`, as upstream throws; the sign of a measure string is read before
+  rounding, so `"-0.01pt"` is refused. The signed ones (top/bottom margin, `left`, `right`, `line`)
+  leave the bounds to Rust. `before` and `after` are also refused when negative: upstream does not
+  check them (`wholeNumber`), but `ST_TwipsMeasure` and `plan.schema.json` are unsigned.
+- **Enums are exported whole.** `AlignmentType`, `LineRuleType`, `SectionType` and the others have
+  every upstream member (`AlignmentType.START`, `LineRuleType.EXACTLY`, `SectionType.NEXT_COLUMN`, …;
+  `NOT_IN_PLAN` in `contract.mjs` and `enumValuesNotInPlan` in the table list the ones without a plan
+  value). Such a value is refused with `UNSUPPORTED_OPTION` and its path, never dropped.
+- **Page-number fields.** A `TextRun` child string `"CURRENT"`, `"TOTAL_PAGES"`,
+  `"TOTAL_PAGES_IN_SECTION"` or `"SECTION"` is a field upstream (`run.ts:129-154`); it is refused
+  with `UNSUPPORTED_OPTION` at `children[i]` until du9, not written as text. As `text` it is text.
+- **Refusal paths** for section properties start with `sections[0].properties.`.
+- **`toPlan` returns a deep copy** of the recorded plan.
+- **Accepted as upstream does (JS coercion)**: `creator`/`lastModifiedBy`/`title`… `null` (`??`
+  gives `"Un-named"`), `break: true` (1) and `break: "2"` (2), `underline: true` (single),
+  `orientation: null` (portrait). Still refused: `bold: null` and other `null` booleans (upstream
+  writes a `w:b` whose `val` is an unset attribute).
+- **`LANDSCAPE`** swaps the converted width and height in JS and writes `orient: "landscape"`.
+- **Colours**: `auto`, or six hex digits with or without one leading `#` (case kept); anything else
+  `INVALID_VALUE`; theme colours are outside the contract.
+- **Paragraph**: `style` wins over `heading`; `text` becomes the first run, then `children`
+  (`TextRun`, `PageBreak`); in a `TextRun`, `children` wins over `text`.
+- **Known differences** (beyond du1's empty-run refusal): an empty `text` or child string writes no
+  run; `break: n` and `Tab` become plan inlines without the run's `rPr`; `bCs`/`iCs` follow whatever
+  Rust does for `b`/`i`. Refused where upstream accepts: `alignment` values without a plan `jc`
+  (`start`, `end`, kashida…), `LineRuleType.EXACTLY`, `lineRule` without `line`, a measure string for
+  `line` under `auto`, `firstLine` together with `hanging`, `underline.color`, font `name`/`hint`/
+  `theme`, `NEXT_COLUMN`, more or fewer than one section.
+- **`TextRun.break` is capped at 100,000** (`INVALID_VALUE`, path `break`), checked before the loop.
+  One break is at least 31 bytes of plan, so more than 541,187 always exceeds the 16 MiB plan
+  limit; without a cap `break: 1e9` exhausts the heap before the plan exists. Upstream loops
+  without a cap and would also fail; the cap makes the refusal immediate and catchable.
+  The total over the document is capped at 541,187 too (round 3 M1; a reused run counts every
+  time): runs keep a break count, `toPlan` sums the counts and refuses (`INVALID_VALUE`, `break`)
+  before it creates any break object.
+- **Empty `creator`/`lastModifiedBy`/`title`/`subject`/`keywords`/`description`** are left out of
+  the plan, so core.xml has no element (`properties.ts:182-203` tests truthiness). The exported
+  enum objects are frozen.

@@ -9,6 +9,21 @@ export class PptxGenJSCompatError extends Error {
 }
 
 type Coordinate = number | `${number}` | `${number}%`;
+export interface HyperlinkOptions {
+  url?: string;
+  slide?: number;
+  tooltip?: string;
+}
+export type LineDashType = 'solid' | 'dash' | 'dashDot' | 'lgDash' | 'lgDashDot' | 'lgDashDotDot' | 'sysDash' | 'sysDot';
+export type LineArrowType = 'none' | 'arrow' | 'diamond' | 'oval' | 'stealth' | 'triangle';
+export interface ShadowOptions {
+  type: 'outer' | 'inner' | 'none';
+  blur?: number;
+  offset?: number;
+  angle?: number;
+  opacity?: number;
+  color?: string;
+}
 export interface ShapeOptions {
   x?: Coordinate;
   y?: Coordinate;
@@ -16,7 +31,13 @@ export interface ShapeOptions {
   h?: Coordinate;
   objectName?: string;
   fill?: { color: string; transparency?: number };
-  line?: { color?: string; width?: number };
+  line?: { color?: string; width?: number; dashType?: LineDashType; beginArrowType?: LineArrowType; endArrowType?: LineArrowType };
+  hyperlink?: HyperlinkOptions;
+  rectRadius?: number;
+  rotate?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+  shadow?: ShadowOptions;
 }
 interface Style {
   fontSize?: number | `${number}`;
@@ -60,10 +81,33 @@ export interface TextOptions extends ShapeOptions, Style, Paragraph {
 }
 export interface TextRun {
   text: string | number;
-  options?: Style & Paragraph & { breakLine?: boolean };
+  options?: Style & Paragraph & { breakLine?: boolean; hyperlink?: HyperlinkOptions };
+}
+// Readonly: the slide getters return these deeply frozen, unlike upstream's
+// mutable objects (upstream serializes the getter object itself; this API
+// normalizes at assignment, so a mutable getter would split read state from
+// the written deck). Object literals still assign to readonly members.
+export interface SlideBackground {
+  readonly color: string;
+  readonly transparency?: number;
+}
+export interface SlideNumberOptions {
+  readonly x?: Coordinate;
+  readonly y?: Coordinate;
+  readonly w?: Coordinate;
+  readonly h?: Coordinate;
+  readonly align?: 'left' | 'center' | 'right';
+  readonly bold?: boolean;
+  readonly color?: string;
+  readonly fontFace?: string;
+  readonly fontSize?: number | `${number}`;
+  readonly margin?: number | readonly number[];
+  readonly valign?: 'top' | 'middle' | 'bottom';
 }
 export interface Slide {
   hidden: boolean;
+  background: SlideBackground | null;
+  slideNumber: SlideNumberOptions | null;
   addText(text: string | number | TextRun[], options?: TextOptions): this;
   addShape(name: string, options?: ShapeOptions): this;
   addNotes(text: string): this;

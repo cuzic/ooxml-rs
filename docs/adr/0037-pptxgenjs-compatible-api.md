@@ -673,7 +673,7 @@ a warning. The compatibility table lists it as an exception.
 | `rotate` | `a:xfrm@rot` = degrees × 60,000 (one `− 360` correction), with `flipH`/`flipV` as for shapes | `src/gen-objects.ts:456-458`, `src/gen-xml.ts:153-155, 607`, `src/gen-utils.ts:97-99` |
 | `shadow` | `type: 'none'` writes nothing; otherwise `p:spPr/a:effectLst` with `a:outerShdw` (adds `sx sy kx ky algn="bl" rotWithShape="0"`) or `a:innerShdw` (correctly closed on pictures), `blurRad`, `dist` (pt × 12,700, defaults 8 and 4), `dir` (degrees × 60,000, default 270), `a:srgbClr` with `a:alpha` (opacity × 100,000, default 0.75) | `src/gen-objects.ts:461`, `src/gen-xml.ts:614-627` |
 
-**Shadow values (round 5 m2)**, for pictures and shapes alike. The export writes `blur || 8`,
+**Shadow values (round 5 m2)**, for pictures, text and shapes (addShape differs, see M1 unit 8). The export writes `blur || 8`,
 `offset || 4`, `angle || 270` and `opacity || 0.75` (`src/gen-xml.ts:616-619`; shapes
 `:521-524`), so an explicit `0` becomes the default. `correctShadowOptions` replaces an `angle`
 outside 0–359 or an `opacity` outside 0–1 with the default after a warning and rounds `angle` to
@@ -686,7 +686,7 @@ otherwise as given into `a:srgbClr` (`:266-272`, `src/gen-xml.ts:624`), bypassin
   warning, and callers who write `blur: 0` get upstream's output); the compatibility table lists
   it with the border `pt` exception;
 - `angle` outside 0–359 and `opacity` outside 0–1, and non-numeric values, are refused with
-  `INVALID_VALUE` (upstream warns and substitutes); `angle` is rounded as upstream;
+  `INVALID_VALUE` (upstream warns and substitutes); `angle` is rounded as upstream (pictures and addText; addShape rounds only the product, M1 unit 8);
 - `color` must be a 6-digit hex value (a leading `#` is removed, as upstream); scheme names and
   anything else are refused, because upstream would write them into `srgbClr` as invalid XML
   values.
@@ -1045,6 +1045,7 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   is omitted, `bullet.indent: 0` is 27 pt, `tabStops[].position: 0` is 1 in and numeric
   `startAt: 0` is 1, as upstream.
 
+
 ### M1 unit 4 (presentation rtl, theme fonts, compression)
 
 - Plan `presentation.rtl` (boolean, only when `pres.rtlMode` is assigned) maps to
@@ -1192,6 +1193,133 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   weakened to `>`; the reorder guard weakened; the leading-null guard and
   the SectionsOnLoad condition disabled; the application boundary zeroed.
 
+### M1 unit 6 (slide background and slide number)
+
+- Plan slides gain `background` (`{ solid: { rgb | scheme, alpha? } }`; image
+  backgrounds are m1u10) and `slideNumber` (`{ rect, align, body, run }`).
+  Rust applies them with `SlideMut::set_background` and `add_slide_number`
+  (always with an explicit rect), then paragraph `align`, body
+  `anchor`/`insets`, and `format_range` over the field's cached text for the
+  run. New refusal paths sit under `/slides/N/background` and
+  `/slides/N/slideNumber` with the existing codes (`InvalidPlan`,
+  `ValueOutOfRange`, `InvalidXmlChar`); each refusal test asserts the loaded
+  base is unchanged.
+- JS contracts `slide.background` (`color`, `transparency`) and
+  `slide.slideNumber` (`x y w h`, `align`, `bold`, `color`, `fontFace`,
+  `fontSize`, `margin`, `valign`) mirror the upstream sldNum output
+  (`src/gen-xml.ts:698-749`): `x`/`y` default to 0, `w`/`h` to 800000/300000
+  EMU (a numeric 0 too, `:710-711`), the margin array is top/right/bottom/left
+  (unlike text margins at `:397-400`), `fontSize: 0` behaves as missing, and
+  the size block defaults to 12 pt when a colour or face is set (`:734-739`).
+  `fontFace` sets the Latin, East Asian and complex-script typefaces (`:737`).
+  Anything else is `UNSUPPORTED_OPTION`; `align: 'justify'` (silently `l`
+  upstream, `:742-745`), a non-boolean `bold`, and a missing background
+  `color` (warn-and-black upstream) are `INVALID_VALUE`.
+- Known differences from upstream: run formatting is written on the field's
+  `a:rPr` instead of the list style's `a:defRPr` (same rendering; §3 allows
+  no `lstStyle` API); `slide.bkgd` is refused with `UNSUPPORTED_API`
+  (deprecated since v3.3.0, `src/slide.ts:86-92` — its string form works
+  upstream but its object form is silently ignored, and a stale string
+  clobbers a newer `background` in `src/gen-objects.ts:1144-1153`, so
+  neither is reproduced); the slide number is not copied into the master
+  and default layout (already listed under output quirks). `slide.color`
+  (the default text colour fallback, `src/gen-objects.ts:1013`) is out of
+  scope and stays refused.
+- The `slide.background` and `slide.slideNumber` getters return the assigned
+  options deeply frozen (mutation throws `TypeError`): upstream serializes
+  the getter object itself at export (`src/slide.ts:80-154`), while this API
+  normalizes at assignment, so a mutable getter would let reads diverge from
+  the written deck. The `.d.ts` marks the option fields `readonly` (a known
+  difference from upstream's mutable types).
+
+### M1 unit 8 (shape formatting: rectRadius, line, shadow, rotate, flip)
+
+Plan v1 gains shape `rot` (`ST_Angle`, i32 range), `flipH`/`flipV`,
+`geometry.adj` as `[[name, value]]` pairs applied with `set_adjustment`,
+`line.dash`/`head`/`tail` (preset dash, head/tail arrowhead types only), and
+`shadow` as `{ "outer" | "inner": { blur, distance, direction, color: { rgb },
+alpha } }` (EMU, EMU, 60000ths of a degree, 6-digit hex, 1000ths of a percent)
+applied with `set_shadow`. `shadow: { "type": "none" }` and an absent shadow
+both record nothing. With `type: 'none'`, both add methods still validate
+all supplied shadow values before omitting the shadow (§5).
+Placeholder overrides of the new fields are refused with
+`UnsupportedInUnit`; an unknown adjustment name fails at apply time with
+`UnknownAdjustment` at `geometry/adj/N`. Ranges reuse `InvalidPlan` (bad enum,
+bad hex, `{"none": true}`) and `ValueOutOfRange` (both bounds of `rot`, `blur`,
+`distance`, `direction`, `alpha`).
+
+JS follows the upstream rules with `src/<file>:<line>` comments: `rectRadius`
+(`gen-xml.ts:489-490`, inches × EMU × 100000 / smaller side, rounded), rotation
+(`gen-utils.ts:97-99`, one −360 correction), flips (`gen-xml.ts:153-154`), line
+dash/arrowheads (`gen-xml.ts:511-513`), and the § Milestones "Shadow values"
+rules (falsy numerics become the defaults 8/4/270/0.75; `angle` range-checked
+before rounding; `opacity` 0–1; colour 6-digit hex with one leading `#`
+stripped; missing/invalid `type` refused).
+
+New JS refusals: `INVALID_VALUE` for a truthy `rectRadius` on a preset lacking
+the exact `adj` guide (`roundRect` and `round1Rect` both support it),
+non-finite/negative/unrepresentable (including an adj outside i64) `rectRadius`, non-boolean flips,
+`dashType` outside the upstream eight, arrowheads outside the six, shadow
+`angle`/`opacity` outside 0–359/0–1, non-numeric shadow values including `NaN`,
+and invalid shadow colours including scheme names and falsy non-hex values
+(only an omitted or undefined colour defaults to black); `UNSUPPORTED_OPTION` for `line.type`,
+`line.transparency`, text lines with dash/arrowheads but without both width and
+colour, and `shadow.rotateWithShape`. Empty and partial shape lines keep the
+unit 2 defaults (1 pt / `333333`); `folderCorner` stays refused.
+
+Known differences from upstream: a truthy `rectRadius` on presets without an
+`adj` guide is refused (upstream writes a bogus guide); `rectRadius` accepts
+any finite non-negative number (upstream documents 0.0–1.0 but applies the
+formula to any value); falsy-but-invalid `rotate`/`rectRadius` (`false`, `''`,
+`null`, `NaN`) and numeric strings for shadow numerics are refused (upstream
+ignores or coerces them); `dashType` values outside the upstream eight are
+refused in JS although valid OOXML (`dot`, `sysDashDot`, `sysDashDotDot`);
+an omitted `dashType` on a shape writes no `prstDash` (upstream writes `solid`,
+same rendering); shadow colours are upper-cased (upstream writes them as
+given); `rot="0"` is never written (upstream writes it when rounding reaches
+0, same rendering). Negative `rotate` is accepted and written, as upstream.
+
+Review round 1 (M1, m1): upstream's addShape does not call `correctShadowOptions`
+(`gen-objects.ts:669-`), so a shape shadow `angle` is `Math.round(angle * 60000)`
+(`0.4` gives `dir="24000"`, `45.5` gives `2730000`) with no early rounding; ours
+matches. addText and images round the angle first (`0.4` becomes 0, then the 270
+default). Known differences: upstream's addShape does not strip a leading `#` from
+the shadow colour (ours does, and refuses out-of-range angles and opacities on all
+three paths); upstream's shape/text `a:innerShdw` is opened and closed with
+`</a:outerShdw>` (`gen-xml.ts:528,531`, broken XML), ours writes a correct
+`a:innerShdw`.
+
+### M1 unit 9 (hyperlinks)
+
+- Plan: `shape.link` and `run.link`, each `{ url, tooltip }` or `{ slide, tooltip }`.
+  `slide` is the 1-based position in the final deck (existing slides plus plan
+  slides). Run links keep the run's own colour (`ahyp:hlinkClr val="tx"`, as
+  upstream writes when the run has a colour, `src/gen-xml.ts:1014-1020`); shape
+  links write no colour extension (upstream `src/gen-xml.ts:414-419`).
+- JS accepts `hyperlink` in `slide.addShape` options, top-level `slide.addText`
+  options (as the shape's click action) and run options. A linked run without
+  an underline gets `u="sng"`, even for explicit `underline: false`
+  (upstream `src/gen-xml.ts:975-977`). Empty text and numeric zero are dropped
+  as upstream does, except a linked empty run is kept so Rust validates the
+  target (fail closed: otherwise an out-of-range slide would escape
+  `LinkSlideNotFound`).
+- Rust checks the slide range and the url/slide exclusivity before applying
+  anything: exactly one of `url` and `slide` (`InvalidPlan`), and
+  `1 ≤ slide ≤ final slide count` (`LinkSlideNotFound` at `…/link/slide`,
+  ADR §2). URL and tooltip validity is checked when the link is written
+  (`UnsafeLinkScheme`, `InvalidLinkUrl`, `InvalidXmlChar`, reusing the link
+  writer's refusals); `build` is all-or-nothing, so either failure returns no
+  output. All slides are created before any object is applied, so forward
+  references resolve.
+  Links are allowed on cloned placeholders.
+- Known differences from PptxGenJS 4.0.1: a top-level `addText` hyperlink is a
+  shape link only and runs do not inherit it (upstream's scalar form links the
+  run too, its array form writes a corrupt `rIdundefined`); a non-object
+  hyperlink, an empty `url`, and `url` together with `slide` are refused at the
+  call (upstream ignores the first and writes a slide-typed relationship for
+  the URL in the last case, `src/gen-objects.ts:1221-1226`); an absent tooltip
+  writes no `tooltip` attribute (upstream writes `tooltip=""`).
+
 ### M1 unit 13 (load extension and existing-deck tests)
 
 - **Entry.** `PptxGenJS.load(bytes)` (static, async; `Uint8Array`, `ArrayBuffer`, views, `Blob`)
@@ -1240,3 +1368,9 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   `order < existing` guard, the `AMBIGUOUS` threshold, the loaded size check, the theme refusal,
   the no-defaults props, the blank-type filter, the `Default-N` collision, the inherited colour,
   the used-placeholder check, the `dt`/`ftr`/`sldNum` check and the existing-section index offset.
+- **`section: null` on a sectioned base (review m2 of #803).** Settled by §4b: the JS layer never
+  sends `null` for a slide on a deck with sections (an untitled slide starts a new `Default-N`, as
+  upstream's CASE 2 does), and the backend refuses `null` there with `InvalidPlan` at
+  `/slides/N/section` rather than letting `add_slide` put the slide in the last section. Tests:
+  the loaded-deck `Default-N` case in `pptxgenjs-model.test.mjs` and `existing_section_refusals`
+  in `load.rs`.

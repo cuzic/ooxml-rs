@@ -1,4 +1,6 @@
 import json
+import posixpath
+import re
 import os
 import sys
 import zipfile
@@ -43,12 +45,69 @@ def section_info(path):
     }))
 
 
+def link_info(path):
+    DRAWING = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    PRESENT = "http://schemas.openxmlformats.org/presentationml/2006/main"
+    REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    HLINK = f"{{{DRAWING}}}hlinkClick"
+    CNVPR = f"{{{PRESENT}}}cNvPr"
+    RPR = f"{{{DRAWING}}}rPr"
+    RID = f"{{{REL}}}id"
+
+    with zipfile.ZipFile(path) as archive:
+        names = sorted((n for n in archive.namelist()
+                        if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
+                       key=lambda n: int(re.search(r"(\d+)\.xml$", n).group(1)))
+        slides = []
+        for name in names:
+            rels_name = f"ppt/slides/_rels/{name.rsplit('/', 1)[1]}.rels"
+            try:
+                rels_root = ET.fromstring(archive.read(rels_name))
+            except KeyError:
+                rels_root = None
+            rels = {}
+            if rels_root is not None:
+                for rel in rels_root:
+                    kind = rel.get("Type", "").rsplit("/", 1)[-1]
+                    if kind in ("hyperlink", "slide"):
+                        rels[rel.get("Id")] = {
+                            "type": kind,
+                            "target": rel.get("Target"),
+                            "mode": rel.get("TargetMode", "Internal"),
+                        }
+            links = []
+
+            def walk(elem):
+                for child in elem:
+                    if child.tag == HLINK:
+                        rel = rels.get(child.get(RID), {})
+                        target = rel.get("target")
+                        if rel.get("type") == "slide" and target:
+                            target = posixpath.normpath(posixpath.join("ppt/slides", target))
+                        links.append({
+                            "on": "shape" if elem.tag == CNVPR else "run" if elem.tag == RPR else "?",
+                            "target": target,
+                            "action": child.get("action"),
+                            "tooltip": child.get("tooltip"),
+                        })
+                    walk(child)
+
+            walk(ET.fromstring(archive.read(name)))
+            slides.append({"rels": list(rels.values()), "links": links})
+    print(json.dumps({"slides": slides}))
+
+
 # Needs no python-pptx, so it runs before the pptx imports.
 if "--sections" in args:
     args.remove("--sections")
     section_info(args[0])
     sys.exit()
+if "--links" in args:
+    args.remove("--links")
+    link_info(args[0])
+    sys.exit()
 
+from lxml import etree
 from pptx import Presentation
 from pptx.enum.dml import MSO_FILL
 from pptx.oxml.ns import qn
@@ -83,6 +142,17 @@ def para_props(paragraph):
         props["tabStops"] = [{"pos": int(t.get("pos")), "algn": t.get("algn")} for t in tabs.findall(qn("a:tab"))]
     return props
 
+NS = {
+    "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+    "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
+}
+
+
+def one(parent, path):
+    found = etree.XPath(path, namespaces=NS)(parent)
+    assert len(found) <= 1, path
+    return found[0] if found else None
+
 
 def shape_info(shape):
     info = {"rect": [shape.left, shape.top, shape.width, shape.height], "text": shape.text}
@@ -98,7 +168,77 @@ def shape_info(shape):
             info["paraProps"] = props
     else:
         info["line"] = [str(shape.line.color.rgb), shape.line.width.pt]
+    spPr = one(shape._element, "./p:spPr")
+    if spPr is not None:
+        xfrm = one(spPr, "./a:xfrm")
+        if xfrm is not None:
+            if xfrm.get("rot") is not None:
+                info["rot"] = int(xfrm.get("rot"))
+            for flip in ("flipH", "flipV"):
+                if xfrm.get(flip) == "1":
+                    info[flip] = True
+        guides = etree.XPath("./a:prstGeom/a:avLst/a:gd", namespaces=NS)(spPr)
+        if guides:
+            info["adj"] = [[g.get("name"), g.get("fmla")] for g in guides]
+        ln = one(spPr, "./a:ln")
+        if ln is not None:
+            for tag, key, attr in (("a:prstDash", "dash", "val"), ("a:headEnd", "head", "type"),
+                                  ("a:tailEnd", "tail", "type")):
+                el = one(ln, "./" + tag)
+                if el is not None:
+                    info[key] = el.get(attr)
+        fx = one(spPr, "./a:effectLst")
+        if fx is not None:
+            for kind in ("outerShdw", "innerShdw"):
+                sh = one(fx, "./a:" + kind)
+                if sh is not None:
+                    color = one(sh, "./a:srgbClr")
+                    alpha = one(color, "./a:alpha") if color is not None else None
+                    info["shadow"] = {
+                        "type": "outer" if kind == "outerShdw" else "inner",
+                        "blur": int(sh.get("blurRad")),
+                        "dist": int(sh.get("dist")),
+                        "dir": int(sh.get("dir")),
+                        "color": color.get("val") if color is not None else None,
+                        "alpha": int(alpha.get("val")) if alpha is not None else None,
+                    }
     return info
+
+
+def background_of(slide):
+    fill = slide.background.fill
+    if fill.type == MSO_FILL.SOLID:
+        return str(fill.fore_color.rgb)
+    return None
+
+
+def slidenumber_of(slide):
+    for shape in slide.shapes:
+        el = shape._element
+        ph = el.find("p:nvSpPr/p:nvPr/p:ph", NS)
+        if ph is None or ph.get("type") != "sldNum":
+            continue
+        fld = el.find("p:txBody/a:p/a:fld", NS)
+        info = {"rect": [shape.left, shape.top, shape.width, shape.height],
+                "text": fld.find("a:t", NS).text if fld is not None else None}
+        rpr = fld.find("a:rPr", NS) if fld is not None else None
+        if rpr is not None:
+            info["sz"] = int(rpr.get("sz")) // 100 if rpr.get("sz") is not None else None
+            info["bold"] = rpr.get("b") == "1"
+            info["b"] = rpr.get("b")
+            clr = rpr.find("a:solidFill/a:srgbClr", NS)
+            info["color"] = clr.get("val") if clr is not None else None
+            for tag, key in (("latin", "font"), ("ea", "eastAsian"), ("cs", "complexScript")):
+                face = rpr.find(f"a:{tag}", NS)
+                info[key] = face.get("typeface") if face is not None else None
+        ppr = el.find("p:txBody/a:p/a:pPr", NS)
+        info["align"] = ppr.get("algn") if ppr is not None else None
+        bodypr = el.find("p:txBody/a:bodyPr", NS)
+        if bodypr is not None:
+            info["anchor"] = bodypr.get("anchor")
+            info["insets"] = [int(bodypr.get(k) or 0) for k in ("lIns", "tIns", "rIns", "bIns")]
+        return info
+    return None
 
 
 def theme_fonts(path):
@@ -125,6 +265,8 @@ print(json.dumps({
     "themeFonts": theme_fonts(path),
     "slides": [{
         "hidden": slide.element.get("show") in ("0", "false"),
+        "background": background_of(slide),
+        "slideNumber": slidenumber_of(slide),
         "notes": slide.notes_slide.notes_text_frame.text if slide.has_notes_slide else None,
         "shapes": [shape_info(shape) for shape in slide.shapes],
     } for slide in deck.slides],
