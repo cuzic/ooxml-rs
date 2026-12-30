@@ -405,6 +405,7 @@ upstream = "comments/comment_sheet.py CommentRecord.from_cell"
 "formulas|Sheet|boxes|B3" = [200, 60]
 "cached|Sheet|boxes|B3" = [200, 60]
 
+[[difference]]
 case = "c88_names_sheet_scope"
 reason = "a workbook-level name that points at a removed sheet is rewritten to #REF! (owner decision 4: references are rewritten on sheet deletion); upstream keeps the stale text (ADR-0039 M3 DN)"
 upstream = "workbook/workbook.py remove (names are not touched)"
