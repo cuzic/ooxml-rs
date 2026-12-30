@@ -147,16 +147,14 @@ def test_a_refused_add_changes_nothing_and_the_session_stays_usable():
     assert len(_anchors(wb)) == 1
 
 
-def test_a_structural_edit_at_or_above_the_picture_is_refused_and_one_below_it_is_not():
+def test_a_structural_edit_moves_the_one_cell_anchor_with_its_cell_only_at_or_above_it():
     wb = Workbook()
     ws = wb.active
     ws.add_image(Image(io.BytesIO(_png(12, 12))), "B4")
-    before = _bytes(wb)
-    with pytest.raises(RefusedError):  # the native refuses to move a one-cell anchor (§ 10)
-        ws.insert_rows(2, 3)
-    assert _bytes(wb) == before
-    ws.insert_rows(10, 2)  # below the picture: it stays
-    assert _anchors(wb)[0][:2] == (1, 3)
+    ws.insert_rows(2, 3)  # at or above the picture: the native moves the anchor (§ 10, c113; upstream does not)
+    assert _anchors(wb)[0][:2] == (1, 6)
+    ws.insert_rows(20, 2)  # below the picture: it stays
+    assert _anchors(wb)[0][:2] == (1, 6)
 
 
 def test_the_saved_workbook_reloads_and_keeps_the_picture():
