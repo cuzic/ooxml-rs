@@ -95,6 +95,30 @@ pub struct ThemeMut<'a> {
 }
 
 impl Presentation {
+    /// The part name of the zero-based slide master in `p:sldMasterIdLst`.
+    pub(crate) fn master_part(&mut self, master: usize) -> Result<String> {
+        let main = self.main.clone();
+        let rels = self.pkg.relationships(&main)?;
+        let root = self.pkg.xml_part(&main)?.root();
+        let rid = child(root, p("sldMasterIdLst"))
+            .and_then(|list| {
+                list.elements()
+                    .filter(|node| node.is(p("sldMasterId")))
+                    .nth(master)
+            })
+            .ok_or(Error::MasterIndexOutOfRange { index: master })?
+            .attr(QName::new(R_NS, "id"));
+        rid.and_then(|rid| rels.by_id(rid))
+            .filter(|edge| edge.rel_type == rel::MASTER)
+            .and_then(|edge| rels.resolve(edge))
+            .and_then(|name| self.pkg.part_name(&name))
+            .ok_or(Error::BrokenChain {
+                from: main,
+                missing: ChainLink::Master,
+            })
+            .map(str::to_owned)
+    }
+
     /// Opens the theme of the zero-based slide master in `p:sldMasterIdLst`.
     /// Refuses themes shared with another slide, notes or handout master.
     pub fn master_theme_mut(&mut self, master: usize) -> Result<ThemeMut<'_>> {
@@ -107,27 +131,7 @@ impl Presentation {
         master: usize,
         options: ThemeOptions,
     ) -> Result<ThemeMut<'_>> {
-        let main = self.main.clone();
-        let rels = self.pkg.relationships(&main)?;
-        let root = self.pkg.xml_part(&main)?.root();
-        let rid = child(root, p("sldMasterIdLst"))
-            .and_then(|list| {
-                list.elements()
-                    .filter(|node| node.is(p("sldMasterId")))
-                    .nth(master)
-            })
-            .ok_or(Error::MasterIndexOutOfRange { index: master })?
-            .attr(QName::new(R_NS, "id"));
-        let master = rid
-            .and_then(|rid| rels.by_id(rid))
-            .filter(|edge| edge.rel_type == rel::MASTER)
-            .and_then(|edge| rels.resolve(edge))
-            .and_then(|name| self.pkg.part_name(&name))
-            .ok_or_else(|| Error::BrokenChain {
-                from: main.clone(),
-                missing: ChainLink::Master,
-            })?
-            .to_owned();
+        let master = self.master_part(master)?;
 
         let rels = self.pkg.relationships(&master)?;
         let mut themes = rels.by_type(rel::THEME);

@@ -120,7 +120,7 @@ impl Journal {
                 sheet: sheet_of(*sheet)?,
                 kind: OpKind::Row {
                     row: row_of(*sheet, *id)?,
-                    call: *call,
+                    call: call.clone(),
                 },
             },
             Op::Cols {
@@ -133,7 +133,7 @@ impl Journal {
                 kind: OpKind::Cols {
                     first: col_of(*sheet, *first)?,
                     last: col_of(*sheet, *last)?,
-                    call: *call,
+                    call: call.clone(),
                 },
             },
             Op::Structural { sheet, step, .. } => OpInput {
