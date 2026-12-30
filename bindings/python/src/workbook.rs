@@ -898,6 +898,31 @@ impl Workbook {
         let st = self.on_sheet(py, &sheet, |j| j.column_style(sheet.as_ref(), col))?;
         crate::cell_styles::to_py(py, &st)
     }
+
+    // ADR-0039 M3 CM
+    /// Replaces the cell's note with `text` by `author`, a box of `width` by `height` px; one call.
+    #[allow(clippy::too_many_arguments)]
+    fn set_comment(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>, text: String, author: String, width: u32, height: u32) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        self.on_sheet(py, &sheet, |j| j.set_comment(sheet.as_ref(), at, &text, &author, width, height))
+    }
+
+    // ADR-0039 M3 CM: removes the cell's note; a no-op without one.
+    fn remove_comment(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        self.on_sheet(py, &sheet, |j| j.remove_comment(sheet.as_ref(), at))
+    }
+
+    // ADR-0039 M3 CM: `(author, text, width, height)` of the cell's note (the size `None` when its shape declares none), or None.
+    #[allow(clippy::type_complexity)]
+    fn comment(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>) -> PyResult<Option<(String, String, Option<u32>, Option<u32>)>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        let n = self.on_sheet(py, &sheet, |j| j.comment(sheet.as_ref(), at))?;
+        Ok(n.map(|(a, t, size)| (a, t, size.map(|s| s.0), size.map(|s| s.1))))
+    }
 }
 
 impl Workbook {

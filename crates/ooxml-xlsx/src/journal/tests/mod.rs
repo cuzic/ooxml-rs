@@ -55,6 +55,7 @@ mod views_only;
 mod sheets;
 mod oracle_strength;
 mod array_write; // ADR-0039 A-write
+mod comment_cm; // ADR-0039 M3 CM
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem::discriminant;

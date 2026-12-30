@@ -1,10 +1,15 @@
 """python -I dump.py <xlsx> <out.json>: read back with openpyxl 3.1.5 (both data_only modes)."""
 import datetime as dt
 import json
+import posixpath  # ADR-0039 M3 CM
+import re
 import sys
+import zipfile
+import xml.etree.ElementTree as ET
 from decimal import Decimal
 
 import openpyxl
+from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 
@@ -22,9 +27,38 @@ def norm(v):
     return {"$repr": repr(v)}
 
 
+# ADR-0039 M3 CM: upstream loses a note's box size on load, so read it from the legacy drawing itself
+def boxes(path):
+    out = {}
+    try:
+        with zipfile.ZipFile(path) as z:
+            rel = lambda x: {r.get("Id"): r.get("Target") for r in ET.fromstring(z.read(x))}  # noqa: E731
+            r_ns = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+            targets = rel("xl/_rels/workbook.xml.rels")
+            for s in ET.fromstring(z.read("xl/workbook.xml")).iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}sheet"):
+                part = "xl/" + targets[s.get(r_ns)].lstrip("/").removeprefix("xl/")
+                relpart = part.replace("worksheets/", "worksheets/_rels/") + ".rels"
+                if relpart not in z.namelist():
+                    continue
+                for r in ET.fromstring(z.read(relpart)):
+                    if r.get("Type", "").endswith("/vmlDrawing"):
+                        t = r.get("Target")
+                        vml = z.read(t.lstrip("/") if t.startswith("/") else posixpath.normpath(posixpath.join(posixpath.dirname(part), t))).decode("utf-8", "replace")
+                        for shape in (m.group(0) for m in re.finditer(r"<(\w+):shape\b.*?</\1:shape>", vml, re.S)):
+                            st, row, col = (re.search(x, shape) for x in (r"""style=["']([^"']*)["']""", r"<\w+:Row>(\d+)</\w+:Row>", r"<\w+:Column>(\d+)</\w+:Column>"))
+                            wh = [re.search(rf"(?<![\w-]){k}:\s*([\d.]+)(px|pt)", st.group(1)) if st else None for k in ("width", "height")]
+                            if row and col and all(wh):
+                                px = [round(float(m.group(1)) * (4 / 3 if m.group(2) == "pt" else 1)) for m in wh]
+                                out.setdefault(s.get("name"), {})[f"{get_column_letter(int(col.group(1)) + 1)}{int(row.group(1)) + 1}"] = px
+    except (KeyError, ET.ParseError):
+        pass
+    return out
+
+
 def dump(path, data_only):
     wb = openpyxl.load_workbook(path, data_only=data_only)
     out = {"sheets": wb.sheetnames, "active": wb.active.title, "names": sorted(f"{n}={d.attr_text}" for n, d in wb.defined_names.items())}
+    box = boxes(path)  # ADR-0039 M3 CM
     for ws in wb.worksheets:
         if not isinstance(ws, Worksheet):
             continue
@@ -48,6 +82,9 @@ def dump(path, data_only):
             "widths": {k: d.width for k, d in sorted(ws.column_dimensions.items()) if d.width},
             "heights": {str(k): d.height for k, d in sorted(ws.row_dimensions.items()) if d.height},
             "freeze": ws.freeze_panes,
+            # ADR-0039 M3 CM (empty without notes: nothing flattens)
+            "comments": {c.coordinate: [c.comment.text, c.comment.author] for c in ws._cells.values() if c.comment},
+            "boxes": box.get(ws.title, {}),
         }
     return out
 

@@ -18,6 +18,9 @@ from inspect import isgenerator
 import ooxml_rs
 from ooxml_rs import CLEAR, CellError, Formula, OoxmlError, RefusedError
 
+from copy import copy as _copy
+
+from .comments.comments import Comment  # ADR-0039 M3 CM
 from .exceptions import unsupported
 from .worksheet.formula import ArrayFormula
 from .styles import Alignment, Border, Fill, Font, PatternFill, Protection
@@ -165,6 +168,9 @@ class Cell:
         elif name == "style":  # ADR-0039 N
             with self._ws._wb._state_lock:
                 self._set_named_style(value)
+        elif name == "comment":  # ADR-0039 M3 CM
+            with self._ws._wb._state_lock:
+                self._set_comment(value)
         else:
             raise unsupported(f"Cell.{name} (assignment)")
 
@@ -282,6 +288,37 @@ class Cell:
     border = property(lambda s: s._style("border"))
     alignment = property(lambda s: s._style("alignment"))
     protection = property(lambda s: s._style("protection"))  # ADR-0039 P
+
+    # ADR-0039 M3 CM
+    def _set_comment(self, value):  # the caller holds the lock
+        self._guard(write=True)
+        ws, native = self._ws, self._ws._wb._native
+        if value is None:  # upstream unbinds the old one; nothing is kept here
+            native.remove_comment(ws._name, self._row, self._col)
+            return
+        if not isinstance(value, Comment):
+            raise unsupported("Cell.comment of a value that is not comments.Comment")
+        if value.parent:
+            value = _copy(value)  # cell/cell.py L291-294
+        text, author, w, h = value.content, value.author, value.width, value.height
+        if not (isinstance(text, str) and isinstance(author, str)):
+            raise unsupported("a Comment whose text or author is not a str")
+        if not all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in (w, h)):
+            raise unsupported("a Comment whose width or height is not a non-negative int")
+        native.set_comment(ws._name, self._row, self._col, text, author, w, h)
+        value.bind(self)  # after the write: a refusal leaves the Comment unbound
+
+    @property
+    def comment(self):
+        with self._ws._wb._state_lock:
+            self._guard()
+            found = self._ws._wb._native.comment(self._ws._name, self._row, self._col)
+        if found is None:
+            return None
+        author, text, w, h = found
+        c = Comment(text, author, 79 if h is None else h, 144 if w is None else w)
+        c.bind(self)  # a snapshot (§ 10): changing it does not change the file
+        return c
 
     @property
     def data_type(self):

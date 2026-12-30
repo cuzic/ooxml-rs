@@ -1,0 +1,19 @@
+import os
+
+import openpyxl
+from compat_harness import record
+from openpyxl.comments import Comment
+
+OUT = os.environ["OUT"]
+FIXDIR = os.environ["FIXDIR"]
+
+# ADR-0039 M3 CM: a loaded sheet with a threaded comment (C2) and a plain note (B3). Upstream reads the threaded
+# comment's fallback note as a comment. (No FIXTURE: the notes parts change, which the locality check does not allow.)
+wb = openpyxl.load_workbook(os.path.join(FIXDIR, "poi/64759.xlsx"))
+ws = wb.worksheets[0]
+for ref in ("B3", "C2"):
+    c = ws[ref].comment
+    record(ref, [c.author, c.text])
+ws["B3"].comment = None  # removes a loaded note
+ws["E5"].comment = Comment("added", "Ann")
+wb.save(OUT)

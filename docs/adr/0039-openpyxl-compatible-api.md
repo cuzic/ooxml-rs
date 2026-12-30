@@ -613,6 +613,12 @@ fields; a difference without an entry is a harness `fail`.
 | `NamedStyle(name="X")` added when a style `"x"` exists (N) | accepted (names compared exactly) | `ValueError` ("exists already"), nothing changed | the registry folds case, as Excel does (ADR-0024 note "Three ops", (b)) |
 | A `NamedStyle` changed after `add_named_style` (`ns.font = …`) (N) | the change reaches the saved style | `UnsupportedFeatureError` | a named style is written when added (a snapshot, as row 3b) |
 | `cell.style` on a cell whose `xfId` names no `cellStyle` (N) | `"Normal"` or the index's fallback | `UnsupportedFeatureError` | the layer does not guess a name (§ 6) |
+| A `Comment` changed after `cell.comment = c` (`c.text = …`, `c.width = …`) (CM, c86) | the cell holds the same object: the save writes the change | the note is written at the assignment; the change does not reach the file | a snapshot, the rule of § "M2 scope" row 3b; assign again to change it |
+| `ws["A1"].comment is c` after `ws["A1"].comment = c` (CM, u26) | `True` (the cell holds `c`) | `False`: every read of `cell.comment` builds a new `Comment` from the file | no object is kept for a note; `==` (text and author) holds |
+| `.width`/`.height` of a comment read from a file (CM) | `144` / `79` (the dimensions are lost upon reading, the page says so) | the size its VML shape declares in px (the default only when it declares none) | the native reads the shape; a script that wrote a size reads it back |
+| `cell.comment = c` on a non-anchor cell of a merged range (CM, c85) | `AttributeError` (`MergedCell.comment` is a class attribute) | `RefusedError`, nothing changed | the layer's merged-cell rule (§ "M3 scope" common rules) |
+| The note box of a comment written (CM) | no `x:Anchor`; Excel places the box itself | the shape also carries an `x:Anchor` whose end is computed from the same size | the native shape writer always writes one; Excel draws the box from it |
+| `cell.comment = c` with a `width`/`height` that is not a non-negative `int` (a `float`, a negative), or is `0` or over 100000 (CM) | written as typed | `UnsupportedFeatureError` (not a non-negative `int`) or `InvalidInputError` (0 or over 100000 px), nothing changed | the native size is whole pixels in 1..=100000 |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
@@ -839,6 +845,16 @@ texts are kept below for the record.
   any field to `None` or `orientation = "default"` (the native cannot remove an attribute), every other
   `PrintPageSetup` field (`copies`, DPI, `pageOrder`, ...), `ws.page_setup = ...` and a detached
   `PrintPageSetup()`. A stored `orientation="default"` reads as `None`. Upstream's `fitToPage` raises `AttributeError` on a loaded sheet (its `page_setup` has no parent worksheet); here it works. u17 passes; its `KNOWN_UNSUPPORTED` is removed.
+- **M3 CM (comments):** `Note::size(width, height)` (px) is a field of the existing `AddNote` op's
+  payload, not a new op kind: it is written into the VML shape's `style` (`width:Npx;height:Npx`,
+  as upstream) and into the end of `x:Anchor`; a note without a size keeps the old fixed shape byte
+  for byte. `Worksheet::stored_note` and `note_size` are the reads (the fallback note of a threaded
+  comment included; a thread with no note raises `ThreadedComment`). `Journal::set_comment`
+  (remove the cell's note if any, then add, one call), `remove_comment` (no-op without a note) and
+  `comment` are the public methods. `ooxml_rs.openpyxl.comments.Comment` and
+  `utils.units` (upstream's module, MIT) are the Python side; `cell.comment` reads build a new
+  snapshot `Comment` bound to the cell proxy. The harness `dump.py` now also reads `comments`
+  (text, author) and `boxes` (px size from the legacy drawing) per sheet.
 
 ## Sources
 

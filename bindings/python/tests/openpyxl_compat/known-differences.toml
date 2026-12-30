@@ -358,3 +358,46 @@ upstream = "styles/fills.py PatternFill.to_tree"
 "cached|Sheet|cells|A1|fill" = ["solid", "rgb:FFC6EFCE", "indexed:64"]
 "cached|Sheet|cells|A2|fill" = ["solid", "rgb:FFFFC7CE", "indexed:64"]
 "cached|Sheet|cells|A3|fill" = ["solid", "rgb:FFFFEB9C", "indexed:64"]
+
+[[difference]]
+case = "c84_comment_loaded_threaded_fixture"
+reason = "a loaded note's box keeps the size its shape declares (ooxml-rs edits only the touched note); upstream rewrites every loaded comment at the default 144 x 79 (ADR-0039 M3 CM)"
+upstream = "comments/comment_sheet.py CommentRecord.from_cell; comments/comments.py Comment.__init__"
+
+[difference.expect]
+"formulas|File|boxes|C2" = [139, 92]
+"cached|File|boxes|C2" = [139, 92]
+
+[[difference]]
+case = "c85_comment_merged_non_anchor"
+reason = "a comment on a non-anchor cell of a merged range is refused (RefusedError); upstream raises AttributeError (MergedCell.comment is a class attribute)"
+upstream = "cell/cell.py L313-314"
+
+[difference.expect]
+"record|0|write" = "RefusedError"
+
+[[difference]]
+case = "c86_comment_bound_object"
+reason = "a Comment changed after it was assigned does not reach the file (a snapshot, ADR-0039 section 10); upstream holds the object and saves the change"
+upstream = "cell/cell.py L285-297"
+
+[difference.expect]
+"formulas|Sheet|comments|A1" = ["orig", "Ann"]
+"cached|Sheet|comments|A1" = ["orig", "Ann"]
+
+[[difference]]
+case = "u26_comments_copies"
+reason = "cell.comment reads a new Comment from the file, so `ws['A1'].comment is comment` is False; upstream holds the assigned object (ADR-0039 section 10)"
+upstream = "cell/cell.py L275-282"
+
+[difference.expect]
+"record|0|print" = [false]
+
+[[difference]]
+case = "u29_comments_load_save"
+reason = "a loaded comment is saved back with the size its shape declares; upstream loses the dimensions on load and writes the default 144 x 79 (ADR-0039 M3 CM)"
+upstream = "comments/comment_sheet.py CommentRecord.from_cell"
+
+[difference.expect]
+"formulas|Sheet|boxes|B3" = [200, 60]
+"cached|Sheet|boxes|B3" = [200, 60]

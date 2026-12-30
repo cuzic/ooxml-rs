@@ -259,6 +259,7 @@ pub(super) fn update_note_box(
     Ok(edits)
 }
 
+#[expect(clippy::too_many_arguments, reason = "one markup builder; ADR-0039 M3 CM added the size")]
 fn shape(
     at: CellIndex,
     id: u32,
@@ -267,6 +268,7 @@ fn shape(
     namespaces: &str,
     z_index: i64,
     settings: Option<&NoteBox>,
+    size: Option<(u32, u32)>,
 ) -> String {
     let CellIndex { row, col } = at;
     let (left, x_offset) = if col >= MAX_COLS - 3 {
@@ -280,13 +282,19 @@ fn shape(
         MAX_ROWS => (0, 2),
         _ => (row - 1, 10),
     };
-    // Default cells are 64 by 20 px. VML offsets are in pixels.
-    let end_row = top + (y_offset + 74) / 20;
-    let end_y = (y_offset + 74) % 20;
-    let anchor = format!(
-        "{left}, {x_offset}, {top}, {y_offset}, {}, {x_offset}, {end_row}, {end_y}",
-        left + 2
-    );
+    // Default cells are 64 by 20 px. VML offsets are in pixels. The default box is 128 by 74 px;
+    // a declared size (ADR-0039 M3 CM) moves the end of the anchor, which Excel draws from.
+    let (width_px, height_px) = size.unwrap_or((128, 74));
+    let end_col = left + (x_offset + width_px) / 64;
+    let end_x = (x_offset + width_px) % 64;
+    let end_row = top + (y_offset + height_px) / 20;
+    let end_y = (y_offset + height_px) % 20;
+    let anchor = format!("{left}, {x_offset}, {top}, {y_offset}, {end_col}, {end_x}, {end_row}, {end_y}");
+    let extent = if size.is_some() {
+        format!("width:{width_px}px;height:{height_px}px")
+    } else {
+        "width:96pt;height:55.5pt".to_owned()
+    };
     let margin_left = f64::from(left * 64 + x_offset) * 0.75;
     let margin_top = f64::from(top * 20 + y_offset) * 0.75;
     let (visibility, marker) = if visible {
@@ -303,7 +311,7 @@ fn shape(
     format!(
         concat!(
             "<v:shape{namespaces} id=\"_x0000_s{id}\" o:spid=\"_x0000_s{id}\" type=\"#{shape_type}\"",
-            " style=\"position:absolute;margin-left:{margin_left}pt;margin-top:{margin_top}pt;width:96pt;height:55.5pt;z-index:{z_index};visibility:{visibility}\"",
+            " style=\"position:absolute;margin-left:{margin_left}pt;margin-top:{margin_top}pt;{extent};z-index:{z_index};visibility:{visibility}\"",
             " fillcolor=\"#ffffe1\" o:insetmode=\"{insetmode}\"><v:fill color2=\"#ffffe1\"/>",
             "<v:shadow on=\"t\" color=\"black\" obscured=\"t\"/><v:path o:connecttype=\"none\"/>",
             "<v:textbox style=\"mso-direction-alt:auto\"{inset}><div style=\"text-align:left\"></div></v:textbox>",
@@ -323,7 +331,8 @@ fn shape(
         inset = inset,
         box_children = box_children,
         margin_left = margin_left,
-        margin_top = margin_top
+        margin_top = margin_top,
+        extent = extent
     )
 }
 
@@ -345,6 +354,7 @@ pub(super) fn append(
     at: CellIndex,
     visible: bool,
     settings: Option<&NoteBox>,
+    size: Option<(u32, u32)>,
 ) -> Result<AddShape> {
     let (high, used) = crate::images::note_shape_numbers(wb, sheet)?;
     let mut edits = Vec::new();
@@ -474,7 +484,7 @@ pub(super) fn append(
         prefix.push_str(&note_type(child_vo));
         "_x0000_t202"
     };
-    prefix.push_str(&shape(at, id, shape_type, visible, child_vox, z_index, settings));
+    prefix.push_str(&shape(at, id, shape_type, visible, child_vox, z_index, settings, size));
     let addition = if let Some(root) = root {
         edits.push(xml::insert(root, None, prefix));
         Addition::Existing(edits)
@@ -511,6 +521,27 @@ pub(super) fn note_shape<'a>(
         return Err(part_error(part, "multiple VML note shapes match the cell"));
     }
     Ok(first)
+}
+
+/// The size in pixels a note shape's `style` declares (`width` and `height` in `px` or `pt`).
+pub(super) fn note_size(shape: &RawNode) -> Option<(u32, u32)> {
+    let style = shape.attr(attr("style"))?;
+    let get = |key: &str| {
+        style.split(';').find_map(|p| {
+            let (name, value) = p.split_once(':')?;
+            if !name.trim().eq_ignore_ascii_case(key) {
+                return None;
+            }
+            let value = value.trim();
+            let (number, factor) = match value.strip_suffix("px") {
+                Some(n) => (n, 1.0),
+                None => (value.strip_suffix("pt")?, 4.0 / 3.0),
+            };
+            let px = (number.trim().parse::<f64>().ok()? * factor).round();
+            (px.is_finite() && (0.0..=4e9).contains(&px)).then_some(px as u32)
+        })
+    };
+    Some((get("width")?, get("height")?))
 }
 
 /// `(cell, visible)` for each note shape with a numeric row and column.
