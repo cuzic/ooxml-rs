@@ -55,6 +55,10 @@
 //!
 //! See `README.md` for the full contract.
 
+// ADR-0040: with `test-support` and no test harness, the test-only items have no caller until
+// `ooxml-xlsx-oracles` links the crate.
+#![cfg_attr(all(feature = "test-support", not(test)), allow(dead_code, unused_imports, unused_macros))]
+
 mod census;
 mod biff_properties;
 mod biff_strings;
@@ -80,11 +84,11 @@ mod charts;
 pub use charts::{Chart, ChartMarker, ChartType, DataLabels, LegendPosition, Series, Stacking};
 mod index;
 mod journal;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod mutant_hooks;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod mutant_env;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod read_counts;
 #[cfg(test)]
 mod wasm_guard;
@@ -165,3 +169,8 @@ pub fn __formula_parses(text: &str) -> bool {
 
 /// The SpreadsheetML main namespace (Transitional).
 pub const SML_NS: &str = ooxml_schema::sml::NS_X;
+
+/// ADR-0040: the one door for `ooxml-xlsx-oracles`. Not a stable API.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod test_support {}

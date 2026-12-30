@@ -258,8 +258,7 @@ def test_read_only():
 def test_flags():
     with pytest.raises(UnsupportedFeatureError):
         Workbook(write_only=True)
-    with pytest.raises(UnsupportedFeatureError):
-        load_workbook(io.BytesIO(_save(Workbook())), rich_text=True)
+    load_workbook(io.BytesIO(_save(Workbook())), rich_text=True)  # ADR-0039 M3 RT
     load_workbook(io.BytesIO(_save(Workbook())), keep_vba=True, keep_links=False)
 
 
@@ -271,7 +270,7 @@ UNSUPPORTED = {
         "auto_filter", "print_area", "sheet_properties", "protection", "sheet_view", "add_table",
         "sheet_state", "sheet_format", "print_title_rows", "print_title_cols", "tables", "page_margins",
     ],
-    "Cell": ["hyperlink", "offset", "has_style"],
+    "Cell": ["offset", "has_style"],
 }
 
 

@@ -244,7 +244,7 @@ pub(crate) fn scan_sheet(
     dynamic_cm: &HashSet<u32>,
     census: &mut Census,
 ) -> Result<(), String> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     crate::read_counts::note(crate::read_counts::Read::Census);
     if xml.starts_with(&[0xFF, 0xFE]) || xml.starts_with(&[0xFE, 0xFF]) {
         return Err("UTF-16 parts are not supported".into());
@@ -324,7 +324,7 @@ pub(crate) fn scan_parsed_sheet(
     dynamic_cm: &HashSet<u32>,
     census: &mut Census,
 ) -> Result<(), String> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     crate::read_counts::note(crate::read_counts::Read::Census);
     let mut scan = SheetScan::new(sheet, dynamic_cm);
     scan.visit(root, None)?;
@@ -454,7 +454,7 @@ impl<'a> SheetScan<'a> {
             for item in node.children() {
                 match item {
                     RawItem::Element(child) => self.visit(child, Some(local))?,
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     RawItem::Text(_) if crate::mutant_hooks::on(crate::mutant_hooks::Hook::CensusTreeDropsText) => {}
                     RawItem::Text(text) => push_text(&mut self.cell, self.sink, text.value()),
                     RawItem::Markup(_) => {}

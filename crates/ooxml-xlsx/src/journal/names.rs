@@ -11,7 +11,7 @@
 use super::ids::{Epoch, SheetId};
 use super::op::{Key, NameCall, NameEdit, NameLogged, Op, OpInput, OpKind};
 use super::{Accepted, Fast, Journal, JournalError};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use super::sheets::SheetMutant;
 
 impl Journal {
@@ -42,12 +42,12 @@ impl Journal {
         let calc = self.shadow.take_structural_calc().map(|c| self.calc_by_id(c));
         // the mutant takes the position for one in the Base's sheet order: the id of the
         // sheet that was at that position when the Journal opened
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let base_order = (self.sheet_mutant() == Some(SheetMutant::NameScopeByIndex)).then(|| {
             super::sheet_ids(&mut crate::Workbook::from_bytes(self.base.0.to_vec()).expect("the Base opens")).expect("Base ids")
         });
         let id = |i: usize| {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if let Some(ids) = &base_order {
                 return ids[i];
             }
@@ -67,14 +67,14 @@ impl Journal {
                 (NameLogged::PrintRefs { sheet: id(input.sheet), titles: *titles, formulas: formulas.clone() }, self.sheets[input.sheet])
             }
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let calc = calc.filter(|_| self.sheet_mutant() != Some(SheetMutant::NameCalcDropped));
         if let Some(c) = calc {
             self.calcs.insert(seq, c);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let no_epoch = self.sheet_mutant() == Some(SheetMutant::NameNoEpoch);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let no_epoch = false;
         if !no_epoch {
             self.close_epoch(own);

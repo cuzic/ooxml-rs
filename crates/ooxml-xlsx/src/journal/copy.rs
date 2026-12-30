@@ -15,7 +15,7 @@ use super::state::{p_content, state_of};
 use super::{Carry, Journal};
 use crate::error::Result;
 use crate::reference::CellIndex;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use super::sheets::SheetMutant;
 
 /// What a copy takes from its source, read before the call (positions on the source, which
@@ -32,7 +32,7 @@ pub(super) struct CopyInputs {
     pub(super) pending: BTreeSet<CellIndex>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Accepted copies in this thread: `(any, with the source's recorded strips, with inherited
     /// marks)` (the generator's coverage floors).
@@ -40,13 +40,13 @@ thread_local! {
 }
 
 /// A mutant switch of unit C1: the variant under test, `()` otherwise (where `on` is `false`).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 macro_rules! mutant {
     ($v:ident) => {
         SheetMutant::$v
     };
 }
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 macro_rules! mutant {
     ($v:ident) => {
         ()
@@ -55,12 +55,12 @@ macro_rules! mutant {
 
 impl Journal {
     /// Whether a C1 mutant is on.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn copy_on(&self, m: SheetMutant) -> bool {
         self.sheet_mutant() == Some(m)
     }
 
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     pub(super) fn copy_on(&self, (): ()) -> bool {
         false
     }
@@ -122,7 +122,7 @@ impl Journal {
     /// After the call and the copy's vectors: the inherited marks on the copy at `position`
     /// (§6.2, m6's `Carry` fields; `base_formula` is the source cell's base one, #783).
     pub(super) fn copy_marks(&mut self, position: usize, marks: &BTreeMap<CellIndex, (bool, bool, bool)>, seq: u64) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         COPIES.with(|c| {
             let (n, p, m) = c.get();
             c.set((n + 1, p, m + u32::from(!marks.is_empty())));

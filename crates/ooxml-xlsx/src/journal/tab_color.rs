@@ -8,7 +8,7 @@
 
 use super::op::{BarrierCall, OpInput, OpKind, tab_color_args};
 use super::{Journal, JournalError};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use super::{op::Op, sheets::SheetMutant};
 
 impl Journal {
@@ -19,7 +19,7 @@ impl Journal {
         let OpKind::Barrier { call: BarrierCall::SetTabColor(attributes), .. } = &input.kind else {
             return Ok(false);
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.sheet_mutant() == Some(SheetMutant::TabColorNoOpLogged) {
             return Ok(false);
         }
@@ -37,7 +37,7 @@ impl Journal {
 
     /// Mutant `TabColorByIndex`: the sheet of a tab colour op logged as the id of the sheet at its
     /// position in the Base's sheet order, not by its own id (ADR-0031 §2.3).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn tab_color_mutant(&self, input: &OpInput, op: Op) -> Op {
         match op {
             Op::Barrier { sheet: Some(_), range, call: call @ BarrierCall::SetTabColor(_) }

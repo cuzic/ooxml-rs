@@ -24,7 +24,7 @@ use crate::error::Error;
 use crate::snapshot::RestoreStyle;
 
 /// Hand mutants of `truncate` (`tests/truncate.rs`, `tests/fast.rs`).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TruncMutant {
     /// No check against the commit mark.
@@ -62,7 +62,7 @@ pub(crate) enum TruncMutant {
     FastNoFallback,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 crate::mutant_env::named_mutant!(TruncMutant, "truncate.rs", [
     BelowMark,
     KeepsEndsAboveT,
@@ -82,7 +82,7 @@ crate::mutant_env::named_mutant!(TruncMutant, "truncate.rs", [
 
 /// The steps of `truncate_fast` a fault can be injected into
 /// (`tests/fast.rs`).
-#[cfg(all(test, feature = "fault-injection"))]
+#[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FastStep {
     Restore = 0,
@@ -92,7 +92,7 @@ pub(crate) enum FastStep {
 }
 
 /// How `truncate` went, for the coverage tests.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FastStats {
     /// Taken the fast path.
@@ -183,18 +183,18 @@ impl Journal {
             return Ok(());
         }
         let plan = self.fast_plan(seq);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if plan.is_none() && !self.broken && !self.fast_off {
             self.fast_stats.ineligible += 1;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let ends_above: Vec<_> = self
             .echo_ends
             .iter()
             .filter(|&(_, &by)| by > seq)
             .map(|(k, &by)| (*k, by))
             .collect();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let id_back = self.trunc_mutant() == Some(TruncMutant::RollsBackIdCounter)
             && self.log.iter().any(|o| o.seq > seq && is_id_op(&o.op));
         self.log.truncate(self.log.partition_point(|o| o.seq <= seq));
@@ -204,16 +204,16 @@ impl Journal {
         drop(self.calls.split_off(&(seq + 1)));
         self.next_seq = seq + 1;
         self.stale = None;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let skip_bump = plan.is_some() && self.trunc_mutant() == Some(TruncMutant::FastNoGenerationBump);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let skip_bump = false;
         if !skip_bump {
             self.generation += 1;
         }
         // a replay clears `broken` only if it returns `Ok`
         self.broken = false;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if id_back {
             self.ids.give_back(1);
         }
@@ -228,13 +228,13 @@ impl Journal {
                 Ok(()) => {
                     done = true;
                     self.shadow_restored = true;
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     {
                         self.fast_stats.fast += 1;
                     }
                 }
                 Err(source) => {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     {
                         self.fast_stats.fell_back += 1;
                         if self.trunc_mutant() == Some(TruncMutant::FastNoFallback) {
@@ -250,7 +250,7 @@ impl Journal {
             }
         }
         let r = if done { Ok(()) } else { self.rebuild() };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             if self.trunc_mutant() == Some(TruncMutant::KeepsEndsAboveT)
                 || (self.trunc_mutant() == Some(TruncMutant::FastKeepsEnds) && done)
@@ -268,16 +268,16 @@ impl Journal {
     /// snapshot record, or a kept op to apply again that is not eligible.
     /// Reads only.
     fn fast_plan(&self, t: u64) -> Option<FastPlan> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.fast_off {
             return None;
         }
         if self.broken || self.stale.is_some() {
             return None;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let takes_all = self.trunc_mutant() == Some(TruncMutant::FastTakesIneligible);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let takes_all = false;
         let first_cut = self.log.partition_point(|o| o.seq <= t);
         let cut = &self.log[first_cut..];
@@ -325,15 +325,15 @@ impl Journal {
     /// replaces by replay.
     fn fast_exec(&mut self, plan: &FastPlan, t: u64) -> Result<(), Error> {
         self.fast_fault_point(0)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let mut skip_one = self.trunc_mutant() == Some(TruncMutant::FastSkipsOneRestore);
         // newest snapshot first: a snapshot sees the ancestors the writes
         // before it left dirty or created, so restoring the older ones last
         // lets an ancestor go clean and a session row go away (PR #302 M1, M2)
         let mut order: Vec<(CellKey, bool)> = plan.cells.clone();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let oldest_first = self.trunc_mutant() == Some(TruncMutant::FastRestoresOldestFirst);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let oldest_first = false;
         order.sort_by_key(|(k, _)| self.tracked.get(k).map_or(0, |t| t.since));
         if !oldest_first {
@@ -346,16 +346,16 @@ impl Journal {
             let Some(tr) = self.tracked.get_mut(&k) else {
                 return Err(Error::Malformed("a cut op's cell lost its snapshot".into()));
             };
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let skip = std::mem::take(&mut skip_one);
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let skip = false;
             if !skip {
                 self.shadow.restore_cell(sheet, at, &tr.snap, RestoreStyle::Snapshot)?;
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let keep = only_cut && self.trunc_mutant.or_else(crate::mutant_env::default) == Some(TruncMutant::FastKeepsTracked);
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let keep = false;
             if only_cut && !keep {
                 self.tracked.remove(&k);
@@ -367,9 +367,9 @@ impl Journal {
             }
         }
         self.fast_fault_point(1)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let reapply: &[u64] = if self.trunc_mutant() == Some(TruncMutant::FastSkipsReapply) { &[] } else { &plan.reapply };
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let reapply: &[u64] = &plan.reapply;
         // the kept ops' keys are in the index already
         self.quiet_keys = true;
@@ -401,9 +401,9 @@ impl Journal {
             return Err(Error::Malformed("a kept op grew a style table when applied again".into()));
         }
         self.fast_fault_point(2)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let keep_keys = self.trunc_mutant() == Some(TruncMutant::FastKeepsKeys);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let keep_keys = false;
         if !keep_keys {
             for key in &plan.cut_keys {
@@ -425,7 +425,7 @@ impl Journal {
 
     /// A fault injected into step `n` of `fast_exec` (tests): an `Err`, or a
     /// panic.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn fast_fault_point(&mut self, n: u8) -> Result<(), Error> {
         #[cfg(feature = "fault-injection")]
         if let Some((step, panic)) = self.fast_fault
@@ -439,15 +439,15 @@ impl Journal {
         Ok(())
     }
 
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     fn fast_fault_point(&mut self, _n: u8) -> Result<(), Error> {
         Ok(())
     }
 
     fn check_truncate(&self, seq: u64) -> Result<(), JournalError> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let skip_mark = self.trunc_mutant() == Some(TruncMutant::BelowMark);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let skip_mark = false;
         if seq < self.commit_mark && !skip_mark {
             return Err(JournalError::TruncateBeforeCommit {
@@ -472,7 +472,7 @@ impl Journal {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn is_id_op(op: &super::op::Op) -> bool {
     use super::op::Op;
     matches!(op, Op::Structural { .. } | Op::Sheet { .. } | Op::Splice { .. })

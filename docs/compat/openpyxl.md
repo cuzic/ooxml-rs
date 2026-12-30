@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=82, known=42, unsupported=1, fail=0 (total 125)
+pass=93, known=45, unsupported=1, fail=0 (total 139)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -18,12 +18,12 @@ pass=82, known=42, unsupported=1, fail=0 (total 125)
 | c07_dates_unformatted | pass |  |
 | c08_dates_other_format | pass |  |
 | c09_read_then_append | pass |  |
-| c104_image_png_sizing | pass |  |
-| c105_image_jpeg_gif | pass |  |
-| c106_image_size_changed_before_add | pass |  |
-| c107_image_bmp_refused | known | a BMP (like EMF, WMF and any format other than PNG, JPEG, GIF) raises UnsupportedFeatureError at Image(); upstream converts it to PNG through Pillow (ADR-0039 M |
-| c108_image_structural_edit | known | rows inserted above (or at) a one-cell picture are refused (RefusedError, nothing changed): the native does not move a one-cell drawing anchor (ADR-0018); upstr |
+| c109_image_png_sizing | pass |  |
 | c10_delete_rows_far_read | pass |  |
+| c110_image_jpeg_gif | pass |  |
+| c111_image_size_changed_before_add | pass |  |
+| c112_image_bmp_refused | known | a BMP (like EMF, WMF and any format other than PNG, JPEG, GIF) raises UnsupportedFeatureError at Image(); upstream converts it to PNG through Pillow (ADR-0039 M |
+| c113_image_structural_edit | known | rows inserted above (or at) a one-cell picture are refused (RefusedError, nothing changed): the native does not move a one-cell drawing anchor (ADR-0018); upstr |
 | c11_delete_cols_far_read | pass |  |
 | c12_structure_formulas | known | references are rewritten on insert/delete (owner decision 4); upstream leaves them stale |
 | c13_sheet_rename_refs | known | ws.title = new rewrites other sheets' formulas (owner decision 4); upstream keeps the old name |
@@ -92,6 +92,10 @@ pass=82, known=42, unsupported=1, fail=0 (total 125)
 | c76_array_write_basic | pass |  |
 | c77_array_write_over_constants | known | the constant in A2 is stripped from the file: B1 and B2, the array's inputs, were written first, so the save strips the new array's result range (ADR-0039 secti |
 | c78_array_write_anchor_not_first | known | an ArrayFormula whose anchor is not the first cell of its ref is refused (ADR-0039 section 10); upstream writes it as given |
+| c79_hyperlink_external | pass |  |
+| c80_hyperlink_internal | pass |  |
+| c81_hyperlink_replace_remove | pass |  |
+| c82_hyperlink_insert_rows | known | insert_rows moves the link with its cell in ooxml-rs; upstream leaves the link at the ref fixed at the assignment, and its loader then writes the target into th |
 | c83_comment_assign_read | pass |  |
 | c84_comment_loaded_threaded_fixture | known | a loaded note's box keeps the size its shape declares (ooxml-rs edits only the touched note); upstream rewrites every loaded comment at the default 144 x 79. A  |
 | c85_comment_merged_non_anchor | known | a comment on a non-anchor cell of a merged range is refused (RefusedError); upstream raises AttributeError (MergedCell.comment is a class attribute) |
@@ -100,6 +104,11 @@ pass=82, known=42, unsupported=1, fail=0 (total 125)
 | c88_names_sheet_scope | known | a workbook-level name that points at a removed sheet is rewritten to #REF! (owner decision 4: references are rewritten on sheet deletion); upstream keeps the st |
 | c89_names_read_back | pass |  |
 | c90_names_refusals | known | a built-in `_xlnm.*` name, an invalid name, a DefinedName attribute the native cannot write, a missing attr_text and a name differing only in case are refused;  |
+| c91_rich_text_write_read | pass |  |
+| c92_rich_text_rewrite | pass |  |
+| c93_rich_text_structural | known | a structural edit drops the layer's record of the sheet's CellRichText cells (the native moves the cell, the layer does not move its record), so the moved cell  |
+| c94_rich_text_fixture | pass |  |
+| c95_hyperlink_hash_forms | known | '#Sheet2!A1' is an internal link with a location, and a URL's '#fragment' is split into location (Excel's form); upstream writes one relationship target (ADR-00 |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
@@ -134,6 +143,11 @@ pass=82, known=42, unsupported=1, fail=0 (total 125)
 | u32_defined_names_create_global | pass |  |
 | u33_defined_names_create_sheet | pass |  |
 | u34_defined_names_dynamic | unsupported | Worksheet.print_area (assignment) is not supported by ooxml_rs.openpyxl (M1) |
+| u35_rich_text_intro | pass |  |
+| u36_rich_text_from_font | pass |  |
+| u37_rich_text_reusable_fonts | pass |  |
+| u38_rich_text_whitespace_edit | pass |  |
+| u39_rich_text_assignment | pass |  |
 
 ## Supported attributes (M1, unit C1)
 
@@ -141,5 +155,5 @@ pass=82, known=42, unsupported=1, fail=0 (total 125)
 | --- | --- |
 | Workbook | `active`, `add_named_style`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `defined_names`, `index`, `move_sheet`, `named_styles`, `read_only`, `remove`, `save`, `sheetnames`, `style_names`, `worksheets` |
 | Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `add_image`, `append`, `cell`, `column_dimensions`, `columns`, `defined_names`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
-| Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `comment`, `coordinate`, `data_type`, `fill`, `font`, `is_date`, `number_format`, `parent`, `protection`, `row`, `style`, `value` |
+| Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `comment`, `coordinate`, `data_type`, `fill`, `font`, `hyperlink`, `is_date`, `number_format`, `parent`, `protection`, `row`, `style`, `value` |
 | module | `load_workbook` |

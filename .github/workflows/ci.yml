@@ -108,6 +108,8 @@ jobs:
         run: cargo test -p ooxml-core --no-default-features --lib chunked
       - name: ooxml-xlsx tests compile without fault-injection
         run: cargo check -p ooxml-xlsx --tests
+      - name: ooxml-xlsx lib compiles without test-support
+        run: cargo check -p ooxml-xlsx --lib
       - name: cargo xtask codegen --check
         run: cargo xtask codegen --check
       - name: cargo xtask pptx-template --check

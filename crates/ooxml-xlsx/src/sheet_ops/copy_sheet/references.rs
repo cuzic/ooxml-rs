@@ -83,7 +83,7 @@ impl References<'_> {
             _ => return Ok(()),
         };
         // ADR-0031 §8 item 1: the whole walk (the old one) in tests, compared with the fast one
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if VERIFY_FAST_WALK.get() && !FULL_WALK.get() {
             let (mut p, mut r) = (Patches::default(), Vec::new());
             FULL_WALK.set(true);
@@ -112,7 +112,7 @@ impl References<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// ADR-0031 §8 item 1: every copy's walk is compared with the whole walk (the measurements
     /// turn it off).
@@ -143,14 +143,14 @@ impl<'a> FormulaScan<'a, '_> {
         // `f` text (row 4, which takes no sheet prefix), rewritten only for a copied table
         // (`sheet_data_holds_only_cell_formulas`): without one the subtree is skipped, with one
         // only the `f` children of the cells are visited
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let full = FULL_WALK.get();
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let full = false;
         if !full && self.kind == PartKind::Worksheet && path.len() == 2 && node.is(sml::SheetData::QNAME) {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let skip_tables = crate::mutant_hooks::on(crate::mutant_hooks::Hook::CopyWalkSkipsTables);
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let skip_tables = false;
             if !self.refs.tables.is_empty() && !skip_tables {
                 for row in node.elements() {
