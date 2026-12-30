@@ -1155,8 +1155,12 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             // the changed set must contain what differs (it feeds C5)
             for at in &differing {
                 // ADR-0039 A-write: an array's result range is covered through its anchor (the C5 corner)
+                // (a non-anchor cell of an array written in this session)
                 let in_array = sh.result_ranges.iter().any(|(a, z)| {
-                    (a.row..=z.row).contains(&at.row) && (a.col..=z.col).contains(&at.col)
+                    a != at
+                        && (a.row..=z.row).contains(&at.row)
+                        && (a.col..=z.col).contains(&at.col)
+                        && rec.array_anchors.contains(&out.id((i, *a)))
                 });
                 if !in_array && out.raw((i, *at)).is_some() && !rec.changed.contains(&(i, *at)) {
                     return Err(format!(
@@ -1576,12 +1580,20 @@ pub(crate) fn p_strip_subset_in(
     }
     // ADR-0039 A-write (M1): the Journal strips a constant inside a result range when the array's
     // inputs changed in the session; the sequential call, which wrote them first, keeps it.
-    // shortcut: every result range counts, not only new arrays'; tighten if a Base-array case slips through.
+    // (non-anchor result cells of arrays written in this session: a Base array's anchor is in the Base)
+    let base_anchors: BTreeSet<Cell> = b
+        .sheets
+        .iter()
+        .flat_map(|(&bi, bsh)| bsh.result_ranges.iter().map(move |(a, _)| (bi, *a)))
+        .map(|pos| b.id(pos))
+        .collect();
     for (&si, sh) in &jo.sheets {
-        for (a, z) in &sh.result_ranges {
+        for (a, z) in sh.result_ranges.iter().filter(|(a, _)| !base_anchors.contains(&jo.id((si, *a)))) {
             for r in a.row..=z.row {
                 for c in a.col..=z.col {
-                    if let Ok(at) = CellIndex::new(r, c) {
+                    if let Ok(at) = CellIndex::new(r, c)
+                        && at != *a
+                    {
                         allowed.insert(jo.id((si, at)));
                     }
                 }
