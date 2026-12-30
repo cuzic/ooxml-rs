@@ -1716,6 +1716,17 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   op, registry or calc changes above, oracle 1 generator entry, public method and binding in one
   PR; D and N in parallel, A-write after either (they share `op.rs`).
 
+- **Move within a sheet (ADR-0041, owner Q2 (A), 2026-12-30).** P6 is split: a move of a block of
+  cells within one sheet (`move_range`, ADR-0041) leaves Part B; copying cells or rows and cut/paste
+  across sheets stay in Part B. Q3 gets a row **"move within a sheet (ADR-0041)"**: h1 keep, h2 keep,
+  h3 drop for formulas (the cached `<v>` and `t` that ADR-0003 strips for a formula write), keep for
+  constants, h4 keep, h5 notes and hyperlinks move with the cell and DV/CF membership stays with the
+  position, h6 drop (written as own formulas). `cm`/`vm` stay with the cell (h1). Q3's reason holds:
+  the source positions outside the destination are emptied, so no hidden data is duplicated into a
+  second identity. §5.6 gets a row **"move within a sheet: as copy + clear at the source positions
+  outside the destination; row and column ids unchanged"**. The op is epoch-closing (ADR-0041 § 3)
+  because it rewrites references anywhere in the workbook (ADR-0041 § 2, owner Q1 (B)).
+
 ## Context
 
 ADR-0021 and ADR-0022 built the SheetJS CE 0.20.3 and ExcelJS 4.4.0 compatible adapters on a
