@@ -1,6 +1,6 @@
 # ADR-0040 — Move the xlsx Journal oracle tests into `ooxml-xlsx-oracles` behind a `test-support` feature
 
-- Status: **Proposed** (draft 1)
+- Status: **Accepted** (2026-12-30, draft 1 with the owner's answers to Q1 and Q2)
 - Date: 2026-12-30
 - Repository baseline: `368530fb`
 - Tracks [#852](https://github.com/cuzic/ooxml-rs/issues/852). The owner decisions of 2026-12-29 recorded there
@@ -167,10 +167,10 @@ owner.
 5. The AGENTS.md completion gates pass, with `OOXML_FULL_ORACLES=1` run on the moved `bisim` module as the
    example.
 
-## Open questions
+## Owner decisions (2026-12-30)
 
-- Q1. **When PR B lands.** It touches every file under `journal/tests/`. Recommended: Claude picks a moment
-  when no open PR edits `journal/tests` beyond the ones the implementer lists, then tells their sessions.
-  The alternative is for the owner to set a freeze window.
-- Q2. **Stop-rule threshold.** 25% on the `ooxml-xlsx` lib test binary (185 s → ≤139 s) is a guess from the
-  line counts. The owner may prefer a different number, or no gate at all.
+- Q1. **When PR B lands:** Claude picks a moment when few open PRs touch `journal/tests`, then tells
+  their sessions to merge main (recommended option).
+- Q2. **Stop rule:** 25% on the `ooxml-xlsx` lib test binary (185 s → ≤139 s), as proposed.
+- Accepted without a separate Opus review round. Implementation goes to a Sonnet subagent, in the two
+  PRs of D5.
