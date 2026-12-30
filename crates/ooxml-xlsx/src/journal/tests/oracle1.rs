@@ -553,7 +553,7 @@ fn lit_s() -> impl Strategy<Value = Lit> {
         2 => Just(Lit::RemoveFormula),
         3 => Just(Lit::ClearValue),
         4 => prop::sample::select(vec!["1+1", "_xlfn.SEQUENCE(3)", "1+"]).prop_map(Lit::Dynamic),
-        4 => (prop::sample::select(vec!["X1:X3+1", "1+1", "1+"]), 0u32..3, 0u32..3)
+        4 => (prop::sample::select(vec!["X1:X3+1", "1+1", "1+", "A1:A3*2", "SUM(B1:C2)"]), 0u32..3, 0u32..3)
             .prop_map(|(t, r, c)| Lit::Array(t, r, c)),
     ]
 }

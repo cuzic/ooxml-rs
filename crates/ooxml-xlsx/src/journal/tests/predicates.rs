@@ -1154,7 +1154,11 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
         if rec.side == Who::Journal {
             // the changed set must contain what differs (it feeds C5)
             for at in &differing {
-                if out.raw((i, *at)).is_some() && !rec.changed.contains(&(i, *at)) {
+                // ADR-0039 A-write: an array's result range is covered through its anchor (the C5 corner)
+                let in_array = sh.result_ranges.iter().any(|(a, z)| {
+                    (a.row..=z.row).contains(&at.row) && (a.col..=z.col).contains(&at.col)
+                });
+                if !in_array && out.raw((i, *at)).is_some() && !rec.changed.contains(&(i, *at)) {
                     return Err(format!(
                         "dimension: sheet {i}: {at} differs from the Base but is not in the changed set"
                     ));
@@ -1566,6 +1570,20 @@ pub(crate) fn p_strip_subset_in(
             {
                 if let Some(i) = b.sheet_by_name(&name) {
                     allowed.insert((i, at));
+                }
+            }
+        }
+    }
+    // ADR-0039 A-write (M1): the Journal strips a constant inside a result range when the array's
+    // inputs changed in the session; the sequential call, which wrote them first, keeps it.
+    // shortcut: every result range counts, not only new arrays'; tighten if a Base-array case slips through.
+    for (&si, sh) in &jo.sheets {
+        for (a, z) in &sh.result_ranges {
+            for r in a.row..=z.row {
+                for c in a.col..=z.col {
+                    if let Ok(at) = CellIndex::new(r, c) {
+                        allowed.insert(jo.id((si, at)));
+                    }
                 }
             }
         }

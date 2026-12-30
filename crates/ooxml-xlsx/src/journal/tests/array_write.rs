@@ -91,10 +91,8 @@ fn array_result_cell_write_is_refused() {
 fn chart_cache_stays_masked_after_an_array_write() {
     let mut p = Pair::new(&group_workbook("A1:H6"));
     p.step(num("A2", 9.0)).unwrap();
-    let r = p.step(array("C2", "ROW(1:3)*2", 0, 1));
-    eprintln!("group-member array: {r:?}");
-    let r = p.step(formula("C2", "A1*2"));
-    eprintln!("then formula: {r:?}");
+    let _ = p.step(array("C2", "ROW(1:3)*2", 0, 1)); // either side may refuse a group member; they must agree
+    let _ = p.step(formula("C2", "A1*2"));
     p.step(cell(1, "B1", CellCall::ArrayFormula { text: "X1:X3+1".into(), rows: 1, cols: 1 })).unwrap();
     let chart = crate::Chart::new(crate::ChartType::Column)
         .series(crate::Series::values("Sheet1!$G$2:$G$3").categories("Sheet1!$A$2:$A$3").name("Sheet1!$G$2"));

@@ -75,3 +75,33 @@ def test_overlapping_array_is_refused_byte_identical():
     with pytest.raises(Exception):
         ws["E4"] = ArrayFormula("E4:E6", "=C4:C6*2")
     assert wb._native.to_bytes() == before
+
+
+def test_data_only_workbook_refuses_the_write_and_changes_nothing():  # M2
+    from ooxml_rs.openpyxl import UnsupportedFeatureError
+
+    wb = Workbook()
+    wb.active["A1"] = 1
+    wb2 = load_workbook(io.BytesIO(wb._native.to_bytes()), data_only=True)
+    before = wb2._native.to_bytes()
+    with pytest.raises(UnsupportedFeatureError):
+        wb2.active["E2"] = ArrayFormula("E2:E4", "=A1:A3*2")
+    assert wb2._native.to_bytes() == before
+
+
+def test_constant_in_a_result_cell_stays_without_input_writes():  # M1
+    wb = Workbook()
+    ws = wb.active
+    ws["E2"] = 7
+    ws["E1"] = ArrayFormula("E1:E3", "=B1:B3*2")
+    assert '<v>7</v>' in _sheet_xml(wb)
+
+
+def test_constant_in_a_result_cell_is_stripped_when_inputs_were_written_first():  # M1
+    wb = Workbook()
+    ws = wb.active
+    ws["E2"] = 7
+    ws["B1"] = 1
+    ws["B2"] = 2
+    ws["E1"] = ArrayFormula("E1:E3", "=B1:B3*2")
+    assert '<v>7</v>' not in _sheet_xml(wb)

@@ -311,7 +311,7 @@ upstream = "styles/colors.py Color (the string is stored as given)"
 
 [[difference]]
 case = "c77_array_write_over_constants"
-reason = "a constant already in a result cell of an ArrayFormula stays in the file but reads as empty (the array has no cached result until Excel recalculates); upstream reads it back (ADR-0039 section 10)"
+reason = "the constant in A2 is stripped from the file: B1 and B2, the array's inputs, were written first, so the save strips the new array's result range (ADR-0039 section 10); upstream keeps it"
 upstream = "worksheet/formula.py (ArrayFormula); the cell keeps its own value"
 
 [difference.expect]
@@ -335,6 +335,7 @@ upstream = "worksheet/formula.py (ArrayFormula.ref is not checked against the ce
 "formulas|Sheet|cells|E3|nf" = "<absent>"
 "formulas|Sheet|cells|E3|v" = "<absent>"
 
+[[difference]]
 case = "c72_named_style_add_apply"
 reason = "a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes bgColor rgb 00000000 (ADR-0039 M2 N: the named-style cells)"
 upstream = "styles/fills.py PatternFill.to_tree"

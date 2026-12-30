@@ -190,6 +190,8 @@ class Cell:
         self._guard(write=True)
         ws, wb, r, c = self._ws, self._ws._wb, self._row, self._col
         if isinstance(value, ArrayFormula):  # ADR-0039 A-write: the native call checks the anchor
+            if wb._data_only:  # §10, as `_check_formula`
+                raise unsupported("writing a formula to a data_only workbook")
             if not isinstance(value.ref, str) or not isinstance(value.text, str):
                 raise unsupported("an ArrayFormula without a ref and a text")
             try:

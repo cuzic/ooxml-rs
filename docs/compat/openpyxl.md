@@ -5,8 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=62, known=33, unsupported=0, fail=0 (total 95)
-pass=67, known=32, unsupported=0, fail=0 (total 99)
+pass=69, known=33, unsupported=0, fail=0 (total 102)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -78,9 +77,6 @@ pass=67, known=32, unsupported=0, fail=0 (total 99)
 | c66_array_read_anchor | pass |  |
 | c67_array_read_members | pass |  |
 | c68_array_read_data_only | pass |  |
-| c76_array_write_basic | pass |  |
-| c77_array_write_over_constants | known | a constant already in a result cell of an ArrayFormula stays in the file but reads as empty (the array has no cached result until Excel recalculates); upstream  |
-| c78_array_write_anchor_not_first | known | an ArrayFormula whose anchor is not the first cell of its ref is refused (ADR-0039 section 10); upstream writes it as given |
 | c69_column_styles | pass |  |
 | c70_row_styles | pass |  |
 | c71_dimension_style_reads | pass |  |
@@ -88,6 +84,9 @@ pass=67, known=32, unsupported=0, fail=0 (total 99)
 | c73_named_style_builtin | known | a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes bgColor rgb 00000000 (ADR-0039 M2 N: the named-s |
 | c74_named_style_fixture | pass |  |
 | c75_named_style_errors | pass |  |
+| c76_array_write_basic | pass |  |
+| c77_array_write_over_constants | known | the constant in A2 is stripped from the file: B1 and B2, the array's inputs, were written first, so the save strips the new array's result range (ADR-0039 secti |
+| c78_array_write_anchor_not_first | known | an ArrayFormula whose anchor is not the first cell of its ref is refused (ADR-0039 section 10); upstream writes it as given |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |

@@ -706,10 +706,14 @@ impl Journal {
     /// cell of `range`: logged on the anchor with the range's extent relative to it (ADR-0024,
     /// "Three ops for ADR-0039 M2" (c)). A refusal leaves the bytes and the log as they were.
     pub fn set_array_formula(&mut self, sheet: SheetRef<'_>, at: CellIndex, range: CellRange, text: &str) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
         if range.first != at || !range.contains(at) {
+            // the extent below is relative to the anchor: refuse here with the sequential call's
+            // own error and order (editable, references, then the anchor check)
+            self.enter()?;
+            self.run(|j| j.with_workbook(|w| w.plan_array_formula(sheet, at, text, range, None).map(drop)))?;
             return Err(Error::invalid_argument(Some(at.to_string()), "array formula must start at its anchor".into()));
         }
-        let sheet = self.resolve(sheet)?;
         let call = CellCall::ArrayFormula {
             text: text.to_owned(),
             rows: range.last.row - at.row,
@@ -1265,5 +1269,23 @@ mod tests {
             j.write_cells(SheetRef::Index(0), &[(at("E2"), CellWrite::Number(1.0))]),
             Err(Error::ArrayResultCell { .. })
         ));
+    }
+
+    /// m3: a truncate across the array op leaves its result cells writable again, and the bytes are a
+    /// fresh run's. Flipping `one_cell_call` to true for the array op (so `truncate` may take the fast
+    /// path) is an equivalent mutant: `truncate_fast`'s restore rebuilds the census, so this passes
+    /// either way; the `Fast.eligible = false` branch stays because the ADR-0024 note requires it.
+    #[test]
+    fn truncate_across_the_array_op_frees_the_result_cells() {
+        let at = |a: &str| CellIndex::parse(a).unwrap();
+        let mut j = Journal::from_bytes(array_base()).unwrap();
+        let cut = j.current_seq();
+        j.write_cells(SheetRef::Index(0), &[(at("A2"), CellWrite::Number(6.0))]).unwrap();
+        j.set_array_formula(SheetRef::Index(0), at("E1"), rng("E1", "E3"), "X1:X3+1").unwrap();
+        j.truncate(cut).unwrap();
+        j.write_cells(SheetRef::Index(0), &[(at("E2"), CellWrite::Number(1.0))]).unwrap();
+        let mut fresh = Journal::from_bytes(array_base()).unwrap();
+        fresh.write_cells(SheetRef::Index(0), &[(at("E2"), CellWrite::Number(1.0))]).unwrap();
+        assert_eq!(j.to_bytes().unwrap(), fresh.to_bytes().unwrap());
     }
 }
