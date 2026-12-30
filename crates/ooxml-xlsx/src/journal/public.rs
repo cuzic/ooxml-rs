@@ -947,6 +947,19 @@ mod m3_h_tests {
         assert!(z.contains(r#"t="shared" ref="B1:B3" si="0""#) && z.contains(r#"t="array" ref="D1:D2""#), "{z}");
     }
 
+    // m1-r3: an empty array result cell is refused by the fill's value write, and nothing changes
+    #[test]
+    fn link_on_empty_array_result_cell_is_refused_untouched() {
+        let s1 = r#"<dimension ref="A1:D2"/><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="D1"><f t="array" ref="D1:D2">A1+1</f></c></row><row r="2"><c r="D2"/></row></sheetData>"#;
+        let base = crate::journal::tests::fixtures::package(&[("Sheet1", s1.to_owned())], &[], None, &crate::journal::tests::fixtures::custom_styles(false));
+        let mut j = Journal::from_bytes(base).unwrap();
+        let before = j.to_bytes().unwrap();
+        let r = j.set_hyperlink(SheetRef::Index(0), at("D2"), &url("https://a.example/"), None, None, None);
+        assert!(matches!(r, Err(Error::ArrayResultCell { .. })), "{r:?}");
+        assert_eq!(j.to_bytes().unwrap(), before);
+        assert!(j.hyperlinks(SheetRef::Index(0)).unwrap().is_empty());
+    }
+
     fn zip_sheet(bytes: &[u8]) -> String {
         use std::io::Read;
         let mut a = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
