@@ -623,7 +623,7 @@ fn create_layouts(pres: &mut Presentation, defs: &[Definition], info: &DeckInfo,
         }
         if let Some(sn) = &def.slide_number {
             let q = format!("{p}/slideNumber");
-            let shape = out.add_placeholder(PlaceholderKind::SlideNumber, rectangle(&sn.rect), None, None).at(&q)?;
+            let shape = out.add_slide_number(rectangle(&sn.rect)).at(&q)?;
             format_number(shape, sn, &q)?;
         }
     }
