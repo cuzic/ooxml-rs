@@ -15,7 +15,7 @@ static ROW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<row r="([0-9]+)""#
 /// chunk when its `(N - 1) div 1024` differs from the previous counted row's.
 /// A match counts only when `N` fits in a `u32` and is not 0. Depends on the
 /// text alone.
-pub(crate) fn boundaries(text: &[u8]) -> Vec<(usize, ChunkKey)> {
+pub fn boundaries(text: &[u8]) -> Vec<(usize, ChunkKey)> {
     let mut out = vec![(0, ChunkKey::Header)];
     let mut previous = None;
     for m in ROW.captures_iter(text) {

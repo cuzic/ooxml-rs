@@ -17,7 +17,7 @@ use crate::error::Error;
 /// Hand mutants of splice atomicity and echo ends.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SpliceMutant {
+pub enum SpliceMutant {
     /// A part-way refusal leaves the sub-steps it applied (no undo by replay).
     PartWayKeepsSteps,
     /// An echo is not ended by its id's death.

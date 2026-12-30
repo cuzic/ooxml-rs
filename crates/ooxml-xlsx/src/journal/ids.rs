@@ -10,21 +10,21 @@ use std::marker::PhantomData;
 
 /// A sheet by its `sheet/@sheetId` (`Base`) or minted in the session (`New`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum SheetId {
+pub enum SheetId {
     Base(u32),
     New(u64),
 }
 
 /// A row: `Base(r)` is the 1-based row of the first Base; `New` is minted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum RowId {
+pub enum RowId {
     Base(u32),
     New(u64),
 }
 
 /// A column: `Base(c)` is the 1-based column; `New` is minted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum ColId {
+pub enum ColId {
     Base(u32),
     New(u64),
 }
@@ -32,18 +32,30 @@ pub(crate) enum ColId {
 /// The structural epoch (§4.4): one counter for the whole workbook, bumped by
 /// every structural op, back to `Epoch(0)` at a save (the Base is epoch 0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct Epoch(pub(crate) u32);
+pub struct Epoch(pub(crate) u32);
+
+#[cfg(feature = "test-support")]
+impl Epoch {
+    #[doc(hidden)]
+    pub const fn new(n: u32) -> Self {
+        Self(n)
+    }
+    #[doc(hidden)]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
 
 /// The axis of a row or column step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Axis {
+pub enum Axis {
     Row,
     Col,
 }
 
 /// Insert or delete.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum StepKind {
+pub enum StepKind {
     Insert,
     Delete,
 }
@@ -51,7 +63,7 @@ pub(crate) enum StepKind {
 /// A structural op's step map (§5.3): axis, kind, 0-based `at`, `count`. It
 /// updates the id vectors only; it is never applied to formula text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct StepMap {
+pub struct StepMap {
     pub(crate) axis: Axis,
     pub(crate) kind: StepKind,
     pub(crate) at: u32,
@@ -60,7 +72,7 @@ pub(crate) struct StepMap {
 
 /// An id the Journal refused to resolve (§5.5 `StaleHandle`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum HandleId {
+pub enum HandleId {
     Sheet(SheetId),
     Row(RowId),
     Col(ColId),
@@ -68,17 +80,17 @@ pub(crate) enum HandleId {
 
 /// Mints ids: monotone, one per Journal, never reset.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct IdCounter {
+pub struct IdCounter {
     next: u64,
 }
 
 impl IdCounter {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         IdCounter { next: 0 }
     }
 
     /// Takes `n` ids and returns the first.
-    pub(crate) fn take(&mut self, n: u64) -> u64 {
+    pub fn take(&mut self, n: u64) -> u64 {
         let first = self.next;
         self.next += n;
         first
@@ -126,7 +138,7 @@ axis_id!(ColId);
 
 /// Consecutive ids.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Run {
+pub enum Run {
     Base { first: u32, len: u32 },
     New { first: u64, len: u32 },
 }
@@ -140,7 +152,7 @@ impl Run {
         }
     }
 
-    pub(crate) fn len(self) -> u32 {
+    pub fn len(self) -> u32 {
         match self {
             Run::Base { len, .. } | Run::New { len, .. } => len,
         }
@@ -190,7 +202,7 @@ impl Run {
 
 /// The ids of one axis of one sheet, by position.
 #[derive(Clone, Debug)]
-pub(crate) struct AxisVec<I: AxisId> {
+pub struct AxisVec<I: AxisId> {
     runs: Vec<Run>,
     /// `starts[i]` = the position of the first id of `runs[i]`.
     starts: Vec<u32>,
@@ -200,7 +212,7 @@ pub(crate) struct AxisVec<I: AxisId> {
 
 impl<I: AxisId> AxisVec<I> {
     /// `Base(1)..=Base(len)`.
-    pub(crate) fn base(len: u32) -> Self {
+    pub fn base(len: u32) -> Self {
         let mut v = AxisVec {
             runs: vec![Run::Base { first: 1, len }],
             starts: Vec::new(),
@@ -223,11 +235,11 @@ impl<I: AxisId> AxisVec<I> {
         v
     }
 
-    pub(crate) fn len(&self) -> u32 {
+    pub fn len(&self) -> u32 {
         self.len
     }
 
-    pub(crate) fn run_count(&self) -> usize {
+    pub fn run_count(&self) -> usize {
         self.runs.len()
     }
 
@@ -243,7 +255,7 @@ impl<I: AxisId> AxisVec<I> {
     }
 
     /// The id at the 0-based `index` (`index < len`).
-    pub(crate) fn id_at(&self, index: u32) -> I {
+    pub fn id_at(&self, index: u32) -> I {
         debug_assert!(index < self.len);
         let i = self.starts.partition_point(|&s| s <= index) - 1;
         let off = index - self.starts[i];
@@ -254,7 +266,7 @@ impl<I: AxisId> AxisVec<I> {
     }
 
     /// The position of `id`; `None` if it is not on the axis (dead, or never issued).
-    pub(crate) fn index_of(&self, id: I) -> Option<u32> {
+    pub fn index_of(&self, id: I) -> Option<u32> {
         for (r, &start) in self.runs.iter().zip(&self.starts) {
             match *r {
                 Run::Base { first, len } => {
@@ -322,7 +334,7 @@ impl<I: AxisId> AxisVec<I> {
 
     /// Inserts `n` new ids at `at`; the last `n` ids are pushed off the end
     /// and returned (they die).
-    pub(crate) fn insert(&mut self, at: u32, n: u32, ids: &mut IdCounter) -> Vec<Run> {
+    pub fn insert(&mut self, at: u32, n: u32, ids: &mut IdCounter) -> Vec<Run> {
         if n == 0 {
             return Vec::new();
         }
@@ -341,7 +353,7 @@ impl<I: AxisId> AxisVec<I> {
     }
 
     /// Kills the ids at `[at, at + n)` and appends `n` new ids at the end.
-    pub(crate) fn delete(&mut self, at: u32, n: u32, ids: &mut IdCounter) -> Vec<Run> {
+    pub fn delete(&mut self, at: u32, n: u32, ids: &mut IdCounter) -> Vec<Run> {
         if n == 0 {
             return Vec::new();
         }
@@ -515,5 +527,36 @@ mod tests {
         let again = v.insert(0, 1, &mut ids);
         assert_eq!(again, vec![Run::New { first: 2, len: 1 }]);
         assert_eq!(v.id_at(0), ColId::New(3));
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl StepMap {
+    #[doc(hidden)]
+    pub fn ts_count(&self) -> u32 {
+        self.count
+    }
+    #[doc(hidden)]
+    pub fn ts_count_mut(&mut self) -> &mut u32 {
+        &mut self.count
+    }
+
+    #[doc(hidden)]
+    pub fn ts_kind(&self) -> StepKind {
+        self.kind
+    }
+    #[doc(hidden)]
+    pub fn ts_kind_mut(&mut self) -> &mut StepKind {
+        &mut self.kind
+    }
+}
+
+// ADR-0040 D3.3: constructor for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl StepMap {
+    #[doc(hidden)]
+    pub fn ts_new(axis: Axis, kind: StepKind, at: u32, count: u32) -> Self {
+        Self { axis, kind, at, count }
     }
 }

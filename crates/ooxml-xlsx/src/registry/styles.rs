@@ -36,15 +36,15 @@ const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/
 thread_local! {
     static ACTIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Compare every activation that used a scan memo with a whole scan (panics on a difference).
-    pub(crate) static VERIFY_SCAN_MEMO: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_SCAN_MEMO: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// Parts whose scan was taken from a memo, on this thread.
-    pub(crate) static SCAN_MEMO_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static SCAN_MEMO_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Edited census sheets whose largest `s` was taken from the memo and the edits, on this thread.
-    pub(crate) static SCAN_DELTA_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static SCAN_DELTA_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn activation_count() -> usize {
+pub fn activation_count() -> usize {
     ACTIVATIONS.get()
 }
 
@@ -122,7 +122,7 @@ impl XfInfo {
 
 /// The registry state.
 #[derive(Clone, Debug)]
-pub(crate) struct Styles {
+pub struct Styles {
     pub(crate) part: String,
     root_prefix: Option<String>,
     tables: HashMap<Which, Table>,
@@ -160,7 +160,7 @@ pub(crate) struct Styles {
 impl Styles {
     /// The whole registry, every map sorted: a rebased shadow's registry must
     /// equal a fresh activation (ADR-0024 C6c).
-    pub(crate) fn dump(&self) -> String {
+    pub fn dump(&self) -> String {
         fn sorted<K: std::fmt::Debug, V: std::fmt::Debug>(m: &HashMap<K, V>) -> Vec<String> {
             let mut v: Vec<String> = m.iter().map(|e| format!("{e:?}")).collect();
             v.sort();
@@ -251,7 +251,7 @@ pub(crate) enum StyleRequest {
 /// them are the file's own (never renumbered), entries at or above them were
 /// appended by this session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct BaseStyleCounts {
+pub struct BaseStyleCounts {
     pub(crate) fonts: u32,
     pub(crate) fills: u32,
     pub(crate) borders: u32,
@@ -286,14 +286,14 @@ fn base_bit(w: Which) -> u8 {
 /// A font, fill or border of an `xf`: the file's own entry by index, or a
 /// session entry by value.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Part<T> {
+pub enum Part<T> {
     Base(u32),
     Session(T),
 }
 
 /// The number format of an `xf`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum NumFmtRef {
+pub enum NumFmtRef {
     /// A built-in id, or a custom id the file already had.
     Id(u32),
     /// A custom code appended by this session.
@@ -303,7 +303,7 @@ pub(crate) enum NumFmtRef {
 /// A `cellXfs` entry by content: stable across sessions that append
 /// different entries before it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct XfContent {
+pub struct XfContent {
     /// Every `xf` attribute except `numFmtId`, `fontId`, `fillId` and
     /// `borderId`, verbatim, sorted by name.
     pub(crate) attrs: Vec<(String, String)>,
@@ -436,7 +436,7 @@ fn part_ids(name: &str, bytes: &[u8], styles_part: &str) -> Result<(u32, Option<
 /// `dxfId`/`DxfId` (an XML part, `scan_ids`) and the largest `s`/`style` (a census sheet,
 /// `scan_sheet`); `None` where the part was not read for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct PartScan {
+pub struct PartScan {
     ids: Option<(u32, Option<u32>)>,
     max_s: Option<Option<u32>>,
 }
@@ -799,7 +799,7 @@ pub(crate) type SharedCounts = HashMap<String, u64>;
 /// (the output is that text), and for an edited census sheet whose tree's source has one, its
 /// largest `s` from the edits ([`edited_max_s`]) with no `t="s"` count and no ids (the refresh of the rebased package reads them from the output's text). Valid only while
 /// nothing changes the package before it serializes.
-pub(crate) fn output_scans(wb: &Workbook) -> Vec<(String, TextScan)> {
+pub fn output_scans(wb: &Workbook) -> Vec<(String, TextScan)> {
     let census = super::census_sheet_parts(wb);
     #[cfg(any(test, feature = "test-support"))]
     let (keeps_ids, drops_kept, base_entry) = {
@@ -1218,7 +1218,7 @@ impl Styles {
     /// Activates the registry. [`Error::NoStylesPart`] without a styles
     /// part; [`Error::UnsupportedStylesPart`] when its root is not a
     /// SpreadsheetML `styleSheet`.
-    pub(crate) fn activate(wb: &mut Workbook) -> Result<Styles> {
+    pub fn activate(wb: &mut Workbook) -> Result<Styles> {
         Ok(Self::activate_with(wb, false)?.0)
     }
 
@@ -1226,7 +1226,7 @@ impl Styles {
     /// [`TextMemo`] is taken for the parts whose text it describes (ADR-0032 §5), and what was read
     /// of a text with a source id is recorded in it. In tests (`VERIFY_SCAN_MEMO`, on by default) a
     /// result that used a non-empty memo is compared with an activation that reads every part.
-    pub(crate) fn activate_with(wb: &mut Workbook, memo: bool) -> Result<(Styles, ScanMemo)> {
+    pub fn activate_with(wb: &mut Workbook, memo: bool) -> Result<(Styles, ScanMemo)> {
         let (st, scanned, _) = Self::activate_counting(wb, memo)?;
         Ok((st, scanned))
     }
@@ -2309,7 +2309,7 @@ impl Workbook {
     /// entries that survive a save become Base entries of the new file, and a
     /// stale count would read them back as `Session` values. The Journal keeps
     /// the counts together with its Base.
-    pub(crate) fn base_style_counts(&mut self) -> Result<BaseStyleCounts> {
+    pub fn base_style_counts(&mut self) -> Result<BaseStyleCounts> {
         let (fonts, fills, borders, cell_xfs, numfmts, dxfs, first_session_numfmt, exists_set, count_set, part, csx_count, cell_styles_count) = {
             let st = self.styles()?;
             (
@@ -5334,5 +5334,49 @@ mod style_delta_tests {
         let row = doc.root().children()[0].as_element().unwrap().children()[1].as_element().unwrap().clone();
         assert!(doc.insert_element_at(&[0], 2, row));
         assert_eq!(edited_max_s(&doc, Some(3)), None);
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl BaseStyleCounts {
+    #[doc(hidden)]
+    pub fn ts_cell_style_xfs(&self) -> u32 {
+        self.cell_style_xfs
+    }
+    #[doc(hidden)]
+    pub fn ts_cell_style_xfs_mut(&mut self) -> &mut u32 {
+        &mut self.cell_style_xfs
+    }
+
+    #[doc(hidden)]
+    pub fn ts_cell_styles(&self) -> u32 {
+        self.cell_styles
+    }
+    #[doc(hidden)]
+    pub fn ts_cell_styles_mut(&mut self) -> &mut u32 {
+        &mut self.cell_styles
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl BaseStyleCounts {
+    #[doc(hidden)]
+    pub fn ts_cell_xfs(&self) -> u32 {
+        self.cell_xfs
+    }
+    #[doc(hidden)]
+    pub fn ts_cell_xfs_mut(&mut self) -> &mut u32 {
+        &mut self.cell_xfs
+    }
+}
+
+// ADR-0040 D3.3: constructor for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl XfContent {
+    #[doc(hidden)]
+    pub fn ts_new(attrs: Vec<(String, String)>, num_fmt: NumFmtRef, font: Part<crate::DeclaredFont>, fill: Part<Fill>, border: Part<Border>, alignment: Option<Vec<(String, String)>>, protection: Option<Vec<(String, String)>>) -> Self {
+        Self { attrs, num_fmt, font, fill, border, alignment, protection }
     }
 }

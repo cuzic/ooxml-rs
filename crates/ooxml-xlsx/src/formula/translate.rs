@@ -50,7 +50,7 @@ pub(crate) fn shift_area(a: &Area, dr: i64, dc: i64) -> Option<Area> {
 
 /// Translates `text` by (`dr` rows, `dc` columns). `is_name(token)` says
 /// whether an unqualified reference-shaped token is also a defined name.
-pub(crate) fn translate(text: &str, dr: i64, dc: i64, is_name: &dyn Fn(&str) -> bool) -> Result<String, TranslateError> {
+pub fn translate(text: &str, dr: i64, dc: i64, is_name: &dyn Fn(&str) -> bool) -> Result<String, TranslateError> {
     let toks = lex(text).map_err(|e| TranslateError::Lex(e.message.into()))?;
     if (dr, dc) == (0, 0) {
         return Ok(text.to_owned());

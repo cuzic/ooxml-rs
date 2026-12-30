@@ -387,11 +387,11 @@ pub(super) fn part_lacks_markers(bytes: &[u8], markers: &[&str]) -> bool {
 /// Test switches for the prefilter: off (the reference), and two mutants that
 /// look for fewer spellings than `mentions_prefix` accepts.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) mod prefilter_mode {
+pub mod prefilter_mode {
     use std::cell::Cell;
 
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    pub(crate) enum Mode {
+    pub enum Mode {
         On,
         /// never skip: every part is scanned (what main does)
         Off,
@@ -408,9 +408,9 @@ pub(crate) mod prefilter_mode {
     crate::mutant_env::named_mutant!(Mode, "scan.rs", [MissesQuoted, MissesEndpoints, IgnoresHazards, IgnoresSplitText], except [On, Off]);
 
     thread_local! {
-        pub(crate) static MODE: Cell<Mode> = Cell::new(crate::mutant_env::default::<Mode>().unwrap_or(Mode::On));
+        pub static MODE: Cell<Mode> = Cell::new(crate::mutant_env::default::<Mode>().unwrap_or(Mode::On));
         /// the delete's table/pivot prefilter off (`part_lacks_markers` never skips): main's path
-        pub(crate) static MARKERS_OFF: Cell<bool> = const { Cell::new(false) };
+        pub static MARKERS_OFF: Cell<bool> = const { Cell::new(false) };
     }
 
     pub(super) fn answer(bytes: &[u8], name: &str) -> Option<bool> {

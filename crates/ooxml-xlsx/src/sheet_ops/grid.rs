@@ -640,10 +640,10 @@ impl GridPlan {
 thread_local! {
     /// `renumber` also runs the old per-row-and-cell search on a copy of the tree and asserts
     /// the same tree, dirty flags included (on in tests; the measurements turn it off).
-    pub(crate) static VERIFY_RENUMBER: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_RENUMBER: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// The edited sheet's formula paths taken from `validate`'s walk are compared with a
     /// second walk (`formula_paths`), paths and the edits left over.
-    pub(crate) static VERIFY_FORMULA_PATHS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_FORMULA_PATHS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 fn sheet_data(doc: &mut XmlDocument) -> Result<ooxml_core::LensMut<'_, sml::SheetData>> {

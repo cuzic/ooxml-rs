@@ -44,6 +44,7 @@ jobs:
             xlsx: &xlsx
               - *common
               - 'crates/ooxml-xlsx/**'
+              - 'crates/ooxml-xlsx-oracles/**'
               - 'reference/fixtures/xlsx/**'
             xlsx-package:
               - *xlsx

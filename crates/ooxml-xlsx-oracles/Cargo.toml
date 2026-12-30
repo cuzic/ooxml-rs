@@ -1,0 +1,21 @@
+[package]
+name = "ooxml-xlsx-oracles"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Journal oracle tests of ooxml-xlsx (ADR-0040); tests only, not published"
+publish = false
+
+[dev-dependencies]
+ooxml-xlsx = { path = "../ooxml-xlsx", features = ["test-support", "fault-injection"] }
+ooxml-core = { workspace = true }
+ooxml-schema = { workspace = true }
+calamine = { version = "0.38", features = ["picture"] }
+ooxmlsdk = { version = "0.15", default-features = false }
+rust_xlsxwriter = { version = "0.102", default-features = false }
+zip = { workspace = true }
+proptest = "1"
+quick-xml = { workspace = true }

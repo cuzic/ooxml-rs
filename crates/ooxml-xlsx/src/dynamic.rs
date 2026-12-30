@@ -179,7 +179,7 @@ impl Workbook {
     /// ADR-0039 A-write: the checks of an array write, shared by
     /// `set_array_formula_with_result` and the Journal's `CellCall::ArrayFormula`.
     /// Returns the (static-form) op; the dynamic caller adds its metadata index.
-    pub(crate) fn plan_array_formula(
+    pub fn plan_array_formula(
         &mut self, sheet: usize, at: CellIndex, text: &str, range: CellRange,
         cache: crate::edit::FormulaCache,
     ) -> Result<(CellOp, Extra)> {
@@ -299,7 +299,7 @@ impl CellMut<'_, '_> {
 /// What a dynamic-formula write does to the metadata part: the cloned doc
 /// plus the create-or-stage choice. Built by the plan, installed by the apply.
 #[derive(Debug)]
-pub(crate) enum MetaAction {
+pub enum MetaAction {
     /// Stage the doc over an existing part (a no-op when it is unchanged).
     Stage { part: String, doc: XmlDocument },
     /// Create the part from the doc.
@@ -354,7 +354,7 @@ impl Workbook {
     /// Plans a dynamic-formula write (C1's plan entry): the metadata work on
     /// a cloned doc plus the cell plan, validated without applying. The caller
     /// installs both (`MetaAction::into_registry` + `apply_writes_with`).
-    pub(crate) fn plan_dynamic_formula(
+    pub fn plan_dynamic_formula(
         &mut self,
         sheet: usize,
         at: CellIndex,

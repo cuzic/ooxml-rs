@@ -25,7 +25,7 @@ pub(super) use mutant;
 pub(crate) type MovedSlice = (Vec<FCell>, Vec<(usize, CellIndex)>);
 
 /// What a row op hands to the narrowed rebuild for its edited sheet (`Narrow::rows`).
-pub(crate) struct RowMove {
+pub struct RowMove {
     /// The edited sheet (the sheet list does not change).
     pub(crate) sheet: usize,
     pub(super) band: Band,

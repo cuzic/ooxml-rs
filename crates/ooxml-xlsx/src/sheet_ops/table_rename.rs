@@ -244,7 +244,7 @@ impl Workbook {
     /// (ADR-0031 §5, round 1 m5): `None` when the call has no header to write (no such table or
     /// column, no header row) or would refuse before it. Loads the table names and the sheet's
     /// context, as the call does next; changes no byte.
-    pub(crate) fn table_header_target(&mut self, table: &str, old: &str) -> Option<(usize, CellIndex)> {
+    pub fn table_header_target(&mut self, table: &str, old: &str) -> Option<(usize, CellIndex)> {
         let (sheet, table) = self.table_for_rename(table).ok()?;
         table.rows?;
         let doc = self.pkg.xml_part(&table.part).ok()?;

@@ -24,7 +24,7 @@ use crate::workbook::{REL_SHARED_STRINGS, Workbook};
 /// value does not parse) are kept in [`other`](Self::other), so two formulas
 /// that differ in one still differ.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FormulaState {
+pub struct FormulaState {
     /// The element text, as written (shared members: usually empty).
     pub(crate) text: String,
     /// `t`: `normal`, `array`, `dataTable`, `shared`, or whatever was written.
@@ -50,7 +50,7 @@ pub(crate) struct FormulaState {
 
 /// One run of a rich string: its text and its run properties.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RichRun {
+pub struct RichRun {
     /// The run's `t` text as written (not trimmed, `_xHHHH_` not decoded).
     /// Not the display text and not what the value API returns: compare it
     /// together with the cell value, never alone.
@@ -65,7 +65,7 @@ pub(crate) struct RichRun {
 /// Two strings with the same text but different phonetics (`rPh`,
 /// `phoneticPr`) are different states, as the file differs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct StringState {
+pub struct StringState {
     /// The `r` runs; `None` for a plain string (no `r` child).
     pub(crate) runs: Option<Vec<RichRun>>,
     /// The `rPh` and `phoneticPr` children of the item in canonical form

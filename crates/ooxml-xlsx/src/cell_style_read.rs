@@ -234,7 +234,7 @@ impl Worksheet<'_> {
     /// The name of the `cellStyle` whose `xfId` is the `xfId` of the cell's `cellXfs` entry (the first
     /// such name); a cell with no stored element reads `cellXfs[0]`. `None` when no `cellStyle` names it.
     /// No index leaves this function.
-    pub(crate) fn cell_style_name(&mut self, row: u32, col: u32) -> Result<Option<String>> {
+    pub fn cell_style_name(&mut self, row: u32, col: u32) -> Result<Option<String>> {
         let index = self.effective_cell_style_index(row, col)?.unwrap_or(0);
         let wb = &mut *self.wb;
         let Some(part) = crate::registry::styles::styles_part(wb)? else { return Ok(None) };
@@ -254,7 +254,7 @@ impl Worksheet<'_> {
 
 impl crate::Workbook {
     /// The names in `cellStyles`, in table order.
-    pub(crate) fn named_style_names(&mut self) -> Result<Vec<String>> {
+    pub fn named_style_names(&mut self) -> Result<Vec<String>> {
         let wb = self;
         let Some(part) = crate::registry::styles::styles_part(wb)? else { return Ok(Vec::new()) };
         let root = wb.pkg.xml_part(&part)?.root();

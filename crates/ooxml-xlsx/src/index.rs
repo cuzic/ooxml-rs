@@ -40,7 +40,7 @@ impl std::fmt::Debug for ColumnSpan {
 thread_local! {
     /// Full passes of [`SheetIndex::stored_columns`] on this thread (a
     /// regression test counts them; a plan must not run one per cell).
-    pub(crate) static STORED_COLUMN_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static STORED_COLUMN_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Why the whole sheet cannot be located (the first problem, in document
@@ -81,7 +81,7 @@ pub(crate) struct RowEntry {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct SheetIndex {
+pub struct SheetIndex {
     /// `sheetData` exists.
     pub(crate) sheet_data: bool,
     /// Number of child items of `sheetData` (the append position).
@@ -102,14 +102,14 @@ impl SheetIndex {
     /// Everything but the lazily cached column span (a read may fill it, the
     /// state does not depend on it): what a rebase must leave equal to a
     /// fresh build (ADR-0024 C6c).
-    pub(crate) fn dump(&self) -> String {
+    pub fn dump(&self) -> String {
         format!("{} {} {} {} {:?}", self.sheet_data, self.sd_len, self.alternate, self.wrapped_grid, self.rows)
     }
 }
 
 /// Where a cell is (or would go) in `sheetData`; computed read-only.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Located {
+pub struct Located {
     /// Item index of the `row` in `sheetData`, if it exists.
     pub(crate) row: Option<usize>,
     /// Item index of the `c` in the row, if it exists.
@@ -296,7 +296,7 @@ impl SheetIndex {
     /// target cell), plus the insertion positions of a new row or cell. The
     /// cell's own `mc:AlternateContent` checks are done by the caller on the
     /// node.
-    pub(crate) fn locate(&self, part: &str, at: CellIndex) -> Result<Located> {
+    pub fn locate(&self, part: &str, at: CellIndex) -> Result<Located> {
         let rows = self.target_rows(part)?;
         let row_no = at.row + 1;
         match rows.binary_search_by_key(&row_no, |e| e.row) {
@@ -365,7 +365,7 @@ impl SheetIndex {
 
     /// A grid element outside its expected parent (a fresh build after a row op may read it
     /// otherwise: ADR-0033 R1 does not move such an index).
-    pub(crate) fn wrapped_grid(&self) -> bool {
+    pub fn wrapped_grid(&self) -> bool {
         self.wrapped_grid
     }
 
