@@ -203,7 +203,9 @@ function sectionOf(sections, sectionTitle) {
     return { new: last + 1 };
   }
   check(typeof sectionTitle === 'string', 'pres.addSlide', 'sectionTitle', sectionTitle);
-  const found = sections.findIndex(section => section.title === sectionTitle);
+  // Last match, not upstream's first (:694): with duplicate names (A, B, A) only the
+  // last one can be the last section (§4b note).
+  const found = sections.findLastIndex(section => section.title === sectionTitle);
   if (found < 0) throw new PptxGenJSCompatError('NOT_FOUND', 'pres.addSlide', 'sectionTitle', sectionTitle);
   if (found !== sections.length - 1) {
     throw new PptxGenJSCompatError('SECTION_ORDER', 'pres.addSlide', 'sectionTitle', sectionTitle);

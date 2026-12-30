@@ -624,7 +624,9 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
     let mut joins_last = vec![];
     for (i, slide) in plan.slides.iter().enumerate() {
         let join = section_of(&plan, &info.sections, slide, i)?;
-        joins_last.push(matches!(join, Join::Last));
+        // §4b: on a sectioned base every new slide starts in the last existing
+        // section; `add_section` then splits it, so new sections land at the end.
+        joins_last.push(!info.sections.is_empty() && !matches!(join, Join::Outside));
         match join {
             Join::Outside if joined => return Err(invalid(&format!("/slides/{i}/section"), "slide after sectioned slides must join a section")),
             Join::Outside => {}

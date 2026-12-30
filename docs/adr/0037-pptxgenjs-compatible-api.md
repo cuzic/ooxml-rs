@@ -1374,3 +1374,10 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
   `/slides/N/section` rather than letting `add_slide` put the slide in the last section. Tests:
   the loaded-deck `Default-N` case in `pptxgenjs-model.test.mjs` and `existing_section_refusals`
   in `load.rs`.
+- **Review round 1 of #861.** M1: on a sectioned base every new slide (joining or in a new section)
+  is moved to the last existing section before `add_section` splits it, so new sections always follow
+  all existing ones, also when the last existing section is empty (`new_sections_follow_an_empty_last_section`).
+  m1 (known difference): with duplicate existing names (`A, B, A`) `sectionTitle: 'A'` resolves to the
+  last match, not upstream's first (`:694`), so a correct call to the last section is not refused.
+  m2: `placeholder: name` is converted to `{ type, idx }`; when that selector matches several layout
+  placeholders the call is refused (`AMBIGUOUS`) instead of failing at write time (§5).

@@ -537,6 +537,10 @@ function placeholderOf(value, layout) {
     if (hits.length === 1) {
       const { type, idx } = list[hits[0]];
       selector = idx === null || idx === undefined ? { type } : { type, idx };
+      // The plan carries `{ type, idx }`, so the name is only usable when that selector is as unique as the name (§5).
+      if (list.filter(p => p.type === type && (selector.idx === undefined || p.idx === idx)).length > 1) {
+        throw new PptxGenJSCompatError('AMBIGUOUS', api, 'placeholder', value);
+      }
     }
   } else {
     selector = options(api, value, ['type', 'idx'], 'placeholder.');

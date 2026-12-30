@@ -165,6 +165,38 @@ fn join_an_empty_last_section() {
     assert_eq!(got.iter().map(|s| s.1).sum::<usize>(), info.slide_count + 1);
 }
 
+// M1 (§4b): new sections go after every existing one, even when the last
+// existing section is empty.
+#[test]
+fn new_sections_follow_an_empty_last_section() {
+    let (base, info, mut p, slide) = on_sectioned("poi/bug65551.pptx");
+    let last = info.sections.len() - 1;
+    let was: Vec<_> = info.sections.iter().map(|s| (s.name.clone(), s.slide_count)).collect();
+    let mut fresh = slide.clone();
+    fresh["section"] = json!({"new":0});
+    p["sections"] = json!([{"title":"Fresh"}]);
+    p["slides"] = json!([fresh.clone()]);
+    let mut want = was.clone();
+    want.push(("Fresh".to_owned(), 1));
+    let out = build(Some(&base), &p.to_string(), None).unwrap();
+    assert_eq!(sections(&out), want);
+    let listed = ["[Content_Types].xml", "ppt/presentation.xml", "ppt/_rels/presentation.xml.rels", "docProps/app.xml"];
+    let after = parts(&out);
+    for (part, data) in &parts(&base) {
+        if !listed.contains(&part.as_str()) {
+            assert_eq!(after.get(part), Some(data), "{part} changed");
+        }
+    }
+    // join + new
+    let mut joining = slide;
+    joining["section"] = json!({"existing":last,"name":info.sections[last].name});
+    p["slides"] = json!([joining, fresh]);
+    let mut want = was;
+    want[last].1 += 1;
+    want.push(("Fresh".to_owned(), 1));
+    assert_eq!(sections(&build(Some(&base), &p.to_string(), None).unwrap()), want);
+}
+
 fn refuse(base: &[u8], p: &Value, code: &str, path: &str) {
     let copy = base.to_vec();
     let err = build(Some(base), &p.to_string(), None).expect_err("refused");
