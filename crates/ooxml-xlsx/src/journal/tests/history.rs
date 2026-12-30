@@ -289,8 +289,9 @@ enum It {
     F(usize, OpInput),
     /// A noise op.
     N(OpInput),
-    /// Variant 2's write of a different value before an F op (not strict).
-    Pre(OpInput),
+    /// Variant 2's write of a different value before F's `i`th op (not
+    /// strict), run only when F alone accepts that op (ADR-0024 J2 note).
+    Pre(usize, OpInput),
     /// A style round trip: `patch`, then the index the cell has when it runs.
     Rt { sheet: usize, a1: String, patch: CellCall },
 }
@@ -458,7 +459,7 @@ fn f_plan_of(case: &Case, targets: &[&'static str], i: usize, op: &FOp, hidden: 
             // variant 2: a different value before every full content op (not on
             // cells F's op is refused on: the write before would be too, or not)
             if case.variant == 2 && !case.fx.refuses(a1) && !hidden.iter().any(|h| h == a1) && is_full_content(call) {
-                items.push(It::Pre(c1(a1, different(&c))));
+                items.push(It::Pre(i, c1(a1, different(&c))));
             }
             items.push(It::F(i, c1(a1, c)));
             let mut rt_item = None;
@@ -514,7 +515,7 @@ fn f_plan_of(case: &Case, targets: &[&'static str], i: usize, op: &FOp, hidden: 
             if case.variant == 2 && !at_.iter().any(|a| case.fx.refuses(a) || hidden.iter().any(|h| h == a)) {
                 for (a1, w) in &list {
                     if matches!(w, WriteValue::Number(_) | WriteValue::String(_) | WriteValue::Formula(_)) {
-                        items.push(It::Pre(c1(a1, s("pre"))));
+                        items.push(It::Pre(i, c1(a1, s("pre"))));
                     }
                 }
             }
@@ -626,6 +627,24 @@ fn a_refusal_after_a_group_storage_difference_is_not_compared() {
     assert_eq!(stats.skipped, 1);
 }
 
+/// #855: F makes `H1` a table header (`AddTable H1:I4`), then writes a bool
+/// there, refused (`TableHeaderCell`). Variant 2's `Pre "pre"` before that
+/// write would rename the column in L only: it runs only when F accepts the op.
+#[test]
+fn no_pre_write_before_an_op_f_refuses() {
+    let case = Case {
+        fx: Fx::Group,
+        variant: 2,
+        noise: vec![],
+        f: vec![
+            FOp::Single { pos: 3, call: FCall::RemoveFormula, rt: None },
+            FOp::Barrier(155, 0, 0),
+            FOp::Single { pos: 3, call: FCall::Bool(false), rt: None },
+        ],
+    };
+    check_case(&case, None).unwrap_or_else(|e| panic!("{e}"));
+}
+
 /// A refusal: its kind and the variant's name.
 type Refusal = Option<(Discriminant<Error>, String)>;
 
@@ -639,13 +658,14 @@ struct Out {
     round_trips: u32,
 }
 
-fn drive(base: &[u8], items: &[It], with_noise: bool, strict: bool, m: Option<SaveMutant>) -> Result<Out, String> {
+/// `f_ok`: whether F alone accepted each of its ops (`It::Pre` runs only before an accepted one).
+fn drive(base: &[u8], items: &[It], with_noise: bool, strict: bool, f_ok: &[bool], m: Option<SaveMutant>) -> Result<Out, String> {
     let mut j = Journal::open(base.to_vec()).map_err(|e| format!("open: {e:?}"))?;
     j.mutant = m;
-    drive_journal(j, items, with_noise, strict)
+    drive_journal(j, items, with_noise, strict, f_ok)
 }
 
-fn drive_journal(mut j: Journal, items: &[It], with_noise: bool, strict: bool) -> Result<Out, String> {
+fn drive_journal(mut j: Journal, items: &[It], with_noise: bool, strict: bool, f_ok: &[bool]) -> Result<Out, String> {
     let (mut f_results, mut noise_ops, mut round_trips) = (Vec::new(), 0, 0);
     for it in items {
         match it {
@@ -657,7 +677,8 @@ fn drive_journal(mut j: Journal, items: &[It], with_noise: bool, strict: bool) -
                 };
                 f_results.push(r);
             }
-            It::Pre(op) if with_noise => {
+            // a refused F op overwrites nothing: the write before it would stay (#855)
+            It::Pre(i, op) if with_noise && f_ok.get(*i).copied().unwrap_or(false) => {
                 noise_ops += 1;
                 let _ = j.append(Api::Native, op.clone());
             }
@@ -722,8 +743,9 @@ struct Stats {
 /// Runs F and L and checks oracle 11 (and oracle 4 for variants 1-3).
 fn run_plan(p: &Plan, m: Option<SaveMutant>) -> Result<Stats, String> {
     let strict = p.variant != 4;
-    let fo = drive(&p.base, &p.items, false, strict, m)?;
-    let lo = drive(&p.base, &p.items, true, strict, m)?;
+    let fo = drive(&p.base, &p.items, false, strict, &[], m)?;
+    let f_ok: Vec<bool> = fo.f_results.iter().map(Option::is_none).collect();
+    let lo = drive(&p.base, &p.items, true, strict, &f_ok, m)?;
     if fo.f_results != lo.f_results {
         // Variant 4 writes shared and array members, whose group storage then
         // differs between F and L (a split group): a sequential API refuses by
@@ -742,7 +764,8 @@ fn run_plan(p: &Plan, m: Option<SaveMutant>) -> Result<Stats, String> {
                 .iter()
                 .filter_map(|it| match it {
                     It::F(_, op) => Some(op.clone()),
-                    It::N(op) | It::Pre(op) if all => Some(op.clone()),
+                    It::N(op) if all => Some(op.clone()),
+                    It::Pre(i, op) if all && f_ok[*i] => Some(op.clone()),
                     It::Rt { sheet, a1, patch } if all => Some(cell(*sheet, a1, patch.clone())),
                     _ => None,
                 })
@@ -1375,8 +1398,8 @@ fn noise_overlapping_a_chart_source_is_net_zero_in_both_outputs() {
         for before in [true, false] {
             let n = || block.iter().map(|it| match it { It::N(op) => It::N(op.clone()), _ => unreachable!() });
             let items: Vec<It> = if before { n().chain([chart()]).collect() } else { [chart()].into_iter().chain(n()).collect() };
-            let f = drive(&base, &items, false, true, None).unwrap();
-            let l = drive(&base, &items, true, true, None).unwrap();
+            let f = drive(&base, &items, false, true, &[], None).unwrap();
+            let l = drive(&base, &items, true, true, &[], None).unwrap();
             assert_eq!(f.f_results, l.f_results);
             assert_eq!(first_diff(&project(&f.bytes), &project(&l.bytes)), None, "before={before}");
         }
@@ -1481,10 +1504,10 @@ fn check_generated_chart_history(
         ChartNoisePlacement::After => [chart, write, restore],
     };
     let base = oracle_workbook("A1:C5");
-    let f = drive(&base, &items, false, true, None)?;
+    let f = drive(&base, &items, false, true, &[], None)?;
     let mut j = Journal::open(base).map_err(|e| format!("open L: {e:?}"))?;
     j.sheet_mutant = mutant;
-    let l = drive_journal(j, &items, true, true)?;
+    let l = drive_journal(j, &items, true, true, &[])?;
     assert_eq!(f.f_results, [None], "AddChart in F");
     assert_eq!(l.f_results, f.f_results, "AddChart in L");
     assert_eq!(l.noise_ops, 2);
