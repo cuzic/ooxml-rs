@@ -1468,6 +1468,26 @@ mod tests {
         bmp[22..26].copy_from_slice(&3_i32.to_le_bytes());
         assert_eq!(Journal::image_pixel_size(&bmp).unwrap(), ("bmp", None));
         assert!(Journal::image_pixel_size(b"not a picture").is_err());
+
+        // JPEG: width and height are not swapped, and a 72-dpi JFIF does not change them.
+        let mut jpeg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00\x48\x00\x48\x00\x00\xff\xc0\x00\x0b\x08".to_vec();
+        jpeg.extend_from_slice(&[0, 20, 0, 30]);
+        jpeg.extend_from_slice(b"\x01\x01\x11\x00\xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00\x00\xff\xd9");
+        assert_eq!(Journal::image_pixel_size(&jpeg).unwrap(), ("jpeg", Some((30, 20))));
+    }
+
+    /// An extent past the EMU limit is refused with nothing logged and the bytes unchanged.
+    #[test]
+    fn insert_image_over_the_emu_limit_is_refused_byte_identical() {
+        let mut j = Journal::from_bytes(array_base()).unwrap();
+        let (before, seq) = (j.to_bytes().unwrap(), j.current_seq());
+        let at = CellIndex::parse("B2").unwrap();
+        let over = crate::images::MAX_EMU + 1;
+        for (w, h) in [(over, 9525), (9525, over)] {
+            assert!(j.insert_image(SheetRef::Index(0), at, &png_size(4, 3, None), w, h).is_err());
+            assert_eq!(j.to_bytes().unwrap(), before);
+            assert_eq!(j.current_seq(), seq);
+        }
     }
 
     /// The anchor is one cell sized width x 9525 by height x 9525 EMU; a refusal changes nothing.

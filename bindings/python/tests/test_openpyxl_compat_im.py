@@ -163,3 +163,22 @@ def test_the_saved_workbook_reloads_and_keeps_the_picture():
     wb = Workbook()
     wb.active.add_image(Image(io.BytesIO(_png(6, 6))), "C2")
     assert len(_media(load_workbook(io.BytesIO(_bytes(wb))))) == 1
+
+
+def test_layer_does_not_import_pillow(tmp_path):
+    """Decision 2: the layer works with PIL unimportable (Pillow is only the upstream oracle's dependency)."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; sys.modules['PIL'] = None\n"
+        "import io\n"
+        "from ooxml_rs.openpyxl import Workbook\n"
+        "from ooxml_rs.openpyxl.drawing.image import Image\n"
+        f"png = bytes.fromhex({_png(3, 2).hex()!r})\n"
+        "wb = Workbook(); ws = wb.active\n"
+        "ws.add_image(Image(io.BytesIO(png)), 'B2')\n"
+        "assert sys.modules['PIL'] is None\n"
+    )
+    r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
