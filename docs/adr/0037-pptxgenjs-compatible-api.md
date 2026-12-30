@@ -1319,3 +1319,18 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
   call (upstream ignores the first and writes a slide-typed relationship for
   the URL in the last case, `src/gen-objects.ts:1221-1226`); an absent tooltip
   writes no `tooltip` attribute (upstream writes `tooltip=""`).
+
+### M1 unit 14 (plan JSON Schema and compat table)
+
+- `crates/ooxml-pptx-wasm/plan.schema.json` is generated from the plan types by `schemars`
+  (a dev-dependency, `#[cfg_attr(test, derive(JsonSchema))]`, same as `ooxml-docx-wasm`; the
+  Wasm build is unchanged). `Number` ranges and `Token` enum values flow from the types;
+  `deny_unknown_fields` becomes `additionalProperties: false`; `base` is required but nullable.
+  The Rust test `schema_file_matches_the_types` is the `--check` (it compares JSON values, not
+  text, because `preserve_order` can reorder keys); `OOXML_UPDATE_SCHEMA=1` rewrites the file.
+- `packages/pptx/test/pptxgenjs-model.test.mjs` validates every plan the normalizer emits
+  against that schema (`plan-schema-validate.mjs`, a small validator for the keywords the schema uses).
+- `node packages/pptx/test/generate-compat-table.mjs [--check]` renders the option-contract
+  table into `packages/pptx/test/pptxgenjs-compat-table.md` (xlsx table shape).
+- The schema checks shape and ranges only; cross-field rules (plan version 1, hex digest,
+  timestamp, link exclusivity) stay in `parse`.

@@ -32,6 +32,8 @@ sha2 = { version = "0.11", optional = true }
 ooxml-pptx = { path = "../ooxml-pptx", features = ["json"] }
 
 [dev-dependencies]
+# plan.schema.json is generated from the plan types in a test (not shipped in the Wasm).
+schemars = "1"
 zip = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
