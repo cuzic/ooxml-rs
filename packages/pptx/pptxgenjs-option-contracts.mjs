@@ -9,7 +9,8 @@ export const contracts = {
   // Extension options of a deck made by `load` (ADR-0037 §4).
   'pres.addSlide.loaded': ['sectionTitle', 'masterName', 'layoutPart'],
   'pres.write': ['outputType', 'compression'],
-  'slide.background': ['color', 'transparency'],
+  'slide.background': ['color', 'transparency', 'data', 'path'],
+  'slide.addImage': ['x', 'y', 'w', 'h', 'data', 'path', 'altText', 'objectName', 'rotate', 'flipH', 'flipV', 'transparency', 'shadow', 'hyperlink'],
   'slide.slideNumber': ['x', 'y', 'w', 'h', 'align', 'bold', 'color', 'fontFace', 'fontSize', 'margin', 'valign'],
   'slide.addShape': frame,
   'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap', 'placeholder', ...paragraph],

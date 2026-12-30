@@ -3,7 +3,7 @@ use ooxml_core::EnumType;
 use ooxml_pptx::{
     AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineEnd, LineSpec, LinkEvent,
     LinkSpec, LinkTarget, NewOptions, Presentation, Rect, RunFill, RunFormat, ShadowKind, ShadowSpec,
-    ShapeFill, ShapeRef, SlideBackground, SlideMut, TabStop, TextStyleKind, ThemeColor,
+    ShapeFill, ShapeMut, ShapeRef, SlideBackground, SlideMut, TabStop, TextStyleKind, ThemeColor,
     ThemeColorSlot,
 };
 use std::collections::HashMap;
@@ -154,9 +154,54 @@ impl Link {
 }
 
 impl Shape {
-    fn validate(&self, layout: &LayoutInfo, used: &mut [bool], total: usize, path: &str) -> Result<()> {
+    fn validate_shadow(&self, path: &str) -> Result<()> {
+        if let Some(shadow) = &self.shadow {
+            let (kind, body) = match shadow {
+                Shadow::Outer(body) => ("outer", body),
+                Shadow::Inner(body) => ("inner", body),
+            };
+            body.color.spec(&format!("{path}/shadow/{kind}/color"))?;
+        }
+        Ok(())
+    }
+
+    fn validate_picture(&self, media: usize, total: usize, path: &str) -> Result<()> {
+        let absent = [
+            ("placeholder", self.placeholder.is_some()), ("geometry", self.geometry.is_some()),
+            ("textBox", self.text_box.is_some()), ("fill", self.fill.is_some()), ("line", self.line.is_some()),
+            ("paragraphs", !self.paragraphs.is_empty()),
+            ("body", self.body.anchor.is_some() || self.body.insets.is_some() || self.body.wrap.is_some() || self.body.autofit.is_some()),
+        ];
+        for (field, present) in absent {
+            if present {
+                return Err(invalid(&format!("{path}/{field}"), "not allowed on a picture"));
+            }
+        }
+        if self.rect.is_none() {
+            return Err(invalid(&format!("{path}/rect"), "required on a picture"));
+        }
+        match self.media {
+            None => return Err(invalid(&format!("{path}/media"), "required on a picture")),
+            Some(m) if m >= media => return Err(invalid(&format!("{path}/media"), "media index out of range")),
+            _ => {}
+        }
+        if let Some(link) = &self.link {
+            link.check(total, &format!("{path}/link"))?;
+        }
+        self.validate_shadow(path)
+    }
+
+    fn validate(&self, layout: &LayoutInfo, used: &mut [bool], media: usize, total: usize, path: &str) -> Result<()> {
+        if self.kind == "picture" {
+            return self.validate_picture(media, total, path);
+        }
         if self.kind != "shape" {
-            return Err(invalid(&format!("{path}/kind"), "expected shape"));
+            return Err(invalid(&format!("{path}/kind"), "expected shape or picture"));
+        }
+        for (field, present) in [("media", self.media.is_some()), ("altText", self.alt_text.is_some())] {
+            if present {
+                return Err(invalid(&format!("{path}/{field}"), "only allowed on a picture"));
+            }
         }
         let fields = [
             ("rect", self.rect.is_some()), ("geometry", self.geometry.is_some()),
@@ -213,13 +258,7 @@ impl Shape {
                 }
             }
         }
-        if let Some(shadow) = &self.shadow {
-            let (kind, body) = match shadow {
-                Shadow::Outer(body) => ("outer", body),
-                Shadow::Inner(body) => ("inner", body),
-            };
-            body.color.spec(&format!("{path}/shadow/{kind}/color"))?;
-        }
+        self.validate_shadow(path)?;
         for (i, para) in self.paragraphs.iter().enumerate() {
             let p = format!("{path}/paragraphs/{i}");
             if let Some(b) = &para.bullet {
@@ -253,6 +292,22 @@ impl Shape {
         Ok(())
     }
 
+    fn apply_frame(&self, shape: &mut ShapeMut<'_>, path: &str) -> Result<()> {
+        if let Some(name) = &self.name {
+            shape.set_name(name).at(&format!("{path}/name"))?;
+        }
+        if let Some(rot) = self.rot {
+            shape.set_rotation(rot.0 as i32).at(&format!("{path}/rot"))?;
+        }
+        if let Some(flip) = self.flip_h {
+            shape.set_flip_h(flip).at(&format!("{path}/flipH"))?;
+        }
+        if let Some(flip) = self.flip_v {
+            shape.set_flip_v(flip).at(&format!("{path}/flipV"))?;
+        }
+        Ok(())
+    }
+
     fn resolve_targets(&self, pres: &mut Presentation, targets: &mut HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
         let mut one = |link: Option<&Link>, p: &str| -> Result<()> {
             if let Some(n) = link.and_then(|l| l.slide)
@@ -271,7 +326,48 @@ impl Shape {
         Ok(())
     }
 
-    fn apply(&self, slide: &mut SlideMut<'_>, targets: &HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
+    fn apply_shadow(&self, shape: &mut ShapeMut<'_>, path: &str) -> Result<()> {
+        if let Some(shadow) = &self.shadow {
+            let (kind, body) = match shadow {
+                Shadow::Outer(body) => (ShadowKind::Outer, body),
+                Shadow::Inner(body) => (ShadowKind::Inner, body),
+            };
+            let name = match kind {
+                ShadowKind::Outer => "outer",
+                ShadowKind::Inner => "inner",
+            };
+            shape.set_shadow(Some(&ShadowSpec {
+                kind, blur: body.blur.0, distance: body.distance.0,
+                direction: body.direction.0 as i32,
+                color: body.color.spec(&format!("{path}/shadow/{name}/color"))?,
+                alpha: Some(body.alpha.0 as i32),
+            })).at(&format!("{path}/shadow/{name}"))?;
+        }
+        Ok(())
+    }
+
+    fn apply_picture(&self, slide: &mut SlideMut<'_>, media: &[&[u8]], targets: &HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
+        let r = self.rect.as_ref().expect("validated rectangle");
+        let rect = Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 };
+        let bytes = media[self.media.expect("validated media")];
+        let mut pic = slide.add_picture(rect, bytes).at(&format!("{path}/media"))?;
+        self.apply_frame(&mut pic, path)?;
+        // PptxGenJS v4.0.1 src/gen-xml.ts:559 writes `altText || image` into descr; the
+        // JS side supplies that fallback, so Rust writes the plan value as given.
+        if let Some(text) = &self.alt_text {
+            pic.set_alt_text(Some(text)).at(&format!("{path}/altText"))?;
+        }
+        if let Some(link) = &self.link {
+            let p = format!("{path}/link");
+            pic.set_action(LinkEvent::Click, Some(&link.spec(targets, &p, false)?)).at(&p)?;
+        }
+        self.apply_shadow(&mut pic, path)
+    }
+
+    fn apply(&self, slide: &mut SlideMut<'_>, media: &[&[u8]], targets: &HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
+        if self.kind == "picture" {
+            return self.apply_picture(slide, media, targets, path);
+        }
         let mut shape = if let Some(ph) = &self.placeholder {
             let p = format!("{path}/placeholder");
             let mut found = None;
@@ -295,18 +391,7 @@ impl Shape {
                 slide.add_shape(rect, preset).at(path)?
             }
         };
-        if let Some(name) = &self.name {
-            shape.set_name(name).at(&format!("{path}/name"))?;
-        }
-        if let Some(rot) = self.rot {
-            shape.set_rotation(rot.0 as i32).at(&format!("{path}/rot"))?;
-        }
-        if let Some(flip) = self.flip_h {
-            shape.set_flip_h(flip).at(&format!("{path}/flipH"))?;
-        }
-        if let Some(flip) = self.flip_v {
-            shape.set_flip_v(flip).at(&format!("{path}/flipV"))?;
-        }
+        self.apply_frame(&mut shape, path)?;
         if let Some(adj) = self.geometry.as_ref().and_then(|g| g.adj.as_ref()) {
             for (i, (name, value)) in adj.iter().enumerate() {
                 shape.set_adjustment(name, *value).at(&format!("{path}/geometry/adj/{i}"))?;
@@ -333,22 +418,7 @@ impl Shape {
             let spec = link.spec(targets, &p, false)?;
             shape.set_action(LinkEvent::Click, Some(&spec)).at(&p)?;
         }
-        if let Some(shadow) = &self.shadow {
-            let (kind, body) = match shadow {
-                Shadow::Outer(body) => (ShadowKind::Outer, body),
-                Shadow::Inner(body) => (ShadowKind::Inner, body),
-            };
-            let name = match kind {
-                ShadowKind::Outer => "outer",
-                ShadowKind::Inner => "inner",
-            };
-            shape.set_shadow(Some(&ShadowSpec {
-                kind, blur: body.blur.0, distance: body.distance.0,
-                direction: body.direction.0 as i32,
-                color: body.color.spec(&format!("{path}/shadow/{name}/color"))?,
-                alpha: Some(body.alpha.0 as i32),
-            })).at(&format!("{path}/shadow/{name}"))?;
-        }
+        self.apply_shadow(&mut shape, path)?;
         let mut body = shape.text_body_mut().at(path)?;
         if let Some(anchor) = self.body.anchor {
             body.set_anchor(Some(anchor.0)).at(&format!("{path}/body/anchor"))?;
@@ -479,15 +549,18 @@ fn section_of(plan: &Plan, existing: &[Section], slide: &Slide, index: usize) ->
     }
 }
 
-fn resolve<'a>(info: &'a DeckInfo, total: usize, slide: &Slide, path: &str) -> Result<&'a LayoutRef> {
+fn resolve<'a>(info: &'a DeckInfo, total: usize, media: usize, slide: &Slide, path: &str) -> Result<&'a LayoutRef> {
     let e = &slide.layout.existing;
     let mismatch = |field: &str| error("LayoutMismatch", &format!("{path}/layout/existing/{field}"), "layout reference differs from deck");
     let master = info.masters.get(e.master).ok_or_else(|| mismatch("master"))?;
     let layout = master.layouts.get(e.layout).ok_or_else(|| mismatch("layout"))?;
     if layout.name != e.name { return Err(mismatch("name")); }
     if layout.part != e.part { return Err(mismatch("part")); }
-    if let Some(Background::Solid(c)) = &slide.background {
-        c.spec(&format!("{path}/background/solid"))?;
+    match &slide.background {
+        Some(Background::Solid(c)) => { c.spec(&format!("{path}/background/solid"))?; }
+        Some(Background::Image(m)) if m.media >= media =>
+            return Err(invalid(&format!("{path}/background/image/media"), "media index out of range")),
+        _ => {}
     }
     if let Some(sn) = &slide.slide_number
         && let Some(c) = &sn.run.color {
@@ -496,7 +569,7 @@ fn resolve<'a>(info: &'a DeckInfo, total: usize, slide: &Slide, path: &str) -> R
     // Different selectors can identify the same layout placeholder.
     let mut used = vec![false; layout.placeholders.len()];
     for (i, obj) in slide.objects.iter().enumerate() {
-        obj.validate(layout, &mut used, total, &format!("{path}/objects/{i}"))?;
+        obj.validate(layout, &mut used, media, total, &format!("{path}/objects/{i}"))?;
     }
     Ok(&layout.layout)
 }
@@ -581,7 +654,37 @@ fn blank_defaults(pres: &mut Presentation) -> Result<()> {
 /// `compressed` selects the ZIP method for parts the build writes (`None`
 /// keeps `to_bytes()`); see ADR-0037 M1 unit 4.
 pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Result<Vec<u8>> {
+    build_with_media(base, text, compressed, &[])
+}
+
+/// The sum of the media lengths; `None` on overflow (wasm32 wraps at 4 GiB).
+fn checked_total(mut lens: impl Iterator<Item = usize>) -> Option<usize> {
+    lens.try_fold(0usize, usize::checked_add)
+}
+
+/// Splits the concatenated media buffer by the plan's `media` lengths and
+/// checks each item's magic number against its declared kind (ADR-0037 §2).
+fn split_media<'a>(plan: &Plan, blob: &'a [u8]) -> Result<Vec<&'a [u8]>> {
+    if checked_total(plan.media.iter().map(|m| m.len.0 as usize)) != Some(blob.len()) {
+        return Err(invalid("/media", "media lengths do not match the byte buffer"));
+    }
+    let mut rest = blob;
+    let mut items = Vec::with_capacity(plan.media.len());
+    for (i, m) in plan.media.iter().enumerate() {
+        let (item, tail) = rest.split_at(m.len.0 as usize);
+        if !m.kind.matches(item) {
+            return Err(error("MediaKindMismatch", &format!("/media/{i}/kind"), "bytes do not match the declared kind"));
+        }
+        items.push(item);
+        rest = tail;
+    }
+    Ok(items)
+}
+
+/// [`build`] with the plan's media: the items concatenated in plan order.
+pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool>, blob: &[u8]) -> Result<Vec<u8>> {
     let plan = parse(text)?;
+    let media = split_media(&plan, blob)?;
     let created = timestamp(&plan.created).ok_or_else(|| invalid("/created", "expected UTC timestamp since 1970"))?;
     let slide_size = plan.presentation.slide_size.as_ref().map(|s| (s.cx.0, s.cy.0));
     let hash = base.map(digest);
@@ -640,7 +743,7 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
             }
         }
     }
-    let layouts = plan.slides.iter().enumerate().map(|(i, s)| resolve(&info, total, s, &format!("/slides/{i}")))
+    let layouts = plan.slides.iter().enumerate().map(|(i, s)| resolve(&info, total, media.len(), s, &format!("/slides/{i}")))
         .collect::<Result<Vec<_>>>()?;
 
     let props = plan.presentation.props;
@@ -703,12 +806,15 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
             pres.notes_mut_or_create(index).at(&n)?.body_mut().at(&n)?.set_text(notes).at(&n)?;
         }
         let mut out = pres.slide_mut(index).at(&p)?;
-        if let Some(Background::Solid(c)) = &slide.background {
-            let b = format!("{p}/background");
-            out.set_background(Some(SlideBackground::Solid(c.spec(&b)?))).at(&b)?;
+        let b = format!("{p}/background");
+        match &slide.background {
+            Some(Background::Solid(c)) => out.set_background(Some(SlideBackground::Solid(c.spec(&b)?))).at(&b)?,
+            Some(Background::Image(m)) => out.set_background(Some(SlideBackground::Picture(media[m.media].to_vec())))
+                .at(&format!("{b}/image/media"))?,
+            None => {}
         }
         for (j, obj) in slide.objects.iter().enumerate() {
-            obj.apply(&mut out, &targets, &format!("{p}/objects/{j}"))?;
+            obj.apply(&mut out, &media, &targets, &format!("{p}/objects/{j}"))?;
         }
         // Upstream writes the slide number after every object (gen-xml.ts:698).
         if let Some(sn) = &slide.slide_number {
@@ -731,5 +837,14 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
     match compressed {
         None => pres.to_bytes().at(""),
         Some(c) => pres.to_bytes_with_compression(c).at(""),
+    }
+}
+
+#[cfg(test)]
+mod media_total_tests {
+    #[test]
+    fn overflow_is_none() {
+        assert_eq!(super::checked_total([usize::MAX, 1].into_iter()), None);
+        assert_eq!(super::checked_total([1, 2].into_iter()), Some(3));
     }
 }

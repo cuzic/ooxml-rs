@@ -39,6 +39,23 @@ export interface ShapeOptions {
   flipV?: boolean;
   shadow?: ShadowOptions;
 }
+// PNG, JPEG and GIF. `transparency` accepts 0 only (no picture transparency API yet).
+export interface ImageOptions {
+  x?: Coordinate;
+  y?: Coordinate;
+  w?: Coordinate;
+  h?: Coordinate;
+  data?: string;
+  path?: string;
+  altText?: string;
+  objectName?: string;
+  rotate?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+  transparency?: 0;
+  shadow?: ShadowOptions;
+  hyperlink?: HyperlinkOptions;
+}
 interface Style {
   fontSize?: number | `${number}`;
   fontFace?: string;
@@ -87,10 +104,11 @@ export interface TextRun {
 // mutable objects (upstream serializes the getter object itself; this API
 // normalizes at assignment, so a mutable getter would split read state from
 // the written deck). Object literals still assign to readonly members.
-export interface SlideBackground {
-  readonly color: string;
-  readonly transparency?: number;
-}
+export type SlideBackground =
+  | { readonly color: string; readonly transparency?: number }
+  // `data` is a base64 data URI; `path` a file (Node), https URL or browser URL, read at write time.
+  | { readonly data: string; readonly path?: undefined }
+  | { readonly path: string; readonly data?: undefined };
 export interface SlideNumberOptions {
   readonly x?: Coordinate;
   readonly y?: Coordinate;
@@ -110,6 +128,7 @@ export interface Slide {
   slideNumber: SlideNumberOptions | null;
   addText(text: string | number | TextRun[], options?: TextOptions): this;
   addShape(name: string, options?: ShapeOptions): this;
+  addImage(options: ImageOptions): this;
   addNotes(text: string): this;
 }
 

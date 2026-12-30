@@ -23,6 +23,12 @@
     "presentation": {
       "$ref": "#/$defs/Settings"
     },
+    "media": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/MediaEntry"
+      }
+    },
     "sections": {
       "type": "array",
       "items": {
@@ -167,6 +173,36 @@
       },
       "additionalProperties": false
     },
+    "MediaEntry": {
+      "description": "One media item: its declared kind and its length in the concatenated byte buffer.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/MediaKind"
+        },
+        "len": {
+          "$ref": "#/$defs/Number_0_16777216"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "len"
+      ]
+    },
+    "MediaKind": {
+      "type": "string",
+      "enum": [
+        "png",
+        "jpeg",
+        "gif"
+      ]
+    },
+    "Number_0_16777216": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 16777216
+    },
     "NewSection": {
       "type": "object",
       "properties": {
@@ -291,6 +327,18 @@
             "solid"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "image": {
+              "$ref": "#/$defs/MediaRef"
+            }
+          },
+          "required": [
+            "image"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -352,6 +400,20 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 100000
+    },
+    "MediaRef": {
+      "type": "object",
+      "properties": {
+        "media": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "media"
+      ]
     },
     "SlideNumber": {
       "type": "object",
@@ -642,6 +704,20 @@
             }
           ]
         },
+        "media": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "altText": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "body": {
           "$ref": "#/$defs/Body"
         },
@@ -654,8 +730,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "kind",
-        "paragraphs"
+        "kind"
       ]
     },
     "Number_m2147483648_2147483647": {

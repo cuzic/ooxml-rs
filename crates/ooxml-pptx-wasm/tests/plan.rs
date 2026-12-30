@@ -182,7 +182,7 @@ fn invalid_plan() {
     for (path, value) in [
         ("/presentation/rtl", json!("true")), ("/presentation/props", json!(["t","s","a","c","1"])),
         ("/slides/0/hidden", json!("false")), ("/base/sha256", json!("A".repeat(64))),
-        ("/base/sha256", json!("a")), ("/slides/0/objects/0/kind", json!("picture")),
+        ("/base/sha256", json!("a")), ("/slides/0/objects/0/kind", json!("chart")),
         ("/presentation/themeFonts", json!("Arial")),
     ] { change(path, value, "InvalidPlan"); }
     {
