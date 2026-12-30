@@ -192,6 +192,11 @@ fn prepare(plan: &Plan) -> Result<Prepared> {
 
 /// Apply a version 1 plan to `base` (or the blank base) and return the package.
 pub fn build(base: Option<&[u8]>, plan_text: &str) -> Result<Vec<u8>> {
+    build_with(base, plan_text, true)
+}
+
+/// `batch: false` takes the one-by-one reference path (what the tests compare against).
+fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u8>> {
     let plan = plan::parse(plan_text)?;
     match (base, &plan.base) {
         (None, None) => {}
@@ -234,7 +239,31 @@ pub fn build(base: Option<&[u8]>, plan_text: &str) -> Result<Vec<u8>> {
     if section.page.is_some() || section.kind.is_some() || section.title_page.is_some() {
         at(doc.format_section(0, &prepared.format), "/sections/0")?;
     }
-    for (path, style, paragraph) in &prepared.paragraphs {
+    // #859: one batch is linear; a loop of single appends re-walks the body each time. The batch
+    // names the item and step that refuse, so no replay is needed to find the path. A base the
+    // batch cannot place into (alternate content in the body, a section break at its end) takes
+    // the one-by-one loop, which is quadratic but never writes twice.
+    if batch && doc.can_append_paragraphs() {
+        let items: Vec<_> = prepared.paragraphs.iter().map(|(_, style, p)| docx::NewParagraph { style: style.clone(), ..p.clone() }).collect();
+        if let Err(e) = doc.append_paragraphs_at(&items) {
+            let path = &prepared.paragraphs[e.index].0;
+            let path = match e.step {
+                docx::BatchStep::Append => path.clone(),
+                docx::BatchStep::Style => format!("{path}/style"),
+                docx::BatchStep::Format => format!("{path}/pPr"),
+                docx::BatchStep::Runs => format!("{path}/inlines"),
+            };
+            return at(Err(e.error), &path);
+        }
+    } else {
+        append_one_by_one(&mut doc, &prepared.paragraphs)?;
+    }
+    at(doc.to_bytes(), "")
+}
+
+/// The reference path of [`build`]: one paragraph at a time, each error at its own path.
+fn append_one_by_one(doc: &mut Document, paragraphs: &[(String, Option<String>, docx::NewParagraph)]) -> Result<()> {
+    for (path, style, paragraph) in paragraphs {
         let index = at(doc.append_paragraph(""), path)?;
         let p: ParaRef = doc.paragraph(index).expect("just appended").para_ref();
         if style.is_some() {
@@ -245,6 +274,112 @@ pub fn build(base: Option<&[u8]>, plan_text: &str) -> Result<Vec<u8>> {
             at(doc.insert_runs(RunPosition::EndOf(p), &paragraph.runs), &format!("{path}/inlines"))?;
         }
     }
-    at(doc.to_bytes(), "")
+    Ok(())
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+    use std::time::{Duration, Instant};
+
+    fn plan(blocks: Value) -> String {
+        json!({"version":1,"base":null,"created":"2024-02-29T23:59:59Z","sections":[{"blocks":blocks}]}).to_string()
+    }
+
+    fn run(i: usize) -> Value {
+        json!({"kind":"run","text":format!("t{i}"),"rPr":{"color":"auto"}})
+    }
+
+    /// The blank base with `edit` applied to `word/document.xml`.
+    fn base_with(edit: impl Fn(String) -> String) -> Vec<u8> {
+        use std::io::{Read, Write};
+        let mut zin = zip::ZipArchive::new(std::io::Cursor::new(BLANK)).unwrap();
+        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for i in 0..zin.len() {
+            let mut f = zin.by_index(i).unwrap();
+            let name = f.name().unwrap().into_owned();
+            let mut data = Vec::new();
+            f.read_to_end(&mut data).unwrap();
+            if name == "word/document.xml" {
+                data = edit(String::from_utf8(data).unwrap()).into_bytes();
+            }
+            out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            out.write_all(&data).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    }
+
+    /// B1 and M1 (PR #863): the batch and the one-by-one path write the same bytes and refuse at
+    /// the same path with the same code, for a blank base and for bases the batch cannot place into.
+    #[test]
+    fn batch_matches_one_by_one() {
+        let ac = r#"<w:p/><mc:AlternateContent><mc:Choice Requires="w"><w:p/></mc:Choice><mc:Fallback><w:p/></mc:Fallback></mc:AlternateContent>"#;
+        let with_ac = base_with(|x| x.replacen("<w:body>", &format!("<w:body>{ac}"), 1));
+        let section_end = base_with(|x| {
+            let at = x.find("<w:body>").unwrap() + 8;
+            format!("{}<w:p><w:pPr><w:sectPr/></w:pPr></w:p></w:body></w:document>", &x[..at])
+        });
+        let styled = |style: &str, later: Value| plan(json!([{"kind":"paragraph","inlines":[run(0)]}, {"kind":"paragraph","style":style,"inlines":[]}, later]));
+        let mut plans: Vec<(Option<&[u8]>, String)> = vec![
+            (None, plan(json!([]))),
+            (None, plan(json!([
+                {"kind":"paragraph","inlines":[]},
+                {"kind":"paragraph","style":"Heading1","pPr":{"jc":"left","spacing":{"before":120}},"inlines":[run(1), {"kind":"tab"}, {"kind":"break","type":"page"}, run(2)]},
+                {"kind":"paragraph","pPr":{"ind":{"left":240}},"inlines":[{"kind":"break","type":"line"}]},
+            ]))),
+            (None, plan(json!([{"kind":"paragraph","style":"NoSuchStyle","inlines":[]}]))),
+            (None, plan(json!([{"kind":"paragraph","inlines":[]}, {"kind":"paragraph","pPr":{"spacing":{"before":-1}},"inlines":[]}]))),
+            (None, plan(json!([{"kind":"paragraph","inlines":[]}, {"kind":"paragraph","inlines":[{"kind":"run","text":"","rPr":{}}]}]))),
+            // a late failure in each step, and the same plan when it succeeds
+            (None, styled("NoSuchStyle", json!({"kind":"paragraph","inlines":[]}))),
+            (None, styled("Heading1", json!({"kind":"paragraph","inlines":[]}))),
+            (None, styled("Heading1", json!({"kind":"paragraph","pPr":{"spacing":{"before":-1}},"inlines":[]}))),
+            (None, styled("Heading1", json!({"kind":"paragraph","inlines":[{"kind":"run","text":"","rPr":{}}]}))),
+        ];
+        for base in [&with_ac, &section_end] {
+            plans.push((Some(base), plan(json!([{"kind":"paragraph","inlines":[run(0)]}, {"kind":"paragraph","inlines":[run(1)]}]))));
+            plans.push((Some(base), plan(json!([{"kind":"paragraph","inlines":[]}, {"kind":"paragraph","style":"NoSuchStyle","inlines":[]}]))));
+        }
+        for (base, text) in &mut plans {
+            if let Some(base) = base {
+                *text = text.replacen("\"base\":null", &format!("\"base\":{{\"sha256\":\"{}\"}}", digest(base)), 1);
+            }
+            let (a, b) = (build_with(*base, text, true), build_with(*base, text, false));
+            match (a, b) {
+                (Ok(a), Ok(b)) => assert_eq!(a, b, "{text}"),
+                (Err(a), Err(b)) => assert_eq!((a.code, a.path), (b.code, b.path), "{text}"),
+                (a, b) => panic!("{text}: {a:?} vs {b:?}"),
+            }
+        }
+        // the AC base: t0 appears once (the old retry wrote it twice)
+        let text = plans.iter().find(|(b, _)| *b == Some(&with_ac)).unwrap().1.clone();
+        let out = build(Some(&with_ac), &text).unwrap();
+        let xml = {
+            use std::io::Read;
+            let mut s = String::new();
+            zip::ZipArchive::new(std::io::Cursor::new(out)).unwrap().by_name("word/document.xml").unwrap().read_to_string(&mut s).unwrap();
+            s
+        };
+        assert_eq!(xml.matches("<w:t>t0</w:t>").count(), 1, "{xml}");
+    }
+
+    /// #859: 4 times the plan must not take 16 times as long. The best of three runs per size, and a
+    /// loose bound (a linear build gives about 4, a quadratic one about 16).
+    #[test]
+    #[ignore = "wall-clock ratio flakes on a loaded CI; the work is counted in ooxml-docx (structure.rs)"]
+    fn build_time_is_not_quadratic() {
+        let best = |blocks: &dyn Fn(usize) -> Value, n: usize| {
+            let text = plan(blocks(n));
+            (0..3).map(|_| { let t = Instant::now(); build(None, &text).unwrap(); t.elapsed() }).min().unwrap()
+        };
+        let paragraphs = |n| Value::Array((0..n).map(|i| json!({"kind":"paragraph","inlines":[run(i)]})).collect());
+        let runs = |n| json!([{"kind":"paragraph","inlines":(0..n).map(run).collect::<Vec<_>>()}]);
+        for (name, blocks) in [("paragraphs", &paragraphs as &dyn Fn(usize) -> Value), ("runs", &runs)] {
+            let (small, large) = (best(blocks, 1000), best(blocks, 4000));
+            let ratio = large.as_secs_f64() / small.as_secs_f64().max(Duration::from_millis(1).as_secs_f64());
+            assert!(ratio < 8.0, "{name}: 1000 took {small:?}, 4000 took {large:?} (ratio {ratio:.1})");
+        }
+    }
+}
