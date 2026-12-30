@@ -416,3 +416,12 @@ Copies keep the current Q3 row.
   recommended (C), refuse when referenced). The partial-overlap and `#REF!` rules were then settled by
   the Excel spike (§ 2.6).
 - **Q2** (2026-12-30): **(A)** a move keeps what travels with the cell; ADR-0024 Q3 gets a note (§ 6).
+
+## Post-acceptance note: Delivery 2 (sequential `move_range`)
+
+- New public API: `Worksheet::move_range(range, rows, cols, translate) -> Result<MoveReport>`, `MoveReport`,
+  `Error::MoveRefused { reason: MoveReason }` (the § 5 reasons, each with the first offending range or place).
+- `OPERATION_RULES` (`locations.rs`) has the "move" column; `the_move_column_matches_adr_0041` checks it against the table above.
+- Choices where this ADR is silent: rule I also applies to table column formulas (L37); a sheet with a query table is refused as `Table`;
+  an unprefixed reference in a defined name is refused as `UnrewritableReference` (as ADR-0018); `_xlnm._FilterDatabase` is skipped;
+  note anchors shift by the move offset; ActiveX parts refuse as `BinaryReferencesPossible`.

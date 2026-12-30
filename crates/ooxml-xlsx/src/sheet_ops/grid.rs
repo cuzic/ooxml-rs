@@ -201,6 +201,8 @@ struct FormulaContext<'a> {
     sheets: &'a [String],
     edited: usize,
     band: Band,
+    /// A move (ADR-0041): the planners rewrite by § 2.1 and `band` is unused.
+    mv: Option<&'a move_ref::MoveSpec>,
 }
 
 impl FormulaContext<'_> {
@@ -1101,6 +1103,7 @@ impl Workbook {
             sheets: &sheet_names,
             edited: sheet,
             band,
+            mv: None,
         };
         let mut change = Change::default();
         let book = self.workbook_part.clone();
@@ -1378,5 +1381,10 @@ impl Workbook {
 }
 
 mod features;
+pub(crate) mod move_ref;
+mod move_range;
+#[cfg(test)]
+mod move_vectors_tests;
+pub use move_range::MoveReport;
 mod row_move;
 pub(crate) use row_move::{RowMove, push_slice};

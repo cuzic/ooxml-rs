@@ -6,7 +6,7 @@ pub mod threads;
 pub mod vml;
 mod xml;
 
-pub(crate) use grid::plan_note_grid;
+pub(crate) use grid::{NoteFate, plan_note_grid, plan_note_move, thread_cells};
 
 pub use notes::{Note, NoteBox, NoteEditAs};
 pub use threads::{Comment, Person, PersonId};

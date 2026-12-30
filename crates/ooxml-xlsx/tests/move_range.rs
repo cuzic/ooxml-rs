@@ -1,0 +1,351 @@
+//! ADR-0041 Delivery 2: `Worksheet::move_range` (sequential).
+
+mod common;
+
+use common::{p1, part, text};
+use ooxml_core::{Package, PartNameRequest, Target};
+use ooxml_xlsx::{CellRange, Error, MoveReason, Workbook};
+
+const S1: &str = "xl/worksheets/sheet1.xml";
+const S2: &str = "xl/worksheets/sheet2.xml";
+
+fn range(a1: &str) -> CellRange {
+    CellRange::parse(a1).unwrap()
+}
+
+fn two() -> Vec<u8> {
+    p1::book(
+        &[
+            (
+                "Data",
+                "<row r='1'><c r='A1'><v>1</v></c><c r='B1'><f>SUM(A1:A2)</f><v>3</v></c></row>\
+                 <row r='2'><c r='A2'><v>2</v></c><c r='C2' t='s'><v>0</v></c></row>\
+                 <row r='3'><c r='A3'><v>3</v></c></row>\
+                 <row r='5'><c r='E5'><f>A1+A2</f><v>3</v></c></row>",
+            ),
+            ("Other", "<row r='1'><c r='A1'><f>Data!A2*2</f><v>4</v></c><c r='B1'><f>SUM(Data!A1:A2)</f></c></row>"),
+        ],
+        r#"<definedName name="Pt">Data!$A$2</definedName><definedName name="Rel">Data!A2</definedName>"#,
+        "",
+    )
+}
+
+fn moved(bytes: &[u8], a1: &str, rows: i32, cols: i32, translate: bool) -> (Vec<u8>, ooxml_xlsx::MoveReport) {
+    let mut wb = Workbook::from_bytes(bytes.to_vec()).unwrap();
+    let report = wb.worksheet_mut("Data").unwrap().move_range(range(a1), rows, cols, translate).unwrap();
+    (wb.to_bytes().unwrap(), report)
+}
+
+fn refused(bytes: &[u8], a1: &str, rows: i32, cols: i32) -> Error {
+    let mut wb = Workbook::from_bytes(bytes.to_vec()).unwrap();
+    let err = wb.worksheet_mut("Data").unwrap().move_range(range(a1), rows, cols, false).unwrap_err();
+    assert_eq!(wb.to_bytes().unwrap(), Workbook::from_bytes(bytes.to_vec()).unwrap().to_bytes().unwrap());
+    err
+}
+
+fn cell_xml(bytes: &[u8], part: &str, at: &str) -> String {
+    let t = text(bytes, part);
+    let start = t
+        .find(&format!("<c r=\"{at}\""))
+        .or_else(|| t.find(&format!("<c r='{at}'")))
+        .unwrap_or_else(|| panic!("no {at} in {t}"));
+    let end = t[start..].find("</c>").map_or_else(|| t[start..].find("/>").unwrap() + 2, |e| e + 4);
+    t[start..start + end].to_owned()
+}
+
+fn formula(bytes: &[u8], part: &str, at: &str) -> String {
+    let c = cell_xml(bytes, part, at);
+    let from = c.find("<f").unwrap();
+    let body = &c[c[from..].find('>').unwrap() + from + 1..];
+    body[..body.find("</f>").unwrap_or(0)].to_owned()
+}
+
+fn has_cell(bytes: &[u8], part: &str, at: &str) -> bool {
+    let t = text(bytes, part);
+    t.contains(&format!("<c r=\"{at}\"")) || t.contains(&format!("<c r='{at}'"))
+}
+
+#[test]
+fn no_op_is_empty_and_changes_nothing() {
+    let input = two();
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    let report = wb.worksheet_mut("Data").unwrap().move_range(range("A1:A2"), 0, 0, false).unwrap();
+    assert!(report.moved.is_empty() && report.rewritten.is_empty());
+    assert_eq!(wb.to_bytes().unwrap(), Workbook::from_bytes(input).unwrap().to_bytes().unwrap());
+}
+
+#[test]
+fn cells_move_and_references_follow_everywhere() {
+    let (out, report) = moved(&two(), "A1:A3", 0, 3, false);
+    assert!(has_cell(&out, S1, "D1") && has_cell(&out, S1, "D2") && has_cell(&out, S1, "D3"), "{}", text(&out, S1));
+    assert!(!has_cell(&out, S1, "A1") && !has_cell(&out, S1, "A2"));
+    assert_eq!(report.moved.len(), 3);
+    assert_eq!(formula(&out, S1, "B1"), "SUM(D1:D2)");
+    assert_eq!(formula(&out, S1, "E5"), "D1+D2");
+    assert_eq!(formula(&out, S2, "A1"), "Data!D2*2");
+    assert_eq!(formula(&out, S2, "B1"), "SUM(Data!D1:D2)");
+    let wb = text(&out, "xl/workbook.xml");
+    assert!(wb.contains("Data!$D$2") && wb.contains("Data!A2<"), "{wb}");
+    assert!(report.rewritten.len() >= 4, "{report:?}");
+}
+
+#[test]
+fn overwritten_references_become_ref_error_and_destination_cells_vanish() {
+    let (out, _) = moved(&two(), "A1:A2", 2, 0, false);
+    // S = A1:A2 lands on A3:A4: the old A3 is gone, the moved A1 is the new A3
+    assert!(cell_xml(&out, S1, "A3").contains("<v>1</v>"));
+    assert_eq!(formula(&out, S1, "E5"), "A3+A4");
+    let book = p1::book(
+        &[("Data", "<row r='1'><c r='A1'><v>1</v></c><c r='E1'><f>A2+A1</f></c></row><row r='2'><c r='A2'><v>2</v></c></row>"), ("Other", "<row r='1'><c r='A1'><f>Data!A2*2</f></c></row>")],
+        "",
+        "",
+    );
+    let (out, _) = moved(&book, "A1", 1, 0, false);
+    assert_eq!(formula(&out, S1, "E1"), "#REF!+A2");
+    assert_eq!(formula(&out, S2, "A1"), "Data!#REF!*2");
+    assert!(cell_xml(&out, S1, "A2").contains("<v>1</v>"));
+}
+
+#[test]
+fn translate_shifts_moved_formulas_openpyxl_style() {
+    let (out, _) = moved(&two(), "E5", 1, 1, true);
+    assert_eq!(formula(&out, S1, "F6"), "B2+B3");
+    let (out, _) = moved(&two(), "E5", 1, 1, false);
+    assert_eq!(formula(&out, S1, "F6"), "A1+A2");
+}
+
+#[test]
+fn a_partial_reference_refuses_byte_identical() {
+    let e = refused(&two(), "A1", 0, 3);
+    assert!(matches!(e, Error::MoveRefused { reason: MoveReason::PartialReference(_) }), "{e:?}");
+    assert!(matches!(refused(&two(), "A1", 0, 20_000), Error::MoveRefused { reason: MoveReason::OutOfSheet(_) }));
+}
+
+#[test]
+fn rule_i_refuses_a_range_in_a_scalar_context() {
+    let book = p1::book(&[("Data", "<row r='1'><c r='A1'><v>1</v></c><c r='B1'><v>2</v></c><c r='D1'><f>ABS(A1:B1)</f></c></row>")], "", "");
+    let e = refused(&book, "A1:B1", 3, 0);
+    assert!(matches!(e, Error::MoveRefused { reason: MoveReason::ImplicitIntersection(_) }), "{e:?}");
+}
+
+#[test]
+fn moved_formula_loses_its_cached_value_and_dependents_are_stripped() {
+    let (out, _) = moved(&two(), "B1", 0, 4, false);
+    let c = cell_xml(&out, S1, "F1");
+    assert!(!c.contains("<v>"), "{c}");
+}
+
+#[test]
+fn a_move_outside_changes_only_what_it_must() {
+    let input = two();
+    let (out, _) = moved(&input, "E5", 1, 1, false);
+    assert_eq!(text(&out, S2), text(&input, S2));
+    // only the recalculation flag differs
+    assert_eq!(text(&out, "xl/workbook.xml").replace("<calcPr fullCalcOnLoad=\"1\"/>", ""), text(&input, "xl/workbook.xml"));
+}
+
+/// `two()` with `tail` after its `sheetData`.
+fn with_tail(tail: &str) -> Vec<u8> {
+    let bytes = two();
+    let sheet = text(&bytes, S1).replace("</sheetData>", &format!("</sheetData>{tail}"));
+    common::rebuild(&bytes, &[(S1, sheet.into_bytes())])
+}
+
+#[test]
+fn each_refusal_leaves_the_workbook_byte_identical() {
+    type Check = fn(&MoveReason) -> bool;
+    let cases: [(&str, &str, i32, i32, Check); 4] = [
+        ("<mergeCells count=\"1\"><mergeCell ref=\"A2:B2\"/></mergeCells>", "A1:A2", 1, 0, |r| matches!(r, MoveReason::Merge(_))),
+        ("<hyperlinks><hyperlink ref=\"A1:A2\" location=\"Data!B1\"/></hyperlinks>", "A1:A2", 0, 3, |r| matches!(r, MoveReason::MultiCellHyperlink(_))),
+        ("", "A1", 1, 0, |r| matches!(r, MoveReason::PartialReference(_))),
+        ("", "A1", 0, 99_999, |r| matches!(r, MoveReason::OutOfSheet(_))),
+    ];
+    for (tail, a1, rows, cols, check) in cases {
+        let input = with_tail(tail);
+        let mut wb = Workbook::from_bytes(input).unwrap();
+        let before = wb.to_bytes().unwrap();
+        let err = wb.worksheet_mut("Data").unwrap().move_range(range(a1), rows, cols, false).unwrap_err();
+        assert!(matches!(&err, Error::MoveRefused { reason } if check(reason)), "{tail}: {err:?}");
+        assert_eq!(wb.to_bytes().unwrap(), before, "{tail}");
+    }
+}
+
+#[test]
+fn array_and_rich_value_cells_refuse() {
+    let book = |cell: &str| p1::book(&[("Data", &format!("<row r='1'><c r='A1'><v>1</v></c>{cell}</row>"))], "", "");
+    for (cell, moved_range) in [
+        ("<c r='C1'><f t='array' ref='C1:C2'>A1</f></c>", "C1"),
+        ("<c r='C1' vm='1'><v>1</v></c>", "C1"),
+    ] {
+        let input = book(cell);
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        let before = wb.to_bytes().unwrap();
+        let err = wb.worksheet_mut("Data").unwrap().move_range(range(moved_range), 5, 0, false).unwrap_err();
+        assert!(matches!(err, Error::MoveRefused { reason: MoveReason::Array(_) | MoveReason::RichValue(_) }), "{cell}: {err:?}");
+        assert_eq!(wb.to_bytes().unwrap(), before);
+    }
+}
+
+#[test]
+fn hyperlinks_follow_a_moved_cell_and_go_with_an_overwritten_one() {
+    let input = with_tail("<hyperlinks><hyperlink ref=\"A1\" location=\"Data!B1\"/><hyperlink ref=\"D1\" location=\"Data!B1\"/></hyperlinks>");
+    let (out, _) = moved(&input, "A1:A2", 0, 3, false);
+    let sheet = text(&out, S1);
+    assert!(sheet.contains("<hyperlink ref=\"D1\"") && !sheet.contains("ref=\"A1\""), "{sheet}");
+    assert_eq!(sheet.matches("<hyperlink ").count(), 1, "{sheet}");
+}
+
+#[test]
+fn conditional_formatting_and_validation_formulas_are_rewritten_once_at_the_anchor() {
+    let input = with_tail(
+        "<conditionalFormatting sqref=\"H1:H3\"><cfRule type=\"expression\" priority=\"1\"><formula>A1&gt;0</formula></cfRule></conditionalFormatting>\
+         <dataValidations count=\"1\"><dataValidation type=\"list\" sqref=\"H5\"><formula1>$A$1:$A$2</formula1></dataValidation></dataValidations>",
+    );
+    let (out, _) = moved(&input, "A1:A2", 0, 3, false);
+    let sheet = text(&out, S1);
+    assert!(sheet.contains("<formula>D1&gt;0</formula>"), "{sheet}");
+    assert!(sheet.contains("<formula1>$D$1:$D$2</formula1>"), "{sheet}");
+}
+
+#[test]
+fn defined_names_follow_unless_relative() {
+    let (out, _) = moved(&two(), "A1:A2", 0, 3, false);
+    let wb = text(&out, "xl/workbook.xml");
+    assert!(wb.contains("Data!$D$2") && wb.contains(">Data!A2<"), "{wb}");
+}
+
+#[test]
+fn shared_formulas_keep_the_group_when_the_survivors_agree() {
+    let book = |cells: &str| p1::book(&[("Data", cells)], "", "");
+    let group = book(
+        "<row r='1'><c r='A1'><v>1</v></c><c r='B1'><f t='shared' ref='B1:B3' si='0'>A1*2</f></c></row>\
+         <row r='2'><c r='A2'><v>2</v></c><c r='B2'><f t='shared' si='0'/></c></row>\
+         <row r='3'><c r='A3'><v>3</v></c><c r='B3'><f t='shared' si='0'/></c></row>",
+    );
+    // moving the master leaves B2:B3 sharing; B1 gets its own text
+    let (out, _) = moved(&group, "B1", 0, 4, false);
+    assert_eq!(formula(&out, S1, "F1"), "A1*2");
+    assert!(text(&out, S1).contains("si='0'") || text(&out, S1).contains("si=\"0\""));
+    assert!(formula(&out, S1, "B2").is_empty() || formula(&out, S1, "B2") == "A2*2");
+    // moved members detach: each takes its own formula
+    let (out, report) = moved(&group, "B1:B3", 0, 4, false);
+    assert_eq!(report.moved.len(), 3);
+    assert_eq!(formula(&out, S1, "F3"), "A3*2");
+    assert!(!text(&out, S1).contains("shared"), "{}", text(&out, S1));
+}
+
+#[test]
+fn notes_move_with_their_cells_and_overwritten_ones_go() {
+    const NOTES: &str = "xl/comments1.xml";
+    const VML: &str = "xl/drawings/vmlDrawing1.vml";
+    const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let shape = |row: u32, col: u32, id: u32| {
+        format!("<v:shape id='_x0000_s{id}'><x:ClientData ObjectType='Note'><x:Anchor> 1, 21, 1, 31, 5, 22, 5, 32 </x:Anchor><x:Row> {row} </x:Row><x:Column> {col} </x:Column></x:ClientData></v:shape>")
+    };
+    let mut pkg = Package::from_bytes(two()).unwrap();
+    let comments = "<comments xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'><authors><author>A</author></authors><commentList>\
+        <comment ref='A1' authorId='0'><text><t>one</t></text></comment><comment ref='C1' authorId='0'><text><t>two</t></text></comment></commentList></comments>";
+    let vml = format!("<xml xmlns:v='urn:schemas-microsoft-com:vml' xmlns:x='urn:schemas-microsoft-com:office:excel'>{}{}</xml>", shape(0, 0, 1025), shape(0, 2, 1026));
+    for (name, ct, bytes) in [
+        (NOTES, "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml", comments.to_owned()),
+        (VML, "application/vnd.openxmlformats-officedocument.vmlDrawing", vml),
+    ] {
+        pkg.add_part(PartNameRequest::Exact(name.into()), ct, bytes.into_bytes()).unwrap();
+    }
+    pkg.add_relationship(Some(S1), &format!("{REL}/comments"), Target::Part(NOTES.into())).unwrap();
+    let rel = pkg.add_relationship(Some(S1), &format!("{REL}/vmlDrawing"), Target::Part(VML.into())).unwrap();
+    let sheet = String::from_utf8(pkg.read_part(S1).unwrap()).unwrap().replace("</worksheet>", &format!("<legacyDrawing xmlns:r='{REL}' r:id='{rel}'/></worksheet>"));
+    pkg.set_part(S1, sheet.into_bytes()).unwrap();
+    let input = pkg.to_bytes().unwrap();
+    // A1 -> C1 overwrites the note at C1
+    let (out, _) = moved(&input, "A1:A2", 0, 2, false);
+    let notes = text(&out, NOTES);
+    assert!(notes.contains("ref='C1'") && notes.contains("one") && !notes.contains("two"), "{notes}");
+    let vml = text(&out, VML);
+    assert!(vml.contains("<x:Column> 2 </x:Column>") && !vml.contains("_x0000_s1026"), "{vml}");
+    assert!(vml.contains("<x:Anchor> 3, 21, 1, 31, 7, 22, 5, 32 </x:Anchor>"), "{vml}");
+    assert_ne!(part(&out, NOTES), part(&input, NOTES));
+}
+
+/// An independent grid model: constants in A1:H8, formulas `=<cell>` in column K, a random move.
+#[test]
+fn random_moves_match_a_grid_model() {
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = move |n: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % u64::from(n)) as u32
+    };
+    let col = |c: u32| char::from(b'A' + c as u8);
+    for round in 0..if common_full() { 400 } else { 60 } {
+        let mut grid = std::collections::BTreeMap::new();
+        let mut rows = String::new();
+        for r in 0..8 {
+            rows.push_str(&format!("<row r='{}'>", r + 1));
+            for c in 0..8 {
+                if next(3) != 0 {
+                    grid.insert((r, c), r * 10 + c);
+                    rows.push_str(&format!("<c r='{}{}'><v>{}</v></c>", col(c), r + 1, r * 10 + c));
+                }
+            }
+            let target = (next(8), next(8));
+            rows.push_str(&format!("<c r='K{}'><f>{}{}</f></c></row>", r + 1, col(target.1), target.0 + 1));
+        }
+        let book = p1::book(&[("Data", &rows)], "", "");
+        let (r1, c1) = (next(6), next(6));
+        let (r2, c2) = (r1 + next(3), c1 + next(3));
+        let (dr, dc) = (next(5) as i32 - 2, next(5) as i32 - 2);
+        let inside = |r: i64, c: i64, a: (u32, u32, u32, u32)| r >= a.0.into() && r <= a.2.into() && c >= a.1.into() && c <= a.3.into();
+        let s = (r1, c1, r2, c2);
+        let d = (r1 as i64 + dr as i64, c1 as i64 + dc as i64, r2 as i64 + dr as i64, c2 as i64 + dc as i64);
+        if d.0 < 0 || d.1 < 0 || dr == 0 && dc == 0 {
+            continue;
+        }
+        let dblk = (d.0 as u32, d.1 as u32, d.2 as u32, d.3 as u32);
+        let mut wb = Workbook::from_bytes(book.clone()).unwrap();
+        let a1 = format!("{}{}:{}{}", col(c1), r1 + 1, col(c2), r2 + 1);
+        let out = match wb.worksheet_mut("Data").unwrap().move_range(range(&a1), dr, dc, false) {
+            Ok(_) => wb.to_bytes().unwrap(),
+            Err(Error::MoveRefused { .. }) => continue,
+            Err(e) => panic!("round {round}: {e:?}"),
+        };
+        // model
+        let mut model = grid.clone();
+        model.retain(|&(r, c), _| !inside(r.into(), c.into(), dblk) || inside(r.into(), c.into(), s));
+        let moved: Vec<_> = model.iter().filter(|&(&(r, c), _)| inside(r.into(), c.into(), s)).map(|(&k, &v)| (k, v)).collect();
+        for (k, _) in &moved {
+            model.remove(k);
+        }
+        for ((r, c), v) in moved {
+            model.insert(((r as i32 + dr) as u32, (c as i32 + dc) as u32), v);
+        }
+        for r in 0..8 {
+            for c in 0..8 {
+                let at = format!("{}{}", col(c), r + 1);
+                let got = has_cell(&out, S1, &at).then(|| cell_xml(&out, S1, &at));
+                match (model.get(&(r, c)), got) {
+                    (Some(v), Some(x)) => assert!(x.contains(&format!("<v>{v}</v>")), "round {round} {a1} ({dr},{dc}) {at}: {x}"),
+                    (None, None) => {}
+                    (m, g) => panic!("round {round} {a1} ({dr},{dc}) {at}: model {m:?}, got {g:?}"),
+                }
+            }
+            // the formula in K follows its target through the same model
+            let k = format!("K{}", r + 1);
+            let before = formula(&book, S1, &k);
+            let (tc, tr) = (u32::from(before.as_bytes()[0] - b'A'), before[1..].parse::<u32>().unwrap() - 1);
+            let want = if inside(tr.into(), tc.into(), s) {
+                format!("{}{}", col((tc as i32 + dc) as u32), (tr as i32 + dr) as u32 + 1)
+            } else if inside(tr.into(), tc.into(), dblk) {
+                "#REF!".to_owned()
+            } else {
+                before.clone()
+            };
+            assert_eq!(formula(&out, S1, &k), want, "round {round} {a1} ({dr},{dc}) {k} was {before}");
+        }
+    }
+}
+
+fn common_full() -> bool {
+    std::env::var_os("OOXML_FULL_ORACLES").is_some_and(|v| !v.is_empty() && v != "0")
+}
