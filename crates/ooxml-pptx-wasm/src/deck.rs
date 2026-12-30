@@ -1,5 +1,5 @@
 use crate::plan::*;
-use ooxml_core::EnumType;
+use ooxml_core::{ElementSpec, EnumType, RawNode};
 use ooxml_pptx::{
     AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineEnd, LineSpec, LinkEvent,
     LinkSpec, LinkTarget, NewOptions, Presentation, Rect, RunFill, RunFormat, ShadowKind, ShadowSpec,
@@ -31,6 +31,8 @@ pub struct Dimensions {
 pub struct Master {
     pub part: String,
     pub layouts: Vec<LayoutInfo>,
+    #[serde(rename = "placeholderIndices")]
+    pub placeholder_indices: Vec<u32>,
 }
 
 #[derive(Serialize)]
@@ -91,12 +93,28 @@ fn part(name: &str) -> String {
     format!("/{}", name.trim_start_matches('/'))
 }
 
+// Match ADR-0036 even for placeholders outside the direct shape list.
+fn master_indices(root: &RawNode) -> Vec<u32> {
+    let mut indices = Vec::new();
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if node.is(PlaceholderShape::QNAME)
+            && let Some(idx) = node.attr(PlaceholderShape::ATTR_IDX).and_then(|v| v.parse().ok())
+        {
+            indices.push(idx);
+        }
+        pending.extend(node.elements());
+    }
+    indices
+}
+
 fn facts(pres: &mut Presentation, sha256: String) -> Result<DeckInfo> {
     let layouts = pres.layouts().at("/base")?;
     let deck = pres.deck().at("/base")?;
     let (cx, cy) = deck.slide_size().ok_or_else(|| error("UnsupportedContent", "/base", "missing slide size"))?;
     let mut masters: Vec<_> = deck.masters().iter().map(|m| Master {
         part: part(m.part().part_name()), layouts: vec![],
+        placeholder_indices: master_indices(m.part().root()),
     }).collect();
     let sheets = deck.layouts();
     for layout in layouts {
@@ -633,7 +651,7 @@ fn resolve<'a>(info: &'a DeckInfo, defined: &'a [LayoutInfo], total: usize, medi
             return Err(invalid(&format!("{path}/background/image/media"), "media index out of range")),
         _ => {}
     }
-    if let Some(sn) = &slide.slide_number
+    if let Some(Some(sn)) = &slide.slide_number
         && let Some(c) = &sn.run.color {
         c.spec(&format!("{path}/slideNumber/run/color"))?;
     }
@@ -909,7 +927,7 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
             Layout::Defined(k) => plan.layouts[k].slide_number.as_ref(),
             Layout::Existing(_) => None,
         };
-        if let Some(sn) = slide.slide_number.as_ref().or(inherited) {
+        if let Some(sn) = slide.slide_number.as_ref().map_or(inherited, Option::as_ref) {
             apply_slide_number(&mut out, sn, &format!("{p}/slideNumber"))?;
         }
     }

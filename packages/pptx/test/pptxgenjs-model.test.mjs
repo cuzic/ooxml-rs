@@ -1907,3 +1907,21 @@ test('master object keys, placeholder kinds and session references fail closed',
   }
   assert.deepEqual(await plan(), before);
 });
+
+test('defineSlideMaster keeps inherited options separate from explicit null and resolves idx aliases', async () => {
+  const { pres, plan } = fixture();
+  const slideNumber = { x: '50%', margin: [1, 2, 3, 4] };
+  pres.defineSlideMaster({ title: 'Slots', slideNumber, objects: ['title', 'body', 'body'].map((type, i) =>
+    ({ placeholder: { options: { name: 'slot' + i, type, w: 1, h: 1 } } })) });
+  slideNumber.margin[0] = 9;
+  const first = pres.addSlide({ masterName: 'Slots' });
+  assert.equal(first.slideNumber.margin[0], 1);
+  assert.ok(Object.isFrozen(first.slideNumber.margin));
+  first.addText('One', { placeholder: { type: 'body', idx: 10 } });
+  assert.throws(() => first.addText('Again', { placeholder: 'slot1' }));
+  first.addText('Two', { placeholder: { idx: 11 } });
+  pres.addSlide({ masterName: 'Slots' }).slideNumber = null;
+  const { slides } = await plan();
+  assert.equal(Object.hasOwn(slides[0], 'slideNumber'), false);
+  assert.equal(slides[1].slideNumber, null);
+});

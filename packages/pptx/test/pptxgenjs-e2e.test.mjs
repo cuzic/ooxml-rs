@@ -567,3 +567,41 @@ test('defineSlideMaster creates a layout on blank and loaded decks', async () =>
     }
   }
 });
+
+test('defineSlideMaster inherits, overrides and clears slide numbers independently', async () => {
+  const pres = new PptxGenJS();
+  pres.defineSlideMaster({ title: 'Numbered', slideNumber: { color: '123456' } });
+  const add = () => pres.addSlide({ masterName: 'Numbered' });
+  assert.deepEqual(add().slideNumber, { color: '123456' });
+  const override = add();
+  override.slideNumber = { color: 'ABCDEF' };
+  assert.deepEqual(override.slideNumber, { color: 'ABCDEF' });
+  const clear = add();
+  clear.slideNumber = null;
+  assert.equal(clear.slideNumber, null);
+  const parts = zipParts(await pres.write('uint8array'));
+  const slide = n => parts.get('ppt/slides/slide' + n + '.xml').toString();
+  assert.match(slide(1), /slidenum/);
+  assert.match(slide(1), /123456/);
+  assert.match(slide(2), /slidenum/);
+  assert.match(slide(2), /ABCDEF/);
+  assert.doesNotMatch(slide(3), /slidenum/);
+});
+
+test('defineSlideMaster resolves body idx before and after load, skipping master indices', async () => {
+  const { default: Zip } = await import('pizzip');
+  const zip = new Zip(await new PptxGenJS().write('uint8array'));
+  const master = 'ppt/slideMasters/slideMaster1.xml';
+  const xml = zip.file(master).asText();
+  zip.file(master, xml.replace(/idx="1"/, 'idx="10"'));
+  for (const [pres, idx] of [[new PptxGenJS(), 10], [await PptxGenJS.load(zip.generate({ type: 'uint8array' })), 11]]) {
+    pres.defineSlideMaster({ title: 'Slots', objects: [{ placeholder: { options: { name: 'topic', type: 'body', w: 2, h: 1 } } }] });
+    const fill = deck => deck.addSlide({ masterName: 'Slots' }).addText('Filled', { placeholder: { type: 'body', idx } });
+    fill(pres);
+    const bytes = await pres.write('uint8array');
+    const loaded = await PptxGenJS.load(bytes);
+    fill(loaded);
+    const parts = zipParts(await loaded.write('uint8array'));
+    for (const n of [1, 2]) assert.match(parts.get('ppt/slides/slide' + n + '.xml').toString(), /Filled/);
+  }
+});

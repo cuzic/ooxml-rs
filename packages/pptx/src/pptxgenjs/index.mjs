@@ -52,7 +52,7 @@ function slideModel(record, size, layout) {
   // record. `bkgd` stays refused: its string form is a deprecated alias of
   // `background` (src/slide.ts:86-92) and its object form is silently
   // ignored upstream, which §5 forbids.
-  let backgroundSrc = null, slideNumberSrc = null;
+  let backgroundSrc = null, slideNumberSrc = layout.numberSrc ?? null;
   return facade({
     get hidden() { return record.hidden; },
     set hidden(value) { record.hidden = check(typeof value === 'boolean', 'slide.hidden', undefined, value); },
@@ -376,9 +376,20 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           }
         },
         defineSlideMaster(input) {
-          const taken = name => definitions.some(d => d.name === name)
+          const taken = name => definitions.some(d => d.plan.name === name)
             || deck.masters.some(m => m.layouts.some(l => l.name === name));
-          definitions.push(masterDefinition(input, slideSize, taken));
+          const definition = masterDefinition(input, slideSize, taken);
+          // ADR-0036 §2. Each new layout starts with only master 0's indices
+          // reserved. Title has no idx and the number is allocated last.
+          const used = new Set(deck.masters[0].placeholderIndices);
+          let next = 10;
+          definition.placeholders = definition.plan.placeholders.map(({ name, kind: type }) => {
+            if (type === 'title') return { name, type, idx: null };
+            while (used.has(next)) next++;
+            return { name, type, idx: next++ };
+          });
+          definition.numberSrc = deepFreeze(definition.numberSrc);
+          definitions.push(definition);
         },
         addSlide(input = {}) {
           const { sectionTitle, ...pick } = options('pres.addSlide', input, loaded ? 'pres.addSlide.loaded' : definitions.length ? ['masterName', 'sectionTitle'] : 'pres.addSlide');
@@ -386,19 +397,19 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           // before touching the sections so a refusal records nothing.
           const blank = deck.masters[0].layouts[6];
           // src/pptxgen.ts:670-679, ADR-0037 §4. Session definitions win.
-          const defined = definitions.findIndex(d => d.name === pick.masterName);
+          const defined = definitions.findIndex(d => d.plan.name === pick.masterName);
           if (defined >= 0) check(pick.layoutPart === undefined, 'pres.addSlide', 'layoutPart', pick.layoutPart);
           if (!loaded && defined < 0 && pick.masterName !== undefined)
             throw new PptxGenJSCompatError('NOT_FOUND', 'pres.addSlide', 'masterName', pick.masterName);
-          const found = defined >= 0 ? { info: { placeholders: definitions[defined].placeholders.map(p => ({ name: p.name, type: p.kind })) } }
+          const found = defined >= 0 ? { info: definitions[defined] }
             : loaded ? resolveLayout(deck, pick)
             : { existing: { master: 0, layout: 6, name: blank.name, part: blank.part }, info: blank };
           const record = {
-            layout: defined >= 0 ? { defined } : { existing: found.existing }, hidden: false, background: null, slideNumber: null, notes: null,
+            layout: defined >= 0 ? { defined } : { existing: found.existing }, hidden: false, background: null, slideNumber: defined >= 0 ? undefined : null, notes: null,
             section: sectionOf(sections, sectionTitle), objects: [],
           };
           slides.push(record);
-          return slideModel(record, slideSize, { defined: defined >= 0, placeholders: found.info.placeholders, used: new Set() });
+          return slideModel(record, slideSize, { defined: defined >= 0, numberSrc: found.info.numberSrc, placeholders: found.info.placeholders, used: new Set() });
         },
         // PptxGenJS v4.0.1 src/pptxgen.ts:552-554,568-578; src/core-interfaces.ts:1686-1693
         async stream(input = {}) {
@@ -458,7 +469,7 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
             if (!found.has(key)) found.set(key, entries.push(source) - 1);
             indexOf.set(object, found.get(key));
           };
-          for (const slide of [...definitions, ...slides]) {
+          for (const slide of [...definitions.map(d => d.plan), ...slides]) {
             if (slide.background?.image) note(slide.background.image);
             slide.objects.forEach(note);
           }
@@ -478,7 +489,7 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           const plan = {
             version: 1, base: loaded ? { sha256: deck.sha256 } : null, created, presentation,
             ...(entries.length ? { media: kinds.map((kind, i) => ({ kind, len: mediaBytes[i].length })) } : {}),
-            ...(definitions.length ? { layouts: definitions } : {}),
+            ...(definitions.length ? { layouts: definitions.map(d => d.plan) } : {}),
             sections: sections.slice(existing).map(({ title }) => ({ title })), slides: planSlides,
           };
           const text = JSON.stringify(plan, (key, value) => {

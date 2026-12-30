@@ -1463,3 +1463,9 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
   a slide-number placeholder and slides get the formatted number field
   unless overridden. The master receives no number copy. Only the first
   master and its relationships register new layouts.
+- For a defined layout, omitted slide `slideNumber` inherits the definition,
+  explicit `null` suppresses the slide field and an object overrides it.
+  The getter starts with the frozen definition options. Inspection exposes
+  `masters[].placeholderIndices` so synchronous selectors can mirror ADR-0036
+  before writing (title has no idx, other slots take free indices from 10).
+  Rust still checks selectors against the created layout.

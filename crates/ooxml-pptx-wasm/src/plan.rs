@@ -183,6 +183,10 @@ pub struct NewSection {
     pub title: String,
 }
 
+fn number_override<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Option<SlideNumber>>, D::Error> {
+    Option::deserialize(d).map(Some)
+}
+
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -190,7 +194,10 @@ pub struct Slide {
     pub layout: Layout,
     pub hidden: bool,
     pub background: Option<Background>,
-    pub slide_number: Option<SlideNumber>,
+    // Missing inherits the layout, explicit null clears it.
+    #[serde(default, deserialize_with = "number_override")]
+    #[cfg_attr(test, schemars(with = "Option<SlideNumber>"))]
+    pub slide_number: Option<Option<SlideNumber>>,
     pub notes: Option<String>,
     pub section: Option<SlideSection>,
     pub objects: Vec<Shape>,

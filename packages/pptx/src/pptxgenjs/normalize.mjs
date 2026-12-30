@@ -773,7 +773,8 @@ export function masterDefinition(input, size, taken) {
     fixed.push(object);
   }
   // src/pptxgen.ts:756-769, src/gen-objects.ts:102-103
-  return { name: title, objects: fixed, placeholders,
+  const number = slideNumber === undefined ? null : slideNumberProp(slideNumber, size);
+  return { numberSrc: number?.src ?? null, plan: { name: title, objects: fixed, placeholders,
     background: background === undefined ? null : backgroundProp(background).plan,
-    slideNumber: slideNumber === undefined ? null : slideNumberProp(slideNumber, size).plan };
+    slideNumber: number?.plan ?? null } };
 }
