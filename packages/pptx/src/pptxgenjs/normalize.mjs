@@ -252,7 +252,8 @@ function mediaSource(api, o) {
   if (hasData) {
     check(typeof o.data === 'string' && /base64,/i.test(o.data), api, 'data', o.data);
     const mime = /image\/(\w+);/.exec(o.data);
-    extn = mime ? mime[1] : o.data.toLowerCase().includes('image/svg+xml') ? 'svg' : undefined;
+    // src/gen-objects.ts:419-433: the MIME subtype as written (any case), svg by substring, else png.
+    extn = (mime ? mime[1] : o.data.toLowerCase().includes('image/svg+xml') ? 'svg' : 'png').toLowerCase();
     const payload = o.data.slice(o.data.search(/base64,/i) + 7).replace(/\s/g, '');
     check(/^[A-Za-z0-9+/]*={0,2}$/.test(payload) && payload.length % 4 !== 1, api, 'data', o.data);
     check(payload.length / 4 * 3 <= MAX_MEDIA, api, 'data', o.data);
@@ -279,7 +280,7 @@ export function imageObject(input, size, imageCount) {
   if (o.objectName !== undefined) check(typeof o.objectName === 'string', imageApi, 'objectName', o.objectName);
   if (o.altText !== undefined) check(typeof o.altText === 'string', imageApi, 'altText', o.altText);
   // src/gen-objects.ts:395-398,424-427: x, y default to 0; w, h to 1 inch when falsy.
-  const number = (value, axis, key, standard) => value === undefined || value === 0 || value === ''
+  const number = (value, axis, key, standard) => !value
     ? standard : coordinate(value, axis, imageApi, key);
   const rect = {
     x: number(o.x, size.cx, 'x', 0), y: number(o.y, size.cy, 'y', 0),
@@ -298,6 +299,8 @@ export function imageObject(input, size, imageCount) {
     // (src/gen-objects.ts:416).
     altText: o.altText || source.path || 'preencoded.png',
     shadow: shadow(imageApi, o.shadow),
+    // src/gen-objects.ts:1211-1228; src/gen-xml.ts:575-580: the click action, as for addShape.
+    link: o.hyperlink === undefined ? undefined : link(o.hyperlink, imageApi, 'hyperlink'),
   };
   mediaSources.set(object, source);
   return object;

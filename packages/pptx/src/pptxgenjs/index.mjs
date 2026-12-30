@@ -1,4 +1,4 @@
-import { loadMedia } from './media.mjs';
+import { loadMedia, sniffKind } from './media.mjs';
 import { backgroundProp, check, imageObject, mediaSources, options, PptxGenJSCompatError, shapeObject, slideNumberProp, textObject } from './normalize.mjs';
 import { ShapeType } from './presets.mjs';
 
@@ -455,6 +455,7 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
             slide.objects.forEach(note);
           }
           const mediaBytes = await Promise.all(entries.map(loadMedia));
+          const kinds = mediaBytes.map((bytes, i) => sniffKind(bytes) ?? entries[i].kind);
           const blob = new Uint8Array(mediaBytes.reduce((n, bytes) => n + bytes.length, 0));
           mediaBytes.reduce((at, bytes) => (blob.set(bytes, at), at + bytes.length), 0);
           // Slides address sections by position in `sections`; the plan counts
@@ -468,7 +469,7 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           });
           const plan = {
             version: 1, base: loaded ? { sha256: deck.sha256 } : null, created, presentation,
-            ...(entries.length ? { media: entries.map(({ kind }, i) => ({ kind, len: mediaBytes[i].length })) } : {}),
+            ...(entries.length ? { media: kinds.map((kind, i) => ({ kind, len: mediaBytes[i].length })) } : {}),
             sections: sections.slice(existing).map(({ title }) => ({ title })), slides: planSlides,
           };
           const text = JSON.stringify(plan, (key, value) => {
@@ -479,7 +480,11 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           try {
             bytes = await backend.build(loaded ? loaded.base : null, text, compressed, entries.length ? blob : undefined);
           } catch (cause) {
-            throw buildError(cause);
+            const error = buildError(cause);
+            // Name the image behind a `/media/N` path (path, or the data URI's head).
+            const n = /^\/media\/(\d+)/.exec(error.path ?? '')?.[1];
+            if (n !== undefined && entries[n]) error.source = entries[n].path ?? 'data:' + entries[n].data.slice(0, 32);
+            throw error;
           }
           return convert(bytes, type);
         },

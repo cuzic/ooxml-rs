@@ -73,3 +73,14 @@ export async function loadMedia(source) {
   if (bytes.length > MAX_MEDIA) throw tooLarge(source);
   return bytes;
 }
+
+// Upstream writes the bytes whatever the extension or MIME type says
+// (src/gen-media.ts:54-102), so the kind comes from the content when it is a
+// PNG, JPEG or GIF; anything else keeps the declared kind and Rust refuses it.
+export function sniffKind(bytes) {
+  const starts = (...head) => head.every((b, i) => bytes[i] === b);
+  if (starts(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)) return 'png';
+  if (starts(0xFF, 0xD8, 0xFF)) return 'jpeg';
+  if (starts(0x47, 0x49, 0x46, 0x38) && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) return 'gif';
+  return undefined;
+}

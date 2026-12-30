@@ -54,6 +54,7 @@ export interface ImageOptions {
   flipV?: boolean;
   transparency?: 0;
   shadow?: ShadowOptions;
+  hyperlink?: HyperlinkOptions;
 }
 interface Style {
   fontSize?: number | `${number}`;

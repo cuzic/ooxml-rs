@@ -452,13 +452,13 @@ test('addImage media that is not the declared kind or too large rejects the writ
   const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-image-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const fake = join(dir, 'fake.png');
-  await writeFile(fake, IMAGES.jpeg);
+  await writeFile(fake, Buffer.from('not an image'));
   const huge = join(dir, 'huge.png');
   await writeFile(huge, Buffer.alloc(16 * 1024 * 1024 + 1));
   for (const [options, check] of [
-    [{ data: 'image/png;base64,' + IMAGES.gif.toString('base64') },
-      e => e.code === 'BUILD' && e.rustCode === 'MediaKindMismatch' && e.path === '/media/0/kind'],
-    [{ path: fake }, e => e.code === 'BUILD' && e.rustCode === 'MediaKindMismatch'],
+    [{ data: 'image/png;base64,' + Buffer.from('not an image').toString('base64') },
+      e => e.code === 'BUILD' && e.rustCode === 'MediaKindMismatch' && e.path === '/media/0/kind' && e.source.startsWith('data:bm90')],
+    [{ path: fake }, e => e.code === 'BUILD' && e.rustCode === 'MediaKindMismatch' && e.source === fake],
     [{ path: huge }, e => e.code === 'INVALID_VALUE' && e.value === huge],
     [{ path: join(dir, 'missing.png') }, e => e.code === 'MEDIA_LOAD'],
   ]) {
@@ -466,6 +466,37 @@ test('addImage media that is not the declared kind or too large rejects the writ
     deck.addSlide().addImage(options);
     await assert.rejects(deck.write({ outputType: 'uint8array' }), e => e instanceof PptxGenJSCompatError && check(e), JSON.stringify(options));
   }
+});
+
+test('addImage writes the kind of the bytes, links pictures', async () => {
+  const deck = new PptxGenJS();
+  const slide = deck.addSlide();
+  // GIF bytes labelled PNG: written as GIF, as upstream writes the bytes as given.
+  slide.addImage({ data: 'image/png;base64,' + IMAGES.gif.toString('base64'), hyperlink: { url: 'https://example.com/x', tooltip: 'T' } });
+  deck.addSlide().addImage({ data: 'image/png;base64,' + IMAGES.png.toString('base64'), hyperlink: { slide: 1 } });
+  const parts = zipParts(await deck.write({ outputType: 'uint8array' }));
+  assert.deepEqual([...parts.keys()].filter(n => n.startsWith('ppt/media/')).map(n => n.split('.').pop()).sort(), ['gif', 'png']);
+  const one = parts.get('ppt/slides/slide1.xml').toString();
+  assert.match(one, /<p:cNvPr [^>]*>\s*<a:hlinkClick r:id="rId\d+" tooltip="T"\/>/, one);
+  assert.match(parts.get('ppt/slides/_rels/slide1.xml.rels').toString(), /Target="https:\/\/example.com\/x" TargetMode="External"/);
+  assert.match(parts.get('ppt/slides/slide2.xml').toString(), /action="ppaction:\/\/hlinksldjump"/);
+  // python-pptx-side readback: the picture's cNvPr carries the link like a shape's.
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
+  try {
+    const file = join(dir, 'picture-links.pptx');
+    await writeFile(file, await deck.write({ outputType: 'uint8array' }));
+    const read = JSON.parse(execFileSync('python3', ['-I', reader, file, '--links']));
+    assert.deepEqual(read.slides.map(s => s.links), [
+      [{ on: 'shape', target: 'https://example.com/x', action: null, tooltip: 'T' }],
+      [{ on: 'shape', target: 'ppt/slides/slide1.xml', action: 'ppaction://hlinksldjump', tooltip: null }],
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+  // An unsafe scheme is refused by the same check as shape links.
+  const unsafe = new PptxGenJS();
+  unsafe.addSlide().addImage({ data: 'image/png;base64,' + IMAGES.png.toString('base64'), hyperlink: { url: 'javascript:alert(1)' } });
+  await assert.rejects(unsafe.write({ outputType: 'uint8array' }), e => e.code === 'BUILD' && e.rustCode === 'UnsafeLinkScheme');
 });
 
 const listed = ['[Content_Types].xml', 'ppt/presentation.xml', 'ppt/_rels/presentation.xml.rels', 'docProps/app.xml'];

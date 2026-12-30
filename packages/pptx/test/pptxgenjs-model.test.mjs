@@ -1671,11 +1671,32 @@ test('addImage reads path at write time and shares one item per source', async t
   await writeFile(file, Buffer.from(PNG, 'base64'));
   await pres.write('uint8array');
   const { plan, media } = calls.at(-1);
-  // `jpg` is declared as jpeg (src/gen-objects.ts:1154); descr is the path (src/gen-xml.ts:559).
-  assert.deepEqual(plan.media, [{ kind: 'jpeg', len: media.length }]);
+  // The bytes are PNG, so they are written as PNG whatever `a.JPG` says: upstream writes the bytes as given
+  // (`jpg` is `jpeg`, src/gen-objects.ts:1154); descr is the path (src/gen-xml.ts:559).
+  assert.deepEqual(plan.media, [{ kind: 'png', len: media.length }]);
   assert.deepEqual(plan.slides[0].objects.map(o => [o.media, o.altText]), [[0, file], [0, file]]);
   await rm(file);
   await assert.rejects(pres.write('uint8array'), e => e instanceof PptxGenJSCompatError && e.code === 'MEDIA_LOAD' && e.value === file);
+});
+
+test('addImage links, falsy sizes and MIME forms follow upstream', async () => {
+  const { pres, last } = mediaFixture();
+  const slide = pres.addSlide();
+  slide.addImage({ data: png, hyperlink: { url: 'https://example.com/', tooltip: 'Go' } });
+  slide.addImage({ data: png, hyperlink: { slide: 1 } });
+  slide.addImage({ data: 'IMAGE/png;base64,' + PNG, w: null, h: false, x: NaN, y: '' });
+  slide.addImage({ data: 'image/PNG;base64,' + PNG, w: NaN });
+  slide.addImage({ data: 'base64,' + PNG });
+  const { plan } = await last();
+  const [a, b, c, d, e] = plan.slides[0].objects;
+  assert.deepEqual(a.link, { url: 'https://example.com/', tooltip: 'Go' });
+  assert.deepEqual(b.link, { slide: 1 });
+  for (const o of [c, d, e]) assert.deepEqual(o.rect, { x: 0, y: 0, cx: 914400, cy: 914400 });
+  assert.deepEqual(plan.media, [{ kind: 'png', len: Buffer.from(PNG, 'base64').length }]);
+  const bad = (input, option) => assert.throws(() => slide.addImage({ data: png, hyperlink: input }), refusal('INVALID_VALUE', 'slide.addImage', option));
+  bad({}, 'hyperlink');
+  bad({ url: '' }, 'hyperlink.url');
+  bad({ url: 'https://a', slide: 1 }, 'hyperlink');
 });
 
 test('addImage refusals record nothing', async () => {
@@ -1683,7 +1704,7 @@ test('addImage refusals record nothing', async () => {
   const slide = pres.addSlide().addImage({ data: png });
   const before = JSON.stringify((await last()).plan);
   const fail = (code, option, input) => assert.throws(() => slide.addImage(input), refusal(code, 'slide.addImage', option));
-  for (const key of ['hyperlink', 'sizing', 'rounding', 'placeholder', 'svg']) fail('UNSUPPORTED_OPTION', key, { data: png, [key]: 1 });
+  for (const key of ['sizing', 'rounding', 'placeholder', 'svg']) fail('UNSUPPORTED_OPTION', key, { data: png, [key]: 1 });
   fail('UNSUPPORTED_OPTION', 'transparency', { data: png, transparency: 10 });
   fail('UNSUPPORTED_OPTION', 'data', { data: 'image/svg+xml;base64,PHN2Zy8+' });
   fail('UNSUPPORTED_OPTION', 'path', { path: 'a/b.svg?x=1' });
@@ -1693,6 +1714,7 @@ test('addImage refusals record nothing', async () => {
   fail('INVALID_VALUE', 'data', { data: 'image/png;base64,@@@@' });
   fail('INVALID_VALUE', 'data', { data: 'image/png;base64,' + 'A'.repeat(23 * 1024 * 1024) });
   fail('INVALID_VALUE', 'data', { data: 'image/bmp;base64,' + PNG });
+  fail('INVALID_VALUE', 'w', { data: 'base64,' + PNG, w: 'x' });
   fail('INVALID_VALUE', 'data', { data: 42 });
   fail('INVALID_VALUE', 'path', { path: 'http://example.test/a.png' });
   fail('INVALID_VALUE', 'path', { path: 'a.webp' });

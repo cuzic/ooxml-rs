@@ -165,11 +165,12 @@ impl Shape {
         Ok(())
     }
 
-    fn validate_picture(&self, media: usize, path: &str) -> Result<()> {
+    fn validate_picture(&self, media: usize, total: usize, path: &str) -> Result<()> {
         let absent = [
             ("placeholder", self.placeholder.is_some()), ("geometry", self.geometry.is_some()),
             ("textBox", self.text_box.is_some()), ("fill", self.fill.is_some()), ("line", self.line.is_some()),
             ("paragraphs", !self.paragraphs.is_empty()),
+            ("body", self.body.anchor.is_some() || self.body.insets.is_some() || self.body.wrap.is_some() || self.body.autofit.is_some()),
         ];
         for (field, present) in absent {
             if present {
@@ -184,12 +185,15 @@ impl Shape {
             Some(m) if m >= media => return Err(invalid(&format!("{path}/media"), "media index out of range")),
             _ => {}
         }
+        if let Some(link) = &self.link {
+            link.check(total, &format!("{path}/link"))?;
+        }
         self.validate_shadow(path)
     }
 
     fn validate(&self, layout: &LayoutInfo, used: &mut [bool], media: usize, total: usize, path: &str) -> Result<()> {
         if self.kind == "picture" {
-            return self.validate_picture(media, path);
+            return self.validate_picture(media, total, path);
         }
         if self.kind != "shape" {
             return Err(invalid(&format!("{path}/kind"), "expected shape or picture"));
@@ -342,7 +346,7 @@ impl Shape {
         Ok(())
     }
 
-    fn apply_picture(&self, slide: &mut SlideMut<'_>, media: &[&[u8]], path: &str) -> Result<()> {
+    fn apply_picture(&self, slide: &mut SlideMut<'_>, media: &[&[u8]], targets: &HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
         let r = self.rect.as_ref().expect("validated rectangle");
         let rect = Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 };
         let bytes = media[self.media.expect("validated media")];
@@ -353,12 +357,16 @@ impl Shape {
         if let Some(text) = &self.alt_text {
             pic.set_alt_text(Some(text)).at(&format!("{path}/altText"))?;
         }
+        if let Some(link) = &self.link {
+            let p = format!("{path}/link");
+            pic.set_action(LinkEvent::Click, Some(&link.spec(targets, &p, false)?)).at(&p)?;
+        }
         self.apply_shadow(&mut pic, path)
     }
 
     fn apply(&self, slide: &mut SlideMut<'_>, media: &[&[u8]], targets: &HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
         if self.kind == "picture" {
-            return self.apply_picture(slide, media, path);
+            return self.apply_picture(slide, media, targets, path);
         }
         let mut shape = if let Some(ph) = &self.placeholder {
             let p = format!("{path}/placeholder");
@@ -649,11 +657,15 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
     build_with_media(base, text, compressed, &[])
 }
 
+/// The sum of the media lengths; `None` on overflow (wasm32 wraps at 4 GiB).
+fn checked_total(mut lens: impl Iterator<Item = usize>) -> Option<usize> {
+    lens.try_fold(0usize, usize::checked_add)
+}
+
 /// Splits the concatenated media buffer by the plan's `media` lengths and
 /// checks each item's magic number against its declared kind (ADR-0037 §2).
 fn split_media<'a>(plan: &Plan, blob: &'a [u8]) -> Result<Vec<&'a [u8]>> {
-    let total: usize = plan.media.iter().map(|m| m.len.0 as usize).sum();
-    if total != blob.len() {
+    if checked_total(plan.media.iter().map(|m| m.len.0 as usize)) != Some(blob.len()) {
         return Err(invalid("/media", "media lengths do not match the byte buffer"));
     }
     let mut rest = blob;
@@ -825,5 +837,14 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
     match compressed {
         None => pres.to_bytes().at(""),
         Some(c) => pres.to_bytes_with_compression(c).at(""),
+    }
+}
+
+#[cfg(test)]
+mod media_total_tests {
+    #[test]
+    fn overflow_is_none() {
+        assert_eq!(super::checked_total([usize::MAX, 1].into_iter()), None);
+        assert_eq!(super::checked_total([1, 2].into_iter()), Some(3));
     }
 }

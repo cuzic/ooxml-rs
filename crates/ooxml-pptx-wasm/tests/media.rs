@@ -135,3 +135,63 @@ fn media_refusals() {
     let (p, blob) = plan(&[("png", &png)], json!({"objects":[shape]}));
     refuse(p, &blob, "InvalidPlan", "/slides/0/objects/0/media");
 }
+
+// M1/M2 (round 1): a picture's click link goes through the shape link path;
+// fields a picture cannot carry are refused instead of dropped.
+#[test]
+fn picture_links_and_unsupported_fields() {
+    let png = png();
+    let slides = |objects: Vec<Value>| plan(&[("png", &png)], json!({"objects": objects}));
+    let mut url = picture();
+    url["link"] = json!({"url":"https://example.com/a?b=1&c=2","tooltip":"Go"});
+    let (p, blob) = slides(vec![url]);
+    let slide = xml(build_with_media(None, &p.to_string(), None, &blob).unwrap(), "ppt/slides/slide1.xml");
+    assert!(slide.contains("<a:hlinkClick") && slide.contains("tooltip=\"Go\""), "{slide}");
+    assert!(slide.find("<a:hlinkClick").unwrap() < slide.find("</p:cNvPr>").unwrap_or(usize::MAX), "{slide}");
+
+    // A slide link resolves against the final deck.
+    let mut jump = picture();
+    jump["link"] = json!({"slide":1});
+    let (p, blob) = slides(vec![jump.clone()]);
+    let slide = xml(build_with_media(None, &p.to_string(), None, &blob).unwrap(), "ppt/slides/slide1.xml");
+    assert!(slide.contains("ppaction://hlinksldjump"), "{slide}");
+    jump["link"] = json!({"slide":2});
+    let (p, blob) = slides(vec![jump]);
+    refuse(p, &blob, "LinkSlideNotFound", "/slides/0/objects/0/link/slide");
+
+    for (link, code) in [(json!({"url":"javascript:alert(1)"}), "UnsafeLinkScheme"), (json!({}), "InvalidPlan")] {
+        let mut bad = picture();
+        bad["link"] = link;
+        let (p, blob) = slides(vec![bad]);
+        let err = build_with_media(None, &p.to_string(), None, &blob).expect_err("accepted");
+        assert_eq!(err.code, code, "{err:?}");
+        refuse(p, &blob, code, &err.path);
+    }
+    let mut bad = picture();
+    bad["body"] = json!({"anchor":"ctr"});
+    let (p, blob) = slides(vec![bad]);
+    refuse(p, &blob, "InvalidPlan", "/slides/0/objects/0/body");
+}
+
+// m4: pictures added to a loaded deck reuse its identical media part and leave
+// every existing slide and media part byte-identical.
+#[test]
+fn media_added_to_a_loaded_deck() {
+    let png = png();
+    let (p, blob) = plan(&[("png", &png)], json!({"objects":[picture()]}));
+    let base = build_with_media(None, &p.to_string(), None, &blob).unwrap();
+    let before = Presentation::from_bytes(base.clone()).unwrap();
+    let info = json!(inspect(&base).unwrap());
+    // Same image again: a new picture and a background, both on one media item.
+    let (mut p2, blob2) = plan(&[("png", &png)], json!({"background":{"image":{"media":0}},"objects":[picture()]}));
+    p2["base"] = json!({"sha256": info["sha256"]});
+    let out = build_with_media(Some(&base), &p2.to_string(), None, &blob2).unwrap();
+    let after = Presentation::from_bytes(out).unwrap();
+    let media = |pres: &Presentation| pres.package().part_names().filter(|n| n.contains("media/")).map(String::from).collect::<Vec<_>>();
+    assert_eq!(media(&before).len(), 1, "{:?}", media(&before));
+    assert_eq!(media(&before), media(&after));
+    assert!(after.package().part_names().any(|n| n == "ppt/slides/slide2.xml"));
+    for name in before.package().part_names().filter(|n| n.contains("media/") || *n == "ppt/slides/slide1.xml") {
+        assert_eq!(before.package().read_part(name).unwrap(), after.package().read_part(name).unwrap(), "{name}");
+    }
+}
