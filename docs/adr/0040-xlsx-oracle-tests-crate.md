@@ -183,7 +183,7 @@ owner.
   accessor, so there was no private-detail test to leave behind.
 - Test list: 1638 tests on main = 470 (library) + 1168 (oracles), identical after mapping `journal::tests::X` to
   `journal::X` (and `journal::<module>::tests::X` to `journal::<module>::X`).
-- Widening (D3.3): about 40 types and items from `pub(crate)` to `pub`, `pub(crate) mod` for the journal child
+- Widening (D3.3): about 600 items from `pub(crate)` to `pub` (inside private modules, reachable only through `test_support`), `pub(crate) mod` for the journal child
   modules the oracles name, and `ts_<field>()` / `ts_<field>_mut()` / `ts_new(..)` helpers, all
   `#[doc(hidden)]` and `#[cfg(feature = "test-support")]`. Fields stay private. Without the feature the library
   builds as before and `cargo doc` shows no `test_support`.
