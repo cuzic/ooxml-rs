@@ -157,14 +157,37 @@ def test_read_snapshots_do_not_write_and_unsupported_rules_raise_at_the_access()
     wb2.active["A1"] = 1
     import zipfile
 
-    raw = io.BytesIO(_bytes(wb2))
-    out = io.BytesIO()
-    with zipfile.ZipFile(raw) as zi, zipfile.ZipFile(out, "w") as zo:
-        for n in zi.namelist():
-            d = zi.read(n)
-            if n == "xl/worksheets/sheet1.xml":
-                d = d.replace(b"</sheetData>", b"</sheetData>" + xml, 1)
-            zo.writestr(n, d)
-    back = load_workbook(io.BytesIO(out.getvalue()))
+    def make(xml):
+        out = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(_bytes(wb2))) as zi, zipfile.ZipFile(out, "w") as zo:
+            for n in zi.namelist():
+                d = zi.read(n)
+                if n == "xl/worksheets/sheet1.xml":
+                    d = d.replace(b"</sheetData>", b"</sheetData>" + xml, 1)
+                zo.writestr(n, d)
+        return load_workbook(io.BytesIO(out.getvalue()))
+
+    back = make(xml)
+    (rule,) = back.active.data_validations.dataValidation  # m1: an imeMode reads
+    assert (rule.imeMode, rule.formula1) == ("on", '"a"')
+    before = _bytes(back)
+    with pytest.raises(UnsupportedFeatureError, match="imeMode"):  # but it is not written back
+        back.active.add_data_validation(DataValidation(type="list", formula1='"a"', imeMode="on", sqref="B1"))
+    assert _bytes(back) == before
+    bad = xml.replace(b'imeMode="on"', b'imeMode="bogus"')
     with pytest.raises(UnsupportedFeatureError, match="imeMode"):
-        back.active.data_validations
+        make(bad).active.data_validations
+
+
+def test_assigning_to_a_registered_dv_without_sqref_writes_nothing_and_is_not_refused():
+    wb = Workbook()
+    ws = wb.active
+    dv = DataValidation()
+    ws.add_data_validation(dv)
+    before = _bytes(wb)
+    dv.type = "list"  # m3: an incomplete type/formula combination, but nothing is written yet
+    assert _bytes(wb) == before
+    dv.formula1 = '"a,b"'
+    dv.sqref = "A1"
+    (r,) = _reload(wb).active.data_validations.dataValidation
+    assert (r.type, r.formula1, str(r.sqref)) == ("list", '"a,b"', "A1")

@@ -961,7 +961,8 @@ impl Workbook {
         let sheet = SheetArg::parse(sheet)?;
         let f = ValidationFields::extract(fields)?;
         self.on_sheet(py, &sheet, |j| {
-            let v = f.build()?;
+            // deleting only (an empty `new`) needs no valid rule
+            let v = if new.trim().is_empty() { Validation::any() } else { f.build()? };
             j.replace_validation(sheet.as_ref(), old.as_deref(), &new, &v)
         })
     }
@@ -990,6 +991,7 @@ impl Workbook {
             d.set_item("show_input", r.show_input)?;
             d.set_item("show_error", r.show_error)?;
             d.set_item("error_style", r.error_style.map(|e| match e { E::Stop => "stop", E::Warning => "warning", E::Information => "information" }))?;
+            d.set_item("ime_mode", r.ime_mode)?;
             d.set_item("error_title", r.error_title)?;
             d.set_item("error", r.error)?;
             d.set_item("prompt_title", r.prompt_title)?;
@@ -1074,7 +1076,7 @@ impl ValidationFields {
                     return Err(bad("validation", "list and custom validations have no operator or formula2"));
                 }
                 let Some(f1) = f1 else { return Err(bad("validation formula1", "needs formula1")) };
-                match f1.strip_prefix('"').and_then(|t| t.strip_suffix('"')).filter(|_| k == "list") {
+                match f1.strip_circumfix('"', '"').filter(|_| k == "list") {
                     // an inline list `"a,b,c"` (a quote inside an item is doubled)
                     Some(inner) => {
                         let items: Vec<String> = inner.replace("\"\"", "\"").split(',').map(str::to_owned).collect();

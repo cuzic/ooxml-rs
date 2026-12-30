@@ -93,6 +93,9 @@ pub enum ErrorStyle {
 }
 
 // ADR-0039 M3 DV
+const IME_MODES: [&str; 11] = ["noControl", "off", "on", "disabled", "hiragana", "fullKatakana", "halfKatakana",
+    "fullAlpha", "halfAlpha", "fullHangul", "halfHangul"];
+
 /// A data validation as a sheet holds it ([`crate::Worksheet::validations`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValidationRead {
@@ -116,6 +119,8 @@ pub struct ValidationRead {
     pub show_error: bool,
     /// `errorStyle` as written; `None` when absent.
     pub error_style: Option<ErrorStyle>,
+    /// `imeMode` as written (one of ECMA-376's 11 values); read only, never written.
+    pub ime_mode: Option<String>,
     /// `errorTitle`.
     pub error_title: Option<String>,
     /// `error`.
@@ -603,7 +608,7 @@ impl Worksheet<'_> {
     // ADR-0039 M3 DV
     /// Every validation of the sheet as typed values, in file order: the standard rules, then the
     /// x14 ones. A rule the typed value cannot express (an unknown type, operator or error style,
-    /// an `imeMode`, an x14 rule) has [`ValidationRead::unsupported`] set; its other fields are
+    /// an `imeMode` outside ECMA-376, an x14 rule) has [`ValidationRead::unsupported`] set; its other fields are
     /// what could be read.
     pub fn validations(&self) -> Result<Vec<ValidationRead>> {
         let doc = self.wb.pkg.parsed_part(self.part_name()).expect("worksheet is parsed");
@@ -645,8 +650,9 @@ impl Worksheet<'_> {
                 Some("information") => Some(ErrorStyle::Information),
                 Some(_) => { unsupported = Some("an error style outside ECMA-376"); None }
             };
-            if rule.attr(q("imeMode")).is_some() {
-                unsupported = Some("imeMode");
+            let ime_mode = text(rule, "imeMode");
+            if ime_mode.as_deref().is_some_and(|m| !IME_MODES.contains(&m)) {
+                unsupported = Some("an imeMode outside ECMA-376");
             }
             let formula = |tag| rule.elements().find(|c| c.is(tag)).map(|c| c.text().into_owned());
             out.push(ValidationRead {
@@ -655,7 +661,7 @@ impl Worksheet<'_> {
                 formula1: formula(sml::Formula1::QNAME), formula2: formula(sml::Formula2::QNAME),
                 allow_blank: flag(rule, "allowBlank"), hide_dropdown: flag(rule, "showDropDown"),
                 show_input: flag(rule, "showInputMessage"), show_error: flag(rule, "showErrorMessage"),
-                error_style,
+                error_style, ime_mode,
                 error_title: text(rule, "errorTitle"), error: text(rule, "error"),
                 prompt_title: text(rule, "promptTitle"), prompt: text(rule, "prompt"),
                 unsupported,
@@ -668,7 +674,7 @@ impl Worksheet<'_> {
                 out.push(ValidationRead {
                     sqref: x14::sqref(rule).unwrap_or_default(), kind: None, operator: None, formula1: None, formula2: None,
                     allow_blank: false, hide_dropdown: false, show_input: false, show_error: false, error_style: None,
-                    error_title: None, error: None, prompt_title: None, prompt: None,
+                    ime_mode: None, error_title: None, error: None, prompt_title: None, prompt: None,
                     unsupported: Some("an x14 data validation"),
                 });
             }

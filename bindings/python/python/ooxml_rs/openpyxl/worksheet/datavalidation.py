@@ -104,7 +104,7 @@ class DataValidation:
     def _change(self, new):
         """Writes the change when the object is live, then keeps it; a refusal keeps nothing."""
         ws = self._ws
-        if ws is not None:
+        if ws is not None and (self._recorded is not None or self.__dict__["sqref"] or new.get("sqref")):
             with ws._wb._state_lock:
                 ws._check()
                 if ws._sgen != self._gen:
@@ -114,13 +114,13 @@ class DataValidation:
 
     def _write(self, ws, st):
         """One native call: the validation as the file holds it becomes ``st`` (nothing is written for an empty sqref)."""
-        if st["imeMode"] is not None:
+        sq = str(st["sqref"])
+        if sq and st["imeMode"] is not None:
             raise unsupported("DataValidation.imeMode (writing)")
         t, f1, f2, op = st["type"], st["formula1"], st["formula2"], st["operator"]
-        if (f1 is not None or f2 is not None or op is not None) if t is None else (
-                f1 is None or f2 is not None or op is not None if t in ("list", "custom") else f1 is None):
+        if sq and ((f1 is not None or f2 is not None or op is not None) if t is None else (
+                f1 is None or f2 is not None or op is not None if t in ("list", "custom") else f1 is None)):
             raise unsupported("a DataValidation without the formulas its type needs, or with an operator or formula its type has no use for")
-        sq = str(st["sqref"])
         ws._writable()
         ws._wb._native.replace_validation(ws._name, self._recorded, sq, {
             "type": st["type"], "operator": st["operator"], "formula1": st["formula1"], "formula2": st["formula2"],
@@ -187,7 +187,8 @@ def _read(ws):
             type=r["type"], formula1=r["formula1"], formula2=r["formula2"], showErrorMessage=r["show_error"],
             showInputMessage=r["show_input"], showDropDown=r["hide_dropdown"], allowBlank=r["allow_blank"],
             sqref=r["sqref"], promptTitle=r["prompt_title"], errorStyle=r["error_style"], error=r["error"],
-            prompt=r["prompt"], errorTitle=r["error_title"], operator=r["operator"]))
+            prompt=r["prompt"], errorTitle=r["error_title"], operator=r["operator"],
+            imeMode=r["ime_mode"]))
     return DataValidationList(out)
 
 
