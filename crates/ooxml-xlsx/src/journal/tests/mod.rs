@@ -20,6 +20,7 @@ mod tables;
 mod rename_bytes;
 mod copy;
 mod tab_color;
+mod named_style; // ADR-0039 N
 mod narrow;
 mod row_move;
 mod read_counts;

@@ -605,7 +605,10 @@ fields; a difference without an entry is a harness `fail`.
 | `GradientFill` with fewer than two stops, a first stop not at 0 or a last stop not at 1, stops out of order, a fractional or ≥ 360 `degree`, path offsets on a linear fill, or a `degree` on a path fill (G) | written as given | `RefusedError` (stops) or `UnsupportedFeatureError` (the rest), nothing changed | the native gradient model has integral degrees and the Excel stop rules; c63, `test_openpyxl_compat_g.py` |
 | A colour typed in lowercase hex (`Side(color="ff0000")`) (u15) | stored as typed | stored uppercase | the native writer; the harness compares the stored string |
 | `wb.save(path)` while a handle is open on the target file (the tutorial's `NamedTemporaryFile` example, u05) | the file is truncated and rewritten in place; the handle reads the new bytes | the file is replaced (temporary file and rename); the handle reads nothing | the native atomic save (ADR-0023); no partial file is ever visible |
-| Upstream documentation examples using features outside M1: `Workbook.template`, `Workbook.iso_dates`, `NamedStyle` (u04, u10, u18) | work | `UnsupportedFeatureError`, nothing changed | § 6 fail closed; candidates for M2 |
+| Upstream documentation examples using features outside M1: `Workbook.template`, `Workbook.iso_dates` (u04, u10) | work | `UnsupportedFeatureError`, nothing changed | § 6 fail closed; candidates for M2 |
+| `NamedStyle(name="X")` added when a style `"x"` exists (N) | accepted (names compared exactly) | `ValueError` ("exists already"), nothing changed | the registry folds case, as Excel does (ADR-0024 note "Three ops", (b)) |
+| A `NamedStyle` changed after `add_named_style` (`ns.font = …`) (N) | the change reaches the saved style | `UnsupportedFeatureError` | a named style is written when added (a snapshot, as row 3b) |
+| `cell.style` on a cell whose `xfId` names no `cellStyle` (N) | `"Normal"` or the index's fallback | `UnsupportedFeatureError` | the layer does not guess a name (§ 6) |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
