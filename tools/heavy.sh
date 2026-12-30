@@ -8,6 +8,8 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}"
 # Already inside heavy.sh: the lock is held, so waiting would deadlock.
 [ -z "${OOXML_HEAVY:-}" ] || exec "$@"
 export OOXML_HEAVY=1
+# A wrapper's server (sccache) started by the command would inherit fd 9 and hold the lock; start it first.
+if command -v sccache >/dev/null 2>&1; then sccache --start-server >/dev/null 2>&1 || true; fi
 # A fixed path, not $TMPDIR: every worktree and sandbox must share it.
 lock="/tmp/ooxml-rs-heavy-$(id -u).lock"
 exec 9>"$lock"

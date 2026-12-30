@@ -76,6 +76,8 @@ export interface TextOptions extends ShapeOptions, Style, Paragraph {
   margin?: number | number[];
   fit?: 'none' | 'shrink' | 'resize';
   wrap?: boolean;
+  /** Extension (decks made by `load`): a layout placeholder by name or by `{ type, idx }`. */
+  placeholder?: string | { type?: string; idx?: number };
 }
 export interface TextRun {
   text: string | number;
@@ -126,8 +128,11 @@ interface Outputs {
   base64: string;
 }
 export default class PptxGenJS {
+  /** Extension, not PptxGenJS: open an existing deck and append slides to it (ADR-0037 §4). */
+  static load(input: Uint8Array | ArrayBuffer | Blob): Promise<PptxGenJS>;
   get layout(): string | undefined;
   set layout(name: string);
+  // On a deck made by `load` these read undefined until assigned.
   author: string;
   title: string;
   company: string;
@@ -136,7 +141,7 @@ export default class PptxGenJS {
   readonly ShapeType: Readonly<Record<string, string>>;
   defineLayout(options: { name: string; width: number; height: number }): void;
   addSection(options: { title: string; order?: number }): void;
-  addSlide(options?: { sectionTitle?: string }): Slide;
+  addSlide(options?: { sectionTitle?: string; masterName?: string; layoutPart?: string }): Slide;
   write<T extends keyof Outputs = 'blob'>(input?: T | { outputType?: T } | null): Promise<Outputs[T]>;
   writeFile(input?: string | { fileName?: string }): Promise<string>;
   stream(): Promise<NodeBuffer>;

@@ -37,6 +37,8 @@ pub struct Master {
 pub struct LayoutInfo {
     pub part: String,
     pub name: String,
+    /// `p:sldLayout@type`; absent when the layout has none.
+    pub r#type: Option<String>,
     pub placeholders: Vec<PlaceholderInfo>,
     #[serde(skip)]
     layout: LayoutRef,
@@ -106,7 +108,8 @@ fn facts(pres: &mut Presentation, sha256: String) -> Result<DeckInfo> {
         let placeholders = sheet.shapes().iter().filter_map(|s| placeholder(s).transpose())
             .collect::<ooxml_pptx::Result<_>>().at("/base")?;
         master.layouts.push(LayoutInfo {
-            part: part(&layout.part), name: layout.name.clone().unwrap_or_default(), placeholders, layout,
+            part: part(&layout.part), name: layout.name.clone().unwrap_or_default(),
+            r#type: layout.layout_type.clone(), placeholders, layout,
         });
     }
     let sections = deck.sections().into_iter().flat_map(|s| s.sections).map(|s| Section {
@@ -422,14 +425,31 @@ impl Shape {
     }
 }
 
-/// The plan index of the new section a slide joins (`None`: outside
-/// every section). ADR-0037 §4b keeps ADR-0012 §5's invariant on blank
-/// decks: slides outside sections form a leading run (they land in the
-/// implicit `Default Section` once sections exist), and sectioned slides
-/// address non-decreasing plan indices, so no slide is ever reordered.
-fn section_of(plan: &Plan, slide: &Slide, index: usize) -> Result<Option<usize>> {
+/// Where a slide goes among sections (ADR-0037 §4b).
+enum Join {
+    /// Outside every section.
+    Outside,
+    /// The deck's last existing section (loaded decks only).
+    Last,
+    /// The plan's new section with this index.
+    New(usize),
+}
+
+/// ADR-0037 §4b keeps ADR-0012 §5's invariant: slides outside sections form
+/// a leading run (they land in the implicit `Default Section` once sections
+/// exist), slides joining the last existing section come next, and
+/// sectioned new slides address non-decreasing plan indices, so no slide is
+/// ever reordered. `existing` is the deck's section list (empty on a blank
+/// deck).
+fn section_of(plan: &Plan, existing: &[Section], slide: &Slide, index: usize) -> Result<Join> {
     let path = format!("/slides/{index}/section");
-    let Some(sel) = &slide.section else { return Ok(None) };
+    let Some(sel) = &slide.section else {
+        // add_slide would silently append to the last existing section.
+        if !existing.is_empty() {
+            return Err(invalid(&path, "slide must join a section on a deck with sections"));
+        }
+        return Ok(Join::Outside);
+    };
     match (sel.new_index, sel.existing) {
         (Some(n), None) => {
             if sel.name.is_some() {
@@ -438,13 +458,22 @@ fn section_of(plan: &Plan, slide: &Slide, index: usize) -> Result<Option<usize>>
             if n >= plan.sections.len() {
                 return Err(invalid(&format!("{path}/new"), "new section index out of range"));
             }
-            Ok(Some(n))
+            Ok(Join::New(n))
         }
-        (None, Some(_)) => {
-            if sel.name.is_none() {
+        (None, Some(k)) => {
+            let Some(name) = &sel.name else {
                 return Err(invalid(&path, "existing section needs a name"));
+            };
+            let Some(last) = existing.len().checked_sub(1) else {
+                return Err(error("SectionMismatch", &format!("{path}/existing"), "deck has no existing sections"));
+            };
+            if k != last {
+                return Err(error("SectionMismatch", &format!("{path}/existing"), "only the last existing section can take new slides"));
             }
-            Err(error("SectionMismatch", &format!("{path}/existing"), "blank deck has no existing sections"))
+            if existing[k].name != *name {
+                return Err(error("SectionMismatch", &format!("{path}/name"), "section name differs from deck"));
+            }
+            Ok(Join::Last)
         }
         _ => Err(invalid(&path, "expected exactly one of new and existing")),
     }
@@ -584,29 +613,30 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
             }
         }
     }
-    // Sections on a loaded deck need the load unit (m1u13): name
-    // collisions, the last-existing-section rule and Default-N joins.
-    if base.is_some() {
-        if !plan.sections.is_empty() {
-            return Err(error("SectionsOnLoad", "/sections", "sections on a loaded deck are not supported yet"));
-        }
-        for (i, slide) in plan.slides.iter().enumerate() {
-            if slide.section.is_some() {
-                return Err(error("SectionsOnLoad", &format!("/slides/{i}/section"), "sections on a loaded deck are not supported yet"));
-            }
+    // A new section may not reuse an existing name (§4b); duplicates among
+    // new sections stay allowed, as on a blank deck.
+    for (k, section) in plan.sections.iter().enumerate() {
+        if info.sections.iter().any(|existing| existing.name == section.title) {
+            return Err(invalid(&format!("/sections/{k}/title"), "title equals an existing section name"));
         }
     }
-    let mut joined = false;
-    let mut floor = 0;
+    let (mut joined, mut floor, mut new_seen) = (false, 0, false);
+    let mut joins_last = vec![];
     for (i, slide) in plan.slides.iter().enumerate() {
-        match section_of(&plan, slide, i)? {
-            None if joined => return Err(invalid(&format!("/slides/{i}/section"), "slide after sectioned slides must join a section")),
-            None => {}
-            Some(n) => {
+        let join = section_of(&plan, &info.sections, slide, i)?;
+        // §4b: on a sectioned base every new slide starts in the last existing
+        // section; `add_section` then splits it, so new sections land at the end.
+        joins_last.push(!info.sections.is_empty() && !matches!(join, Join::Outside));
+        match join {
+            Join::Outside if joined => return Err(invalid(&format!("/slides/{i}/section"), "slide after sectioned slides must join a section")),
+            Join::Outside => {}
+            Join::Last if new_seen => return Err(invalid(&format!("/slides/{i}/section/existing"), "section order would reorder slides")),
+            Join::Last => joined = true,
+            Join::New(n) => {
                 if n < floor {
                     return Err(invalid(&format!("/slides/{i}/section/new"), "section order would reorder slides"));
                 }
-                (joined, floor) = (true, n);
+                (joined, floor, new_seen) = (true, n, true);
             }
         }
     }
@@ -643,7 +673,7 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
     if let Some(bytes) = base {
         if assigned {
             pres.set_core_text_property("modified", &plan.created).at("/created")?;
-        } else if plan.slides.is_empty() && plan.presentation.rtl.is_none() {
+        } else if plan.slides.is_empty() && plan.sections.is_empty() && plan.presentation.rtl.is_none() {
             return Ok(bytes.to_vec());
         }
     }
@@ -651,7 +681,13 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
     // including forward references, resolve against the final deck.
     for (i, (slide, layout)) in plan.slides.iter().zip(layouts).enumerate() {
         let p = format!("/slides/{i}");
+        let index = pres.slide_count();
         pres.add_slide(layout, None).at(&p)?.set_hidden(slide.hidden).at(&format!("{p}/hidden"))?;
+        // add_slide follows the previous slide's section, which is not the
+        // last section when that one is empty (no-op when it already is).
+        if joins_last[i] {
+            pres.move_slide_to_section(index, info.sections.len() - 1).at(&format!("{p}/section"))?;
+        }
     }
     let mut targets = HashMap::new();
     for (i, slide) in plan.slides.iter().enumerate() {
@@ -683,7 +719,10 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
     // first slide; empty sections (equal boundaries) stay empty. The
     // first call also gathers leading unsectioned slides into the
     // implicit `Default Section`, as `add_section` does.
-    let mut boundary = plan.slides.iter().filter(|s| s.section.is_none()).count();
+    // On a loaded deck the new slides start after the existing ones, and
+    // slides joining the last existing section precede the new sections.
+    let mut boundary = info.slide_count
+        + plan.slides.iter().filter(|s| !matches!(&s.section, Some(sel) if sel.new_index.is_some())).count();
     for (k, section) in plan.sections.iter().enumerate() {
         pres.add_section(&section.title, boundary).at(&format!("/sections/{k}"))?;
         boundary += plan.slides.iter()

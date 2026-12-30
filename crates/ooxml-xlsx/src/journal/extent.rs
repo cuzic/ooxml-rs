@@ -50,6 +50,15 @@ impl Journal {
         self.settle()?;
         self.shadow.worksheet_by_index(sheet).and_then(|mut w| f(&mut w)).map_err(JournalError::Op)
     }
+
+    /// As `with_sheet`, for a read that needs no sheet (so it works with zero sheets).
+    pub(crate) fn with_workbook<T>(&mut self, f: impl FnOnce(&mut crate::Workbook) -> crate::Result<T>) -> Result<T, JournalError> {
+        if self.broken {
+            return Err(JournalError::Broken { at: self.commit_mark });
+        }
+        self.settle()?;
+        f(&mut self.shadow).map_err(JournalError::Op)
+    }
 }
 
 #[cfg(test)]

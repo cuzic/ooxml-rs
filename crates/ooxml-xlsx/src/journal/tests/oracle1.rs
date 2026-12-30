@@ -114,6 +114,8 @@ enum StyleK {
     Named(bool),
     /// ADR-0039 G-W5: `true` a bold font with no name/size, `false` an italic one declaring only `sz`.
     DeclaredFont(bool),
+    /// ADR-0039 N: the named style `Gen{k}` that `BGen::NamedStyle(k)` adds (a refusal when it does not exist yet).
+    NamedGen(u8),
 }
 
 #[derive(Clone, Debug)]
@@ -418,6 +420,8 @@ enum BGen {
     Filter(u8),
     RemoveFilter,
     Dxf(u8),
+    /// ADR-0039 N: `add_named_style` of `named_spec(k)`.
+    NamedStyle(u8),
     // ---- J1c2 ----
     Spark(u8),
     Note { cell: u8, kind: u8 },
@@ -570,6 +574,7 @@ fn style_s() -> impl Strategy<Value = StyleK> {
         (0u32..3).prop_map(StyleK::Session),
         any::<bool>().prop_map(StyleK::Named),
         any::<bool>().prop_map(StyleK::DeclaredFont),
+        (0u8..3).prop_map(StyleK::NamedGen), // ADR-0039 N
     ]
 }
 
@@ -684,6 +689,7 @@ fn bgen1_s() -> impl Strategy<Value = BGen> {
         3 => r.prop_map(BGen::Filter),
         1 => Just(BGen::RemoveFilter),
         3 => (0u8..3).prop_map(BGen::Dxf),
+        3 => (0u8..4).prop_map(BGen::NamedStyle), // ADR-0039 N
     ]
 }
 
@@ -1034,6 +1040,7 @@ impl Resolver {
             BGen::Filter(r) => barrier::barrier(0, Some(range(r)), BarrierCall::SetAutofilter),
             BGen::RemoveFilter => barrier::barrier(0, None, BarrierCall::RemoveAutofilter),
             BGen::Dxf(k) => barrier::add_dxf(*k % 2 == 0),
+            BGen::NamedStyle(k) => barrier::barrier(0, None, BarrierCall::AddNamedStyle(named_spec(*k))), // ADR-0039 N
             other => self.barrier2(other),
         }
     }
@@ -1279,6 +1286,7 @@ impl Resolver {
                     StyleK::Named(b) => {
                         CellCall::NamedStyle(if *b { "Normal" } else { "Nope" }.into())
                     }
+                    StyleK::NamedGen(k) => CellCall::NamedStyle(format!("Gen{}", k % 3)),
                     StyleK::DeclaredFont(b) => {
                         let blank = crate::Font { color: None, family: None, scheme: None, name: String::new(), ..crate::Font::default() };
                         CellCall::DeclaredFont(if *b {
@@ -1548,6 +1556,7 @@ fn barrier_name(c: &BarrierCall) -> &'static str {
         BarrierCall::ProtectWorkbook(_) => "protect_workbook",
         BarrierCall::UnprotectWorkbook => "unprotect_workbook",
         BarrierCall::PageSetup(_) => "page_setup",
+        BarrierCall::AddNamedStyle(_) => "add_named_style", // ADR-0039 N
         BarrierCall::Unsupported(_) => "unsupported",
     }
 }
@@ -3214,5 +3223,42 @@ mod full_calc_after_a_copy {
     fn a_round_trip_on_the_copy() {
         let ops = vec![a1(Lit::Formula("1+1")), copy(), a1(Lit::Number(1.0)), a1(Lit::Formula("1+1"))];
         assert_eq!(flags(ops), (true, false));
+    }
+}
+
+// ADR-0039 N
+/// The named styles oracle 1 adds: `Gen0`, `Gen1`, `Gen2` and `GEN0` (the same name under case folding, a refusal
+/// once `Gen0` exists).
+fn named_spec(k: u8) -> crate::NamedStyleSpec {
+    let blank = crate::Font { color: None, family: None, scheme: None, name: String::new(), ..crate::Font::default() };
+    let spec = |name: &str| crate::NamedStyleSpec {
+        name: name.into(),
+        builtin_id: None,
+        hidden: false,
+        num_format: None,
+        font: None,
+        fill: None,
+        border: None,
+        alignment: None,
+        protection: None,
+    };
+    match k % 4 {
+        0 => crate::NamedStyleSpec {
+            num_format: Some(crate::NumFormat::Code("0.000".into())),
+            font: Some(crate::DeclaredFont { font: crate::Font { bold: true, ..blank }, fields: 0 }),
+            fill: Some(red()),
+            protection: Some(crate::Protection { locked: false, hidden: true }),
+            ..spec("Gen0")
+        },
+        1 => crate::NamedStyleSpec {
+            builtin_id: Some(7),
+            hidden: true,
+            font: Some(crate::DeclaredFont { font: crate::Font { italic: true, ..blank }, fields: crate::DECLARED_FONT_SIZE }),
+            border: Some(thin()),
+            alignment: Some(crate::Alignment { wrap: true, ..crate::Alignment::default() }),
+            ..spec("Gen1")
+        },
+        2 => crate::NamedStyleSpec { fill: Some(blue()), ..spec("Gen2") },
+        _ => spec("GEN0"),
     }
 }

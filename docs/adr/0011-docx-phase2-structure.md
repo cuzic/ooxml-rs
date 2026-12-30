@@ -1258,6 +1258,23 @@ Section lookup errors, sectPrChange, duplicate matching references, an unknown
 old relationship id, a new id already used in any main-part relationships
 attribute, Layer 2 errors and registry refusals leave the package unchanged.
 
+### ADR-0038 dg13 — read-only readers for `inspect`
+
+Three side-effect-free public readers (no gate, no generation bump, `to_bytes()` unchanged):
+
+- `Section::format() -> SectionFormat` is the inverse of `format_section`. It yields `Prop::Set` or
+  `Prop::Keep` only, never `Clear`. An absent element or attribute, a value that does not parse, an
+  unknown enum word, or a group missing a required field (`w:pgSz` without both sizes, `w:pgMar`
+  without all seven margins) is `Keep`; there is no panic. `w:cols` without `w:num` reads as one
+  column; `w:titlePg` without `w:val` reads as true.
+- `Document::numbering_ids() -> Vec<NumId>`: `w:num/@w:numId` in document order; empty without a
+  numbering part; unparseable values are skipped.
+- `Document::bookmark_names() -> Vec<String>`: `w:bookmarkStart/@w:name` over every story, story by
+  story, including `_GoBack` and `_Toc…`; duplicates repeat.
+
+`ooxml-docx-wasm` `inspect` uses them for `numIds`, `bookmarks` and `section.page`. `page.margin` is
+now an object (`top`…`gutter`) like the plan's `margin`, not the earlier array of pairs.
+
 ## Post-acceptance note: `append_paragraphs` (#859)
 
 `Document::append_paragraphs_at(&[NewParagraph]) -> Result<usize, BatchError>` appends paragraphs

@@ -808,12 +808,12 @@ impl Workbook {
     }
 
     /// The active style tables' sizes, without activating the registry.
-    pub(crate) fn cached_style_growth_mark(&self) -> Option<[u32; 7]> {
+    pub(crate) fn cached_style_growth_mark(&self) -> Option<[u32; 9]> {
         self.registries.styles.as_ref().map(Styles::growth_mark)
     }
 
     #[cfg(test)]
-    pub(crate) fn style_growth_mark(&mut self) -> Option<[u32; 7]> {
+    pub(crate) fn style_growth_mark(&mut self) -> Option<[u32; 9]> {
         self.styles().ok().map(Styles::growth_mark)
     }
 

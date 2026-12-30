@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { validatePlan } from './plan-schema-validate.mjs';
 import { createPptxGenJS, PptxGenJSCompatError } from '../src/pptxgenjs/index.mjs';
 
 // plan.rs v1. Every object key is checked on the JSON actually crossing the boundary.
@@ -44,7 +45,7 @@ const schema = {
       body: { anchor: true, insets: [true] },
       run: { sz: true, b: true, color, font: true },
     },
-    notes: true, section: { new: true }, objects: [shape],
+    notes: true, section: { new: true, existing: true, name: true }, objects: [shape],
   }],
 };
 
@@ -80,6 +81,7 @@ function fixture(build = () => Uint8Array.of(10, 0, 255, 42).subarray(1, 3)) {
       assert.equal(base, null);
       const plan = JSON.parse(json);
       verify(plan, schema);
+      validatePlan(plan);
       plans.push(plan);
       compressedFlags.push(compressed);
       return build();
@@ -1338,6 +1340,253 @@ test('slides before the first section stay unsectioned in the plan', async () =>
   assert.deepEqual(result.slides.map(slide => slide.section), [null, { new: 0 }]);
 });
 
+// ADR-0037 §4 and §4b: the load extension (M1 unit 13). A fake `inspect`
+// stands in for the Wasm one; tests/load.rs in ooxml-pptx-wasm and the
+// e2e test cover the real Rust side.
+const part = n => '/ppt/slideLayouts/slideLayout' + n + '.xml';
+const holder = (name, type, idx = null) => ({ name, type, idx });
+function deckInfo(change = {}) {
+  return {
+    sha256: 'a'.repeat(64), slideSize: { cx: 9144000, cy: 6858000 }, slideCount: 3,
+    masters: [
+      {
+        part: '/ppt/slideMasters/slideMaster1.xml',
+        layouts: [
+          {
+            name: 'Title Slide', type: 'title', part: part(1),
+            placeholders: [
+              holder('Title 1', 'ctrTitle'), holder('Subtitle 2', 'subTitle', 1), holder('Date 3', 'dt', 10),
+              holder('Content Placeholder 4', 'obj', 2), holder('Content Placeholder 4', 'obj', 3),
+            ],
+          },
+          { name: 'Blank', type: 'blank', part: part(2), placeholders: [] },
+        ],
+      },
+      {
+        part: '/ppt/slideMasters/slideMaster2.xml',
+        layouts: [
+          { name: 'Title Slide', type: 'title', part: part(3), placeholders: [] },
+          { name: 'Blank', type: 'blank', part: part(4), placeholders: [] },
+        ],
+      },
+    ],
+    sections: [{ name: 'Intro', slideCount: 1 }, { name: 'Body', slideCount: 2 }],
+    ...change,
+  };
+}
+
+async function loaded(info = deckInfo(), bytes = Uint8Array.of(1, 2, 3)) {
+  const calls = [];
+  const PptxGenJS = createPptxGenJS({
+    blankDeckInfo,
+    inspect: input => {
+      assert.deepEqual([...input], [...bytes]);
+      return JSON.stringify(info);
+    },
+    build(base, json) {
+      calls.push({ base: [...base], plan: JSON.parse(json) });
+      return Uint8Array.of(9);
+    },
+  }, () => new Date('2026-12-26T10:30:00Z'));
+  const pres = await PptxGenJS.load(bytes);
+  return {
+    pres, calls,
+    async plan() {
+      await pres.write('uint8array');
+      return calls.at(-1).plan;
+    },
+  };
+}
+
+// src/pptxgen.ts:328-332 (defaults not applied), ADR-0037 §4 M4
+test('load copies the bytes and plans only what was assigned', async () => {
+  const bytes = Uint8Array.of(1, 2, 3);
+  const { pres, calls, plan } = await loaded(deckInfo(), bytes);
+  bytes[0] = 99;
+  assert.deepEqual(await plan(), {
+    version: 1, base: { sha256: 'a'.repeat(64) }, created: '2026-12-26T10:30:00Z',
+    presentation: { props: {} }, sections: [], slides: [],
+  });
+  assert.deepEqual(calls[0].base, [1, 2, 3]);
+  assert.equal(pres.title, undefined);
+  pres.title = 'T';
+  pres.author = 'A';
+  pres.rtlMode = true;
+  assert.deepEqual((await plan()).presentation, { props: { title: 'T', author: 'A' }, rtl: true });
+});
+
+test('load accepts Blob, ArrayBuffer and views, and refuses other input', async () => {
+  const info = JSON.stringify(deckInfo());
+  const PptxGenJS = createPptxGenJS({ blankDeckInfo, inspect: () => info, build: () => Uint8Array.of() });
+  for (const input of [new Blob([Uint8Array.of(1)]), Uint8Array.of(1).buffer, Buffer.from([1]), new DataView(new ArrayBuffer(1))]) {
+    assert.ok(await PptxGenJS.load(input) instanceof PptxGenJS);
+  }
+  for (const input of ['x', null, {}, [1]]) {
+    await assert.rejects(PptxGenJS.load(input), refusal('INVALID_VALUE', 'PptxGenJS.load', 'bytes'));
+  }
+  const broken = createPptxGenJS({ blankDeckInfo, inspect: () => { throw JSON.stringify({ code: 'X', path: '/base', message: 'bad' }); } });
+  await assert.rejects(broken.load(Uint8Array.of(1)), error => error.code === 'BUILD' && error.rustCode === 'X' && error.path === '/base');
+});
+
+// ADR-0037 §4: size and theme
+test('a loaded deck keeps its size and theme', async () => {
+  const { pres, plan } = await loaded();
+  pres.layout = 'LAYOUT_4x3';
+  assert.equal(pres.layout, 'LAYOUT_4x3');
+  pres.defineLayout({ name: 'SAME', width: 10, height: 7.5 });
+  pres.layout = 'SAME';
+  assert.throws(() => { pres.layout = 'LAYOUT_WIDE'; }, refusal('INVALID_VALUE', 'pres.layout', undefined));
+  pres.defineLayout({ name: 'OTHER', width: 10, height: 5 });
+  assert.throws(() => { pres.layout = 'OTHER'; }, refusal('INVALID_VALUE', 'pres.layout', undefined));
+  assert.equal(pres.layout, 'SAME');
+  assert.throws(() => { pres.theme = { headFontFace: 'Arial' }; }, refusal('INVALID_VALUE', 'pres.theme', undefined));
+  assert.equal(pres.theme, undefined);
+  assert.equal((await plan()).presentation.slideSize, undefined);
+});
+
+// "%" resolves against the deck's size without any assignment
+test('a loaded deck resolves percentages against its own size', async () => {
+  const { pres, plan } = await loaded();
+  pres.addSlide().addText('x', { x: 0, y: 0, w: '50%', h: '10%' });
+  const { rect } = (await plan()).slides[0].objects[0];
+  assert.deepEqual([rect.cx, rect.cy], [4572000, 685800]);
+});
+
+// ADR-0037 §4 "Layouts", Q2
+test('addSlide resolves layouts on a loaded deck', async () => {
+  const { pres, plan } = await loaded();
+  const existing = (master, layout, name, n) => ({ master, layout, name, part: part(n) });
+  pres.addSlide();
+  pres.addSlide({ layoutPart: part(3) });
+  pres.addSlide({ layoutPart: part(1) });
+  const refused = [
+    [{ masterName: 'Nope' }, 'NOT_FOUND', 'masterName'],
+    [{ masterName: 'Blank' }, 'AMBIGUOUS', 'masterName'],
+    [{ masterName: 'Title Slide' }, 'AMBIGUOUS', 'masterName'],
+    [{ layoutPart: part(9) }, 'NOT_FOUND', 'layoutPart'],
+    [{ layoutPart: 7 }, 'INVALID_VALUE', 'layoutPart'],
+    [{ masterName: 7 }, 'INVALID_VALUE', 'masterName'],
+    [{ masterName: 'Blank', layoutPart: part(2) }, 'INVALID_VALUE', 'layoutPart'],
+    [{ other: 1 }, 'UNSUPPORTED_OPTION', 'other'],
+  ];
+  for (const [input, code, option] of refused) {
+    assert.throws(() => pres.addSlide(input), refusal(code, 'pres.addSlide', option));
+  }
+  const slides = (await plan()).slides;
+  assert.deepEqual(slides.map(slide => slide.layout.existing), [
+    existing(0, 1, 'Blank', 2), existing(1, 0, 'Title Slide', 3), existing(0, 0, 'Title Slide', 1),
+  ]);
+});
+
+test('the default layout needs exactly one blank layout in the first master', async () => {
+  const none = deckInfo();
+  none.masters[0].layouts.pop();
+  const first = await loaded(none);
+  assert.throws(() => first.pres.addSlide(), refusal('NOT_FOUND', 'pres.addSlide', undefined));
+  const two = deckInfo();
+  two.masters[0].layouts.push({ ...two.masters[0].layouts[1], part: part(5) });
+  const second = await loaded(two);
+  assert.throws(() => second.pres.addSlide(), refusal('AMBIGUOUS', 'pres.addSlide', undefined));
+  assert.deepEqual((await second.plan()).slides, []);
+  // A named layout still works on both.
+  first.pres.addSlide({ layoutPart: part(1) });
+  second.pres.addSlide({ layoutPart: part(5) });
+});
+
+// ADR-0037 §4 "Placeholders (m2)"
+test('placeholders are selected by type, idx or name', async () => {
+  const { pres, plan } = await loaded();
+  const slide = pres.addSlide({ layoutPart: part(1) });
+  slide.addText('Heading', { placeholder: { type: 'ctrTitle' }, color: 'FF0000' });
+  slide.addText('Sub', { placeholder: 'Subtitle 2', objectName: 'My sub', valign: 'top' });
+  slide.addText('Body', { placeholder: { idx: 2 }, fontSize: 20 });
+  slide.addText('Other', { placeholder: { type: 'obj', idx: 3 } });
+  const [title, sub, body, other] = (await plan()).slides[0].objects;
+  assert.deepEqual(title.placeholder, { type: 'ctrTitle' });
+  assert.deepEqual(sub.placeholder, { type: 'subTitle', idx: 1 });
+  assert.equal(sub.name, 'My sub');
+  assert.deepEqual(body.placeholder, { idx: 2 });
+  assert.deepEqual(other.placeholder, { type: 'obj', idx: 3 });
+  // Geometry, fill and line come from the layout; a run without colour inherits.
+  for (const object of [title, sub, body, other]) {
+    for (const key of ['rect', 'geometry', 'textBox', 'fill', 'line']) assert.ok(!(key in object), key);
+  }
+  assert.deepEqual(title.body, {});
+  assert.deepEqual(sub.body, { anchor: 't' });
+  assert.deepEqual(title.paragraphs[0].runs[0], { text: 'Heading', color: { rgb: 'FF0000' } });
+  assert.deepEqual(body.paragraphs[0].runs[0], { text: 'Body', sz: 2000 });
+});
+
+test('placeholder refusals record nothing', async () => {
+  const { pres, plan } = await loaded();
+  const slide = pres.addSlide({ layoutPart: part(1) });
+  slide.addText('ok', { placeholder: { idx: 2 } });
+  const before = await plan();
+  const refused = [
+    [{ placeholder: 'Missing' }, 'NOT_FOUND', 'placeholder'],
+    [{ placeholder: { type: 'body' } }, 'NOT_FOUND', 'placeholder'],
+    [{ placeholder: 'Content Placeholder 4' }, 'AMBIGUOUS', 'placeholder'],
+    [{ placeholder: { type: 'obj' } }, 'AMBIGUOUS', 'placeholder'],
+    [{ placeholder: { idx: 2 } }, 'INVALID_VALUE', 'placeholder'],
+    [{ placeholder: 'Date 3' }, 'UNSUPPORTED_OPTION', 'placeholder'],
+    [{ placeholder: {} }, 'INVALID_VALUE', 'placeholder'],
+    [{ placeholder: { idx: -1 } }, 'INVALID_VALUE', 'placeholder.idx'],
+    [{ placeholder: { type: 3 } }, 'INVALID_VALUE', 'placeholder.type'],
+    [{ placeholder: { idx: 3, name: 'x' } }, 'UNSUPPORTED_OPTION', 'placeholder.name'],
+    [{ placeholder: { idx: 3 }, x: 1 }, 'UNSUPPORTED_OPTION', 'x'],
+    [{ placeholder: { idx: 3 }, fill: { color: 'FF0000' } }, 'UNSUPPORTED_OPTION', 'fill'],
+    [{ placeholder: { idx: 3 }, shape: 'rect' }, 'UNSUPPORTED_OPTION', 'shape'],
+    [{ placeholder: { idx: 3 }, transparency: 20 }, 'INVALID_VALUE', 'transparency'],
+  ];
+  for (const [input, code, option] of refused) {
+    assert.throws(() => slide.addText('bad', input), refusal(code, 'slide.addText', option));
+  }
+  assert.deepEqual(await plan(), before);
+  slide.addText('now free', { placeholder: { idx: 3 } });
+});
+
+// ADR-0037 §4b on a loaded deck with sections Intro, Body
+test('sections on a loaded deck', async () => {
+  const { pres, plan } = await loaded();
+  pres.addSlide({ sectionTitle: 'Body' }).addText('joins Body');
+  assert.throws(() => pres.addSlide({ sectionTitle: 'Intro' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
+  assert.throws(() => pres.addSection({ title: 'Body' }), refusal('INVALID_VALUE', 'pres.addSection', 'title'));
+  for (const order of [1, 2]) {
+    if (order < 2) assert.throws(() => pres.addSection({ title: 'Early', order }), refusal('SECTION_ORDER', 'pres.addSection', 'order'));
+  }
+  pres.addSection({ title: 'Appendix' });
+  pres.addSlide({ sectionTitle: 'Appendix' });
+  assert.throws(() => pres.addSlide({ sectionTitle: 'Body' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
+  const result = await plan();
+  assert.deepEqual(result.sections, [{ title: 'Appendix' }]);
+  assert.deepEqual(result.slides.map(slide => slide.section), [{ existing: 1, name: 'Body' }, { new: 0 }]);
+});
+
+test('slides without a title on a loaded deck with sections', async () => {
+  const { pres, plan } = await loaded();
+  pres.addSlide();
+  pres.addSlide();
+  pres.addSection({ title: 'Later', order: 5 });
+  pres.addSlide();
+  const result = await plan();
+  assert.deepEqual(result.sections, [{ title: 'Default-1' }, { title: 'Later' }, { title: 'Default-2' }]);
+  assert.deepEqual(result.slides.map(slide => slide.section), [{ new: 0 }, { new: 0 }, { new: 2 }]);
+  const taken = deckInfo({ sections: [{ name: 'Default-1', slideCount: 3 }] });
+  const other = await loaded(taken);
+  assert.throws(() => other.pres.addSlide(), refusal('INVALID_VALUE', 'pres.addSlide', 'sectionTitle'));
+  assert.deepEqual((await other.plan()).slides, []);
+});
+
+test('a loaded deck without sections keeps unsectioned slides', async () => {
+  const { pres, plan } = await loaded(deckInfo({ sections: [] }));
+  pres.addSlide();
+  pres.addSection({ title: 'A' });
+  pres.addSlide({ sectionTitle: 'A' });
+  const result = await plan();
+  assert.deepEqual(result.sections, [{ title: 'A' }]);
+  assert.deepEqual(result.slides.map(slide => slide.section), [null, { new: 0 }]);
+});
+
 // ADR-0037 criterion 8: one bundler (esbuild) over the entry. Runs from the
 // repo (not the scratch project): esbuild comes from the package's own
 // node_modules and the fixture resolves ./pptxgenjs by self-reference, so
@@ -1451,4 +1700,21 @@ test('hyperlink refusals record nothing', async () => {
       refusal(code, 'slide.addText', option.replace('hyperlink', 'text[0].options.hyperlink')));
   }
   assert.deepEqual(await plan(), before);
+});
+
+// Review m1/m2 of #861.
+test('a title repeated among existing sections resolves to the first one', async () => {
+  const { pres, plan } = await loaded(deckInfo({ sections: [{ name: 'A', slideCount: 1 }, { name: 'B', slideCount: 1 }, { name: 'A', slideCount: 1 }] }));
+  assert.throws(() => pres.addSlide({ sectionTitle: 'A' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
+  assert.deepEqual((await plan()).slides, []);
+  assert.throws(() => pres.addSlide({ sectionTitle: 'B' }), refusal('SECTION_ORDER', 'pres.addSlide', 'sectionTitle'));
+});
+
+test('a name whose type selector is ambiguous is refused at the call', async () => {
+  const twins = deckInfo();
+  twins.masters[0].layouts[0].placeholders = [holder('Left', 'body'), holder('Right', 'body'), holder('Solo', 'title')];
+  const { pres } = await loaded(twins);
+  const slide = pres.addSlide({ layoutPart: part(1) });
+  assert.throws(() => slide.addText('x', { placeholder: 'Left' }), refusal('AMBIGUOUS', 'slide.addText', 'placeholder'));
+  slide.addText('ok', { placeholder: 'Solo' });
 });
