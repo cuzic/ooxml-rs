@@ -9,22 +9,7 @@ import PptxGenJS, { PptxGenJSCompatError } from '@ooxml-rs/pptx/pptxgenjs';
 
 const reader = fileURLToPath(new URL('./pptxgenjs-readback.py', import.meta.url));
 
-// The read-back tests need python-pptx (pinned in CI's venv by ci-node.sh).
-// Where it is not importable the asserts cannot run, so they skip loudly
-// instead of failing on ModuleNotFoundError; the asserts themselves are
-// unchanged and still run wherever the prerequisite exists.
-const havePptx = (() => {
-  try {
-    execFileSync('python3', ['-I', '-c', 'import pptx'], { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
-})();
-const needsPptx = { skip: !havePptx && 'python-pptx is not importable by python3' };
-if (!havePptx) console.warn('pptxgenjs-e2e: skipping read-back tests (no python-pptx)');
-
-test('Wasm writes readable decks through all Node paths', needsPptx, async t => {
+test('Wasm writes readable decks through all Node paths', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const deck = new PptxGenJS();
@@ -77,7 +62,7 @@ test('Wasm writes readable decks through all Node paths', needsPptx, async t => 
   }
 });
 
-test('heading tables read back frame, grid, and cell formatting', needsPptx, async t => {
+test('heading tables read back frame, grid, and cell formatting', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-table-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const deck = new PptxGenJS();
