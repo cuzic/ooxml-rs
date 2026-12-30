@@ -244,8 +244,8 @@ export const MAX_MEDIA = 16 * 1024 * 1024;
 // src/gen-objects.ts:395-398,419-433; src/gen-media.ts:54-102. `data` needs
 // a base64 header (upstream logs an error and drops the image, ours
 // refuses); the kind is the MIME type in `data` or the extension of `path`.
-// SVG is m1u12. `jpg` is `jpeg` (src/gen-objects.ts:1154).
-function mediaSource(api, o) {
+// SVG is for pictures only (m1u12); a background refuses it. `jpg` is `jpeg` (src/gen-objects.ts:1154).
+function mediaSource(api, o, allowSvg = false) {
   const hasData = o.data !== undefined && o.data !== '', hasPath = o.path !== undefined && o.path !== '';
   check(hasData !== hasPath, api, hasData ? 'path' : 'data', hasData ? o.path : o.data);
   let extn, source;
@@ -264,19 +264,54 @@ function mediaSource(api, o) {
     check(!/^http:/i.test(o.path), api, 'path', o.path);
     source = { path: o.path };
   }
-  if (extn === 'svg') throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, hasData ? 'data' : 'path', hasData ? o.data : o.path);
+  if (extn === 'svg' && !allowSvg) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, hasData ? 'data' : 'path', hasData ? o.data : o.path);
   if (extn === 'jpg') extn = 'jpeg';
-  check(extn === 'png' || extn === 'jpeg' || extn === 'gif', api, hasData ? 'data' : 'path', hasData ? o.data : o.path);
+  check(extn === 'png' || extn === 'jpeg' || extn === 'gif' || extn === 'svg', api, hasData ? 'data' : 'path', hasData ? o.data : o.path);
   return { ...source, kind: extn };
 }
 
 const imageApi = 'slide.addImage';
 
+// src/gen-xml.ts:593-601 and :46-78 (ImageSizingXml). Upstream takes the object's own w and h
+// as the image size (it never reads the file), and the box defaults to that size. The box
+// replaces the extent; x and y of the object stay. A srcRect edge can come out negative
+// (`contain` always does unless the ratios match, `cover` and `crop` when the box is
+// larger than the image); ooxml-pptx's PictureCrop is unsigned, so those are refused.
+// A falsy `type` writes no sizing upstream and ours records none.
+function sizing(input, rect, size) {
+  check(input && typeof input === 'object' && !Array.isArray(input), imageApi, 'sizing', input);
+  const s = options(imageApi, input, 'sizing', 'sizing.');
+  if (!s.type) return undefined;
+  check(s.type === 'contain' || s.type === 'cover' || s.type === 'crop', imageApi, 'sizing.type', s.type);
+  const part = (value, axis, key) => value ? coordinate(value, axis, imageApi, 'sizing.' + key) : undefined;
+  const box = { cx: part(s.w, size.cx, 'w') ?? rect.cx, cy: part(s.h, size.cy, 'h') ?? rect.cy };
+  const [boxX, boxY] = [part(s.x, size.cx, 'x') ?? 0, part(s.y, size.cy, 'y') ?? 0];
+  const img = { w: rect.cx, h: rect.cy }, dim = { w: box.cx, h: box.cy, x: boxX, y: boxY };
+  const pct = (a, b) => Math.round(1e5 * a / b);
+  let l, t, r, b;
+  if (s.type === 'crop') {
+    l = pct(dim.x, img.w); r = pct(img.w - (dim.x + dim.w), img.w);
+    t = pct(dim.y, img.h); b = pct(img.h - (dim.y + dim.h), img.h);
+  } else {
+    const imgRatio = img.h / img.w, boxRatio = dim.h / dim.w;
+    const basedOnBox = boxRatio > imgRatio;
+    // cover (:47-55) is box based when the box is taller, contain (:57-66) is width based then.
+    const widthFixed = s.type === 'cover' ? !basedOnBox : basedOnBox;
+    const width = widthFixed ? dim.w : dim.h / imgRatio;
+    const height = widthFixed ? dim.w * imgRatio : dim.h;
+    l = r = Math.round(1e5 * 0.5 * (1 - dim.w / width));
+    t = b = Math.round(1e5 * 0.5 * (1 - dim.h / height));
+  }
+  check([l, t, r, b].every(Number.isFinite), imageApi, 'sizing', input);
+  if ([l, t, r, b].some(n => n < 0)) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', imageApi, 'sizing', input);
+  return { box, srcRect: { l, t, r, b } };
+}
+
 // src/gen-objects.ts:385-470; src/gen-xml.ts:556-628. `imageCount` is the
 // number of images already on the slide (the `Image N` default, :404).
 export function imageObject(input, size, imageCount) {
   const o = options(imageApi, input);
-  const source = mediaSource(imageApi, o);
+  const source = mediaSource(imageApi, o, true);
   if (o.objectName !== undefined) check(typeof o.objectName === 'string', imageApi, 'objectName', o.objectName);
   if (o.altText !== undefined) check(typeof o.altText === 'string', imageApi, 'altText', o.altText);
   // src/gen-objects.ts:395-398,424-427: x, y default to 0; w, h to 1 inch when falsy.
@@ -292,8 +327,14 @@ export function imageObject(input, size, imageCount) {
     check(typeof o.transparency === 'number' && Number.isFinite(o.transparency), imageApi, 'transparency', o.transparency);
     if (o.transparency) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', imageApi, 'transparency', o.transparency);
   }
+  // src/gen-objects.ts:429: `typeof opt.rounding === 'boolean' ? opt.rounding : false`;
+  // ours refuses other types. src/gen-xml.ts:611 writes an ellipse for true.
+  if (o.rounding !== undefined) check(typeof o.rounding === 'boolean', imageApi, 'rounding', o.rounding);
+  const crop = o.sizing ? sizing(o.sizing, rect, size) : undefined;
+  if (crop) Object.assign(rect, crop.box);
   const object = {
     kind: 'picture', name: o.objectName || 'Image ' + imageCount, rect,
+    ...(crop ? { crop: crop.srcRect } : {}), ...(o.rounding ? { rounding: true } : {}),
     rot: rotation(imageApi, o), flipH: o.flipH || undefined, flipV: o.flipV || undefined,
     // src/gen-xml.ts:559: `altText || image`, where image is the path or 'preencoded.png'
     // (src/gen-objects.ts:416).

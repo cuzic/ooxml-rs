@@ -2,7 +2,7 @@ use crate::plan::*;
 use ooxml_core::EnumType;
 use ooxml_pptx::{
     AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineEnd, LineSpec, LinkEvent,
-    LinkSpec, LinkTarget, NewOptions, Presentation, Rect, RunFill, RunFormat, ShadowKind, ShadowSpec,
+    LinkSpec, LinkTarget, NewOptions, PictureCrop, PictureGeometry, PictureOptions, Presentation, Rect, RunFill, RunFormat, ShadowKind, ShadowSpec,
     ShapeFill, ShapeMut, ShapeRef, SlideBackground, SlideMut, TabStop, TextStyleKind, ThemeColor,
     ThemeColorSlot,
 };
@@ -165,7 +165,7 @@ impl Shape {
         Ok(())
     }
 
-    fn validate_picture(&self, media: usize, total: usize, path: &str) -> Result<()> {
+    fn validate_picture(&self, media: &[MediaKind], total: usize, path: &str) -> Result<()> {
         let absent = [
             ("placeholder", self.placeholder.is_some()), ("geometry", self.geometry.is_some()),
             ("textBox", self.text_box.is_some()), ("fill", self.fill.is_some()), ("line", self.line.is_some()),
@@ -182,8 +182,22 @@ impl Shape {
         }
         match self.media {
             None => return Err(invalid(&format!("{path}/media"), "required on a picture")),
-            Some(m) if m >= media => return Err(invalid(&format!("{path}/media"), "media index out of range")),
+            Some(m) if m >= media.len() => return Err(invalid(&format!("{path}/media"), "media index out of range")),
             _ => {}
+        }
+        if let Some(svg) = self.svg {
+            // The SVG is a second media item; `media` is its PNG fallback (ooxml-pptx add_picture_with_options).
+            if svg >= media.len() || media[svg] != MediaKind::Svg {
+                return Err(invalid(&format!("{path}/svg"), "expected the index of an svg media item"));
+            }
+            if media[self.media.expect("checked above")] != MediaKind::Png {
+                return Err(invalid(&format!("{path}/media"), "the fallback of an svg picture must be png"));
+            }
+        }
+        if let Some(c) = &self.crop
+            && (c.l.0 + c.r.0 >= 100_000 || c.t.0 + c.b.0 >= 100_000)
+        {
+            return Err(error("ValueOutOfRange", &format!("{path}/crop"), "opposite crop edges must total less than 100000"));
         }
         if let Some(link) = &self.link {
             link.check(total, &format!("{path}/link"))?;
@@ -191,14 +205,17 @@ impl Shape {
         self.validate_shadow(path)
     }
 
-    fn validate(&self, layout: &LayoutInfo, used: &mut [bool], media: usize, total: usize, path: &str) -> Result<()> {
+    fn validate(&self, layout: &LayoutInfo, used: &mut [bool], media: &[MediaKind], total: usize, path: &str) -> Result<()> {
         if self.kind == "picture" {
             return self.validate_picture(media, total, path);
         }
         if self.kind != "shape" {
             return Err(invalid(&format!("{path}/kind"), "expected shape or picture"));
         }
-        for (field, present) in [("media", self.media.is_some()), ("altText", self.alt_text.is_some())] {
+        for (field, present) in [
+            ("media", self.media.is_some()), ("altText", self.alt_text.is_some()), ("svg", self.svg.is_some()),
+            ("crop", self.crop.is_some()), ("rounding", self.rounding.is_some()),
+        ] {
             if present {
                 return Err(invalid(&format!("{path}/{field}"), "only allowed on a picture"));
             }
@@ -350,7 +367,14 @@ impl Shape {
         let r = self.rect.as_ref().expect("validated rectangle");
         let rect = Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 };
         let bytes = media[self.media.expect("validated media")];
-        let mut pic = slide.add_picture(rect, bytes).at(&format!("{path}/media"))?;
+        let options = PictureOptions {
+            crop: self.crop.as_ref().map(|c| PictureCrop { left: c.l.0 as u32, top: c.t.0 as u32, right: c.r.0 as u32, bottom: c.b.0 as u32 }),
+            geometry: if self.rounding == Some(true) { PictureGeometry::Ellipse } else { PictureGeometry::Rect },
+            svg: self.svg.map(|i| media[i]),
+        };
+        // ooxml-pptx refuses a DTD, external reference or script in the SVG before anything is written.
+        let at = if self.svg.is_some() { "svg" } else { "media" };
+        let mut pic = slide.add_picture_with_options(rect, bytes, options).at(&format!("{path}/{at}"))?;
         self.apply_frame(&mut pic, path)?;
         // PptxGenJS v4.0.1 src/gen-xml.ts:559 writes `altText || image` into descr; the
         // JS side supplies that fallback, so Rust writes the plan value as given.
@@ -549,7 +573,7 @@ fn section_of(plan: &Plan, existing: &[Section], slide: &Slide, index: usize) ->
     }
 }
 
-fn resolve<'a>(info: &'a DeckInfo, total: usize, media: usize, slide: &Slide, path: &str) -> Result<&'a LayoutRef> {
+fn resolve<'a>(info: &'a DeckInfo, total: usize, media: &[MediaKind], slide: &Slide, path: &str) -> Result<&'a LayoutRef> {
     let e = &slide.layout.existing;
     let mismatch = |field: &str| error("LayoutMismatch", &format!("{path}/layout/existing/{field}"), "layout reference differs from deck");
     let master = info.masters.get(e.master).ok_or_else(|| mismatch("master"))?;
@@ -558,7 +582,7 @@ fn resolve<'a>(info: &'a DeckInfo, total: usize, media: usize, slide: &Slide, pa
     if layout.part != e.part { return Err(mismatch("part")); }
     match &slide.background {
         Some(Background::Solid(c)) => { c.spec(&format!("{path}/background/solid"))?; }
-        Some(Background::Image(m)) if m.media >= media =>
+        Some(Background::Image(m)) if m.media >= media.len() =>
             return Err(invalid(&format!("{path}/background/image/media"), "media index out of range")),
         _ => {}
     }
@@ -685,6 +709,7 @@ fn split_media<'a>(plan: &Plan, blob: &'a [u8]) -> Result<Vec<&'a [u8]>> {
 pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool>, blob: &[u8]) -> Result<Vec<u8>> {
     let plan = parse(text)?;
     let media = split_media(&plan, blob)?;
+    let kinds: Vec<MediaKind> = plan.media.iter().map(|m| m.kind).collect();
     let created = timestamp(&plan.created).ok_or_else(|| invalid("/created", "expected UTC timestamp since 1970"))?;
     let slide_size = plan.presentation.slide_size.as_ref().map(|s| (s.cx.0, s.cy.0));
     let hash = base.map(digest);
@@ -743,7 +768,7 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
             }
         }
     }
-    let layouts = plan.slides.iter().enumerate().map(|(i, s)| resolve(&info, total, media.len(), s, &format!("/slides/{i}")))
+    let layouts = plan.slides.iter().enumerate().map(|(i, s)| resolve(&info, total, &kinds, s, &format!("/slides/{i}")))
         .collect::<Result<Vec<_>>>()?;
 
     let props = plan.presentation.props;

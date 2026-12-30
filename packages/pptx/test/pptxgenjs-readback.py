@@ -110,6 +110,7 @@ if "--links" in args:
 from lxml import etree
 from pptx import Presentation
 from pptx.enum.dml import MSO_FILL
+from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.oxml.ns import qn
 
 
@@ -253,6 +254,19 @@ def theme_fonts(path):
         "minor": minor.get("typeface") if minor is not None else None,
     }
 
+
+if "--pictures" in args:
+    # python-pptx's own picture API: crop_* come from a:srcRect, the shape type from a:prstGeom.
+    deck = Presentation(path)
+    print(json.dumps([[{
+        "name": shape.name,
+        "crop": [shape.crop_left, shape.crop_top, shape.crop_right, shape.crop_bottom],
+        "prst": shape._element.spPr.prstGeom.get("prst"),
+        "size": [shape.width, shape.height],
+        "svg": len(shape._element.xpath(".//*[local-name()='svgBlip']")),
+        "image": shape.image.content_type,
+    } for shape in slide.shapes if shape.shape_type == MSO_SHAPE_TYPE.PICTURE] for slide in deck.slides]))
+    sys.exit()
 
 deck = Presentation(path)
 props = deck.core_properties

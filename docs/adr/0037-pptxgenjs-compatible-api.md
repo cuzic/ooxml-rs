@@ -1441,3 +1441,29 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
   error (ours refuses); it checks no HTTP status on https and substitutes a placeholder image on a
   failed read (ours rejects the write); `http://` paths go through `https.get` upstream and fail
   there (ours refuses them in the call).
+
+### M1 unit 12 (addImage: SVG, sizing, rounding)
+
+Unit 10 refused these; this unit supports them (owner decision 2026-12-30: SVG fallback follows PptxGenJS 4.0.1).
+
+- **Plan v1** picture object gains `svg` (media index of an `svg` item; `media` is then its PNG fallback), `crop`
+  `{ l, t, r, b }` (each `0..=99999`, thousandths of a percent, written as `a:srcRect`) and `rounding: true`
+  (clip to `ellipse`, `src/gen-xml.ts:611`). The media `kind` list gains `"svg"` (no magic number: the bytes must be UTF-8;
+  ooxml-pptx's `add_picture_with_options` then refuses a DTD, `foreignObject`, `script`, non-`data:` `href`/`src` and CSS URLs).
+  All three fields are picture-only (`InvalidPlan` on a shape).
+- **Rust checks** (before anything is applied): `svg` must index an `svg` item (`InvalidPlan` at `…/svg`), the fallback `media`
+  must be `png` (`InvalidPlan` at `…/media`), an edge over 99999 is `ValueOutOfRange` at `…/crop/<edge>`, opposite edges totalling
+  100000 or more are `ValueOutOfRange` at `…/crop`. A refused SVG is `UnsupportedImage` at `…/svg`. Every refusal builds nothing (`Err ⇒ no output`).
+- **SVG fallback** (`src/gen-media.ts:136-190`): one SVG is two media items, the SVG and a PNG. Node keeps upstream's fixed
+  `IMG_BROKEN` (`src/core-enums.ts:767`, 100×119, copied to `img-broken.mjs`). With a DOM (`document` and `Image`) the SVG is drawn on a canvas at its own size
+  (`createSvgPngPreview`). **Order**: the build runs first with `IMG_BROKEN`, so Rust's SVG checks decide before anything is rasterized;
+  only an accepted build is followed by the rasterization and a second build. A zero-size or tainted canvas rejects the write with `MEDIA_LOAD`.
+  No option takes a caller-supplied PNG.
+- **sizing** (`src/gen-xml.ts:46-78,593-601`): upstream takes the object's own `w`/`h` as the image size (it never reads the file), the box defaults to that size,
+  the extent becomes the box and `x`/`y` stay. `cover`, `contain` and `crop` use upstream's formulas verbatim (rounded per edge). A falsy `type` records nothing.
+  `sizing.w/h/x/y` accept the same inch/EMU/percent forms as `w`/`h` (negative `x`/`y` refused).
+- **rounding**: boolean only (`INVALID_VALUE` otherwise; upstream treats other types as `false`). `true` is an ellipse, as upstream, not `roundRect`.
+- **Known differences**: (1) a `sizing` whose srcRect would be negative is `UNSUPPORTED_OPTION` at `sizing`: `contain` always, `cover`/`crop` when the box
+  exceeds the image. ooxml-pptx's `PictureCrop` is unsigned, so this needs a signed crop in ooxml-pptx (Open question). (2) A DOM shim in Node rasterizes like a browser.
+  (3) Upstream's `rounding` and `sizing` on a placeholder image are out of scope (`placeholder` stays refused).
+- Background images still refuse SVG (`UNSUPPORTED_OPTION`).

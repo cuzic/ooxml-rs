@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { validatePlan } from './plan-schema-validate.mjs';
 import { createPptxGenJS, PptxGenJSCompatError } from '../src/pptxgenjs/index.mjs';
+import { IMG_BROKEN } from '../src/pptxgenjs/img-broken.mjs';
 
 // plan.rs v1. Every object key is checked on the JSON actually crossing the boundary.
 const color = { rgb: true, scheme: true, alpha: true };
@@ -14,7 +15,8 @@ const link = { url: true, slide: true, tooltip: true };
 const run = { text: true, sz: true, b: true, i: true, u: true, font: true, color, link };
 const shadowBody = { blur: true, distance: true, direction: true, color: { rgb: true }, alpha: true };
 const shape = {
-  kind: true, name: true, media: true, altText: true, rect: { x: true, y: true, cx: true, cy: true },
+  kind: true, name: true, media: true, svg: true, crop: { l: true, t: true, r: true, b: true }, rounding: true,
+  altText: true, rect: { x: true, y: true, cx: true, cy: true },
   rot: true, flipH: true, flipV: true,
   geometry: { preset: true, adj: [[true]] }, textBox: true, placeholder: { type: true, idx: true },
   fill: { none: true, solid: color }, line: { w: true, solid: color, dash: true, head: true, tail: true },
@@ -1704,10 +1706,11 @@ test('addImage refusals record nothing', async () => {
   const slide = pres.addSlide().addImage({ data: png });
   const before = JSON.stringify((await last()).plan);
   const fail = (code, option, input) => assert.throws(() => slide.addImage(input), refusal(code, 'slide.addImage', option));
-  for (const key of ['sizing', 'rounding', 'placeholder', 'svg']) fail('UNSUPPORTED_OPTION', key, { data: png, [key]: 1 });
+  for (const key of ['placeholder', 'svg']) fail('UNSUPPORTED_OPTION', key, { data: png, [key]: 1 });
+  // m1u12: sizing and rounding are supported; their own refusals are in 'addImage sizing and rounding'.
+  fail('INVALID_VALUE', 'sizing', { data: png, sizing: 1 });
+  fail('INVALID_VALUE', 'rounding', { data: png, rounding: 1 });
   fail('UNSUPPORTED_OPTION', 'transparency', { data: png, transparency: 10 });
-  fail('UNSUPPORTED_OPTION', 'data', { data: 'image/svg+xml;base64,PHN2Zy8+' });
-  fail('UNSUPPORTED_OPTION', 'path', { path: 'a/b.svg?x=1' });
   fail('INVALID_VALUE', 'data', {});
   fail('INVALID_VALUE', 'path', { data: png, path: 'a.png' });
   fail('INVALID_VALUE', 'data', { data: 'image/png;base64' });
@@ -1726,6 +1729,131 @@ test('addImage refusals record nothing', async () => {
   fail('INVALID_VALUE', 'shadow.angle', { data: png, shadow: { type: 'outer', angle: 400 } });
   assert.throws(() => slide.addImage(), refusal('INVALID_VALUE', 'slide.addImage', 'data'));
   assert.equal(JSON.stringify((await last()).plan), before);
+});
+
+const svg = 'image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64');
+
+// src/gen-xml.ts:46-78,593-601 (ImageSizingXml), :611 (rounding).
+test('addImage sizing and rounding', async () => {
+  const { pres, last } = mediaFixture();
+  const slide = pres.addSlide();
+  // The image is 2 x 1 inch; the box is the 1 x 1 inch default (w and h of sizing absent: the object's own size).
+  const base = { data: png, w: 2, h: 1 };
+  slide.addImage({ ...base, sizing: { type: 'cover', w: 1, h: 1 } });
+  slide.addImage({ ...base, sizing: { type: 'crop', x: 0.5, y: 0.25, w: 1, h: 0.5 }, rounding: true });
+  slide.addImage({ ...base, sizing: { type: 'contain', w: 1, h: 0.5 }, rounding: false });
+  slide.addImage({ ...base, sizing: { type: 'cover' } });
+  slide.addImage({ ...base, sizing: { type: '' } });
+  slide.addImage({ ...base, sizing: null });
+  slide.addImage({ ...base, sizing: { type: 'cover', w: '50%', h: '100%' } });
+  const [cover, crop, contain, whole, empty, none, percent] = (await last()).plan.slides[0].objects;
+  assert.deepEqual([cover.rect.cx, cover.rect.cy, cover.crop], [914400, 914400, { l: 25000, t: 0, r: 25000, b: 0 }]);
+  assert.equal(cover.rounding, undefined);
+  // crop: l = x / w, r = (w - x - boxW) / w, t = y / h, b = (h - y - boxH) / h
+  assert.deepEqual([crop.rect.cx, crop.rect.cy, crop.crop, crop.rounding], [914400, 457200, { l: 25000, t: 25000, r: 25000, b: 25000 }, true]);
+  // contain with the image's own ratio needs no crop.
+  assert.deepEqual([contain.rect.cx, contain.rect.cy, contain.crop, contain.rounding], [914400, 457200, { l: 0, t: 0, r: 0, b: 0 }, undefined]);
+  // A box without w and h is the object's own size (:594-595).
+  assert.deepEqual([whole.rect.cx, whole.rect.cy, whole.crop], [1828800, 914400, { l: 0, t: 0, r: 0, b: 0 }]);
+  // Without a type nothing is written (:593).
+  for (const o of [empty, none]) assert.deepEqual([o.rect.cx, o.crop], [1828800, undefined]);
+  // Percentages are of the slide (10 x 5.625 inch): 50% = 4572000, 100% = 5143500 -> box is taller than the image.
+  assert.deepEqual([percent.rect.cx, percent.rect.cy], [4572000, 5143500]);
+  assert.equal(percent.crop.t, 0);
+  assert.equal(percent.crop.l, Math.round(1e5 * 0.5 * (1 - 4572000 / (5143500 / 0.5))));
+  // The plan crosses the real schema check in mediaFixture.build.
+  const before = JSON.stringify((await last()).plan);
+  const fail = (code, option, input) => assert.throws(() => slide.addImage({ data: png, w: 2, h: 1, ...input }), refusal(code, 'slide.addImage', option));
+  // contain (and cover or crop with a box larger than the image) needs a negative srcRect, which
+  // ooxml-pptx cannot write (PictureCrop is unsigned).
+  fail('UNSUPPORTED_OPTION', 'sizing', { sizing: { type: 'contain', w: 1, h: 1 } });
+  fail('UNSUPPORTED_OPTION', 'sizing', { sizing: { type: 'crop', x: 0, y: 0, w: 3, h: 1 } });
+  fail('INVALID_VALUE', 'sizing.type', { sizing: { type: 'zoom' } });
+  fail('INVALID_VALUE', 'sizing.w', { sizing: { type: 'cover', w: 'x' } });
+  fail('INVALID_VALUE', 'sizing.x', { sizing: { type: 'crop', x: -1, w: 1, h: 1 } });
+  fail('UNSUPPORTED_OPTION', 'sizing.z', { sizing: { type: 'cover', z: 1 } });
+  fail('INVALID_VALUE', 'sizing', { sizing: [] });
+  fail('INVALID_VALUE', 'rounding', { rounding: 'yes' });
+  assert.equal(JSON.stringify((await last()).plan), before);
+});
+
+// src/gen-objects.ts:419-433,462-486; src/gen-media.ts:136-190; src/core-enums.ts:767.
+test('addImage svg records the svg and its PNG fallback', async () => {
+  const { pres, last } = mediaFixture();
+  const slide = pres.addSlide();
+  slide.addImage({ data: svg, x: 1, y: 1, w: 2, h: 2, altText: 'Vector', rounding: true, sizing: { type: 'cover', w: 1, h: 1 } });
+  slide.addImage({ data: svg });
+  slide.addImage({ data: png });
+  const { plan, media } = await last();
+  const [first, second, third] = plan.slides[0].objects;
+  const bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
+  // One svg item and one fallback per distinct svg; no upstream-style duplicate of the PNG.
+  assert.deepEqual(plan.media, [
+    { kind: 'svg', len: bytes.length }, { kind: 'png', len: IMG_BROKEN.length }, { kind: 'png', len: Buffer.from(PNG, 'base64').length },
+  ]);
+  assert.deepEqual([first.svg, first.media, second.svg, second.media, third.svg, third.media], [0, 1, 0, 1, undefined, 2]);
+  assert.equal(first.rounding, true);
+  assert.deepEqual(Buffer.from(media), Buffer.concat([bytes, IMG_BROKEN, Buffer.from(PNG, 'base64')]));
+  // The fixed upstream PNG: 100 x 119.
+  assert.deepEqual([...IMG_BROKEN.slice(0, 8)], [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+  assert.deepEqual([new DataView(IMG_BROKEN.buffer).getUint32(16), new DataView(IMG_BROKEN.buffer).getUint32(20)], [100, 119]);
+  // path form: the extension decides (src/gen-objects.ts:407-417).
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-svg-'));
+  try {
+    const file = join(dir, 'a.SVG');
+    await writeFile(file, bytes);
+    const again = mediaFixture();
+    again.pres.addSlide().addImage({ path: file });
+    const call = await again.last();
+    assert.deepEqual(call.plan.media.map(m => m.kind), ['svg', 'png']);
+    assert.equal(call.plan.slides[0].objects[0].altText, file);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('addImage svg is rasterized only after the build accepted it, and only with a DOM', async t => {
+  const rendered = [];
+  globalThis.Image = class {
+    width = 10; height = 20;
+    set src(value) { rendered.push(value); queueMicrotask(() => this.onload()); }
+  };
+  globalThis.document = { createElement: () => ({ getContext: () => ({ drawImage() {} }), toDataURL: type => (rendered.push(type), 'data:image/png;base64,' + PNG) }) };
+  t.after(() => { delete globalThis.Image; delete globalThis.document; });
+  const calls = [];
+  let refuse = false;
+  const PptxGenJS = createPptxGenJS({
+    blankDeckInfo,
+    build(base, json, compressed, media) {
+      calls.push({ plan: JSON.parse(json), media });
+      if (refuse) throw Object.assign(new Error('refused'), { code: 'UnsupportedImage', path: '/slides/0/objects/0/svg' });
+      return Uint8Array.of(1);
+    },
+  }, () => new Date(0));
+  const pres = new PptxGenJS();
+  pres.addSlide().addImage({ data: svg });
+  // Rust refuses first: nothing is rendered, and there is no second build.
+  refuse = true;
+  await assert.rejects(pres.write('uint8array'), e => e.code === 'BUILD' && e.rustCode === 'UnsupportedImage');
+  assert.equal(rendered.length, 0);
+  assert.equal(calls.length, 1);
+  // Accepted: the second build carries the rendered PNG in place of IMG_BROKEN.
+  refuse = false;
+  calls.length = 0;
+  await pres.write('uint8array');
+  assert.equal(calls.length, 2);
+  assert.ok(rendered[0].startsWith('data:image/svg+xml;base64,'));
+  assert.deepEqual(calls[0].plan.media[1], { kind: 'png', len: IMG_BROKEN.length });
+  assert.deepEqual(calls[1].plan.media[1], { kind: 'png', len: Buffer.from(PNG, 'base64').length });
+  assert.deepEqual(Buffer.from(calls[1].media).subarray(-Buffer.from(PNG, 'base64').length), Buffer.from(PNG, 'base64'));
+});
+
+test('addImage svg keeps IMG_BROKEN without a DOM (Node)', async () => {
+  const { pres, calls, last } = mediaFixture();
+  pres.addSlide().addImage({ data: svg });
+  await last();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(Buffer.from(calls[0].media).subarray(-IMG_BROKEN.length), Buffer.from(IMG_BROKEN));
 });
 
 test('slide background image', async () => {

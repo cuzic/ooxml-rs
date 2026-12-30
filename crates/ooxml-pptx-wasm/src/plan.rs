@@ -95,7 +95,7 @@ pub const MAX_MEDIA: i64 = 16 * 1024 * 1024;
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
-pub enum MediaKind { Png, Jpeg, Gif }
+pub enum MediaKind { Png, Jpeg, Gif, Svg }
 
 impl MediaKind {
     /// Magic number of the declared kind (ADR-0037 §2).
@@ -104,6 +104,8 @@ impl MediaKind {
             Self::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
             Self::Jpeg => bytes.starts_with(b"\xff\xd8\xff"),
             Self::Gif => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+            // SVG has no magic number; ooxml-pptx refuses DTDs and external references at apply time.
+            Self::Svg => std::str::from_utf8(bytes).is_ok(),
         }
     }
 }
@@ -277,11 +279,28 @@ pub struct Shape {
     pub link: Option<Link>,
     pub shadow: Option<Shadow>,
     pub media: Option<usize>,
+    /// Picture only: media index of the SVG source; `media` is then its PNG fallback.
+    pub svg: Option<usize>,
+    /// Picture only: `a:srcRect` in thousandths of a percent (ADR-0037 M1 unit 12).
+    pub crop: Option<Crop>,
+    /// Picture only: clip to an ellipse (PptxGenJS `rounding`).
+    pub rounding: Option<bool>,
     pub alt_text: Option<String>,
     #[serde(default)]
     pub body: Body,
     #[serde(default)]
     pub paragraphs: Vec<Paragraph>,
+}
+
+/// Per-edge crop; each edge is below 100000 and opposite edges sum to less (checked in `validate_picture`).
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Crop {
+    pub l: Number<0, 99999>,
+    pub t: Number<0, 99999>,
+    pub r: Number<0, 99999>,
+    pub b: Number<0, 99999>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]

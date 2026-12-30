@@ -84,3 +84,32 @@ export function sniffKind(bytes) {
   if (starts(0x47, 0x49, 0x46, 0x38) && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) return 'gif';
   return undefined;
 }
+
+// Upstream rasterizes in browsers only; in Node it keeps IMG_BROKEN (src/gen-media.ts:136-148).
+// Ours asks for a DOM instead of for "not Node", so a DOM shim in Node counts as a browser.
+export const canRasterize = () => typeof document !== 'undefined' && typeof Image !== 'undefined';
+
+// src/gen-media.ts:157-190 createSvgPngPreview: draw the SVG at its own size on a canvas and
+// take a PNG. A zero size or a tainted canvas fails, and so does the write
+// (upstream also rejects after substituting IMG_BROKEN).
+export async function rasterizeSvg(svg, source) {
+  let binary = '';
+  for (let i = 0; i < svg.length; i += 0x8000) binary += String.fromCharCode(...svg.subarray(i, i + 0x8000));
+  try {
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error('image.onerror'));
+      image.src = 'data:image/svg+xml;base64,' + btoa(binary);
+    });
+    if (image.width + image.height === 0) throw new Error('h/w=0');
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    canvas.getContext('2d').drawImage(image, 0, 0);
+    const url = canvas.toDataURL('image/png');
+    return Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), c => c.charCodeAt(0));
+  } catch (cause) {
+    throw failed(source, cause);
+  }
+}
