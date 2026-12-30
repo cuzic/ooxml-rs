@@ -472,7 +472,7 @@ values), so:
   allowed); every cell write raises `AttributeError` as upstream's read-only cells do, and
   `wb.save` raises `TypeError("Workbook is read-only")` as upstream. `write_only=True` on
   `Workbook`: `UnsupportedFeatureError` (Q2). `keep_vba`, `keep_links`: accepted and ignored
-  (ooxml-rs keeps everything). `rich_text=True`: `UnsupportedFeatureError` in M1.
+  (ooxml-rs keeps everything). `rich_text=True`: `UnsupportedFeatureError` in M1 (implemented in M3 RT, see its note).
 - **File-like objects:** `load_workbook(f)` and `wb.save(f)` accept a path or a binary file-like
   object as upstream; file-like objects go through the native `from_bytes`/`to_bytes`.
 - **Unsupported submodules:** the layer ships a module object for every public upstream
@@ -612,7 +612,20 @@ fields; a difference without an entry is a harness `fail`.
 | Upstream documentation examples using features outside M1: `Workbook.template`, `Workbook.iso_dates` (u04, u10) | work | `UnsupportedFeatureError`, nothing changed | § 6 fail closed; candidates for M2 |
 | `NamedStyle(name="X")` added when a style `"x"` exists (N) | accepted (names compared exactly) | `ValueError` ("exists already"), nothing changed | the registry folds case, as Excel does (ADR-0024 note "Three ops", (b)) |
 | A `NamedStyle` changed after `add_named_style` (`ns.font = …`) (N) | the change reaches the saved style | `UnsupportedFeatureError` | a named style is written when added (a snapshot, as row 3b) |
+| `insert_rows`/`delete_rows`/… on a sheet with a hyperlink (H, c82) | the link stays at the `ref` fixed when it was assigned (`worksheet/_writer.py`) | the link moves with its cell | owner decision 4 of 2026-12-27: the native keeps links with their cells (ADR-0018) |
+| `cell.hyperlink = x` on a merged range's non-anchor cell, or inside a multi-cell link `ref` (H, `test_openpyxl_compat_h.py`) | `AttributeError` (`MergedCell`) / the link is added over the range | `RefusedError` / `UnsupportedFeatureError`, nothing changed | upstream's `MergedCell` is not a supported write target; the native refuses overlapping links |
+| A `Hyperlink` read back (H, c95) | `id` is the relationship id; a target with `#fragment` stays one `target` | `id` is `None`; a `#fragment` of a URL is `location` (Excel's form); assigning a read link with a URL target and a location writes both | the native model resolves relationships and splits the fragment (ADR-0014 §4); a file target with a location raises `UnsupportedFeatureError` |
+| `cell.hyperlink = "#Sheet2!A1"` (H, c95) | the relationship target is `#Sheet2!A1` | an internal link with `location="Sheet2!A1"`; the empty cell's value is still `"#Sheet2!A1"`; the sheet must exist (`UnknownSheet` otherwise) | the native escapes `#` in a file target, which Excel cannot open; the location is what Excel opens |
+| `cell.hyperlink = "#"` or `"#…"` that is not a formula reference (`"#Sheet 2!A1"`) (H) | written as the relationship target | `InvalidInputError` (`InvalidFormula`), nothing changed | the location is parsed as a reference (`check_location`); Excel cannot open such a link either |
+| A replaced or removed external link (H) | the saved file has no relationship for it | the relationship stays in the sheet's `.rels` (several links may share it) | ADR-0014 §4: relationships are not deleted; Excel drops the unused one at its next save |
 | `cell.style` on a cell whose `xfId` names no `cellStyle` (N) | `"Normal"` or the index's fallback | `UnsupportedFeatureError` | the layer does not guess a name (§ 6) |
+| `CellRichText` with an empty string, or no element (RT, c91) | written (`<t/>`, `<is/>`) | `RefusedError` (`InvalidInputError`), nothing changed | the native refuses an empty run and an empty rich string, as Excel does |
+| A control character inside a `CellRichText` string (RT) | written raw (an invalid file) | escaped as `_x0001_` | the native string writer; upstream's `cell.value` check (`IllegalCharacterError`) does not apply to rich text either |
+| `InlineFont(outline=…)`, `shadow=…`, or `strike`/`condense`/`extend` = `False` (written as `val="0"`); a number inside a `CellRichText` (RT) | written (the number is not: `to_tree` fails) | `UnsupportedFeatureError`, nothing changed | the native run font has no `outline`/`shadow` and writes no `val="0"` (as `Font(bold=False)`, #873) |
+| `b=False` or `i=False` of an `InlineFont` (RT) | not written (upstream's `b`, `i` default to `False`) | not written | the same file; an explicit `False` reads back as an unset field, both read `False` |
+| A `CellRichText`, `TextBlock` or `InlineFont` changed after the cell was assigned (RT; the documentation's `rich_string1[3].text = "fun"` is before the assignment) | the change reaches the saved file | the file keeps the value as assigned; the session still reads the same object, so it then disagrees with the file | the rule of § "M2 scope" row 3b: the write is one native call at the assignment |
+| A structural edit (`insert_rows` …) after a `CellRichText` assignment (RT, c93) | the moved cell reads the same `CellRichText` | the sheet's record is dropped, so the moved cell reads its plain text until a reload with `rich_text=True` | the layer's record is by coordinate and is not moved (§ "M3 scope" row 4) |
+| Rich runs of a file the loader reads with `rich_text=True` (RT) | `b="0"`, `i="0"` read as `False`, an absent flag as `False` | the same; `outline`/`shadow` read `True` when present, `strike`, `condense`, `extend` `True` or `None` (`val="0"` reads as absent) | `declared_rich_text` reads presence, not `val` |
 | A `Comment` changed after `cell.comment = c` (`c.text = …`, `c.width = …`) (CM, c86) | the cell holds the same object: the save writes the change | the note is written at the assignment; the change does not reach the file | a snapshot, the rule of § "M2 scope" row 3b; assign again to change it |
 | `ws["A1"].comment is c` after `ws["A1"].comment = c` (CM, u26) | `True` (the cell holds `c`) | `False`: every read of `cell.comment` builds a new `Comment` from the file | no object is kept for a note; `==` (text and author) holds |
 | `.width`/`.height` of a comment read from a file (CM) | `144` / `79` (the dimensions are lost upon reading, the page says so) | the size its VML shape declares in px (the default only when it declares none) | the native reads the shape; a script that wrote a size reads it back |
@@ -878,6 +891,28 @@ texts are kept below for the record.
   formula; a missing name is a no-op). `NameEdit` gained `hidden: Option<bool>` (no new op kind; the `Names` op
   records it). Deleting a name that is not there raises `KeyError`, as the upstream dict does. Differences are
   in § 10 (c87-c90, u30-u34).
+
+- **M3 RT (rich text).** `from openpyxl.cell.rich_text import CellRichText, TextBlock` and
+  `from openpyxl.cell.text import InlineFont` (defined in `_rich.py`; `cell/` imports `_core`, so the
+  submodules re-export). `CellRichText` is upstream's list subclass; `TextBlock` and `InlineFont` check their
+  fields as upstream. `cell.value = CellRichText(...)` and `ws.append([... CellRichText ...])` make one native
+  call `set_rich_text(sheet, cell, runs)`; `load_workbook(rich_text=True)` reads the cells that have runs
+  through `rich_text(sheet, ref)` (one call per range read, so `iter_rows` stays chunked) and returns a
+  `CellRichText`, or the string when there is a single run with no font (the loader's rule,
+  `reader/strings.py`). Rust: `CellMut::set_rich_string_declared`, `CellCall::RichStringDeclared`
+  (a content op: the rules of `RichString`, so `CellCall` gets one more variant and
+  `Lit::RichDecl` in oracle 1 and the POI generator), `Journal::set_rich_string_declared` and
+  `Journal::declared_rich_text(sheet, range)`; a run's `RichRun` carries the `DeclaredFont::fields` bits, so a
+  run writes `sz`, `rFont`, `condense`, `extend` only when declared (a run with no font has no `rPr`, an empty
+  `InlineFont()` has an empty one, as upstream). The session's record is `Worksheet._rich`
+  (coordinate to the assigned object): dropped by a later value write to the cell (assignment, `append`), an
+  array-formula write and a structural edit (the sheet); `merge_cells` drops the covered cells' records and keeps
+  the anchor's; a style write and a rename keep it. The record is dropped only after the native call succeeds (a refused
+  edit keeps it, review m3); `copy_worksheet` deep-copies it to the new sheet (m4). With `rich_text=True`, a cell whose
+  run font the native cannot read (an `rPr` child it has no field for) reads as its plain text, and the other cells of
+  the range still read as rich (m2; upstream reads any `rPr`; the retry is one call per cell, only on that error).
+  `move_range` (unit 8) must clear it as a structural edit.
+  Known differences are in § 10.
 
 - **M3 CF (conditional formatting).** `ws.conditional_formatting` is a live view (`formatting/formatting.py`: `add`,
   iteration, `[range]`, `len`, `bool`; `del` is unsupported); `ooxml_rs.openpyxl.formatting.rule` has upstream's `Rule`,

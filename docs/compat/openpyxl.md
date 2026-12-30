@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=89, known=46, unsupported=1, fail=0 (total 136)
+pass=90, known=43, unsupported=1, fail=0 (total 134)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -93,6 +93,10 @@ pass=89, known=46, unsupported=1, fail=0 (total 136)
 | c76_array_write_basic | pass |  |
 | c77_array_write_over_constants | known | the constant in A2 is stripped from the file: B1 and B2, the array's inputs, were written first, so the save strips the new array's result range (ADR-0039 secti |
 | c78_array_write_anchor_not_first | known | an ArrayFormula whose anchor is not the first cell of its ref is refused (ADR-0039 section 10); upstream writes it as given |
+| c79_hyperlink_external | pass |  |
+| c80_hyperlink_internal | pass |  |
+| c81_hyperlink_replace_remove | pass |  |
+| c82_hyperlink_insert_rows | known | insert_rows moves the link with its cell in ooxml-rs; upstream leaves the link at the ref fixed at the assignment, and its loader then writes the target into th |
 | c83_comment_assign_read | pass |  |
 | c84_comment_loaded_threaded_fixture | known | a loaded note's box keeps the size its shape declares (ooxml-rs edits only the touched note); upstream rewrites every loaded comment at the default 144 x 79. A  |
 | c85_comment_merged_non_anchor | known | a comment on a non-anchor cell of a merged range is refused (RefusedError); upstream raises AttributeError (MergedCell.comment is a class attribute) |
@@ -101,6 +105,11 @@ pass=89, known=46, unsupported=1, fail=0 (total 136)
 | c88_names_sheet_scope | known | a workbook-level name that points at a removed sheet is rewritten to #REF! (owner decision 4: references are rewritten on sheet deletion); upstream keeps the st |
 | c89_names_read_back | pass |  |
 | c90_names_refusals | known | a built-in `_xlnm.*` name, an invalid name, a DefinedName attribute the native cannot write, a missing attr_text and a name differing only in case are refused;  |
+| c91_rich_text_write_read | pass |  |
+| c92_rich_text_rewrite | pass |  |
+| c93_rich_text_structural | known | a structural edit drops the layer's record of the sheet's CellRichText cells (the native moves the cell, the layer does not move its record), so the moved cell  |
+| c94_rich_text_fixture | pass |  |
+| c95_hyperlink_hash_forms | known | '#Sheet2!A1' is an internal link with a location, and a URL's '#fragment' is split into location (Excel's form); upstream writes one relationship target (ADR-00 |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
@@ -135,22 +144,17 @@ pass=89, known=46, unsupported=1, fail=0 (total 136)
 | u32_defined_names_create_global | pass |  |
 | u33_defined_names_create_sheet | pass |  |
 | u34_defined_names_dynamic | unsupported | Worksheet.print_area (assignment) is not supported by ooxml_rs.openpyxl (M1) |
-| u45_formatting_rule_syntax | pass |  |
-| u46_formatting_colorscale_full | pass |  |
-| u47_formatting_colorscale_rule | pass |  |
-| u48_formatting_iconset_full | pass |  |
-| u49_formatting_iconset_rule | pass |  |
-| u50_formatting_databar_full | pass |  |
-| u51_formatting_databar_rule | pass |  |
-| u52_formatting_standard | known | as c100: an explicit solid dxf fill reads back with fill_type None (ADR-0039 M3 CF, § 10) |
-| u53_formatting_entire_rows | pass |  |
-| u54_formatting_contains_text | pass |  |
+| u35_rich_text_intro | pass |  |
+| u36_rich_text_from_font | pass |  |
+| u37_rich_text_reusable_fonts | pass |  |
+| u38_rich_text_whitespace_edit | pass |  |
+| u39_rich_text_assignment | pass |  |
 
 ## Supported attributes (M1, unit C1)
 
 | class | attributes |
 | --- | --- |
 | Workbook | `active`, `add_named_style`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `defined_names`, `index`, `move_sheet`, `named_styles`, `read_only`, `remove`, `save`, `sheetnames`, `style_names`, `worksheets` |
-| Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `append`, `cell`, `column_dimensions`, `columns`, `conditional_formatting`, `defined_names`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
-| Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `comment`, `coordinate`, `data_type`, `fill`, `font`, `is_date`, `number_format`, `parent`, `protection`, `row`, `style`, `value` |
+| Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `append`, `cell`, `column_dimensions`, `columns`, `defined_names`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
+| Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `comment`, `coordinate`, `data_type`, `fill`, `font`, `hyperlink`, `is_date`, `number_format`, `parent`, `protection`, `row`, `style`, `value` |
 | module | `load_workbook` |

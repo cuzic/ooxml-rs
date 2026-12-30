@@ -2,7 +2,7 @@
 //! represent is the string `"not_expressible"`; a missing cell is `None`.
 
 use ooxml_xlsx::{
-    Alignment, Border, CellStyleRead, Color, DeclaredFlags, DECLARED_FONT_NAME, DECLARED_FONT_SIZE, DeclaredFont, Fill, Gradient, GroupRead, Side,
+    Alignment, Border, CellStyleRead, Color, DeclaredFlags, DECLARED_FONT_NAME, DECLARED_FONT_OUTLINE, DECLARED_FONT_SHADOW, DECLARED_FONT_SIZE, DeclaredFont, Fill, Gradient, GroupRead, Side,
     Underline, VertAlign,
 };
 use pyo3::prelude::*;
@@ -139,4 +139,15 @@ pub fn to_py<'py>(py: Python<'py>, s: &Option<CellStyleRead>) -> PyResult<Bound<
         Ok(d.into_any())
     })?)?;
     Ok(d.into_any())
+}
+
+// ADR-0039 M3 RT: a rich-text run's font as written: what it declares, as `cell_styles`' font dict
+// (a boolean the run does not declare is `None`; one it declares is `True`, as `DeclaredFont` cannot say `val="0"`).
+pub(crate) fn declared_font_dict<'py>(py: Python<'py>, f: &DeclaredFont) -> PyResult<Bound<'py, PyAny>> {
+    let on = |b: bool| b.then_some(true);
+    let mut flags = DeclaredFlags::default();
+    (flags.bold, flags.italic, flags.strike) = (on(f.font.bold), on(f.font.italic), on(f.font.strike));
+    (flags.condense, flags.extend) = (on(f.font.condense), on(f.font.extend));
+    (flags.outline, flags.shadow) = (on(f.fields & DECLARED_FONT_OUTLINE != 0), on(f.fields & DECLARED_FONT_SHADOW != 0));
+    font(py, f, &flags)
 }

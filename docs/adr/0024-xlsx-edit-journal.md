@@ -1599,6 +1599,12 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   of a call stay accepted, `truncate` drops the records past its cut, and a call below the commit
   mark no longer matters. The ledger's "not applicable" item for `TruncateInsideCall` is now a real
   check (`truncate_inside_a_multi_op_call_is_refused`).
+- **One op for ADR-0039 M3 RT: `set_rich_string_declared` (2026-12-30).** Part A
+  `CellMut::set_rich_string_declared(&[(Option<DeclaredFont>, &str)])` writes a rich string whose runs
+  carry only the declared run-font fields (G-W5 `DeclaredFont`); Journal op `CellCall::RichStringDeclared`.
+  It is a content op, unconditional full, with the same rules as `RichString` (§4.1, N1): `fields()` =
+  CONTENT, replay re-runs the Part A method, oracle 1 and POI draw it. Reads use `declared_rich_text`.
+
 - **Three ops for ADR-0039 M2: row/column style, named-style add, static array write (2026-12-29;
   revised after `0024-opus-review-m2ops-round1.md`).**
   ADR-0039 § "M2 scope" units 6 (D), 7 (N) and 9 (A-write) each need an op the Journal does not
@@ -1891,7 +1897,7 @@ API of native callers that want today's behaviour.
 
 | Class | Ops (sequential API on `main` = part A) | Key / ordering |
 |---|---|---|
-| Cell content | `set_number`, `set_string(_inline)`, `set_rich_string`, `set_bool`, `set_error`, `set_datetime`, `set_formula`, `set_dynamic_formula`, `remove_formula`, `write_cells` (one op per cell) | `(SheetId, RowId, ColId, Content)` |
+| Cell content | `set_number`, `set_string(_inline)`, `set_rich_string`, `set_rich_string_declared`, `set_bool`, `set_error`, `set_datetime`, `set_formula`, `set_dynamic_formula`, `remove_formula`, `write_cells` (one op per cell) | `(SheetId, RowId, ColId, Content)` |
 | Cell style patch | `set_format`, `set_num_format`, `set_font`, `set_fill`, `set_border`, `set_style_index`, `set_named_style`; the style half of `*_with_format` and of `set_datetime` (`EnsureDate`) | `(SheetId, RowId, ColId, Style(group))`, one key per style group the patch sets (§4.3) |
 | Row / column property | `set_row_height`, `set_row_hidden`, `set_row_outline`, `set_column_width`, `set_column_hidden`, `set_column_outline` | `(SheetId, RowId \| ColId, Prop)` |
 | **Barrier** (ordered) | merges (`merge`, `merge_clearing`, `unmerge`), hyperlinks, validations, conditional formats, autofilter, sparklines, notes, threaded comments, images, tables, breaks, panes, sheet view/state/protection, workbook protection, `add_differential_format`, `set_calc_policy` | `seq`; ids anchor ranges (§5.4) |
@@ -3462,7 +3468,7 @@ condition; it is tested, not argued (Test oracles 1, 9).
 
 | Kind | Ops | Reads the current content? |
 |---|---|---|
-| unconditional full | `set_number`, `set_string(_inline)`, `set_rich_string`, `set_bool`, `set_error`, `set_formula`, `set_dynamic_formula`, `write_cells` `Number`/`String`/`Formula` | no |
+| unconditional full | `set_number`, `set_string(_inline)`, `set_rich_string`, `set_rich_string_declared`, `set_bool`, `set_error`, `set_formula`, `set_dynamic_formula`, `write_cells` `Number`/`String`/`Formula` | no |
 | conditional | `remove_formula`, `write_cells` `RemoveFormula` (a cell without a formula is left alone, `worksheet.rs`); P1 (a missing cell is left alone) | yes (P1: whether the cell exists) |
 | two-half (not folded) | `set_datetime`, `*_with_format`: content and style request in one sequential call | its style half may (`EnsureDate`) |
 

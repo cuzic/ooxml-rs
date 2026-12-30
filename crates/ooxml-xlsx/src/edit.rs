@@ -2312,6 +2312,7 @@ mod tests {
                 (sheet, at("E1"), CellOp::InlineRich(vec![crate::registry::strings::RichRun {
                     font: None,
                     escaped: "rich".into(),
+                    fields: u8::MAX,
                 }]), Extra::default()),
             ]
         };
@@ -2908,10 +2909,12 @@ mod tests {
             PlannedRichRun {
                 font: Some(bold.clone()),
                 escaped: "ab".into(),
+                fields: u8::MAX,
             },
             PlannedRichRun {
                 font: None,
                 escaped: "c".into(),
+                fields: u8::MAX,
             },
         ];
         wb.edit_cell(sheet, at("A1"), CellOp::InlineRich(runs.clone()))
@@ -2927,6 +2930,7 @@ mod tests {
         let other = vec![PlannedRichRun {
             font: None,
             escaped: "abc".into(),
+            fields: u8::MAX,
         }];
         let t = single(report_of(
             &wb,
@@ -2945,10 +2949,12 @@ mod tests {
             PlannedRichRun {
                 font: Some(italic),
                 escaped: "ab".into(),
+                fields: u8::MAX,
             },
             PlannedRichRun {
                 font: None,
                 escaped: "c".into(),
+                fields: u8::MAX,
             },
         ];
         let t = single(report_of(
@@ -2980,10 +2986,12 @@ mod tests {
             PlannedRichRun {
                 font: None,
                 escaped: crate::escape::encode("x\x01y").into_owned(),
+                fields: u8::MAX,
             },
             PlannedRichRun {
                 font: None,
                 escaped: crate::escape::encode("_x0001_").into_owned(),
+                fields: u8::MAX,
             },
         ];
         wb.edit_cell(sheet, at("A1"), CellOp::InlineRich(runs.clone()))
@@ -3002,10 +3010,12 @@ mod tests {
             PlannedRichRun {
                 font: None,
                 escaped: crate::escape::encode("x\x01y").into_owned(),
+                fields: u8::MAX,
             },
             PlannedRichRun {
                 font: None,
                 escaped: "_x0001_".into(),
+                fields: u8::MAX,
             },
         ];
         let t = single(report_of(
@@ -3489,6 +3499,7 @@ mod tests {
                 CellOp::InlineRich(vec![PlannedRichRun {
                     font: None,
                     escaped: "r".into(),
+                    fields: u8::MAX,
                 }]),
                 Extra::default(),
                 "B6",
