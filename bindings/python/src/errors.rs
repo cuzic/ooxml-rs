@@ -87,6 +87,7 @@ static TABLE: &[((&str, &str), Category)] = &[
     (("core", "PackageTooLarge"), Category::MalformedFile),
     // --- xlsx ---
     (("xlsx", "InvalidStructuralBand"), Category::InvalidInput),
+    (("xlsx", "MoveRefused"), Category::Refused),
     (("xlsx", "ShiftOffSheet"), Category::Refused),
     (("xlsx", "StructureBlocked"), Category::Refused),
     (("xlsx", "ObjectInDeletedRange"), Category::Refused),

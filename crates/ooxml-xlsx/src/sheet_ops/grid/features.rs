@@ -202,6 +202,8 @@ struct Site<'a> {
     filter: Option<CellRange>,
     breaks: Option<Axis>,
     in_alternate_content: bool,
+    /// Under a list data validation (rule I does not apply to its source, ADR-0041 § 2.1).
+    list_dv: bool,
 }
 
 /// This bounded L46 rewrite keeps the existing text link's single-cell form.
@@ -225,7 +227,7 @@ fn surviving_absolute_text_link(before: &str, after: &str) -> bool {
 
 impl Planner<'_, '_> {
     fn own(&self) -> bool {
-        self.sheet == Some(self.ctx.edited) && self.kind == PartKind::Worksheet
+        self.ctx.mv.is_none() && self.sheet == Some(self.ctx.edited) && self.kind == PartKind::Worksheet
     }
 
     fn blocked(&self, what: &str) -> Error {
@@ -327,7 +329,7 @@ impl Planner<'_, '_> {
         }
         names.push((ns.into(), local.into()));
         site.in_alternate_content |= ns == MC && local == "AlternateContent";
-        if local == "worksheetSource" {
+        if local == "worksheetSource" && self.ctx.mv.is_none() {
             self.pivot_source(node, path, names)?;
         }
         if node.is(tag("ext")) {
@@ -357,6 +359,9 @@ impl Planner<'_, '_> {
                 "colBreaks" => Some(Axis::Column),
                 _ => site.breaks,
             };
+        }
+        if local == "dataValidation" && (ns == crate::SML_NS || ns == NS_X14) {
+            site.list_dv = node.attr(attr("type")) == Some("list");
         }
         let sqref = node
             .attr(attr("sqref"))
@@ -530,10 +535,13 @@ impl Planner<'_, '_> {
 
     fn chart_formula(&mut self, node: &RawNode, before: &str) -> Result<()> {
         let local = node.name().local();
-        let Some(after) = self
-            .ctx
-            .rewrite_formula(before, None, None, self.part, local, true)?
-        else {
+        let rewritten = if self.ctx.mv.is_some() {
+            self.rewrite_move(47, local, before, None, true, false)?
+        } else {
+            self.ctx
+                .rewrite_formula(before, None, None, self.part, local, true)?
+        };
+        let Some(after) = rewritten else {
             return Ok(());
         };
         let refuse = || Error::UnrewritableReference {
@@ -581,6 +589,9 @@ impl Planner<'_, '_> {
         site: Site<'_>,
     ) -> Result<Rewrite> {
         let local = node.name().local();
+        if let Some(mv) = self.ctx.mv {
+            return self.value_move(mv, node, row, name, before, site);
+        }
         let band = self.ctx.band;
         let map = |e| rewrite_error(e, self.part, local);
         if row.syntax == Syntax::Formula {
@@ -778,6 +789,80 @@ impl Planner<'_, '_> {
             }
             _ => Ok(Rewrite::Keep),
         }
+    }
+
+    /// ADR-0041 § 2.2: what a move does at `row`.
+    fn value_move(
+        &self,
+        mv: &super::move_ref::MoveSpec,
+        node: &RawNode,
+        row: &locations::Location,
+        name: Option<&str>,
+        before: &str,
+        site: Site<'_>,
+    ) -> Result<Rewrite> {
+        use locations::MoveRule;
+        let local = node.name().local();
+        match row.move_rule() {
+            MoveRule::Rewrite | MoveRule::Refuse => {
+                if before.is_empty() || name == Some("val") && node.attr(attr("type")) != Some("formula") {
+                    return Ok(Rewrite::Keep);
+                }
+                let own = self.sheet.filter(|_| row.id != 21);
+                let intersection = matches!(row.id, 17 | 19 | 20 | 37) && !site.list_dv;
+                let Some(after) = self.rewrite_move(row.id, local, before, own, false, intersection)? else {
+                    return Ok(Rewrite::Keep);
+                };
+                if row.move_rule() == MoveRule::Refuse {
+                    return Err(self.blocked(local));
+                }
+                Ok(Rewrite::New(after))
+            }
+            MoveRule::Attr => {
+                // L50, L53: a source range of a pivot cache on the moved sheet
+                let sheet = node.attr(attr("sheet"));
+                if sheet.and_then(|s| self.ctx.sheet(s)) != Some(self.ctx.edited) {
+                    return Ok(Rewrite::Keep);
+                }
+                let range = CellRange::parse(before)?;
+                let refuse = || Error::MoveRefused {
+                    reason: crate::MoveReason::AttributeRef(format!("L{} {} {local}@{}: {before}", row.id, self.part, name.unwrap_or("ref"))),
+                };
+                match mv.classify(super::move_ref::Blk::of(range)) {
+                    super::move_ref::Class::Unchanged => Ok(Rewrite::Keep),
+                    super::move_ref::Class::Follow => {
+                        let to = |at: CellIndex| CellIndex {
+                            row: (i64::from(at.row) + mv.dr) as u32,
+                            col: (i64::from(at.col) + mv.dc) as u32,
+                        };
+                        Ok(Rewrite::New(CellRange { first: to(range.first), last: to(range.last) }.to_string()))
+                    }
+                    _ => Err(refuse()),
+                }
+            }
+            MoveRule::Keep => Ok(Rewrite::Keep),
+        }
+    }
+
+    /// One formula text of a place under a move: § 2.1 with rule I where `intersection`.
+    fn rewrite_move(
+        &self,
+        row: u8,
+        place: &str,
+        text: &str,
+        own: Option<usize>,
+        chart: bool,
+        intersection: bool,
+    ) -> Result<Option<String>> {
+        let mv = self.ctx.mv.expect("a move");
+        let applies = |prefix: &Prefix| match prefix {
+            Prefix::None => own == Some(self.ctx.edited),
+            Prefix::Sheet(sheet) => self.ctx.sheet(sheet) == Some(self.ctx.edited),
+            _ => false,
+        };
+        super::move_ref::Rewriter { spec: mv, applies: &applies, intersection, chart, name: false, moved: None }
+            .rewrite(text)
+            .map_err(|e| e.at(row, self.part, place))
     }
 
     fn clamp(&self, old: CellIndex) -> CellIndex {
@@ -982,7 +1067,7 @@ pub(super) fn plan(
         chart_edits: Vec::new(),
         removed_cf_links: HashSet::new(),
     };
-    if sheet == ctx.edited {
+    if sheet == ctx.edited && ctx.mv.is_none() {
         let band = ctx.band;
         for cf in doc.root().elements().filter(|node| node.is(Cf::QNAME)) {
             let Some(sqref) = cf.attr(attr("sqref")) else {
@@ -1017,13 +1102,18 @@ pub(super) fn objects(
     change: &mut Change,
     report: &mut StructuralEditReport,
 ) -> Result<()> {
-    let mut note_patches: BTreeMap<_, _> = crate::comments::plan_note_grid(
-        &mut wb.pkg,
-        part,
-        ctx.band.axis,
-        matches!(ctx.band.shift, Shift::Insert { .. }),
-        |index, what| ctx.band.after(index, what),
-    )?
+    // a move plans its notes itself (`move_range`); the band's note plan does not apply
+    let mut note_patches: BTreeMap<_, _> = if ctx.mv.is_some() {
+        Vec::new()
+    } else {
+        crate::comments::plan_note_grid(
+            &mut wb.pkg,
+            part,
+            ctx.band.axis,
+            matches!(ctx.band.shift, Shift::Insert { .. }),
+            |index, what| ctx.band.after(index, what),
+        )?
+    }
     .into_iter()
     .map(|patch| (patch.part.clone(), patch))
     .collect();
@@ -1064,6 +1154,7 @@ pub(super) fn objects(
         }
     }
     let heights = if !direct_drawings.is_empty()
+        && ctx.mv.is_none()
         && matches!((ctx.band.axis, ctx.band.shift), (Axis::Row, Shift::Delete { .. }))
     {
         RowHeights::read(wb.pkg.xml_part(part)?.root())
@@ -1130,11 +1221,12 @@ pub(super) fn objects(
         };
         let object_kind = if chart { PartKind::Chart } else { kind };
         let move_anchors = own
+            && ctx.mv.is_none()
             && direct_drawings.contains(&name)
             && !shared_objects.contains(&name)
             && doc.root().is(DRAWING_ROOT);
         let note_patch = own.then(|| note_patches.remove(&name)).flatten();
-        if own && !move_anchors {
+        if own && !move_anchors && ctx.mv.is_none() {
             check_object_with_notes(
                 doc.root(),
                 ctx.band,
@@ -1143,7 +1235,7 @@ pub(super) fn objects(
                 note_patch.as_ref().map(|patch| &patch.handled),
             )?;
         }
-        if own {
+        if own && ctx.mv.is_none() {
             let registered_mapping_root = kind == PartKind::SingleXmlCells
                 && doc.root().is(tag("singleXmlCells"))
                 && !shared_objects.contains(&name);
