@@ -69,6 +69,8 @@ pub(crate) struct SideRecord {
     pub(crate) formula_set_changed: bool,
     /// The side's log or calls hold a `set_dynamic_formula`.
     pub(crate) dynamic_formula: bool,
+    /// ADR-0039 A-write, Journal side: the anchors an applied array write of the log targeted.
+    pub(crate) array_anchors: BTreeSet<Cell>,
     /// A structural op ran (none in J1).
     pub(crate) structural_ops: bool,
     /// Journal side: the sheets a structural op moved cells of (the upper bound of the
@@ -139,6 +141,7 @@ impl SideRecord {
             changed: BTreeSet::new(),
             formula_set_changed: false,
             dynamic_formula: false,
+            array_anchors: BTreeSet::new(),
             structural_ops: false,
             structural_sheets: BTreeSet::new(),
             loosened_sheets: BTreeSet::new(),
@@ -1151,7 +1154,15 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
         if rec.side == Who::Journal {
             // the changed set must contain what differs (it feeds C5)
             for at in &differing {
-                if out.raw((i, *at)).is_some() && !rec.changed.contains(&(i, *at)) {
+                // ADR-0039 A-write: an array's result range is covered through its anchor (the C5 corner)
+                // (a non-anchor cell of an array written in this session)
+                let in_array = sh.result_ranges.iter().any(|(a, z)| {
+                    a != at
+                        && (a.row..=z.row).contains(&at.row)
+                        && (a.col..=z.col).contains(&at.col)
+                        && rec.array_anchors.contains(&out.id((i, *a)))
+                });
+                if !in_array && out.raw((i, *at)).is_some() && !rec.changed.contains(&(i, *at)) {
                     return Err(format!(
                         "dimension: sheet {i}: {at} differs from the Base but is not in the changed set"
                     ));
@@ -1176,6 +1187,26 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                 );
                 carries.check(i, bs, sh, out)?;
             }
+            // ADR-0039 A-write: the far corner of the range of an array anchor this
+            // session's write changed (the sequential call extends `dimension` to it)
+            // (an epoch's close carries the mark instead of the changed set: the upper bound
+            // allows every array write's corner, the lower one asks for the changed ones)
+            let corners = |changed_only: bool| -> Vec<CellIndex> {
+                rec.array_anchors
+                    .iter()
+                    .filter(|id| id.0 == i && (!changed_only || rec.changed.contains(id)))
+                    .filter_map(|&id| out.pos(id).map(|(_, at)| at))
+                    .filter_map(|at| sh.result_ranges.iter().find(|(a, _)| *a == at).map(|&(_, b)| b))
+                    .collect()
+            };
+            let array_corners = corners(false);
+            if let Some(out_ref) = sh.dim_ref.as_deref().and_then(|t| CellRange::parse(t).ok()) {
+                for b in corners(true) {
+                    if !out_ref.contains(b) {
+                        return Err(format!("dimension: sheet {i}: {out_ref} does not reach the array range's end {b}"));
+                    }
+                }
+            }
             // Upper bound for a sheet with changed cells (PR #510 nit; the carry check above
             // bounds only the sheets without any): no larger than the Base's range grown by
             // the changed set, the cells that differ and the cells the epochs carried.
@@ -1190,6 +1221,7 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                         .filter(|c| c.0 == i)
                         .filter_map(|&c| out.pos(c).map(|(_, at)| at))
                         .chain(differing.iter().filter_map(|&at| out.pos((i, at)).map(|(_, p)| p)))
+                        .chain(array_corners.iter().copied())
                         .fold(base_ref, |range, at| range.union(at));
                     if !grown.contains(out_ref.first) || !grown.contains(out_ref.last) {
                         return Err(format!(
@@ -1248,9 +1280,17 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     let mut bwb = Workbook::from_bytes(base.bytes.clone()).expect("Base workbook");
     let base_caches = base.caches();
     let kept = out.caches();
+    // ADR-0039 A-write: a constant a new array range covers reads as its cached result
+    let new_member = |c: &Cell| {
+        // (a constant, not a Base result cell: it was there before the array write covered it)
+        out.raw(*c).is_some_and(|o| !o.has_f) && !(base.is_cache_cell(*c) && !base.raw(*c).is_some_and(|b| b.has_f))
+    };
     // half 1: a kept `<v>` is byte-equal to the Base's for that cell id
     clause("cache/half1", || {
         for (c, v) in &kept {
+            if new_member(c) {
+                continue;
+            }
             if base_caches.get(c) != Some(v) {
                 return Err(format!(
                     "cache: sheet {} {}: kept <v> {v:?}, the Base's is {:?}",
@@ -1266,7 +1306,7 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     // formula counts (a kept `<v>` over it is stale); its own style does not
     // (a style-only write exempts the written cell, ADR-0003)
     clause("cache/own", || {
-        for c in kept.keys() {
+        for c in kept.keys().filter(|c| !new_member(c)) {
             if out.content_differs(base, *c, false) {
                 return Err(format!(
                     "cache: sheet {} {}: kept <v> but the cell's own content differs",
@@ -1280,12 +1320,28 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
     // the net content-changed cells (R3's flag clause looks beyond these) and,
     // as walk seeds only, the sensitive style-only ones (#585: a restyled
     // formula whose input changed is stripped, so it raises the flag)
-    let content_changed: BTreeSet<Cell> = cells
+    #[cfg_attr(not(test), allow(unused_mut))]
+    let mut content_changed: BTreeSet<Cell> = cells
         .iter()
         .copied()
         .filter(|c| out.content_differs(base, *c, false))
         .chain(rec.carried_content.iter().copied())
         .collect();
+    // ADR-0039 A-write: the result cells of a content-changed static array (or
+    // data-table) anchor change with it, as the sequential write seeds `anchor..last`
+    let mut results = Vec::new();
+    for c in &content_changed {
+        let Some((sheet, at)) = out.pos(*c) else { continue };
+        let Some(s) = out.sheets.get(&sheet) else { continue };
+        for (a, b) in s.result_ranges.iter().filter(|(a, _)| *a == at) {
+            for row in a.row..=b.row {
+                for col in a.col..=b.col {
+                    results.push(out.id((sheet, CellIndex { row, col })));
+                }
+            }
+        }
+    }
+    content_changed.extend(results);
     let changed: BTreeSet<Cell> = cells
         .into_iter()
         .filter(|c| out.style_seed(base, *c, rec))
@@ -1326,7 +1382,7 @@ pub(crate) fn p_cache(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                 // output's an output one: both become ids
                 let dep = doc.id((si, at));
                 deps_all.insert(dep);
-                if kept.contains_key(&dep) {
+                if kept.contains_key(&dep) && !new_member(&dep) {
                     violation.get_or_insert(format!(
                         "cache: {sheet}!{at} keeps a <v> but {name}!{ypos} changed in content"
                     ));
@@ -1518,6 +1574,28 @@ pub(crate) fn p_strip_subset_in(
             {
                 if let Some(i) = b.sheet_by_name(&name) {
                     allowed.insert((i, at));
+                }
+            }
+        }
+    }
+    // ADR-0039 A-write (M1): the Journal strips a constant inside a result range when the array's
+    // inputs changed in the session; the sequential call, which wrote them first, keeps it.
+    // (non-anchor result cells of arrays written in this session: a Base array's anchor is in the Base)
+    let base_anchors: BTreeSet<Cell> = b
+        .sheets
+        .iter()
+        .flat_map(|(&bi, bsh)| bsh.result_ranges.iter().map(move |(a, _)| (bi, *a)))
+        .map(|pos| b.id(pos))
+        .collect();
+    for (&si, sh) in &jo.sheets {
+        for (a, z) in sh.result_ranges.iter().filter(|(a, _)| !base_anchors.contains(&jo.id((si, *a)))) {
+            for r in a.row..=z.row {
+                for c in a.col..=z.col {
+                    if let Ok(at) = CellIndex::new(r, c)
+                        && at != *a
+                    {
+                        allowed.insert(jo.id((si, at)));
+                    }
                 }
             }
         }

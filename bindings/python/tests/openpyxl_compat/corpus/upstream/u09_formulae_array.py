@@ -5,7 +5,6 @@ import os
 
 OUT = os.environ["OUT"]
 FIXDIR = os.environ["FIXDIR"]
-KNOWN_UNSUPPORTED = "ArrayFormula"  # ADR-0039 (m3): writing ArrayFormula is refused
 
 from openpyxl import Workbook
 from openpyxl.worksheet.formula import ArrayFormula

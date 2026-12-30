@@ -782,6 +782,22 @@ impl Journal {
                 at,
                 call: CellCall::DynamicFormula(text),
             } => self.accept_dynamic(input, *at, text, seq),
+            // ADR-0039 A-write: planned by the shared array fn (it needs the sheet)
+            OpKind::Cell {
+                at,
+                call: CellCall::ArrayFormula { text, rows, cols },
+            } => {
+                let was_active = self.shadow.registries.strings.is_some();
+                if let Err(e) = CellIndex::new(at.row, at.col) {
+                    return Err(JournalError::Op(e));
+                }
+                let range = op::array_range(*at, *rows, *cols);
+                let (op, extra) = match self.shadow.plan_array_formula(input.sheet, *at, text, range, None) {
+                    Ok(p) => p,
+                    Err(e) => return Err(self.plan_err(was_active, e)),
+                };
+                self.accept_headers(input, vec![(input.sheet, *at, op, extra)], &[], was_active, seq)
+            }
             OpKind::Cell { at, call } => {
                 let was_active = self.shadow.registries.strings.is_some();
                 let (op, extra) = match plan_call(&mut self.shadow, *at, call) {
@@ -1021,6 +1037,9 @@ impl Journal {
         // staged header rename or metadata work, no shared-group or array cell
         // (a hand-off would make a second target)
         let one_cell_call = match &input.kind {
+            // ADR-0039 A-write: an array write never takes the fast cut (the range's result cells
+            // are not targets), truncation replays it
+            OpKind::Cell { call: CellCall::ArrayFormula { .. }, .. } => false,
             OpKind::Cell { .. } => true,
             OpKind::WriteCells { cells, groups: false } => cells.len() == 1,
             _ => false,

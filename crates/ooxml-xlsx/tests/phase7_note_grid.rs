@@ -647,3 +647,15 @@ fn orphan_fallback_marker_refuses_insertion_but_keeps_legacy_deletion_behavior()
             .replace("<x:Row> 2 ", "<x:Row> 1 ")
     );
 }
+
+/// #867 (`features.rs`, an unparsable VML part): a VML part of another sheet that is not XML is
+/// passed over, so a grid edit of a sheet that does not own it goes ahead and leaves it alone.
+#[test]
+fn an_unparsable_vml_of_another_sheet_does_not_block_a_grid_edit() {
+    let input = book(&comments("B2", false), "<v:shape id='_x0000_s1025'>", false);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    wb.worksheet_mut("Other").unwrap().insert_rows(0, 1).unwrap();
+    let out = wb.to_bytes().unwrap();
+    assert_eq!(text(&out, VML), text(&input, VML));
+    assert_l1_except(&input, &out, &[OTHER]);
+}

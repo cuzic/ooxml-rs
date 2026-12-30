@@ -55,8 +55,8 @@ def _bind(value):
     """Upstream ``_bind_value`` mapped to a native value; dates are returned as they are (see ``_write``)."""
     if value is None:
         return CLEAR
-    if isinstance(value, ArrayFormula):  # ADR-0039 A-read: reads only; the write is A-write
-        raise unsupported("writing an ArrayFormula")
+    if isinstance(value, ArrayFormula):  # a single-cell write only (`Cell._set`); not in append
+        raise unsupported("writing an ArrayFormula outside a cell assignment")
     if isinstance(value, bool):
         return value
     if isinstance(value, Decimal):
@@ -189,6 +189,16 @@ class Cell:
     def _set(self, value):  # the caller holds the lock
         self._guard(write=True)
         ws, wb, r, c = self._ws, self._ws._wb, self._row, self._col
+        if isinstance(value, ArrayFormula):  # ADR-0039 A-write: the native call checks the anchor
+            if wb._data_only:  # §10, as `_check_formula`
+                raise unsupported("writing a formula to a data_only workbook")
+            if not isinstance(value.ref, str) or not isinstance(value.text, str):
+                raise unsupported("an ArrayFormula without a ref and a text")
+            try:
+                wb._native.set_array_formula(ws._name, (r, c), value.ref, value.text)
+            finally:
+                ws._cache.clear()  # the result cells change too
+            return
         v = _bind(value)
         wb._check_formula(v)
         try:

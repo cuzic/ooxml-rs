@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=67, known=32, unsupported=0, fail=0 (total 99)
+pass=69, known=33, unsupported=0, fail=0 (total 102)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -84,6 +84,9 @@ pass=67, known=32, unsupported=0, fail=0 (total 99)
 | c73_named_style_builtin | known | a solid fill without a background colour is written with bgColor indexed=64 (Excel's own form); upstream writes bgColor rgb 00000000 (ADR-0039 M2 N: the named-s |
 | c74_named_style_fixture | pass |  |
 | c75_named_style_errors | pass |  |
+| c76_array_write_basic | pass |  |
+| c77_array_write_over_constants | known | the constant in A2 is stripped from the file: B1 and B2, the array's inputs, were written first, so the save strips the new array's result range (ADR-0039 secti |
+| c78_array_write_anchor_not_first | known | an ArrayFormula whose anchor is not the first cell of its ref is refused (ADR-0039 section 10); upstream writes it as given |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
@@ -92,7 +95,7 @@ pass=67, known=32, unsupported=0, fail=0 (total 99)
 | u06_tutorial_load | pass |  |
 | u07_usage_tree_data | pass |  |
 | u08_formulae_simple | pass |  |
-| u09_formulae_array | known | compat raises UnsupportedFeatureError: ArrayFormula (ADR section 10) |
+| u09_formulae_array | pass |  |
 | u10_datetime_iso_epoch | known | compat raises UnsupportedFeatureError: iso_dates (ADR section 10) |
 | u11_styles_defaults | known | compat raises UnsupportedFeatureError: Font._b=False (ADR section 10) |
 | u12_styles_cell_styles | pass |  |

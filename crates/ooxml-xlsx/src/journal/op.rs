@@ -485,6 +485,10 @@ pub(crate) enum CellCall {
     ClearValue,
     /// `CellMut::set_dynamic_formula`.
     DynamicFormula(String),
+    /// ADR-0039 A-write: `CellMut::set_array_formula` (static). `rows`/`cols`
+    /// are the range's extent past the anchor (last minus first), so a replay
+    /// on the same prefix rebuilds the logged range from the anchor id.
+    ArrayFormula { text: String, rows: u32, cols: u32 },
     NumberWithFormat(f64, Format),
     StringWithFormat(String, Format),
     FormulaWithFormat(String, Format),
@@ -698,7 +702,7 @@ pub(crate) fn fields(call: &CellCall) -> &'static [Field] {
     use CellCall::*;
     match call {
         Number(_) | String(_) | StringInline(_) | RichString(_) | Bool(_) | Error(_)
-        | IsoDate(_) | Formula(_) | RemoveFormula | ClearValue | DynamicFormula(_) => &CONTENT,
+        | IsoDate(_) | Formula(_) | RemoveFormula | ClearValue | DynamicFormula(_) | ArrayFormula { .. } => &CONTENT,
         DateTime(_) | DateTimeKind(..) | Duration(_) | DateTimeNumFormat(..) | DurationNumFormat(..) => &DATE,
         NumberWithFormat(..)
         | StringWithFormat(..)
@@ -814,7 +818,7 @@ pub(crate) fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Re
         ),
         RemoveFormula => (CellOp::RemoveFormula, Extra::default()),
         ClearValue => (CellOp::ClearValue, Extra::default()),
-        DynamicFormula(_) => unreachable!("the dynamic path plans separately"),
+        DynamicFormula(_) | ArrayFormula { .. } => unreachable!("the dynamic and array paths plan separately"),
         NumberWithFormat(v, f) => {
             if !v.is_finite() {
                 return Err(crate::error::Error::InvalidNumber(*v));
@@ -992,6 +996,7 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 CellCall::RemoveFormula => c.remove_formula(),
                 CellCall::ClearValue => c.clear_value(),
                 CellCall::DynamicFormula(t) => c.set_dynamic_formula(t),
+                CellCall::ArrayFormula { text, rows, cols } => c.set_array_formula(text, array_range(*at, *rows, *cols), false),
                 CellCall::NumberWithFormat(v, f) => c.set_number_with_format(*v, f),
                 CellCall::StringWithFormat(s, f) => c.set_string_with_format(s, f),
                 CellCall::FormulaWithFormat(t, f) => c.set_formula_with_format(t, f),
@@ -1106,6 +1111,16 @@ fn apply_barrier(
         }
         BarrierCall::SetAutofilter => ws.set_autofilter(r),
         _ => unreachable!("handled above"),
+    }
+}
+
+// ADR-0039 A-write
+/// The range of a logged [`CellCall::ArrayFormula`]: the anchor plus the extent.
+/// Saturating, so an extent past the grid reaches `CellIndex::new`'s refusal.
+pub(crate) fn array_range(at: CellIndex, rows: u32, cols: u32) -> crate::CellRange {
+    crate::CellRange {
+        first: at,
+        last: CellIndex { row: at.row.saturating_add(rows), col: at.col.saturating_add(cols) },
     }
 }
 
