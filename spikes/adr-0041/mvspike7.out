@@ -1,0 +1,6 @@
+c23 cross-sheet REF A1:B2->E5|T!A1|=S!#REF!
+c23 cross-sheet REF A1:B2->E5|T!A2|=SUM(S!#REF!)
+c23 cross-sheet REF A1:B2->E5|T!A3|=S!#REF!+1
+c24 SUM(A:A) partial A1:A3->C1|H1|=SUM(A:A)
+c24 SUM(A:A) partial A1:A3->C1|H2|=SUM(1:1)
+c24 SUM(A:A) partial A1:A3->C1|H3|=SUM(A:A)
