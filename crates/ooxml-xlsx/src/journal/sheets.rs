@@ -27,7 +27,7 @@ use crate::sheet_ops::StructuralCalc;
 /// **before** the op, so they stay valid whatever later ops do. A strip that
 /// is dead at the save is dropped there, as a dead cell holds nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct LoggedCalc {
+pub struct LoggedCalc {
     pub(crate) strips: Vec<CellKey>,
     pub(crate) removes_calc_chain: bool,
     pub(crate) needs_full_calc: bool,
@@ -37,7 +37,7 @@ pub(crate) struct LoggedCalc {
 /// Hand mutants of the sheet ops (`tests/sheets.rs`).
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SheetMutant {
+pub enum SheetMutant {
     /// A sheet op logs no strips (round 8, m1).
     NoStrips,
     /// A chart reads unmasked source caches.
@@ -130,7 +130,7 @@ impl Journal {
     /// `save_inner` reads these through `structural_inputs` (J2b), with the
     /// row/column ops' own records, which are logged in the op.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn structural_calcs(&self) -> &BTreeMap<u64, LoggedCalc> {
+    pub fn structural_calcs(&self) -> &BTreeMap<u64, LoggedCalc> {
         &self.calcs
     }
 
@@ -459,3 +459,33 @@ impl Journal {
     }
 }
 
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl LoggedCalc {
+    #[doc(hidden)]
+    pub fn ts_needs_full_calc(&self) -> bool {
+        self.needs_full_calc
+    }
+    #[doc(hidden)]
+    pub fn ts_needs_full_calc_mut(&mut self) -> &mut bool {
+        &mut self.needs_full_calc
+    }
+
+    #[doc(hidden)]
+    pub fn ts_removes_calc_chain(&self) -> bool {
+        self.removes_calc_chain
+    }
+    #[doc(hidden)]
+    pub fn ts_removes_calc_chain_mut(&mut self) -> &mut bool {
+        &mut self.removes_calc_chain
+    }
+
+    #[doc(hidden)]
+    pub fn ts_strips(&self) -> &Vec<CellKey> {
+        &self.strips
+    }
+    #[doc(hidden)]
+    pub fn ts_strips_mut(&mut self) -> &mut Vec<CellKey> {
+        &mut self.strips
+    }
+}

@@ -1,5 +1,5 @@
 import { loadMedia, sniffKind } from './media.mjs';
-import { backgroundProp, check, imageObject, masterDefinition, mediaSources, options, PptxGenJSCompatError, shapeObject, slideNumberProp, textObject } from './normalize.mjs';
+import { backgroundProp, check, imageObject, masterDefinition, mediaSources, options, PptxGenJSCompatError, shapeObject, slideNumberProp, tableObject, textObject } from './normalize.mjs';
 import { ShapeType } from './presets.mjs';
 
 export { PptxGenJSCompatError };
@@ -78,6 +78,11 @@ function slideModel(record, size, layout) {
       objects.push(shapeObject(name, opts, size, objects.length));
       return this;
     },
+    addTable(rows, opts = {}) {
+      objects.push(tableObject(rows, opts, size, objects.length));
+      return this;
+    },
+
     // src/gen-objects.ts:385-470. The `Image N` default counts the slide's images (:404).
     addImage(opts = {}) {
       objects.push(imageObject(opts, size, objects.filter(object => object.kind === 'picture').length));

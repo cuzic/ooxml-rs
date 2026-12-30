@@ -14,7 +14,7 @@ const BUCKET_ROWS: u32 = 64;
 const MAX_BUCKETS: u32 = 64;
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Graph {
+pub struct Graph {
     /// The closure of the `Everything` formulas: the same for every edit, so
     /// it is computed once and reused until a formula is added (review
     /// R3-m4: a dependent spill anchor at the top-left otherwise makes every
@@ -192,7 +192,7 @@ impl Graph {
     /// Every edge by the formula's position (dead formulas skipped), sorted:
     /// the dependency graph as oracle 13 compares it, whole.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn dump(&self, census: &Census) -> String {
+    pub fn dump(&self, census: &Census) -> String {
         let at = |fid: usize| census.get(fid).map(|c| format!("{}!{}", c.sheet, c.at));
         let mut edges: Vec<String> = Vec::new();
         for (r, fid) in self.buckets.values().flatten().chain(self.wide.iter()) {

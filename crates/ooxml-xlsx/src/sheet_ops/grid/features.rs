@@ -1229,6 +1229,23 @@ struct DrawingMarker<'a> {
 }
 
 impl Planner<'_, '_> {
+    fn move_marker(&mut self, marker: DrawingMarker<'_>, offset: &'static str) -> Result<()> {
+        let next = marker.shifted.unwrap_or(self.ctx.band.at);
+        if next != marker.index {
+            self.add(marker.field, &marker.path, None, &marker.field.text(), next.to_string())?;
+        }
+        if marker.shifted.is_none() {
+            let (offset_idx, field) =
+                drawing_child(marker.marker, offset).ok_or_else(|| self.blocked("anchor"))?;
+            let before = field.text();
+            if before.trim() != "0" {
+                let [anchor_idx, marker_idx, _] = marker.path;
+                self.add(field, &[anchor_idx, marker_idx, offset_idx], None, &before, "0".into())?;
+            }
+        }
+        Ok(())
+    }
+
     fn drawing_anchors(&mut self, heights: Option<&RowHeights>) -> Result<()> {
         let band = self.ctx.band;
         let (coordinate, offset) = match band.axis {
@@ -1239,8 +1256,13 @@ impl Planner<'_, '_> {
             let mode = anchor.attr(attr("editAs")).map(str::trim_ascii);
             let one_cell = mode == Some("oneCell")
                 && matches!((band.axis, band.shift), (Axis::Row, Shift::Delete { .. }));
-            if !anchor.is(QName::new(DRAWING_NS, "twoCellAnchor"))
-                || !(one_cell || matches!(mode, None | Some("twoCell")))
+            // ADR-0018 §3.6.3: the start of a one-cell anchor follows its cell.
+            let single = anchor.is(QName::new(DRAWING_NS, "oneCellAnchor"));
+            let one_like = single
+                || mode == Some("oneCell") && anchor.is(QName::new(DRAWING_NS, "twoCellAnchor"));
+            if !single
+                && (!anchor.is(QName::new(DRAWING_NS, "twoCellAnchor"))
+                    || !(one_cell || one_like || matches!(mode, None | Some("twoCell"))))
             {
                 check_object(anchor, band, self.part, true)?;
                 continue;
@@ -1264,7 +1286,31 @@ impl Planner<'_, '_> {
                 })
             };
             let from = parse("from")?;
-            if one_cell && from.shifted.is_some() {
+            if one_like && (from.shifted.is_none() && single || from.index >= band.at && from.shifted.is_some()) {
+                // The start moves (or, for `oneCellAnchor` only, is clamped to
+                // offset 0 after a delete); the size is kept by moving `to` too.
+                let mut markers = vec![from];
+                if !single {
+                    let to = parse("to")?;
+                    if to.shifted.is_none() {
+                        return Err(self.blocked("anchor"));
+                    }
+                    markers.push(to);
+                }
+                for marker in markers {
+                    self.move_marker(marker, offset)?;
+                }
+                for child in anchor.elements() {
+                    check_object(child, band, self.part, false)?;
+                }
+                continue;
+            }
+            if one_like && !single && !one_cell && from.shifted.is_none() {
+                // Needs column widths or insert-time sizes: keep the refusal.
+                check_object(anchor, band, self.part, true)?;
+                continue;
+            }
+            if one_like && from.shifted.is_some() {
                 // Only the start governs movement. A deleted end stays put.
                 check_marker(band, &from.field.text(), self.part)?;
                 for child in anchor.elements() {

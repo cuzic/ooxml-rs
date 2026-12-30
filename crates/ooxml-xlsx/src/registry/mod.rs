@@ -11,9 +11,9 @@
 pub(crate) mod dates;
 pub mod format;
 pub mod read;
-pub(crate) mod strings;
-pub(crate) mod styles;
-pub(crate) mod text_memo;
+pub mod strings;
+pub mod styles;
+pub mod text_memo;
 
 use std::borrow::Cow;
 
@@ -24,7 +24,7 @@ use crate::error::{Error, Result};
 
 /// The registries of one workbook (each `None` until activated).
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Registries {
+pub struct Registries {
     pub(crate) strings: Option<strings::SharedStrings>,
     pub(crate) styles: Option<styles::Styles>,
 }
@@ -146,7 +146,7 @@ pub(crate) fn render<T: ElementSpec>(prefix: Option<&str>, build: impl FnOnce(&m
 /// elements with `t="s"`, and the largest `s` (cell, row) or `style`
 /// (column) value.
 #[derive(Debug, Default)]
-pub(crate) struct SheetScan {
+pub struct SheetScan {
     /// `t="s"` cells at `sheetData/row/c`, the only cells Excel reads (#721).
     pub(crate) shared: u64,
     /// `t="s"` cells anywhere else (an `extLst`, an `mc:AlternateContent` branch): not counted.
@@ -156,7 +156,7 @@ pub(crate) struct SheetScan {
 
 /// The sheet parts the Phase1 census scans: worksheets, macro sheets and
 /// dialog sheets (ADR-0006 review n1).
-pub(crate) fn census_sheet_parts(wb: &crate::workbook::Workbook) -> Vec<String> {
+pub fn census_sheet_parts(wb: &crate::workbook::Workbook) -> Vec<String> {
     use crate::census::SheetKind;
     wb.sheets
         .iter()
@@ -168,7 +168,7 @@ pub(crate) fn census_sheet_parts(wb: &crate::workbook::Workbook) -> Vec<String> 
 /// [`scan_sheet`]'s `t="s"` count read from a parsed tree instead of its text (ADR-0031 §8
 /// item 3): every SpreadsheetML `c` element, at any depth, whose unprefixed `t` trims to `s`. A
 /// walk of the tree's nodes costs a fraction of scanning (or serializing and scanning) the text.
-pub(crate) fn shared_in_tree(doc: &XmlDocument) -> Result<u64> {
+pub fn shared_in_tree(doc: &XmlDocument) -> Result<u64> {
     #[cfg(any(test, feature = "test-support"))]
     if TREE_COUNT_OFF.get() {
         return Ok(scan_sheet(doc.serialize().as_bytes())?.shared);
@@ -200,9 +200,9 @@ pub(crate) fn shared_in_tree(doc: &XmlDocument) -> Result<u64> {
 thread_local! {
     /// ADR-0031 §8 item 3: every tree count is compared with a scan of the serialized text (the
     /// measurements turn it off).
-    pub(crate) static VERIFY_TREE_COUNT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_TREE_COUNT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// `OOXML_C2_OFF=1` in the measurements: the counts scan the (serialized) text, as before.
-    pub(crate) static TREE_COUNT_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static TREE_COUNT_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The `t="s"` count of a census sheet's current text: the walk of its tree when the census
@@ -224,7 +224,7 @@ pub(crate) fn shared_in_part(pkg: &ooxml_core::Package, part: &str) -> Result<(u
     Ok((n, true))
 }
 
-pub(crate) fn scan_sheet(xml: &[u8]) -> Result<SheetScan> {
+pub fn scan_sheet(xml: &[u8]) -> Result<SheetScan> {
     #[cfg(any(test, feature = "test-support"))]
     crate::read_counts::note(crate::read_counts::Read::SheetScan);
     use quick_xml::events::Event;
@@ -289,5 +289,49 @@ pub(crate) fn scan_sheet(xml: &[u8]) -> Result<SheetScan> {
             Event::Eof => return Ok(out),
             _ => {}
         }
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl SheetScan {
+    #[doc(hidden)]
+    pub fn ts_shared(&self) -> u64 {
+        self.shared
+    }
+    #[doc(hidden)]
+    pub fn ts_shared_mut(&mut self) -> &mut u64 {
+        &mut self.shared
+    }
+
+    #[doc(hidden)]
+    pub fn ts_shared_elsewhere(&self) -> u64 {
+        self.shared_elsewhere
+    }
+    #[doc(hidden)]
+    pub fn ts_shared_elsewhere_mut(&mut self) -> &mut u64 {
+        &mut self.shared_elsewhere
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Registries {
+    #[doc(hidden)]
+    pub fn ts_strings(&self) -> &Option<strings::SharedStrings> {
+        &self.strings
+    }
+    #[doc(hidden)]
+    pub fn ts_strings_mut(&mut self) -> &mut Option<strings::SharedStrings> {
+        &mut self.strings
+    }
+
+    #[doc(hidden)]
+    pub fn ts_styles(&self) -> &Option<styles::Styles> {
+        &self.styles
+    }
+    #[doc(hidden)]
+    pub fn ts_styles_mut(&mut self) -> &mut Option<styles::Styles> {
+        &mut self.styles
     }
 }

@@ -868,6 +868,47 @@ class Worksheet:
         self._check()
         return _NameMap(self._wb, self)
 
+    # ADR-0039 M3 IM
+    def add_image(self, img, anchor=None):
+        from .drawing.image import Image
+
+        if not isinstance(img, Image):
+            raise unsupported(f"Worksheet.add_image({type(img).__name__})")
+        if anchor is not None:
+            img.anchor = anchor
+        if not isinstance(img.anchor, str):
+            raise unsupported("an image anchor that is not a cell reference")
+        row, col = coordinate_to_tuple(img.anchor)
+        emu = []
+        for v in (img.width, img.height):  # as they are now; upstream's pixels_to_EMU is int(v * 9525)
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v < 1e12:
+                raise unsupported("an image width or height that is not a non-negative number")
+            emu.append(int(v * 9525))
+        with self._wb._state_lock:
+            self._check()
+            self._writable()
+            self._wb._native.insert_image(self._name, row, col, img._data(), *emu)
+
+    # ADR-0039 M3 DV
+    @property
+    def data_validations(self):
+        from .worksheet.datavalidation import _read
+
+        return _read(self)
+
+    def add_data_validation(self, data_validation):
+        from .worksheet.datavalidation import _register
+
+        _register(self, data_validation)
+
+    # ADR-0039 M3 CF
+    @property
+    def conditional_formatting(self):
+        from .formatting.formatting import ConditionalFormattingList
+
+        self._check()
+        return ConditionalFormattingList(self)
+
 
 @_guarded
 class Workbook:

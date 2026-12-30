@@ -11,14 +11,14 @@
 //! poisons the workbook (ADR-0009 §2).
 
 mod app_xml;
-pub(crate) mod copy_sheet;
-pub(crate) mod grid;
+pub mod copy_sheet;
+pub mod grid;
 mod names;
 mod name_edit;
 
 mod scan;
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use scan::prefilter_mode;
+pub use scan::prefilter_mode;
 mod rename_spelling;
 mod table_rename;
 mod vba;
@@ -119,7 +119,7 @@ pub struct RewrittenLocation {
 /// `rename_sheet`, `delete_sheet`, `copy_sheet`); `Err` and no-op calls
 /// record nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct StructuralCalc {
+pub struct StructuralCalc {
     /// The cells the op's own ADR strips sequentially (ADR-0018 §3.7;
     /// ADR-0009 §12), as (sheet, cell) in the coordinates **before** the
     /// op: the cells `plan_strip` finds holding a cache. Empty under
@@ -156,7 +156,7 @@ impl Workbook {
     /// refused call never leaves a record behind. Last-record semantics: a
     /// caller must take the record after **every** structural op, or an
     /// untaken one is lost when the next op starts.
-    pub(crate) fn take_structural_calc(&mut self) -> Option<StructuralCalc> {
+    pub fn take_structural_calc(&mut self) -> Option<StructuralCalc> {
         self.structural_calc.take()
     }
 
@@ -1001,7 +1001,7 @@ impl Workbook {
     /// `touched` (PR #603 m1's class); with `views` the op passes it as a views-only sheet, as
     /// `select_tab` does.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn stage_out_of_touched(&mut self, part: &str, views: bool) -> Result<()> {
+    pub fn stage_out_of_touched(&mut self, part: &str, views: bool) -> Result<()> {
         let mut doc = self.pkg.xml_part(part)?.clone();
         let ws = doc.lens_mut::<sml::Worksheet>()?;
         let mut sheet_views = ws.into_child_by::<sml::SheetViews>(|_| true).expect("the sheet has sheetViews");
@@ -1136,7 +1136,7 @@ impl Workbook {
         self.add_chart_sheet_with_inputs(name, chart, position, None)
     }
 
-    pub(crate) fn add_chart_sheet_with_inputs(
+    pub fn add_chart_sheet_with_inputs(
         &mut self,
         name: &str,
         chart: &Chart,
@@ -2681,7 +2681,7 @@ const TAB_COLOR_KEYS: [&str; 5] = ["rgb", "theme", "tint", "indexed", "auto"];
 thread_local! {
     /// Mutant (ADR-0031 T): the worksheet `set_tab_color_attributes` stages counts as touched (its
     /// census slice is scanned, its row index and context are read again).
-    pub(crate) static TAB_COLOR_TOUCHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static TAB_COLOR_TOUCHED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn tab_color_touched() -> bool {
@@ -2695,7 +2695,7 @@ fn tab_color_touched() -> bool {
 thread_local! {
     /// Mutant: a worksheet `select_tab` alone staged counts as touched (its census slice is
     /// scanned and its row index and context are read again).
-    pub(crate) static VIEWS_ONLY_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static VIEWS_ONLY_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn views_only_off() -> bool {
@@ -2708,36 +2708,76 @@ fn views_only_off() -> bool {
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: every structural op drops the registries, as `rebuild` does.
-    pub(crate) static STRUCTURAL_DROPS_REGISTRIES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static STRUCTURAL_DROPS_REGISTRIES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: a structural op restores the string registry even after a strip of `t="s"` cells.
-    pub(crate) static STRUCTURAL_KEEPS_STRIPPED_STRINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static STRUCTURAL_KEEPS_STRIPPED_STRINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: a deleting op (`delete_sheet`, `delete_rows`, `delete_cols`) restores both
     /// registries unconditionally, as the adding ops do (the registries count what it deletes).
-    pub(crate) static DELETING_OPS_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static DELETING_OPS_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: a delete lowers the kept string registry by the deleted cells only, not by the
     /// `t="s"` caches its strip clears.
-    pub(crate) static DELETE_FORGETS_STRIPPED_USES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static DELETE_FORGETS_STRIPPED_USES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Mutant: a delete lowers the kept string registry twice.
-    pub(crate) static DELETE_SUBTRACTS_TWICE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static DELETE_SUBTRACTS_TWICE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Mutant: a delete keeps the string registry even when a cell is both deleted and stripped
     /// (the guard of `deleted_cell_is_stripped` removed).
-    pub(crate) static DELETE_IGNORES_OVERLAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static DELETE_IGNORES_OVERLAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant: a name the style scan reads (`dxfId`, ...) does not drop the style registry.
-    pub(crate) static STYLE_SCAN_TEXT_IGNORED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static STYLE_SCAN_TEXT_IGNORED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl StructuralCalc {
+    #[doc(hidden)]
+    pub fn ts_copy_strips(&self) -> &Vec<CellIndex> {
+        &self.copy_strips
+    }
+    #[doc(hidden)]
+    pub fn ts_copy_strips_mut(&mut self) -> &mut Vec<CellIndex> {
+        &mut self.copy_strips
+    }
+
+    #[doc(hidden)]
+    pub fn ts_needs_full_calc(&self) -> bool {
+        self.needs_full_calc
+    }
+    #[doc(hidden)]
+    pub fn ts_needs_full_calc_mut(&mut self) -> &mut bool {
+        &mut self.needs_full_calc
+    }
+
+    #[doc(hidden)]
+    pub fn ts_removes_calc_chain(&self) -> bool {
+        self.removes_calc_chain
+    }
+    #[doc(hidden)]
+    pub fn ts_removes_calc_chain_mut(&mut self) -> &mut bool {
+        &mut self.removes_calc_chain
+    }
+
+    #[doc(hidden)]
+    pub fn ts_strips(&self) -> &Vec<(usize, CellIndex)> {
+        &self.strips
+    }
+    #[doc(hidden)]
+    pub fn ts_strips_mut(&mut self) -> &mut Vec<(usize, CellIndex)> {
+        &mut self.strips
+    }
 }

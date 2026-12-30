@@ -25,7 +25,7 @@ use crate::workbook::Workbook;
 
 /// The registry state.
 #[derive(Clone, Debug)]
-pub(crate) struct SharedStrings {
+pub struct SharedStrings {
     pub(crate) part: String,
     prefix: Option<String>,
     entries: u32,
@@ -44,7 +44,7 @@ impl SharedStrings {
     }
 
     /// The whole state, the reverse lookup sorted (oracle 13 compares it directly).
-    pub(crate) fn lookup_dump(&self) -> String {
+    pub fn lookup_dump(&self) -> String {
         let mut reuse: Vec<_> = self.reuse.iter().collect();
         reuse.sort();
         format!(
@@ -57,7 +57,7 @@ impl SharedStrings {
 /// One run of a rich string: its font (`None` = no `rPr`) and its text,
 /// already `_xHHHH_`-escaped.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct RichRun {
+pub struct RichRun {
     pub(crate) font: Option<Font>,
     pub(crate) escaped: String,
     /// The [`crate::DeclaredFont::fields`] bits that decide which of `font`'s `name`, `size`,
@@ -202,7 +202,7 @@ impl SharedStrings {
 
     /// Activates the registry if the workbook has a shared-string part, reading every sheet.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn activate(wb: &mut Workbook) -> Result<Option<SharedStrings>> {
+    pub fn activate(wb: &mut Workbook) -> Result<Option<SharedStrings>> {
         Self::activate_with(wb, false)
     }
 
@@ -210,7 +210,7 @@ impl SharedStrings {
     /// workbook's text memo ([`shared_now`]); any other sheet is read as before. In tests
     /// (`VERIFY_SST_SCAN`, on by default) a result that used a non-empty memo is compared with an
     /// activation that reads every sheet.
-    pub(crate) fn activate_with(wb: &mut Workbook, memo: bool) -> Result<Option<SharedStrings>> {
+    pub fn activate_with(wb: &mut Workbook, memo: bool) -> Result<Option<SharedStrings>> {
         let m = memo.then(|| std::mem::take(&mut wb.text_memo));
         let out = Self::activate_inner(wb, m.as_ref());
         #[cfg(any(test, feature = "test-support"))]
@@ -580,23 +580,23 @@ impl SharedDelta {
 thread_local! {
     /// Tests: [`SharedStrings::activate_with`] compares an activation that took the open's
     /// counts with one that reads every sheet and panics on a difference.
-    pub(crate) static VERIFY_SST_SCAN: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_SST_SCAN: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// Census sheets whose `t="s"` count an activation took from the open's counts, on this thread.
-    pub(crate) static SST_SCAN_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    pub static SST_SCAN_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Tests: [`Workbook::base_counts`] compares the counts it took from the style scan with
     /// [`Workbook::base_sst_counts`] (a scan of every sheet) and panics on a difference.
-    pub(crate) static VERIFY_OPEN_COUNTS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_OPEN_COUNTS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// Census sheets whose `t="s"` count was taken from the style scan, on this thread.
-    pub(crate) static SHARED_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    pub static SHARED_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// The Base `sst` counts for R4 compaction, taken at Journal open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct BaseSstCounts {
+pub struct BaseSstCounts {
     /// `si` items in the Base: session items start at this index.
     pub(crate) entries: u32,
     /// `t="s"` cells in the Base: the base of the running delta.
@@ -618,7 +618,7 @@ impl Workbook {
     /// Parsing alone never changes the saved output.
     // Tests only: the Journal takes these counts through `base_counts`, which compares with this.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn base_sst_counts(&mut self) -> Result<Option<BaseSstCounts>> {
+    pub fn base_sst_counts(&mut self) -> Result<Option<BaseSstCounts>> {
         self.sst_counts_with(None)
     }
 
@@ -628,7 +628,7 @@ impl Workbook {
     /// `scan_sheet` read of each census sheet, and the counts are taken from the memo
     /// ([`shared_now`]) instead of reading and scanning the sheet again. The values, and the error
     /// of the first failing step, are those of the two calls.
-    pub(crate) fn base_counts(&mut self) -> Result<(crate::registry::styles::BaseStyleCounts, Option<BaseSstCounts>)> {
+    pub fn base_counts(&mut self) -> Result<(crate::registry::styles::BaseStyleCounts, Option<BaseSstCounts>)> {
         // what `styles()` does first, so a poisoned workbook fails as `base_style_counts` would
         self.check_poisoned()?;
         if self.registries.styles.is_none() {
@@ -737,6 +737,7 @@ impl Workbook {
     /// digits.
     // The Journal's Commit (J1) is the first caller.
     #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the library's own unit tests call it"))]
     pub(crate) fn compact_sst(&mut self, base: &BaseSstCounts) -> Result<()> {
         self.compact_sst_with(base, false)
     }
@@ -784,7 +785,7 @@ impl Workbook {
     /// The `t="s"` cells of every sheet, counted directly (R4's own count;
     /// ADR-0024 §7.1: `sst_cells_removed` is cross-checked against it).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn count_shared_cells(&mut self) -> Result<i64> {
+    pub fn count_shared_cells(&mut self) -> Result<i64> {
         let mut n = 0;
         for part in census_sheet_parts(self) {
             let doc = self.pkg.xml_part(&part)?;
@@ -1691,5 +1692,18 @@ mod edited_shared_tests {
     fn mutant_sst_delta_any_depth_is_killed() {
         let _m = crate::mutant_hooks::Guard::set(crate::mutant_hooks::Hook::SstDeltaAnyDepth);
         assert_ne!(removed(&[1]), (Some(3), 3));
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl SharedStrings {
+    #[doc(hidden)]
+    pub fn ts_refs(&self) -> i64 {
+        self.refs
+    }
+    #[doc(hidden)]
+    pub fn ts_refs_mut(&mut self) -> &mut i64 {
+        &mut self.refs
     }
 }

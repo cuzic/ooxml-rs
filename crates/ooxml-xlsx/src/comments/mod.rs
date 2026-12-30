@@ -2,8 +2,8 @@
 
 mod grid;
 mod notes;
-pub(crate) mod threads;
-pub(crate) mod vml;
+pub mod threads;
+pub mod vml;
 mod xml;
 
 pub(crate) use grid::plan_note_grid;

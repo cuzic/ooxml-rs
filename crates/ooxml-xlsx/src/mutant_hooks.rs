@@ -6,7 +6,7 @@ use std::cell::Cell;
 
 /// A deliberately wrong piece of the workbook layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Hook {
+pub enum Hook {
     /// `restore_cell` keeps the dirty flags of the nodes it puts back (C2).
     KeepDirty,
     /// `restore_cell` does not put back the cell's census entry (round 8, M2).
@@ -202,10 +202,10 @@ pub(crate) fn on(h: Hook) -> bool {
 }
 
 /// Switches `h` on until dropped.
-pub(crate) struct Guard;
+pub struct Guard;
 
 impl Guard {
-    pub(crate) fn set(h: Hook) -> Guard {
+    pub fn set(h: Hook) -> Guard {
         crate::mutant_env::own();
         ON.set(Some(h));
         Guard

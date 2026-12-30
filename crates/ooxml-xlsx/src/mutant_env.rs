@@ -6,7 +6,7 @@
 use std::sync::LazyLock;
 
 /// A named-mutant enum and the full list of its variants (checked against the source by a test).
-pub(crate) trait Named: Copy + std::fmt::Debug + 'static {
+pub trait Named: Copy + std::fmt::Debug + 'static {
     const NAME: &'static str;
     const ALL: &'static [Self];
 }
@@ -14,7 +14,7 @@ pub(crate) trait Named: Copy + std::fmt::Debug + 'static {
 static REQUESTED: LazyLock<Option<String>> = LazyLock::new(|| std::env::var("OOXML_MUTANT").ok().filter(|s| !s.is_empty()));
 
 /// The variant of `E` that `OOXML_MUTANT` names, if it names one.
-pub(crate) fn default<E: Named>() -> Option<E> {
+pub fn default<E: Named>() -> Option<E> {
     let (e, v) = REQUESTED.as_deref()?.split_once("::")?;
     if e != E::NAME {
         return None;
@@ -33,7 +33,7 @@ pub(crate) fn active() -> bool {
 pub(crate) const SKIP: &str = "OOXML_MUTANT_SKIP";
 
 /// Called where a test switches a mutant on itself: skips the test under `OOXML_MUTANT`.
-pub(crate) fn own() {
+pub fn own() {
     if active() {
         // The script reads this list to tell a skipping test from a killed one while the run is on.
         if let (Ok(log), Some(name)) = (std::env::var("OOXML_MUTANT_SKIPLOG"), std::thread::current().name()) {

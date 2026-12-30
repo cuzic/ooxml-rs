@@ -639,6 +639,28 @@ fields; a difference without an entry is a harness `fail`.
 | A `DefinedName` with `description`, `help`, `customMenu`, `statusBar`, `function`, `vbProcedure`, `xlm`, `functionGroupId`, `shortcutKey`, `publishToServer`, `workbookParameter`, or a `localSheetId` on a workbook-level name (DN, c90) | written | `UnsupportedFeatureError` at the assignment | the native writes name, formula, comment and hidden only; a name read from a file has these as `None` |
 | A `DefinedName` (or `wb.defined_names` itself) changed after assignment or read (DN) | the change reaches the saved file; `wb.defined_names["x"] is defn` | a snapshot: the change does not reach the file; a new object each read | the rule of § "M2 scope" row 3b; assign again to change a name |
 | `hidden=False`; a file's `hidden="0"`; `del` of a name that formulas use (DN) | `hidden="0"` written; a file's `hidden="0"` reads as `False` | no attribute for `hidden=False`; a file's `hidden="0"` reads as `None`; the formulas that need a deleted name are stripped | the native holds `hidden` as a flag; the native strips what a removed name leaves undefined (ADR-0031 §3). A replace is in place, so the name keeps its position and its other attributes; names are written in the order the file has, not globals first |
+| `Image(...)` of a BMP, EMF, WMF or any format other than PNG, JPEG, GIF (IM, c112) | converted to PNG through Pillow and written | `UnsupportedFeatureError` at `Image(...)`, nothing changed | no Pillow (M3 decision 2); `drawing/image.py` L47–52 |
+| `Image(pil_image)` for an in-memory `PIL.Image` (no source file), or one whose file is closed (IM) | saved by re-encoding or re-reading the file at save | `UnsupportedFeatureError` | the bytes are read when `Image(...)` is built; a PIL image is detected by its `fp`, Pillow is never imported |
+| `img.width`/`img.height`/`img.anchor` changed after `ws.add_image(img, …)` (IM) | the change reaches the saved file (the sheet holds the same object) | the picture is written at `add_image` with the size and cell as they were; the change does not reach the file | a snapshot, the rule of § "M2 scope" row 3b |
+| `ws.add_image` with an `img.width`/`img.height` that is `0`, negative, not a number, or past the EMU limit (IM) | written as typed (negative sizes too) | `UnsupportedFeatureError` (negative, not a number) or `InvalidInputError` (0, past the limit), nothing changed | the native refuses an empty or invalid extent |
+| Rows or columns inserted or deleted at or above (left of) a picture's cell (IM, c113) | the anchor stays at its cell | the native moves the one-cell anchor with its cell (ADR-0018 §3.6.3; #896) | owner decision 4 of 2026-12-27 (no silent inconsistency); the same rule as for validations and conditional formats |
+| `ws._images` and the pictures of a loaded file (IM) | a loaded file's pictures are listed and saved again | not provided (`UnsupportedFeatureError`); the native keeps a loaded file's pictures untouched | § "M3 scope" row 7 |
+| A `DataValidation` that overlaps another one of the sheet (at registration, `dv.add` or an assignment) (DV, c98) | both are written | `RefusedError` (`ValidationOverlap`), nothing changed, the Python object keeps its `sqref` | Excel repairs overlapping validations; the native refuses them (ADR-0014 §5) |
+| A `DataValidation` of a kind the native does not write: a `whole`/`decimal`/`date`/`time`/`textLength` type with no `formula1` (u42), a `list` or `custom` with an `operator` or `formula2`, a type-less one with a formula, an `imeMode` (writing only; a file's `imeMode` reads) (DV, c98) | written as given | `UnsupportedFeatureError`, nothing changed | the native writes only the forms ADR-0014 §5 defines; `between`/`notBetween` without `formula2` (and the reverse) is `InvalidInputError` |
+| `formula1="=X"` (a custom rule, u44); `operator="between"`; `errorStyle="stop"` (DV) | the text, the attributes as typed | the leading `=` is dropped (the file holds `X`); the attributes of the default value are not written | the native writes formulas without `=` and no attribute for a default; the harness reads `operator` and `errorStyle` with their defaults |
+| A list longer than 255 characters, an item with a comma, a message over 255 characters, a formula on another sheet (DV) | written | refused, nothing changed | Excel's limits; the native checks them (ADR-0014 §5) |
+| `insert_rows`/`delete_rows`/`insert_cols`/`delete_cols` on a sheet with validations (DV, c99) | the validations stay where they were | the native moves them (ADR-0018); a `DataValidation` registered before the edit is detached, even when the edit is refused (the generation is advanced first, as for `StaleCell`): a later `add` or assignment raises `UnsupportedFeatureError` (register a new one) | owner decision 4 of 2026-12-27 (no silent inconsistency); `move_range` will detach the same way |
+| Order of validations in the file; `ws.data_validations` of a loaded sheet (DV) | registration order; a live list | a validation that is rewritten moves to the end; the read is a snapshot list of new objects (changing one does not reach the file); a rule with an x14 rule or a value outside ECMA-376 (an `imeMode` of the 11 values reads) raises `UnsupportedFeatureError` at the read | the harness does not compare the order; § "M3 scope" decision 3 |
+| Registering the same `DataValidation` twice or on another sheet (DV); a rule of a file with an invalid `sqref` (DV) | the list gets it again (both sheets get it); (the read keeps the rule) | `UnsupportedFeatureError` for the second registration, nothing changed; reading a rule with an invalid `sqref` raises `ValueError` (`CellRange`) | a `DataValidation` is bound to one sheet at a time (it is live); the read builds each rule's `sqref` as upstream's `MultiCellRange` does |
+| A `DataValidation` changed after `ws.add_data_validation` (DV, c97) | the change reaches the saved file | the same: the object is live (written at each change); a refused change leaves the object as it was | § "M3 scope" row 5 |
+| A rule whose priority is taken: `Rule(priority=n)` with `n` used on the sheet, or the number upstream computes (`max_priority`: the count of the sheet's rules, loaded ones included, plus 1) when an explicit one holds it (CF, c103) | the duplicate is written | the next free number is used and set on the rule (`rule.priority` reads it) | the native refuses duplicate priorities (its rules and x14 rules share one number space) |
+| A rule changed after `conditional_formatting.add` (`rule.formula = …`, `rule.dxf.fill = …`), and any object read from `ws.conditional_formatting` (CF) | the change reaches the saved file (the list holds the objects) | the rule is written at the call; reads are snapshots | as row 3b; `ws.conditional_formatting[rng][0] is rule` is `False` |
+| A rule with a formula on another sheet, a `DifferentialStyle` with `alignment`, `protection` or `extLst`, `Rule.dxfId`, `extLst`, an attribute the rule's type does not write (`rank` on a `cellIs`), a `cellIs` without `operator`, a `containsText`/`beginsWith`/… or blank/error rule without exactly one formula, an `iconSet` with `percent`, `reverse=False` or `showValue=True`, a `dataBar` without a colour, a `colorScale` without one colour per threshold, `stopIfTrue=False`, a threshold whose `val` is a cell reference or that has `gte` (CF, c104) | written | `InvalidInputError` (other sheet) or `UnsupportedFeatureError`, nothing changed | the native writes the 2007 forms from its own model (it writes the text rules' formula itself, writes no `percent`, `reverse="0"` or explicit booleans) and refuses a formula on another sheet |
+| `PatternFill(fill_type='solid', …)` in a `DifferentialStyle` (CF, c100, c102, u52) | written as `patternType="solid"`; reads back `fill_type='solid'` | written without `patternType` (Excel's own form for a `dxf`: the native has no explicit-solid dxf fill); reads back `fill_type=None`, colours equal. A solid fill whose `fgColor` is not its `bgColor` raises `UnsupportedFeatureError` | Excel paints a patternless `dxf` fill from `bgColor`, so a different `fgColor` would show another colour than upstream's explicit `solid` |
+| `numFmt=NumberFormat(numFmtId=n, formatCode=…)` in a `DifferentialStyle` (CF) | written with that id | the code is written; the registry allocates the id (`numFmtId` is not kept) | an id is a registry detail; `formatCode` is what the cell shows |
+| A conditional format after `insert_rows`/`delete_rows`/`insert_cols`/`delete_cols` (CF, c105) | stays at its cells' old addresses | moves with its cells (the native, ADR-0018; owner decision 4 of 2026-12-27) | the "Structural edits and these features" rule |
+| `del ws.conditional_formatting[rng]`; a sheet with an x14 conditional format (an icon set with custom icons, a standalone data bar) read through `ws.conditional_formatting` (CF) | `del` removes the range; upstream drops the x14 rules on load | `UnsupportedFeatureError` at the access (the read, not the add, and not load) | no Journal op removes a rule yet; an x14 rule has no `Rule` form. A 2007 `dataBar` with an x14 extension reads as its base rule |
+| A conditional format whose `dxfId` names no differential style, from a file (CF) | `IndexError` at load | `UnsupportedFeatureError` at the first read of the sheet's conditional formatting (`add` still works) | the native reads such a rule as one with no format; the layer refuses to return it silently as unformatted |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
 (the layer renames the Journal's default sheet at creation); `create_sheet()` names `Sheet1`,
@@ -729,8 +751,9 @@ as class-level `None`, `cell/cell.py` L313–314; writing to it is not a support
 | 7 | **IM images** | `Image(path_or_filelike_or_PIL)`, `img.width`/`img.height`, `ws.add_image(img, "B2")` (no doc page with a runnable example: own cases) | **a pixel-size read** (today `natural_size` returns EMU at the image's own DPI, so a 72-dpi PNG would come out 4/3 too large); a Journal public method over `InsertImage` with a one-cell anchor and size `width × 9525` by `height × 9525` EMU from `img.width`/`img.height` as they are at `add_image` (upstream's pixel conversion) | no Pillow (decision 2). PNG, JPEG and GIF are stored as given; BMP, EMF and WMF (which upstream converts to PNG through Pillow) and other formats raise `UnsupportedFeatureError`; an in-memory `PIL.Image` with no source bytes raises. Reading a file's images (upstream's private `ws._images`) is not provided. A later change to `img` does not reach the file (§ 10). |
 | 8 | **MR `move_range`** | `ws.move_range(cell_range, rows=0, cols=0, translate=False)` | per its ADR (ADR-0024 P6) | u20. The P6 ADR can be written while units 1–7 are implemented. |
 
-**Structural edits and these features.** The native moves hyperlinks, notes, validations,
-conditional formats and image anchors with `insert_rows`/`delete_rows`/… (ADR-0018). Upstream
+**Structural edits and these features.** The native moves hyperlinks, notes, validations
+and conditional formats with `insert_rows`/`delete_rows`/… (ADR-0018). It also moves image
+anchors, one-cell ones included (ADR-0018 §3.6.3; #896; § 10, c113). Upstream
 moves comments with their cells but writes a hyperlink at the `ref` fixed when it was assigned,
 and leaves data validations, conditional formats and image anchors where they were. The layer
 keeps the native behaviour (owner decision 4 of 2026-12-27: no silent inconsistency); each unit
@@ -885,6 +908,17 @@ texts are kept below for the record.
   records it). Deleting a name that is not there raises `KeyError`, as the upstream dict does. Differences are
   in § 10 (c87-c90, u30-u34).
 
+- **M3 DV (data validation).** `ws.add_data_validation(dv)`, `dv.add(...)`, `ws.data_validations.dataValidation` and the
+  `DataValidation` attributes (`worksheet/datavalidation.py`). Rust: `Journal::replace_validation(sheet, old_sqref,
+  new_sqref, validation)` (removes the validation whose `sqref` is exactly `old_sqref` if there is one, adds the new one
+  at the end of the list, one call; an empty `new_sqref` only removes; overlap and the other refusals of
+  `add_validation` undo the removal, `Err` is byte-identical) and `Journal::validations(sheet)`
+  (`ValidationRead`: typed fields; `unsupported` names why a rule cannot be a `DataValidation`). No new op kind
+  (`RemoveValidation` plus `AddValidation` in one call). The binding takes a dict of fields; an inline list
+  `'"a,b"'` is split to items and written as the native writes lists. A registered `DataValidation` is detached
+  when its sheet's `_sgen` moved (a structural edit): the layer compares the generation at each change. Differences
+  are in § 10 (c96-c99, u40-u44).
+
 - **M3 RT (rich text).** `from openpyxl.cell.rich_text import CellRichText, TextBlock` and
   `from openpyxl.cell.text import InlineFont` (defined in `_rich.py`; `cell/` imports `_core`, so the
   submodules re-export). `CellRichText` is upstream's list subclass; `TextBlock` and `InlineFont` check their
@@ -906,6 +940,17 @@ texts are kept below for the record.
   the range still read as rich (m2; upstream reads any `rPr`; the retry is one call per cell, only on that error).
   `move_range` (unit 8) must clear it as a structural edit.
   Known differences are in § 10.
+
+- **M3 CF (conditional formatting).** `ws.conditional_formatting` is a live view (`formatting/formatting.py`: `add`,
+  iteration, `[range]`, `len`, `bool`; `del` is unsupported); `ooxml_rs.openpyxl.formatting.rule` has upstream's `Rule`,
+  `FormatObject`, `ColorScale`, `DataBar`, `IconSet`, `ColorScaleRule`, `CellIsRule`, `FormulaRule`, `IconSetRule`,
+  `DataBarRule`, and `styles.differential.DifferentialStyle` (with `styles.numbers.NumberFormat`). Rust:
+  `Journal::add_conditional_format(sheet, range, &Rule, Option<DxfFormat>)` (the format's index is planned on the shadow before the
+  call; `AddDxf` and `AddConditionalFormat` are then logged as one call with that index, so an equal format is reused and a
+  refusal removes both) and `Journal::conditional_formats(sheet)` (typed: `CfRead`/`CfBlockRead`/`CfRuleRead`/`DxfRead`, each
+  rule's `dxfId` already resolved; no index leaves the crate's Python surface). No new Journal op kind. The priority is
+  upstream's number (`count of the sheet's standard rules + 1`, or the rule's own) moved to the next number no rule (x14
+  included) uses, and set on the rule. Differences are in § 10 (c100-c105, u45-u54).
 
 ## Sources
 

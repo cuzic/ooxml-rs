@@ -465,7 +465,7 @@ impl Workbook {
     /// [`XfContent`]); the value is kept. `base` bounds the `Base(i)`
     /// components (the counts the content was captured against). Nothing is
     /// changed on `Err`.
-    pub(crate) fn set_cell_xf(&mut self, sheet: usize, at: CellIndex, xf: &XfContent, base: &BaseStyleCounts) -> Result<()> {
+    pub fn set_cell_xf(&mut self, sheet: usize, at: CellIndex, xf: &XfContent, base: &BaseStyleCounts) -> Result<()> {
         self.edit_cell_ext(sheet, at, CellOp::StyleOnly, Extra { string: None, style: Some(StyleRequest::Xf(Box::new(xf.clone()), *base)) })
     }
 

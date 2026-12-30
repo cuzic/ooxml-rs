@@ -19,7 +19,7 @@ use crate::{Border, Fill, Font, Protection};
 
 /// The index of a cell's style as the View may show it (F12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StyleRead {
+pub enum StyleRead {
     /// An `xf` of the Base, in the Base's numbering.
     Base(u32),
     /// An `xf` made in this session: it has no index until a save.
@@ -28,7 +28,7 @@ pub(crate) enum StyleRead {
 
 /// A cell's style resolved to its parts (§6.1): all that an adapter needs.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ResolvedStyle {
+pub struct ResolvedStyle {
     pub(crate) num_fmt: Option<String>,
     pub(crate) font: Option<Font>,
     pub(crate) fill: Option<Fill>,
@@ -39,7 +39,7 @@ pub(crate) struct ResolvedStyle {
 
 /// What an echo returns: the caller's input for that key, as given.
 #[derive(Clone, Debug)]
-pub(crate) enum Echo<'a> {
+pub enum Echo<'a> {
     Cell(&'a CellCall),
     Write(&'a WriteValue),
     Row(&'a RowCall),
@@ -80,7 +80,7 @@ impl From<Echo<'_>> for EchoValue {
 /// An echo kept across a save (§10.1): `seq` is the op that wrote the key,
 /// at or below the commit mark; the op itself is in the Base now.
 #[derive(Clone, Debug)]
-pub(crate) struct EchoRecord {
+pub struct EchoRecord {
     pub(crate) seq: u64,
     pub(crate) api: Api,
     pub(crate) value: EchoValue,
@@ -297,12 +297,12 @@ impl Journal {
 
     /// The seq whose input `key` echoes: the newest writer whose echo has
     /// not ended (`None`: read the normalized form).
-    pub(crate) fn echo_seq(&mut self, key: &Key) -> std::result::Result<Option<u64>, JournalError> {
+    pub fn echo_seq(&mut self, key: &Key) -> std::result::Result<Option<u64>, JournalError> {
         self.enter_read()?;
         Ok(self.live_echo_seq(key))
     }
 
-    pub(super) fn live_echo_seq(&self, key: &Key) -> Option<u64> {
+    pub fn live_echo_seq(&self, key: &Key) -> Option<u64> {
         self.keys
             .get(key)?
             .iter()
@@ -313,7 +313,7 @@ impl Journal {
 
     /// The echo of `key`: the caller's input for that key (a `write_cells`
     /// item for its cell), as it gave it. An op R1 skipped echoes too.
-    pub(crate) fn echo(&mut self, key: &Key) -> std::result::Result<Option<Echo<'_>>, JournalError> {
+    pub fn echo(&mut self, key: &Key) -> std::result::Result<Option<Echo<'_>>, JournalError> {
         self.enter_read()?;
         Ok(self.echo_settled(key))
     }
@@ -362,7 +362,7 @@ impl Journal {
 
     /// F12: the cell's `xf` index, only when it names a Base item. `None`
     /// for a missing cell.
-    pub(crate) fn style_index(
+    pub fn style_index(
         &mut self,
         sheet: usize,
         at: CellIndex,
@@ -389,7 +389,7 @@ impl Journal {
 
     /// F12: the cell's style resolved to its parts, with no index. `None`
     /// for a missing cell.
-    pub(crate) fn resolved_style(
+    pub fn resolved_style(
         &mut self,
         sheet: usize,
         at: CellIndex,
@@ -415,7 +415,7 @@ impl Journal {
 
     /// ADR-0039 G-R1: the cells' styles per group, row-major; `None` for a
     /// missing cell. No index is exposed (F12).
-    pub(crate) fn cell_styles(
+    pub fn cell_styles(
         &mut self,
         sheet: usize,
         range: crate::CellRange,
@@ -485,7 +485,7 @@ impl Journal {
     /// §6.1: the `dimension` the next save writes, by C5's own rule (the
     /// shadow's element grown by the changed set; a cell R1 skipped or R2
     /// restored is not in it). `None` for a sheet without `dimension`.
-    pub(crate) fn dimension(
+    pub fn dimension(
         &mut self,
         sheet: usize,
     ) -> std::result::Result<Option<CellRange>, JournalError> {
@@ -503,7 +503,7 @@ impl Journal {
     }
 
     /// The `Key` of a cell field, through the id vectors.
-    pub(crate) fn field_key(&self, sheet: usize, at: CellIndex, field: Field) -> Key {
+    pub fn field_key(&self, sheet: usize, at: CellIndex, field: Field) -> Key {
         let CellKey { sheet, row, col } = self.cell_key(sheet, at);
         Key::Cell { sheet, row, col, field }
     }
@@ -530,5 +530,49 @@ impl Journal {
         return self.mutant_dimension_by_tracked;
         #[cfg(not(any(test, feature = "test-support")))]
         false
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl EchoRecord {
+    #[doc(hidden)]
+    pub fn ts_api(&self) -> Api {
+        self.api
+    }
+    #[doc(hidden)]
+    pub fn ts_api_mut(&mut self) -> &mut Api {
+        &mut self.api
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl ResolvedStyle {
+    #[doc(hidden)]
+    pub fn ts_fill(&self) -> &Option<Fill> {
+        &self.fill
+    }
+    #[doc(hidden)]
+    pub fn ts_fill_mut(&mut self) -> &mut Option<Fill> {
+        &mut self.fill
+    }
+
+    #[doc(hidden)]
+    pub fn ts_font(&self) -> &Option<Font> {
+        &self.font
+    }
+    #[doc(hidden)]
+    pub fn ts_font_mut(&mut self) -> &mut Option<Font> {
+        &mut self.font
+    }
+
+    #[doc(hidden)]
+    pub fn ts_num_fmt(&self) -> &Option<String> {
+        &self.num_fmt
+    }
+    #[doc(hidden)]
+    pub fn ts_num_fmt_mut(&mut self) -> &mut Option<String> {
+        &mut self.num_fmt
     }
 }

@@ -12,6 +12,12 @@ import { createPptxGenJS, PptxGenJSCompatError } from '../src/pptxgenjs/index.mj
 const color = { rgb: true, scheme: true, alpha: true };
 const link = { url: true, slide: true, tooltip: true };
 const run = { text: true, sz: true, b: true, i: true, u: true, font: true, color, link };
+const borderLine = { w: true, solid: color };
+const tableCell = {
+  paragraphs: [{ align: true, level: true, runs: [run] }],
+  margins: [true],
+  borders: { left: borderLine, top: borderLine, right: borderLine, bottom: borderLine },
+};
 const shadowBody = { blur: true, distance: true, direction: true, color: { rgb: true }, alpha: true };
 const shape = {
   kind: true, name: true, media: true, altText: true, rect: { x: true, y: true, cx: true, cy: true },
@@ -28,6 +34,7 @@ const shape = {
     lineSpacing: { points: true, percent: true }, tabStops: [{ pos: true, algn: true }],
     marL: true, indent: true, runs: [run],
   }],
+  grid: [true], rowHeights: [true], rows: [{ cells: [tableCell] }],
 };
 const schema = {
   version: true, base: { sha256: true }, created: true, media: [{ kind: true, len: true }],
@@ -462,12 +469,303 @@ test('font size strings, omitted zero and inherited zero', async () => {
   }
 });
 
+// Heading-table fixtures: the demo form (demos/modules/enums.mjs:19,29-33).
+const TABLE_OPTS = { x: 0.5, y: 0.13, colW: [9, 3.33] };
+function headingRows(left = 'Demo', right = 'PptxGenJS') {
+  return [[
+    { text: left, options: { color: '9F9F9F', margin: 3, border: [null, null, { pt: '1', color: 'CFCFCF' }, null] } },
+    { text: right, options: { color: '9F9F9F', margin: 3, border: [0, 0, { pt: '1', color: 'CFCFCF' }, 0], align: 'right' } },
+  ]];
+}
+async function table(rows, opts = TABLE_OPTS, layout = 'LAYOUT_WIDE') {
+  const { pres, plan } = fixture();
+  pres.layout = layout;
+  pres.addSlide().addTable(rows, opts);
+  return (await plan()).slides[0].objects[0];
+}
+
+// src/gen-xml.ts:109,180,195; src/gen-objects.ts:806-813,826-828
+test('heading table frame and grid on LAYOUT_WIDE', async () => {
+  const bottom = { w: 12700, solid: { rgb: 'CFCFCF' } };
+  const margins = [38100, 38100, 38100, 38100];
+  const borders = { left: null, top: null, right: null, bottom };
+  assert.deepEqual(await table(headingRows()), {
+    kind: 'table',
+    rect: { x: 457200, y: 118872, cx: 9144000, cy: 914400 },
+    grid: [8229600, 3044952], rowHeights: [0],
+    rows: [{ cells: [
+      { paragraphs: [{ runs: [{ text: 'Demo', sz: 1200, color: { rgb: '9F9F9F' } }] }], margins, borders },
+      { paragraphs: [{ align: 'r', runs: [{ text: 'PptxGenJS', sz: 1200, color: { rgb: '9F9F9F' } }] }], margins, borders },
+    ] }],
+  });
+});
+
+// src/gen-objects.ts:826-828,906-909; src/gen-utils.ts:19-41
+test('table coordinates use the 100 rule then the 20 test', async () => {
+  assert.equal((await table(headingRows(), { ...TABLE_OPTS, x: 50 })).rect.x, 45720000);
+  assert.equal((await table(headingRows(), { ...TABLE_OPTS, x: 150 })).rect.x, 150);
+  assert.equal((await table(headingRows(), { ...TABLE_OPTS, x: 0.00001 })).rect.x, 8229600);
+  assert.equal((await table(headingRows(), { ...TABLE_OPTS, y: '50%' })).rect.y, 3429000);
+  const omitted = await table(headingRows(), { colW: [9, 3.33] });
+  assert.deepEqual([omitted.rect.x, omitted.rect.y], [457200, 457200]);
+  assert.equal((await table(headingRows(), { ...TABLE_OPTS, x: 0 })).rect.x, 0);
+});
+
+// src/gen-xml.ts:136-137 parses the stored coordinate once more at write time:
+// a stored value below 100 is inches again (PptxGenJS 4.0.1: x 0.00003 writes
+// 24688800), and a result outside the coordinate range is refused.
+test('table coordinates get the write-time smart parse', async () => {
+  assert.equal((await table(headingRows(), { ...TABLE_OPTS, x: 0.00003 })).rect.x, 24688800);
+  assert.equal((await table(headingRows(), { ...TABLE_OPTS, y: 0.00003 })).rect.y, 24688800);
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  const before = await plan();
+  for (const key of ['x', 'y']) {
+    assert.throws(() => slide.addTable(headingRows(), { ...TABLE_OPTS, [key]: -1 }),
+      refusal('INVALID_VALUE', 'slide.addTable', key));
+  }
+  assert.deepEqual(await plan(), before);
+});
+
+// src/slide.ts:231; src/gen-objects.ts:826-828
+test('table percentages use the captured layout', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  pres.layout = 'LAYOUT_WIDE';
+  slide.addTable(headingRows(), { x: '50%', y: '50%', colW: [9, 3.33] });
+  const object = (await plan()).slides[0].objects[0];
+  assert.deepEqual([object.rect.x, object.rect.y, object.rect.cx], [4572000, 2571750, 6858000]);
+});
+
+// src/gen-utils.ts:74-80; src/gen-objects.ts:891-898; src/gen-xml.ts:195,203-210
+test('colW follows inch2Emu with one-item expansion', async () => {
+  assert.deepEqual((await table(headingRows(), { ...TABLE_OPTS, colW: [100, 0.5] })).grid, [91440000, 457200]);
+  assert.deepEqual((await table(headingRows(), { ...TABLE_OPTS, colW: [150, 200] })).grid, [150, 200]);
+  // src/gen-objects.ts:891-894: opt.w = floor(colW[0] * n), then the omitted-colW
+  // path (frame from the smart-parsed width, grid = round(w / n)). Values are
+  // from PptxGenJS 4.0.1 on LAYOUT_WIDE with two cells.
+  const one = await table(headingRows(), { ...TABLE_OPTS, colW: [9] });
+  assert.equal(one.rect.cx, 16459200);
+  assert.deepEqual(one.grid, [8229600, 8229600]);
+  const upstream = await table(headingRows(), { ...TABLE_OPTS, colW: [3.33] });
+  assert.equal(upstream.rect.cx, 5486400);
+  assert.deepEqual(upstream.grid, [2743200, 2743200]);
+  const wide = await table(headingRows(), { ...TABLE_OPTS, colW: [30] });
+  assert.equal(wide.rect.cx, 54864000);
+  assert.deepEqual(wide.grid, [30, 30]);
+  const emu = await table(headingRows(), { ...TABLE_OPTS, colW: [150] });
+  assert.equal(emu.rect.cx, 300);
+  assert.deepEqual(emu.grid, [150, 150]);
+  const single = await table([[headingRows()[0][0]]], { ...TABLE_OPTS, colW: [9] });
+  assert.equal(single.rect.cx, 9144000);
+  assert.deepEqual(single.grid, [8229600]);
+});
+
+// src/gen-objects.ts:810; src/core-enums.ts:17
+test('border pt strings become 1 pt and numbers stay', async () => {
+  const borders = async border => (await table([[{
+    text: 'x', options: { border: [border, null, null, null] },
+  }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0].borders.top;
+  assert.deepEqual(await borders({ pt: '1', color: 'CFCFCF' }), { w: 12700, solid: { rgb: 'CFCFCF' } });
+  assert.deepEqual(await borders({ pt: 2, color: 'CFCFCF' }), { w: 25400, solid: { rgb: 'CFCFCF' } });
+  assert.deepEqual(await borders({ pt: true, color: 'CFCFCF' }), { w: 12700, solid: { rgb: 'CFCFCF' } });
+  assert.deepEqual(await borders({ color: 'CFCFCF' }), { w: 12700, solid: { rgb: 'CFCFCF' } });
+  assert.deepEqual(await borders({ pt: 1 }), { w: 12700, solid: { rgb: '666666' } });
+  assert.deepEqual(await borders({}), { w: 12700, solid: { rgb: '666666' } });
+});
+
+// Upstream keeps each cell's edges independent (src/gen-xml.ts:344-362),
+// but ooxml-pptx set_border couples both sides (ADR-0013 §3), so differing
+// shared edges are refused per §5 fail-closed; equal sides are accepted.
+test('shared vertical edges must match', async () => {
+  const { pres, plan } = fixture();
+  pres.layout = 'LAYOUT_WIDE';
+  const slide = pres.addSlide().addTable(headingRows(), TABLE_OPTS);
+  const before = await plan();
+  const rows = (right, left) => [[
+    { text: 'a', options: { border: [null, right, null, null] } },
+    { text: 'b', options: { border: [null, null, null, left] } },
+  ]];
+  const line = { w: 12700, solid: { rgb: 'FF0000' } };
+  const equal = await table(rows({ pt: 1, color: 'FF0000' }, { pt: 1, color: 'FF0000' }));
+  assert.deepEqual(equal.rows[0].cells[0].borders.right, line);
+  assert.deepEqual(equal.rows[0].cells[1].borders.left, line);
+  const red = { pt: 1, color: 'FF0000' };
+  const green = { pt: 2, color: '00FF00' };
+  // src/gen-objects.ts:810 substitutes 1 pt before comparing the sides.
+  const normalized = await table(rows(red, { ...red, pt: '2' }));
+  assert.deepEqual(normalized.rows[0].cells[1].borders.left, line);
+  for (const other of [{ ...red, pt: 2 }, { ...red, color: '00FF00' }]) {
+    assert.throws(() => slide.addTable(rows(red, other), TABLE_OPTS),
+      refusal('INVALID_VALUE', 'slide.addTable', 'rows[0][1].options.border[3]'));
+  }
+  assert.throws(() => slide.addTable(rows(red, green), TABLE_OPTS),
+    refusal('INVALID_VALUE', 'slide.addTable', 'rows[0][1].options.border[3]'));
+  assert.throws(() => slide.addTable(rows(red, null), TABLE_OPTS),
+    refusal('INVALID_VALUE', 'slide.addTable', 'rows[0][1].options.border[3]'));
+  assert.throws(() => slide.addTable(rows(null, green), TABLE_OPTS),
+    refusal('INVALID_VALUE', 'slide.addTable', 'rows[0][1].options.border[3]'));
+  assert.deepEqual(await plan(), before);
+});
+
+// src/gen-xml.ts:320-329; src/core-enums.ts:19
+test('cell margins default and switch at 1', async () => {
+  const margins = async options => (await table([[{
+    text: 'x', options,
+  }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0].margins;
+  assert.deepEqual(await margins({}), [91440, 45720, 91440, 45720]);
+  assert.deepEqual(await margins({ margin: 3 }), [38100, 38100, 38100, 38100]);
+  assert.deepEqual(await margins({ margin: 1 }), [12700, 12700, 12700, 12700]);
+  assert.deepEqual(await margins({ margin: 0.5 }), [457200, 457200, 457200, 457200]);
+  assert.deepEqual(await margins({ margin: 0 }), [0, 0, 0, 0]);
+});
+
+// src/gen-xml.ts:846-857,965-998; src/gen-objects.ts:829-834
+test('cell text defaults and alignment', async () => {
+  const cell = async options => (await table([[{
+    text: 'a\nb', options,
+  }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0];
+  assert.deepEqual((await cell({})).paragraphs, [
+    { runs: [{ text: 'a', sz: 1200, color: { rgb: '000000' } }] },
+    { runs: [{ text: 'b', sz: 1200, color: { rgb: '000000' } }] },
+  ]);
+  assert.deepEqual((await cell({ color: 'tx1', align: 'center' })).paragraphs[0].align, 'ctr');
+  assert.deepEqual((await cell({ align: 'left' })).paragraphs[0].align, 'l');
+  const empty = await table([[{
+    text: '', options: {},
+  }]], { ...TABLE_OPTS, colW: [9] });
+  assert.deepEqual(empty.rows[0].cells[0].paragraphs, [{ runs: [] }]);
+});
+
+// A lone CR splits paragraphs like LF, so no recorded run keeps a line
+// break that Rust validate_paragraphs would refuse only at write time.
+test('lone CR in cell text splits paragraphs', async () => {
+  const cell = async text => (await table([[{
+    text, options: {},
+  }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0];
+  assert.deepEqual((await cell('a\rb')).paragraphs, [
+    { runs: [{ text: 'a', sz: 1200, color: { rgb: '000000' } }] },
+    { runs: [{ text: 'b', sz: 1200, color: { rgb: '000000' } }] },
+  ]);
+  assert.deepEqual((await cell('a\r\nb')).paragraphs.map(p => p.runs.map(r => r.text)), [['a'], ['b']]);
+  assert.deepEqual((await cell('a\r')).paragraphs.map(p => p.runs.length), [1, 0]);
+  assert.deepEqual((await cell('a\r\r\nb')).paragraphs.map(p => p.runs.map(r => r.text)), [['a'], ['b']]);
+});
+
+// src/gen-objects.ts:731-910; nothing outside the heading form is recorded.
+test('non-heading tables are refused atomically', async () => {
+  const { pres, plan } = fixture();
+  pres.layout = 'LAYOUT_WIDE';
+  const slide = pres.addSlide().addTable(headingRows(), TABLE_OPTS);
+  const before = await plan();
+  const unsupportedApi = (rows, option) =>
+    assert.throws(() => slide.addTable(rows, TABLE_OPTS), refusal('UNSUPPORTED_API', 'slide.addTable', option));
+  unsupportedApi({}, undefined);
+  unsupportedApi('rows', undefined);
+  unsupportedApi([headingRows()[0], headingRows()[0]], 'rows');
+  unsupportedApi(['a'], 'rows[0]');
+  unsupportedApi([['a', 'b']], 'rows[0][0]');
+  unsupportedApi([[42]], 'rows[0][0]');
+  unsupportedApi([[{ text: [{ text: 'a' }] }]], 'rows[0][0].text');
+  unsupportedApi([[{ text: 5 }]], 'rows[0][0].text');
+  const invalid = (rows, opts, option) =>
+    assert.throws(() => slide.addTable(rows, opts), refusal('INVALID_VALUE', 'slide.addTable', option));
+  invalid([], TABLE_OPTS, 'rows');
+  invalid([[]], TABLE_OPTS, 'rows[0]');
+  invalid([[null]], TABLE_OPTS, 'rows[0][0]');
+  invalid([[{ text: null }]], TABLE_OPTS, 'rows[0][0].text');
+  invalid([[{ text: 'x' }]], { ...TABLE_OPTS, colW: [9, 9, 9] }, 'colW');
+  invalid([[{ text: 'x' }]], { ...TABLE_OPTS, colW: undefined }, 'colW');
+  invalid(headingRows(), { ...TABLE_OPTS, colW: [9, null] }, 'colW[1]');
+  // Sparse holes read as undefined at every index and are refused at the
+  // call, not recorded as nulls that fail at write time.
+  invalid([Array(1)], TABLE_OPTS, 'rows[0][0]');
+  const holed = [Array(2)];
+  holed[0][0] = headingRows()[0][0];
+  invalid(holed, TABLE_OPTS, 'rows[0][1]');
+  invalid([[{ text: 'x' }]], { ...TABLE_OPTS, colW: Array(1) }, 'colW[0]');
+  invalid(headingRows(), { ...TABLE_OPTS, colW: Array(2) }, 'colW[0]');
+  const unsupported = (rows, opts, option) =>
+    assert.throws(() => slide.addTable(rows, opts), refusal('UNSUPPORTED_OPTION', 'slide.addTable', option));
+  for (const key of ['w', 'h', 'rowH', 'fill', 'fontSize', 'margin', 'color', 'valign', 'border', 'autoPage', 'objectName']) {
+    unsupported(headingRows(), { ...TABLE_OPTS, [key]: 1 }, key);
+  }
+  const cell = options => [[{ text: 'x', options }]];
+  for (const key of ['colspan', 'rowspan', 'fill', 'fontSize', 'fontFace', 'valign', 'bold']) {
+    unsupported(cell({ [key]: 1 }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.' + key);
+  }
+  unsupported(cell({ margin: [1, 1, 1, 1] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.margin');
+  unsupported(cell({ align: 'justify' }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.align');
+  unsupported(cell({ border: null }), undefined, 'rows[0][0].options.border');
+  unsupported(cell({ border: { pt: 1, color: '000000' } }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border');
+  unsupported(cell({ border: [null, null] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border');
+  unsupported(cell({ border: [{ type: 'none' }, null, null, null] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border[0].type');
+  unsupported(cell({ border: ['x', null, null, null] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border[0]');
+  unsupported(cell({ border: [false, null, null, null] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border[0]');
+  unsupported(headingRows(), { ...TABLE_OPTS, colW: 9 }, 'colW');
+  unsupported(headingRows(), { ...TABLE_OPTS, colW: [9, '3'] }, 'colW[1]');
+  invalid(cell({ align: 'middle' }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.align');
+  invalid(cell({ color: 'red' }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.color');
+  invalid(cell({ margin: -1 }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.margin');
+  invalid(cell({ border: [null, null, null, { pt: -1, color: '000000' }] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border[3].pt');
+  invalid(cell({ border: [null, null, null, { pt: 1, color: 'red' }] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border[3].color');
+  invalid(headingRows(), { ...TABLE_OPTS, x: 'wide' }, 'x');
+  assert.deepEqual(await plan(), before);
+});
+
 // src/gen-utils.ts:137-157
 test('strip leading hash before matching scheme colors', async () => {
   const obj = await text({ color: '#tx1', fill: { color: '#bg2' }, line: { color: '#accent6', width: 1 } });
   assert.deepEqual(obj.paragraphs[0].runs[0].color, { scheme: 'tx1' });
   assert.deepEqual(obj.fill.solid, { scheme: 'bg2' });
   assert.deepEqual(obj.line.solid, { scheme: 'accent6' });
+});
+
+// src/gen-objects.ts:859,903,909 and src/gen-xml.ts:203-210
+test('omitting colW divides the inch-floored default width across cells', async () => {
+  const wide = await table(headingRows(), {});
+  assert.equal(wide.rect.cx, 10972800);
+  assert.deepEqual(wide.grid, [5486400, 5486400]);
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  pres.layout = 'LAYOUT_WIDE';
+  slide.addTable(headingRows());
+  const captured = (await plan()).slides[0].objects[0];
+  assert.equal(captured.rect.cx, 8229600);
+  assert.deepEqual(captured.grid, [4114800, 4114800]);
+});
+
+test('addTable respects the add_table limit of 1000 columns before recording', async () => {
+  const { pres, plan } = fixture();
+  const cells = Array(1000).fill({ text: 'cell' });
+  const slide = pres.addSlide().addTable([cells]);
+  const before = await plan();
+  assert.equal(before.slides[0].objects[0].grid.length, 1000);
+  assert.throws(() => slide.addTable([[...cells, { text: 'extra' }]]),
+    refusal('INVALID_VALUE', 'slide.addTable', 'rows[0]'));
+  assert.deepEqual(await plan(), before);
+});
+
+// src/gen-objects.ts:891-894,906: floor(0.25 * 2) is 0, so the frame is empty.
+test('a one-item colW that floors to a zero frame is refused before recording', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  const before = await plan();
+  assert.throws(() => slide.addTable(headingRows(), { colW: [0.25] }),
+    refusal('INVALID_VALUE', 'slide.addTable', 'w'));
+  assert.deepEqual(await plan(), before);
+});
+
+test('addTable rejects a zero default frame before recording (src/gen-objects.ts:903)', async () => {
+  const { pres, plan } = fixture();
+  pres.defineLayout({ name: 'narrow', width: 1, height: 3 });
+  pres.layout = 'narrow';
+  const slide = pres.addSlide().addTable(headingRows(), { colW: [0.25, 0.25] });
+  const before = await plan();
+  assert.equal(before.slides[0].objects[0].rect.cx, 685800);
+  assert.throws(() => slide.addTable(headingRows()),
+    refusal('INVALID_VALUE', 'slide.addTable', 'w'));
+  assert.deepEqual(await plan(), before);
 });
 
 // src/slide.ts:108-112; src/gen-utils.ts:188-214; src/gen-xml.ts:89-97

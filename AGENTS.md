@@ -31,7 +31,7 @@ cargo xtask codegen --check
   PR の CI は縮小版を使うため、journal 全体の全件実行は main の CI に任せる。
 
   ```sh
-  OOXML_FULL_ORACLES=1 tools/heavy.sh cargo test -p ooxml-xlsx --all-features --lib journal::tests::bisim::
+  OOXML_FULL_ORACLES=1 tools/heavy.sh cargo test -p ooxml-xlsx-oracles journal::bisim::
   ```
 - PR の **CI** では変更に関係するジョブだけを回し、`cargo test` は変更クレートとその逆依存に絞る。
   共通基盤の変更や影響範囲が不明な場合は workspace 全体をテストし、文書だけなら上記のテストを省略する。
@@ -89,6 +89,7 @@ cargo xtask codegen --check
   `heavy.sh` の中で常駐プロセスを起動するときは、その起動に `9>&-` を付けてロックを渡さない。
 - `heavy.sh` が止めるのは `heavy.sh` どうしの重なりだけ。性能計測は負荷が下がるのを待たず、比べる 2 つ（main と PR など）を
   交互に 3 回ずつ測り、各回の開始と終了の負荷平均（`uptime`）を計測値と一緒に報告する（owner 2026-12-27）。
+  性能計測は `-p ooxml-bench` だけで回す。`ooxml-xlsx-oracles` と同じコマンドに並べない（`test-support` の仕掛けが入ったライブラリを測ってしまう。ADR-0040）。
 
 ## 安全規則
 
