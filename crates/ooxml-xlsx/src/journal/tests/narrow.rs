@@ -316,11 +316,14 @@ fn with_mutant<T>(m: NarrowMutant, f: impl FnOnce() -> T) -> T {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
-            NARROW_MUTANT.with(|c| c.set(NarrowMutant::None));
+            NARROW_MUTANT.with(|c| c.set(crate::mutant_env::default().unwrap_or_default()));
             VERIFY_NARROW.with(|c| c.set(true));
         }
     }
     let _reset = Reset;
+    if m != NarrowMutant::None {
+        crate::mutant_env::own();
+    }
     NARROW_MUTANT.with(|c| c.set(m));
     VERIFY_NARROW.with(|c| c.set(false));
     f()
@@ -382,6 +385,7 @@ fn mutant_not_loading_the_first_visible_sheet_is_killed() {
 #[test]
 fn the_built_in_comparison_sees_a_mutant() {
     NARROW_MUTANT.with(|c| c.set(NarrowMutant::CensusKeepsOldIndex));
+    crate::mutant_env::own();
     let r = std::panic::catch_unwind(|| {
         let mut wb = Workbook::from_bytes(narrow_base()).unwrap();
         let _ = wb.add_sheet("A0", 0);
@@ -750,7 +754,7 @@ fn a_refused_sheet_state_changes_nothing() {
 fn journal_state_sessions(base: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     use super::barrier2::on;
     use crate::SheetState::{Hidden, VeryHidden, Visible};
-    use crate::journal::op::BarrierCall::SetSheetState;
+    use crate::journal::op::BarrierCall::{SetActiveSheet, SetSheetState};
     let mut j = open(base, None);
     let mut outs = Vec::new();
     let mut step = |j: &mut Journal, ops: &[OpInput], when: &str| -> Result<(), String> {
@@ -769,6 +773,8 @@ fn journal_state_sessions(base: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     step(&mut j, &[on(1, SetSheetState(Visible)), on(0, SetSheetState(Hidden)), num("A1", 4.0)], "the first visible sheet hidden")?;
     step(&mut j, &[on(0, SetSheetState(Visible)), ws("A9", "x"), on(1, SetSheetState(VeryHidden))], "shown again, another very hidden")?;
     step(&mut j, &[on(1, SetSheetState(Visible)), on(0, SetSheetState(VeryHidden)), on(0, SetSheetState(Visible)), ws("A10", "y")], "very hidden and shown")?;
+    step(&mut j, &[on(1, SetActiveSheet), ws("A11", "z"), on(1, SetSheetState(Hidden))], "active sheet, then hidden")?;
+    step(&mut j, &[on(1, SetSheetState(Visible)), on(1, SetActiveSheet), on(0, SetActiveSheet), num("A2", 5.0)], "active sheet moved back")?;
     Ok(outs)
 }
 

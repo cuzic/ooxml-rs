@@ -1,4 +1,4 @@
-import { check, options, PptxGenJSCompatError, shapeObject, textObject } from './normalize.mjs';
+import { backgroundProp, check, options, PptxGenJSCompatError, shapeObject, slideNumberProp, textObject } from './normalize.mjs';
 import { ShapeType } from './presets.mjs';
 
 export { PptxGenJSCompatError };
@@ -29,12 +29,45 @@ function facade(target, scope) {
   });
 }
 
-// src/slide.ts:135-140,202-204,241-244; src/gen-xml.ts:1579-1582
+// Upstream serializes the getter object itself at export, so mutating a
+// returned object changes the output there (src/slide.ts:80-154). Here the
+// plan is normalized at assignment, so a mutable getter would split state:
+// reads would change while the recorded plan (and the written deck) would
+// not. Freeze the input-shaped copy deeply instead; mutations throw a
+// TypeError in modules (strict mode) and the plan stays untouched.
+function deepFreeze(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+// src/slide.ts:80-154; src/gen-xml.ts:1579-1582
 function slideModel(record, size) {
   const objects = record.objects;
+  // Getters return the assigned options in input shape, as upstream does,
+  // but deeply frozen (see deepFreeze); the normalized plan lives on the
+  // record. `bkgd` stays refused: its string form is a deprecated alias of
+  // `background` (src/slide.ts:86-92) and its object form is silently
+  // ignored upstream, which §5 forbids.
+  let backgroundSrc = null, slideNumberSrc = null;
   return facade({
     get hidden() { return record.hidden; },
     set hidden(value) { record.hidden = check(typeof value === 'boolean', 'slide.hidden', undefined, value); },
+    get background() { return backgroundSrc; },
+    set background(value) {
+      // null clears the setting, as upstream (src/slide.ts:108-112).
+      const { plan, src } = value === null ? { plan: null, src: null } : backgroundProp(value);
+      record.background = plan;
+      backgroundSrc = deepFreeze(src);
+    },
+    get slideNumber() { return slideNumberSrc; },
+    set slideNumber(value) {
+      const { plan, src } = value === null ? { plan: null, src: null } : slideNumberProp(value, size);
+      record.slideNumber = plan;
+      slideNumberSrc = deepFreeze(src);
+    },
     addNotes(text) {
       check(typeof text === 'string', 'slide.addNotes', 'text', text);
       record.notes = ((record.notes ?? '') + text).replace(/\r*\n/g, '\r\n');
@@ -57,19 +90,31 @@ function dimension(value, key) {
   return Math.round(value * 914400);
 }
 
-// src/pptxgen.ts:553-560,585-590
+// PptxGenJS v4.0.1 src/pptxgen.ts:552-560,585-593; src/core-interfaces.ts:1686-1701
+// `compression` applies only to the default Blob output and to STREAM; an
+// explicit outputType stores (no compression option, src/pptxgen.ts:553-557).
+// Unspecified compression keeps `to_bytes()`; specified true/false maps to
+// `to_bytes_with_compression` (STREAM applies, explicit outputType stores).
 function outputType(input) {
-  if (input === null) return 'blob';
-  const { outputType = 'blob' } = options('pres.write', typeof input === 'string' ? { outputType: input } : input);
+  if (input === null) return { type: 'blob', compressed: undefined };
+  const raw = typeof input === 'string' ? { outputType: input } : input;
+  const opts = options('pres.write', raw);
+  const { compression } = opts;
+  if (compression !== undefined) check(typeof compression === 'boolean', 'pres.write', 'compression', compression);
+  let { outputType } = opts;
+  const missing = outputType === undefined;
+  if (missing) outputType = 'blob';
   // src/pptxgen.ts:552-557 handles exact STREAM before JSZip 3.10.2
   // lib/object.js:330-342 lowercases the types listed in lib/support.js:3-12.
   check(typeof outputType === 'string', 'pres.write', 'outputType', outputType);
-  if (outputType === '') return 'blob';
+  if (outputType === '') return { type: 'blob', compressed: compression };
   const type = outputType === 'STREAM' ? 'nodebuffer' : outputType.toLowerCase();
   const types = ['array', 'arraybuffer', 'base64', 'binarystring', 'blob', 'string', 'uint8array'];
   if (typeof Buffer !== 'undefined') types.push('nodebuffer');
   check(types.includes(type), 'pres.write', 'outputType', outputType);
-  return type;
+  const compressed = compression === undefined ? undefined
+    : outputType === 'STREAM' || missing ? compression : false;
+  return { type, compressed };
 }
 
 function convert(bytes, type) {
@@ -103,12 +148,42 @@ function buildError(cause) {
   return error;
 }
 
+// PptxGenJS v4.0.1 src/pptxgen.ts:693-710 with §4b refusals. Slides
+// without a section title join the trailing Default-N section when
+// there is one (CASE 1, :701), else start Default-N numbered from the
+// default sections so far (CASE 2, :704-708); with no sections at all
+// the slide stays outside every section. A title takes the first
+// match (:694), refused when unknown (upstream only warns, :695) and
+// when it is not the last section (§4b; upstream pushes into any
+// match, :696, and breaks the concatenation invariant).
+function sectionOf(sections, sectionTitle) {
+  if (sectionTitle === undefined || sectionTitle === '') {
+    if (sections.length === 0) return null;
+    const last = sections.length - 1;
+    if (sections[last].type === 'default') return { new: last };
+    const n = sections.filter(section => section.type === 'default').length + 1;
+    sections.push({ title: 'Default-' + n, type: 'default' });
+    return { new: last + 1 };
+  }
+  check(typeof sectionTitle === 'string', 'pres.addSlide', 'sectionTitle', sectionTitle);
+  const found = sections.findIndex(section => section.title === sectionTitle);
+  if (found < 0) throw new PptxGenJSCompatError('NOT_FOUND', 'pres.addSlide', 'sectionTitle', sectionTitle);
+  if (found !== sections.length - 1) {
+    throw new PptxGenJSCompatError('SECTION_ORDER', 'pres.addSlide', 'sectionTitle', sectionTitle);
+  }
+  return { new: found };
+}
+
 export function createPptxGenJS(backend, clock = () => new Date()) {
   return class PptxGenJS {
     constructor() {
       const layouts = new Map(Object.entries(sizes));
       let layout, slideSize = sizes.LAYOUT_16x9;
       const slides = [];
+      // PptxGenJS v4.0.1 src/pptxgen.ts:644-648,704-708. Entries are user
+      // sections from addSection and automatic Default-N sections; only
+      // titles cross into the plan, in this order.
+      const sections = [];
       // src/pptxgen.ts:328-335. Keep constructor defaults separate from slide recording.
       const props = {
         author: 'PptxGenJS', company: 'PptxGenJS', revision: '1',
@@ -128,6 +203,75 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           slideSize = layouts.get(layout);
         },
       });
+      // PptxGenJS v4.0.1 src/pptxgen.ts:219-226,341; src/gen-xml.ts:1780-1784.
+      // Only an explicit assignment enters the plan (ADR-0037 §4 M4).
+      let rtlMode = false, rtlAssigned = false;
+      Object.defineProperty(this, 'rtlMode', {
+        get: () => rtlMode,
+        set(value) {
+          rtlMode = check(typeof value === 'boolean', 'pres.rtlMode', undefined, value);
+          rtlAssigned = true;
+        },
+      });
+      // PptxGenJS v4.0.1 src/pptxgen.ts:194-201; src/core-interfaces.ts:462-475;
+      // src/gen-xml.ts:1767-1769. Falsy faces fall back to the defaults upstream,
+      // which the template already carries, so only truthy faces enter the plan.
+      // The getter returns a validating view of the stored faces rather than the
+      // faces themselves: each per-property change validates synchronously
+      // (ADR-0037 §5) and a rejection leaves the stored faces unchanged.
+      const themeKeys = ['headFontFace', 'bodyFontFace'];
+      let theme;
+      function checkThemeFace(key, value) {
+        if (!themeKeys.includes(key)) {
+          throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', 'pres.theme', String(key), value);
+        }
+        if (value !== undefined) check(typeof value === 'string', 'pres.theme', key, value);
+      }
+      function themeView(current) {
+        return new Proxy({}, {
+          get(target, key, receiver) {
+            if (themeKeys.includes(key)) return current[key];
+            return Reflect.get(target, key, receiver);
+          },
+          has(target, key) {
+            return key in current || key in target;
+          },
+          ownKeys() {
+            return themeKeys.filter(key => key in current);
+          },
+          getOwnPropertyDescriptor(target, key) {
+            if (!themeKeys.includes(key)) return Reflect.getOwnPropertyDescriptor(target, key);
+            if (!(key in current)) return undefined;
+            return { value: current[key], writable: true, enumerable: true, configurable: true };
+          },
+          set(target, key, value) {
+            checkThemeFace(key, value);
+            current[key] = value;
+            return true;
+          },
+          deleteProperty(target, key) {
+            checkThemeFace(key, undefined);
+            delete current[key];
+            return true;
+          },
+          defineProperty(target, key, descriptor) {
+            checkThemeFace(key, descriptor.value);
+            check('value' in descriptor, 'pres.theme', String(key), descriptor);
+            current[key] = descriptor.value;
+            return true;
+          },
+        });
+      }
+      Object.defineProperty(this, 'theme', {
+        get: () => theme === undefined ? undefined : themeView(theme),
+        set(value) {
+          const faces = options('pres.theme', value, themeKeys);
+          for (const key of themeKeys) {
+            if (faces[key] !== undefined) check(typeof faces[key] === 'string', 'pres.theme', key, faces[key]);
+          }
+          theme = faces;
+        },
+      });
       Object.assign(this, {
         ShapeType,
         defineLayout(input) {
@@ -135,34 +279,59 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           check(typeof name === 'string' && name.length, 'pres.defineLayout', 'name', name);
           layouts.set(name, { cx: dimension(width, 'width'), cy: dimension(height, 'height') });
         },
+        // PptxGenJS v4.0.1 src/pptxgen.ts:640-652. Upstream only warns
+        // without an argument or a title, then still records (:641-648);
+        // a missing title and a bad order are refused here instead (§5).
+        // Order follows splice (:650): absent or 0 appends, past the end
+        // clamps to the end; a middle position inserts an empty section.
+        addSection(input) {
+          const { title, order } = options('pres.addSection', input);
+          check(typeof title === 'string' && title.length > 0, 'pres.addSection', 'title', title);
+          const entry = { title, type: 'user' };
+          if (order === undefined || order === 0) sections.push(entry);
+          else {
+            check(Number.isInteger(order) && order > 0, 'pres.addSection', 'order', order);
+            // Upstream keeps slides on the section object. Our plan
+            // refers to sections by position, so shift those references.
+            for (const { section } of slides) {
+              if (section && section.new >= order) section.new++;
+            }
+            sections.splice(order, 0, entry);
+          }
+        },
         addSlide(input = {}) {
-          options('pres.addSlide', input);
+          const { sectionTitle } = options('pres.addSlide', input);
           const { name, part } = backend.blankDeckInfo.masters[0].layouts[6];
           const existing = { master: 0, layout: 6, name, part };
-          const record = { layout: { existing }, hidden: false, notes: null, objects: [] };
+          const record = {
+            layout: { existing }, hidden: false, background: null, slideNumber: null, notes: null,
+            section: sectionOf(sections, sectionTitle), objects: [],
+          };
           slides.push(record);
           return slideModel(record, slideSize);
         },
-        // PptxGenJS v4.0.1 src/pptxgen.ts:552-554,568-578
+        // PptxGenJS v4.0.1 src/pptxgen.ts:552-554,568-578; src/core-interfaces.ts:1686-1693
         async stream(input = {}) {
-          options('pres.stream', input, []);
-          return this.write('STREAM');
+          const { compression } = options('pres.stream', input, ['compression']);
+          if (compression !== undefined) check(typeof compression === 'boolean', 'pres.stream', 'compression', compression);
+          return this.write(compression === undefined ? 'STREAM' : { outputType: 'STREAM', compression });
         },
-        // PptxGenJS v4.0.1 src/pptxgen.ts:596-631
+        // PptxGenJS v4.0.1 src/pptxgen.ts:596-631; src/core-interfaces.ts:1702-1708
         async writeFile(input = {}) {
           const api = 'pres.writeFile';
           if (typeof input === 'string') input = { fileName: input };
-          const { fileName: raw = 'Presentation.pptx' } = options(api, input, ['fileName']);
+          const { fileName: raw = 'Presentation.pptx', compression } = options(api, input, ['fileName', 'compression']);
           check(typeof raw === 'string', api, 'fileName', raw);
+          if (compression !== undefined) check(typeof compression === 'boolean', api, 'compression', compression);
           const fileName = raw.toLowerCase().endsWith('.pptx') ? raw : raw + '.pptx';
           if (typeof process !== 'undefined' && process.versions?.node && process.release?.name === 'node') {
-            const data = await this.write('nodebuffer');
+            const data = await this.write(compression === undefined ? 'nodebuffer' : { outputType: 'nodebuffer', compression });
             const fsModule = 'node:fs/promises';
             const { writeFile } = await import(fsModule);
             await writeFile(fileName, data);
           } else {
             const anchor = document.createElement('a');
-            const url = URL.createObjectURL(await this.write());
+            const url = URL.createObjectURL(await this.write(compression === undefined ? undefined : { compression }));
             try {
               anchor.href = url;
               anchor.download = fileName;
@@ -176,13 +345,24 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           return fileName;
         },
         async write(input = {}) {
-          const type = outputType(input);
+          const { type, compressed } = outputType(input);
           // src/gen-xml.ts:1522-1523
           const created = clock().toISOString().slice(0, 19) + 'Z';
-          const plan = { version: 1, base: null, created, presentation: { slideSize, props }, slides };
+          const presentation = { slideSize, props };
+          if (rtlAssigned) presentation.rtl = rtlMode;
+          if (theme?.headFontFace || theme?.bodyFontFace) {
+            presentation.themeFonts = {
+              ...(theme.headFontFace ? { major: theme.headFontFace } : {}),
+              ...(theme.bodyFontFace ? { minor: theme.bodyFontFace } : {}),
+            };
+          }
+          const plan = {
+            version: 1, base: null, created, presentation,
+            sections: sections.map(({ title }) => ({ title })), slides,
+          };
           let bytes;
           try {
-            bytes = await backend.build(null, JSON.stringify(plan));
+            bytes = await backend.build(null, JSON.stringify(plan), compressed);
           } catch (cause) {
             throw buildError(cause);
           }

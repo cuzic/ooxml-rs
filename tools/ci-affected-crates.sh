@@ -91,7 +91,7 @@ def classify(paths):
 
 if base == "--self-test":
     for path, expected in [
-        ("crates/ooxml-docx/src/lib.rs", "-p ooxml-docx -p ooxml-robustness"),
+        ("crates/ooxml-docx/src/lib.rs", "-p ooxml-docx -p ooxml-docx-wasm -p ooxml-robustness"),
         ("crates/ooxml-xlsx/src/lib.rs",
          "-p ooxml-bench -p ooxml-robustness -p ooxml-xlsx -p ooxml-xlsx-wasm"),
         ("crates/ooxml-core/src/lib.rs", "--workspace"),

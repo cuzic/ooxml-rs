@@ -4,7 +4,7 @@
 - Date: 2026-12-27
 - Repository baseline: `d81f09d5`
 - Owner decisions of 2026-12-27 are recorded in § "Owner decisions".
-- Tracks [#730](https://github.com/cuzic/ooxml-rs/issues/730) (openpyxl compat M1)
+- Tracks [#730](https://github.com/cuzic/ooxml-rs/issues/730) (openpyxl compat M1); M2: see § "M2 scope"
 - Depends on [ADR-0001](0001-lossless-round-trip-architecture.md) (locality),
   [ADR-0023](0023-xlsx-range-io-and-python-binding.md) (Python binding policy; **§11.1 is amended
   here**, § 2), [ADR-0024](0024-xlsx-edit-journal.md) (the Journal; Part B P2 is already on
@@ -53,6 +53,7 @@
     coordinates; criterion 2's G-R1 check is a before/after-save equality.
 - Accepted (2026-12-27): owner answered Q1–Q4 with the recommended options (§ "Owner decisions",
   9–12); no section changed.
+- **M2 scope** (2026-12-29): owner asked for M2 = the M1 corpus's fail-closed features ranked by known differences removed, plus the style-read gap; § "M2 scope" under Milestones. The former M2/M3 rows become M3/M4.
 
 ## Post-acceptance notes
 
@@ -99,13 +100,17 @@ changes, by section:
   the sheet at the index, hidden or not, and `None` when the index is out of range after `remove`
   (upstream catches the `IndexError`). What is saved differs in two edge cases, listed in § 10: an
   out-of-range index (upstream writes no `activeTab`; the native value, clamped to the last sheet,
-  stays) and an index on a hidden sheet (upstream saves the index-th *visible* sheet; the layer
-  writes the index as is).
+  stays) and an index on a hidden sheet (upstream saves the index-th *visible* sheet; G-W7 refuses
+  a hidden sheet, so the layer skips the write-back and the native value, which the native sheet
+  operations keep on a visible sheet, stays; no sheet operation raises because of it, C1b).
 - **§ 5, `freeze_panes`.** The native setter writes the `sheetView` with `workbookViewId="0"`,
   inserting one after the existing views when there is none; the read (G-R4) and upstream use the
   first `sheetView`. They differ whenever the first `sheetView` is not view 0 (with or without a
-  view 0 elsewhere). The compat setter (C3) decides whether to write the first view as upstream;
-  until then the harness corpus has no such file.
+  view 0 elsewhere). Decided in C3 (owner-delegated, minimal): the compat setter reads the
+  `workbookViewId` of every `sheetView` (thin read `sheet_view_ids`, added in C3) and, when the first one is not
+  0 (or has no valid id), refuses with `UnsupportedFeatureError` before any write, for `"B2"`, `None` and `"A1"`
+  alike (`Err ⇒ byte-identical`). Writing the first view as upstream is a later decision. A first view with id 0
+  is the view the native writes, so the harness corpus needs no such file.
 - **§ 3, `"==x"` (corrected after C1, PR #766).** The layer passes `Formula(text)` with the
   leading `=`; the native strips one `=` and then refuses the remaining `=x` as an invalid formula
   (`InvalidInputError`, nothing changed). Upstream writes `<f>=x</f>`, which the native formula
@@ -118,6 +123,32 @@ changes, by section:
   cached values in place of the formulas; doing that is a later decision), and so does writing a
   formula to a cell of such a workbook (upstream would read it back as `"=text"`, the native read
   gives no value: a silent wrong read, § 6), with nothing changed.
+- **C1b (follow-ups to #766/#781):** the `data_only` formula write is implemented as stated above
+  (`UnsupportedFeatureError`, also for `append`; nothing changed). `cell.font = Font(...)` is wired
+  to `set_declared_font`; `Font` fields the native write cannot express (`charset`, `family`,
+  `scheme`, `vertAlign`, `outline`, `shadow`, `condense`, `extend`, a `Color` object, and an explicit
+  `b`/`i`/`strike` of `False`, which upstream writes as `val="0"`) raise `UnsupportedFeatureError`.
+- **C2 (styles):** `cell.fill`, `cell.border` and `cell.alignment` are wired to `set_fill`, `set_border` and
+  `set_alignment`; `styles.PatternFill`, `Border`, `Side`, `Alignment` are immutable values with upstream's keywords and
+  aliases (colours are `RRGGBB`/`AARRGGBB` strings, 6 digits get alpha `00` as upstream; a `Color` object is refused as for
+  `Font`). Refused with `UnsupportedFeatureError` before any write: `GradientFill`, a fill colour without a `patternType`,
+  a `Side` colour without a style, `Border.vertical/horizontal/start/end/outline=False`, `Alignment.relativeIndent`,
+  `justifyLastLine`, `readingOrder`. `Font(sz="11")` converts to float as upstream. `cell.number_format` was already wired
+  (corpus c27, c44). The harness dump now covers font, fill, border and alignment of every styled valued cell.
+- **C3 (sheet features):** `ws.merge_cells`/`unmerge_cells` (upstream's signatures; `unmerge_cells` of a range that is
+  not merged raises `ValueError` as upstream, before any write), `ws.merged_cells` (a snapshot `MultiCellRange` with
+  `.ranges`, a set of `worksheet.cell_range.CellRange` with `.coord/.bounds/.min_row…/str()`; `add`/`remove` and
+  changing a range are refused; `in` works as upstream), `ws.column_dimensions[letter].width/.hidden`, `ws.row_dimensions[n].height/.hidden`
+  (read and write; the `<col min max>` keying rule of § 5; `width`/`height` convert with `float()` as upstream's
+  descriptors and a value the native bounds refuse raises its error; `height = None` on a row with no stored height is a
+  no-op, on a stored one `UnsupportedFeatureError`) and `ws.freeze_panes` (getter = G-R4's `topLeftCell`; setter as
+  decided above). The top-left cell of a merge is recorded as touched for `max_row`. Every other dimension field
+  (`outline_level`, `outlineLevel`, `collapsed`, `bestFit`, `style`, `min`/`max` assignment, `group()`, item
+  assignment) fails at the access with `UnsupportedFeatureError`, reads included; `.min`/`.max` are readable. Thin read added:
+  `sheet_view_ids(sheet)` (Rust `Journal::sheet_view_ids`, binding, stub). C2 n1: `Alignment(indent=1.5)`,
+  `relativeIndent` and `readingOrder` accept a float as upstream's `MinMax`/`Min` descriptors do but the assignment
+  refuses a non-integral one with `UnsupportedFeatureError` (the native writes integers); `textRotation` is `int()`
+  as upstream's constructor, so `45.9` is `45` in both.
 - **Who decided:** the line lead (Claude) classified the refusals above (`"==x"`, the date limits,
   the `data_only` save and formula write) as known differences under § 6: each fails loudly and
   changes nothing, which § 10's last row ("fail until decided") exists to ensure. The owner may
@@ -339,8 +370,11 @@ values), so:
   formula cell whose text is unavailable (ADR-0023 `FormulaUnavailable`) raises
   `UnsupportedFeatureError` naming the cell under `data_only=False`; returning the cached value
   would let a script copy it elsewhere and turn a formula into a constant without notice. Array
-  formulas: upstream returns an `ArrayFormula` object; M1 raises `UnsupportedFeatureError` on
-  reading such a cell's `.value` under `data_only=False` (writing `ArrayFormula` likewise). Dates:
+  formulas: upstream returns an `ArrayFormula` object; M1 raised `UnsupportedFeatureError` on
+  reading such a cell's `.value` under `data_only=False` (writing `ArrayFormula` likewise).
+  Post-acceptance (M2 A-read): the read returns `worksheet.formula.ArrayFormula(ref, "=text")`
+  (the other cells of the ref read as stored, as upstream); a data-table anchor still raises;
+  writing `ArrayFormula` stays refused (A-write). Dates:
   `datetime`/`time`/`timedelta` per ADR-0023 §11.4; upstream's classification (`is_date_format`)
   is compared by the harness (§ 9) and differences are listed (§ 10).
 - **Write** follows upstream's `_bind_value` (not ADR-0023 Q8, which stays for the native API):
@@ -367,13 +401,22 @@ values), so:
 
 ### 4. Styles
 
-- `ooxml_rs.openpyxl.styles` defines immutable value classes with upstream's constructor keywords
+- `ooxml_rs.openpyxl.styles` defines style value classes (**mutable** while not attached to a cell, frozen
+  when a cell read returns them; M2 V, below) with upstream's constructor keywords
   and aliases (`b`/`bold`, `sz`/`size`, `u`/`underline`, …) and `.copy(**kw)`. Every field
   defaults to `None` = **absent**, as upstream. Reading `cell.font` returns such a value built
   from the cell's resolved style (G-R1: per cell, per group, absent fields stay `None`; an `xf` with
   `xfId ≠ 0`, i.e. under a named cell style, is read too — its own groups as written, the same as
-  upstream, which reads `cellXfs` and does not merge the named style); assigning to its attributes
-  raises `AttributeError` with upstream's message.
+  upstream, which reads `cellXfs` and does not merge the named style); assigning to an attribute of a
+  value a cell read returned raises `AttributeError` with upstream's message. A value a script built (or
+  `copy()`ed) is mutable, as upstream's plain style objects are; assigning it to a cell writes it at
+  once, so it is a snapshot and a later change to the value does not reach the cell.
+- Colours are **given** as `RRGGBB`/`AARRGGBB` strings and **read** as a read-only `Color` value
+  (`Font.color`, `PatternFill.fgColor`/`bgColor` and `start_color`/`end_color`, `Side.color`) with
+  `.rgb` (the ARGB string as upstream gives it, `'0000FF00'` for `"00FF00"`), `.type == "rgb"` and
+  `.tint == 0.0`; `.theme`, `.indexed`, `.auto` and any other attribute raise
+  `UnsupportedFeatureError`. Two such values are equal when their `rgb` is equal (not to a `str`).
+  A `Color` may be constructed with theme, indexed or auto too (M2 C).
 - Assigning `cell.font = Font(...)` replaces the cell's whole font group, as upstream (fields left
   `None` are absent, not inherited). This is one Journal style patch op per group (G-W1, G-W1b).
   A `Font` without `name` or `size` (`Font(bold=True)`, upstream's most common call, writing
@@ -385,8 +428,11 @@ values), so:
 - `cell.number_format = "0.00"`: one `set_num_format` op.
 - `cell.alignment = Alignment(...)`: one op (G-W1b, a new Part A op: the Journal has no
   alignment-only op, `CellCall` in `journal/op.rs` L466–471, and `Format` resets the other groups,
-  so it is not used). `cell.protection` is outside decision 2's scope: read and write raise
-  `UnsupportedFeatureError` in M1.
+  so it is not used). `cell.protection = Protection(locked, hidden)` is one `CellCall::Protection`
+  op over `StyleRequest::ProtectionOnly` (M2 P); a read is `Protection` with upstream's defaults
+  (locked, not hidden) when the `xf` has no `protection` child, and raises `UnsupportedFeatureError`
+  for a `protection` element with other attributes or children. `u11` now stops at
+  `Font(bold=False, …)` (native writes no `val="0"`), still known.
 - A field the Rust types cannot represent raises `UnsupportedFeatureError` naming the field
   (§ 6), never drops it. The supported field list is a table generated into the compat docs (§ 9).
 - **Range assignment:** `for c in ws["A1:Z1000"]: c.font = f` is one style patch op per cell,
@@ -479,7 +525,7 @@ oracle coverage where ADR-0024's oracles apply (Part A ops are already in oracle
 
 - **Corpus:** `bindings/python/tests/openpyxl_compat/corpus/`:
   - `upstream/` — documentation examples (MIT, `NOTICE` with source URLs and the openpyxl
-    licence); vendored by the owner (tracking issue).
+    licence); vendored (24 cases from the M1 pages, see the post-acceptance note).
   - `own/` — boundary cases written here (value binding, date formats, style replacement, merges
     over values, structure with references, sheet renames).
   Each case is a Python script that imports `openpyxl` and writes `OUT` (a path from the
@@ -537,15 +583,29 @@ fields; a difference without an entry is a harness `fail`.
 | `datetime`/`time`/`timedelta` with microseconds | written to full precision | rounded to milliseconds | the Rust date type (#752) |
 | Dates before 1899-12-31 (before 1904-01-01 in a 1904 workbook), e.g. `1899-12-30` | written | refused (`InvalidInputError`, Rust `DateOutOfRange`) | the Rust date type (#752) |
 | Active sheet saved after `remove` leaves the index out of range | no `activeTab` (Excel opens the first sheet) | the native `activeTab`, clamped to the last sheet | G-W7 cannot write "none"; the getter still returns `None` as upstream |
-| Active sheet saved when the index is on a hidden sheet | `activeTab` = the index-th visible sheet (none when there are too few visible sheets), and `wb.active` becomes that sheet after the save | the index as is; `wb.active` unchanged by the save | upstream's writer rule (`visible_sheets[idx]`); the getter matches only before a save |
+| Active sheet saved when the index is on a hidden sheet | `activeTab` = the index-th visible sheet (none when there are too few visible sheets), and `wb.active` becomes that sheet after the save | the native `activeTab` (the write-back is skipped: G-W7 refuses a hidden sheet); `wb.active` unchanged by the save | upstream's writer rule (`visible_sheets[idx]`); the getter matches only before a save |
 | `cell.value = "==x"` | formula text `=x` | refused (`InvalidInputError`) | the native formula check; nothing written |
 | Date read back after a write | the Python type written (`time`, `date`, …) in the session | typed by the cell's number format | the file keeps only the serial and the format |
 | Integral `float` read back (`2.0`) | `2.0` in the session | `2` | the file keeps no number type |
+| A new cell in a column that has a style (`<col style>`) | style 0 | the column's style, as Excel gives it | the native cell write (c40) |
+| Solid `PatternFill` without `bgColor`; a `Side` without a colour | no `bgColor`; no `color` | `bgColor indexed="64"`; `color auto="1"` (Excel's own forms, same look) | the native fill and border writers (c41, c42, c44) |
+| `cell.border = Border()` (no sides) | a new `xf` with an empty border | the cell keeps style 0 (same look) | the native border write finds the default border (c42) |
 | `wb.save` after `load_workbook(data_only=True)` | formulas replaced by cached values | `UnsupportedFeatureError` | M1 does not turn formulas into values |
 | Formula written after `load_workbook(data_only=True)` | written; reads back as `"=text"` | `UnsupportedFeatureError`, nothing changed | the native read would return no value (§ 6) |
 | Saved `activeTab` after `move_sheet`/`create_sheet` before G-W7 lands | the index unchanged | follows the moved sheet (native sheet operations) | goes away with G-W7 (S1 c16) |
 | `copy_worksheet` of a sheet from another workbook | leaves an empty `"<title> Copy"` sheet, then fails | `ValueError`, nothing changed | fail closed (C1 c38) |
 | `column_dimensions["D"]` inside a stored `C:E` range, then set | writes an overlapping `<col>` | splits the range | the file stays valid |
+| Reading `column_dimensions["A"]`/`row_dimensions[3]` (even without setting anything) | creates the entry; the save writes `<col width="13" customWidth="1">` / an empty `<row>` | a fresh default entry that is not stored | a read must not change the file (§ 6) |
+| `append` into a covered cell after `merge_cells` (c46) | replaces the `MergedCell` with a plain cell | `RefusedError`, nothing changed | the native refuses a write into a covered cell; fail closed |
+| `ws.merged_cells` | the live `MultiCellRange` (`add`, `remove`) | a snapshot (`in` works as upstream); those operations raise `UnsupportedFeatureError` | use `merge_cells`/`unmerge_cells` |
+| `freeze_panes = …` on a sheet whose first `sheetView` has `workbookViewId` ≠ 0 | writes the first view | `UnsupportedFeatureError` before any write | the native writes view 0 (note on `freeze_panes`) |
+| `ColumnDimension`/`RowDimension` fields other than width, height, hidden (`outline_level`, `collapsed`, `bestFit`, `style`, `group()`) | read and written | `UnsupportedFeatureError` at the access | § 5 |
+| `Alignment(indent=1.5)` (also `relativeIndent`, `readingOrder`) assigned to a cell | written as given | `UnsupportedFeatureError`, nothing changed | the native writes integers |
+| A style value changed after it was assigned to a cell (`cell.font = ft; ft.name = "x"`) | the cell reads and saves the changed value (the style array holds the same object) | the cell keeps the value as assigned (a snapshot) | the rule of § "M2 scope" row 3b; c59 |
+| `GradientFill` with fewer than two stops, a first stop not at 0 or a last stop not at 1, stops out of order, a fractional or ≥ 360 `degree`, path offsets on a linear fill, or a `degree` on a path fill (G) | written as given | `RefusedError` (stops) or `UnsupportedFeatureError` (the rest), nothing changed | the native gradient model has integral degrees and the Excel stop rules; c63, `test_openpyxl_compat_g.py` |
+| A colour typed in lowercase hex (`Side(color="ff0000")`) (u15) | stored as typed | stored uppercase | the native writer; the harness compares the stored string |
+| `wb.save(path)` while a handle is open on the target file (the tutorial's `NamedTemporaryFile` example, u05) | the file is truncated and rewritten in place; the handle reads the new bytes | the file is replaced (temporary file and rename); the handle reads nothing | the native atomic save (ADR-0023); no partial file is ever visible |
+| Upstream documentation examples using features outside M1: `Workbook.template`, `Workbook.iso_dates`, `NamedStyle` (u04, u10, u18) | work | `UnsupportedFeatureError`, nothing changed | § 6 fail closed; candidates for M2 |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
@@ -558,8 +618,44 @@ characters raise `IllegalCharacterError` (§ 3).
 | Milestone | Scope | Done when |
 | --- | --- | --- |
 | **M1** | § 1–§ 10: values, formulas, dates, number formats, font/fill/border/alignment, merges, widths/heights, freeze panes, sheet operations, structural edits | every M1 corpus case is pass or pass (known difference) on the scoreboard, and the tracking issue is closed |
-| M2 (later ADR revision) | defined names, hyperlinks, comments, data validation, conditional formatting, images, `rich_text` | — |
-| M3 (later) | charts, pivots, `write_only` streaming | — |
+| **M2** (§ "M2 scope", owner 2026-12-29) | style reads (the M1 gap), the M1 corpus's fail-closed features (most need Journal and binding exposure of existing Rust readers/writers): `FORMULAE`/`Tokenizer`/`Translator`, `Color` objects, cell `Protection`, `GradientFill`, row/column styles, `NamedStyle`, page setup, `ArrayFormula`; #824 | every M2 unit merged with its corpus cases; the scoreboard's known count reduced as listed; tracking issue closed |
+| M3 (later ADR revision) | defined names, hyperlinks, comments, data validation, conditional formatting, images, `rich_text`; `move_range` (ADR-0024 P6) | — |
+| M4 (later) | charts, pivots, `write_only` streaming | — |
+
+### M2 scope (owner 2026-12-29)
+
+The owner asked for M2 to be ranked by how many of the 37 known differences on the M1 scoreboard
+(`docs/compat/openpyxl.md`, after #829) each unit removes. 21 of the 37 are differences by design or native limits
+(owner decision 4, the native date range and types and formula parser, Excel's own forms,
+all-or-nothing writes, atomic save) and stay. The other 16 are fail-closed refusals; each case stops at its **first**
+unsupported access, so a unit removes a case only if the case passes after it (a later line may hit
+another gap, noted per case).
+
+| Order | Unit | Cases it targets | Rust needed | Notes |
+| --- | --- | --- | --- | --- |
+| 1 | **S-R style reads**: `cell.font`, `.fill`, `.border`, `.alignment` read through G-R1 `cell_styles` (already exposed); colours read as `Color` with `.theme`/`.tint`/`.indexed`/`.auto` too; a `"not_expressible"` group raises `UnsupportedFeatureError` | none (no M1 corpus case reads a style) | none | **An M1 gap**: § 4 specified the reads (G-R1) but C2 wired only the writes, and the corpus did not read a style, so the M1 bar did not catch it. First because real scripts read styles (`copy(cell.font)`). Own corpus cases for each group, a theme colour and a named-style cell (`xfId ≠ 0`). |
+| 2 | **F formula utilities**: `openpyxl.utils.FORMULAE`, `openpyxl.formula.Tokenizer`, `openpyxl.formula.translate.Translator` | u08, u22, u23 (3) | none | Pure functions over strings in upstream (`utils/formulas.py`, `formula/tokenizer.py`, `formula/translate.py`), vendored from 3.1.5 with the MIT notice (as the corpus, § 9). No workbook state, so no ooxml-rs semantics to decide. |
+| 3 | **C `Color` objects**: `Color(rgb=…)` given anywhere a colour is accepted; `Color(theme=…, tint=…)`, `Color(indexed=…)` | u24 (1) | theme/indexed **writes**: the binding's `color_arg` takes rgb strings only, so the binding (and the Journal setters, if they lack the forms G-R1 reads) need the theme/indexed/auto forms | constructing the values (all u24 needs) is python-only. |
+| 3b | **V style values as upstream objects**: `copy(Font(...))`, `font.copy(...)` and attribute assignment on a style value that is not attached to a cell (upstream's plain style objects are mutable; only the cell's proxy is immutable) | u12 (1, with 3) | none | changes § 4's "immutable value classes": a value becomes a snapshot when assigned to a cell, so a later change to it does not reach the cell (upstream does not copy, see the M2 C/V note). |
+| 4 | **P cell `Protection`** (`locked`, `hidden`) read and write | u11 (0: stays known) | a G-W setter for the `xf` protection group (read exists: `registry/read.rs` `protection_from_node`) | u11 then stops at further refusals: `Font(bold=False, …)` (native writes no `val="0"`), `Border(diagonal_direction=…, vertical=…, horizontal=…)`, a colour-only `Side` and `PatternFill`. Each needs its own native form; listed here, not scheduled. |
+| 5 | **G `GradientFill`** | u15 (1) | gradient write in `set_fill` (read exists: `gradient_from_node`) | |
+| 6 | **D row/column styles**: `column_dimensions[c].font`/`.fill`…, `row_dimensions[r].font`… | u14 (1) | `<col style>`/`<row s customFormat>` setters (`layout.rs` has style-index setters; Journal and binding exposure needed) | uses the style writers. |
+| 7 | **N `NamedStyle`**: `wb.add_named_style`, `cell.style = "name"`, built-in names | u18 (1) | `cellStyleXfs`/`cellStyles` writes | the largest unit; split into its own ADR note before implementation if the Journal needs a new op. |
+| 8 | **L page setup**: `ws.page_setup.orientation`, `ws.ORIENTATION_*`, `paperSize`, `fitTo*` | u17 (1) | Journal and binding exposure of `layout.rs` `page_setup`/`set_page_setup` | |
+| 9 | **A `ArrayFormula`** read and write | u09 (1) | an array-formula write in the Journal and binding (none today) | § 3 refuses array formulas today. |
+| 10 | **#824** (unfreeze without a pane; n1) | none | none | small; any time. |
+
+Not in M2: `move_range` (u20; ADR-0024 P6, M3), the `data_only` save and formula write (c34, c35;
+§ 10), `Workbook.template` (u04) and `iso_dates` (u10) (content type and ISO date cells; no demand
+seen), and #818 (deferred by the owner). If every unit lands and each targeted case then passes,
+the known count falls from 37 to 27 (10 cases; u11 stays, see unit 4); a case that hits a further gap after its target
+is reported in the unit's PR and stays known until that gap is closed.
+
+Units 6 (D), 7 (N) and 9 (A-write) need new Journal ops; their design is ADR-0024's post-acceptance note "Three ops for ADR-0039 M2" (2026-12-29), and each lands its Part A method, Journal op and oracle 1 entry with the unit.
+
+Each unit follows the M1 pattern: Rust exposure (if any) in `journal/public.rs` + `workbook.rs` +
+`_native.pyi`, the python layer, a `test_openpyxl_compat_<unit>.py`, corpus cases, known-differences
+and scoreboard regenerated; `Err ⇒ byte-identical` for every refusal.
 
 ## Alternatives and consequences
 
@@ -621,6 +717,68 @@ texts are kept below for the record.
   per-sheet weak registry of proxies and a shift rule matching ADR-0018 (including deleted cells);
   can follow later without breaking (A)'s users, since it only turns errors into successes.
   (C) leave it as a silent known difference: rejected by § 6.
+
+## Post-acceptance notes
+
+- **Upstream corpus vendored:** `corpus/upstream/` holds 24 cases adapted from the openpyxl 3.1.5
+  documentation pages in M1 scope (tutorial, usage, simple_formulae, datetime, styles,
+  editing_worksheets, formula), with `NOTICE` (sources, MIT licence, adaptations, snippets and
+  pages not vendored). `runner.py` wraps `print` into `record` for these cases only. Found by the
+  corpus: `create_sheet` accepts a negative `index` as upstream's `list.insert` (u01); colour reads
+  now give a read-only `Color` with `.rgb` instead of a `str` (u13, see § 4); `styles.Fill` is
+  importable (base class of `PatternFill`, u14).
+- **M2 S-R (style reads):** `cell.font`, `.fill`, `.border` and `.alignment` read the immutable
+  values from G-R1 `cell_styles` (`styles/_read.py`); `Color` now carries `.type`, `.rgb`, `.theme`
+  (+ `.tint`), `.indexed` and `.auto`, and compares by type, value and tint. A `"not_expressible"`
+  group and a gradient fill raise `UnsupportedFeatureError` at the read. `.rgb` of a non-rgb colour
+  (and the like) is refused, not returned: upstream gives its descriptor object there, which is not a
+  plain value, and `isinstance(c.rgb, str)` is how scripts tell the types apart. A cell with no
+  stored element reads as `cellXfs[0]` (new `default_cell_style(sheet)`, same dict shape as
+  `cell_styles`); upstream's cells of a merged range other than its anchor read as defaults, ours as
+  stored. Writing a read value back (`cell.font = cell.font`, `copy(...)`, `.copy(**kw)` with
+  upstream's `DeprecationWarning`) works for rgb colours; a theme, indexed or auto colour is refused
+  before any change (a later unit), except that a side colour `auto` and a solid fill's background
+  `indexed 64` (what the native writes itself) are taken as "none". Differences kept, none in the
+  corpus: an absent border side reads as `Side()` where upstream may give `None`; a side written
+  without a colour reads colour `auto`; a solid fill without a background reads `bgColor` indexed 64;
+  `Font.b`/`i` read `False` as upstream while the value remembers whether it was given, so only an
+  explicit `False` is refused on write; upstream cannot assign `cell.font = other.font` (an
+  unhashable proxy), here it works. The harness compares style values by fields (`compat_harness.norm`).
+
+- **M2 F (formula utilities).** `utils.FORMULAE`, `utils.formulas.validate`, `formula.Tokenizer`/`Token`
+  (`formula.tokenizer`) and `formula.translate.Translator`/`TranslatorError` are vendored from openpyxl 3.1.5
+  (`openpyxl/utils/formulas.py`, `formula/tokenizer.py`, `formula/translate.py`; pure Python, MIT, `NOTICE`
+  beside them), unchanged but for imports. `Translator` uses this layer's `utils.cell` functions. u08, u22 and u23 now
+  pass; their `KNOWN_UNSUPPORTED` lines are removed.
+
+- **M2 C/V (colour writes, Excel-made fonts, mutable values; #824).** *C:* `Color(theme=, tint=)`,
+  `Color(indexed=)` and `Color(auto=True)` are written in `Font.color`, `PatternFill.fgColor`/`bgColor` and
+  `Side.color`: the binding's `color_arg` also takes `{"theme": n, "tint": t}`, `{"indexed": n}` and
+  `{"auto": True}` (the shape `cell_styles` reads); the Rust `Color` and the Journal setters already had the forms,
+  so no Rust op changed. `set_declared_font` also takes `family`, `scheme`, `charset`, `vert_align`, `condense` and
+  `extend` (the Rust `Font` has them; the last two need their `DECLARED_FONT_*` bit, which the binding sets), so
+  `ws["B1"].font = ws["A1"].font` works for fonts of Excel-made files (pr837 m1). Still refused, before any change:
+  `Font.outline`/`shadow` (no Rust `Font` field; the bits are read, never written), an explicit `False` for
+  `b`/`i`/`strike`/`condense`/`extend` (`val="0"`; the Rust `Font` holds `bool`s, so it needs a tri-state type: a later
+  decision), a non-integral `family` and a `charset` outside 0 to 255. A solid fill's background `indexed 64` and a
+  side colour `auto` are still written as "none" (the native writes them itself, same bytes). *V (§ 4 changed):*
+  style values are no longer immutable classes. Those built by a script, or copied with `copy()` or `.copy(**kw)`, take
+  attribute assignment (rebuilt through the constructor, so aliases and validation are upstream's); those a cell read
+  returns, with the values they hold, are frozen and raise upstream's message. Assigning a value to a cell writes
+  it at once (a snapshot). **Correction:** upstream does not copy on assignment: `cell.font = ft; ft.name = "x"` changes what
+  the cell reads and writes (the style array holds the same object; observed with 3.1.5 in c57 while it still mutated), a quirk that
+  only reaches a cell by luck of hashing. Here the later change does not reach the cell, the rule of § "M2 scope" row 3b (line lead); no script that is
+  right on upstream depends on the other behaviour. `Color` stays immutable (upstream's is mutable: a gap, no corpus case). u12 and u24 pass.
+
+- **M2 L (page setup).** `ws.page_setup` returns a live `worksheet.page.PrintPageSetup` over the sheet's
+  `pageSetup`; `orientation`, `paperSize`, `scale`, `fitToWidth`, `fitToHeight` and `fitToPage` (the
+  `sheetPr/pageSetUpPr` flag, as upstream proxies it) read and write; `ws.ORIENTATION_*` and `ws.PAPERSIZE_*` are
+  upstream's constants (strings; the descriptor converts `paperSize` to int). Rust: `Journal::page_setup` and
+  `set_page_setup` over a new `BarrierCall::PageSetup` that carries `layout.rs`'s `PageSetup`; the
+  oracle's allowed-diff set uses the existing `adr14_rows::PAGE_SETUP`. Fails closed at the access: setting
+  any field to `None` or `orientation = "default"` (the native cannot remove an attribute), every other
+  `PrintPageSetup` field (`copies`, DPI, `pageOrder`, ...), `ws.page_setup = ...` and a detached
+  `PrintPageSetup()`. A stored `orientation="default"` reads as `None`. Upstream's `fitToPage` raises `AttributeError` on a loaded sheet (its `page_setup` has no parent worksheet); here it works. u17 passes; its `KNOWN_UNSUPPORTED` is removed.
 
 ## Sources
 

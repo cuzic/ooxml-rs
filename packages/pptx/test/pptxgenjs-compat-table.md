@@ -14,14 +14,21 @@ These rows list the option keys each API accepts. A listed key can have value re
 | API | Allowed keys | Unknown key |
 | --- | --- | --- |
 | `pres.defineLayout` | `name`, `width`, `height` | `UNSUPPORTED_OPTION` |
-| `pres.addSlide` | — | `UNSUPPORTED_OPTION` |
-| `pres.write` | `outputType` | `UNSUPPORTED_OPTION` |
-| `slide.addShape` | `x`, `y`, `w`, `h`, `objectName`, `fill`, `line` | `UNSUPPORTED_OPTION` |
-| `slide.addText` | `x`, `y`, `w`, `h`, `objectName`, `fill`, `line`, `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `transparency`, `align`, `valign`, `margin`, `shape`, `fit`, `wrap` | `UNSUPPORTED_OPTION` |
+| `pres.addSection` | `title`, `order` | `UNSUPPORTED_OPTION` |
+| `pres.addSlide` | `sectionTitle` | `UNSUPPORTED_OPTION` |
+| `pres.write` | `outputType`, `compression` | `UNSUPPORTED_OPTION` |
+| `slide.background` | `color`, `transparency` | `UNSUPPORTED_OPTION` |
+| `slide.slideNumber` | `x`, `y`, `w`, `h`, `align`, `bold`, `color`, `fontFace`, `fontSize`, `margin`, `valign` | `UNSUPPORTED_OPTION` |
+| `slide.addShape` | `x`, `y`, `w`, `h`, `objectName`, `fill`, `line`, `rectRadius`, `rotate`, `flipH`, `flipV`, `shadow`, `hyperlink` | `UNSUPPORTED_OPTION` |
+| `slide.addText` | `x`, `y`, `w`, `h`, `objectName`, `fill`, `line`, `rectRadius`, `rotate`, `flipH`, `flipV`, `shadow`, `hyperlink`, `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `transparency`, `align`, `valign`, `margin`, `shape`, `fit`, `wrap`, `bullet`, `paraSpaceBefore`, `paraSpaceAfter`, `lineSpacing`, `lineSpacingMultiple`, `tabStops`, `indentLevel` | `UNSUPPORTED_OPTION` |
 | `run` | `text`, `options` | `UNSUPPORTED_OPTION` |
-| `runOptions` | `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `transparency`, `align`, `breakLine` | `UNSUPPORTED_OPTION` |
+| `runOptions` | `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `transparency`, `align`, `breakLine`, `bullet`, `paraSpaceBefore`, `paraSpaceAfter`, `lineSpacing`, `lineSpacingMultiple`, `tabStops`, `indentLevel`, `hyperlink` | `UNSUPPORTED_OPTION` |
+| `hyperlink` | `url`, `slide`, `tooltip` | `UNSUPPORTED_OPTION` |
 | `underline` | `style` | `UNSUPPORTED_OPTION` |
 | `fill` | `color`, `transparency` | `UNSUPPORTED_OPTION` |
-| `line` | `color`, `width` | `UNSUPPORTED_OPTION` |
+| `line` | `color`, `width`, `dashType`, `beginArrowType`, `endArrowType` | `UNSUPPORTED_OPTION` |
+| `shadow` | `type`, `blur`, `offset`, `angle`, `opacity`, `color` | `UNSUPPORTED_OPTION` |
+| `bullet` | `type`, `style`, `startAt`, `code`, `characterCode`, `indent` | `UNSUPPORTED_OPTION` |
+| `tabStop` | `position`, `alignment` | `UNSUPPORTED_OPTION` |
 
 </details>

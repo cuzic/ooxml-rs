@@ -435,9 +435,11 @@ fn barrier_op(kind: u8, r: u8, v: u8) -> (OpInput, Vec<String>) {
                 }
                 30 => B::SetTableStyle("Table1".into(), Some(crate::TableStyle::Medium(2)), [true, false, true, false]),
                 31 => B::RemoveTable(format!("Table{}", 1 + v % 2)),
+                // k = 23 (the default arm) with a high `v`: no existing case draws one
+                _ if v >= 128 => B::SetActiveSheet,
                 _ => B::SetSheetState(if v.is_multiple_of(2) { SheetState::Visible } else { SheetState::Hidden }),
             };
-            (super::barrier::barrier(0, None, call), Vec::new())
+            (super::barrier::barrier(if matches!(call, B::SetActiveSheet) { usize::from(v % 2) } else { 0 }, None, call), Vec::new())
         }
     }
 }
@@ -877,10 +879,7 @@ fn case_s() -> impl Strategy<Value = Case> {
 }
 
 fn cases() -> u32 {
-    std::env::var("OOXML_J1_CASES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(256)
+    crate::journal::tests::case_count("OOXML_J1_CASES", 256)
 }
 
 proptest! {
@@ -1082,6 +1081,7 @@ fn locality_accepts_row_column_and_barrier_ops() {
     one("protect sheet only", o.clone(), vec![on(B::ProtectSheet(SheetProtection::new()))]);
     one("protect workbook", o.clone(), vec![on(B::ProtectWorkbook(WorkbookProtection::default()))]);
     one("unprotect workbook", o.clone(), vec![on(B::ProtectWorkbook(WorkbookProtection::default())), on(B::UnprotectWorkbook)]);
+    one("active sheet", o.clone(), vec![super::barrier::barrier(1, None, B::SetActiveSheet)]);
     one("sheet state", o.clone(), vec![super::barrier::barrier(1, None, B::SetSheetState(SheetState::Hidden))]);
     // round 4, m1: only the named sheet's `state` may change
     let (base, out, changed, exp) =
@@ -1328,6 +1328,9 @@ fn pre_writes_skip_cells_a_merge_in_f_hides() {
 
 #[test]
 fn the_generator_exercises_noise_round_trips_and_every_variant() {
+    if crate::journal::tests::skip_in_pr("the_generator_exercises_noise_round_trips_and_every_variant") {
+        return;
+    }
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::deterministic();

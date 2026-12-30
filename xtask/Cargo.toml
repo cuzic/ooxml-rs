@@ -18,5 +18,3 @@ syn = { version = "=3.0.10", default-features = false, features = ["full", "pars
 prettyplease = "=0.3.0"
 # manual-check bundle (`cargo xtask manual-check`).
 zip = { workspace = true }
-# plan JSON Schema (`cargo xtask pptxgenjs-schema`, ADR-0037 §1).
-ooxml-pptx-wasm = { path = "../crates/ooxml-pptx-wasm" }

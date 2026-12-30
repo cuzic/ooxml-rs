@@ -109,3 +109,132 @@ fn refusals_leave_the_save_byte_identical() {
     assert_matches!(j.cell_styles(SheetRef::Index(0), huge), Err(crate::Error::RangeTooLarge { .. }));
     assert_eq!(j.to_bytes().unwrap(), before);
 }
+
+// ADR-0039 G-W5: a font with declared fields only.
+
+fn declared(bold: bool, fields: u8) -> crate::DeclaredFont {
+    let font = Font { color: None, family: None, scheme: None, name: String::new(), bold, ..Font::default() };
+    let font = if fields & DECLARED_FONT_NAME != 0 { Font { name: "Arial".into(), ..font } } else { font };
+    crate::DeclaredFont { font, fields }
+}
+
+/// `base()` without the dangling `s="99"` cell, which would refuse any appended style.
+fn clean_base() -> Vec<u8> {
+    let row = (0..9).map(|s| format!(r#"<c r="{}1" s="{s}"><v>1</v></c>"#, (b'A' + s as u8) as char)).collect::<String>();
+    package(&[("Sheet1", format!("<sheetData><row r=\"1\">{row}</row></sheetData>"))], &[], None, &styles())
+}
+
+fn styles_xml(bytes: &[u8]) -> String {
+    use std::io::Read;
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut s = String::new();
+    z.by_name("xl/styles.xml").unwrap().read_to_string(&mut s).unwrap();
+    s
+}
+
+#[test]
+fn a_declared_font_round_trips_and_writes_only_declared_fields() {
+    let mut j = crate::Journal::from_bytes(clean_base()).unwrap();
+    let cell = [CellIndex { row: 0, col: 4 }];
+    for fields in [0, DECLARED_FONT_NAME, DECLARED_FONT_SIZE, DECLARED_FONT_NAME | DECLARED_FONT_SIZE] {
+        let want = declared(true, fields);
+        j.set_declared_font(SheetRef::Index(0), &cell, &want).unwrap();
+        let read = |j: &mut crate::Journal| {
+            let r = CellRange { first: cell[0], last: cell[0] };
+            j.cell_styles(SheetRef::Index(0), r).unwrap()[0].clone().unwrap().font
+        };
+        assert_eq!(read(&mut j), GroupRead::Value(want.clone()), "fields {fields}");
+        let bytes = j.to_bytes().unwrap();
+        assert_eq!(read(&mut crate::Journal::from_bytes(bytes).unwrap()), GroupRead::Value(want));
+    }
+    // fields == 0: the new font element has neither name nor sz; the old name+size fonts are not reused
+    let mut j = crate::Journal::from_bytes(clean_base()).unwrap();
+    j.set_declared_font(SheetRef::Index(0), &cell, &declared(false, 0)).unwrap();
+    let xml = styles_xml(&j.to_bytes().unwrap());
+    let fonts = &xml[xml.find("<fonts").unwrap()..xml.find("</fonts>").unwrap()];
+    assert!(fonts.starts_with(r#"<fonts count="6">"#) && fonts.ends_with("<font/>"), "{fonts}");
+    // a declared bold font reuses the existing `<font><b/></font>` (fontId 1), not an Arial 9 bold one
+    let mut j = crate::Journal::from_bytes(clean_base()).unwrap();
+    j.set_declared_font(SheetRef::Index(0), &cell, &declared(true, 0)).unwrap();
+    let xml = styles_xml(&j.to_bytes().unwrap());
+    assert!(xml.contains(r#"<fonts count="5""#), "reused: {xml}");
+}
+
+#[test]
+fn declared_font_refusals_leave_the_save_byte_identical() {
+    let mut j = crate::Journal::from_bytes(base()).unwrap();
+    let before = j.to_bytes().unwrap();
+    let f = declared(true, 0);
+    assert_matches!(j.set_declared_font(SheetRef::Name("Nope"), &[CellIndex { row: 0, col: 0 }], &f), Err(crate::Error::NoSuchSheet(_)));
+    // all or none: J1 has `s="99"` past cellXfs, which refuses the whole list
+    let cells = [CellIndex { row: 0, col: 0 }, CellIndex { row: 0, col: 9 }];
+    assert!(j.set_declared_font(SheetRef::Index(0), &cells, &f).is_err());
+    assert_eq!(j.to_bytes().unwrap(), before);
+}
+
+/// ADR-0039 M2 S-R: `default_cell_style` is `cellXfs[0]` as `cell_styles` reads a cell with `s=0`.
+#[test]
+fn default_cell_style_is_the_first_xf() {
+    let mut j = crate::Journal::from_bytes(base()).unwrap();
+    let first = row1(&mut j, 0).remove(0).unwrap();
+    assert_eq!(j.default_cell_style(SheetRef::Index(0)).unwrap(), first);
+    let second = row1(&mut j, 1).remove(1).unwrap();
+    assert_ne!(j.default_cell_style(SheetRef::Index(0)).unwrap(), second, "cellXfs[1] has another font");
+}
+
+// ADR-0039 M2 C: theme, indexed and auto colours, and the Excel-made font fields, are written and read back as given.
+#[test]
+fn theme_indexed_and_auto_colours_and_excel_font_fields_round_trip() {
+    use crate::{Border, Color, Side, Tint, VertAlign};
+    let mut j = crate::Journal::from_bytes(clean_base()).unwrap();
+    let at = |c| [CellIndex { row: 0, col: c }];
+    let theme = Color::Theme { index: 1, tint: Tint::new(0.4).unwrap() };
+    let font = Font {
+        color: Some(theme), family: Some(2), scheme: Some("minor".into()), charset: Some(128), vert_align: Some(VertAlign::Superscript),
+        condense: true, extend: true, name: "Arial".into(), ..Font::default()
+    };
+    let want = crate::DeclaredFont { font, fields: DECLARED_FONT_NAME | crate::DECLARED_FONT_CONDENSE | crate::DECLARED_FONT_EXTEND };
+    j.set_declared_font(SheetRef::Index(0), &at(0), &want).unwrap();
+    let fill = Fill::Pattern { pattern: "solid".into(), fg: Some(Color::Indexed(10)), bg: Some(Color::Auto) };
+    j.set_fill(SheetRef::Index(0), &at(1), &fill).unwrap();
+    let side = |color| Some(Side { style: "thin".into(), color: Some(color) });
+    let border = Border { left: side(theme), right: side(Color::Indexed(9)), top: side(Color::Auto), ..Border::default() };
+    j.set_border(SheetRef::Index(0), &at(2), &border).unwrap();
+    let read = |j: &mut crate::Journal| row1(j, 2);
+    let check = |rows: Vec<Option<CellStyleRead>>| {
+        assert_eq!(rows[0].clone().unwrap().font, GroupRead::Value(want.clone()));
+        assert_eq!(rows[1].clone().unwrap().fill, GroupRead::Value(fill.clone()));
+        let GroupRead::Value(b) = rows[2].clone().unwrap().border else { panic!("border") };
+        assert_eq!((b.left, b.right, b.top), (border.left.clone(), border.right.clone(), border.top.clone()));
+    };
+    check(read(&mut j));
+    check(read(&mut crate::Journal::from_bytes(j.to_bytes().unwrap()).unwrap()));
+}
+
+// ADR-0039 P: the protection group is written alone, read back per group, and a refusal changes nothing.
+#[test]
+fn protection_round_trips_keeps_other_groups_and_refuses_unchanged() {
+    use crate::Protection;
+    let mut j = crate::Journal::from_bytes(clean_base()).unwrap();
+    let at = |c| [CellIndex { row: 0, col: c }];
+    let read = |j: &mut crate::Journal| row1(j, 2);
+    assert!(read(&mut j).iter().all(|r| r.as_ref().unwrap().protection == GroupRead::Value(Protection::default())));
+    let want = Protection { locked: false, hidden: true };
+    j.set_protection(SheetRef::Index(0), &at(2), want).unwrap(); // xf 2: numFmt 14, a fill, an alignment
+    let check = |rows: Vec<Option<CellStyleRead>>| {
+        let (before, after) = (rows[1].clone().unwrap(), rows[2].clone().unwrap());
+        assert_eq!(after.protection, GroupRead::Value(want));
+        assert_eq!(before.protection, GroupRead::Value(Protection::default()));
+        assert_eq!(after.num_fmt, GroupRead::Value("mm-dd-yy".into()));
+        assert_matches!(after.alignment, GroupRead::Value(Alignment { horizontal: Some(_), wrap: true, .. }));
+    };
+    check(read(&mut j));
+    check(read(&mut crate::Journal::from_bytes(j.to_bytes().unwrap()).unwrap()));
+    // Err => byte-identical: J1 has `s="99"` past cellXfs, which refuses the whole list
+    let mut j = crate::Journal::from_bytes(base()).unwrap();
+    let before = j.to_bytes().unwrap();
+    let cells = [CellIndex { row: 0, col: 0 }, CellIndex { row: 0, col: 9 }];
+    assert!(j.set_protection(SheetRef::Index(0), &cells, want).is_err());
+    assert_matches!(j.set_protection(SheetRef::Name("Nope"), &cells[..1], want), Err(crate::Error::NoSuchSheet(_)));
+    assert_eq!(j.to_bytes().unwrap(), before);
+}

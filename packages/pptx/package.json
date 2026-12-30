@@ -9,6 +9,10 @@
       "node": "./src/pptxgenjs-node.js",
       "default": "./src/pptxgenjs.js"
     },
+    "./pptxgenjs/bundle": {
+      "types": "./dist/pptxgenjs.bundle.d.ts",
+      "default": "./dist/pptxgenjs.bundle.js"
+    },
     "./template": {
       "types": "./src/template.d.ts",
       "node": "./src/template-node.js",

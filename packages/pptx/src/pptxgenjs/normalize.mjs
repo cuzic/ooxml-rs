@@ -78,20 +78,88 @@ function insets(margin, api) {
 
 function outline(api, input) {
   if (input === undefined) return undefined;
-  const { width, color: ink } = options(api, input, 'line', 'line.');
+  const { width, color: ink, dashType, beginArrowType, endArrowType } = options(api, input, 'line', 'line.');
+  // src/gen-xml.ts:511-513 writes dash and arrowheads verbatim when present.
+  const dashes = ['solid', 'dash', 'dashDot', 'lgDash', 'lgDashDot', 'lgDashDotDot', 'sysDash', 'sysDot'];
+  const arrows = ['none', 'arrow', 'diamond', 'oval', 'stealth', 'triangle'];
+  const extras = {
+    dash: dashType === undefined ? undefined : check(dashes.includes(dashType), api, 'line.dashType', dashType),
+    head: beginArrowType === undefined ? undefined : check(arrows.includes(beginArrowType), api, 'line.beginArrowType', beginArrowType),
+    tail: endArrowType === undefined ? undefined : check(arrows.includes(endArrowType), api, 'line.endArrowType', endArrowType),
+  };
   // src/gen-objects.ts:684-692 supplies both defaults only for addShape here.
   if (api === 'slide.addShape') {
     const w = points(width === undefined || width === 0 ? 1 : width, api, 'line.width', 20116800);
-    return { w, solid: color(ink === undefined ? '333333' : ink, api, 'line.') };
+    return { w, solid: color(ink === undefined ? '333333' : ink, api, 'line.'), ...extras };
   }
   // src/gen-objects.ts:1062 and src/gen-xml.ts:508-511 omit width and
   // color independently. Plan v1 requires both for every recorded text line.
-  if ((width === undefined || width === 0) && ink === undefined) return undefined;
+  const bare = (width === undefined || width === 0) && ink === undefined
+    && extras.dash === undefined && extras.head === undefined && extras.tail === undefined;
+  if (bare) return undefined;
   if (width === undefined || width === 0 || ink === undefined) {
     throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, 'line', input);
   }
-  return { w: points(width, api, 'line.width', 20116800), solid: color(ink, api, 'line.') };
+  return { w: points(width, api, 'line.width', 20116800), solid: color(ink, api, 'line.'), ...extras };
 }
+
+// types/index.d.ts:945-959; src/gen-objects.ts:1211-1228; src/gen-xml.ts:414-419,1003-1012.
+// Upstream takes url when both are present but then writes a slide-typed
+// relationship for it (src/gen-objects.ts:1221-1226), so both is refused.
+// An empty url and a non-positive slide are refused; the range against the
+// final deck is checked by Rust (LinkSlideNotFound).
+function link(value, api, base) {
+  const o = options(api, value, 'hyperlink', base + '.');
+  if (o.url !== undefined) check(typeof o.url === 'string' && o.url.length > 0, api, base + '.url', o.url);
+  if (o.slide !== undefined) check(Number.isInteger(o.slide) && o.slide >= 1, api, base + '.slide', o.slide);
+  check(o.url !== undefined || o.slide !== undefined, api, base, value);
+  check(o.url === undefined || o.slide === undefined, api, base, value);
+  if (o.tooltip !== undefined) check(typeof o.tooltip === 'string', api, base + '.tooltip', o.tooltip);
+  return {
+    ...(o.url !== undefined ? { url: o.url } : { slide: o.slide }),
+    ...(o.tooltip === undefined ? {} : { tooltip: o.tooltip }),
+  };
+}
+
+// src/gen-utils.ts:242-272; src/gen-xml.ts:519-531,614-627. Falsy numerics
+// become upstream defaults; NaN is refused as non-numeric even though falsy.
+function shadow(api, input) {
+  if (input === undefined) return undefined;
+  const o = options(api, input, 'shadow', 'shadow.');
+  const type = check(o.type === 'outer' || o.type === 'inner' || o.type === 'none', api, 'shadow.type', o.type);
+  const or = (value, key, standard) => {
+    if (!value && !Number.isNaN(value)) return standard;
+    return check(typeof value === 'number' && Number.isFinite(value), api, key, value);
+  };
+  // src/gen-xml.ts:521-524: blur and offset are points; angle is rounded
+  // after the range check (src/gen-utils.ts:252-260), opacity is a fraction.
+  const blur = points(or(o.blur, 'shadow.blur', 8), api, 'shadow.blur', 27273042316900);
+  const distance = points(or(o.offset, 'shadow.offset', 4), api, 'shadow.offset', 27273042316900);
+  const angle = or(o.angle, 'shadow.angle', 270);
+  check(angle >= 0 && angle <= 359, api, 'shadow.angle', o.angle);
+  const opacity = or(o.opacity, 'shadow.opacity', 0.75);
+  check(opacity >= 0 && opacity <= 1, api, 'shadow.opacity', o.opacity);
+  // src/gen-utils.ts:266-272 strips one leading '#' but keeps scheme names;
+  // those would be invalid srgbClr values, so they are refused instead.
+  const raw = o.color === undefined ? '000000'
+    : check(typeof o.color === 'string', api, 'shadow.color', o.color).replace(/^#/, '');
+  check(/^[0-9a-fA-F]{6}$/.test(raw), api, 'shadow.color', o.color);
+  if (type === 'none') return undefined;
+  const rgb = raw.toUpperCase();
+  // src/gen-xml.ts:523: addShape does not call correctShadowOptions, so it only rounds the
+  // product (0.4 -> 24000). addText and images round the angle first (0.4 -> 0 -> 270).
+  const direction = api === 'slide.addShape' ? Math.round(angle * 60000) : (Math.round(angle) || 270) * 60000;
+  const alpha = Math.round(opacity * 100000);
+  return { [type]: { blur, distance, direction, color: { rgb }, alpha } };
+}
+
+// ShapeType entries with an "adj" guide in ooxml-pptx/src/write/preset_geometry.rs.
+const adjPresets = new Set(`
+bevel bracePair bracketPair can chevron cube diagStripe donut hexagon homePlate horizontalScroll
+leftBracket moon noSmoking octagon parallelogram plaque plus rightBracket round1Rect roundRect
+smileyFace snip1Rect star10 star12 star16 star24 star32 star4 star5 star6 star7 star8 sun
+teardrop trapezoid triangle verticalScroll
+`.trim().split(/\s+/));
 
 // src/gen-objects.ts:671-701,1003,1030-1046,1062; src/gen-xml.ts:107-110,422,488,505-511
 function frame(api, preset, o, size, index) {
@@ -115,18 +183,119 @@ function frame(api, preset, o, size, index) {
     fill = { solid };
   }
   const line = outline(api, o.line);
+  // src/gen-utils.ts:97-99; src/gen-xml.ts:153-155. Falsy rotate writes no
+  // attribute; larger than 360 gets one -360 correction, as upstream.
+  let rot;
+  if (o.rotate !== undefined) {
+    check(typeof o.rotate === 'number' && Number.isFinite(o.rotate), api, 'rotate', o.rotate);
+    if (o.rotate) {
+      rot = Math.round((o.rotate > 360 ? o.rotate - 360 : o.rotate) * 60000);
+      check(rot >= -2147483648 && rot <= 2147483647, api, 'rotate', o.rotate);
+    }
+  }
+  // src/gen-xml.ts:153-154 writes each flip only when set.
+  for (const key of ['flipH', 'flipV']) {
+    if (o[key] !== undefined) check(typeof o[key] === 'boolean', api, key, o[key]);
+  }
+  // src/gen-xml.ts:489-490. Inches times EMU, scaled by the smaller side.
+  // Upstream always names the guide `adj`. Reject presets lacking that exact guide.
+  let geometry = { preset };
+  if (o.rectRadius !== undefined && o.rectRadius !== 0) {
+    check(typeof o.rectRadius === 'number' && Number.isFinite(o.rectRadius) && o.rectRadius > 0,
+      api, 'rectRadius', o.rectRadius);
+    check(adjPresets.has(preset), api, 'rectRadius', o.rectRadius);
+    const adj = Math.round((o.rectRadius * 914400 * 100000) / Math.min(rect.cx, rect.cy));
+    // The plan uses i64. Its inclusive maximum rounds to 2 ** 63 in JS.
+    check(adj >= -(2 ** 63) && adj < 2 ** 63, api, 'rectRadius', o.rectRadius);
+    geometry = { preset, adj: [['adj', adj]] };
+  }
   // Shapes have null text (src/gen-objects.ts:676), so src/gen-xml.ts:1160
   // skips the whole text body, including the wrap branch at src/gen-xml.ts:1080.
   // isTextBox is opt-in upstream, outside the v1 option contract.
+  // A top-level hyperlink is the shape's click action
+  // (src/gen-objects.ts:714-715, src/gen-xml.ts:414-419); runs do not
+  // inherit it, unlike upstream's scalar addText form (known difference).
   return {
     kind: 'shape', name: o.objectName || (shape ? 'Shape ' : 'Text ') + index,
-    rect, geometry: { preset }, textBox: false, fill, line, body: {}, paragraphs: [],
+    rect, rot, flipH: o.flipH || undefined, flipV: o.flipV || undefined,
+    geometry, textBox: false, fill, line, shadow: shadow(api, o.shadow),
+    link: o.hyperlink === undefined ? undefined : link(o.hyperlink, api, 'hyperlink'),
+    body: {}, paragraphs: [],
   };
 }
 
 export function shapeObject(preset, input, size, index) {
   const api = 'slide.addShape';
   return frame(api, preset, options(api, input), size, index);
+}
+
+const backgroundApi = 'slide.background';
+
+// src/slide.ts:108-112; src/gen-objects.ts:1142-1176; src/gen-xml.ts:89-97
+export function backgroundProp(input) {
+  const o = options(backgroundApi, input);
+  // src/gen-utils.ts:188-214: without `color` upstream warns and writes
+  // black; ours refuses (a missing value fails the string check below).
+  // `type`/`alpha`/`fill`/`src`/`path`/`data` are outside the M1 unit 6
+  // contract (image backgrounds are m1u10).
+  const solid = color(o.color, backgroundApi, '');
+  if (o.transparency !== undefined) solid.alpha = alpha(o.transparency, backgroundApi, 'transparency');
+  return { plan: { solid }, src: { ...o } };
+}
+
+const slideNumberApi = 'slide.slideNumber';
+
+// src/slide.ts:146-150; src/gen-xml.ts:698-749
+export function slideNumberProp(input, size) {
+  const o = options(slideNumberApi, input);
+  // src/gen-xml.ts:710-711: x/y default to 0, w to 800000 EMU and h to
+  // 300000 EMU. The `?:` also maps a numeric 0 to the default; a numeric
+  // string still goes through getSmartParseNumber.
+  const rect = {
+    x: o.x === undefined ? 0 : coordinate(o.x, size.cx, slideNumberApi, 'x'),
+    y: o.y === undefined ? 0 : coordinate(o.y, size.cy, slideNumberApi, 'y'),
+    cx: o.w === undefined || o.w === 0 || o.w === '' ? 800000 : coordinate(o.w, size.cx, slideNumberApi, 'w'),
+    cy: o.h === undefined || o.h === 0 || o.h === '' ? 300000 : coordinate(o.h, size.cy, slideNumberApi, 'h'),
+  };
+  // src/gen-xml.ts:701,742-745: align defaults to 'left'; only the l/c/r
+  // starts are honored ('justify' silently becomes 'l' upstream, ours
+  // refuses it).
+  const alignToken = { left: 'l', center: 'ctr', right: 'r' };
+  check(o.align === undefined || (typeof o.align === 'string' && Object.hasOwn(alignToken, o.align)), slideNumberApi, 'align', o.align);
+  // src/gen-xml.ts:718-728: the margin array is top/right/bottom/left
+  // (unlike text margins at src/gen-xml.ts:397-400); a number covers every
+  // side. Plan order is left, top, right, bottom.
+  let insets;
+  if (o.margin !== undefined) {
+    const m = Array.isArray(o.margin) ? o.margin : Array(4).fill(o.margin);
+    check(m.length <= 4, slideNumberApi, 'margin', o.margin);
+    insets = [3, 0, 1, 2].map(i => points(m[i] === undefined ? 0 : m[i], slideNumberApi, 'margin', 2147483647));
+  }
+  // src/gen-xml.ts:729-731 replaces substrings ('topping' would become
+  // 'ting'); ours only takes the full names.
+  check(o.valign === undefined || ['top', 'middle', 'bottom'].includes(o.valign), slideNumberApi, 'valign', o.valign);
+  const anchor = o.valign === undefined ? undefined : { top: 't', middle: 'ctr', bottom: 'b' }[o.valign];
+  if (o.fontFace !== undefined) check(typeof o.fontFace === 'string', slideNumberApi, 'fontFace', o.fontFace);
+  // src/gen-xml.ts:746 reads `bold` for truthiness and writes b="0" when it
+  // is falsy or missing; ours requires a boolean but still emits false, so
+  // a bold layout placeholder cannot make the number bold.
+  if (o.bold !== undefined) check(typeof o.bold === 'boolean', slideNumberApi, 'bold', o.bold);
+  // src/gen-xml.ts:734-739: the size/color/face block exists when fontFace,
+  // fontSize or color is set, and its sz defaults to 12. A zero fontSize
+  // behaves as missing (`|| 12`), as with text runs.
+  // An empty fontFace is falsy upstream (`fontFace || fontSize || color`, :734): unset.
+  const face = o.fontFace || undefined;
+  const ink = o.color === undefined ? undefined : color(o.color, slideNumberApi, '');
+  const sz = o.fontSize === undefined || o.fontSize === 0 ? undefined : fontSize(o.fontSize, slideNumberApi, 'fontSize');
+  const run = {
+    sz: sz ?? (ink === undefined && face === undefined ? undefined : 1200),
+    b: o.bold ?? false,
+    color: ink,
+    font: face,
+  };
+  const src = { ...o };
+  if (Array.isArray(o.margin)) src.margin = [...o.margin];
+  return { plan: { rect, align: alignToken[o.align ?? 'left'], body: { anchor, insets }, run }, src };
 }
 
 const api = 'slide.addText';
@@ -173,6 +342,184 @@ function style(o, prefix, defaults = {}) {
   };
 }
 
+// ST_TextAutonumberScheme (dml-main.xsd). src/gen-xml.ts:894 writes `style`
+// raw, so only schema-valid names reach the plan; anything else is refused.
+const schemes = 'alphaLcParenBoth alphaUcParenBoth alphaLcParenR alphaUcParenR alphaLcPeriod alphaUcPeriod arabicParenBoth arabicParenR arabicPeriod arabicPlain romanLcParenBoth romanUcParenBoth romanLcParenR romanUcParenR romanLcPeriod romanUcPeriod circleNumDbPlain circleNumWdBlackPlain circleNumWdWhitePlain arabicDbPeriod arabicDbPlain ea1ChsPeriod ea1ChsPlain ea1ChtPeriod ea1ChtPlain ea1JpnChsDbPeriod ea1JpnKorPlain ea1JpnKorPeriod arabic1Minus arabic2Minus hebrew2Minus thaiAlphaPeriod thaiAlphaParenR thaiAlphaParenBoth thaiNumPeriod thaiNumParenR thaiNumParenBoth hindiAlphaPeriod hindiNumPeriod hindiNumParenR hindiAlpha1Period'.split(' ');
+
+// src/gen-xml.ts:865-866,877-882; src/gen-objects.ts:1063. Zero is omitted
+// like upstream; other values that round to zero are refused.
+function spacingPoints(value, key) {
+  if (value === undefined) return undefined;
+  const n = typeof value === 'string' ? Number(value) : value;
+  if (n === 0) return undefined;
+  const pts = Math.round(check(Number.isFinite(n), api, key, value) * 100);
+  check(pts >= 1 && pts <= 158400, api, key, value);
+  return { points: pts };
+}
+
+// src/gen-xml.ts:867-868; src/gen-objects.ts:1064
+function spacingPercent(value, key) {
+  if (value === undefined) return undefined;
+  const n = typeof value === 'string' ? Number(value) : value;
+  if (n === 0) return undefined;
+  const pct = Math.round(check(Number.isFinite(n), api, key, value) * 100000);
+  check(pct >= 1 && pct <= 13200000, api, key, value);
+  return { percent: pct };
+}
+
+// src/gen-xml.ts:871-874. Zero renders as the default level, so it is
+// omitted like upstream, which writes no `lvl` for it.
+function indentLevel(value, key) {
+  if (value === undefined) return undefined;
+  const n = typeof value === 'string' ? (value === '' ? NaN : Number(value)) : value;
+  check(Number.isInteger(n) && n >= 0 && n <= 8, api, key, value);
+  return n === 0 ? undefined : n;
+}
+
+// src/gen-xml.ts:937-941; src/gen-utils.ts:74-80
+function tabStops(value, prefix) {
+  if (value === undefined) return undefined;
+  const key = prefix + 'tabStops';
+  check(Array.isArray(value), api, key, value);
+  check(value.length <= 32, api, key, value);
+  return value.map((stop, i) => {
+    const at = key + '[' + i + '].';
+    if (typeof stop !== 'object' || stop === null || Array.isArray(stop)) {
+      throw new PptxGenJSCompatError('INVALID_VALUE', api, key + '[' + i + ']', stop);
+    }
+    const s = options(api, stop, 'tabStop', at);
+    const pos = s.position === undefined ? 1 : s.position;
+    check(typeof pos === 'number' && Number.isFinite(pos) && pos >= 0, api, at + 'position', s.position);
+    // `stop.position || 1`: zero is the 1 in default.
+    const emu = pos === 0 ? 914400 : pos > 100 ? pos : Math.round(pos * 914400);
+    check(Number.isInteger(emu) && emu <= 2147483647, api, at + 'position', s.position);
+    const algn = s.alignment === undefined ? 'l' : s.alignment;
+    check(algn === 'l' || algn === 'ctr' || algn === 'r' || algn === 'dec', api, at + 'alignment', s.alignment);
+    return { pos: emu, algn };
+  });
+}
+
+// src/gen-xml.ts:887-935; src/core-enums.ts:16,760; src/gen-utils.ts:87-90.
+// Returns the assembly form { value, indentEmu, rawIndent }; textObject
+// strips it to the plan `value` after deriving marL/indent.
+function bullet(value, prefix) {
+  if (value === undefined) return undefined;
+  const key = prefix + 'bullet';
+  if (value === false) return { value: { none: true }, indentEmu: 0, rawIndent: undefined };
+  if (value === true) {
+    return { value: { char: { char: '•', sizePct: 100000 } }, indentEmu: 27 * 12700, rawIndent: undefined };
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new PptxGenJSCompatError('INVALID_VALUE', api, key, value);
+  }
+  const b = options(api, value, 'bullet', key + '.');
+  const n = typeof b.indent === 'string' ? Number(b.indent) : b.indent;
+  // `if (bullet.indent)`: numeric zero is the 27 pt default.
+  const indent = b.indent === undefined || b.indent === 0 ? 27
+    : check(Number.isFinite(n) && n > 0, api, key + '.indent', b.indent);
+  const indentEmu = Math.round(indent * 12700);
+  const pack = value => ({ value, indentEmu, rawIndent: b.indent });
+  if (b.type !== undefined) {
+    check(typeof b.type === 'string' && b.type.toLowerCase() === 'number', api, key + '.type', b.type);
+    check(b.characterCode === undefined, api, key + '.characterCode', b.characterCode);
+    check(b.code === undefined, api, key + '.code', b.code);
+    const style = b.style === undefined ? 'arabicPeriod' : b.style;
+    check(typeof style === 'string' && schemes.includes(style), api, key + '.style', b.style);
+    const startAt = typeof b.startAt === 'string' ? (b.startAt === '' ? NaN : Number(b.startAt)) : b.startAt;
+    check(startAt === undefined || startAt === 0 || (Number.isInteger(startAt) && startAt >= 1 && startAt <= 32767),
+      api, key + '.startAt', b.startAt);
+    // `startAt || '1'`: numeric zero is 1.
+    return pack({ autoNum: { scheme: style, startAt: startAt || 1 } });
+  }
+  check(b.style === undefined, api, key + '.style', b.style);
+  check(b.startAt === undefined, api, key + '.startAt', b.startAt);
+  check(b.characterCode === undefined || b.code === undefined, api, key + '.code', b.code);
+  const which = b.characterCode === undefined ? 'code' : 'characterCode';
+  if (b[which] !== undefined) {
+    const hex = b[which];
+    check(typeof hex === 'string' && /^[0-9A-Fa-f]{4}$/.test(hex), api, key + '.' + which, hex);
+    const cp = parseInt(hex, 16);
+    const xmlChar = cp === 0x9 || cp === 0xA || cp === 0xD
+      || (cp >= 0x20 && cp <= 0xD7FF) || (cp >= 0xE000 && cp <= 0xFFFD);
+    check(xmlChar, api, key + '.' + which, hex);
+    return pack({ char: { char: String.fromCodePoint(cp), sizePct: 100000 } });
+  }
+  return pack({ char: { char: '•', sizePct: 100000 } });
+}
+
+// src/gen-xml.ts:832-951. Run options override the shape options per key
+// (src/gen-xml.ts:1280-1284); bullet is wholesale, never merged.
+function paragraphOpts(o, prefix) {
+  return {
+    bullet: bullet(o.bullet, prefix),
+    level: indentLevel(o.indentLevel, prefix + 'indentLevel'),
+    spaceBefore: spacingPoints(o.paraSpaceBefore, prefix + 'paraSpaceBefore'),
+    spaceAfter: spacingPoints(o.paraSpaceAfter, prefix + 'paraSpaceAfter'),
+    lineSpacingPts: spacingPoints(o.lineSpacing, prefix + 'lineSpacing'),
+    lineSpacingPct: spacingPercent(o.lineSpacingMultiple, prefix + 'lineSpacingMultiple'),
+    tabStops: tabStops(o.tabStops, prefix),
+  };
+}
+
+// Adopts a joining run's paragraph options into its paragraph. A paragraph
+// holds one value per key: the first specified value wins, and a run that
+// specifies a different one is refused, because upstream would emit one
+// `a:pPr` per run there (src/gen-xml.ts:1269-1299). Unspecified runs inherit.
+function paragraphEqual(a, b) {
+  const strip = v => (v && typeof v === 'object' && 'value' in v ? [v.value, v.indentEmu] : v);
+  return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
+}
+
+function adoptParagraph(paragraph, defaults, own, raw, prefix, indents) {
+  const keys = [
+    ['bullet', 'bullet'], ['level', 'indentLevel'],
+    ['spaceBefore', 'paraSpaceBefore'], ['spaceAfter', 'paraSpaceAfter'], ['tabStops', 'tabStops'],
+  ];
+  for (const [key, opt] of keys) {
+    const specified = own[key] === undefined ? defaults[key] : own[key];
+    if (specified === undefined) continue;
+    if (paragraph[key] === undefined) {
+      paragraph[key] = specified;
+      if (key === 'bullet') {
+        indents.set(paragraph, [(own.bullet === undefined ? '' : prefix) + 'bullet.indent', specified.rawIndent]);
+      }
+    } else if (!paragraphEqual(paragraph[key], specified)) {
+      throw new PptxGenJSCompatError('INVALID_VALUE', api, prefix + opt, raw[opt]);
+    }
+  }
+  // src/gen-xml.ts:865: points win over multiples on the merged options.
+  const pts = own.lineSpacingPts === undefined ? defaults.lineSpacingPts : own.lineSpacingPts;
+  const pct = own.lineSpacingPct === undefined ? defaults.lineSpacingPct : own.lineSpacingPct;
+  const lineSpacing = pts === undefined ? pct : pts;
+  if (lineSpacing !== undefined) {
+    if (paragraph.lineSpacing === undefined) {
+      paragraph.lineSpacing = lineSpacing;
+    } else if (JSON.stringify(paragraph.lineSpacing) !== JSON.stringify(lineSpacing)) {
+      const opt = raw.lineSpacing !== undefined ? 'lineSpacing'
+        : raw.lineSpacingMultiple !== undefined ? 'lineSpacingMultiple'
+        : defaults.lineSpacingPts !== undefined ? 'lineSpacing' : 'lineSpacingMultiple';
+      throw new PptxGenJSCompatError('INVALID_VALUE', api, prefix + opt, raw[opt]);
+    }
+  }
+  const bullet = paragraph.bullet;
+  if (bullet === undefined) {
+    delete paragraph.marL;
+    delete paragraph.indent;
+  } else if (bullet.value.none) {
+    paragraph.marL = 0;
+    paragraph.indent = 0;
+  } else {
+    const level = paragraph.level === undefined ? 0 : paragraph.level;
+    const marL = bullet.indentEmu * (1 + level);
+    const [opt, val] = indents.get(paragraph);
+    check(marL <= 51206400, api, opt, val);
+    paragraph.marL = marL;
+    paragraph.indent = -bullet.indentEmu;
+  }
+}
+
+const NO_BULLET = { value: { none: true }, indentEmu: 0, rawIndent: undefined };
+
 // src/slide.ts:241-244; src/gen-xml.ts:1065,1211-1256,1279,1304
 export function textObject(text, input, size, index) {
   const o = options(api, input);
@@ -180,12 +527,14 @@ export function textObject(text, input, size, index) {
   const object = frame(api, shape, o, size, index);
   object.body = body(o);
   const defaults = style(o, '');
+  const paraDefaults = paragraphOpts(o, '');
   const alignments = { left: 'l', center: 'ctr', right: 'r', justify: 'just' };
   if (o.align !== undefined) choice(alignments, o.align, 'align');
   // src/slide.ts:242, src/gen-xml.ts:1202-1211,1065: numeric zero becomes empty.
   const scalar = typeof text === 'string' || typeof text === 'number';
   check(scalar || Array.isArray(text), api, 'text', text);
   const items = scalar ? [{ text }] : text.length ? text : [{ text: '' }];
+  const indents = new Map();
   let paragraph, previous;
   for (const [i, item] of items.entries()) {
     const path = 'text[' + i + '].';
@@ -194,10 +543,34 @@ export function textObject(text, input, size, index) {
     const prefix = path + 'options.';
     const r = options(api, opts, 'runOptions', prefix);
     const run = style(r, prefix, defaults);
+    let rPara = paragraphOpts(r, prefix);
+    // src/gen-xml.ts:1206,1279-1284 (checked against 4.0.1 output): in array text only item 0
+    // takes the shape bullet (when its own is falsy), later items write buNone under a shape
+    // bullet, and tabStops never reach array items. Strings take both on every line.
+    let itemDefaults = paraDefaults;
+    if (Array.isArray(text)) {
+      itemDefaults = { ...paraDefaults, tabStops: undefined };
+      const on = b => b && !b.value.none;
+      if (i === 0) {
+        if (!on(rPara.bullet) && on(paraDefaults.bullet)) rPara = { ...rPara, bullet: undefined };
+        else itemDefaults.bullet = undefined;
+      } else {
+        itemDefaults.bullet = rPara.bullet === undefined && on(paraDefaults.bullet) ? NO_BULLET : undefined;
+      }
+    }
+    if (r.hyperlink !== undefined) {
+      // src/gen-objects.ts:1211-1228; src/gen-xml.ts:975-977,1003-1022.
+      // Upstream underlines a linked run unless it carries its own style,
+      // even when underline is explicitly false (src/gen-xml.ts:975-977).
+      run.link = link(r.hyperlink, api, prefix + 'hyperlink');
+      run.u ??= 'sng';
+    }
     defaults.sz ??= run.sz;
     const align = r.align === undefined ? o.align : r.align;
     const token = align === undefined ? undefined : choice(alignments, align, prefix + 'align');
     if (align && previous !== r.align) paragraph = undefined;
+    // src/gen-xml.ts:1237: a run with a bullet starts a paragraph.
+    if (rPara.bullet && !rPara.bullet.value.none && paragraph) paragraph = undefined;
     previous = r.align;
     const normalized = String(raw || '').replace(/\r*\n/g, '\r\n');
     const lines = normalized.endsWith('\n') ? [normalized] : normalized.split('\r\n');
@@ -206,9 +579,16 @@ export function textObject(text, input, size, index) {
         paragraph = { align: token, runs: [] };
         object.paragraphs.push(paragraph);
       }
-      if (line) paragraph.runs.push({ text: line, ...run });
+      adoptParagraph(paragraph, itemDefaults, rPara, r, prefix, indents);
+      // src/slide.ts:242, src/gen-xml.ts:1065: empty fragments are dropped.
+      // A linked empty run is kept anyway so Rust validates the target
+      // (LinkSlideNotFound); dropping it would discard the link (fail closed).
+      if (line || run.link !== undefined) paragraph.runs.push({ text: line, ...run });
       if (r.breakLine || lines.length > 1) paragraph = undefined;
     }
+  }
+  for (const p of object.paragraphs) {
+    if (p.bullet !== undefined) p.bullet = p.bullet.value;
   }
   return object;
 }

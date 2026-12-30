@@ -156,6 +156,7 @@ fn the_same_colour_again_is_not_logged() {
 fn mutant_tab_color_no_op_logged_logs_the_same_colour() {
     let mut j = Journal::open(oracle_workbook("A1:C5")).unwrap();
     j.sheet_mutant = Some(SheetMutant::TabColorNoOpLogged);
+    crate::mutant_env::own();
     run_ops(&mut j, &[tab(0, GREEN), tab(0, GREEN)]);
     assert_eq!(j.log().len(), 2, "the mutant logs the same colour");
 }

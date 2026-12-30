@@ -623,3 +623,126 @@ owner approval). Numbers and method are in its `NOTES.md`; this note fixes what 
    dump succeeds on all. Draft classification against the M1 contract as written here: M1 70,
    M2 9, later 69, not planned 34. The generated compatibility table replaces this draft
    (§ "Conformance").
+
+### M1 units (2026-12-29)
+
+All G1–G12 gaps are merged (#726 closed). M1's JS side is split into the loop tasks `du1`–`du13`
+(`docs/tasks/du*.md`; shared rules in `du-common.md`):
+
+- **Foundation:** du1 (plan v1 core, `inspect`/`build` in `ooxml-docx-wasm`, blank base moved from
+  the spike), du2 (object model and normalizer), du3 (the `@ooxml-rs/docx/docxjs` entry, `Packer`,
+  the Wasm build, e2e and CI).
+- **Features**, each on top of du3: du4 (run and paragraph formats), du5 (styles), du6 (numbering),
+  du7 (tables), du8 (images), du9 (sections, headers and footers), du10 (links, bookmarks and
+  fields), du11 (notes), du12 (TOC).
+- **du13** (`Document.load`) comes after du5, du6, du9 and du11.
+- **Owner work, not in the loop:**
+  - the semantic and rendering harness against upstream's demos, which needs the vendored demos and
+    golden dumps
+  - the Word-made fixture
+  - opening the M1 outputs in Word (criterion 9)
+
+### M1 unit du1 (plan core)
+
+New crate `crates/ooxml-docx-wasm`: `inspect(bytes) -> DocInfo` and `build(base, plan) -> bytes`
+(native `ooxml_docx_wasm::{inspect, build}`; Wasm `inspect(bytes) -> string`, `build(base, plan) ->
+bytes`; a refusal is the JSON `{ code, path, message }`). The blank base moved here from the spike
+(`crates/ooxml-docx-wasm/blank/`, sha256 `f3a2813a…`); `build(None, plan)` opens it. Only
+ooxml-docx's public API is used, so no ooxml-docx change.
+
+- **Plan fields**: `version`, `base` (key required, `null` or `{sha256}`), `created`, `props`
+  (`title` `subject` `creator` `keywords` `description` `lastModifiedBy`), `sections[]` (exactly one:
+  `page {w,h,orient,margin{top,right,bottom,left,header,footer,gutter}}`, `type`, `titlePage`,
+  `blocks[]`). Blocks: `paragraph` (`style`, `pPr` `jc` `spacing{before,after,line,lineRule}`
+  `ind{left,right,firstLine,hanging}` `keepNext` `keepLines` `pageBreakBefore`, `inlines[]`).
+  Inlines: `run` (`text`, `rPr` `b` `i` `u` `strike` `color` `sz` `font{ascii,hAnsi,eastAsia,cs}`
+  `highlight`), `break {type: line|page|column}`, `tab`. `plan.schema.json` is generated from the
+  Rust types by a test (`OOXML_UPDATE_SCHEMA=1 cargo test -p ooxml-docx-wasm` rewrites it; the
+  default run fails if it is stale). `schemars` is a dev-dependency, so it is not in the Wasm.
+- **Refusals** (all before any change; `Err` returns no bytes and `base` is a borrowed slice):
+  `PlanTooLarge` (16 MiB, provisional as in ADR-0037), `InvalidPlan` (bad JSON, bad enum, array where an object is expected, bad `created`, `color`, empty run text, `w`
+  without `h`, `firstLine` with `hanging`, `lineRule` without `line`, zero or malformed sections),
+  `UnsupportedVersion`, `ValueOutOfRange` (both bounds; twips fields 0..=31680, signed ±31680, page
+  size 1..=31680, `sz` 1..=3276), `InvalidXmlChar` (any string in the plan), `BaseMismatch` (digest
+  differs, or a plan without `base` given a base and the reverse), `UnsupportedInUnit` (any field or kind outside this subset, e.g. a second
+  section; section settings on a base with several sections or without a trailing body section;
+  `settings` `styles` `abstractNums` `nums` `footnotes`, section `columns` `pageNumbers`
+  `headers` `footers`, `pPr` `numbering` `border` `shading` `tabs`; block kinds `table` `toc`;
+  inline kinds `image` `hyperlink` `bookmark` `field` `footnoteRef`). Errors raised while applying
+  carry ooxml-docx's `Error::kind()` as the code (for example `UnknownStyle` at `…/style`).
+- **Dates**: a blank document gets `created` as both `dcterms:created` and `dcterms:modified`; a
+  loaded base only gets `modified`, and only when a property was assigned (§ 4).
+- **`inspect`** returns `sha256`, `styles[{id,type,name}]`, `numIds` (empty for now, Open question
+  below), the last section's `page` (`null` for now, Open question below) and `headers`/`footers` kinds
+  (after inheritance, from public `SectionUse`), `bookmarks` (empty for now, Open question below),
+  `footnoteCount` (distinct non-separator notes of the footnotes story, through public paragraph
+  containers; a paragraph-less note is not counted) and `writeGate {ok, errors[{code,message}]}`.
+- **Open questions**: ooxml-docx has no public read API for numbering ids, bookmark names, or a
+  section's page size and margins, so `inspect` reports the empty value for those (§6 forbids
+  interpreting the parts here). Each needs a follow-up read API (a paragraph-less footnote needs one
+  too, for an exact count).
+- **Known differences**: a run with empty `text` is refused (upstream writes an empty run);
+  `\n` and `\t` inside `text` become `w:br` and `w:tab`, as ooxml-docx does everywhere.
+- **Wasm size** (S1 item 5, `cargo build --release --target wasm32-unknown-unknown -p
+  ooxml-docx-wasm`, the `.wasm` before wasm-bindgen or wasm-opt): 2,782,432 bytes raw, 751,428 bytes
+  gzip -9. Timings are measured when the JS entry exists (du3).
+
+### M1 unit du2 (object model and normalizer)
+
+New package `packages/docx` (`@ooxml-rs/docx`, private for now, no dependencies). `src/docxjs/` holds
+`contract.mjs` (the supported classes and option paths, `DocxJSCompatError`), `normalize.mjs` (the
+value rules, each citing upstream `src/<file>:<line>`) and `index.mjs` (`Document`, `Paragraph`,
+`TextRun`, `Tab`, `PageBreak`, `HeadingLevel`, `AlignmentType`, `UnderlineType`, `LineRuleType`,
+`HighlightColor`, `PageOrientation`, `SectionType`, `convertInchesToTwip`,
+`convertMillimetersToTwip`, `toPlan`). Pure JS; Wasm is not called (du3).
+`docxjs-option-contracts.mjs` is generated from the code by `node scripts/gen-contracts.mjs`;
+`--check` and a unit test fail when it is stale. Tests: `node --test test/*.test.mjs`.
+
+- **Constructors record only.** Each constructor stores its normalized plan fragment in a private
+  `WeakMap`; `toPlan(doc, created)` assembles `{ version: 1, base: null, created, props, sections }`.
+  A refused option throws before anything is recorded: `UNSUPPORTED_OPTION` (key, enum value or
+  shape outside the contract) or `INVALID_VALUE` (malformed value), both with `api` and `option`.
+- **Defaults**: A4 11906×16838, margins 1440 (header/footer 708, gutter 0), `orient` `portrait`,
+  `creator` and `lastModifiedBy` `"Un-named"`. The page and all seven margins are always written
+  (upstream always writes `pgSz` and `pgMar`).
+- **Units**: numbers floor, numeric strings are read as numbers, universal-measure strings (`mm cm in
+  pt pc pi`) become integer twips (half-points for `size`), rounding half away from zero. Unsigned
+  fields (page size, side margins, header/footer/gutter, `firstLine`, `hanging`, `size`) refuse
+  negatives with `INVALID_VALUE`, as upstream throws; the sign of a measure string is read before
+  rounding, so `"-0.01pt"` is refused. The signed ones (top/bottom margin, `left`, `right`, `line`)
+  leave the bounds to Rust. `before` and `after` are also refused when negative: upstream does not
+  check them (`wholeNumber`), but `ST_TwipsMeasure` and `plan.schema.json` are unsigned.
+- **Enums are exported whole.** `AlignmentType`, `LineRuleType`, `SectionType` and the others have
+  every upstream member (`AlignmentType.START`, `LineRuleType.EXACTLY`, `SectionType.NEXT_COLUMN`, …;
+  `NOT_IN_PLAN` in `contract.mjs` and `enumValuesNotInPlan` in the table list the ones without a plan
+  value). Such a value is refused with `UNSUPPORTED_OPTION` and its path, never dropped.
+- **Page-number fields.** A `TextRun` child string `"CURRENT"`, `"TOTAL_PAGES"`,
+  `"TOTAL_PAGES_IN_SECTION"` or `"SECTION"` is a field upstream (`run.ts:129-154`); it is refused
+  with `UNSUPPORTED_OPTION` at `children[i]` until du9, not written as text. As `text` it is text.
+- **Refusal paths** for section properties start with `sections[0].properties.`.
+- **`toPlan` returns a deep copy** of the recorded plan.
+- **Accepted as upstream does (JS coercion)**: `creator`/`lastModifiedBy`/`title`… `null` (`??`
+  gives `"Un-named"`), `break: true` (1) and `break: "2"` (2), `underline: true` (single),
+  `orientation: null` (portrait). Still refused: `bold: null` and other `null` booleans (upstream
+  writes a `w:b` whose `val` is an unset attribute).
+- **`LANDSCAPE`** swaps the converted width and height in JS and writes `orient: "landscape"`.
+- **Colours**: `auto`, or six hex digits with or without one leading `#` (case kept); anything else
+  `INVALID_VALUE`; theme colours are outside the contract.
+- **Paragraph**: `style` wins over `heading`; `text` becomes the first run, then `children`
+  (`TextRun`, `PageBreak`); in a `TextRun`, `children` wins over `text`.
+- **Known differences** (beyond du1's empty-run refusal): an empty `text` or child string writes no
+  run; `break: n` and `Tab` become plan inlines without the run's `rPr`; `bCs`/`iCs` follow whatever
+  Rust does for `b`/`i`. Refused where upstream accepts: `alignment` values without a plan `jc`
+  (`start`, `end`, kashida…), `LineRuleType.EXACTLY`, `lineRule` without `line`, a measure string for
+  `line` under `auto`, `firstLine` together with `hanging`, `underline.color`, font `name`/`hint`/
+  `theme`, `NEXT_COLUMN`, more or fewer than one section.
+- **`TextRun.break` is capped at 100,000** (`INVALID_VALUE`, path `break`), checked before the loop.
+  One break is at least 31 bytes of plan, so more than 541,187 always exceeds the 16 MiB plan
+  limit; without a cap `break: 1e9` exhausts the heap before the plan exists. Upstream loops
+  without a cap and would also fail; the cap makes the refusal immediate and catchable.
+  The total over the document is capped at 541,187 too (round 3 M1; a reused run counts every
+  time): runs keep a break count, `toPlan` sums the counts and refuses (`INVALID_VALUE`, `break`)
+  before it creates any break object.
+- **Empty `creator`/`lastModifiedBy`/`title`/`subject`/`keywords`/`description`** are left out of
+  the plan, so core.xml has no element (`properties.ts:182-203` tests truthiness). The exported
+  enum objects are frozen.

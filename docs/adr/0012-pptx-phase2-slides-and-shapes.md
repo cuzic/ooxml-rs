@@ -276,6 +276,29 @@
   of scope, as in the task: paragraph `a:pPr@rtl` (existing paragraph
   formatting), `rtlCol`, table `rtl`.
 
+- **Post-acceptance note (2026-12-28, master text sizes, ADR-0037 M1
+  unit 17):** `Presentation::set_master_text_size(master, style, level,
+  size)` writes one `a:lvlNpPr/a:defRPr/@sz` in the slide master's
+  `p:txStyles`. `master` is the zero-based index in `p:sldMasterIdLst`
+  (resolved by the helper shared with `master_theme_mut`); `style`
+  reuses the resolver's `TextStyleKind` (`Title`/`Body`/`Other`);
+  `level` is 1-based and `size` is hundredths of a point, 100–400,000
+  (`ST_TextFontSize`, the same range as run `sz`). A missing level
+  element or `a:defRPr` is created in schema position; an existing
+  `a:defRPr` keeps its attributes and children while `@sz` changes, and
+  setting the size it already has plans nothing (byte-identical). Only
+  the master part is staged. Out-of-range `level`/`size` are
+  `ValueOutOfRange` (`what` is `"level"`/`"sz"`),
+  `TextStyleKind::Notes` (which lives on the notes master) is
+  `ValueOutOfRange` (`what` is `"style"`), an unknown master is the
+  reused `MasterIndexOutOfRange`, and a master without `p:txStyles` or
+  without the requested member is `UnsupportedContent`; every refusal
+  leaves the package byte-identical. No new `Error` variant and no
+  allowlist or codegen change (the `p:txStyles` subtree was already
+  generated; the setter descends through the raw lens primitives). Out
+  of scope: other `a:defRPr` attributes, `a:defPPr`, notes-master
+  styles.
+
 ## Context
 
 Phase 0/0.1 (ADR-0005) edits text **inside** existing slides and never

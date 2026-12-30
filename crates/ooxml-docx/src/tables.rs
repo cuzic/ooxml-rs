@@ -1459,6 +1459,121 @@ impl CellVAlign {
     }
 }
 
+use crate::format::{Border, Shading, border_attrs, shading_attrs};
+
+/// Outer and interior table borders, in schema order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TableBorders {
+    pub top: Option<Border>,
+    pub left: Option<Border>,
+    pub bottom: Option<Border>,
+    pub right: Option<Border>,
+    pub inside_h: Option<Border>,
+    pub inside_v: Option<Border>,
+}
+
+/// Cell borders including both diagonals, in schema order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CellBorders {
+    pub top: Option<Border>,
+    pub left: Option<Border>,
+    pub bottom: Option<Border>,
+    pub right: Option<Border>,
+    pub inside_h: Option<Border>,
+    pub inside_v: Option<Border>,
+    pub tl2br: Option<Border>,
+    pub tr2bl: Option<Border>,
+}
+
+/// Default or per-cell margins on physical sides, in schema order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CellMargins {
+    pub top: Option<TableWidth>,
+    pub left: Option<TableWidth>,
+    pub bottom: Option<TableWidth>,
+    pub right: Option<TableWidth>,
+}
+
+fn write_attrs(mut node: LensMut<'_, impl ooxml_core::ElementSpec>, attrs: Vec<(QName, String)>) -> Result<()> {
+    for (name, value) in attrs {
+        node.set_attr(name, &value)?;
+    }
+    Ok(())
+}
+
+impl TableBorders {
+    fn write<E: ooxml_core::ElementSpec>(self, node: &mut LensMut<'_, E>) -> Result<()>
+    where
+        wml::TopBorder: ooxml_core::ChildOf<E>,
+        wml::LeftBorder: ooxml_core::ChildOf<E>,
+        wml::BottomBorder: ooxml_core::ChildOf<E>,
+        wml::RightBorder: ooxml_core::ChildOf<E>,
+        wml::InsideHorizontalBorder: ooxml_core::ChildOf<E>,
+        wml::InsideVerticalBorder: ooxml_core::ChildOf<E>,
+    {
+        if let Some(value) = self.top {
+            write_attrs(node.insert::<wml::TopBorder>()?, border_attrs(value))?;
+        }
+        if let Some(value) = self.left {
+            write_attrs(node.insert::<wml::LeftBorder>()?, border_attrs(value))?;
+        }
+        if let Some(value) = self.bottom {
+            write_attrs(node.insert::<wml::BottomBorder>()?, border_attrs(value))?;
+        }
+        if let Some(value) = self.right {
+            write_attrs(node.insert::<wml::RightBorder>()?, border_attrs(value))?;
+        }
+        if let Some(value) = self.inside_h {
+            write_attrs(node.insert::<wml::InsideHorizontalBorder>()?, border_attrs(value))?;
+        }
+        if let Some(value) = self.inside_v {
+            write_attrs(node.insert::<wml::InsideVerticalBorder>()?, border_attrs(value))?;
+        }
+        Ok(())
+    }
+}
+
+impl CellMargins {
+    fn write<E: ooxml_core::ElementSpec>(self, node: &mut LensMut<'_, E>) -> Result<()>
+    where
+        wml::TopMargin: ooxml_core::ChildOf<E>,
+        wml::LeftMargin: ooxml_core::ChildOf<E>,
+        wml::BottomMargin: ooxml_core::ChildOf<E>,
+        wml::RightMargin: ooxml_core::ChildOf<E>,
+    {
+        if let Some(value) = self.top {
+            value.write(node.insert::<wml::TopMargin>()?)?;
+        }
+        if let Some(value) = self.left {
+            value.write(node.insert::<wml::LeftMargin>()?)?;
+        }
+        if let Some(value) = self.bottom {
+            value.write(node.insert::<wml::BottomMargin>()?)?;
+        }
+        if let Some(value) = self.right {
+            value.write(node.insert::<wml::RightMargin>()?)?;
+        }
+        Ok(())
+    }
+}
+
+impl CellBorders {
+    fn write(self, mut node: LensMut<'_, wml::TableCellBorders>) -> Result<()> {
+        let common = TableBorders {
+            top: self.top, left: self.left, bottom: self.bottom, right: self.right,
+            inside_h: self.inside_h, inside_v: self.inside_v,
+        };
+        common.write(&mut node)?;
+        if let Some(b) = self.tl2br {
+            write_attrs(node.insert::<wml::TopLeftToBottomRightCellBorder>()?, border_attrs(b))?;
+        }
+        if let Some(b) = self.tr2bl {
+            write_attrs(node.insert::<wml::TopRightToBottomLeftCellBorder>()?, border_attrs(b))?;
+        }
+        Ok(())
+    }
+}
+
 /// A rectangular grid. Supply at least one column (in twips) and one row.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
@@ -1468,6 +1583,9 @@ pub struct TableSpec {
     pub layout: Option<TableLayout>,
     pub alignment: Option<TableAlignment>,
     pub indent: Option<TableWidth>,
+    pub borders: Option<TableBorders>,
+    pub shading: Option<Shading>,
+    pub cell_margins: Option<CellMargins>,
     pub rows: Vec<RowSpec>,
 }
 
@@ -1489,18 +1607,27 @@ pub struct CellSpec {
     pub width: Option<TableWidth>,
     pub span: u32,
     pub v_merge: Option<CellMerge>,
+    pub borders: Option<CellBorders>,
+    pub shading: Option<Shading>,
+    pub margins: Option<CellMargins>,
     pub v_align: Option<CellVAlign>,
 }
 
 impl CellSpec {
+    fn has_sides(&self) -> bool {
+        self.borders.is_some_and(|b| b != CellBorders::default())
+            || self.margins.is_some_and(|m| m != CellMargins::default())
+    }
+
     fn has_properties(&self) -> bool {
-        self.width.is_some() || self.span > 1 || self.v_merge.is_some() || self.v_align.is_some()
+        self.has_sides() || self.shading.is_some()
+            || self.width.is_some() || self.span > 1 || self.v_merge.is_some() || self.v_align.is_some()
     }
 }
 
 impl Default for CellSpec {
     fn default() -> Self {
-        Self { width: None, span: 1, v_merge: None, v_align: None }
+        Self { width: None, span: 1, v_merge: None, borders: None, shading: None, margins: None, v_align: None }
     }
 }
 
@@ -1563,8 +1690,17 @@ impl TableSpec {
         if let Some(indent) = self.indent {
             indent.write(pr.insert::<wml::TableIndentation>()?)?;
         }
+        if let Some(b) = self.borders.filter(|b| *b != TableBorders::default()) {
+            b.write(&mut pr.insert::<wml::TableBorders>()?)?;
+        }
+        if let Some(shd) = self.shading {
+            write_attrs(pr.insert::<wml::Shading>()?, shading_attrs(shd))?;
+        }
         if let Some(layout) = self.layout {
             pr.insert::<wml::TableLayout>()?.set_attr(w("type"), layout.token())?;
+        }
+        if let Some(m) = self.cell_margins.filter(|m| *m != CellMargins::default()) {
+            m.write(&mut pr.insert::<wml::TableCellMarginDefault>()?)?;
         }
         let mut buf = NumBuffer::new();
         let mut grid = tbl.insert::<TableGrid>()?;
@@ -1602,6 +1738,15 @@ impl TableSpec {
                         if merge == CellMerge::Restart {
                             m.set_attr(VAL, "restart")?;
                         }
+                    }
+                    if let Some(b) = cell.borders.filter(|b| *b != CellBorders::default()) {
+                        b.write(pr.insert::<wml::TableCellBorders>()?)?;
+                    }
+                    if let Some(shd) = cell.shading {
+                        write_attrs(pr.insert::<wml::Shading>()?, shading_attrs(shd))?;
+                    }
+                    if let Some(m) = cell.margins.filter(|m| *m != CellMargins::default()) {
+                        m.write(&mut pr.insert::<wml::TableCellMargin>()?)?;
                     }
                     if let Some(align) = cell.v_align {
                         pr.insert::<wml::TableCellVerticalAlignment>()?.set_attr(VAL, align.token())?;
@@ -1644,13 +1789,15 @@ impl Document {
                     && matches!(e.name().local(), "p" | "tbl" | "sdt" | "customXml" | "altChunk")
             });
         // All descendants use the same namespace. The deepest possible
-        // element is tbl/tr/tc/tcPr/<property>, otherwise tbl/tr/tc/p.
+        // element is tbl/tr/tc/tcPr/{tcBorders,tcMar}/<side>.
         if !crate::format::wml_prefix_in_scope(root, &path) {
             return Err(Error::Core(ooxml_core::Error::NamespaceNotInScope(NS_W.into())));
         }
-        let has_property = spec.rows.iter().flat_map(|r| &r.cells).any(CellSpec::has_properties);
+        let extra = spec.rows.iter().flat_map(|r| &r.cells)
+            .map(|c| usize::from(c.has_properties()) + usize::from(c.has_sides()))
+            .max().unwrap_or(0);
         let limit = self.pkg.parse_options().max_depth;
-        if path.len() + 5 + usize::from(has_property) > limit {
+        if path.len() + 5 + extra > limit {
             return Err(Error::Core(ooxml_core::Error::TooDeep { limit, position: 0 }));
         }
         let xml = self.pkg.xml_part_mut(&data.id.part)?;

@@ -69,11 +69,13 @@ mod body;
 mod bookmarks;
 mod comments;
 mod controls;
+mod doc_props;
 mod document;
 mod effective;
 mod error;
 pub mod fields;
 mod insert_field;
+mod toc;
 #[cfg(test)]
 mod test_package;
 mod format;
@@ -85,6 +87,7 @@ mod replace;
 mod revisions;
 mod story;
 mod structure;
+mod settings;
 mod styles;
 mod tables;
 mod text;
@@ -104,17 +107,18 @@ pub use error::{Error, Result};
 pub use error::__surface_kinds;
 pub use fields::Operation;
 pub use insert_field::FieldSpec;
+pub use toc::{TocContent, TocEntry, TocSpec, TocSwitches};
 pub use notes::NoteId;
-pub use numbering::{ListTemplate, NumId};
+pub use numbering::{AbstractNumId, LevelSpec, LevelSuffix, ListTemplate, NumId, NumberFormat};
 pub use format::{
     Border, BorderStyle, Lang, ParagraphBorders, Shading, ShadingPattern, TabKind, TabLeader, TabStop,
     Alignment, Color, FirstLine, FontSlots, HalfPoints, Highlight, LineSpacing, ParagraphFormat, Prop, RunFormat,
     Underline, VertAlign,
 };
-pub use structure::{BreakKind, HyperlinkTarget, NewParagraph, NewRun, RunPiece, ParagraphSpec, Place, RunPosition, SectionBreak};
-pub use images::{DrawingId, ImageSize};
+pub use structure::{BreakKind, Column, Columns, PageNumbering, HyperlinkTarget, NewParagraph, NewRun, Orientation, PageMargins, PageSize, ParagraphSpec, Place, RunPiece, RunPosition, Section, SectionBreak, SectionFormat};
+pub use images::{DrawingId, ImageOptions, ImageSize};
 pub use styles::{StyleInfo, StyleKind, StyleSpec};
-pub use tables::{CellSpec, CellVAlign, InsertedTable, RowHeightRule, RowSpec, TableAlignment, TableLayout, TableSpec, TableWidth, Cell, CellMerge, CellRef, Row, RowTemplate, Table, TableRef};
+pub use tables::{CellBorders, CellMargins, TableBorders, CellSpec, CellVAlign, InsertedTable, RowHeightRule, RowSpec, TableAlignment, TableLayout, TableSpec, TableWidth, Cell, CellMerge, CellRef, Row, RowTemplate, Table, TableRef};
 pub use replace::{Match, OnRefused, Refusal, RefusalReason, ReplaceOptions, ReplaceReport, RunFormatting, Scope, TextOptions};
 pub use story::{
     Container, DocumentId, HeaderFooterType, ParaRef, RunRef, SectionUse, Story, StoryId, StoryIndex, StoryKind,

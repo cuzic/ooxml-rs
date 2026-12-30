@@ -93,7 +93,7 @@ fn rows() -> Vec<MRow> {
             "dt11/chain_kept",
             Mut::Save(M::ChainKept),
             Fx::Group,
-            vec![GenOp::Structural(SGen { sheet2: false, row: false, insert: false, at: 0, count: 1 })],
+            vec![GenOp::Structural(SGen { sheet: 0, row: false, insert: false, at: 0, count: 1 })],
             true,
             false,
         ),
@@ -113,7 +113,7 @@ fn rows() -> Vec<MRow> {
             Fx::Oracle("A1:C5"),
             vec![
                 GenOp::SheetOp(SheetG { kind: 9, which: 106, name: 54 }),
-                GenOp::Structural(SGen { sheet2: true, row: true, insert: false, at: 3, count: 2 }),
+                GenOp::Structural(SGen { sheet: 1, row: true, insert: false, at: 3, count: 2 }),
             ],
             true,
             false,

@@ -396,6 +396,52 @@ fn borders_write_both_sides_of_a_shared_edge() {
 }
 
 #[test]
+fn set_cell_edge_writes_one_side_only() {
+    let src = fixture(TT2);
+    let line = Line::Solid { width: 12700, color: TableColor::Rgb([0x11, 0x22, 0x33]) };
+    let (r, out) = edit(&src, |t| {
+        t.set_cell_edge(0, 0, Edge::Right, &line)?;
+        t.set_cell_edge(0, 1, Edge::Left, &Line::None)
+    });
+    r.unwrap();
+    let g = grid(&part(&out, SLIDE));
+    assert!(g[0][0].1.contains("<a:lnR w=\"12700\"><a:solidFill>"), "{}", g[0][0].1);
+    assert!(g[0][1].1.contains("<a:lnL><a:noFill/></a:lnL>"), "{}", g[0][1].1);
+    assert!(!g[0][0].1.contains("<a:lnL"), "{}", g[0][0].1);
+    // idempotent
+    let (r, again) = edit(&out, |t| t.set_cell_edge(0, 0, Edge::Right, &line));
+    r.unwrap();
+    assert_eq!(part(&again, SLIDE), part(&out, SLIDE));
+    // merged range (3, 0) rowSpan=2: both rows get it, the neighbours do not
+    let (r, out) = edit(&src, |t| t.set_cell_edge(4, 0, Edge::Right, &Line::None));
+    r.unwrap();
+    let g = grid(&part(&out, SLIDE));
+    for (rr, row) in g.iter().enumerate().take(5).skip(3) {
+        assert!(row[0].1.contains("<a:lnR><a:noFill/></a:lnR>"), "row {rr}: {}", row[0].1);
+        assert!(!row[1].1.contains("<a:lnL"), "row {rr}: {}", row[1].1);
+    }
+    for rr in [2, 5] {
+        assert!(!g[rr][0].1.contains("<a:lnR>"), "row {rr}");
+    }
+    // locality: cells other than the touched ones are unchanged
+    let before = grid(&part(&src, SLIDE));
+    for (rr, row) in g.iter().enumerate() {
+        for (cc, cell) in row.iter().enumerate() {
+            if !(3..5).contains(&rr) || cc != 0 {
+                assert_eq!(cell.1, before[rr][cc].1, "({rr}, {cc})");
+            }
+        }
+    }
+    // refusals are byte-identical
+    let (r, out) = edit(&src, |t| t.set_cell_edge(99, 0, Edge::Top, &line));
+    assert_matches!(r, Err(Error::CellNotFound { .. }));
+    assert_eq!(out, unchanged(&src));
+    let (r, out) = edit(&src, |t| t.set_cell_edge(0, 0, Edge::Top, &Line::Solid { width: -1, color: TableColor::Rgb([0, 0, 0]) }));
+    assert_matches!(r, Err(Error::ValueOutOfRange { .. }));
+    assert_eq!(out, unchanged(&src));
+}
+
+#[test]
 fn fills_margins_anchor_flags() {
     let src = fixture(TT2);
     let (r, out) = edit(&src, |t| {

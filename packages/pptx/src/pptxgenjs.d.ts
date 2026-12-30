@@ -9,6 +9,21 @@ export class PptxGenJSCompatError extends Error {
 }
 
 type Coordinate = number | `${number}` | `${number}%`;
+export interface HyperlinkOptions {
+  url?: string;
+  slide?: number;
+  tooltip?: string;
+}
+export type LineDashType = 'solid' | 'dash' | 'dashDot' | 'lgDash' | 'lgDashDot' | 'lgDashDotDot' | 'sysDash' | 'sysDot';
+export type LineArrowType = 'none' | 'arrow' | 'diamond' | 'oval' | 'stealth' | 'triangle';
+export interface ShadowOptions {
+  type: 'outer' | 'inner' | 'none';
+  blur?: number;
+  offset?: number;
+  angle?: number;
+  opacity?: number;
+  color?: string;
+}
 export interface ShapeOptions {
   x?: Coordinate;
   y?: Coordinate;
@@ -16,7 +31,13 @@ export interface ShapeOptions {
   h?: Coordinate;
   objectName?: string;
   fill?: { color: string; transparency?: number };
-  line?: { color?: string; width?: number };
+  line?: { color?: string; width?: number; dashType?: LineDashType; beginArrowType?: LineArrowType; endArrowType?: LineArrowType };
+  hyperlink?: HyperlinkOptions;
+  rectRadius?: number;
+  rotate?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+  shadow?: ShadowOptions;
 }
 interface Style {
   fontSize?: number | `${number}`;
@@ -28,7 +49,28 @@ interface Style {
   transparency?: number;
   align?: 'left' | 'center' | 'right' | 'justify';
 }
-export interface TextOptions extends ShapeOptions, Style {
+export interface BulletOptions {
+  type?: string;
+  style?: string;
+  startAt?: number | `${number}`;
+  code?: string;
+  characterCode?: string;
+  indent?: number | `${number}`;
+}
+export interface TabStopOptions {
+  position?: number;
+  alignment?: 'l' | 'r' | 'ctr' | 'dec';
+}
+interface Paragraph {
+  bullet?: boolean | BulletOptions;
+  paraSpaceBefore?: number | `${number}`;
+  paraSpaceAfter?: number | `${number}`;
+  lineSpacing?: number | `${number}`;
+  lineSpacingMultiple?: number | `${number}`;
+  tabStops?: TabStopOptions[];
+  indentLevel?: number | `${number}`;
+}
+export interface TextOptions extends ShapeOptions, Style, Paragraph {
   shape?: string;
   valign?: 'top' | 'middle' | 'bottom';
   margin?: number | number[];
@@ -37,10 +79,33 @@ export interface TextOptions extends ShapeOptions, Style {
 }
 export interface TextRun {
   text: string | number;
-  options?: Style & { breakLine?: boolean };
+  options?: Style & Paragraph & { breakLine?: boolean; hyperlink?: HyperlinkOptions };
+}
+// Readonly: the slide getters return these deeply frozen, unlike upstream's
+// mutable objects (upstream serializes the getter object itself; this API
+// normalizes at assignment, so a mutable getter would split read state from
+// the written deck). Object literals still assign to readonly members.
+export interface SlideBackground {
+  readonly color: string;
+  readonly transparency?: number;
+}
+export interface SlideNumberOptions {
+  readonly x?: Coordinate;
+  readonly y?: Coordinate;
+  readonly w?: Coordinate;
+  readonly h?: Coordinate;
+  readonly align?: 'left' | 'center' | 'right';
+  readonly bold?: boolean;
+  readonly color?: string;
+  readonly fontFace?: string;
+  readonly fontSize?: number | `${number}`;
+  readonly margin?: number | readonly number[];
+  readonly valign?: 'top' | 'middle' | 'bottom';
 }
 export interface Slide {
   hidden: boolean;
+  background: SlideBackground | null;
+  slideNumber: SlideNumberOptions | null;
   addText(text: string | number | TextRun[], options?: TextOptions): this;
   addShape(name: string, options?: ShapeOptions): this;
   addNotes(text: string): this;
@@ -70,7 +135,8 @@ export default class PptxGenJS {
   revision: string;
   readonly ShapeType: Readonly<Record<string, string>>;
   defineLayout(options: { name: string; width: number; height: number }): void;
-  addSlide(options?: Record<string, never>): Slide;
+  addSection(options: { title: string; order?: number }): void;
+  addSlide(options?: { sectionTitle?: string }): Slide;
   write<T extends keyof Outputs = 'blob'>(input?: T | { outputType?: T } | null): Promise<Outputs[T]>;
   writeFile(input?: string | { fileName?: string }): Promise<string>;
   stream(): Promise<NodeBuffer>;
