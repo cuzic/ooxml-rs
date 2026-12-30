@@ -1226,3 +1226,37 @@ fn section_format_column_limits_and_number_content() {
     assert!(xml.contains(r#"w:num="65535""#));
     assert!(!xml.contains("<w:col "));
 }
+
+/// #859: the batch writes what append_paragraph + set_paragraph_style + format_paragraph +
+/// insert_runs write, one paragraph at a time.
+#[test]
+fn append_paragraphs_matches_one_by_one() {
+    let styles = story_xml("styles", r#"<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/></w:style>"#);
+    let pkg = package(&document_xml("<w:p><w:r><w:t>old</w:t></w:r></w:p>"), &[("styles", "styles.xml", &styles)]);
+    let mut items = vec![NewParagraph::default(), rich_paragraph(), rich_paragraph()];
+    items[1].style = Some("Quote".into());
+    items[2].format.keep_next = Prop::Set(true);
+    let mut batch = Document::from_bytes(pkg.clone()).unwrap();
+    assert_eq!(batch.append_paragraphs(&items).unwrap(), 1);
+    let mut single = Document::from_bytes(pkg).unwrap();
+    for item in &items {
+        let i = single.append_paragraph("").unwrap();
+        let para = single.paragraph(i).unwrap().para_ref();
+        single.set_paragraph_style(para, item.style.as_deref()).unwrap();
+        single.format_paragraph(para, &item.format).unwrap();
+        if !item.runs.is_empty() {
+            single.insert_runs(RunPosition::EndOf(para), &item.runs).unwrap();
+        }
+    }
+    assert_eq!(body_of(&batch), body_of(&single));
+    assert_eq!(batch.paragraph_count(), 4);
+}
+
+#[test]
+fn append_paragraphs_refusal_is_byte_identical() {
+    let mut doc = open("<w:p><w:r><w:t>old</w:t></w:r></w:p>");
+    let bad = NewParagraph { style: Some("NoSuchStyle".into()), ..Default::default() };
+    assert_matches!(refused(&mut doc, |d| d.append_paragraphs(&[NewParagraph::default(), bad])), Error::UnknownStyle { .. });
+    let empty_run = NewParagraph { runs: vec![NewRun::default()], ..Default::default() };
+    assert_matches!(refused(&mut doc, |d| d.append_paragraphs(&[NewParagraph::default(), empty_run])), Error::InvalidValue { .. });
+}

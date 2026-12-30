@@ -172,6 +172,11 @@ fn prepare(plan: &Plan) -> Result<Prepared> {
 
 /// Apply a version 1 plan to `base` (or the blank base) and return the package.
 pub fn build(base: Option<&[u8]>, plan_text: &str) -> Result<Vec<u8>> {
+    build_with(base, plan_text, true)
+}
+
+/// `batch: false` takes the one-by-one reference path (what the tests compare against).
+fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u8>> {
     let plan = plan::parse(plan_text)?;
     match (base, &plan.base) {
         (None, None) => {}
@@ -214,7 +219,19 @@ pub fn build(base: Option<&[u8]>, plan_text: &str) -> Result<Vec<u8>> {
     if section.page.is_some() || section.kind.is_some() || section.title_page.is_some() {
         at(doc.format_section(0, &prepared.format), "/sections/0")?;
     }
-    for (path, style, paragraph) in &prepared.paragraphs {
+    // #859: one batch is linear; a loop of single appends re-walks the body each time. The
+    // batch writes nothing when it refuses, so the loop below then finds the exact failing
+    // step and path. shortcut: a plan that fails late still costs the quadratic loop.
+    let items: Vec<_> = prepared.paragraphs.iter().map(|(_, style, p)| docx::NewParagraph { style: style.clone(), ..p.clone() }).collect();
+    if !batch || doc.append_paragraphs(&items).is_err() {
+        append_one_by_one(&mut doc, &prepared.paragraphs)?;
+    }
+    at(doc.to_bytes(), "")
+}
+
+/// The reference path of [`build`]: one paragraph at a time, each error at its own path.
+fn append_one_by_one(doc: &mut Document, paragraphs: &[(String, Option<String>, docx::NewParagraph)]) -> Result<()> {
+    for (path, style, paragraph) in paragraphs {
         let index = at(doc.append_paragraph(""), path)?;
         let p: ParaRef = doc.paragraph(index).expect("just appended").para_ref();
         if style.is_some() {
@@ -225,6 +242,62 @@ pub fn build(base: Option<&[u8]>, plan_text: &str) -> Result<Vec<u8>> {
             at(doc.insert_runs(RunPosition::EndOf(p), &paragraph.runs), &format!("{path}/inlines"))?;
         }
     }
-    at(doc.to_bytes(), "")
+    Ok(())
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+    use std::time::{Duration, Instant};
+
+    fn plan(blocks: Value) -> String {
+        json!({"version":1,"base":null,"created":"2024-02-29T23:59:59Z","sections":[{"blocks":blocks}]}).to_string()
+    }
+
+    fn run(i: usize) -> Value {
+        json!({"kind":"run","text":format!("t{i}"),"rPr":{"color":"auto"}})
+    }
+
+    /// The batch and the one-by-one path write the same bytes, and refuse in the same place.
+    #[test]
+    fn batch_matches_one_by_one() {
+        let plans = [
+            plan(json!([])),
+            plan(json!([
+                {"kind":"paragraph","inlines":[]},
+                {"kind":"paragraph","style":"Heading1","pPr":{"jc":"left","spacing":{"before":120}},"inlines":[run(1), {"kind":"tab"}, {"kind":"break","type":"page"}, run(2)]},
+                {"kind":"paragraph","pPr":{"ind":{"left":240}},"inlines":[{"kind":"break","type":"line"}]},
+            ])),
+            plan(json!([{"kind":"paragraph","style":"NoSuchStyle","inlines":[]}])),
+            plan(json!([{"kind":"paragraph","inlines":[]}, {"kind":"paragraph","pPr":{"spacing":{"before":-1}},"inlines":[]}])),
+            plan(json!([{"kind":"paragraph","inlines":[]}, {"kind":"paragraph","inlines":[{"kind":"run","text":"","rPr":{}}]}])),
+        ];
+        for text in &plans {
+            let (a, b) = (build_with(None, text, true), build_with(None, text, false));
+            match (a, b) {
+                (Ok(a), Ok(b)) => assert_eq!(a, b, "{text}"),
+                (Err(a), Err(b)) => assert_eq!((a.code, a.path), (b.code, b.path), "{text}"),
+                (a, b) => panic!("{text}: {a:?} vs {b:?}"),
+            }
+        }
+    }
+
+    /// #859: doubling the plan must not quadruple the time. The best of three runs per size,
+    /// and a loose bound (a linear build gives about 2, the old one about 4 or more).
+    #[test]
+    fn build_time_is_not_quadratic() {
+        let best = |blocks: &dyn Fn(usize) -> Value, n: usize| {
+            let text = plan(blocks(n));
+            (0..3).map(|_| { let t = Instant::now(); build(None, &text).unwrap(); t.elapsed() }).min().unwrap()
+        };
+        let paragraphs = |n| Value::Array((0..n).map(|i| json!({"kind":"paragraph","inlines":[run(i)]})).collect());
+        let runs = |n| json!([{"kind":"paragraph","inlines":(0..n).map(run).collect::<Vec<_>>()}]);
+        for (name, blocks) in [("paragraphs", &paragraphs as &dyn Fn(usize) -> Value), ("runs", &runs)] {
+            let (small, large) = (best(blocks, 1500), best(blocks, 3000));
+            let ratio = large.as_secs_f64() / small.as_secs_f64().max(Duration::from_millis(1).as_secs_f64());
+            assert!(ratio < 3.0, "{name}: 1500 took {small:?}, 3000 took {large:?} (ratio {ratio:.1})");
+        }
+    }
+}

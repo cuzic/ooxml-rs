@@ -116,8 +116,15 @@ impl ParagraphPlan<'_> {
                 apply_ppr(&mut props, op)?;
             }
         }
+        // The first run is a full insert; each next one follows it by item index (no rescan).
+        let mut next = None;
         for run in &self.runs {
-            run.write(p.insert::<R>()?)?;
+            let lens = match next {
+                None => p.insert::<R>()?,
+                Some(index) => p.insert_at::<R>(index)?,
+            };
+            next = lens.path().last().map(|i| i + 1);
+            run.write(lens)?;
         }
         Ok(())
     }
@@ -188,6 +195,73 @@ impl Document {
         self.insert_paragraph_inner(place, "", &spec, Some(p))
     }
 
+    /// Appends the paragraphs at the end of the main story with one re-index for the whole
+    /// batch, so N paragraphs cost O(N) (a loop of [`Self::append_paragraph`],
+    /// [`Self::set_paragraph_style`], [`Self::format_paragraph`] and [`Self::insert_runs`] is
+    /// O(N^2): each call re-walks the story). Returns the index of the first new paragraph.
+    ///
+    /// Errors, before any change (nothing is written on `Err`): the gates of those four
+    /// operations; [`Error::NoBody`], [`Error::InsideField`]; [`Error::SectionBreakAtEnd`] when a
+    /// section break ends the last paragraph (append them one at a time then); and the
+    /// planning errors of those operations (unknown style, bad format, empty runs).
+    pub fn append_paragraphs(&mut self, items: &[NewParagraph]) -> Result<usize> {
+        for op in [Operation::Append, Operation::Format, Operation::Text, Operation::Structure] {
+            self.write_gate_for(op)?;
+        }
+        let index = &self.stories[0].index;
+        let b = index.body.ok_or(Error::NoBody)?;
+        if index.open_fields_at_end > 0 {
+            return Err(Error::InsideField);
+        }
+        let first = index.paragraphs.len();
+        if items.is_empty() {
+            return Ok(first);
+        }
+        if ends_with_section_break(self.story_root_node(StoryIndex::MAIN), index) {
+            return Err(Error::SectionBreakAtEnd);
+        }
+        let limit = self.pkg.parse_options().max_depth;
+        let mut plans = Vec::with_capacity(items.len());
+        for item in items {
+            if let Some(id) = &item.style {
+                self.resolve_style(id, StyleKind::Paragraph)?;
+                if !crate::format::wml_prefix_in_scope(self.story_root_node(StoryIndex::MAIN), &[b]) {
+                    return Err(Error::Core(ooxml_core::Error::NamespaceNotInScope(NS_W.into())));
+                }
+                if 1 + 4 > limit {
+                    return Err(Error::Core(ooxml_core::Error::TooDeep { limit, position: 0 }));
+                }
+            }
+            let inherited = |el, attr| self.inherited_ppr_attr(item.style.as_deref(), el, attr);
+            let format = plan_paragraph(None, &item.format, &inherited)?;
+            let runs = self.plan_new_runs(&item.runs)?;
+            self.check_new_content(StoryIndex::MAIN, &[b], &runs, Some(&format))?;
+            let spec = item.style.clone().map_or(ParagraphSpec::Plain, ParagraphSpec::Style);
+            plans.push((spec, ParagraphPlan { format, runs }));
+        }
+        let part = self.main_part_name().to_owned();
+        let mut body = self.pkg.xml_part_mut(&part)?.lens_mut::<wml::Document>()?.into_child_at::<Body>(b).ok_or(Error::NoBody)?;
+        // The first paragraph is a full insert (it validates the body), each next one
+        // follows it by item index.
+        let mut next = None;
+        for (spec, plan) in &plans {
+            let mut p = match next {
+                None => body.insert::<P>()?,
+                Some(index) => body.insert_at::<P>(index)?,
+            };
+            next = p.path().last().map(|i| i + 1);
+            write_paragraph_properties(&mut p, spec, None)?;
+            plan.write(&mut p)?;
+        }
+        self.reindex_counted(StoryIndex::MAIN);
+        let n = self.stories[0].index.paragraphs.len();
+        self.generations[0].resize(n, 0);
+        for i in first..n {
+            self.bump(ParaRef::new(StoryIndex::MAIN, i));
+        }
+        Ok(first)
+    }
+
     /// Inserts a nonempty sequence of runs and returns the first new run.
     /// Page and column breaks require the structure gate, other runs the
     /// text gate. Empty pieces or text return [Error::InvalidValue].
@@ -205,8 +279,17 @@ impl Document {
         let id = &self.stories[para.story.0].id;
         let mut p = para_lens(self.pkg.xml_part_mut(&id.part)?, id.kind, &path)?;
         p.check_insert_by::<R>(before_slot_child(slot))?;
-        for (offset, plan) in plans.iter().enumerate() {
-            plan.write(p.insert_by::<R>(before_slot_child(slot.map(|k| k + offset)))?)?;
+        // The first run goes through insert_by (it validates the whole paragraph); each next run
+        // follows the previous one by item index, which checks only its neighbours, not every
+        // child again. The place is the same: right before the slot child, or at the end.
+        let mut next = None;
+        for plan in &plans {
+            let run = match next {
+                None => p.insert_by::<R>(before_slot_child(slot))?,
+                Some(index) => p.insert_at::<R>(index)?,
+            };
+            next = run.path().last().map(|i| i + 1);
+            plan.write(run)?;
         }
         self.reindex(para.story);
         self.bump(para);

@@ -1257,3 +1257,15 @@ generations unchanged. First and even references do not enable titlePg or evenAn
 Section lookup errors, sectPrChange, duplicate matching references, an unknown
 old relationship id, a new id already used in any main-part relationships
 attribute, Layer 2 errors and registry refusals leave the package unchanged.
+
+## Post-acceptance note: `append_paragraphs` (#859)
+
+`Document::append_paragraphs(&[NewParagraph]) -> Result<usize>` appends paragraphs at the end of
+the main story with one re-index for the batch. It writes what `append_paragraph`,
+`set_paragraph_style`, `format_paragraph` and `insert_runs` write for each item, and checks the
+gates of those four, the style, the formats and the runs of every item before the first write
+(`Err` leaves the package byte-identical). A story whose last paragraph ends in a section break is
+refused with `SectionBreakAtEnd`; append one at a time there. A loop of the four single calls is
+quadratic in the number of paragraphs (each call re-walks the story). `insert_runs` and
+`insert_paragraph_with` also place the second and later runs by item index instead of rescanning
+the paragraph, which makes N runs in one paragraph linear; the output is unchanged.

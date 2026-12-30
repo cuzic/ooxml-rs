@@ -686,3 +686,11 @@ ooxml-docx's public API is used, so no ooxml-docx change.
 - **Wasm size** (S1 item 5, `cargo build --release --target wasm32-unknown-unknown -p
   ooxml-docx-wasm`, the `.wasm` before wasm-bindgen or wasm-opt): 2,782,432 bytes raw, 751,428 bytes
   gzip -9. Timings are measured when the JS entry exists (du3).
+
+### Linear build (#859)
+
+`ooxml-docx-wasm::build` was quadratic in plan elements: every single append, format or run insert
+re-walked the whole story, and each run insert rescanned its paragraph. `build` now appends all
+paragraphs with `Document::append_paragraphs` (ADR-0011 note). If the batch refuses, `build` replays
+the paragraphs one at a time, so every error keeps its exact path; the batch writes nothing when it
+refuses. A plan that fails late still pays the quadratic replay (unchanged from before).
