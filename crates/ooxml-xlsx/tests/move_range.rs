@@ -237,13 +237,19 @@ fn shared_formulas_keep_the_group_when_the_survivors_agree() {
 const NOTES: &str = "xl/comments1.xml";
 const VML: &str = "xl/drawings/vmlDrawing1.vml";
 
-/// `two()` with a legacy note on each of `cells` (A1, C1).
+const ANCHOR: &str = " 1, 21, 1, 31, 5, 22, 5, 32 ";
+
+/// `two()` with a legacy note on each of `cells` (ref, row, column, shape id).
 fn with_notes(cells: &[(&str, u32, u32, u32)]) -> Vec<u8> {
+    notes_on(two(), ANCHOR, cells)
+}
+
+fn notes_on(base: Vec<u8>, anchor: &str, cells: &[(&str, u32, u32, u32)]) -> Vec<u8> {
     const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     let shape = |row: u32, col: u32, id: u32| {
-        format!("<v:shape id='_x0000_s{id}'><x:ClientData ObjectType='Note'><x:Anchor> 1, 21, 1, 31, 5, 22, 5, 32 </x:Anchor><x:Row> {row} </x:Row><x:Column> {col} </x:Column></x:ClientData></v:shape>")
+        format!("<v:shape id='_x0000_s{id}'><x:ClientData ObjectType='Note'><x:Anchor>{anchor}</x:Anchor><x:Row> {row} </x:Row><x:Column> {col} </x:Column></x:ClientData></v:shape>")
     };
-    let mut pkg = Package::from_bytes(two()).unwrap();
+    let mut pkg = Package::from_bytes(base).unwrap();
     let list: String = cells.iter().map(|(at, _, _, _)| format!("<comment ref='{at}' authorId='0'><text><t>note {at}</t></text></comment>")).collect();
     let comments = format!("<comments xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'><authors><author>A</author></authors><commentList>{list}</commentList></comments>");
     let shapes: String = cells.iter().map(|(_, r, c, id)| shape(*r, *c, *id)).collect();
@@ -285,7 +291,9 @@ fn a_note_on_the_source_only_moves_and_one_on_the_destination_only_goes() {
     assert!(!notes.contains("note C1") && !vml.contains("_x0000_s1026"), "{notes} {vml}");
 }
 
-/// An independent grid model: constants in A1:H8, formulas `=<cell>` in column K, a random move.
+/// An independent grid model: constants with a style in A1:H8, formulas `=<cell>` in column K,
+/// one hyperlink and one note on random cells, and a random move. Every landing position (up to
+/// J10) is checked.
 #[test]
 fn random_moves_match_a_grid_model() {
     let mut seed = 0x2545_f491_4f6c_dd1du64;
@@ -296,6 +304,7 @@ fn random_moves_match_a_grid_model() {
         (seed % u64::from(n)) as u32
     };
     let col = |c: u32| char::from(b'A' + c as u8);
+    let inside = |r: i64, c: i64, a: (u32, u32, u32, u32)| r >= a.0.into() && r <= a.2.into() && c >= a.1.into() && c <= a.3.into();
     for round in 0..if common_full() { 400 } else { 60 } {
         let mut grid = std::collections::BTreeMap::new();
         let mut rows = String::new();
@@ -303,20 +312,25 @@ fn random_moves_match_a_grid_model() {
             rows.push_str(&format!("<row r='{}'>", r + 1));
             for c in 0..8 {
                 if next(3) != 0 {
-                    grid.insert((r, c), r * 10 + c);
-                    rows.push_str(&format!("<c r='{}{}'><v>{}</v></c>", col(c), r + 1, r * 10 + c));
+                    let style = 1 + (r + c) % 4;
+                    grid.insert((r, c), (r * 10 + c, style));
+                    rows.push_str(&format!("<c r='{}{}' s='{style}'><v>{}</v></c>", col(c), r + 1, r * 10 + c));
                 }
             }
             let target = (next(8), next(8));
             rows.push_str(&format!("<c r='K{}'><f>{}{}</f></c></row>", r + 1, col(target.1), target.0 + 1));
         }
-        let book = p1::book(&[("Data", &rows)], "", "");
+        let (link, note) = ((next(8), next(8)), (next(8), next(8)));
+        let tail = format!("<hyperlinks><hyperlink ref=\"{}{}\" location=\"Data!K1\"/></hyperlinks>", col(link.1), link.0 + 1);
+        let base = p1::book(&[("Data", &rows)], "", "");
+        let sheet = text(&base, S1).replace("</sheetData>", &format!("</sheetData>{tail}"));
+        let base = common::rebuild(&base, &[(S1, sheet.into_bytes())]);
+        let book = notes_on(base, " 5, 21, 5, 31, 9, 22, 9, 32 ", &[(&format!("{}{}", col(note.1), note.0 + 1), note.0, note.1, 1025)]);
         let (r1, c1) = (next(6), next(6));
         let (r2, c2) = (r1 + next(3), c1 + next(3));
         let (dr, dc) = (next(5) as i32 - 2, next(5) as i32 - 2);
-        let inside = |r: i64, c: i64, a: (u32, u32, u32, u32)| r >= a.0.into() && r <= a.2.into() && c >= a.1.into() && c <= a.3.into();
         let s = (r1, c1, r2, c2);
-        let d = (r1 as i64 + dr as i64, c1 as i64 + dc as i64, r2 as i64 + dr as i64, c2 as i64 + dc as i64);
+        let d = (i64::from(r1) + i64::from(dr), i64::from(c1) + i64::from(dc), i64::from(r2) + i64::from(dr), i64::from(c2) + i64::from(dc));
         if d.0 < 0 || d.1 < 0 || dr == 0 && dc == 0 {
             continue;
         }
@@ -328,38 +342,57 @@ fn random_moves_match_a_grid_model() {
             Err(Error::MoveRefused { .. }) => continue,
             Err(e) => panic!("round {round}: {e:?}"),
         };
-        // model
-        let mut model = grid.clone();
-        model.retain(|&(r, c), _| !inside(r.into(), c.into(), dblk) || inside(r.into(), c.into(), s));
-        let moved: Vec<_> = model.iter().filter(|&(&(r, c), _)| inside(r.into(), c.into(), s)).map(|(&k, &v)| (k, v)).collect();
-        for (k, _) in &moved {
-            model.remove(k);
+        let label = |at: &str| format!("round {round} {a1} ({dr},{dc}) {at}");
+        let fate = |r: u32, c: u32| {
+            if inside(r.into(), c.into(), s) {
+                Some(((i64::from(r) + i64::from(dr)) as u32, (i64::from(c) + i64::from(dc)) as u32))
+            } else if inside(r.into(), c.into(), dblk) {
+                None
+            } else {
+                Some((r, c))
+            }
+        };
+        // constants and styles
+        let mut model = std::collections::BTreeMap::new();
+        for (&(r, c), &v) in &grid {
+            if let Some(to) = fate(r, c) {
+                model.insert(to, v);
+            }
         }
-        for ((r, c), v) in moved {
-            model.insert(((r as i32 + dr) as u32, (c as i32 + dc) as u32), v);
-        }
-        for r in 0..8 {
-            for c in 0..8 {
+        for r in 0..10 {
+            for c in 0..10 {
                 let at = format!("{}{}", col(c), r + 1);
                 let got = has_cell(&out, S1, &at).then(|| cell_xml(&out, S1, &at));
                 match (model.get(&(r, c)), got) {
-                    (Some(v), Some(x)) => assert!(x.contains(&format!("<v>{v}</v>")), "round {round} {a1} ({dr},{dc}) {at}: {x}"),
+                    (Some((v, style)), Some(x)) => {
+                        assert!(x.contains(&format!("<v>{v}</v>")) && x.contains(&format!("s='{style}'")), "{}: {x}", label(&at));
+                    }
                     (None, None) => {}
-                    (m, g) => panic!("round {round} {a1} ({dr},{dc}) {at}: model {m:?}, got {g:?}"),
+                    (m, g) => panic!("{}: model {m:?}, got {g:?}", label(&at)),
                 }
             }
-            // the formula in K follows its target through the same model
+        }
+        // formulas follow their targets through the same model
+        for r in 0..8 {
             let k = format!("K{}", r + 1);
             let before = formula(&book, S1, &k);
             let (tc, tr) = (u32::from(before.as_bytes()[0] - b'A'), before[1..].parse::<u32>().unwrap() - 1);
-            let want = if inside(tr.into(), tc.into(), s) {
-                format!("{}{}", col((tc as i32 + dc) as u32), (tr as i32 + dr) as u32 + 1)
-            } else if inside(tr.into(), tc.into(), dblk) {
-                "#REF!".to_owned()
-            } else {
-                before.clone()
+            let want = match fate(tr, tc) {
+                Some((nr, nc)) => format!("{}{}", col(nc), nr + 1),
+                None => "#REF!".to_owned(),
             };
-            assert_eq!(formula(&out, S1, &k), want, "round {round} {a1} ({dr},{dc}) {k} was {before}");
+            assert_eq!(formula(&out, S1, &k), want, "{} was {before}", label(&k));
+        }
+        // the hyperlink and the note move with their cells, or go with an overwritten one
+        let sheet = text(&out, S1);
+        let notes = text(&out, NOTES);
+        match fate(link.0, link.1) {
+            Some((r, c)) => assert!(sheet.contains(&format!("<hyperlink ref=\"{}{}\"", col(c), r + 1)), "{}: {sheet}", label("hyperlink")),
+            None => assert!(!sheet.contains("<hyperlink "), "{}: {sheet}", label("hyperlink")),
+        }
+        match fate(note.0, note.1) {
+            Some((r, c)) => assert!(notes.contains(&format!("ref='{}{}'", col(c), r + 1)), "{}: {notes}", label("note")),
+            None => assert!(!notes.contains("<comment "), "{}: {notes}", label("note")),
         }
     }
 }
@@ -412,4 +445,88 @@ fn cell_features_travel_from_the_source_and_vanish_from_the_destination() {
             assert!(!sheet.contains("r='C1'") && !sheet.contains("<hyperlink"), "{label}");
         }
     }
+}
+
+#[test]
+fn cells_arriving_in_a_row_with_an_ext_list_go_before_it() {
+    let book = p1::book(
+        &[(
+            "Data",
+            "<row r='1'><c r='A1'><v>1</v></c><extLst><ext uri='{X}'/></extLst></row><row r='2'><c r='A2'><v>3</v></c></row>",
+        )],
+        "",
+        "",
+    );
+    let (out, _) = moved(&book, "A2", -1, 3, false);
+    let sheet = text(&out, S1);
+    let (cell, ext) = (sheet.find("r='D1'").expect("D1"), sheet.find("<extLst>").expect("extLst"));
+    assert!(cell < ext, "{sheet}");
+    assert!(!sheet.contains("r='A2'"), "{sheet}");
+}
+
+#[test]
+fn a_note_whose_default_anchor_would_go_below_zero_refuses() {
+    let base = p1::book(&[("Data", "<row r='2'><c r='A2'><v>1</v></c></row>")], "", "");
+    // Excel's default anchor of a note on A2 has TopRow 0
+    let input = notes_on(base, " 1, 15, 0, 2, 3, 15, 4, 16 ", &[("A2", 1, 0, 1025)]);
+    let mut wb = Workbook::from_bytes(input).unwrap();
+    let before = wb.to_bytes().unwrap();
+    let err = wb.worksheet_mut("Data").unwrap().move_range(range("A2"), -1, 0, false).unwrap_err();
+    assert!(matches!(err, Error::StructureBlocked { .. }), "{err:?}");
+    assert_eq!(wb.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn overwriting_shared_string_cells_lowers_the_count_only() {
+    let base = p1::book(
+        &[("Data", "<row r='1'><c r='A1'><v>1</v></c><c r='C1' t='s'><v>0</v></c></row><row r='2'><c r='C2' t='s'><v>1</v></c></row>")],
+        "",
+        "",
+    );
+    let mut pkg = Package::from_bytes(base).unwrap();
+    pkg.add_part(
+        PartNameRequest::Exact("xl/sharedStrings.xml".into()),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml",
+        b"<sst xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main' count='2' uniqueCount='2'><si><t>x</t></si><si><t>y</t></si></sst>".to_vec(),
+    )
+    .unwrap();
+    pkg.add_relationship(
+        Some("xl/workbook.xml"),
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings",
+        Target::Part("xl/sharedStrings.xml".into()),
+    )
+    .unwrap();
+    let input = pkg.to_bytes().unwrap();
+    let (out, _) = moved(&input, "A1", 0, 2, false);
+    let sst = text(&out, "xl/sharedStrings.xml");
+    assert!(sst.contains("count=\"1\"") || sst.contains("count='1'"), "{sst}");
+    assert!(sst.contains("uniqueCount=\"2\"") || sst.contains("uniqueCount='2'"), "{sst}");
+}
+
+#[test]
+fn a_dynamic_array_formula_outside_the_block_follows_it() {
+    let mut wb = Workbook::new().unwrap();
+    wb.worksheet().unwrap().cell_mut(0, 5).unwrap().set_dynamic_formula("_xlfn._xlws.SORT(A1:A3)").unwrap();
+    let input = wb.to_bytes().unwrap();
+    let mut wb = Workbook::from_bytes(input).unwrap();
+    wb.worksheet_mut("Sheet1").unwrap().move_range(range("A1:A3"), 0, 2, false).unwrap();
+    let out = wb.to_bytes().unwrap();
+    assert_eq!(formula(&out, S1, "F1"), "_xlfn._xlws.SORT(C1:C3)");
+    assert!(cell_xml(&out, S1, "F1").contains("t=\"array\""), "{}", cell_xml(&out, S1, "F1"));
+}
+
+#[test]
+fn a_hyperlink_location_stays_and_print_area_follows() {
+    let book = p1::book(
+        &[("Data", "<row r='1'><c r='A1'><v>1</v></c></row>")],
+        r#"<definedName name="_xlnm.Print_Area" localSheetId="0">Data!$A$1:$B$2</definedName><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Data!$A$1:$B$2</definedName>"#,
+        "",
+    );
+    let sheet = text(&book, S1).replace("</sheetData>", "</sheetData><hyperlinks><hyperlink ref=\"H1\" location=\"Data!A1\"/></hyperlinks>");
+    let book = common::rebuild(&book, &[(S1, sheet.into_bytes())]);
+    let (out, _) = moved(&book, "A1:B2", 4, 2, false);
+    assert!(text(&out, S1).contains("<hyperlink ref=\"H1\" location=\"Data!A1\"/>"));
+    let wb = text(&out, "xl/workbook.xml");
+    assert!(wb.contains(">Data!$C$5:$D$6<"), "{wb}");
+    assert!(wb.contains("_FilterDatabase\" localSheetId=\"0\" hidden=\"1\">Data!$A$1:$B$2<"), "{wb}");
 }

@@ -265,6 +265,11 @@ fn move_cells(doc: &XmlDocument, spec: &MoveSpec, part: &str) -> Result<Option<M
             content.push_str(&src[cursor..cs.start]);
             cursor = cs.end();
             if !child.is(tag("c")) {
+                // CT_Row is `c*, extLst?`: every arriving cell goes before the first other child
+                for (_, text) in arriving.by_ref() {
+                    content.push_str(&text);
+                    kept += 1;
+                }
                 other_children = true;
                 content.push_str(&src[cs.start..cs.end()]);
                 continue;
@@ -384,9 +389,6 @@ impl Workbook {
             };
             if spec.meets(block) {
                 return Err(refuse(MoveReason::Array(format!("{} formula", c.at))));
-            }
-            if c.ambiguous_group && spec.meets(Blk::of(single(c.at))) {
-                return Err(refuse(MoveReason::SharedFormula(c.at.to_string())));
             }
         }
         if let Some(&(_, at)) = self.census.vm_cells.iter().find(|(s, at)| *s == sheet && spec.meets(Blk::of(single(*at)))) {

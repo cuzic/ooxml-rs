@@ -183,3 +183,73 @@ fn an_unprefixed_name_that_the_move_touches_refuses() {
     let err = refused(&book, "Data", "A1", 0, 3, false);
     assert!(matches!(err, Error::UnrewritableReference { .. }), "{err:?}");
 }
+
+const SHEET1: &str = "xl/worksheets/sheet1.xml";
+
+/// A sheet with a cell at A1 and `tail` after its `sheetData`.
+fn sheet_with_tail(tail: &str) -> Vec<u8> {
+    let base = p1::book(&[("Data", "<row r='1'><c r='A1'><v>1</v></c></row>")], "", "");
+    let sheet = text(&base, SHEET1).replace("</sheetData>", &format!("</sheetData>{tail}"));
+    common::rebuild(&base, &[(SHEET1, sheet.into_bytes())])
+}
+
+#[test]
+fn query_table_sheet_refuses() {
+    let base = p1::book(&[("Data", "<row r='1'><c r='A1'><v>1</v></c></row>")], "", "");
+    let rels = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/queryTable" Target="../queryTables/queryTable1.xml"/></Relationships>"#.to_vec();
+    let input = common::rebuild(&base, &[("xl/worksheets/_rels/sheet1.xml.rels", rels)]);
+    assert!(matches!(reason(refused(&input, "Data", "A1", 0, 3, false)), MoveReason::Table(_)));
+}
+
+#[test]
+fn xx_places_on_the_moved_sheet_refuse() {
+    let mc = "xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\"";
+    for (label, tail) in [
+        ("scenarios", "<scenarios><scenario name='s' count='1' user='u'><inputCells r='A1' val='1'/></scenario></scenarios>".to_owned()),
+        ("dataConsolidate", "<dataConsolidate function='sum'/>".to_owned()),
+        ("webPublishItems", "<webPublishItems count='1'><webPublishItem id='1' divId='d' sourceType='sheet' destinationFile='f.htm'/></webPublishItems>".to_owned()),
+        ("AlternateContent", format!("<mc:AlternateContent {mc}><mc:Choice Requires='x'/></mc:AlternateContent>")),
+    ] {
+        let err = refused(&sheet_with_tail(&tail), "Data", "A1", 0, 3, false);
+        assert!(matches!(err, Error::StructureBlocked { .. }), "{label}: {err:?}");
+    }
+    // an alternate-content block inside a row
+    let base = p1::book(&[("Data", "<row r='1'><c r='A1'><v>1</v></c></row>")], "", "");
+    let sheet = text(&base, SHEET1).replace("</row>", &format!("<mc:AlternateContent {mc}><mc:Choice Requires='x'/></mc:AlternateContent></row>"));
+    let input = common::rebuild(&base, &[(SHEET1, sheet.into_bytes())]);
+    assert!(matches!(refused(&input, "Data", "A1", 0, 3, false), Error::StructureBlocked { .. }));
+}
+
+#[test]
+fn a_control_linked_cell_in_the_block_refuses_and_one_elsewhere_does_not() {
+    let controls = |linked: &str| {
+        sheet_with_tail(&format!(
+            "<controls><control shapeId='1' name='c' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships' r:id='rId9'><controlPr linkedCell='{linked}'/></control></controls>"
+        ))
+    };
+    assert!(matches!(refused(&controls("A1"), "Data", "A1", 0, 3, false), Error::StructureBlocked { .. }));
+    // linked to the destination: the cell would be overwritten
+    assert!(matches!(refused(&controls("D1"), "Data", "A1", 0, 3, false), Error::StructureBlocked { .. }));
+    let mut wb = Workbook::from_bytes(controls("Z9")).unwrap();
+    wb.worksheet_mut("Data").unwrap().move_range(range("A1"), 0, 3, false).unwrap();
+}
+
+#[test]
+fn a_chart_ex_formula_that_the_move_would_change_refuses() {
+    let base = p1::book(&[("Data", "<row r='1'><c r='A1'><v>1</v></c></row>")], "", "");
+    let chart = |formula: &str| {
+        let mut pkg = Package::from_bytes(base.clone()).unwrap();
+        pkg.add_part(
+            PartNameRequest::Exact("xl/charts/chartEx1.xml".into()),
+            "application/vnd.ms-office.chartex+xml",
+            format!(r#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex"><cx:f>{formula}</cx:f></cx:chartSpace>"#).into_bytes(),
+        )
+        .unwrap();
+        pkg.to_bytes().unwrap()
+    };
+    let err = refused(&chart("Data!A1"), "Data", "A1", 0, 3, false);
+    assert!(matches!(err, Error::StructureBlocked { .. } | Error::UnrewritableReference { .. }), "{err:?}");
+    // a reference the move does not touch is fine
+    let mut wb = Workbook::from_bytes(chart("Data!Z9")).unwrap();
+    wb.worksheet_mut("Data").unwrap().move_range(range("A1"), 0, 3, false).unwrap();
+}

@@ -425,3 +425,7 @@ Copies keep the current Q3 row.
 - Choices where this ADR is silent: rule I also applies to table column formulas (L37); a sheet with a query table is refused as `Table`;
   an unprefixed reference in a defined name is refused as `UnrewritableReference` (as ADR-0018); `_xlnm._FilterDatabase` is skipped;
   note anchors shift by the move offset; ActiveX parts refuse as `BinaryReferencesPossible`.
+- A note whose VML anchor would go below zero when the offset is added (Excel's default anchor of a note on A2 has TopRow 0, so moving it to A1) is refused as `StructureBlocked` (`note anchor`); it is not clamped.
+- § 1.1's "`row/@spans` as ADR-0018 §3 renumbering does" is read as the registry row L2's rule, "as a cell write sets it": a move does not touch `spans`.
+- L63 (`webPublishObjects`, X) is not evaluated, as in the G1 row and column edits; only `copy_sheet` checks it.
+- Review round 1: cells arriving in a row with non-`c` children are written before the first of them (CT_Row is `c*, extLst?`).
