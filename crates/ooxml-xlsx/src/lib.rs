@@ -55,10 +55,6 @@
 //!
 //! See `README.md` for the full contract.
 
-// ADR-0040: with `test-support` and no test harness, the test-only items have no caller until
-// `ooxml-xlsx-oracles` links the crate.
-#![cfg_attr(all(feature = "test-support", not(test)), allow(dead_code, unused_imports, unused_macros))]
-
 mod census;
 mod biff_properties;
 mod biff_strings;
@@ -76,7 +72,7 @@ mod formula;
 mod graph;
 mod condfmt;
 mod hyperlink;
-mod images;
+pub(crate) mod images;
 mod comments;
 pub use comments::{Comment, Note, NoteBox, NoteEditAs, NoteSource, Person, PersonId};
 pub use images::{Anchor, CellImage, EditAs, Image, ImageInfo, ImageMedia, Marker, Size};
@@ -175,4 +171,47 @@ pub const SML_NS: &str = ooxml_schema::sml::NS_X;
 /// ADR-0040: the one door for `ooxml-xlsx-oracles`. Not a stable API.
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub mod test_support {}
+pub mod test_support {
+    // Re-exports for `ooxml-xlsx-oracles`; each module mirrors its library path.
+    pub use crate::*;
+    pub mod images { pub use crate::images::MAX_EMU; }
+    pub mod workbook { pub use crate::workbook::*; }
+    pub mod mutant_hooks { pub use crate::mutant_hooks::*; }
+    pub mod sheet_ops { pub use crate::sheet_ops::*; }
+    pub mod registry { pub use crate::registry::*; }
+    pub mod mutant_env { pub use crate::mutant_env::*; }
+    pub mod reference { pub use crate::reference::*; }
+    pub mod error { pub use crate::error::*; }
+    pub mod read_counts { pub use crate::read_counts::*; }
+    pub mod census { pub use crate::census::*; }
+    pub mod rebase { pub use crate::rebase::*; }
+    pub mod worksheet { pub use crate::worksheet::*; }
+    pub mod tables { pub use crate::tables::*; }
+    pub mod comments { pub use crate::comments::*; }
+    pub mod formula { pub use crate::formula::*; }
+    pub mod sheet_chunks { pub use crate::sheet_chunks::*; }
+    pub mod edit { pub use crate::edit::*; }
+    pub mod cell_state { pub use crate::cell_state::*; }
+    pub mod read_range { pub use crate::read_range::*; }
+    pub mod index { pub use crate::index::*; }
+    pub mod charts { pub use crate::charts::*; }
+    pub mod journal {
+        pub use crate::journal::*;
+        pub mod commit { pub use crate::journal::commit::*; }
+        pub mod copy { pub use crate::journal::copy::*; }
+        pub mod ids { pub use crate::journal::ids::*; }
+        pub mod op { pub use crate::journal::op::*; }
+        pub mod public { pub use crate::journal::public::*; }
+        pub mod rebase { pub use crate::journal::rebase::*; }
+        pub mod state { pub use crate::journal::state::*; }
+        pub mod replay { pub use crate::journal::replay::*; }
+        pub mod project { pub use crate::journal::project::*; }
+        pub mod truncate { pub use crate::journal::truncate::*; }
+        pub mod sheets { pub use crate::journal::sheets::*; }
+        pub mod splice { pub use crate::journal::splice::*; }
+        pub mod structural { pub use crate::journal::structural::*; }
+        pub mod view { pub use crate::journal::view::*; }
+        pub mod normalized { pub use crate::journal::normalized::*; }
+        pub mod range_writes { pub use crate::journal::range_writes::*; }
+    }
+}

@@ -26,7 +26,7 @@ use crate::snapshot::RestoreStyle;
 /// Hand mutants of `truncate` (`tests/truncate.rs`, `tests/fast.rs`).
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TruncMutant {
+pub enum TruncMutant {
     /// No check against the commit mark.
     BelowMark,
     /// The ends made by cut ops stay. A synthetic switch: it puts the ends back after the
@@ -84,7 +84,7 @@ crate::mutant_env::named_mutant!(TruncMutant, "truncate.rs", [
 /// (`tests/fast.rs`).
 #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FastStep {
+pub enum FastStep {
     Restore = 0,
     Reapply = 1,
     Keys = 2,
@@ -94,7 +94,7 @@ pub(crate) enum FastStep {
 /// How `truncate` went, for the coverage tests.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct FastStats {
+pub struct FastStats {
     /// Taken the fast path.
     pub(crate) fast: u32,
     /// Had to replay: a cut op or a re-applied op is not eligible.
@@ -123,14 +123,14 @@ impl Journal {
     /// takes that seq again; the mark's `next_seq` is what the Journal will
     /// have after that settle, so the next accepted op's seq is strictly
     /// greater than the value returned here (review round 1, M1).
-    pub(crate) fn current_seq(&self) -> u64 {
+    pub fn current_seq(&self) -> u64 {
         self.stale.map_or(self.next_seq, |m| m.next_seq) - 1
     }
 
     /// Where the call that holds `seq` ends, if `seq` is one `truncate` may
     /// name (the commit mark or a live op). A call of one op ends where it is;
     /// a multi-op call ([`Self::end_call`]) ends at its last seq.
-    pub(super) fn call_end(&self, seq: u64) -> Option<u64> {
+    pub fn call_end(&self, seq: u64) -> Option<u64> {
         if !(self.commit_mark..=self.current_seq()).contains(&seq) {
             return None;
         }
@@ -140,7 +140,7 @@ impl Journal {
 
     /// The seq to hand to [`Self::end_call`] once a call that may log several
     /// ops is done.
-    pub(crate) fn begin_call(&mut self) -> u64 {
+    pub fn begin_call(&mut self) -> u64 {
         self.open_call = Some(Mark { log_len: self.log.len(), next_seq: self.next_seq });
         self.current_seq()
     }
@@ -152,7 +152,7 @@ impl Journal {
 
     /// Records the ops logged since `entry` (from [`Self::begin_call`]) as one
     /// call, if there are several. Not called for a call that was rolled back.
-    pub(crate) fn end_call(&mut self, entry: u64) {
+    pub fn end_call(&mut self, entry: u64) {
         self.open_call = None;
         let last = self.current_seq();
         if last > entry + 1 {
@@ -170,7 +170,7 @@ impl Journal {
     /// A Journal that is broken accepts only `seq <= at`; since `at` is the
     /// commit mark and nothing below it is accepted, that is `seq == at`: the
     /// log is emptied and the shadow is rebuilt from the Base (never fast).
-    pub(crate) fn truncate(&mut self, seq: u64) -> Result<(), JournalError> {
+    pub fn truncate(&mut self, seq: u64) -> Result<(), JournalError> {
         // the fast path does not replay: drop GUIDs a failed replay left (PR #639 m1)
         self.replay_guids = None;
         // a call that panicked left its mark: undo it first, so that
@@ -476,4 +476,35 @@ impl Journal {
 fn is_id_op(op: &super::op::Op) -> bool {
     use super::op::Op;
     matches!(op, Op::Structural { .. } | Op::Sheet { .. } | Op::Splice { .. })
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl FastStats {
+    #[doc(hidden)]
+    pub fn ts_fast(&self) -> u32 {
+        self.fast
+    }
+    #[doc(hidden)]
+    pub fn ts_fast_mut(&mut self) -> &mut u32 {
+        &mut self.fast
+    }
+
+    #[doc(hidden)]
+    pub fn ts_fell_back(&self) -> u32 {
+        self.fell_back
+    }
+    #[doc(hidden)]
+    pub fn ts_fell_back_mut(&mut self) -> &mut u32 {
+        &mut self.fell_back
+    }
+
+    #[doc(hidden)]
+    pub fn ts_ineligible(&self) -> u32 {
+        self.ineligible
+    }
+    #[doc(hidden)]
+    pub fn ts_ineligible_mut(&mut self) -> &mut u32 {
+        &mut self.ineligible
+    }
 }

@@ -36,7 +36,7 @@ pub(super) struct CopyInputs {
 thread_local! {
     /// Accepted copies in this thread: `(any, with the source's recorded strips, with inherited
     /// marks)` (the generator's coverage floors).
-    pub(crate) static COPIES: std::cell::Cell<(u32, u32, u32)> = const { std::cell::Cell::new((0, 0, 0)) };
+    pub static COPIES: std::cell::Cell<(u32, u32, u32)> = const { std::cell::Cell::new((0, 0, 0)) };
 }
 
 /// A mutant switch of unit C1: the variant under test, `()` otherwise (where `on` is `false`).

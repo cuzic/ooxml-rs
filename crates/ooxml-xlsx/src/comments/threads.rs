@@ -217,11 +217,11 @@ thread_local! {
 
 /// Turns [`STATE_GUIDS`] on for a twin oracle and back to what it was on drop.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) struct StateGuids(bool);
+pub struct StateGuids(bool);
 
 #[cfg(any(test, feature = "test-support"))]
 impl StateGuids {
-    pub(crate) fn on() -> Self {
+    pub fn on() -> Self {
         Self(STATE_GUIDS.replace(true))
     }
 }

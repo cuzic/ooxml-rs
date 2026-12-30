@@ -28,7 +28,7 @@ pub(crate) type FormulaCache = Option<(sml::CellValues, String)>;
 
 /// What a setter writes into the target cell.
 #[derive(Clone, Debug)]
-pub(crate) enum CellOp {
+pub enum CellOp {
     /// `<v>` text of a number.
     Number(String),
     /// Explicit UTC ISO 8601 date text (`t="d"`).
@@ -67,13 +67,13 @@ pub(crate) enum CellOp {
 /// Phase2 parts of an edit (ADR-0006): a shared-string plan made by the
 /// caller and a style request.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Extra {
+pub struct Extra {
     pub(crate) string: Option<StringPlan>,
     pub(crate) style: Option<StyleRequest>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ClearingFormulaGroup {
+pub enum ClearingFormulaGroup {
     StaticArray(usize, CellIndex),
     Shared(usize, u32),
 }
@@ -93,12 +93,12 @@ pub(crate) struct RegistryApply {
 thread_local! {
     /// `dependents_of_seeds` also dedups its seed formulas by searching the walk's list (the
     /// old way) and asserts the same list (on in tests; the measurements turn it off).
-    pub(crate) static VERIFY_SEED_DEDUP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_SEED_DEDUP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 /// The cells an edit invalidates.
 #[derive(Debug, Default)]
-pub(crate) struct DepSet {
+pub struct DepSet {
     pub(crate) formulas: Vec<usize>,
     /// (anchor id, current result range).
     pub(crate) results: Vec<(usize, Rect)>,
@@ -194,7 +194,7 @@ impl WriteIndexMap<'_> {
 /// transaction ([`Workbook::apply_writes_with`]); the rest is applied in
 /// place.
 #[derive(Debug)]
-pub(crate) struct CellWritePlan {
+pub struct CellWritePlan {
     writes: Vec<PlannedWrite>,
     strip: StripPlan,
     handoffs: Vec<(String, HandOff)>,
@@ -257,7 +257,7 @@ fn lower_stripped_caches(census: &mut Census, cells: &[(usize, CellIndex)]) {
 /// [`Workbook::pending_strips`] and [`Workbook::would_strip`]; see
 /// `finish_calc`'s doc for the contract.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct CalcInputs<'a> {
+pub struct CalcInputs<'a> {
     pub(crate) seeds: &'a [(usize, CellIndex)],
     pub(crate) style_seeds: &'a [(usize, CellIndex, u64)],
     pub(crate) written: &'a [(usize, CellIndex, u64)],
@@ -280,7 +280,7 @@ pub(crate) struct CalcInputs<'a> {
 }
 
 impl<'a> CalcInputs<'a> {
-    pub(crate) fn new(
+    pub fn new(
         seeds: &'a [(usize, CellIndex)],
         style_seeds: &'a [(usize, CellIndex, u64)],
         written: &'a [(usize, CellIndex, u64)],
@@ -336,7 +336,7 @@ pub(crate) struct CalcStripPlan {
 /// C1's per-target report (ADR-0024 §7.4 C1): what R1's conditions (a/b/c)
 /// are judged from. Computed from a plan over the unmutated workbook.
 #[derive(Clone, Debug)]
-pub(crate) struct TargetReport {
+pub struct TargetReport {
     pub(crate) sheet: usize,
     pub(crate) at: CellIndex,
     /// False only for a hand-off's new master (named by no op).
@@ -376,7 +376,7 @@ impl CellWritePlan {
     /// (an unshifted plan that accepted a non-style write refused result
     /// cells, so none is there; `StyleOnly` and hand-off masters, which
     /// the guards never judged, are scanned).
-    pub(crate) fn report(&self, wb: &mut Workbook) -> Result<Vec<TargetReport>> {
+    pub fn report(&self, wb: &mut Workbook) -> Result<Vec<TargetReport>> {
         let masters: Vec<(usize, CellIndex)> = self
             .handoffs
             .iter()
@@ -711,14 +711,14 @@ impl Workbook {
     }
 
     /// Dependents of a write to `sheet!at` (§3.2).
-    pub(crate) fn compute_dependents(&mut self, sheet: usize, at: CellIndex) -> DepSet {
+    pub fn compute_dependents(&mut self, sheet: usize, at: CellIndex) -> DepSet {
         self.dependents_of_seeds(&[], vec![Rect::cell(sheet, at.row, at.col)])
     }
 
     /// Dependents of a structural edit (ADR-0009 §12): the formulas `fids`
     /// themselves (their text or meaning changes), everything reading them
     /// or the `rects`, and the closure of every `Everything` formula.
-    pub(crate) fn dependents_of_seeds(&mut self, fids: &[usize], rects: Vec<Rect>) -> DepSet {
+    pub fn dependents_of_seeds(&mut self, fids: &[usize], rects: Vec<Rect>) -> DepSet {
         self.dependents_of_seeds_in(fids, rects, None)
     }
 
@@ -787,7 +787,7 @@ impl Workbook {
 
     /// Activates the shared-string registry if the workbook has a
     /// shared-string part; `false` if it has none (ADR-0006 §4.6).
-    pub(crate) fn shared_strings_active(&mut self) -> Result<bool> {
+    pub fn shared_strings_active(&mut self) -> Result<bool> {
         self.check_poisoned()?;
         if self.registries.strings.is_none() {
             // parked at this generation: nothing has changed the document since (ADR-0032 §5, M10)
@@ -812,7 +812,7 @@ impl Workbook {
     }
 
     /// The style registry, activated on first use.
-    pub(crate) fn styles(&mut self) -> Result<&Styles> {
+    pub fn styles(&mut self) -> Result<&Styles> {
         self.check_poisoned()?;
         if self.registries.styles.is_none() {
             self.registries.styles = Some(Styles::activate(self)?);
@@ -821,12 +821,12 @@ impl Workbook {
     }
 
     /// The active style tables' sizes, without activating the registry.
-    pub(crate) fn cached_style_growth_mark(&self) -> Option<[u32; 9]> {
+    pub fn cached_style_growth_mark(&self) -> Option<[u32; 9]> {
         self.registries.styles.as_ref().map(Styles::growth_mark)
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn style_growth_mark(&mut self) -> Option<[u32; 9]> {
+    pub fn style_growth_mark(&mut self) -> Option<[u32; 9]> {
         self.styles().ok().map(Styles::growth_mark)
     }
 
@@ -1418,7 +1418,7 @@ impl Workbook {
     }
 
     /// Applies a validated registry transaction before the checked in-place edits.
-    pub(crate) fn apply_registry_edit(
+    pub fn apply_registry_edit(
         &mut self,
         registry: ooxml_core::RegistryPlan,
         in_place: impl FnOnce(&mut Self) -> Result<()>,
@@ -1863,7 +1863,7 @@ impl Workbook {
     /// (sheet, cell). Read-only: no part is dirtied and `to_bytes()` is
     /// unchanged, so the View can ask ahead of the save. An `Err` is the
     /// strip validity, as in `finish_calc`, and likewise changes nothing.
-    pub(crate) fn pending_strips(&mut self, inputs: &CalcInputs) -> Result<HashSet<(usize, CellIndex)>> {
+    pub fn pending_strips(&mut self, inputs: &CalcInputs) -> Result<HashSet<(usize, CellIndex)>> {
         Ok(self.plan_calc_strips(inputs)?.cells)
     }
 
@@ -5279,5 +5279,89 @@ mod pending_strips_tests {
         let t = std::time::Instant::now();
         assert!(wb.would_strip(&inputs, 0, at("A5")).unwrap());
         eprintln!("would_strip near A5 (warm): {:?}", t.elapsed());
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl DepSet {
+    #[doc(hidden)]
+    pub fn ts_formulas(&self) -> &Vec<usize> {
+        &self.formulas
+    }
+    #[doc(hidden)]
+    pub fn ts_formulas_mut(&mut self) -> &mut Vec<usize> {
+        &mut self.formulas
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl DepSet {
+    #[doc(hidden)]
+    pub fn ts_cells(&self) -> &Vec<(usize, CellIndex)> {
+        &self.cells
+    }
+    #[doc(hidden)]
+    pub fn ts_cells_mut(&mut self) -> &mut Vec<(usize, CellIndex)> {
+        &mut self.cells
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl TargetReport {
+    #[doc(hidden)]
+    pub fn ts_at(&self) -> CellIndex {
+        self.at
+    }
+    #[doc(hidden)]
+    pub fn ts_at_mut(&mut self) -> &mut CellIndex {
+        &mut self.at
+    }
+
+    #[doc(hidden)]
+    pub fn ts_exists(&self) -> bool {
+        self.exists
+    }
+    #[doc(hidden)]
+    pub fn ts_exists_mut(&mut self) -> &mut bool {
+        &mut self.exists
+    }
+
+    #[doc(hidden)]
+    pub fn ts_named(&self) -> bool {
+        self.named
+    }
+    #[doc(hidden)]
+    pub fn ts_named_mut(&mut self) -> &mut bool {
+        &mut self.named
+    }
+
+    #[doc(hidden)]
+    pub fn ts_node_same(&self) -> bool {
+        self.node_same
+    }
+    #[doc(hidden)]
+    pub fn ts_node_same_mut(&mut self) -> &mut bool {
+        &mut self.node_same
+    }
+
+    #[doc(hidden)]
+    pub fn ts_sheet(&self) -> usize {
+        self.sheet
+    }
+    #[doc(hidden)]
+    pub fn ts_sheet_mut(&mut self) -> &mut usize {
+        &mut self.sheet
+    }
+
+    #[doc(hidden)]
+    pub fn ts_state_same(&self) -> bool {
+        self.state_same
+    }
+    #[doc(hidden)]
+    pub fn ts_state_same_mut(&mut self) -> &mut bool {
+        &mut self.state_same
     }
 }

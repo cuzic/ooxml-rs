@@ -14,7 +14,7 @@ use ooxml_core::{Package, PartRev, SourceId};
 /// takes across the rebase for a re-rendered sheet has `max_s` from the edits, and no `shared`
 /// or `ids` until the output's text is read (review n2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TextScan {
+pub struct TextScan {
     pub(crate) ids: Option<(u32, Option<u32>)>,
     pub(crate) max_s: Option<Option<u32>>,
     pub(crate) shared: Option<u64>,
@@ -32,7 +32,7 @@ impl TextScan {
 /// One memo per workbook (`Workbook::text_memo`), cloned by `fork` and moved into a replayed
 /// shadow, which the Journal opens under the Base's `ArchiveId`.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct TextMemo {
+pub struct TextMemo {
     entries: HashMap<SourceId, TextScan>,
     /// The `TextMemoByName` mutant: the source id each part's text was recorded under.
     #[cfg(any(test, feature = "test-support"))]
@@ -41,30 +41,30 @@ pub(crate) struct TextMemo {
 
 impl TextMemo {
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.entries.clear();
         self.by_name.clear();
     }
 
     /// The number of entries of `archive`.
     #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
-    pub(crate) fn entries_of(&self, archive: ooxml_core::ArchiveId) -> usize {
+    pub fn entries_of(&self, archive: ooxml_core::ArchiveId) -> usize {
         self.entries.keys().filter(|k| k.archive() == archive).count()
     }
 
     /// The archives the entries belong to.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn archives(&self) -> std::collections::HashSet<ooxml_core::ArchiveId> {
+    pub fn archives(&self) -> std::collections::HashSet<ooxml_core::ArchiveId> {
         self.entries.keys().map(|k| k.archive()).collect()
     }
 

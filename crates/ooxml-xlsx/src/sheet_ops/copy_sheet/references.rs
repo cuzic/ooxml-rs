@@ -116,10 +116,10 @@ impl References<'_> {
 thread_local! {
     /// ADR-0031 §8 item 1: every copy's walk is compared with the whole walk (the measurements
     /// turn it off).
-    pub(crate) static VERIFY_FAST_WALK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_FAST_WALK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// The whole walk: every node of `sheetData` visited (the old walk, and the verification;
     /// `OOXML_C2_OFF=1` in the measurements).
-    pub(crate) static FULL_WALK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static FULL_WALK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 struct FormulaScan<'a, 'b> {

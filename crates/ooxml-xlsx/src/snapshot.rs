@@ -56,7 +56,7 @@ impl AncestorMark {
 /// A cell as it was (`None` node: the cell did not exist), with its derived
 /// state.
 #[derive(Clone, Debug)]
-pub(crate) struct CellSnapshot {
+pub struct CellSnapshot {
     /// The `c` node, a clone with spans, cache and dirty flags.
     node: Option<RawNode>,
     /// The census entry and the dependency edges it had (`Prec`).
@@ -71,7 +71,7 @@ pub(crate) struct CellSnapshot {
 
 impl CellSnapshot {
     /// The `c` node as it was; `None` for a cell that did not exist.
-    pub(crate) fn node(&self) -> Option<&RawNode> {
+    pub fn node(&self) -> Option<&RawNode> {
         self.node.as_ref()
     }
 
@@ -167,7 +167,7 @@ impl Workbook {
     /// records the ancestors, so that a restore can tell a row the session
     /// created from one that was there. Reads only; `Err` for a sheet whose
     /// cells cannot be located (the refusals of any cell edit).
-    pub(crate) fn snapshot_cell(&mut self, sheet: usize, at: CellIndex) -> Result<CellSnapshot> {
+    pub fn snapshot_cell(&mut self, sheet: usize, at: CellIndex) -> Result<CellSnapshot> {
         let (part, spot) = self.cell_spot(sheet, at)?;
         let doc = self.pkg.xml_part(&part)?;
         let sd = spot.sheet_data.and_then(|i| doc.root().children()[i].as_element());

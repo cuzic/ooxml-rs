@@ -57,7 +57,7 @@ impl Table {
     /// cells, the totals cells of columns with a total, and the data cells of
     /// calculated columns. A superset of what the call writes (it skips a
     /// header already holding its text): the Journal snapshots all of them.
-    pub(crate) fn write_candidates(&self) -> Vec<CellIndex> {
+    pub fn write_candidates(&self) -> Vec<CellIndex> {
         if !self.write_cells || self.range.first.col > self.range.last.col {
             return Vec::new();
         }
@@ -364,7 +364,7 @@ struct ShiftedTableCell {
 
 /// The header renames a plan stages: cloned table docs, owned by the plan.
 #[derive(Debug)]
-pub(crate) struct StagedTables {
+pub struct StagedTables {
     docs: HashMap<String, XmlDocument>,
 }
 
@@ -529,7 +529,7 @@ impl Workbook {
     /// cells planned without applying. The caller applies both
     /// ([`apply_with_headers`](Self::apply_with_headers)).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn plan_with_headers(
+    pub fn plan_with_headers(
         &mut self,
         writes: Vec<Write>,
     ) -> Result<(StagedTables, CellWritePlan)> {
@@ -538,7 +538,7 @@ impl Workbook {
 
     /// [`Self::plan_with_headers`] with a clearing set of shared groups
     /// (ADR-0023 §6.3).
-    pub(crate) fn plan_with_headers_clearing(
+    pub fn plan_with_headers_clearing(
         &mut self,
         writes: Vec<Write>,
         clearing: &[crate::edit::ClearingFormulaGroup],
@@ -682,7 +682,7 @@ fn table_id(root: &ooxml_core::Lens<'_, TableElement>) -> Result<u32> {
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Mutant (M1): cache the table's name, not its display name.
-    pub(crate) static CACHE_TABLE_NAME_NOT_DISPLAY_NAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static CACHE_TABLE_NAME_NOT_DISPLAY_NAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(any(test, feature = "test-support"))]

@@ -2,7 +2,8 @@
 
 pub(crate) mod drawing;
 mod header;
-pub(crate) use header::{MAX_EMU, valid_extent};
+pub(crate) use header::valid_extent;
+pub use header::MAX_EMU;
 mod rich;
 pub(crate) use rich::image as cell_image;
 

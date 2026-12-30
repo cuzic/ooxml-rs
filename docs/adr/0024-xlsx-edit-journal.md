@@ -4915,3 +4915,11 @@ from their elements (`Workbook::xf_resolved`), plus the `reasons`; expressible f
   it was (and still costs one rebuild per generation; making that incremental needs per-key invalidation hooks on every
   shadow mutator and is left open in #745). Test `a_read_after_a_write_rebuilds_no_calc_inputs_unless_a_cache_is_in_range`
   counts rebuilds; mutant `NormMutant::ReadAlwaysInputs` is killed by it.
+
+**Post-acceptance note (ADR-0040 PR B, 2026-12-30): the Journal oracle tests moved.** `crates/ooxml-xlsx/src/journal/tests/`
+and the inline test modules of `journal/{replay,project,read_range,public,state,extent}.rs` that used its fixtures now live in
+the test-only crate `crates/ooxml-xlsx-oracles` (`src/journal/…`, `proptest-regressions/journal/…`). Every test path in this
+ADR that reads `journal/tests/X.rs` is now `crates/ooxml-xlsx-oracles/src/journal/X.rs`, and a test name
+`journal::tests::X::t` is now `journal::X::t` (run with `cargo test -p ooxml-xlsx-oracles journal::X::`). The mutant enums
+the library reads (`BarrierMutant`, `SpliceMutant`, `StructuralMutant`) stay in the library behind `test-support`.
+See [ADR-0040](0040-xlsx-oracle-tests-crate.md).

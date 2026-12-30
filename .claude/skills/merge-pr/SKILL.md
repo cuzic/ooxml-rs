@@ -98,7 +98,7 @@ Claude（または owner）が行う。main の取り込みや衝突解消は自
 
    再実行で緑になれば、手順 2〜4 をやり直してマージし、そのことと Issue 番号を PR のコメントに書く。再実行でも落ちたら、マージしない。
    いま該当するのは #319 だけで、条件は次のとおり。
-   - テストが `journal::tests::poi::sequential_equals_shadow_on_the_poi_fixtures` で、ほかに失敗が無い。
+   - テストが `journal::poi::sequential_equals_shadow_on_the_poi_fixtures` で、ほかに失敗が無い。
    - 失敗のメッセージが `MatrixFormulaEvalTestData.xlsx: Journal side:` で始まり、`fullCalcOnLoad: true in the output, expected false` を含む
      （`sequential side:` なら別の回帰として扱う）。
    - 失敗の出力の最後にある `ops:`（proptest が縮小した生成器の入力。内側の `OpInput` の列ではない）の最後の要素が

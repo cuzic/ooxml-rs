@@ -25,7 +25,7 @@ use crate::worksheet::CellValue;
 
 /// A cell as the next output would read after a reload.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct NormalizedCell {
+pub struct NormalizedCell {
     /// The cell exists (an empty `c` is a cell).
     pub(crate) present: bool,
     /// The decoded value; a stripped formula result reads `Empty`.
@@ -50,7 +50,7 @@ pub(crate) enum NormStyle {
 /// A deliberately wrong normalized read (oracle 9): one per rule.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NormMutant {
+pub enum NormMutant {
     /// `would_strip` is not asked: the stale cache is returned.
     IgnoreStrip,
     /// A restored formula cell reads without its original cache.
@@ -82,7 +82,7 @@ crate::mutant_env::named_mutant!(NormMutant, "normalized.rs", [
 ]);
 
 /// `calc_inputs()` as of a log length and commit mark.
-pub(super) struct CalcCache {
+pub struct CalcCache {
     generation: u64,
     pub(super) inputs: CalcInputs,
 }
@@ -103,7 +103,7 @@ impl Journal {
     }
 
     /// Refreshes the cached `calc_inputs()` for the current generation.
-    pub(super) fn refresh_inputs(&mut self) -> Result<()> {
+    pub fn refresh_inputs(&mut self) -> Result<()> {
         let key = self.cache_generation();
         if !self.calc_cache.as_ref().is_some_and(|c| c.generation == key) {
             #[cfg(any(test, feature = "test-support"))]
@@ -124,7 +124,7 @@ impl Journal {
     /// Like every Journal read it first refuses a broken Journal and settles
     /// a stale or poisoned shadow by replay (§10.3), so a read right after a
     /// panic part-way through a write is the pre-panic read.
-    pub(crate) fn read_normalized(
+    pub fn read_normalized(
         &mut self,
         sheet: usize,
         at: CellIndex,
@@ -226,5 +226,40 @@ impl Journal {
         // `inputs` borrows `self.calc_cache`; `would_strip` needs the shadow
         // alone, a disjoint field
         self.shadow.would_strip(&inputs, sheet, at)
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl NormalizedCell {
+    #[doc(hidden)]
+    pub fn ts_content(&self) -> &PContent {
+        &self.content
+    }
+    #[doc(hidden)]
+    pub fn ts_content_mut(&mut self) -> &mut PContent {
+        &mut self.content
+    }
+
+    #[doc(hidden)]
+    pub fn ts_value(&self) -> &CellValue {
+        &self.value
+    }
+    #[doc(hidden)]
+    pub fn ts_value_mut(&mut self) -> &mut CellValue {
+        &mut self.value
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl CalcCache {
+    #[doc(hidden)]
+    pub fn ts_inputs(&self) -> &CalcInputs {
+        &self.inputs
+    }
+    #[doc(hidden)]
+    pub fn ts_inputs_mut(&mut self) -> &mut CalcInputs {
+        &mut self.inputs
     }
 }

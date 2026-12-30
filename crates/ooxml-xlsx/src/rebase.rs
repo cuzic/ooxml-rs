@@ -5,7 +5,7 @@
 //! clears every dirty flag ([`ooxml_core::Package::rebase_after_save`]). What
 //! this module adds is the workbook's own state: after the rebase it equals a
 //! fresh open of the output (the white-box oracle compares them field by field,
-//! `journal/tests/rebase.rs`).
+//! `crates/ooxml-xlsx-oracles/src/journal/rebase.rs`).
 //!
 //! Which state is **rebuilt** and which is **kept** follows one rule: state read
 //! from a part is rebuilt when the save re-rendered that part, and kept when it
@@ -70,7 +70,7 @@ fn is_family_rel(ty: &str) -> bool {
 }
 
 /// The census slices a rebase copies instead of scanning.
-pub(crate) struct CensusReuse<'a> {
+pub struct CensusReuse<'a> {
     pub(crate) old: &'a Census,
     pub(crate) old_sheets: &'a [SheetEntry],
     /// Sheet parts whose bytes the save replaced: their formulas are not the
@@ -113,7 +113,7 @@ impl CensusReuse<'_> {
     /// The new sheet list is the old one under the op's map: every old sheet the map names
     /// appears once, with the same part and kind, the others are the sheets the op added,
     /// and an old sheet the map does not name (a delete) left the list with its part.
-    pub(crate) fn maps_sheets(&self, sheets: &[SheetEntry]) -> bool {
+    pub fn maps_sheets(&self, sheets: &[SheetEntry]) -> bool {
         let Some(map) = self.old_of else { return self.same_sheets(sheets) };
         let mut seen = vec![false; self.old_sheets.len()];
         map.len() == sheets.len()
@@ -179,7 +179,7 @@ impl CensusReuse<'_> {
 
 /// Test switches inside the rebase (the mutants of the C6c ledger).
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct RebaseHooks {
+pub struct RebaseHooks {
     /// The first re-rendered sheet is left out of the census.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) skip_first_rerendered: bool,
@@ -240,7 +240,7 @@ pub(crate) struct RebaseHooks {
 
 /// What [`Workbook::to_bytes_rebasable`] prepared: the core's rebase and the
 /// parts the save re-rendered.
-pub(crate) struct WorkbookRebase {
+pub struct WorkbookRebase {
     rebase: Rebase,
     rerendered: HashSet<String>,
     replaced: HashSet<String>,
@@ -256,11 +256,11 @@ pub(crate) struct WorkbookRebase {
 thread_local! {
     /// Every rebase that took a views-only worksheet as edited also scans it and compares the
     /// census with the copied one (on in tests).
-    pub(crate) static VERIFY_VIEWS_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_VIEWS_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// Rebases that took a views-only worksheet as edited.
-    pub(crate) static VIEWS_REBASED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    pub static VIEWS_REBASED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// ADR-0029 §5: every plan is `full` (the full rebuild forced on every save that rebases).
-    pub(crate) static FORCE_FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static FORCE_FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl WorkbookRebase {
@@ -280,7 +280,7 @@ impl Workbook {
     /// rebase takes it as an edited part, not a replaced one. A restage replaces the tree and a
     /// fork clones it (a new identity), and the core rebase gives the (dirty) tree a new identity
     /// too. `is_detached` is a safety net on top (a rebased part is not detached).
-    pub(crate) fn views_only_original(&self, name: &str) -> bool {
+    pub fn views_only_original(&self, name: &str) -> bool {
         #[cfg(any(test, feature = "test-support"))]
         let by_name = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ViewsOnlyByName);
         #[cfg(not(any(test, feature = "test-support")))]
@@ -291,7 +291,7 @@ impl Workbook {
 
     /// The parts whose bytes in the next output are not their original
     /// entry's: a tree with a dirty node, replaced bytes, or a detached part.
-    pub(crate) fn rerendered_parts(&self) -> HashSet<String> {
+    pub fn rerendered_parts(&self) -> HashSet<String> {
         self.pkg
             .part_names()
             .filter(|n| match self.pkg.state(n) {
@@ -312,7 +312,7 @@ impl Workbook {
     /// worksheet's relationships part that the save re-renders is vouched for
     /// when it differs from the Base's only in hyperlink relationships (C6g);
     /// without it such a part is not.
-    pub(crate) fn to_bytes_rebasable_against(&self, base: Option<&Arc<[u8]>>) -> Result<(Arc<[u8]>, RebasePlan)> {
+    pub fn to_bytes_rebasable_against(&self, base: Option<&Arc<[u8]>>) -> Result<(Arc<[u8]>, RebasePlan)> {
         self.check_poisoned()?;
         let rerendered = self.rerendered_parts();
         let (bytes, rebase) = self.pkg.to_bytes_rebasable()?;
@@ -363,7 +363,7 @@ impl Workbook {
 
     /// [`Self::to_bytes_rebasable_against`] with no Base.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn to_bytes_rebasable(&self) -> Result<(Arc<[u8]>, RebasePlan)> {
+    pub fn to_bytes_rebasable(&self) -> Result<(Arc<[u8]>, RebasePlan)> {
         self.to_bytes_rebasable_against(None)
     }
 
@@ -674,7 +674,7 @@ impl Workbook {
     /// An error before the core rebase changes nothing. An error after it
     /// poisons the workbook (the package and the derived state may disagree):
     /// the caller replaces it (the Journal fails the save and replays the old Base).
-    pub(crate) fn rebase_after_save(&mut self, plan: WorkbookRebase, hooks: &RebaseHooks) -> Result<()> {
+    pub fn rebase_after_save(&mut self, plan: WorkbookRebase, hooks: &RebaseHooks) -> Result<()> {
         #[cfg(any(test, feature = "test-support"))]
         let WorkbookRebase { rebase, rerendered, replaced, full, views } = plan;
         #[cfg(not(any(test, feature = "test-support")))]
@@ -907,5 +907,28 @@ impl Workbook {
             }
         }
         Ok(())
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl WorkbookRebase {
+    #[doc(hidden)]
+    pub fn ts_full(&self) -> bool {
+        self.full
+    }
+    #[doc(hidden)]
+    pub fn ts_full_mut(&mut self) -> &mut bool {
+        &mut self.full
+    }
+}
+
+// ADR-0040 D3.3: constructor for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl<'a> CensusReuse<'a> {
+    #[doc(hidden)]
+    #[expect(clippy::too_many_arguments)]
+    pub fn ts_new(old: &'a Census, old_sheets: &'a [SheetEntry], replaced: &'a HashSet<String>, keep_results_stripped: bool, ignore_disturbed: bool, keep_shared_strings: bool, skip: Option<usize>, stale_dynamic_cms: Option<HashSet<u32>>, old_of: Option<&'a [Option<usize>]>, moved: Option<&'a crate::sheet_ops::grid::RowMove>) -> Self {
+        Self { old, old_sheets, replaced, keep_results_stripped, ignore_disturbed, keep_shared_strings, skip, stale_dynamic_cms, old_of, moved }
     }
 }

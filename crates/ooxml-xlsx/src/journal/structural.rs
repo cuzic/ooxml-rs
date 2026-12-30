@@ -20,7 +20,7 @@ use crate::error::{Error, Result};
 /// Hand mutants of the structural ops (mutation checks).
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StructuralMutant {
+pub enum StructuralMutant {
     /// A replay draws fresh ids instead of reusing the logged ones (§3.2).
     ReplayDraws,
     /// Ids are handed out without moving the counter (an id issued twice).

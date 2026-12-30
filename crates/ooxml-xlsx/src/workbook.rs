@@ -32,12 +32,12 @@ const XML_WORKBOOK_TYPES: &[(&str, &str)] = &[
     ("xlam", CT_XLAM),
 ];
 
-pub(crate) const REL_SHARED_STRINGS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings";
-pub(crate) const REL_CALC_CHAIN: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/calcChain";
+pub const REL_SHARED_STRINGS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings";
+pub const REL_CALC_CHAIN: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/calcChain";
 pub(crate) const REL_TABLE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/table";
 const REL_PIVOT_TABLE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable";
 const REL_QUERY_TABLE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/queryTable";
-pub(crate) const REL_METADATA: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sheetMetadata";
+pub const REL_METADATA: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sheetMetadata";
 const CT_WORKSHEET: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
 const CT_MACROSHEETS: &[&str] = &["application/vnd.ms-excel.macrosheet+xml", "application/vnd.ms-excel.intlmacrosheet+xml"];
 const CT_DIALOGSHEET: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.dialogsheet+xml";
@@ -66,7 +66,7 @@ pub(crate) struct TableHeader {
 /// What a worksheet's guards need besides its tree, loaded when the sheet is
 /// first opened for editing.
 #[derive(Clone, Debug)]
-pub(crate) struct SheetContext {
+pub struct SheetContext {
     /// The sheet's merged ranges; Phase4's `merge`/`unmerge` keep it up to
     /// date in the same apply step as the sheet edit (ADR-0014 §3).
     pub(crate) merges: Vec<CellRange>,
@@ -102,7 +102,7 @@ pub enum CalcPolicy {
 
 /// `calcPr` as opened (and as changed by edits).
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct CalcState {
+pub struct CalcState {
     pub(crate) manual: bool,
     pub(crate) iterate: bool,
     pub(crate) full_calc_on_load: bool,
@@ -165,8 +165,8 @@ pub enum ApplyStep {
 
 pub(crate) type ApplyStepHook = ApplyStep;
 
-#[cfg(test)]
-pub(crate) mod state_diff;
+#[cfg(any(test, feature = "test-support"))]
+pub mod state_diff;
 
 /// An `.xlsx`/`.xlsm` workbook opened for lossless editing.
 ///
@@ -288,7 +288,7 @@ pub struct Workbook {
 
 /// The source of the GUIDs `threads::guid` returns (ADR-0031 §6.3, round 1 M1).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) enum GuidSource {
+pub enum GuidSource {
     /// Draw from the OS (the default; a plain `Workbook` is always here).
     #[default]
     Draw,
@@ -516,7 +516,7 @@ impl Workbook {
     /// operation's plan is applied. A failure poisons the workbook: the
     /// package and the indexes may then disagree, so nothing more may be
     /// edited or saved (ADR-0003 §3.1).
-    pub(crate) fn rebuild(&mut self) -> Result<()> {
+    pub fn rebuild(&mut self) -> Result<()> {
         self.rebuild_with_empty(self.sheets.is_empty())
     }
 
@@ -725,7 +725,7 @@ impl Workbook {
     }
 
     /// Parses a worksheet (once) and loads its merges and table headers.
-    pub(crate) fn load_context(&mut self, sheet: usize) -> Result<()> {
+    pub fn load_context(&mut self, sheet: usize) -> Result<()> {
         if self.contexts.contains_key(&sheet) {
             return Ok(());
         }
@@ -756,7 +756,7 @@ impl Workbook {
     }
 
     /// Parses a worksheet (once) and builds its row/cell index (once).
-    pub(crate) fn ensure_index(&mut self, sheet: usize) -> Result<()> {
+    pub fn ensure_index(&mut self, sheet: usize) -> Result<()> {
         if !self.indexes.contains_key(&sheet) {
             let part = self.sheets[sheet].part.clone().expect("worksheet part");
             let index = SheetIndex::build(self.pkg.xml_part(&part)?);
@@ -860,7 +860,7 @@ impl Workbook {
         self.worksheet_ref(sheet)?.clear_range(range)
     }
 
-    pub(crate) fn sheet_index(&self, name: &str) -> Result<usize> {
+    pub fn sheet_index(&self, name: &str) -> Result<usize> {
         if let Some(i) = self.sheets.iter().position(|s| s.name == name) {
             return Ok(i);
         }
@@ -1119,11 +1119,11 @@ impl Workbook {
         })
     }
 
-    pub(crate) fn check_editable(&self) -> Result<()> {
+    pub fn check_editable(&self) -> Result<()> {
         self.edit_refusal().map_or(Ok(()), Err)
     }
 
-    pub(crate) fn check_poisoned(&self) -> Result<()> {
+    pub fn check_poisoned(&self) -> Result<()> {
         match &self.poisoned {
             Some(p) => Err(Error::Poisoned(p.clone())),
             None => Ok(()),
@@ -1228,7 +1228,7 @@ pub(crate) struct Narrow<'a> {
 /// Test switches of the narrowed rebuild.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum NarrowMutant {
+pub enum NarrowMutant {
     #[default]
     None,
     /// The census slices are copied under their old sheet index.
@@ -1258,18 +1258,18 @@ crate::mutant_env::named_mutant!(NarrowMutant, "workbook.rs", [
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Every structural op does the whole rebuild (the "before" of the measurements).
-    pub(crate) static NARROW_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static NARROW_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// After a narrowed rebuild, compare it with a whole one and panic on a difference.
-    pub(crate) static VERIFY_NARROW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_NARROW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// ADR-0033 R1: a row op's narrowed rebuild (the moved census slice and row index) is
     /// compared with a whole one too (with `VERIFY_NARROW`; the measurements turn it off).
-    pub(crate) static VERIFY_ROW_SHIFT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_ROW_SHIFT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// ADR-0033 R1: census slices a row op moved instead of scanning, on this thread.
-    pub(crate) static ROW_MOVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    pub static ROW_MOVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// Narrowed rebuilds taken, and ones that fell back to the whole rebuild (the census slices
     /// were not reused), on this thread.
-    pub(crate) static NARROWED: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
-    pub(crate) static NARROW_MUTANT: std::cell::Cell<NarrowMutant> = std::cell::Cell::new(crate::mutant_env::default().unwrap_or_default());
+    pub static NARROWED: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+    pub static NARROW_MUTANT: std::cell::Cell<NarrowMutant> = std::cell::Cell::new(crate::mutant_env::default().unwrap_or_default());
 }
 
 /// A census's index, sorted, for the tests' comparisons with a whole scan.
@@ -1289,7 +1289,7 @@ pub(crate) fn census_dump(c: &Census) -> String {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-thread_local! { pub(crate) static PROF: std::cell::RefCell<Vec<(&'static str, f64)>> = Default::default(); }
+thread_local! { pub static PROF: std::cell::RefCell<Vec<(&'static str, f64)>> = Default::default(); }
 /// A phase timer's start: `Instant` in tests, nothing otherwise (`Instant::now` panics on wasm32).
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) type Tick = std::time::Instant;
@@ -1607,9 +1607,9 @@ fn verify_census_tree(pkg: &Package, doc: &XmlDocument, part: &str, sheet: usize
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// #655: only a dirty tree is walked; a clean one is scanned from its text (`OOXML_CENSUS_TREE_OFF=1`).
-    pub(crate) static CENSUS_TREE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static CENSUS_TREE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// #655: compare every census walk of a tree with the scan of the text (on in tests).
-    pub(crate) static VERIFY_CENSUS_TREE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_CENSUS_TREE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// #655: census sheets walked from a tree on this thread.
     pub(crate) static CENSUS_FROM_TREE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// #655: of those, clean trees parsed from this archive's entry (`PartRev::Original`).
@@ -1922,5 +1922,242 @@ mod shared_string_markup {
         let sheet = saved.worksheet().unwrap();
         assert_eq!(sheet.cell(0, 0).unwrap().unwrap().shared_string_index(), Some(0));
         assert_eq!(sheet.cell(0, 1).unwrap().unwrap().value().unwrap(), crate::CellValue::String("y".into()));
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Workbook {
+    #[doc(hidden)]
+    pub fn ts_calc(&self) -> CalcState {
+        self.calc
+    }
+    #[doc(hidden)]
+    pub fn ts_calc_mut(&mut self) -> &mut CalcState {
+        &mut self.calc
+    }
+
+    #[doc(hidden)]
+    pub fn ts_calc_chain(&self) -> &Option<String> {
+        &self.calc_chain
+    }
+    #[doc(hidden)]
+    pub fn ts_calc_chain_mut(&mut self) -> &mut Option<String> {
+        &mut self.calc_chain
+    }
+
+    #[doc(hidden)]
+    pub fn ts_census(&self) -> &Census {
+        &self.census
+    }
+    #[doc(hidden)]
+    pub fn ts_census_mut(&mut self) -> &mut Census {
+        &mut self.census
+    }
+
+    #[doc(hidden)]
+    pub fn ts_comment_random(&self) -> &Option<fn() -> [u8; 16]> {
+        &self.comment_random
+    }
+    #[doc(hidden)]
+    pub fn ts_comment_random_mut(&mut self) -> &mut Option<fn() -> [u8; 16]> {
+        &mut self.comment_random
+    }
+
+    #[doc(hidden)]
+    pub fn ts_contexts(&self) -> &HashMap<usize, SheetContext> {
+        &self.contexts
+    }
+    #[doc(hidden)]
+    pub fn ts_contexts_mut(&mut self) -> &mut HashMap<usize, SheetContext> {
+        &mut self.contexts
+    }
+
+    #[doc(hidden)]
+    pub fn ts_env(&self) -> &Env {
+        &self.env
+    }
+    #[doc(hidden)]
+    pub fn ts_env_mut(&mut self) -> &mut Env {
+        &mut self.env
+    }
+
+    #[doc(hidden)]
+    pub fn ts_first_visible(&self) -> Option<usize> {
+        self.first_visible
+    }
+    #[doc(hidden)]
+    pub fn ts_first_visible_mut(&mut self) -> &mut Option<usize> {
+        &mut self.first_visible
+    }
+
+    #[doc(hidden)]
+    pub fn ts_freeze_dimension(&self) -> bool {
+        self.freeze_dimension
+    }
+    #[doc(hidden)]
+    pub fn ts_freeze_dimension_mut(&mut self) -> &mut bool {
+        &mut self.freeze_dimension
+    }
+
+    #[doc(hidden)]
+    pub fn ts_graph(&self) -> &Option<Graph> {
+        &self.graph
+    }
+    #[doc(hidden)]
+    pub fn ts_graph_mut(&mut self) -> &mut Option<Graph> {
+        &mut self.graph
+    }
+
+    #[doc(hidden)]
+    pub fn ts_guid_source(&self) -> &GuidSource {
+        &self.guid_source
+    }
+    #[doc(hidden)]
+    pub fn ts_guid_source_mut(&mut self) -> &mut GuidSource {
+        &mut self.guid_source
+    }
+
+    #[doc(hidden)]
+    pub fn ts_indexes(&self) -> &HashMap<usize, SheetIndex> {
+        &self.indexes
+    }
+    #[doc(hidden)]
+    pub fn ts_indexes_mut(&mut self) -> &mut HashMap<usize, SheetIndex> {
+        &mut self.indexes
+    }
+
+    #[doc(hidden)]
+    pub fn ts_pkg(&self) -> &Package {
+        &self.pkg
+    }
+    #[doc(hidden)]
+    pub fn ts_pkg_mut(&mut self) -> &mut Package {
+        &mut self.pkg
+    }
+
+    #[doc(hidden)]
+    pub fn ts_poisoned(&self) -> &Option<String> {
+        &self.poisoned
+    }
+    #[doc(hidden)]
+    pub fn ts_poisoned_mut(&mut self) -> &mut Option<String> {
+        &mut self.poisoned
+    }
+
+    #[doc(hidden)]
+    pub fn ts_registries(&self) -> &crate::registry::Registries {
+        &self.registries
+    }
+    #[doc(hidden)]
+    pub fn ts_registries_mut(&mut self) -> &mut crate::registry::Registries {
+        &mut self.registries
+    }
+
+    #[doc(hidden)]
+    pub fn ts_removed_sheet_ids(&self) -> &Vec<u32> {
+        &self.removed_sheet_ids
+    }
+    #[doc(hidden)]
+    pub fn ts_removed_sheet_ids_mut(&mut self) -> &mut Vec<u32> {
+        &mut self.removed_sheet_ids
+    }
+
+    #[doc(hidden)]
+    pub fn ts_shared_strings(&self) -> &Option<Vec<String>> {
+        &self.shared_strings
+    }
+    #[doc(hidden)]
+    pub fn ts_shared_strings_mut(&mut self) -> &mut Option<Vec<String>> {
+        &mut self.shared_strings
+    }
+
+    #[doc(hidden)]
+    pub fn ts_sheets(&self) -> &Vec<SheetEntry> {
+        &self.sheets
+    }
+    #[doc(hidden)]
+    pub fn ts_sheets_mut(&mut self) -> &mut Vec<SheetEntry> {
+        &mut self.sheets
+    }
+
+    #[doc(hidden)]
+    pub fn ts_string_activations(&self) -> u32 {
+        self.string_activations
+    }
+    #[doc(hidden)]
+    pub fn ts_string_activations_mut(&mut self) -> &mut u32 {
+        &mut self.string_activations
+    }
+
+    #[doc(hidden)]
+    pub fn ts_style_registry_revision(&self) -> u64 {
+        self.style_registry_revision
+    }
+    #[doc(hidden)]
+    pub fn ts_style_registry_revision_mut(&mut self) -> &mut u64 {
+        &mut self.style_registry_revision
+    }
+
+    #[doc(hidden)]
+    pub fn ts_validate_strips(&self) -> bool {
+        self.validate_strips
+    }
+    #[doc(hidden)]
+    pub fn ts_validate_strips_mut(&mut self) -> &mut bool {
+        &mut self.validate_strips
+    }
+
+    #[doc(hidden)]
+    pub fn ts_workbook_part(&self) -> &String {
+        &self.workbook_part
+    }
+    #[doc(hidden)]
+    pub fn ts_workbook_part_mut(&mut self) -> &mut String {
+        &mut self.workbook_part
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Workbook {
+    #[doc(hidden)]
+    pub fn ts_comment_guids(&self) -> &HashSet<String> {
+        &self.comment_guids
+    }
+    #[doc(hidden)]
+    pub fn ts_comment_guids_mut(&mut self) -> &mut HashSet<String> {
+        &mut self.comment_guids
+    }
+
+    #[doc(hidden)]
+    pub fn ts_text_memo(&self) -> &crate::registry::text_memo::TextMemo {
+        &self.text_memo
+    }
+    #[doc(hidden)]
+    pub fn ts_text_memo_mut(&mut self) -> &mut crate::registry::text_memo::TextMemo {
+        &mut self.text_memo
+    }
+
+    #[doc(hidden)]
+    pub fn ts_views_only(&self) -> &HashMap<String, ooxml_core::TreeId> {
+        &self.views_only
+    }
+    #[doc(hidden)]
+    pub fn ts_views_only_mut(&mut self) -> &mut HashMap<String, ooxml_core::TreeId> {
+        &mut self.views_only
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Workbook {
+    #[doc(hidden)]
+    pub fn ts_fault(&self) -> &Option<(ApplyStep, bool)> {
+        &self.fault
+    }
+    #[doc(hidden)]
+    pub fn ts_fault_mut(&mut self) -> &mut Option<(ApplyStep, bool)> {
+        &mut self.fault
     }
 }

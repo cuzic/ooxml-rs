@@ -5,7 +5,7 @@ mod identities;
 mod parts;
 mod references;
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use references::{FULL_WALK, VERIFY_FAST_WALK};
+pub use references::{FULL_WALK, VERIFY_FAST_WALK};
 
 use std::collections::BTreeMap;
 
@@ -467,7 +467,7 @@ pub(crate) fn unedited_tree<'a>(pkg: &'a ooxml_core::Package, part: &str) -> Opt
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// The old path: every copied part is parsed from its text (`OOXML_C2_OFF=1`).
-    pub(crate) static REUSE_TREE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static REUSE_TREE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// How many parts the copies on this thread read from an unedited tree.
     pub(crate) static REUSED_TREES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
@@ -476,10 +476,10 @@ thread_local! {
 thread_local! {
     /// #656 U3: after every copy, the registries it kept are compared with a fresh activation
     /// (the measurements turn it off).
-    pub(crate) static VERIFY_COPY_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_COPY_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// #656 U6a: the copy's row index taken from the source's is compared with a fresh build (the
     /// measurements turn it off).
-    pub(crate) static VERIFY_COPY_INDEX: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_COPY_INDEX: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 /// A fresh activation's style registry, the workbook's own left in place.

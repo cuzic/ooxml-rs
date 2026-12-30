@@ -378,7 +378,7 @@ struct Prepared {
 
 /// Operation-local R3 inputs. The caller can distinguish a projection
 /// failure from a refusal of the chart definition.
-pub(crate) struct ChartCacheInputs<'a> {
+pub struct ChartCacheInputs<'a> {
     pub(crate) inputs: Result<crate::journal::commit::CalcInputs>,
     pub(crate) projection_failed: &'a std::cell::Cell<bool>,
 }
@@ -638,5 +638,14 @@ impl Worksheet<'_> {
             Ok(())
         })?;
         Ok(id)
+    }
+}
+
+// ADR-0040 D3.3: constructor for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl<'a> ChartCacheInputs<'a> {
+    #[doc(hidden)]
+    pub fn ts_new(inputs: Result<crate::journal::commit::CalcInputs>, projection_failed: &'a std::cell::Cell<bool>) -> Self {
+        Self { inputs, projection_failed }
     }
 }

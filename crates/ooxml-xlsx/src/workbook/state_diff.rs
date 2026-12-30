@@ -9,7 +9,7 @@ use super::Workbook;
 /// opened on the output). The destructuring has no `..`: a new `Workbook` field
 /// does not compile until it is named here, and so is compared or justified.
 /// `Err` names the first difference.
-pub(crate) fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result<(), String> {
+pub fn workbook_diff(live: &mut Workbook, fresh: &mut Workbook) -> Result<(), String> {
     // lazily loaded state: whatever the live workbook has loaded, a fresh one
     // loads the same way on demand
     let (ctxs, idxs): (Vec<usize>, Vec<usize>) = (live.contexts.keys().copied().collect(), live.indexes.keys().copied().collect());
