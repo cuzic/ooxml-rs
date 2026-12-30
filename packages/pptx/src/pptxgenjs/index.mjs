@@ -1,5 +1,5 @@
 import { loadMedia, sniffKind } from './media.mjs';
-import { backgroundProp, check, imageObject, mediaSources, options, PptxGenJSCompatError, shapeObject, slideNumberProp, textObject } from './normalize.mjs';
+import { backgroundProp, check, imageObject, masterDefinition, mediaSources, options, PptxGenJSCompatError, shapeObject, slideNumberProp, textObject } from './normalize.mjs';
 import { ShapeType } from './presets.mjs';
 
 export { PptxGenJSCompatError };
@@ -164,10 +164,7 @@ async function loadBytes(input) {
   return new Uint8Array(input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength));
 }
 
-// ADR-0037 §4 "Layouts". No `defineSlideMaster` exists in this entry yet, so
-// the session's own layouts (resolved first once ADR-0036's API lands) are
-// empty and a name is looked up among the deck's `p:cSld@name`s. Without a
-// `masterName` the first master's `type="blank"` layout is used (Q2).
+// ADR-0037 §4, existing layouts only.
 function resolveLayout(info, { masterName, layoutPart }) {
   const api = 'pres.addSlide';
   const all = info.masters.flatMap((master, m) => master.layouts.map((layout, l) => ({ master: m, layout: l, info: layout })));
@@ -245,7 +242,7 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
       const deck = loaded ? loaded.info : backend.blankDeckInfo;
       const layouts = new Map(Object.entries(sizes));
       let layout, slideSize = loaded ? loaded.info.slideSize : sizes.LAYOUT_16x9;
-      const slides = [];
+      const slides = [], definitions = [];
       // PptxGenJS v4.0.1 src/pptxgen.ts:644-648,704-708. Entries are the
       // deck's own sections (`existing`, loaded decks), user sections from
       // addSection and automatic Default-N sections; only the new ones cross
@@ -378,19 +375,30 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
             sections.splice(order, 0, entry);
           }
         },
+        defineSlideMaster(input) {
+          const taken = name => definitions.some(d => d.name === name)
+            || deck.masters.some(m => m.layouts.some(l => l.name === name));
+          definitions.push(masterDefinition(input, slideSize, taken));
+        },
         addSlide(input = {}) {
-          const { sectionTitle, ...pick } = options('pres.addSlide', input, loaded ? 'pres.addSlide.loaded' : 'pres.addSlide');
+          const { sectionTitle, ...pick } = options('pres.addSlide', input, loaded ? 'pres.addSlide.loaded' : definitions.length ? ['masterName', 'sectionTitle'] : 'pres.addSlide');
           // Blank decks: the template's Blank layout (ADR-0012 §8). Resolve
           // before touching the sections so a refusal records nothing.
           const blank = deck.masters[0].layouts[6];
-          const found = loaded ? resolveLayout(deck, pick)
+          // src/pptxgen.ts:670-679, ADR-0037 §4. Session definitions win.
+          const defined = definitions.findIndex(d => d.name === pick.masterName);
+          if (defined >= 0) check(pick.layoutPart === undefined, 'pres.addSlide', 'layoutPart', pick.layoutPart);
+          if (!loaded && defined < 0 && pick.masterName !== undefined)
+            throw new PptxGenJSCompatError('NOT_FOUND', 'pres.addSlide', 'masterName', pick.masterName);
+          const found = defined >= 0 ? { info: { placeholders: definitions[defined].placeholders.map(p => ({ name: p.name, type: p.kind })) } }
+            : loaded ? resolveLayout(deck, pick)
             : { existing: { master: 0, layout: 6, name: blank.name, part: blank.part }, info: blank };
           const record = {
-            layout: { existing: found.existing }, hidden: false, background: null, slideNumber: null, notes: null,
+            layout: defined >= 0 ? { defined } : { existing: found.existing }, hidden: false, background: null, slideNumber: null, notes: null,
             section: sectionOf(sections, sectionTitle), objects: [],
           };
           slides.push(record);
-          return slideModel(record, slideSize, { placeholders: found.info.placeholders, used: new Set() });
+          return slideModel(record, slideSize, { defined: defined >= 0, placeholders: found.info.placeholders, used: new Set() });
         },
         // PptxGenJS v4.0.1 src/pptxgen.ts:552-554,568-578; src/core-interfaces.ts:1686-1693
         async stream(input = {}) {
@@ -450,7 +458,7 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
             if (!found.has(key)) found.set(key, entries.push(source) - 1);
             indexOf.set(object, found.get(key));
           };
-          for (const slide of slides) {
+          for (const slide of [...definitions, ...slides]) {
             if (slide.background?.image) note(slide.background.image);
             slide.objects.forEach(note);
           }
@@ -470,6 +478,7 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           const plan = {
             version: 1, base: loaded ? { sha256: deck.sha256 } : null, created, presentation,
             ...(entries.length ? { media: kinds.map((kind, i) => ({ kind, len: mediaBytes[i].length })) } : {}),
+            ...(definitions.length ? { layouts: definitions } : {}),
             sections: sections.slice(existing).map(({ title }) => ({ title })), slides: planSlides,
           };
           const text = JSON.stringify(plan, (key, value) => {

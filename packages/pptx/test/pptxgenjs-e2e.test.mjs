@@ -542,3 +542,28 @@ test('load refuses a different slide size and the theme at assignment', { skip: 
   assert.throws(() => { pres.theme = { headFontFace: 'Arial' }; }, error => error.code === 'INVALID_VALUE');
   assert.deepEqual(await pres.write('uint8array'), base);
 });
+
+test('defineSlideMaster creates a layout on blank and loaded decks', async () => {
+  const fresh = new PptxGenJS();
+  fresh.addSlide().addText('Original');
+  const base = await fresh.write('uint8array');
+  for (const pres of [new PptxGenJS(), await PptxGenJS.load(base)]) {
+    pres.defineSlideMaster({ title: 'Custom', background: { color: '112233' }, slideNumber: { x: 1, y: 1, fontSize: 12 },
+      objects: [{ text: { text: 'Fixed' } }, { image: { data: 'data:image/png;base64,' + IMAGES.png.toString('base64'), w: 1, h: 1 } },
+        { placeholder: { options: { name: 'topic', type: 'body', w: '50%', h: 1 }, text: 'Prompt' } }] });
+    pres.addSlide({ masterName: 'Custom' }).addText('Filled', { placeholder: 'topic' });
+    const parts = zipParts(await pres.write('uint8array'));
+    const layout = parts.get('ppt/slideLayouts/slideLayout12.xml').toString();
+    for (const token of ['Custom', 'Fixed', '112233', 'topic', 'Prompt', 'sldNum', 'p:pic']) assert.ok(layout.includes(token), token);
+    const loaded = parts.has('ppt/slides/slide2.xml');
+    const slide = parts.get(loaded ? 'ppt/slides/slide2.xml' : 'ppt/slides/slide1.xml').toString();
+    assert.match(slide, /Filled/);
+    assert.match(slide, /slidenum/);
+    const changed = new Set(['[Content_Types].xml', 'docProps/app.xml', 'ppt/presentation.xml',
+      'ppt/_rels/presentation.xml.rels', 'ppt/slideMasters/slideMaster1.xml',
+      'ppt/slideMasters/_rels/slideMaster1.xml.rels']);
+    if (loaded) for (const [name, bytes] of zipParts(base)) {
+      if (!changed.has(name)) assert.deepEqual(parts.get(name), bytes, name);
+    }
+  }
+});

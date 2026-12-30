@@ -16,7 +16,7 @@ const shadowBody = { blur: true, distance: true, direction: true, color: { rgb: 
 const shape = {
   kind: true, name: true, media: true, altText: true, rect: { x: true, y: true, cx: true, cy: true },
   rot: true, flipH: true, flipV: true,
-  geometry: { preset: true, adj: [[true]] }, textBox: true, placeholder: { type: true, idx: true },
+  geometry: { preset: true, adj: [[true]] }, textBox: true, placeholder: { name: true, type: true, idx: true },
   fill: { none: true, solid: color }, line: { w: true, solid: color, dash: true, head: true, tail: true },
   link,
   shadow: { outer: shadowBody, inner: shadowBody },
@@ -38,7 +38,7 @@ const schema = {
   },
   sections: [{ title: true }],
   slides: [{
-    layout: { existing: { master: true, layout: true, name: true, part: true } },
+    layout: { defined: true, existing: { master: true, layout: true, name: true, part: true } },
     hidden: true, background: { solid: color, image: { media: true } },
     slideNumber: {
       rect: { x: true, y: true, cx: true, cy: true }, align: true,
@@ -48,6 +48,11 @@ const schema = {
     notes: true, section: { new: true, existing: true, name: true }, objects: [shape],
   }],
 };
+
+schema.layouts = [{
+  name: true, objects: [shape], background: schema.slides[0].background, slideNumber: schema.slides[0].slideNumber,
+  placeholders: [{ name: true, kind: true, rect: shape.rect, prompt: true }],
+}];
 
 function verify(value, allowed) {
   if (value === null || typeof value !== 'object') return;
@@ -1852,4 +1857,53 @@ test('a name whose type selector is ambiguous is refused at the call', async () 
   const slide = pres.addSlide({ layoutPart: part(1) });
   assert.throws(() => slide.addText('x', { placeholder: 'Left' }), refusal('AMBIGUOUS', 'slide.addText', 'placeholder'));
   slide.addText('ok', { placeholder: 'Solo' });
+});
+
+test('defineSlideMaster snapshots size and refuses invalid definitions atomically', async () => {
+  const { pres, plan } = fixture();
+  pres.layout = 'LAYOUT_WIDE';
+  const slot = { placeholder: { options: { name: 'body', type: 'body', w: '50%', h: 1 }, text: 'Prompt' } };
+  pres.defineSlideMaster({ title: 'A', background: { color: 'ABCDEF' }, slideNumber: { x: 1, y: 2 },
+    objects: [{ rect: { w: '50%', h: 1 } }, { line: { w: 1, h: 1 } }, { text: { text: 'Fixed' } }, slot] });
+  pres.layout = 'LAYOUT_4x3';
+  pres.addSlide({ masterName: 'A' }).addText('Value', { placeholder: 'body' });
+  const before = await plan();
+  const [layout] = before.layouts;
+  assert.equal(layout.placeholders[0].rect.cx, 6096000);
+  assert.equal(layout.objects[0].rect.cx, 6096000);
+  assert.equal(layout.objects[1].geometry.preset, 'line');
+  assert.equal(layout.objects[2].paragraphs[0].runs[0].text, 'Fixed');
+  assert.equal(layout.background.solid.rgb, 'ABCDEF');
+  assert.equal(layout.slideNumber.rect.x, 914400);
+  assert.deepEqual(before.slides[0].layout, { defined: 0 });
+  for (const title of ['A', 'Blank', '']) assert.throws(() => pres.defineSlideMaster({ title }), { code: 'INVALID_VALUE' });
+  for (const objects of [[slot, slot], [{ chart: {} }], [{ text: { text: 'x', extra: true } }]]) {
+    assert.throws(() => pres.defineSlideMaster({ title: 'B', objects }), { code: objects[0] === slot ? 'INVALID_VALUE' : 'UNSUPPORTED_OPTION' });
+  }
+  assert.deepEqual(await plan(), before);
+});
+
+test('master object keys, placeholder kinds and session references fail closed', async () => {
+  const { pres, plan } = fixture();
+  const slot = (name, type) => ({ placeholder: { options: { name, type } } });
+  pres.defineSlideMaster({ title: 'One', objects: [slot('a', 'body'), slot('b', 'body')] });
+  pres.defineSlideMaster({ title: 'Two', objects: ['title', 'pic', 'chart', 'tbl', 'media'].map(k => slot(k, k)) });
+  const slide = pres.addSlide({ masterName: 'One' });
+  assert.throws(() => slide.addText('bad', { placeholder: { type: 'body' } }), { code: 'AMBIGUOUS' });
+  slide.addText('ok', { placeholder: 'b' });
+  pres.addSlide({ masterName: 'Two' });
+  const before = await plan();
+  assert.deepEqual(before.slides[1].layout, { defined: 1 });
+  assert.deepEqual(before.slides[0].objects[0].placeholder, { name: 'b' });
+  assert.throws(() => pres.addSlide({ masterName: 'unknown' }), { code: 'NOT_FOUND' });
+  for (const objects of [null, [{}], [{ rect: {}, line: {} }], [slot('', 'body')], [slot('a', 'unknown')],
+    [slot('x', 'title'), slot('y', 'title')], [{ text: { text: 2 } }]]) {
+    assert.throws(() => pres.defineSlideMaster({ title: 'Bad', objects }), { code: 'INVALID_VALUE' });
+  }
+  for (const extra of [{ margin: 0 }, { objects: [{ text: { options: { placeholder: 'a' } } }] },
+    { objects: [{ rect: { hyperlink: { url: 'https://example.org' } } }] },
+    { objects: [{ placeholder: { options: { name: 'x', extra: 1 } } }] }]) {
+    assert.throws(() => pres.defineSlideMaster({ title: 'Bad', ...extra }), { code: 'UNSUPPORTED_OPTION' });
+  }
+  assert.deepEqual(await plan(), before);
 });
