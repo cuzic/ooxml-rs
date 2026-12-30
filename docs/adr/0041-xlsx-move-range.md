@@ -139,7 +139,7 @@ listed under Position or Refuse is Scan.**
   every move under a rule that reads its own cells (`A1>0` on `A1:J100`). This is a known limit of (C): a
   rule such as `=B1>0` on `A1:A10` reads `B` by position and, after `B1:B10` is moved, reads the emptied
   cells, as under (A).
-- **Per attribute** in mixed rows: L21 data and date-axis `xm:f` are Scan, the host `xm:sqref` is
+- **Per attribute** in mixed rows (this takes precedence over the lists above and below): L21 data and date-axis `xm:f` are Scan, the host `xm:sqref` is
   Position; L27 `inputCells/@r` is Scan, `scenarios/@sqref` is Position; L30 `@linkedCell` and
   `@listFillRange` are Scan, the anchors (`Marker`) are Position; L6 `@r1`/`@r2` (a data table's input
   cells) are Scan, so moving an input cell or overwriting it refuses.
@@ -158,7 +158,8 @@ so `SUBTOTAL`, `XLOOKUP`, UDFs and `ca="1"` formulas are scanned like any other)
 reference meets the block if it covers any cell of it; a 3-D reference meets it if its sheet span
 includes the moved sheet; a reference through a defined name is covered by scanning the name itself. A user name whose text holds
 a **relative** reference to the moved sheet is read differently at each cell that uses it, so a move on
-that sheet refuses if any formula uses the name (`Referenced`, the name).
+that sheet refuses if any Scan place (a cell formula, another name, a chart or CF/DV formula) names it
+(`Referenced`, the name).
 A Scan place the lexer cannot read, or an `ext` URI the registry does not know, refuses (fail-closed, as
 ADR-0018's completeness scan). Text inside `INDIRECT`/`OFFSET` arguments is not a reference token and is
 not seen (Excel's cut does not follow it either).
@@ -261,7 +262,8 @@ Q1 (C), `Referenced`, each carrying the first offending range or formula place. 
    rewritten places).
 2. Python layer: u20 passes; own cases (next free ids) for each refusal that upstream accepts, an
    overlap move, a moved hyperlink and note, `translate=True` with an absolute reference, a formula outside the
-   block (refused under (C), rewritten under (B)).
+   block (refused under (C), rewritten under (B)); under (C) also a shared-formula member that alone reads
+   the source block, and a relative defined name in use, each refused byte-identical.
 3. Journal: § 3's generator, bisimulation and reach/coverage, with `OOXML_FULL_ORACLES=1` filtered by
    name as AGENTS.md says.
 4. A hand mutation per new branch (the overlap walk order, the hyperlink move, each refusal).
