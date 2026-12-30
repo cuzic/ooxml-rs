@@ -1037,6 +1037,9 @@ impl Journal {
         // staged header rename or metadata work, no shared-group or array cell
         // (a hand-off would make a second target)
         let one_cell_call = match &input.kind {
+            // ADR-0039 A-write: an array write never takes the fast cut (the range's result cells
+            // are not targets), truncation replays it
+            OpKind::Cell { call: CellCall::ArrayFormula { .. }, .. } => false,
             OpKind::Cell { .. } => true,
             OpKind::WriteCells { cells, groups: false } => cells.len() == 1,
             _ => false,
