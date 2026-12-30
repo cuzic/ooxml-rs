@@ -1260,12 +1260,21 @@ attribute, Layer 2 errors and registry refusals leave the package unchanged.
 
 ## Post-acceptance note: `append_paragraphs` (#859)
 
-`Document::append_paragraphs(&[NewParagraph]) -> Result<usize>` appends paragraphs at the end of
-the main story with one re-index for the batch. It writes what `append_paragraph`,
-`set_paragraph_style`, `format_paragraph` and `insert_runs` write for each item, and checks the
-gates of those four, the style, the formats and the runs of every item before the first write
-(`Err` leaves the package byte-identical). A story whose last paragraph ends in a section break is
-refused with `SectionBreakAtEnd`; append one at a time there. A loop of the four single calls is
-quadratic in the number of paragraphs (each call re-walks the story). `insert_runs` and
-`insert_paragraph_with` also place the second and later runs by item index instead of rescanning
-the paragraph, which makes N runs in one paragraph linear; the output is unchanged.
+`Document::append_paragraphs_at(&[NewParagraph]) -> Result<usize, BatchError>` appends paragraphs
+at the end of the main story with one re-index for the batch (`append_paragraphs` is the same
+without the position of a refusal). It writes what `append_paragraph`, `set_paragraph_style`
+(when the item has a style), `format_paragraph` and `insert_runs` (when it has runs) write for
+each item. Every refusal is decided before the first write (`Err` leaves the package
+byte-identical) and carries the item index and the step of that sequence (`BatchStep::Append`,
+`Style`, `Format`, `Runs`), so a caller reports the same path as the one-by-one loop would.
+Gates: Append and Format are always looked at, the style gate (`write_gate`) only by an item with
+a style, the Text gate (the Structure gate for a page or column break) only by an item with runs
+(review of #863, m2).
+`Document::can_append_paragraphs` is false when the body has no `w:body`, has an
+`mc:AlternateContent` child (the batch places by item index, which alternate content can make
+ambiguous; the batch then refuses with `UnresolvedSibling` before writing) or when the story ends
+in a section break (`SectionBreakAtEnd`: each append moves it). For those, append one paragraph at
+a time; that loop is quadratic in the number of paragraphs (each call re-walks the story), the
+batch is linear. `insert_runs` and `insert_paragraph_with` also place the second and later runs by
+item index instead of rescanning the paragraph, which makes N runs in one paragraph linear; the
+output is unchanged.

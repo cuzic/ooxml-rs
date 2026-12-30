@@ -691,6 +691,10 @@ ooxml-docx's public API is used, so no ooxml-docx change.
 
 `ooxml-docx-wasm::build` was quadratic in plan elements: every single append, format or run insert
 re-walked the whole story, and each run insert rescanned its paragraph. `build` now appends all
-paragraphs with `Document::append_paragraphs` (ADR-0011 note). If the batch refuses, `build` replays
-the paragraphs one at a time, so every error keeps its exact path; the batch writes nothing when it
-refuses. A plan that fails late still pays the quadratic replay (unchanged from before).
+paragraphs with `Document::append_paragraphs_at` (ADR-0011 note). A refusal names the item and the
+step (append, style, pPr, inlines), which `build` maps to the same `path` and code as the
+one-by-one loop; nothing is replayed, so a plan that fails late is rejected in about the time a
+good plan takes (release, 4000 paragraphs: 0.07 s against 0.16 s). A base that the batch cannot
+place into (`Document::can_append_paragraphs` is false: alternate content in the body, or a story
+ending in a section break) takes the one-by-one loop, as before #859: it is quadratic (4000
+paragraphs: 8 s with alternate content, 24 s with a closing section break) but never writes twice.
