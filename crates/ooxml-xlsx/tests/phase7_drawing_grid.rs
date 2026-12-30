@@ -167,14 +167,13 @@ fn deleting_both_edges_refuses_without_moving_other_anchors() {
 }
 
 #[test]
-fn wrapped_one_cell_and_shared_drawing_anchors_keep_existing_refusal() {
+fn wrapped_and_shared_drawing_anchors_keep_existing_refusal() {
     let direct = anchor("", 1, FROM, TO);
     let wrapped = format!(
         "<mc:AlternateContent xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'><mc:Fallback>{direct}</mc:Fallback></mc:AlternateContent>"
     );
     for (anchors, shared) in [
         (wrapped, false),
-        (anchor(" editAs='oneCell'", 1, FROM, TO), false),
         (direct, true),
     ] {
         let before = book(&anchors, shared);
@@ -385,4 +384,108 @@ fn one_cell_refusals_are_atomic() {
         std::assert_matches!(result, Err(Error::ObjectInDeletedRange { .. }));
         assert_eq!(wb.to_bytes().unwrap(), before);
     }
+}
+
+fn one_cell_anchor(from: [u32; 4]) -> String {
+    let [fc, fco, fr, fro] = from;
+    format!(
+        "<xdr:oneCellAnchor>\n  \
+         <xdr:from><xdr:col>{fc}</xdr:col><xdr:colOff>{fco}</xdr:colOff><xdr:row>{fr}</xdr:row><xdr:rowOff>{fro}</xdr:rowOff></xdr:from>\n  \
+         <xdr:ext cx='100' cy='200'/>\n  \
+         <xdr:sp><xdr:nvSpPr><xdr:cNvPr id='1' name='One'/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr/></xdr:sp>\n  \
+         <xdr:clientData/>\n</xdr:oneCellAnchor>"
+    )
+}
+
+type Edit = fn(&mut ooxml_xlsx::Worksheet<'_>) -> ooxml_xlsx::Result<ooxml_xlsx::StructuralEditReport>;
+
+/// (edit, expected from, expected to) for the FROM/TO anchor of the tests above.
+fn moves() -> Vec<(Edit, [u32; 4], [u32; 4])> {
+    vec![
+        (|s| s.insert_rows(0, 2), [2, 21, 3, 22], [6, 61, 7, 62]),
+        (|s| s.insert_rows(1, 2), [2, 21, 3, 22], [6, 61, 7, 62]),
+        (|s| s.insert_cols(0, 3), [5, 21, 1, 22], [9, 61, 5, 62]),
+        (|s| s.delete_rows(0, 1), [2, 21, 0, 22], [6, 61, 4, 62]),
+        (|s| s.delete_cols(0, 2), [0, 21, 1, 22], [4, 61, 5, 62]),
+    ]
+}
+
+#[test]
+fn one_cell_anchor_start_follows_its_cell_and_size_is_kept() {
+    for (edit, from, _) in moves() {
+        let before = book(&one_cell_anchor(FROM), false);
+        let mut wb = Workbook::from_bytes(before.clone()).unwrap();
+        edit(&mut wb.worksheet_mut("Data").unwrap()).unwrap();
+        let after = wb.to_bytes().unwrap();
+        assert_l1_except(&before, &after, &[DATA, DRAWING]);
+        assert_eq!(text(&after, DRAWING), drawing(&one_cell_anchor(from)));
+    }
+}
+
+#[test]
+fn one_cell_edit_as_two_cell_form_moves_both_markers() {
+    for (edit, from, to) in moves() {
+        let before = book(&anchor(" editAs='oneCell'", 1, FROM, TO), false);
+        let mut wb = Workbook::from_bytes(before.clone()).unwrap();
+        edit(&mut wb.worksheet_mut("Data").unwrap()).unwrap();
+        let after = wb.to_bytes().unwrap();
+        assert_l1_except(&before, &after, &[DATA, DRAWING]);
+        assert_eq!(text(&after, DRAWING), drawing(&anchor(" editAs='oneCell'", 1, from, to)));
+    }
+}
+
+#[test]
+fn one_cell_anchor_below_the_edit_is_unchanged() {
+    for shape in [one_cell_anchor(FROM), anchor(" editAs='oneCell'", 1, FROM, TO)] {
+        let before = book(&shape, false);
+        let mut wb = Workbook::from_bytes(before.clone()).unwrap();
+        let mut sheet = wb.worksheet_mut("Data").unwrap();
+        sheet.insert_rows(9, 1).unwrap();
+        sheet.insert_cols(9, 1).unwrap();
+        sheet.delete_rows(9, 1).unwrap();
+        assert_eq!(text(&wb.to_bytes().unwrap(), DRAWING), drawing(&shape));
+    }
+}
+
+#[test]
+fn deleting_the_start_of_a_one_cell_anchor_clamps_it_to_offset_zero() {
+    let before = book(&one_cell_anchor(FROM), false);
+    let mut wb = Workbook::from_bytes(before.clone()).unwrap();
+    let mut sheet = wb.worksheet_mut("Data").unwrap();
+    sheet.delete_rows(0, 3).unwrap();
+    sheet.delete_cols(1, 2).unwrap();
+    let xml = text(&wb.to_bytes().unwrap(), DRAWING);
+    assert_eq!(xml, drawing(&one_cell_anchor([1, 0, 0, 0])));
+}
+
+#[test]
+fn one_cell_refusals_are_byte_identical() {
+    // A two-cell anchor whose start is in a deleted column needs column widths.
+    let shape = anchor(" editAs='oneCell'", 1, FROM, TO);
+    let before = book(&shape, false);
+    let mut wb = Workbook::from_bytes(before.clone()).unwrap();
+    std::assert_matches!(wb.worksheet_mut("Data").unwrap().delete_cols(2, 1),
+        Err(Error::StructureBlocked { part, .. }) if part == DRAWING);
+    assert_eq!(wb.to_bytes().unwrap(), before);
+    // Pushing the end off the sheet is refused as for every anchor.
+    let shape = one_cell_anchor([2, 0, 1_048_575, 0]);
+    let before = book(&shape, false);
+    let mut wb = Workbook::from_bytes(before.clone()).unwrap();
+    std::assert_matches!(wb.worksheet_mut("Data").unwrap().insert_rows(0, 1), Err(Error::ShiftOffSheet { .. }));
+    assert_eq!(wb.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn journal_insert_rows_moves_one_cell_anchors() {
+    use ooxml_xlsx::{Journal, SheetRef};
+    // The Journal needs a styles part, which the hand-built books lack.
+    let mut pkg = Package::from_bytes(Workbook::new().unwrap().to_bytes().unwrap()).unwrap();
+    let shapes = one_cell_anchor(FROM) + &anchor(" editAs='oneCell'", 2, FROM, TO);
+    pkg.add_part(PartNameRequest::Exact(DRAWING.into()), CT, drawing(&shapes).into_bytes()).unwrap();
+    attach(&mut pkg, DATA, DRAWING);
+    let mut j = Journal::from_bytes(pkg.to_bytes().unwrap()).unwrap();
+    j.insert_rows(SheetRef::Index(0), 0, 2).unwrap();
+    let after = j.to_bytes().unwrap();
+    let want = one_cell_anchor([2, 21, 3, 22]) + &anchor(" editAs='oneCell'", 2, [2, 21, 3, 22], [6, 61, 7, 62]);
+    assert_eq!(text(&after, DRAWING), drawing(&want));
 }
