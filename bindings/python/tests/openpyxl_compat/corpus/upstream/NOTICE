@@ -4,7 +4,7 @@ openpyxl documentation examples (corpus/upstream)
 Source: the openpyxl 3.1.5 documentation,
 https://openpyxl.readthedocs.io/en/3.1.5/ (reST sources:
 https://foss.heptapod.net/openpyxl/openpyxl/-/tree/3.1.5/doc), pages tutorial, usage,
-simple_formulae, datetime, styles, editing_worksheets, formula and (M3 DN, u30-u34) defined_names. Each case file names its page,
+simple_formulae, datetime, styles, editing_worksheets, formula and (M3 DN, u30-u34) defined_names and (M3, unit CM) comments. Each case file names its page,
 section and URL in its header comment.
 
 The files are ADAPTED, not verbatim: they save to the path in the OUT environment variable,
@@ -22,8 +22,10 @@ Snippets not vendored
 - simple_formulae: ws.array_formulae / ws.table_formulae (prose only).
 - editing_worksheets: none.
 - defined_names: the prose only. The documentation's snippets are adapted: the f prefix its "Creating a Global Definition" string lacks is added, its undefined `new_range` is replaced by `defn`, the workbooks its sections assume are built in the case, and the "Dynamic Named Ranges" lookup reads a global name (u30-u34).
+- comments: none; u29 turns the prose of "Loading and saving comments" into a script (the page has no
+  code for it).
 
-Not vendored: outside M1 (pages): charts/, images, pivot, validation, worksheet_tables, comments,
+Not vendored: outside M1 (pages): charts/, images, pivot, validation, worksheet_tables,
 rich_text, optimized (write_only), pandas, filters, print_settings, protection, formatting
 (conditional formatting), workbook_custom_doc_props, worksheet_properties.
 

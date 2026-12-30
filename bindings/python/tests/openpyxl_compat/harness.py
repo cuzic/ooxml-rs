@@ -56,9 +56,9 @@ def run_case(py, mode, case, work, inputs):
     return status, out, log, p.stderr.strip()
 
 
-def readback(py, xlsx, work):
+def readback(py, xlsx, work, boxes=False):  # boxes: ADR-0039 M3 CM, a case with BOXES = True compares note box sizes
     j = work / (xlsx.parent.name + "-" + xlsx.stem + ".json")
-    p = sh(py, HERE / "dump.py", xlsx, j)
+    p = sh(py, HERE / "dump.py", xlsx, j, *(["boxes"] if boxes else []))
     if p.returncode:
         return {"$error": p.stderr.strip()[-300:]}
     return json.loads(j.read_text())
@@ -244,7 +244,7 @@ def main():
                 diffs.append((f"record|{i}|{x[0]}", x[1], y[1]))
         if len(ulog) != len(clog):
             diffs.append(("record|length", len(ulog), len(clog)))
-        up, co = readback(a.py, uout, work), readback(a.py, cout, work)
+        up, co = readback(a.py, uout, work, m.get("BOXES")), readback(a.py, cout, work, m.get("BOXES"))
         if "$error" in up or "$error" in co:
             rows.append((case.stem, "fail", f"readback: {up.get('$error') or co.get('$error')}"))
             continue

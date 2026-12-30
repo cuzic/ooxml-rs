@@ -791,6 +791,73 @@ impl Journal {
     }
 }
 
+// ADR-0039 M3 CM
+/// `(author, text, box size in px)` of a note.
+type StoredComment = (String, String, Option<(u32, u32)>);
+
+impl Journal {
+    /// Sets the legacy note of `at` to `text` by `author`, replacing any note there (upstream's
+    /// `cell.comment = Comment(...)`), with a box of `width` by `height` pixels. One call: the
+    /// removal and the addition stay together or neither does. Refused, with the Journal and the
+    /// bytes unchanged: a non-anchor cell of a merged range ([`Error::MergedCell`]), a cell with a
+    /// threaded comment ([`Error::ThreadedComment`]), a size outside 1..=100000.
+    pub fn set_comment(
+        &mut self, sheet: SheetRef<'_>, at: CellIndex, text: &str, author: &str, width: u32, height: u32,
+    ) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        let (merge, had) = self.run(|j| {
+            j.with_sheet(sheet, |w| {
+                let merge = w.merged_ranges().into_iter().find(|m| m.contains(at) && m.first != at);
+                Ok((merge, w.stored_note(at)?.is_some()))
+            })
+        })?;
+        if let Some(m) = merge {
+            return Err(Error::MergedCell { cell: at.to_string(), range: m.to_string() });
+        }
+        let note = crate::Note::new(text).author(author).size(width, height);
+        let range = Some(at.to_string());
+        self.multi_op_call(|j| {
+            if had {
+                j.append(sheet, OpKind::Barrier { range: range.clone(), call: BarrierCall::RemoveNote })?;
+            }
+            j.append(sheet, OpKind::Barrier { range, call: BarrierCall::AddNote(note) })
+        })
+    }
+
+    /// Removes the legacy note of `at`; a no-op without one (upstream's `cell.comment = None`).
+    /// A threaded comment ([`Error::ThreadedComment`]) and a note on a non-anchor cell of a merged
+    /// range ([`Error::MergedCell`]) are refused.
+    pub fn remove_comment(&mut self, sheet: SheetRef<'_>, at: CellIndex) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        let (merge, had) = self.run(|j| {
+            j.with_sheet(sheet, |w| {
+                let merge = w.merged_ranges().into_iter().find(|m| m.contains(at) && m.first != at);
+                Ok((merge, w.stored_note(at)?.is_some()))
+            })
+        })?;
+        if had {
+            // a note on a non-anchor cell (it came from a file) is refused like every write there
+            if let Some(m) = merge {
+                return Err(Error::MergedCell { cell: at.to_string(), range: m.to_string() });
+            }
+            self.append(sheet, OpKind::Barrier { range: Some(at.to_string()), call: BarrierCall::RemoveNote })?;
+        }
+        Ok(())
+    }
+
+    /// The note of `at` as `(author, text, size)`, a threaded comment's fallback note included
+    /// (upstream loads it as a comment); `size` is the box in pixels its VML shape declares.
+    pub fn comment(&mut self, sheet: SheetRef<'_>, at: CellIndex) -> Result<Option<StoredComment>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| {
+            j.with_sheet(sheet, |w| {
+                let Some((author, text)) = w.stored_note(at)? else { return Ok(None) };
+                Ok(Some((author, text, w.note_size(at)?)))
+            })
+        })
+    }
+}
+
 // ADR-0039 M3 DN
 impl Journal {
     /// Removes the name `name` of the scope `sheet` (0-based sheet, `None`: workbook-wide), in one op.
