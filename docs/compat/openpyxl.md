@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=60, known=32, unsupported=0, fail=0 (total 92)
+pass=62, known=33, unsupported=0, fail=0 (total 95)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -77,6 +77,9 @@ pass=60, known=32, unsupported=0, fail=0 (total 92)
 | c66_array_read_anchor | pass |  |
 | c67_array_read_members | pass |  |
 | c68_array_read_data_only | pass |  |
+| c76_array_write_basic | pass |  |
+| c77_array_write_over_constants | known | a constant already in a result cell of an ArrayFormula stays in the file but reads as empty (the array has no cached result until Excel recalculates); upstream  |
+| c78_array_write_anchor_not_first | known | an ArrayFormula whose anchor is not the first cell of its ref is refused (ADR-0039 section 10); upstream writes it as given |
 | u01_tutorial_create_sheets | pass |  |
 | u02_tutorial_cells | pass |  |
 | u03_tutorial_data_storage | pass |  |
@@ -85,7 +88,7 @@ pass=60, known=32, unsupported=0, fail=0 (total 92)
 | u06_tutorial_load | pass |  |
 | u07_usage_tree_data | pass |  |
 | u08_formulae_simple | pass |  |
-| u09_formulae_array | known | compat raises UnsupportedFeatureError: ArrayFormula (ADR section 10) |
+| u09_formulae_array | pass |  |
 | u10_datetime_iso_epoch | known | compat raises UnsupportedFeatureError: iso_dates (ADR section 10) |
 | u11_styles_defaults | known | compat raises UnsupportedFeatureError: Font._b=False (ADR section 10) |
 | u12_styles_cell_styles | pass |  |

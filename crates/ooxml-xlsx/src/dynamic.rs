@@ -255,7 +255,7 @@ impl CellMut<'_, '_> {
         let plan = wb.plan_writes(vec![(
             self.ws.sheet,
             self.at,
-            CellOp::ArrayFormula(text.into(), range, Some(cm), cache),
+            CellOp::ArrayFormula(text, range, Some(cm), cache),
             Extra::default(),
         )])?;
         let mut registry = RegistryPlan::new(&wb.pkg);

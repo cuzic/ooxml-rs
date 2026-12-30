@@ -186,6 +186,7 @@ crate::mutant_env::named_mutant!(Hook, "mutant_hooks.rs", [
     RowDisturbedOrderKept,
     SstDeltaAnyDepth,
     TreeScanIgnoresRowS,
+    ArraySeedCellOnly,
 ]);
 
 thread_local! {

@@ -1089,6 +1089,16 @@ fn apply_barrier(
     }
 }
 
+// ADR-0039 A-write
+/// The range of a logged [`CellCall::ArrayFormula`]: the anchor plus the extent.
+/// Saturating, so an extent past the grid reaches `CellIndex::new`'s refusal.
+pub(crate) fn array_range(at: CellIndex, rows: u32, cols: u32) -> crate::CellRange {
+    crate::CellRange {
+        first: at,
+        last: CellIndex { row: at.row.saturating_add(rows), col: at.col.saturating_add(cols) },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1102,15 +1112,5 @@ mod tests {
         ] {
             assert_eq!(fields(&call), &[Field::Content, Field::Style(StyleGroup::NumFmt)]);
         }
-    }
-}
-
-// ADR-0039 A-write
-/// The range of a logged [`CellCall::ArrayFormula`]: the anchor plus the extent.
-/// Saturating, so an extent past the grid reaches `CellIndex::new`'s refusal.
-pub(crate) fn array_range(at: CellIndex, rows: u32, cols: u32) -> crate::CellRange {
-    crate::CellRange {
-        first: at,
-        last: CellIndex { row: at.row.saturating_add(rows), col: at.col.saturating_add(cols) },
     }
 }

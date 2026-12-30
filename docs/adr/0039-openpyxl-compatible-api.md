@@ -608,7 +608,7 @@ fields; a difference without an entry is a harness `fail`.
 | `wb.save(path)` while a handle is open on the target file (the tutorial's `NamedTemporaryFile` example, u05) | the file is truncated and rewritten in place; the handle reads the new bytes | the file is replaced (temporary file and rename); the handle reads nothing | the native atomic save (ADR-0023); no partial file is ever visible |
 | Upstream documentation examples using features outside M1: `Workbook.template`, `Workbook.iso_dates`, `NamedStyle` (u04, u10, u18) | work | `UnsupportedFeatureError`, nothing changed | § 6 fail closed; candidates for M2 |
 | `ws["E3"] = ArrayFormula("E2:E11", …)` (the anchor is not the ref's first cell) (A-write, c78) | written as given | `RefusedError`, nothing changed | the native array write needs the anchor at the range's first cell |
-| Constants already in the result cells of an `ArrayFormula` (A-write, c77) | stay as constants | stay as stored; they read as the array's cached results until Excel recalculates | the native write does not clear them (ADR-0024, "Three ops" (c)) |
+| Constants already in the result cells of an `ArrayFormula` (A-write, c77) | read back as constants | stay in the file but read as empty (the array has no cached result until Excel recalculates) | the native write does not clear them (ADR-0024, "Three ops" (c)); the Journal masks a result cell whose anchor has no cache |
 | Inputs upstream accepts that Rust refuses (`SharedFormulaMaster`, `ArrayResultCell`, overlapping merges, …) | written | `RefusedError` | ADR-0023 §11.3; counted as **fail** by the harness, not as a known difference, until each is decided |
 
 Not differences (the layer reproduces upstream): `Workbook()`'s first sheet is named `"Sheet"`
