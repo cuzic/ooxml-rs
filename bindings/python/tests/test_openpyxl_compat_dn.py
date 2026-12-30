@@ -112,3 +112,30 @@ def test_a_removed_sheet_cannot_hold_names():
     wb.remove(two)
     with pytest.raises(RefusedError):
         two.defined_names["x"]
+
+
+def test_replacing_a_name_keeps_attributes_the_layer_cannot_read_and_its_position():  # m3
+    import zipfile
+
+    wb = Workbook()
+    for n, c in (("First", "A1"), ("Macro", "A2"), ("Last", "A3")):
+        wb.defined_names[n] = DefinedName(n, attr_text=f"Sheet!${c[0]}${c[1:]}")
+    src = io.BytesIO(_bytes(wb))
+    out = io.BytesIO()
+    with zipfile.ZipFile(src) as zi, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zo:
+        for item in zi.infolist():
+            data = zi.read(item.filename)
+            if item.filename == "xl/workbook.xml":
+                data = data.replace(
+                    b'<definedName name="Macro"', b'<definedName name="Macro" function="1" vbProcedure="1" description="d"'
+                )
+            zo.writestr(item, data)
+    wb2 = load_workbook(io.BytesIO(out.getvalue()))
+    d = wb2.defined_names["Macro"]
+    d.comment = "new note"
+    wb2.defined_names["Macro"] = d
+    with zipfile.ZipFile(io.BytesIO(_bytes(wb2))) as z:
+        xml = z.read("xl/workbook.xml").decode()
+    for kept in ('function="1"', 'vbProcedure="1"', 'description="d"', 'comment="new note"'):
+        assert kept in xml, kept
+    assert xml.index('name="First"') < xml.index('name="Macro"') < xml.index('name="Last"')
