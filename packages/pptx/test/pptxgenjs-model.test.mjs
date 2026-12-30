@@ -645,6 +645,7 @@ test('non-heading tables are refused atomically', async () => {
   }
   unsupported(cell({ margin: [1, 1, 1, 1] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.margin');
   unsupported(cell({ align: 'justify' }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.align');
+  unsupported(cell({ border: null }), undefined, 'rows[0][0].options.border');
   unsupported(cell({ border: { pt: 1, color: '000000' } }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border');
   unsupported(cell({ border: [null, null] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border');
   unsupported(cell({ border: [{ type: 'none' }, null, null, null] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border[0].type');

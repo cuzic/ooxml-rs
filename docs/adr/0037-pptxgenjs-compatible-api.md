@@ -1011,6 +1011,10 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
 
 ### M1 unit 11 (heading table)
 
+- An omitted cell `border` leaves all four edges empty. An explicit
+  `border: null` raises `UNSUPPORTED_OPTION`. Only individual entries
+  in the four-edge array may be `null`.
+
 - `slide.addTable` accepts the one-row heading-table form only: exactly one
   row of `{ text: string, options }` cells with `color`/`margin`/`align`/
   `border` cell options and `x`/`y`/`colW` table options. Anything else is

@@ -261,9 +261,9 @@ function cellMargins(margin, prefix) {
 function cellBorder(border, prefix) {
   const key = prefix + 'border';
   const none = () => ({ left: null, top: null, right: null, bottom: null });
-  if (border === undefined || border === null) return none();
+  if (border === undefined) return none();
   if (!Array.isArray(border)) {
-    if ((typeof border === 'object' && border !== null) || !border) {
+    if (typeof border === 'object' || !border) {
       throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, key, border);
     }
     throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, key, border);
