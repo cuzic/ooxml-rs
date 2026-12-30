@@ -102,13 +102,15 @@ export async function rasterizeSvg(svg, source) {
       image.onerror = () => reject(new Error('image.onerror'));
       image.src = 'data:image/svg+xml;base64,' + btoa(binary);
     });
-    if (image.width + image.height === 0) throw new Error('h/w=0');
+    if (image.width === 0 || image.height === 0) throw new Error('h/w=0');
     const canvas = document.createElement('canvas');
     canvas.width = image.width;
     canvas.height = image.height;
     canvas.getContext('2d').drawImage(image, 0, 0);
     const url = canvas.toDataURL('image/png');
-    return Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), c => c.charCodeAt(0));
+    const png = atob(url.slice(url.indexOf(',') + 1));
+    if (!png.length) throw new Error('empty canvas PNG');
+    return Uint8Array.from(png, c => c.charCodeAt(0));
   } catch (cause) {
     throw failed(source, cause);
   }

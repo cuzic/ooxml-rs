@@ -1849,6 +1849,52 @@ test('addImage svg is rasterized only after the build accepted it, and only with
   assert.deepEqual(Buffer.from(calls[1].media).subarray(-Buffer.from(PNG, 'base64').length), Buffer.from(PNG, 'base64'));
 });
 
+test('addImage svg fallback rejects zero dimensions and empty canvas output before rebuilding', async t => {
+  let width, height, canvases = 0;
+  globalThis.Image = class {
+    set src(value) { this.width = width; this.height = height; this.onload(); }
+  };
+  globalThis.document = { createElement() {
+    canvases++;
+    return { getContext: () => ({ drawImage() {} }), toDataURL: () => 'data:,' };
+  } };
+  t.after(() => { delete globalThis.Image; delete globalThis.document; });
+  for ([width, height] of [[0, 1], [1, 0], [1, 1]]) {
+    const { pres, calls } = mediaFixture();
+    pres.addSlide().addImage({ data: svg });
+    await assert.rejects(pres.write('uint8array'), { code: 'MEDIA_LOAD' });
+    assert.equal(calls.length, 1);
+    assert.equal(canvases, width * height);
+  }
+});
+
+test('addImage svg fallback build errors identify the original SVG', async t => {
+  globalThis.Image = class {
+    width = 1; height = 1;
+    set src(value) { this.onload(); }
+  };
+  globalThis.document = { createElement: () => ({
+    getContext: () => ({ drawImage() {} }), toDataURL: () => 'data:image/png;base64,' + PNG,
+  }) };
+  t.after(() => { delete globalThis.Image; delete globalThis.document; });
+  for (const [field, code] of [['kind', 'MediaKindMismatch'], ['len', 'ValueOutOfRange']]) {
+    const path = '/media/1/' + field;
+    let builds = 0;
+    const PptxGenJS = createPptxGenJS({
+      blankDeckInfo,
+      build() {
+        if (++builds === 2) throw { code, path, message: 'refused' };
+        return Uint8Array.of(1);
+      },
+    }, () => new Date(0));
+    const pres = new PptxGenJS();
+    pres.addSlide().addImage({ data: svg });
+    await assert.rejects(pres.write('uint8array'), {
+      code: 'BUILD', rustCode: code, path, source: 'data:' + svg.split(',')[1].slice(0, 32),
+    });
+  }
+});
+
 test('addImage svg keeps IMG_BROKEN without a DOM (Node)', async () => {
   const { pres, calls, last } = mediaFixture();
   pres.addSlide().addImage({ data: svg });

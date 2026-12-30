@@ -1457,7 +1457,9 @@ Unit 10 refused these; this unit supports them (owner decision 2026-12-30: SVG f
 - **SVG fallback** (`src/gen-media.ts:136-190`): one SVG is two media items, the SVG and a PNG. Node keeps upstream's fixed
   `IMG_BROKEN` (`src/core-enums.ts:767`, 100×119, copied to `img-broken.mjs`). With a DOM (`document` and `Image`) the SVG is drawn on a canvas at its own size
   (`createSvgPngPreview`). **Order**: the build runs first with `IMG_BROKEN`, so Rust's SVG checks decide before anything is rasterized;
-  only an accepted build is followed by the rasterization and a second build. A zero-size or tainted canvas rejects the write with `MEDIA_LOAD`.
+  only an accepted build is followed by the rasterization and a second build. Either zero dimension, a tainted canvas or an empty PNG
+  rejects the write with `MEDIA_LOAD` before the second build. A Rust refusal of the fallback retains its `BUILD` error
+  and media pointer, with `source` identifying the original SVG.
   No option takes a caller-supplied PNG.
 - **sizing** (`src/gen-xml.ts:46-78,593-601`): upstream takes the object's own `w`/`h` as the image size (it never reads the file), the box defaults to that size,
   the extent becomes the box and `x`/`y` stay. `cover`, `contain` and `crop` use upstream's formulas verbatim (rounded per edge). A falsy `type` records nothing.

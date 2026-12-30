@@ -492,7 +492,10 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
               const error = buildError(cause);
               // Name the image behind a `/media/N` path (path, or the data URI's head).
               const n = /^\/media\/(\d+)/.exec(error.path ?? '')?.[1];
-              if (n !== undefined && entries[n]) error.source = entries[n].path ?? 'data:' + entries[n].data.slice(0, 32);
+              if (n !== undefined && entries[n]) {
+                const source = entries[entries[n].of ?? n];
+                error.source = source.path ?? 'data:' + source.data.slice(0, 32);
+              }
               throw error;
             }
           };
