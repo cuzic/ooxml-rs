@@ -748,3 +748,25 @@ test('M2 empty linked cells validate against the loaded deck', async () => {
     assert.deepEqual(base, copy);
   }
 });
+
+test('demo table color constants and dashed horizontal edges reach XML', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const pptx = new PptxGenJS();
+  pptx.addSlide().addTable([['Borders 2!']], {
+    fill: pptx.SchemeColor.background2, color: pptx.colors.TEXT2,
+    border: [{ type: 'dash', color: pptx.colors.ACCENT1, pt: 2 }, null,
+      { type: 'dash', color: pptx.colors.ACCENT6, pt: 5 }, null],
+  });
+  const zip = new PizZip(await pptx.write({ outputType: 'uint8array' }));
+  const xml = zip.file('ppt/slides/slide1.xml').asText();
+  assert.match(xml, /<a:rPr[^>]*><a:solidFill><a:schemeClr val="tx2"/);
+  assert.match(xml, /<a:solidFill><a:schemeClr val="bg2"[^]*?<\/a:tcPr>/);
+  for (const [side, width, color] of [['T', 25400, 'accent1'], ['B', 63500, 'accent6']]) {
+    const line = xml.split('<a:ln' + side)[1].split('</a:ln' + side + '>')[0];
+    assert.ok(line.includes('w="' + width + '"'));
+    assert.ok(line.includes('<a:schemeClr val="' + color + '"'));
+    assert.match(line, /<a:prstDash val="sysDash"/);
+  }
+  assert.match(xml, /<a:lnL><a:noFill\/><\/a:lnL>/);
+  assert.match(xml, /<a:lnR><a:noFill\/><\/a:lnR>/);
+});

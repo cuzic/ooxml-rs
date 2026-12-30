@@ -637,6 +637,7 @@ fn table_refusals() {
     table_change(&format!("{TABLE}/rowHeights/0"), json!(-1), "ValueOutOfRange");
     table_change(&format!("{TABLE}/margins"), json!(0), "InvalidPlan");
     table_change(&format!("{cell}/margins/0"), json!(2147483648i64), "ValueOutOfRange");
+    table_change(&format!("{cell}/borders/bottom/dash"), json!("dot"), "InvalidPlan");
     table_change(&format!("{cell}/borders/bottom/w"), json!(20116801), "ValueOutOfRange");
     table_change(&format!("{cell}/borders/bottom/w"), json!(-1), "ValueOutOfRange");
     table_change(&format!("{TABLE}/rect"), json!([0, 0, 1, 1]), "InvalidPlan");

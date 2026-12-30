@@ -940,3 +940,10 @@ used unless the owner decides otherwise.
   `dml-main.xsd` `ST_DrawingElementId` (`unsignedInt`, the type of
   `cNvPr@id`); ECMA-376 Part 2 (OPC: part names, content types,
   relationships).
+
+### Post-acceptance note — ADR-0037 M2 unit 1
+
+The table writer (ADR-0013 §3) adds `Line::SysDash { width, color }` for
+table borders. It applies the same width and color checks as `Line::Solid`
+and writes `a:prstDash val="sysDash"` after the fill. Exhaustive matches on
+the public enum must handle the new variant.

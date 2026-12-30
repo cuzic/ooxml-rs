@@ -1963,6 +1963,16 @@
     "BorderLine": {
       "type": "object",
       "properties": {
+        "dash": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BorderDash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "w": {
           "$ref": "#/$defs/Number_0_20116800"
         },
@@ -1974,6 +1984,12 @@
       "required": [
         "w",
         "solid"
+      ]
+    },
+    "BorderDash": {
+      "type": "string",
+      "enum": [
+        "sysDash"
       ]
     },
     "Number_1_1000": {

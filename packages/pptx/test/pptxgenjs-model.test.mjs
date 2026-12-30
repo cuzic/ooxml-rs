@@ -12,7 +12,7 @@ import { createPptxGenJS, PptxGenJSCompatError } from '../src/pptxgenjs/index.mj
 const color = { rgb: true, scheme: true, alpha: true };
 const link = { url: true, slide: true, tooltip: true };
 const run = { text: true, sz: true, b: true, i: true, u: true, font: true, color, link };
-const borderLine = { w: true, solid: color };
+const borderLine = { w: true, solid: color, dash: true };
 const tableCell = {
   anchor: true, fill: color, colspan: true, rowspan: true,
   paragraphs: [{ align: true, level: true, marL: true, indent: true, runs: [run],
@@ -2359,4 +2359,19 @@ test('M2 physical cell budget and run validation precede recording', async () =>
       refusal('INVALID_VALUE', 'slide.addTable', 'rows[0][0].text[0].options.' + key));
   }
   assert.deepEqual(await plan(), before);
+});
+
+test('table scheme constants and dashed defaults', async () => {
+  const { pres, plan } = fixture();
+  assert.equal(pres.colors.TEXT2, 'tx2');
+  assert.equal(pres.SchemeColor.background2, 'bg2');
+  for (let i = 1; i <= 6; i++) assert.equal(pres.colors['ACCENT' + i], 'accent' + i);
+  pres.addSlide().addTable([['Borders 2!']], {
+    border: [{ type: 'dash', color: pres.colors.ACCENT2, pt: 2 }, null, { type: 'dash', pt: 5 }, null],
+  });
+  const { borders } = (await plan()).slides[0].objects[0].rows[0].cells[0];
+  assert.deepEqual(borders.top, { w: 25400, solid: { scheme: 'accent2' }, dash: 'sysDash' });
+  assert.equal(borders.bottom.dash, 'sysDash');
+  assert.equal(borders.left, null);
+  assert.equal(borders.right, null);
 });

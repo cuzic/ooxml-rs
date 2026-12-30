@@ -123,21 +123,21 @@ export interface SlideNumberOptions {
   readonly valign?: 'top' | 'middle' | 'bottom';
 }
 export interface TableBorder {
-  type?: 'solid' | 'none';
+  type?: 'solid' | 'none' | 'dash';
   pt?: number | string;
   color?: string;
 }
 interface TableFont extends Omit<Style, 'align' | 'transparency'> {
   hyperlink?: HyperlinkOptions;
 }
-interface TableFormat extends TableFont {
+interface TableFormat<B = TableBorder> extends TableFont {
   fill?: string | { color: string; transparency?: number };
   valign?: 'top' | 'middle' | 'center' | 'bottom' | 'btm' | 'c' | 'm';
   margin?: number | [number, number, number, number];
   align?: Style['align'];
-  border?: TableBorder | [TableBorder | null | 0, TableBorder | null | 0, TableBorder | null | 0, TableBorder | null | 0];
+  border?: B | [B | null | 0, B | null | 0, B | null | 0, B | null | 0];
 }
-export interface TableCellOptions extends TableFormat {
+export interface TableCellOptions extends TableFormat<TableBorder & { type?: 'solid' | 'none' }> {
   colspan?: number;
   rowspan?: number;
 }
@@ -189,6 +189,12 @@ export default class PptxGenJS {
   company: string;
   subject: string;
   revision: string;
+  readonly SchemeColor: Readonly<{
+    text1: 'tx1'; text2: 'tx2'; background1: 'bg1'; background2: 'bg2';
+    accent1: 'accent1'; accent2: 'accent2'; accent3: 'accent3';
+    accent4: 'accent4'; accent5: 'accent5'; accent6: 'accent6';
+  }>;
+  readonly colors: { readonly [K in keyof PptxGenJS['SchemeColor'] as Uppercase<K>]: PptxGenJS['SchemeColor'][K] };
   readonly ShapeType: Readonly<Record<string, string>>;
   defineSlideMaster(options: {
     title: string;

@@ -442,6 +442,7 @@ fn same_border(a: &Option<BorderLine>, b: &Option<BorderLine>) -> bool {
         (None, None) => true,
         (Some(x), Some(y)) => {
             x.w.0 == y.w.0
+                && x.dash.is_some() == y.dash.is_some()
                 && match (&x.solid.rgb, &y.solid.rgb, x.solid.scheme, y.solid.scheme) {
                     (Some(r), Some(s), None, None) => r.eq_ignore_ascii_case(s),
                     (None, None, Some(p), Some(q)) => p.0 == q.0,

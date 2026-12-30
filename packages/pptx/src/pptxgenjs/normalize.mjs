@@ -563,7 +563,9 @@ function cellBorder(border, prefix) {
     }
     const { pt, color: ink, type } = options(tableApi, item, 'tableBorder', path + '.');
     if (type === 'none') continue;
-    if (type !== undefined && type !== 'solid') throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, path + '.type', type);
+    // src/gen-xml.ts:349-358. Only the table default accepts dash in M2.
+    const dashed = prefix === '' && type === 'dash';
+    if (!dashed && type !== undefined && type !== 'solid') throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, path + '.type', type);
     // src/gen-objects.ts:810. The §5 exception: a pt that is not a number
     // (the demos pass "1") becomes the 1 pt default whatever its value.
     let w = 12700;
@@ -573,6 +575,7 @@ function cellBorder(border, prefix) {
       check(w <= 20116800, tableApi, path + '.pt', pt);
     }
     out[side] = { w, solid: color(ink === undefined ? '666666' : ink, tableApi, path + '.') };
+    if (dashed) out[side].dash = 'sysDash';
   }
   return out;
 }
@@ -647,7 +650,7 @@ function tableCell(input, base, defaults) {
 
 function sameBorder(a, b) {
   if (a === null || b === null) return a === b;
-  if (a.w !== b.w) return false;
+  if (a.w !== b.w || a.dash !== b.dash) return false;
   const [x, y] = [a.solid, b.solid];
   if (x.rgb !== undefined || y.rgb !== undefined) return x.rgb === y.rgb;
   return x.scheme === y.scheme;

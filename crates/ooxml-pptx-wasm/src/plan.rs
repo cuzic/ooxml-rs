@@ -713,7 +713,16 @@ pub struct CellBorders {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub enum BorderDash {
+    #[serde(rename = "sysDash")]
+    SysDash,
+}
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BorderLine {
+    pub dash: Option<BorderDash>,
     pub w: Number<0, 20_116_800>,
     pub solid: Color,
 }
@@ -724,7 +733,11 @@ impl BorderLine {
     pub fn line(&self, path: &str) -> Result<ooxml_pptx::Line> {
         let solid = format!("{path}/solid");
         let color = self.solid.table_color(&solid)?;
-        Ok(ooxml_pptx::Line::Solid { width: self.w.0, color })
+        let width = self.w.0;
+        Ok(match self.dash {
+            Some(BorderDash::SysDash) => ooxml_pptx::Line::SysDash { width, color },
+            None => ooxml_pptx::Line::Solid { width, color },
+        })
     }
 }
 

@@ -1592,8 +1592,13 @@ Rust checks the compact grid independently and reports `InvalidPlan`,
 Slide links use the completed deck, including forward targets.
 
 Known differences include strict array lengths and span bounds, the M1
-shared-edge check between adjacent entries in the same row, and solid or
-absent cell borders only. Top and bottom borders are independent across
+shared-edge check between adjacent entries in the same row (including dash pattern),
+and solid or absent borders for cell-specific overrides. Top and bottom borders are independent across
 rows via `set_cell_edge`. Merged cells use the public writer's canonical
 merge markup. Table-level italic and hyperlink also serve as defaults in
 this facade, extending the inheritance list in src/gen-xml.ts:302-304.
+
+The presentation exposes frozen `colors` and `SchemeColor` maps for the ten
+theme tokens. Table-level `type: "dash"` passes through each inherited edge
+as optional `dash: "sysDash"` (src/gen-xml.ts:357). Other plan dash strings
+raise `InvalidPlan`. Omission preserves the solid heading border format.
