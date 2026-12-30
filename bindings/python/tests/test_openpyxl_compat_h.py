@@ -202,3 +202,15 @@ def test_malformed_ref_elsewhere_does_not_break_reads():  # n1
             zo.writestr(n, d)
     ws = load_workbook(io.BytesIO(out.getvalue())).active
     assert ws["A1"].hyperlink.target == "https://example.com/a"
+
+
+@pytest.mark.parametrize("bad", ["#", "#Sheet 2!A1"])
+def test_unparsable_hash_target_is_invalid_input_and_changes_nothing(bad):  # § 10
+    from ooxml_rs import InvalidInputError
+
+    wb = Workbook()
+    ws = wb.active
+    before = _bytes(wb)
+    with pytest.raises(InvalidInputError):
+        ws["A1"].hyperlink = bad
+    assert _bytes(wb) == before

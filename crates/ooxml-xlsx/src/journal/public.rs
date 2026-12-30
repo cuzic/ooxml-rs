@@ -802,9 +802,14 @@ impl Journal {
     ) -> Result<()> {
         let sheet = self.resolve(sheet)?;
         let empty = self.run(|j| {
-            j.with_sheet(sheet, |w| match w.cell(cell.row, cell.col)? {
-                None => Ok(true),
-                Some(c) => Ok(matches!(c.value()?, crate::CellValue::Empty) && c.formula().is_none()),
+            j.with_sheet(sheet, |w| {
+                use ooxml_core::ElementSpec as _;
+                // a cell with any `<f>` (shared, array anchor, data table) is not empty
+                match w.cell(cell.row, cell.col)? {
+                    None => Ok(true),
+                    Some(c) => Ok(matches!(c.value()?, crate::CellValue::Empty)
+                        && !c.raw().elements().any(|e| e.is(ooxml_schema::sml::CellFormula::QNAME))),
+                }
             })
         })?;
         let text = empty.then(|| {
@@ -922,6 +927,32 @@ mod m3_h_tests {
         let r = format!("{:?}", j.read_range(s, CellRange::parse("B1:B2").unwrap(), &ReadOptions::default()).unwrap());
         assert!(!r.contains("https://a.example/"), "{r}");
         assert!(r.contains("custom"), "{r}");
+    }
+
+    // B1-r2: shared master and member and an array anchor (no cached values) keep their formulas
+    #[test]
+    fn shared_and_array_formula_cells_are_not_filled() {
+        let s1 = r#"<dimension ref="A1:D3"/><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="shared" ref="B1:B3" si="0">A1*2</f></c><c r="D1"><f t="array" ref="D1:D2">A1+1</f></c></row><row r="2"><c r="B2"><f t="shared" si="0"/></c></row><row r="3"><c r="B3"><f t="shared" si="0"/></c></row></sheetData>"#;
+        let base = crate::journal::tests::fixtures::package(&[("Sheet1", s1.to_owned())], &[], None, &crate::journal::tests::fixtures::custom_styles(false));
+        let mut j = Journal::from_bytes(base).unwrap();
+        let s = SheetRef::Index(0);
+        for a in ["B1", "B2", "D1"] {
+            j.set_hyperlink(s, at(a), &url("https://a.example/"), None, None, None).unwrap();
+        }
+        assert_eq!(j.hyperlinks(s).unwrap().len(), 3);
+        let r = format!("{:?}", j.read_range(s, CellRange::parse("B1:D3").unwrap(), &ReadOptions::default()).unwrap());
+        assert!(!r.contains("https://a.example/"), "{r}");
+        let saved = j.to_bytes().unwrap();
+        let z = zip_sheet(&saved);
+        assert!(z.contains(r#"t="shared" ref="B1:B3" si="0""#) && z.contains(r#"t="array" ref="D1:D2""#), "{z}");
+    }
+
+    fn zip_sheet(bytes: &[u8]) -> String {
+        use std::io::Read;
+        let mut a = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut s = String::new();
+        a.by_name("xl/worksheets/sheet1.xml").unwrap().read_to_string(&mut s).unwrap();
+        s
     }
 
     #[test]
