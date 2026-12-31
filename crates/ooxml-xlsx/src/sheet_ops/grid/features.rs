@@ -813,6 +813,8 @@ impl Planner<'_, '_> {
                 let Some(after) = self.rewrite_move(row.id, local, before, own, false, intersection)? else {
                     return Ok(Rewrite::Keep);
                 };
+                // (L30, L48) `Planner::add` also refuses an element with no typed lens, so this duplicates it;
+                // a future `elements!` entry for `controlPr` or `cx:f` leaves this branch the only guard
                 if row.move_rule() == MoveRule::Refuse {
                     return Err(self.blocked(local));
                 }

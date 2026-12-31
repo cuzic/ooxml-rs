@@ -322,6 +322,13 @@ impl Workbook {
         self.on_sheet(py, &sheet, |j| j.delete_cols(sheet.as_ref(), at, count))
     }
 
+    /// ADR-0041 D4: moves the cells of `range` (an A1 range) by `rows` and `cols`.
+    fn move_range(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, range: &str, rows: i32, cols: i32, translate: bool) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let range = CellRange::parse(range).map_err(|e| convert(py, e, None, None))?;
+        self.on_sheet(py, &sheet, |j| j.move_range(sheet.as_ref(), range, rows, cols, translate))
+    }
+
     /// The defined names, as stored.
     fn defined_names<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
         let types = Types::new(py)?;
