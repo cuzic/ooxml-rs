@@ -246,18 +246,6 @@ def test_touched_rectangles_after_a_move_are_taller_than_one_row():  # PR 909 M2
         assert ours == upstream, steps.__name__
 
 
-def _stale_edge_row(ws):
-    """True when the native stored extent ends in a row whose cells a delete removed (the `<row>` stays: see the PR 915 open question)."""
-    native = ws._wb._native
-    rng = native.used_range(ws._name, "stored")
-    if not rng:
-        return False
-    from ooxml_rs.openpyxl.utils import range_boundaries
-
-    _, r1, _, r2 = range_boundaries(rng)
-    return any(all(v is None for v in native.read_range(ws._name, f"A{r}:AZ{r}")[0]) for r in (r1, r2))
-
-
 def test_random_moves_and_appends_match_upstream():  # PR 909 M2, M3: openpyxl 3.1.5 as the oracle (insert_rows has its own differences: n3, and is in the probes above)
     import random
 
@@ -267,7 +255,6 @@ def test_random_moves_and_appends_match_upstream():  # PR 909 M2, M3: openpyxl 3
 
     rng = random.Random(909)
     for _ in range(400):
-        stale = False
         pair = [m.Workbook().active for m in (compat, openpyxl)]
         for step in range(15):
             kind = rng.choice(["touch", "set", "slice", "append", "move", "move", "move", "setmove", "insrows", "delrows", "inscols", "delcols"])
@@ -293,9 +280,6 @@ def test_random_moves_and_appends_match_upstream():  # PR 909 M2, M3: openpyxl 3
                 elif kind in ("insrows", "delrows", "inscols", "delcols"):  # #915: the cells upstream moves, fills and drops
                     getattr(ws, {"insrows": "insert_rows", "delrows": "delete_rows", "inscols": "insert_cols", "delcols": "delete_cols"}[kind])(at, amount)
             ours, upstream = pair
-            if _stale_edge_row(ours):  # a native difference outside this layer; the rest of the trial is not comparable
-                stale = True
-                break
             where = (kind, r, c, r2, c2, dr, dc, at, amount)
             assert (ours.min_row, ours.max_row, ours.min_column, ours.max_column, ours.dimensions) == (
                 upstream.min_row, upstream.max_row, upstream.min_column, upstream.max_column, upstream.dimensions,
@@ -304,8 +288,6 @@ def test_random_moves_and_appends_match_upstream():  # PR 909 M2, M3: openpyxl 3
             cr = ours._current_row  # #914: _high holds every touched rectangle below _current_row (and nothing else)
             assert sorted(h for h in ours._high if h[2] > cr) == sorted(h for h in ours._touched if h[2] > cr), where
             assert set(ours._high) <= set(ours._touched), where
-        if stale:
-            continue
         for ws in pair:
             ws.append(["end"])
         rows = [next(i for i, v in enumerate(w.iter_rows(min_col=1, max_col=1, values_only=True), 1) if v[0] == "end") for w in pair]
@@ -343,7 +325,6 @@ def test_insert_delete_track_touched_cells_like_upstream():  # #915: each reprod
         assert got[0] == got[1], steps.__name__
 
 
-@pytest.mark.xfail(strict=True, reason="#915: the native stored extent keeps the `<row>` a delete emptied (B3:B8, upstream B3:B3); needs a Rust change")
 def test_delete_cols_leaves_no_stale_rows():
     import openpyxl
 
