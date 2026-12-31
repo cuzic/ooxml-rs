@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   AlignmentType, convertInchesToTwip, convertMillimetersToTwip, Document, DocxJSCompatError, HeadingLevel,
+  Bookmark, ExternalHyperlink, InternalHyperlink, PageReference, SequentialIdentifier,
   PageBreak, Paragraph, Tab, TextRun, UnderlineType, PageOrientation, LineRuleType, SectionType,
   BorderStyle, ShadingType, TabStopType, LeaderType, TabStopPosition, TableOfContents, StyleLevel,
 } from '../src/docxjs/index.mjs';
@@ -262,7 +263,7 @@ test('options outside the contract are UNSUPPORTED_OPTION and record nothing (AD
 
 test('every contracted option is accepted and every other key refused', () => {
   const ok = {
-    Document: { styles: { default: {} }, title: 't', subject: 's', creator: 'c', keywords: 'k', description: 'd', lastModifiedBy: 'l', sections: [{ children: [] }] },
+    Document: { styles: { default: {} }, features: {}, title: 't', subject: 's', creator: 'c', keywords: 'k', description: 'd', lastModifiedBy: 'l', sections: [{ children: [] }] },
     Paragraph: { text: 'x', children: [], heading: 'Heading1', style: 's', alignment: 'left', spacing: {}, indent: {}, keepNext: true, keepLines: true, pageBreakBefore: true,
       border: {}, shading: {}, tabStops: [], leftTabStop: 1, rightTabStop: 2, outlineLevel: 0, widowControl: true, bidirectional: false, thematicBreak: false },
     TextRun: { text: 'x', children: ['x'], break: 1, bold: true, italics: true, underline: {}, strike: true, color: 'auto', size: 2, font: 'F', highlight: 'red',
@@ -275,6 +276,19 @@ test('every contracted option is accepted and every other key refused', () => {
     new classes[name](options);
     refused(() => new classes[name]({ ...options, zzz: 1 }), 'UNSUPPORTED_OPTION', 'zzz');
   }
+  const run = [new TextRun('x')];
+  const links = {
+    ExternalHyperlink: [{ children: run, link: 'https://a.b' }, o => new ExternalHyperlink(o)],
+    InternalHyperlink: [{ children: run, anchor: 'a' }, o => new InternalHyperlink(o)],
+    Bookmark: [{ id: 'a', children: run }, o => new Bookmark(o)],
+    PageReference: [{ hyperlink: true }, o => new PageReference('a', o)],
+  };
+  for (const [name, [options, make]] of Object.entries(links)) {
+    assert.deepEqual(Object.keys(options).sort(), [...CONTRACTS[name]].sort(), name);
+    make(options);
+    refused(() => make({ ...options, zzz: 1 }), 'UNSUPPORTED_OPTION', 'zzz');
+  }
+  assert.deepEqual(CONTRACTS['Document.features'], ['updateFields']);
 });
 
 test('the generated contract table matches the code (--check)', () => {
@@ -343,6 +357,79 @@ test('m4: values upstream accepts through JS coercion are accepted', () => {
   assert.deepEqual([page({ orientation: null }).orient, page({ orientation: null }).w], ['portrait', 11906]);
   // still refused (known differences): upstream writes a val-less `w:b` for null
   refused(() => new TextRun({ text: 'x', bold: null }), 'INVALID_VALUE', 'bold');
+});
+
+// ---- du10: links, bookmarks, PAGEREF and SEQ
+
+test('hyperlinks, bookmarks and fields become plan inlines (links/hyperlink.ts:191-240, bookmark.ts:60-72, pageref.ts:70-82, sequential-identifier.ts:52-58)', () => {
+  const [p] = body([new Paragraph({
+    children: [
+      new Bookmark({ id: 'top', children: [new TextRun('a'), new Bookmark({ id: 'in', children: [new TextRun({ text: 'b', break: 2 })] })] }),
+      new ExternalHyperlink({ link: 'https://example.com/#x', children: [new TextRun({ text: 'site', bold: true })] }),
+      new InternalHyperlink({ anchor: 'in', children: [new TextRun('go')] }),
+      new PageReference('top', { hyperlink: true }),
+      new PageReference('in'),
+      new SequentialIdentifier('Figure'),
+    ],
+  })]);
+  assert.deepEqual(p.inlines, [
+    { kind: 'bookmark', name: 'top', inlines: [
+      { kind: 'run', text: 'a' },
+      { kind: 'bookmark', name: 'in', inlines: [{ kind: 'break', type: 'line' }, { kind: 'break', type: 'line' }, { kind: 'run', text: 'b' }] },
+    ] },
+    { kind: 'hyperlink', url: 'https://example.com/#x', inlines: [{ kind: 'run', text: 'site', rPr: { b: true, bCs: true } }] },
+    { kind: 'hyperlink', anchor: 'in', inlines: [{ kind: 'run', text: 'go' }] },
+    { kind: 'field', field: 'pageRef', bookmark: 'top', hyperlink: true },
+    { kind: 'field', field: 'pageRef', bookmark: 'in' },
+    { kind: 'field', field: 'seq', identifier: 'Figure' },
+  ]);
+});
+
+test('link option rules: unknown options, wrong types and shapes ooxml-docx cannot write are refused', () => {
+  const run = () => new TextRun('x');
+  refused(() => new ExternalHyperlink({ link: 'https://a.b', children: [run()], tooltip: 't' }), 'UNSUPPORTED_OPTION', 'tooltip');
+  refused(() => new InternalHyperlink({ anchor: 'a', children: [run()], tooltip: 't' }), 'UNSUPPORTED_OPTION', 'tooltip');
+  refused(() => new ExternalHyperlink({ link: 5, children: [run()] }), 'INVALID_VALUE', 'link');
+  refused(() => new ExternalHyperlink({ link: '', children: [run()] }), 'INVALID_VALUE', 'link');
+  refused(() => new InternalHyperlink({ children: [run()] }), 'INVALID_VALUE', 'anchor');
+  refused(() => new ExternalHyperlink({ link: 'https://a.b' }), 'INVALID_VALUE', 'children');
+  // one run only
+  refused(() => new ExternalHyperlink({ link: 'https://a.b', children: [run(), run()] }), 'UNSUPPORTED_OPTION', 'children');
+  refused(() => new ExternalHyperlink({ link: 'https://a.b', children: [] }), 'UNSUPPORTED_OPTION', 'children');
+  refused(() => new ExternalHyperlink({ link: 'https://a.b', children: [new TextRun({ text: 'x', break: 1 })] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new ExternalHyperlink({ link: 'https://a.b', children: [new PageBreak()] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new ExternalHyperlink({ link: 'https://a.b', children: [new Bookmark({ id: 'b', children: [run()] })] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  // m5: a bookmark around a link is refused here (Rust would say UnsupportedContext)
+  refused(() => new Bookmark({ id: 'b', children: [new ExternalHyperlink({ link: 'https://a.b', children: [run()] })] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Bookmark({ id: 'b', children: [new Bookmark({ id: 'c', children: [new InternalHyperlink({ anchor: 'a', children: [run()] })] })] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Bookmark({ id: '', children: [run()] }), 'INVALID_VALUE', 'id');
+  refused(() => new Bookmark({ id: 'b' }), 'INVALID_VALUE', 'children');
+  refused(() => new Bookmark({ id: 'b', children: [{}] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Bookmark({ id: 'b', children: [], name: 'x' }), 'UNSUPPORTED_OPTION', 'name');
+  refused(() => new PageReference('b', { useRelativePosition: true }), 'UNSUPPORTED_OPTION', 'useRelativePosition');
+  refused(() => new PageReference('b', { hyperlink: 1 }), 'INVALID_VALUE', 'hyperlink');
+  refused(() => new PageReference(5), 'INVALID_VALUE', 'bookmarkId');
+  refused(() => new SequentialIdentifier(''), 'INVALID_VALUE', 'identifier');
+  refused(() => new SequentialIdentifier(), 'INVALID_VALUE', 'identifier');
+  assert.doesNotThrow(() => new PageReference('b', { hyperlink: false }));
+});
+
+test('a break inside a bookmark counts toward the document total and expands at depth', () => {
+  const nest = (n, inner) => { let c = inner; for (let i = 0; i < n; i++) c = new Bookmark({ id: 'b' + i, children: [c] }); return c; };
+  const six = Array.from({ length: 6 }, () => nest(1, new TextRun({ text: 'a', break: 100_000 })));
+  refused(() => body([new Paragraph({ children: six })]), 'INVALID_VALUE', 'break');
+  assert.equal(body([new Paragraph({ children: [nest(3, new TextRun({ text: 'a', break: 2 }))] })])[0].inlines[0].inlines[0].inlines[0].inlines.length, 3);
+});
+
+test('features.updateFields: only updateFields, boolean, and only true reaches the plan (file.ts:279)', () => {
+  const p = f => plan(new Document({ sections: [{ children: [] }], ...(f === undefined ? {} : { features: f }) }));
+  assert.deepEqual(p({ updateFields: true }).settings, { updateFields: true });
+  assert.equal(p({ updateFields: false }).settings, undefined); // known difference: upstream writes val=false
+  assert.equal(p({}).settings, undefined);
+  assert.equal(p().settings, undefined);
+  refused(() => new Document({ sections: [{ children: [] }], features: { trackRevisions: true } }), 'UNSUPPORTED_OPTION', 'features.trackRevisions');
+  refused(() => new Document({ sections: [{ children: [] }], features: { updateFields: 1 } }), 'INVALID_VALUE', 'features.updateFields');
+  refused(() => new Document({ sections: [{ children: [] }], features: null }), 'INVALID_VALUE', 'features');
 });
 
 // ---- du4 (ADR-0038 M1 unit 4): run and paragraph formats. Upstream lines are for ~/ref/docx-9.21.0/src/file.

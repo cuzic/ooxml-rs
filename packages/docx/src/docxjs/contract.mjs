@@ -21,6 +21,7 @@ const margin = ['top', 'right', 'bottom', 'left', 'header', 'footer', 'gutter'];
 
 // Keys are the option objects a class reads; a value is the list of option keys it accepts.
 export const CONTRACTS = {
+  'Document.features': ['updateFields'],
   TableOfContents: [
     'captionLabel', 'entriesFromBookmark', 'captionLabelIncludingNumbers', 'sequenceAndPageNumbersSeparator',
     'tcFieldIdentifier', 'hyperlink', 'tcFieldLevelRange', 'pageNumbersEntryLevelsRange', 'headingStyleRange',
@@ -30,7 +31,7 @@ export const CONTRACTS = {
   ],
   StyleLevel: ['styleName', 'level'],
   'TableOfContents.cachedEntries': ['title', 'level', 'page', 'href'],
-  Document: ['styles', 'sections', 'title', 'subject', 'creator', 'keywords', 'description', 'lastModifiedBy'],
+  Document: ['styles', 'sections', 'features', 'title', 'subject', 'creator', 'keywords', 'description', 'lastModifiedBy'],
   styles: ['default', 'paragraphStyles', 'characterStyles'],
   'styles.default': ['document', 'title', 'heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'heading6',
     'strong', 'listParagraph', 'caption', 'bibliography', 'hyperlink', 'footnoteReference', 'footnoteText',
@@ -63,6 +64,12 @@ export const CONTRACTS = {
   'TextRun.font': ['ascii', 'hAnsi', 'eastAsia', 'cs'],
   Tab: [],
   PageBreak: [],
+  // links/hyperlink.ts:33-61 (`tooltip` has no ooxml-docx API: refused)
+  ExternalHyperlink: ['children', 'link'],
+  InternalHyperlink: ['children', 'anchor'],
+  Bookmark: ['id', 'children'],
+  // links/pageref.ts:22-37 (`useRelativePosition`, the \\p switch, has no ooxml-docx API: refused)
+  PageReference: ['hyperlink'],
 };
 
 const character = ['name', 'basedOn', 'next', 'link', 'quickFormat', 'run'];

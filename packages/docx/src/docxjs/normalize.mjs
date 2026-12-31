@@ -234,6 +234,64 @@ function indent(input, api) {
   return out;
 }
 
+// links/hyperlink.ts:132-165 (ConcreteHyperlink: children are pushed as they are). ooxml-docx writes a hyperlink around one
+// run's text, so the children must come to exactly one run (`ooxml-docx` has no hyperlink with several runs).
+function hyperlinkRun(children, api) {
+  check(Array.isArray(children), api, 'children', children);
+  const found = [];
+  for (const [i, child] of children.entries()) {
+    const rec = records.get(child);
+    if (rec?.kind !== 'runs' || rec.inlines.some(x => x.kind !== 'run')) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children[' + i + ']', child);
+    found.push(...rec.inlines);
+  }
+  if (found.length !== 1) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children', children);
+  return found;
+}
+
+const linkTarget = (val, api, key) => check(typeof val === 'string' && val !== '', api, key, val);
+
+// links/hyperlink.ts:191-196 (InternalHyperlink: `anchor`), 232-240 (ExternalHyperlink: `link`)
+export function hyperlink(input, api) {
+  const o = options(api, input);
+  const target = api === 'ExternalHyperlink' ? { url: linkTarget(o.link, api, 'link') } : { anchor: linkTarget(o.anchor, api, 'anchor') };
+  return { kind: 'runs', inlines: [{ kind: 'hyperlink', ...target, inlines: hyperlinkRun(o.children, api) }] };
+}
+
+const holdsLink = inlines => inlines.some(i => i.kind === 'hyperlink' || (i.kind === 'bookmark' && holdsLink(i.inlines)));
+
+// links/bookmark.ts:60-72 (`id` is the bookmark's name, `children` are written between its start and end)
+export function bookmark(input) {
+  const api = 'Bookmark';
+  const o = options(api, input);
+  check(typeof o.id === 'string' && o.id !== '', api, 'id', o.id);
+  check(Array.isArray(o.children), api, 'children', o.children);
+  const inlines = [];
+  for (const [i, child] of o.children.entries()) {
+    const rec = records.get(child);
+    // ooxml-docx cannot bookmark a run inside w:hyperlink (UnsupportedContext at Packer time)
+    if (rec?.kind !== 'runs' || holdsLink(rec.inlines)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children[' + i + ']', child);
+    inlines.push(...rec.inlines);
+  }
+  return { kind: 'runs', inlines: [{ kind: 'bookmark', name: o.id, inlines }] };
+}
+
+// links/pageref.ts:70-82 (a dirty PAGEREF run; \h from `hyperlink`)
+export function pageReference(bookmarkId, input) {
+  const api = 'PageReference';
+  check(typeof bookmarkId === 'string' && bookmarkId !== '', api, 'bookmarkId', bookmarkId);
+  const o = input === undefined ? {} : options(api, input);
+  const field = { kind: 'field', field: 'pageRef', bookmark: bookmarkId };
+  if (o.hyperlink !== undefined) field.hyperlink = bool(o.hyperlink, api, 'hyperlink'); // pageref-field-instruction.ts:40 (truthy)
+  return { kind: 'runs', inlines: [field] };
+}
+
+// run/sequential-identifier.ts:52-58 (a dirty `SEQ <identifier>` run)
+export function sequentialIdentifier(identifier) {
+  const api = 'SequentialIdentifier';
+  check(typeof identifier === 'string' && identifier !== '', api, 'identifier', identifier);
+  return { kind: 'runs', inlines: [{ kind: 'field', field: 'seq', identifier }] };
+}
+
 const RIGHT_TO_LEFT = { left: 'right', right: 'left' };
 const BORDER_SIDES = ['top', 'left', 'bottom', 'right', 'between'];
 
@@ -361,6 +419,12 @@ export function document(input) {
     if (rec?.kind !== 'paragraph' && rec?.kind !== 'toc') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'sections[0].children[' + i + ']', child);
     return rec;
   });
+  // src/file/file.ts:279 (`features.updateFields`; settings.ts:353 also writes `false`, which is left out here: settings stay as they are)
+  let updateFields = false;
+  if (o.features !== undefined) {
+    const f = options(api, o.features, 'Document.features', 'features.');
+    if (f.updateFields !== undefined) updateFields = bool(f.updateFields, api, 'features.updateFields');
+  }
   const props = {};
   // src/file/file.ts:230-232 (`??`, so null is "Un-named" too: m4); core-properties/properties.ts:182-203
   // m1: core-properties/properties.ts:182-203 tests `if (options.creator)` etc., so "" writes no element
@@ -369,35 +433,39 @@ export function document(input) {
     if (v !== '') props[k] = v;
   }
   for (const k of ['title', 'subject', 'keywords', 'description']) if (o[k] != null) { const v = text(o[k], api, k); if (v !== '') props[k] = v; }
-  return { props, ...(o.styles === undefined ? {} : { styles: normalizeStyles(o.styles) }), section: { ...sectionProperties(s.properties, api), blocks } };
+  return { props, updateFields, ...(o.styles === undefined ? {} : { styles: normalizeStyles(o.styles) }), section: { ...sectionProperties(s.properties, api), blocks } };
 }
 
 // Sums the break counts (a reused run counts every time) before any break object exists.
 export function countBreaks(blocks) {
   let total = 0;
-  for (const b of blocks) {
-    if (b.kind === 'toc') continue;
-    for (const i of b.inlines) {
+  const walk = inlines => {
+    for (const i of inlines) {
+      if (i.kind === 'bookmark') walk(i.inlines);
       if (i.kind !== 'breaks') continue;
       total += i.count;
       if (total > MAX_TOTAL_BREAKS) throw new DocxJSCompatError('INVALID_VALUE', 'TextRun', 'break', total);
     }
-  }
+  };
+  for (const b of blocks) if (b.kind !== 'toc') walk(b.inlines);
   return total;
 }
 
+// A bookmark holds inlines too, so the counts expand at every depth.
+const expand = inlines => inlines.flatMap(i => i.kind === 'breaks' ? Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' }))
+  : i.kind === 'bookmark' ? [{ ...i, inlines: expand(i.inlines) }] : [i]);
+
 // The document plan (plan.schema.json). `created` is `YYYY-MM-DDTHH:MM:SSZ`, supplied by the Packer.
 export function toPlan(doc, created, base = null) {
-  const { props, section, styles } = recordOf(doc, 'Document');
+  const { props, updateFields, section, styles } = recordOf(doc, 'Document');
   // m2: a copy, so changing the returned plan never changes the record behind the next toPlan
   countBreaks(section.blocks);
   const blocks = section.blocks.map(b => {
     // ADR-0038 §1b: never bookmark headings in an existing document.
     if (b.kind === 'toc') return base && b.fill === 'fromHeadings' ? { ...b, fill: 'empty' } : b;
-    return { ...b, inlines: b.inlines.flatMap(i => i.kind === 'breaks'
-      ? Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' })) : [i]) };
+    return { ...b, inlines: expand(b.inlines) };
   });
-  return structuredClone({ version: 1, base, created, props, ...(styles && { styles }), sections: [{ ...section, blocks }] });
+  return structuredClone({ version: 1, base, created, props, ...(updateFields ? { settings: { updateFields } } : {}), ...(styles && { styles }), sections: [{ ...section, blocks }] });
 }
 
 // src/file/styles/factory.ts:118-231 and style/default-styles.ts:37-478.
