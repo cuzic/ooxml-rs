@@ -253,3 +253,12 @@ fn a_chart_ex_formula_that_the_move_would_change_refuses() {
     let mut wb = Workbook::from_bytes(chart("Data!Z9")).unwrap();
     wb.worksheet_mut("Data").unwrap().move_range(range("A1"), 0, 3, false).unwrap();
 }
+
+/// Rows out of order (row 2 before row 1) cannot be read through the index: the move refuses, as a
+/// cell write does, and changes nothing (ADR-0041 D3, review M1).
+#[test]
+fn a_sheet_with_rows_out_of_order_refuses_the_move() {
+    let book = p1::book(&[("Data", "<row r='2'><c r='A2'><v>3</v></c></row><row r='1'><c r='A1'><v>1</v></c></row>")], "", "");
+    let err = refused(&book, "Data", "A1", 0, 3, false);
+    assert!(matches!(err, Error::OutOfOrder(_)), "{err:?}");
+}

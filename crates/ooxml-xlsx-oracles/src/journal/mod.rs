@@ -778,9 +778,8 @@ impl Pair {
     }
 
     pub(crate) fn step(&mut self, input: OpInput) -> Result<(), Error> {
-        if self.past_model_window(&input) {
-            return Ok(());
-        }
+        // `drive` skips such a move before it gets here; a test that steps one directly must know
+        assert!(!self.past_model_window(&input), "{input:?}: past the model's row window (the caller must skip it)");
         let before = state_of_journal(&self.j);
         let sheet_op = matches!(input.ts_kind(), OpKind::Sheet(_));
         // an op that closes the epoch without being a sheet op: a name op, `set_autofilter`

@@ -22,7 +22,7 @@ use crate::CellRange;
 /// `G1` (`Sheet1!$B$2`), a single-cell hyperlink on `B2`. `Sheet2!A1` = `Sheet1!B2+Sheet1!C3`,
 /// `A2` = `SUM(Sheet1!B2:C3)`.
 pub(crate) fn move_workbook() -> Vec<u8> {
-    let s1 = r#"<dimension ref="A1:H8"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="D1" t="s"><v>0</v></c><c r="E1"><f>SUM(B2:C3)</f><v>100</v></c></row><row r="2"><c r="A2"><v>2</v></c><c r="B2" s="1"><v>10</v></c><c r="C2"><v>20</v></c><c r="D2" t="s"><v>0</v></c><c r="E2"><f>B2*2</f><v>20</v></c><c r="F2"><f t="shared" ref="F2:F4" si="0">B2+1</f><v>11</v></c></row><row r="3"><c r="A3"><v>3</v></c><c r="B3"><v>30</v></c><c r="C3"><v>40</v></c><c r="E3"><f>Sheet2!A1+C3</f><v>50</v></c><c r="F3"><f t="shared" si="0"/><v>31</v></c></row><row r="4"><c r="A4"><v>4</v></c><c r="E4"><f>SUM(C4:C5)</f><v>0</v></c><c r="F4"><f t="shared" si="0"/><v>1</v></c></row><row r="5"><c r="A5"><v>5</v></c><c r="E5"><f>SUM(MyBlock)</f><v>100</v></c><c r="F5"><f>Rel+1</f><v>11</v></c></row><row r="6"><c r="E6"><f>D2</f><v>0</v></c></row></sheetData><conditionalFormatting sqref="E1:E6"><cfRule type="expression" priority="1"><formula>$B2&gt;5</formula></cfRule></conditionalFormatting><dataValidations count="1"><dataValidation type="whole" operator="greaterThan" allowBlank="1" sqref="G1"><formula1>Sheet1!$B$2</formula1></dataValidation></dataValidations><hyperlinks><hyperlink ref="B2" location="Sheet2!A1"/><hyperlink ref="H1:H2" location="Sheet2!A2"/></hyperlinks>"#.to_owned();
+    let s1 = r#"<dimension ref="A1:H8"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="D1" t="s"><v>0</v></c><c r="E1"><f>SUM(B2:C3)</f><v>100</v></c></row><row r="2"><c r="A2"><v>2</v></c><c r="B2" s="1"><v>10</v></c><c r="C2"><v>20</v></c><c r="D2" t="s"><v>0</v></c><c r="E2"><f>B2*2</f><v>20</v></c><c r="F2"><f t="shared" ref="F2:F4" si="0">B2+1</f><v>11</v></c></row><row r="3"><c r="A3"><v>3</v></c><c r="B3"><v>30</v></c><c r="C3"><v>40</v></c><c r="E3"><f>Sheet2!A1+C3</f><v>50</v></c><c r="F3"><f t="shared" si="0"/><v>31</v></c></row><row r="4"><c r="A4"><v>4</v></c><c r="E4"><f>SUM(C4:C5)</f><v>0</v></c><c r="F4"><f t="shared" si="0"/><v>1</v></c></row><row r="5"><c r="A5"><v>5</v></c><c r="E5"><f>SUM(MyBlock)</f><v>100</v></c><c r="F5"><f>Rel+1</f><v>11</v></c><c r="H5"><f>ABS(A1:A2)</f><v>1</v></c></row><row r="6"><c r="E6"><f>D2</f><v>0</v></c><c r="J6"><f t="dataTable" ref="J6" dt2D="0" dtr="0" r1="H3"/><v>1</v></c></row></sheetData><conditionalFormatting sqref="E1:E6"><cfRule type="expression" priority="1"><formula>$B2&gt;5</formula></cfRule></conditionalFormatting><dataValidations count="1"><dataValidation type="whole" operator="greaterThan" allowBlank="1" sqref="G1"><formula1>Sheet1!$B$2</formula1></dataValidation></dataValidations><hyperlinks><hyperlink ref="B2" location="Sheet2!A1"/><hyperlink ref="H1:H2" location="Sheet2!A2"/></hyperlinks>"#.to_owned();
     let s2 = r#"<dimension ref="A1:A2"/><sheetData><row r="1"><c r="A1"><f>Sheet1!B2+Sheet1!C3</f><v>50</v></c></row><row r="2"><c r="A2"><f>SUM(Sheet1!B2:C3)</f><v>100</v></c></row></sheetData>"#.to_owned();
     let bytes = super::fixtures::package(&[("Sheet1", s1), ("Sheet2", s2)], &[super::fixtures::plain("x")], None, &super::fixtures::custom_styles(false));
     // two cells share the one string
@@ -147,13 +147,13 @@ fn changed(j: &Journal) -> BTreeSet<String> {
 
 /// A refused move leaves the Journal as it was (state, log, saved bytes), and the session goes on:
 /// a later write saves what a Journal that never saw the move saves.
-fn refused(base: &[u8], prefix: &[OpInput], bad: OpInput, is_expected: impl Fn(&MoveReason) -> bool) {
+fn refused(base: &[u8], prefix: &[OpInput], bad: OpInput, later: OpInput, is_expected: impl Fn(&Error) -> bool) {
     let mut j = Journal::open(base.to_vec()).unwrap();
     run_ops(&mut j, prefix);
     let before = state_of_journal(&j);
     let err = j.append(Api::Native, bad.clone()).unwrap_err();
     match &err {
-        JournalError::Op(Error::MoveRefused { reason }) if is_expected(reason) => {}
+        JournalError::Op(e) if is_expected(e) => {}
         other => panic!("{bad:?}: refused as {other:?}"),
     }
     assert_eq!(state_of_journal(&j), before, "{bad:?}: a refusal changed the Journal");
@@ -164,7 +164,6 @@ fn refused(base: &[u8], prefix: &[OpInput], bad: OpInput, is_expected: impl Fn(&
     if prefix.is_empty() {
         assert!(a == base, "{bad:?}: with no other op the output is the input, byte for byte");
     }
-    let later = num("A1", 9.0);
     run_ops(&mut j, std::slice::from_ref(&later));
     run_ops(&mut never, std::slice::from_ref(&later));
     assert!(j.save().unwrap() == never.save().unwrap(), "{bad:?}: the session is not usable after the refusal");
@@ -185,10 +184,20 @@ fn a_refused_move_changes_nothing_and_the_session_goes_on() {
         (m.clone(), &prefix[..], mv(0, "H1", 3, 0, false), "MultiCellHyperlink"),
         (m.clone(), &prefix[..], mv(0, "C4", 1, 0, false), "PartialReference"),
         (m.clone(), &[][..], mv(0, "E3", 0, -4, true), "OffSheet"),
+        (m.clone(), &prefix[..], mv(0, "A1:A2", 3, 0, false), "ImplicitIntersection"),
+        (m.clone(), &prefix[..], mv(0, "A3", 0, 7, false), "AttributeRef"),
+        // the sequential op's `OutOfOrder` (rows 2 before 1 on Sheet2): review M1
+        (Fx::OutOfOrder.bytes(), &[][..], mv(1, "A1", 0, 1, false), "OutOfOrder"),
     ] {
-        let want = |r: &MoveReason| format!("{r:?}").starts_with(name.split(' ').next().unwrap());
+        let want = |e: &Error| match e {
+            Error::MoveRefused { reason } => format!("{reason:?}").starts_with(name.split(' ').next().unwrap()),
+            Error::OutOfOrder(_) => name == "OutOfOrder",
+            _ => false,
+        };
         println!("{name}");
-        refused(&base, pre, op, want);
+        // (a write to `A1` of the out-of-order fixture would refuse for the dependent on `Sheet2`)
+        let later = if name == "OutOfOrder" { num("B5", 9.0) } else { num("A1", 9.0) };
+        refused(&base, pre, op, later, want);
     }
 }
 
@@ -321,4 +330,98 @@ fn the_decision_table_sweep_meets_oracle_1() {
     }
     println!("sweep: {ok} accepted, {refused} refused");
     assert!(ok > 150 && refused > 30, "{ok} accepted, {refused} refused");
+}
+
+/// Review m1: a formula the session wrote and wrote back is tracked with `differs == false`; a move
+/// that rewrites it must still put it in the changed set (and mark it).
+#[test]
+fn a_rewritten_cell_the_session_wrote_back_is_in_the_changed_set() {
+    let ops = [formula("E1", "B2"), formula("E1", "SUM(B2:C3)"), mv(0, "B2:C3", 0, 3, false)];
+    let mut j = Journal::open(move_workbook()).unwrap();
+    run_ops(&mut j, &ops);
+    assert!(changed(&j).contains("0!E1"), "{:?}", changed(&j));
+    check_full(&move_workbook(), &ops);
+}
+
+/// Review m3: what accepted moves rewrite (a name, a CF and a DV formula, a shared group's cells)
+/// and the refusals the table draws, over the same sweep of blocks and offsets as the decision table.
+/// It runs in PRs: it needs no Journal.
+#[test]
+fn the_sweep_rewrites_names_cf_dv_and_shared_groups_and_meets_every_refusal_the_fixture_can_draw() {
+    let base = move_workbook();
+    let mut n: BTreeMap<String, u32> = BTreeMap::new();
+    for r in 0..8u32 {
+        for c in 0..10u32 {
+            for (h, w) in [(0u32, 0u32), (1, 2)] {
+                for (k, (dr, dc)) in [(0, 1), (1, 0), (-1, 0), (1, -1), (0, 7)].into_iter().enumerate() {
+                    let range = CellRange { first: CellIndex { row: r, col: c }, last: CellIndex { row: r + h, col: c + w } };
+                    let mut wb = crate::Workbook::from_bytes(base.clone()).unwrap();
+                    match wb.worksheet_by_index(0).unwrap().move_range(range, dr, dc, k % 2 == 1) {
+                        Ok(report) => {
+                            for l in &report.rewritten {
+                                let kind = if l.location.starts_with("defined name") {
+                                    "name"
+                                } else if l.location == "formula" {
+                                    "cf"
+                                } else if l.location == "formula1" {
+                                    "dv"
+                                } else if l.part.ends_with("sheet1.xml") && l.location.starts_with('F') && l.location.ends_with(" formula") {
+                                    "shared group"
+                                } else {
+                                    continue;
+                                };
+                                *n.entry(kind.to_owned()).or_default() += 1;
+                            }
+                        }
+                        Err(Error::MoveRefused { reason }) => {
+                            *n.entry(format!("{reason:?}").split('(').next().unwrap().to_owned()).or_default() += 1;
+                        }
+                        Err(e) => panic!("{e:?}"),
+                    }
+                }
+            }
+        }
+    }
+    println!("sweep: {n:?}");
+    for arm in ["name", "cf", "dv", "shared group", "ImplicitIntersection", "AttributeRef", "PartialReference", "OutOfSheet", "Merge"] {
+        // `Merge` is not on this fixture: its floor is the Oracle fixture's, in the generator test
+        if arm != "Merge" {
+            assert!(n.get(arm).copied().unwrap_or(0) >= 1, "{arm} never drawn: {n:?}");
+        }
+    }
+}
+
+/// Review m2: a fault inside a move is undone by replay: `Internal` at seq n+1, the Journal not broken
+/// and equal to its never-failed twin, and the same move appended again takes the same seq.
+#[cfg(feature = "fault-injection")]
+#[test]
+fn a_fault_in_a_move_is_undone_by_replay() {
+    use crate::journal::replay::{feed, same, twin};
+    use crate::workbook::ApplyStep;
+    let base = move_workbook();
+    let prefix = vec![num("A1", 2.0), formula("G6", "SUM(B2:C3)")];
+    let mut reached = Vec::new();
+    let steps = [ApplyStep::Registry, ApplyStep::StructuralRebuild, ApplyStep::Strip, ApplyStep::Registries, ApplyStep::Target, ApplyStep::Index];
+    for (which, op) in [mv(0, "B2:C3", 0, 3, false), mv(0, "B2:C3", 0, 3, true), mv(0, "F2:F4", 0, 1, false)].into_iter().enumerate() {
+        for step in steps {
+            let mut j = Journal::open(base.clone()).unwrap();
+            let ok = feed(&mut j, &prefix);
+            let n = ok.len() as u64;
+            j.shadow_mut().inject_apply_failure(step);
+            let Err(JournalError::Internal { seq, .. }) = j.append(Api::Native, op.clone()) else { continue };
+            reached.push((which, step));
+            assert_eq!(seq, n + 1, "{op:?} at {step:?}");
+            assert!(!j.ts_broken(), "{op:?} at {step:?}");
+            let mut t = twin(&base, &ok);
+            same(&mut j, &mut t);
+            assert_eq!(j.append(Api::Native, op.clone()).unwrap(), n + 1, "{op:?} at {step:?}");
+            t.append(Api::Native, op.clone()).unwrap();
+            same(&mut j, &mut t);
+            assert!(j.shadow().to_bytes().unwrap() == t.shadow().to_bytes().unwrap(), "{op:?} at {step:?}");
+        }
+    }
+    println!("faults reached: {reached:?}");
+    for which in 0..3 {
+        assert!(reached.iter().any(|&(w, _)| w == which), "no fault reached move {which}: {reached:?}");
+    }
 }
