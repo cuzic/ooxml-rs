@@ -26,6 +26,16 @@
         "$ref": "#/$defs/Section"
       }
     },
+    "styles": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Styles"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "version": {
       "type": "integer",
       "format": "int64"
@@ -98,6 +108,32 @@
         "page",
         "column"
       ]
+    },
+    "DocDefaults": {
+      "type": "object",
+      "properties": {
+        "pPr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PPr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rPr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RPr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "Font": {
       "type": "object",
@@ -645,6 +681,138 @@
               "type": "null"
             }
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Style": {
+      "type": "object",
+      "properties": {
+        "basedOn": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "link": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "next": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pPr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PPr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quickFormat": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "rPr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RPr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "semiHidden": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "superscript": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "type": {
+          "$ref": "#/$defs/StyleType"
+        },
+        "uiPriority": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "unhideWhenUsed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "type"
+      ]
+    },
+    "StyleType": {
+      "type": "string",
+      "enum": [
+        "paragraph",
+        "character"
+      ]
+    },
+    "Styles": {
+      "type": "object",
+      "properties": {
+        "add": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Style"
+          }
+        },
+        "docDefaults": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DocDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remove": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "replace": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Style"
+          }
         }
       },
       "additionalProperties": false

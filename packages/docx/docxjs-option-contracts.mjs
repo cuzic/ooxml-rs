@@ -2,6 +2,7 @@
 export const contracts = {
   "classes": {
     "Document": [
+      "styles",
       "sections",
       "title",
       "subject",
@@ -39,6 +40,37 @@ export const contracts = {
     ]
   },
   "nested": {
+    "styles": [
+      "default",
+      "paragraphStyles",
+      "characterStyles"
+    ],
+    "styles.default": [
+      "document",
+      "title",
+      "heading1",
+      "heading2",
+      "heading3",
+      "heading4",
+      "heading5",
+      "heading6",
+      "strong",
+      "listParagraph",
+      "caption",
+      "bibliography",
+      "hyperlink",
+      "footnoteReference",
+      "footnoteText",
+      "footnoteTextChar",
+      "endnoteReference",
+      "endnoteText",
+      "endnoteTextChar",
+      "lineNumber"
+    ],
+    "styles.default.document": [
+      "run",
+      "paragraph"
+    ],
     "section": [
       "properties",
       "children"
@@ -86,6 +118,81 @@ export const contracts = {
       "hAnsi",
       "eastAsia",
       "cs"
+    ],
+    "styles.default.character": [
+      "name",
+      "basedOn",
+      "next",
+      "link",
+      "quickFormat",
+      "run"
+    ],
+    "styles.default.paragraph": [
+      "name",
+      "basedOn",
+      "next",
+      "link",
+      "quickFormat",
+      "run",
+      "paragraph"
+    ],
+    "styles.characterStyles": [
+      "id",
+      "name",
+      "basedOn",
+      "next",
+      "link",
+      "quickFormat",
+      "run"
+    ],
+    "styles.paragraphStyles": [
+      "id",
+      "name",
+      "basedOn",
+      "next",
+      "link",
+      "quickFormat",
+      "run",
+      "paragraph"
+    ],
+    "styles.run": [
+      "bold",
+      "italics",
+      "underline",
+      "strike",
+      "color",
+      "size",
+      "font",
+      "highlight"
+    ],
+    "styles.paragraph": [
+      "alignment",
+      "spacing",
+      "indent",
+      "keepNext",
+      "keepLines",
+      "pageBreakBefore"
+    ],
+    "styles.run.font": [
+      "ascii",
+      "hAnsi",
+      "eastAsia",
+      "cs"
+    ],
+    "styles.run.underline": [
+      "type"
+    ],
+    "styles.paragraph.spacing": [
+      "before",
+      "after",
+      "line",
+      "lineRule"
+    ],
+    "styles.paragraph.indent": [
+      "left",
+      "right",
+      "firstLine",
+      "hanging"
     ]
   },
   "enums": {

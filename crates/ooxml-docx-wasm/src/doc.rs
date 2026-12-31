@@ -195,6 +195,71 @@ pub fn build(base: Option<&[u8]>, plan_text: &str) -> Result<Vec<u8>> {
     build_with(base, plan_text, true)
 }
 
+fn apply_styles(doc: &mut Document, styles: &plan::Styles) -> Result<()> {
+    if let Some(d) = &styles.doc_defaults {
+        let path = "/styles/docDefaults";
+        let (run, para) = plan::formats(d.r_pr.as_ref(), d.p_pr.as_ref(), path)?;
+        at(doc.replace_doc_defaults(&run, &para), path)?;
+    }
+    let mut ids = BTreeSet::new();
+    for (i, id) in styles.remove.iter().enumerate() {
+        let path = format!("/styles/remove/{i}");
+        let Some(level) = id.strip_prefix("TOC").filter(|n| matches!(n.as_bytes(), [b'1'..=b'9'])) else {
+            return Err(error("InvalidPlan", &path, "only blank TOC styles may be removed"));
+        };
+        let name = format!("toc {level}");
+        if !styles.add.iter().chain(&styles.replace).any(|s| matches!(s.kind, plan::StyleType::Paragraph)
+            && s.id != *id && s.name.eq_ignore_ascii_case(&name)) {
+            return Err(error("InvalidPlan", &path, "missing replacement TOC paragraph style"));
+        }
+        ids.insert(id);
+        at(doc.remove_style(id), &path)?;
+    }
+
+    // Reserve all ids before resolving forward references and reciprocal links.
+    // Clear replaced definitions first so even swaps of names or parents are safe.
+    let mut names: BTreeSet<_> = doc.styles().filter_map(|s| s.name.map(str::to_lowercase)).collect();
+    names.extend(styles.replace.iter().chain(&styles.add).map(|s| s.name.to_lowercase()));
+    let mut serial = 0;
+    let mut definitions = Vec::new();
+    for (op, entries) in [("replace", &styles.replace), ("add", &styles.add)] {
+        for (i, style) in entries.iter().enumerate() {
+            let path = format!("/styles/{op}/{i}");
+            if !ids.insert(&style.id) {
+                return Err(error("InvalidPlan", &format!("{path}/id"), "duplicate style operation"));
+            }
+            let spec = style.spec(&path)?;
+            let temporary = loop {
+                serial += 1;
+                let name = format!("reserved-{serial}");
+                if !names.contains(&name) { break name; }
+            };
+            let shell = docx::StyleSpec {
+                name: &temporary, based_on: None, next: None, link: None,
+                run: Default::default(), paragraph: Default::default(), ..spec
+            };
+            if op == "replace" {
+                at(doc.replace_style(&style.id, &shell), &path)?;
+            } else if spec.name.to_ascii_lowercase().strip_prefix("toc ")
+                .is_some_and(|n| styles.remove.contains(&format!("TOC{n}"))) {
+                at(doc.add_builtin_style(&docx::StyleSpec { name: spec.name, ..shell }), &path)?;
+            } else {
+                at(doc.add_style(&shell), &path)?;
+            }
+            definitions.push((&style.id, spec, path));
+        }
+    }
+    for (id, spec, path) in definitions {
+        if let Err(e) = doc.replace_style(id, &spec) {
+            if e.kind() == "DuplicateStyleName" {
+                return Err(error("DUPLICATE_STYLE_NAME", &format!("{path}/name"), e.to_string()));
+            }
+            return Err(error(e.kind(), &path, e.to_string()));
+        }
+    }
+    Ok(())
+}
+
 /// `batch: false` takes the one-by-one reference path (what the tests compare against).
 fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u8>> {
     let plan = plan::parse(plan_text)?;
@@ -203,8 +268,14 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
         (Some(bytes), Some(b)) if digest(bytes) == b.sha256 => {}
         _ => return Err(error("BaseMismatch", "/base", "the plan was made for a different base")),
     }
+    if base.is_some() && plan.styles.is_some() {
+        return Err(error("UnsupportedInUnit", "/styles", "styles require a blank document"));
+    }
     let prepared = prepare(&plan)?;
     let mut doc = at(Document::from_bytes(Arc::<[u8]>::from(base.unwrap_or(BLANK))), "/base")?;
+    if let Some(styles) = &plan.styles {
+        apply_styles(&mut doc, styles)?;
+    }
     // shortcut: section settings reach only a one-section base (format_section(0) would rewrite
     // the first of several); lift when the unit that adds sections lands.
     let section = &plan.sections[0];

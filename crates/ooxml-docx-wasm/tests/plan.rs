@@ -405,3 +405,52 @@ fn version_is_checked_before_unknown_fields() {
     plan["styles"] = json!({});
     refused(&plan, "UnsupportedVersion", "/version");
 }
+
+#[test]
+fn style_plan_resolves_forward_links_and_preserves_default_marks() {
+    let mut p = empty();
+    p["styles"] = json!({
+        "docDefaults":{"rPr":{"sz":30},"pPr":{"keepNext":true}},
+        "replace":[{"id":"Normal","type":"paragraph","name":"Body"},
+                   {"id":"DefaultParagraphFont","type":"character","name":"Base font"}],
+        "remove":["TOC1"],
+        "add":[{"id":"Entry","type":"paragraph","name":"TOC 1","link":"Char","basedOn":"Normal"},
+               {"id":"Char","type":"character","name":"Glyph","link":"Entry"}]
+    });
+    let bytes = make(&p);
+    assert_eq!(bytes, make(&p));
+    let xml = part(&bytes, "word/styles.xml");
+    assert!(xml.contains("w:sz w:val=\"30\""));
+    assert!(xml.contains("w:keepNext"));
+    assert!(!xml.contains("w:styleId=\"TOC1\""));
+    for id in ["Entry", "Char"] {
+        assert!(xml.contains(&format!("w:link w:val=\"{id}\"")));
+    }
+    for id in ["Normal", "DefaultParagraphFont", "TableNormal"] {
+        let tag = xml.split("<w:style ").find(|s| s.starts_with("w:type") && s.split('>').next().unwrap().contains(id)).unwrap();
+        assert!(tag.split('>').next().unwrap().contains("w:default="));
+    }
+}
+
+#[test]
+fn invalid_style_operations_return_no_bytes_and_load_is_gated() {
+    let base = make(&empty());
+    let before = base.clone();
+    for (styles, code, path) in [
+        (json!({"remove":["Normal"]}), "InvalidPlan", "/styles/remove/0"),
+        (json!({"remove":["TOC1"]}), "InvalidPlan", "/styles/remove/0"),
+        (json!({"add":[{"id":"A","name":"normal","type":"paragraph"}]}), "DUPLICATE_STYLE_NAME", "/styles/add/0/name"),
+        (json!({"add":[{"id":"A","name":"A","type":"paragraph","basedOn":"Missing"}]}), "UnknownStyle", "/styles/add/0"),
+        (json!({"docDefaults":{"rPr":{"color":"xxx"}}}), "InvalidPlan", "/styles/docDefaults/rPr/color"),
+        (json!({"add":[{"id":"A","name":"A","type":"paragraph"},{"id":"A","name":"B","type":"paragraph"}]}), "InvalidPlan", "/styles/add/1/id"),
+    ] {
+        let mut p = empty();
+        p["styles"] = styles;
+        let e = build(None, &p.to_string()).expect_err("blank refusal");
+        assert_eq!((e.code, e.path.as_str()), (code, path));
+        p["base"] = json!({"sha256": inspect(&base).unwrap().sha256});
+        let e = build(Some(&base), &p.to_string()).expect_err("loaded refusal");
+        assert_eq!((e.code, e.path.as_str()), ("UnsupportedInUnit", "/styles"));
+        assert_eq!(before, base);
+    }
+}

@@ -797,3 +797,24 @@ file says `Promise<Uint8Array>`. `test/imports.mts` and `test/imports-node.mts` 
 - **Not done**: the generated option-contract table has no per-option entry for `Packer`, only
   `packerRefusedArgs` (`['prettify', 'overrides']`); the
   browser entry `docxjs.js` is covered by the same Wasm but is not exercised in a browser here.
+
+### M1 unit du5 (blank document styles)
+
+- Plan v1 accepts optional `styles` with `docDefaults {rPr,pPr}`, `replace[]`, `add[]` and
+  `remove[]` (only TOC1–9 displaced by a same-name paragraph). Definitions carry `id`, `type`,
+  `name`, optional `basedOn`, `next`, `link`, `quickFormat`, du1 `rPr` and `pPr`, and factory
+  metadata `uiPriority`, `semiHidden`, `unhideWhenUsed` and `superscript`. G7 reserves ids before
+  resolving references so linked styles can point to one another. Loaded bases refuse styles
+  with `UnsupportedInUnit`. Invalid removals and repeated operations return `InvalidPlan`.
+  Format and G7 errors retain their codes except for duplicate names.
+- JS applies shallow factory overrides from `styles.default`, then paragraph and character
+  definitions in order. Only final ids participate in name checks. Document size sets the TOC
+  indentation in ten twips per normalized half-point. G7 preserves the blank default flags
+  on Normal, DefaultParagraphFont and TableNormal. The upstream paragraph and character
+  constructors pass only type and styleId as attributes, so a per-style `default` flag is
+  outside the contract, as are table and external styles.
+- Known differences (see `packages/docx/known-differences.json`): `DUPLICATE_STYLE_NAME` for
+  ambiguous display names after TOC displacement. An omitted name uses the id because G7
+  requires a name. Empty `styles: {}` remains unsupported. Factory colours use literal RGB
+  without theme metadata. G7 enforces reference existence and kind and marks custom additions
+  as custom styles. Replacing an id with a different kind is refused.

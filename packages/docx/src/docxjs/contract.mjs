@@ -18,7 +18,12 @@ const margin = ['top', 'right', 'bottom', 'left', 'header', 'footer', 'gutter'];
 
 // Keys are the option objects a class reads; a value is the list of option keys it accepts.
 export const CONTRACTS = {
-  Document: ['sections', 'title', 'subject', 'creator', 'keywords', 'description', 'lastModifiedBy'],
+  Document: ['styles', 'sections', 'title', 'subject', 'creator', 'keywords', 'description', 'lastModifiedBy'],
+  styles: ['default', 'paragraphStyles', 'characterStyles'],
+  'styles.default': ['document', 'title', 'heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'heading6',
+    'strong', 'listParagraph', 'caption', 'bibliography', 'hyperlink', 'footnoteReference', 'footnoteText',
+    'footnoteTextChar', 'endnoteReference', 'endnoteText', 'endnoteTextChar', 'lineNumber'],
+  'styles.default.document': ['run', 'paragraph'],
   section: ['properties', 'children'],
   'section.properties': ['page', 'type', 'titlePage'],
   'section.properties.page': ['size', 'margin'],
@@ -33,6 +38,16 @@ export const CONTRACTS = {
   Tab: [],
   PageBreak: [],
 };
+
+const character = ['name', 'basedOn', 'next', 'link', 'quickFormat', 'run'];
+CONTRACTS['styles.default.character'] = character;
+CONTRACTS['styles.default.paragraph'] = [...character, 'paragraph'];
+CONTRACTS['styles.characterStyles'] = ['id', ...character];
+CONTRACTS['styles.paragraphStyles'] = ['id', ...character, 'paragraph'];
+CONTRACTS['styles.run'] = CONTRACTS.TextRun.filter(k => !['text', 'children', 'break'].includes(k));
+CONTRACTS['styles.paragraph'] = CONTRACTS.Paragraph.filter(k => !['text', 'children', 'style', 'heading'].includes(k));
+for (const k of ['font', 'underline']) CONTRACTS['styles.run.' + k] = CONTRACTS['TextRun.' + k];
+for (const k of ['spacing', 'indent']) CONTRACTS['styles.paragraph.' + k] = CONTRACTS['Paragraph.' + k];
 
 // Every member of upstream's enum constants (src/file/...), exported as upstream does so that
 // `AlignmentType.START` is the string upstream writes and not `undefined` (M1).
