@@ -40,7 +40,32 @@ export const contracts = {
       "pageBreakBefore"
     ],
     "SequentialIdentifier": [],
+    "StyleLevel": [
+      "styleName",
+      "level"
+    ],
     "Tab": [],
+    "TableOfContents": [
+      "captionLabel",
+      "entriesFromBookmark",
+      "captionLabelIncludingNumbers",
+      "sequenceAndPageNumbersSeparator",
+      "tcFieldIdentifier",
+      "hyperlink",
+      "tcFieldLevelRange",
+      "pageNumbersEntryLevelsRange",
+      "headingStyleRange",
+      "entryAndPageNumberSeparator",
+      "seqFieldIdentifierForPrefix",
+      "stylesWithLevels",
+      "useAppliedParagraphOutlineLevel",
+      "preserveTabInEntries",
+      "preserveNewLineInEntries",
+      "hideTabAndPageNumbersInWebView",
+      "cachedEntries",
+      "beginDirty",
+      "tabLeader"
+    ],
     "TextRun": [
       "text",
       "children",
@@ -58,6 +83,12 @@ export const contracts = {
   "nested": {
     "Document.features": [
       "updateFields"
+    ],
+    "TableOfContents.cachedEntries": [
+      "title",
+      "level",
+      "page",
+      "href"
     ],
     "section": [
       "properties",
@@ -109,6 +140,13 @@ export const contracts = {
     ]
   },
   "enums": {
+    "LeaderType": [
+      "dot",
+      "hyphen",
+      "middleDot",
+      "none",
+      "underscore"
+    ],
     "HeadingLevel": [
       "Heading1",
       "Heading2",

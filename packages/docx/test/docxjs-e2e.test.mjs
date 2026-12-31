@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  AlignmentType, Bookmark, convertInchesToTwip, Document, DocxJSCompatError, ExternalHyperlink, HeadingLevel, InternalHyperlink, Packer, PageOrientation, PageReference, Paragraph, SequentialIdentifier, TextRun,
+  AlignmentType, Bookmark, convertInchesToTwip, Document, DocxJSCompatError, ExternalHyperlink, HeadingLevel, InternalHyperlink, Packer, PageOrientation, PageReference, Paragraph, TableOfContents, StyleLevel, SequentialIdentifier, TextRun,
 } from '@ooxml-rs/docx/docxjs';
 
 const reader = fileURLToPath(new URL('./docxjs-readback.py', import.meta.url));
@@ -158,4 +158,51 @@ test('link refusals from Rust: unknown anchor, duplicate bookmark, no scheme, fi
   await rejects(para([new PageReference('x'), new TextRun('t'), bm('x')]), 'UnsupportedInUnit', '/sections/0/blocks/0/inlines/0');
   await Packer.toBuffer(para([new TextRun('t'), new PageReference('x'), bm('x')])); // same paragraph: the field is added last
   await rejects(para([new ExternalHyperlink({ link: 'example.com', children: [new TextRun('x')] })]), 'InvalidValue', '/sections/0/blocks/0/inlines/0');
+});
+
+test('TOC links to the selected heading with dirty TOC and PAGEREF fields', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true }));
+  const body = async children => (await readback(await Packer.toBuffer(new Document({ sections: [{ children }] })), dir)).body;
+  const heading = new Paragraph({ text: 'First', heading: HeadingLevel.HEADING_1 });
+  const xml = await body([new Paragraph('Before'), new TableOfContents('Contents', {
+    hyperlink: true, headingStyleRange: '1-1', stylesWithLevels: [new StyleLevel('Display Name', 3)],
+  }), heading, new Paragraph({ text: 'Excluded', heading: HeadingLevel.HEADING_2 })]);
+  const sdt = xml.match(/<w:sdt>[\s\S]*?<\/w:sdt>/)[0];
+  // the heading paragraph (its _Toc bookmark) comes after the SDT, not just the entry text inside it
+  assert.ok(xml.indexOf('Before') < xml.indexOf(sdt) && xml.indexOf('<w:bookmarkStart') > xml.indexOf(sdt) + sdt.length);
+  assert.ok(sdt.includes('<w:alias w:val="Contents"') && sdt.includes('w:docPartGallery w:val="Table of Contents"'));
+  assert.ok(sdt.includes(String.raw`TOC \h \o "1-1" \t "Display Name,3"`));
+  assert.ok(sdt.includes('First') && !sdt.includes('Excluded'));
+  const names = [...xml.matchAll(/<w:bookmarkStart[^>]*w:name="(_Toc\d+)"/g)].map(m => m[1]);
+  assert.equal(names.length, 1);
+  assert.ok(sdt.includes('w:anchor="' + names[0] + '"') && sdt.includes('PAGEREF ' + names[0]));
+  assert.equal(sdt.match(/<w:fldChar(?=[^>]*w:fldCharType="begin")(?=[^>]*w:dirty="true")/g)?.length, 2);
+  const cached = await body([heading, new TableOfContents('', { hyperlink: true,
+    cachedEntries: [{ title: 'Manual', level: 2, page: 42, href: 'Book' }] })]);
+  assert.ok(cached.includes('Manual') && cached.includes('>42<') && cached.includes('w:anchor="Book"'));
+  assert.ok(!cached.includes('_Toc') && !cached.includes('PAGEREF'));
+});
+
+test('TOC instruction text is exact for all 16 switches and each tabLeader', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true }));
+  const body = async toc => (await readback(await Packer.toBuffer(new Document({ sections: [{ children: [toc] }] })), dir)).body;
+  const all = {
+    captionLabel: 'A', entriesFromBookmark: 'Book', captionLabelIncludingNumbers: 'C', sequenceAndPageNumbersSeparator: '-',
+    tcFieldIdentifier: 'F', hyperlink: true, tcFieldLevelRange: '1-2', pageNumbersEntryLevelsRange: '2-3',
+    headingStyleRange: '1-4', entryAndPageNumberSeparator: '/', seqFieldIdentifierForPrefix: 'S',
+    stylesWithLevels: [new StyleLevel('X', 2)], useAppliedParagraphOutlineLevel: true, preserveTabInEntries: true,
+    preserveNewLineInEntries: true, hideTabAndPageNumbersInWebView: true,
+  };
+  const xml = await body(new TableOfContents('T', all));
+  const instr = [...xml.matchAll(/<w:instrText[^>]*>([^<]*)</g)].map(m => m[1].trim());
+  assert.deepEqual(instr.filter(i => i.startsWith('TOC')),
+    [String.raw`TOC \a "A" \b "Book" \c "C" \d "-" \f "F" \h \l "1-2" \n "2-3" \o "1-4" \p "/" \s "S" \t "X,2" \u \w \x \z`]);
+  for (const [type, leader] of [['dot', 'dot'], ['hyphen', 'hyphen'], ['middleDot', 'middleDot'], ['underscore', 'underscore'], ['none', 'none']]) {
+    const x = await body(new TableOfContents('T', { cachedEntries: [{ title: 'E', level: 1, page: 1 }], tabLeader: type }));
+    assert.ok(x.includes('w:leader="' + leader + '"'), type);
+    for (const other of ['dot', 'hyphen', 'middleDot', 'underscore', 'none'].filter(o => o !== leader))
+      assert.ok(!x.includes('w:leader="' + other + '"'), type + ' vs ' + other);
+  }
 });

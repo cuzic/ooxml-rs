@@ -201,7 +201,8 @@
       "enum": [
         "png",
         "jpeg",
-        "gif"
+        "gif",
+        "svg"
       ]
     },
     "Number_0_16777216": {
@@ -636,6 +637,33 @@
           ],
           "format": "uint",
           "minimum": 0
+        },
+        "svg": {
+          "description": "Picture only: media index of the SVG source; `media` is then its PNG fallback.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "crop": {
+          "description": "Picture only: `a:srcRect` in thousandths of a percent (ADR-0037 M1 unit 12).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Crop"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rounding": {
+          "description": "Picture only: clip to an ellipse (PptxGenJS `rounding`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "altText": {
           "type": [
@@ -1140,6 +1168,31 @@
       "additionalProperties": false,
       "required": [
         "rgb"
+      ]
+    },
+    "Crop": {
+      "description": "Signed crop edges in thousandths of a percent. Opposite edges must total less than 100000 (checked in `validate_picture`).",
+      "type": "object",
+      "properties": {
+        "l": {
+          "$ref": "#/$defs/Number_m2147483648_2147483647"
+        },
+        "t": {
+          "$ref": "#/$defs/Number_m2147483648_2147483647"
+        },
+        "r": {
+          "$ref": "#/$defs/Number_m2147483648_2147483647"
+        },
+        "b": {
+          "$ref": "#/$defs/Number_m2147483648_2147483647"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "l",
+        "t",
+        "r",
+        "b"
       ]
     },
     "Body": {

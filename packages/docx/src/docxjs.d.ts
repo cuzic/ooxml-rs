@@ -74,7 +74,7 @@ export interface IDocumentOptions {
       type?: string;
       titlePage?: boolean;
     };
-    children: Paragraph[];
+    children: (Paragraph | TableOfContents)[];
   }[];
   features?: { updateFields?: boolean };
   title?: string;
@@ -100,3 +100,35 @@ export const Packer: {
   /** A binary string, one character per byte, as upstream's JSZip `string` output. */
   toString(doc: Document, prettify?: Prettify, overrides?: Overrides): Promise<string>;
 };
+
+export const LeaderType: Readonly<{ DOT: 'dot'; HYPHEN: 'hyphen'; MIDDLE_DOT: 'middleDot'; NONE: 'none'; UNDERSCORE: 'underscore' }>;
+export class StyleLevel {
+  readonly styleName: string;
+  readonly level: number;
+  constructor(styleName: string, level: number);
+}
+export interface ITableOfContentsOptions {
+  captionLabel?: string;
+  entriesFromBookmark?: string;
+  captionLabelIncludingNumbers?: string;
+  sequenceAndPageNumbersSeparator?: string;
+  tcFieldIdentifier?: string;
+  hyperlink?: boolean;
+  tcFieldLevelRange?: string;
+  pageNumbersEntryLevelsRange?: string;
+  headingStyleRange?: string;
+  entryAndPageNumberSeparator?: string;
+  seqFieldIdentifierForPrefix?: string;
+  stylesWithLevels?: readonly StyleLevel[];
+  useAppliedParagraphOutlineLevel?: boolean;
+  preserveTabInEntries?: boolean;
+  preserveNewLineInEntries?: boolean;
+  hideTabAndPageNumbersInWebView?: boolean;
+  beginDirty?: boolean;
+  tabLeader?: (typeof LeaderType)[keyof typeof LeaderType];
+  cachedEntries?: readonly { title: string; level: number; page?: number; href?: string }[];
+}
+export class TableOfContents {
+  private readonly _brandTableOfContents: never;
+  constructor(alias?: string, options?: ITableOfContentsOptions);
+}

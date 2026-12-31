@@ -575,6 +575,63 @@ test('addImage writes the kind of the bytes, links pictures', async () => {
   await assert.rejects(unsafe.write({ outputType: 'uint8array' }), e => e.code === 'BUILD' && e.rustCode === 'UnsafeLinkScheme');
 });
 
+// ADR-0037 M1 unit 12. The plan check, the Rust SVG checks and python-pptx's crop_* all see the same file.
+test('addImage sizing, rounding and svg read back through python-pptx', async () => {
+  const png = 'image/png;base64,' + IMAGES.png.toString('base64');
+  const svg = 'image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>').toString('base64');
+  const deck = new PptxGenJS();
+  const slide = deck.addSlide();
+  // The image is 2 x 1 inch; cover into 1 x 1 inch crops 25% from each side.
+  slide.addImage({ data: png, objectName: 'cover', x: 1, y: 1, w: 2, h: 1, sizing: { type: 'cover', w: 1, h: 1 } });
+  slide.addImage({ data: png, objectName: 'crop', x: 1, y: 1, w: 2, h: 1, sizing: { type: 'crop', x: 0.5, y: 0.25, w: 1, h: 0.5 }, rounding: true });
+  slide.addImage({ data: png, objectName: 'wide', w: 2, h: 1, sizing: { type: 'contain', w: 4, h: 1 } });
+  for (const type of ['contain', 'cover', 'crop']) {
+    slide.addImage({ data: png, objectName: 'large-' + type, w: 2, h: 1, sizing: { type, w: 3, h: 2 } });
+  }
+  slide.addImage({ data: svg, objectName: 'vector', x: 4, y: 1, w: 2, h: 1, rounding: true });
+  const parts = zipParts(await deck.write({ outputType: 'uint8array' }));
+  const xml = parts.get('ppt/slides/slide1.xml').toString();
+  assert.match(xml, /<a:srcRect l="25000" t="0" r="25000" b="0"\/>/, xml);
+  assert.match(xml, /<asvg:svgBlip [^>]*r:embed="rId\d+"/, xml);
+  // Node keeps upstream's fixed fallback PNG (IMG_BROKEN, 100 x 119) behind the svg.
+  const fallbacks = [...parts].filter(([name]) => name.startsWith('ppt/media/') && name.endsWith('.png'));
+  assert.ok(fallbacks.some(([, bytes]) => bytes.readUInt32BE(16) === 100 && bytes.readUInt32BE(20) === 119));
+  assert.equal([...parts.keys()].filter(name => name.endsWith('.svg')).length, 1);
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
+  try {
+    const file = join(dir, 'pictures.pptx');
+    await writeFile(file, await deck.write({ outputType: 'uint8array' }));
+    const read = JSON.parse(execFileSync('python3', ['-I', reader, file, '--pictures', ...await pythonArgs()]));
+    const pic = (name) => read[0].find(p => p.name === name);
+    assert.deepEqual([pic('cover').crop, pic('cover').prst, pic('cover').size], [[0.25, 0, 0.25, 0], 'rect', [914400, 914400]]);
+    assert.deepEqual([pic('crop').crop, pic('crop').prst, pic('crop').size], [[0.25, 0.25, 0.25, 0.25], 'ellipse', [914400, 457200]]);
+    assert.deepEqual(pic('wide').crop, [-0.5, 0, -0.5, 0]);
+    assert.deepEqual(pic('large-contain').crop, [0, -0.16667, 0, -0.16667]);
+    assert.deepEqual(pic('large-cover').crop, [0.125, 0, 0.125, 0]);
+    assert.deepEqual(pic('large-crop').crop, [0, 0, -0.5, -1]);
+    assert.deepEqual([pic('vector').prst, pic('vector').svg, pic('vector').image], ['ellipse', 1, 'image/png']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('addImage svg refused by Rust leaves no output', async () => {
+  for (const svg of [
+    '<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg">&x;</svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.test/a.png"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+    // ADR-0037 §2: data: references are refused; a local #fragment href and url(#id) are refused too.
+    '<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,AAAA"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><defs><g id="a"/></defs><use href="#a"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:url(#a)"/></svg>',
+  ]) {
+    const deck = new PptxGenJS();
+    deck.addSlide().addImage({ data: 'image/svg+xml;base64,' + Buffer.from(svg).toString('base64') });
+    await assert.rejects(deck.write({ outputType: 'uint8array' }),
+      e => e instanceof PptxGenJSCompatError && e.code === 'BUILD' && e.rustCode === 'UnsupportedImage' && e.path === '/slides/0/objects/0/svg', svg);
+  }
+});
+
 const listed = ['[Content_Types].xml', 'ppt/presentation.xml', 'ppt/_rels/presentation.xml.rels', 'docProps/app.xml'];
 
 for (const [name, open] of [
@@ -642,6 +699,21 @@ test('defineSlideMaster creates a layout on blank and loaded decks', async () =>
       if (!changed.has(name)) assert.deepEqual(parts.get(name), bytes, name);
     }
   }
+});
+
+// PR #903 M1: SVG, crop and rounding on a layout image; an SVG Rust refuses leaves no output.
+test('defineSlideMaster image accepts svg, sizing and rounding', async () => {
+  const svg = 'image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>').toString('base64');
+  const deck = new PptxGenJS();
+  deck.defineSlideMaster({ title: 'Vec', objects: [{ image: { data: svg, x: 1, y: 1, w: 2, h: 1, rounding: true, sizing: { type: 'cover', w: 1, h: 1 } } }] });
+  deck.addSlide({ masterName: 'Vec' });
+  const layout = zipParts(await deck.write('uint8array')).get('ppt/slideLayouts/slideLayout12.xml').toString();
+  for (const token of ['<asvg:svgBlip', 'prst="ellipse"', '<a:srcRect l="25000" t="0" r="25000" b="0"']) assert.ok(layout.includes(token), token);
+  const bad = new PptxGenJS();
+  const evil = 'image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>').toString('base64');
+  bad.defineSlideMaster({ title: 'Bad', objects: [{ image: { data: evil } }] });
+  bad.addSlide({ masterName: 'Bad' });
+  await assert.rejects(bad.write('uint8array'), e => e instanceof PptxGenJSCompatError && e.rustCode === 'UnsupportedImage');
 });
 
 test('defineSlideMaster inherits, overrides and clears slide numbers independently', async () => {

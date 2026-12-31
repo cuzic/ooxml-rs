@@ -10,9 +10,8 @@
 # (the lock is not held across the loop). Results are appended to $MP_WORK/results.tsv, so an
 # interrupted run resumes; delete the file to start over.
 #
-# TODO(#753 part 2): the cargo-mutants sample (150 source mutants of journal/ and sheet_ops/)
-# is NOT done here. It needs a rebuild per mutant and `cargo install --locked cargo-mutants`;
-# add it as a second loop that writes into the same report.
+# Part 2 (the cargo-mutants sample of journal/ and sheet_ops/) is tools/mutation-parity-src.sh;
+# it writes the report from its own heading on, and this script keeps that part.
 #
 # PR mode = OOXML_FULL_ORACLES unset (the test code takes 1/4 of the OOXML_J*_CASES defaults and skips the
 # generator-stream coverage tests, see `full_run()` in crates/ooxml-xlsx-oracles/src/journal/mod.rs). FULL = OOXML_FULL_ORACLES=1.
@@ -113,6 +112,7 @@ done
 
 python3 -I - "$tsv" "$out" "$(uptime)" <<'PY'
 import sys
+PART2 = "# ソースを書き換える変異のパリティ (#753 part 2)"
 rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1]) if l.strip() and not l.startswith("#")]
 def yn(k): return {"1": "killed", "0": "survives", "-": "(PR kill implies FULL)"}[k]
 o = ["# 名前付き変異のパリティ (#753 part 1)", "",
@@ -138,6 +138,11 @@ why = {  # checked by hand, 2026-12-28; a survivor not listed here still needs a
     "SaveMutant::RestoreKeepsDirty": "どこからも読まれない死んだ変異 (`Hook::KeepDirty` に置き換わった)。",
 }
 o += [f"- `{m}`: {why.get(m, '未調査')}" for m in dead] or ["なし"]
-open(sys.argv[2], "w").write("\n".join(o) + "\n")
+# part 2 (tools/mutation-parity-src.sh) owns everything from its heading on: keep it
+try:
+    tail = open(sys.argv[2]).read().partition(PART2)
+except FileNotFoundError:
+    tail = ("", "", "")
+open(sys.argv[2], "w").write("\n".join(o) + "\n" + ("\n" + tail[1] + tail[2] if tail[1] else ""))
 print(f"FULL kills {fk}/{len(rows)}; survivors: {dead}")
 PY

@@ -1,10 +1,11 @@
 import { DocxJSCompatError, ENUMS } from './contract.mjs';
 import {
-  bookmark, convertInchesToTwip, convertMillimetersToTwip, document, hyperlink, pageReference, paragraph, record, sequentialIdentifier, textRun,
+  bookmark, convertInchesToTwip, convertMillimetersToTwip, document, hyperlink, pageReference, paragraph, record, sequentialIdentifier,
+  styleLevel, tableOfContents, textRun,
 } from './normalize.mjs';
 
 export { DocxJSCompatError, convertInchesToTwip, convertMillimetersToTwip };
-export const { HeadingLevel, AlignmentType, UnderlineType, LineRuleType, HighlightColor, PageOrientation, SectionType } = ENUMS;
+export const { LeaderType, HeadingLevel, AlignmentType, UnderlineType, LineRuleType, HighlightColor, PageOrientation, SectionType } = ENUMS;
 
 // Constructors only record normalized options (ADR-0038 §1); a refused option records nothing.
 export class TextRun {
@@ -46,6 +47,15 @@ export class SequentialIdentifier {
 
 export class Paragraph {
   constructor(input) { record(this, paragraph(input)); }
+}
+
+// src/file/table-of-contents/table-of-contents-properties.ts:20-29
+export class StyleLevel {
+  constructor(styleName, level) { Object.assign(this, styleLevel(styleName, level)); }
+}
+
+export class TableOfContents {
+  constructor(alias, input) { record(this, tableOfContents(alias, input)); }
 }
 
 export class Document {
