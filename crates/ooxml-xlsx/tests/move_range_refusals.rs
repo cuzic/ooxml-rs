@@ -248,7 +248,7 @@ fn a_chart_ex_formula_that_the_move_would_change_refuses() {
         pkg.to_bytes().unwrap()
     };
     let err = refused(&chart("Data!A1"), "Data", "A1", 0, 3, false);
-    assert!(matches!(err, Error::StructureBlocked { .. } | Error::UnrewritableReference { .. }), "{err:?}");
+    assert!(matches!(err, Error::StructureBlocked { .. }), "{err:?}");
     // a reference the move does not touch is fine
     let mut wb = Workbook::from_bytes(chart("Data!Z9")).unwrap();
     wb.worksheet_mut("Data").unwrap().move_range(range("A1"), 0, 3, false).unwrap();

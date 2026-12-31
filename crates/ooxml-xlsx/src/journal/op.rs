@@ -96,6 +96,8 @@ pub enum OpKind {
     /// A table or table column rename (ADR-0031 §5, unit R): epoch-closing, workbook-scoped.
     /// Tables are named by name (ops replay in order), so the call is logged as given.
     Table(TableCall),
+    /// `Worksheet::move_range` of the op's sheet (ADR-0041 § 3, 0-based `range`): epoch-closing.
+    MoveRange { range: CellRange, rows: i32, cols: i32, translate: bool },
 }
 
 /// A table rename (ADR-0031 §5): `rename_table(old, new)` or
@@ -597,6 +599,9 @@ pub enum Op {
     Names(NameLogged),
     /// A table rename (ADR-0031 §5): its record is in `Journal::calcs`, by seq.
     Table(TableCall),
+    /// A move within a sheet (ADR-0041 § 3): the block's corners by id (row and column ids do not
+    /// change); its record is in `Journal::calcs`, by seq.
+    MoveRange { sheet: SheetId, first: (RowId, ColId), last: (RowId, ColId), rows: i32, cols: i32, translate: bool },
 }
 
 /// One sub-step of a logged splice. The structural steps are in the
@@ -975,6 +980,9 @@ pub fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
             .map(drop),
         OpKind::Names(NameCall::PrintRefs { titles, formulas }) => {
             wb.worksheet_by_index(input.sheet)?.set_print_references(*titles, formulas)
+        }
+        OpKind::MoveRange { range, rows, cols, translate } => {
+            wb.worksheet_by_index(input.sheet)?.move_range(*range, *rows, *cols, *translate).map(drop)
         }
         OpKind::Table(TableCall::Rename { old, new }) => wb.rename_table(old, new).map(drop),
         OpKind::Table(TableCall::RenameColumn { table, old, new }) => wb.rename_table_column(table, old, new).map(drop),
