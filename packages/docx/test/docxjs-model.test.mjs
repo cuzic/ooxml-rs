@@ -367,10 +367,11 @@ test('styles resolve factory defaults, shallow overrides and final ids before na
   assert.equal(add[1].rPr.color, '456789');
 });
 
-test('rule (a) compares names exactly; empty name falls back to the id', () => {
-  // styles.ts:188-191: `TOC 2` is not `toc 2`, so TOC2 stays and the folded names collide.
-  refused(() => one([], { styles: { paragraphStyles: [{ id: 'Entry', name: 'TOC 2' }] } }),
-    'DUPLICATE_STYLE_NAME', 'styles.paragraphStyles[0].name');
+test('rule (a) ignores name case; empty name falls back to the id', () => {
+  // styles.ts:62-65 styleNameOf lower-cases names, so `TOC 2` removes TOC2 and is written as given.
+  const styles = plan(one([], { styles: { paragraphStyles: [{ id: 'Entry', name: 'TOC 2' }] } })).styles;
+  assert.deepEqual(styles.remove, ['TOC2']);
+  assert.equal(styles.add[0].name, 'TOC 2');
   const add = plan(one([], { styles: { paragraphStyles: [{ id: 'Blank', name: '' }] } })).styles.add;
   assert.equal(add[0].name, 'Blank');
 });

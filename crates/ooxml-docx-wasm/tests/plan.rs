@@ -414,7 +414,7 @@ fn style_plan_resolves_forward_links_and_preserves_default_marks() {
         "replace":[{"id":"Normal","type":"paragraph","name":"Body"},
                    {"id":"DefaultParagraphFont","type":"character","name":"Base font"}],
         "remove":["TOC1"],
-        "add":[{"id":"Entry","type":"paragraph","name":"toc 1","link":"Char","basedOn":"Normal"},
+        "add":[{"id":"Entry","type":"paragraph","name":"TOC 1","link":"Char","basedOn":"Normal"},
                {"id":"Char","type":"character","name":"Glyph","link":"Entry"}]
     });
     let bytes = make(&p);
@@ -440,7 +440,6 @@ fn invalid_style_operations_return_no_bytes_and_load_is_gated() {
         (json!({"remove":["Normal"]}), "InvalidPlan", "/styles/remove/0"),
         (json!({"remove":["TOC1"]}), "InvalidPlan", "/styles/remove/0"),
         (json!({"remove":["TOC1","TOC1"],"add":[{"id":"E","name":"toc 1","type":"paragraph"}]}), "InvalidPlan", "/styles/remove/1"),
-        (json!({"remove":["TOC2"],"add":[{"id":"E","name":"TOC 2","type":"paragraph"}]}), "InvalidPlan", "/styles/remove/0"),
         (json!({"add":[{"id":"A","name":"normal","type":"paragraph"}]}), "DUPLICATE_STYLE_NAME", "/styles/add/0/name"),
         (json!({"add":[{"id":"A","name":"A","type":"paragraph","basedOn":"Missing"}]}), "UnknownStyle", "/styles/add/0"),
         (json!({"docDefaults":{"rPr":{"color":"xxx"}}}), "InvalidPlan", "/styles/docDefaults/rPr/color"),
