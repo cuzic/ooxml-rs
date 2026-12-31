@@ -205,13 +205,14 @@ fn a_refused_move_changes_nothing_and_the_session_goes_on() {
 fn an_inverted_range_is_refused_and_changes_nothing() {
     let m = move_workbook();
     let at = |a1: &str| CellIndex::parse(a1).unwrap();
-    for (first, last) in [("C3", "B3"), ("B3", "B2"), ("C3", "B2")] {
+    for (first, last) in [("C3", "B3"), ("B3", "B2"), ("C3", "B2"), ("B6", "B2"), ("E2", "B2"), ("E6", "B2")] {
         for (rows, cols) in [(0, 3), (0, 0)] {
             let range = CellRange { first: at(first), last: at(last) };
             let bad = OpInput::ts_new(0, OpKind::MoveRange { range, rows, cols, translate: false });
             let mut seq = crate::Workbook::from_bytes(m.clone()).unwrap();
             let want = seq.worksheet_by_index(0).unwrap().move_range(range, rows, cols, false).unwrap_err();
             assert!(matches!(want, Error::InvalidArgument { .. }), "{want:?}");
+            refused(&m, &[], bad.clone(), num("A1", 9.0), |e| matches!(e, Error::InvalidArgument { .. }));
             refused(&m, &[num("A1", 5.0)], bad, num("A1", 9.0), |e| matches!(e, Error::InvalidArgument { .. }));
         }
     }

@@ -270,7 +270,7 @@ fn inverted_range_refuses() {
     wb.worksheet().unwrap().cell_mut(0, 4).unwrap().set_formula("B2+1").unwrap();
     let input = wb.to_bytes().unwrap();
     let at = |a1: &str| CellIndex::parse(a1).unwrap();
-    for (first, last) in [("C3", "B3"), ("B3", "B2"), ("C3", "B2")] {
+    for (first, last) in [("C3", "B3"), ("B3", "B2"), ("C3", "B2"), ("B6", "B2"), ("E2", "B2"), ("E6", "B2")] {
         for (rows, cols) in [(0, 3), (0, 0)] {
             let mut wb = Workbook::from_bytes(input.clone()).unwrap();
             let r = CellRange { first: at(first), last: at(last) };
