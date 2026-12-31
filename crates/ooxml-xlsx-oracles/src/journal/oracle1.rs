@@ -71,7 +71,7 @@ impl Fx {
 }
 
 #[derive(Clone, Debug)]
-enum Where {
+pub(super) enum Where {
     Hot(usize),
     Grid(u32, u32),
     Sheet2(u32, u32),
@@ -83,7 +83,7 @@ enum Where {
 }
 
 #[derive(Clone, Debug)]
-enum Lit {
+pub(super) enum Lit {
     Number(f64),
     Str(&'static str),
     Inline(&'static str),
@@ -103,14 +103,14 @@ enum Lit {
 }
 
 #[derive(Clone, Debug)]
-enum Value {
+pub(super) enum Value {
     Revert,
     Repeat,
     Lit(Lit),
 }
 
 #[derive(Clone, Debug)]
-enum StyleK {
+pub(super) enum StyleK {
     Font(bool),
     Fill(bool),
     Border,
@@ -128,7 +128,7 @@ enum StyleK {
 }
 
 #[derive(Clone, Debug)]
-enum WVal {
+pub(super) enum WVal {
     Number(f64),
     Str(&'static str),
     Formula(&'static str),
@@ -436,7 +436,7 @@ fn struct_or_sheet_s(focus: Option<Focus>) -> impl Strategy<Value = GenOp> {
 
 /// One structural op, drawn small and biased to the fixtures' boundaries.
 #[derive(Clone, Debug)]
-struct SGen {
+pub(super) struct SGen {
     /// The sheet's position: 0 or 1, or `copy_writes_s`'s copy (#826).
     sheet: usize,
     row: bool,
@@ -466,7 +466,7 @@ fn sgen_s() -> impl Strategy<Value = SGen> {
 /// One barrier call, drawn by index (`r` into [`RANGES`], the rest into the
 /// small tables of `Resolver::barrier`).
 #[derive(Clone, Debug)]
-enum BGen {
+pub(super) enum BGen {
     Merge(u8),
     MergeClearing(u8),
     Unmerge(u8),
@@ -546,7 +546,7 @@ const RANGES: [&str; 14] = [
 
 /// A row or column property op (values are indices into the tables in `resolve`).
 #[derive(Clone, Debug)]
-struct Rc {
+pub(super) struct Rc {
     sheet2: bool,
     row: bool,
     /// rows `0..9`, columns `0..6`
