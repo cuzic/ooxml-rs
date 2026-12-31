@@ -927,4 +927,11 @@ Known differences from upstream (du12):
   on an exact match. The unused original stays in the blank even without bullets because G6
   cannot delete definitions. Loaded bases always get fresh ids. For missing format or text,
   G6 writes decimal or empty text explicitly. Starts are limited to
-  0 through 2147483647. Applying lists reindexes the story once per numbered paragraph.
+  0 through 2147483647. Levels are 0 through 8 in JS and Rust; upstream throws only above 9,
+  so level 9 (writable upstream, Word's tenth level) is refused (`INVALID_VALUE`).
+  Numbered paragraphs ride the dg15 batch (`NewParagraph.list`): one re-index for any number of
+  them (3000 numbered paragraphs, see the PR for timings). A base the batch cannot place into
+  appends one at a time. `numbering: false` (upstream writes numId 0) and an object as
+  `numbering.reference` give `UNSUPPORTED_OPTION`. `numbering` and `bullet` are not paragraph
+  style options (`UNSUPPORTED_OPTION` under `styles`). An explicit reference to
+  `default-bullet-numbering` works with or without a `bullet` paragraph.
