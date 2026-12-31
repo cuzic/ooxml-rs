@@ -383,7 +383,12 @@ fn ragged_steps_s() -> impl Strategy<Value = Vec<Step>> {
     let structural = (0usize..2, any::<bool>(), any::<bool>(), 0u32..4).prop_map(|(sheet, row, insert, at)| {
         Step::Structural(StructOp { sheet, axis: if row { Axis::Row } else { Axis::Col }, insert, at, count: 1 })
     });
-    prop::collection::vec(prop_oneof![9 => keyed, 1 => structural], 2..10)
+    // #923: a column delete drops the plain row it empties, so the plain empty session row M2 needs
+    // comes from a row call that sets nothing (`Hidden(false)`), which a later cell write then sees
+    let row_call = (0usize..2, 0u32..5).prop_map(|(sheet, row)| {
+        Step::Input(Box::new(OpInput::ts_new(sheet, OpKind::Row { row, call: crate::lib_journal::op::RowCall::Hidden(false) })))
+    });
+    prop::collection::vec(prop_oneof![8 => keyed, 1 => structural, 2 => row_call], 2..10)
 }
 
 /// `steps` without the structural ops a Journal refuses (`build` expects the
