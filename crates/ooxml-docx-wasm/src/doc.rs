@@ -163,12 +163,33 @@ pub fn inspect(bytes: &[u8]) -> Result<DocInfo> {
 }
 
 /// Everything that can be refused without opening the document.
-struct Prepared {
+struct Prepared<'a> {
     format: docx::SectionFormat,
     paragraphs: Vec<(String, Option<String>, docx::NewParagraph)>,
+    /// Paragraphs (by position in `paragraphs`) that hold an image, with their inlines in order.
+    images: Vec<(usize, Vec<Step<'a>>)>,
 }
 
-fn prepare(plan: &Plan) -> Result<Prepared> {
+enum Step<'a> {
+    Runs(Vec<docx::NewRun>),
+    Image { path: String, bytes: &'a [u8], image: &'a plan::Image },
+}
+
+/// The plan's media, cut out of the buffer that follows the plan.
+fn split_media<'a>(plan: &Plan, media: &'a [u8]) -> Result<Vec<&'a [u8]>> {
+    let total: i64 = plan.media.iter().map(|m| m.len.0).sum();
+    if total > plan::MAX_MEDIA_BYTES {
+        return Err(error("PlanTooLarge", "/media", "media exceed 64 MiB"));
+    }
+    if usize::try_from(total).ok() != Some(media.len()) {
+        return Err(error("InvalidPlan", "/media", "the lengths do not add up to the media buffer"));
+    }
+    let mut rest = media;
+    Ok(plan.media.iter().map(|m| { let (head, tail) = rest.split_at(m.len.0 as usize); rest = tail; head }).collect())
+}
+
+fn prepare<'a>(plan: &'a Plan, media: &'a [u8]) -> Result<Prepared<'a>> {
+    let media = split_media(plan, media)?;
     if !plan::valid_timestamp(&plan.created) {
         return Err(error("InvalidPlan", "/created", "expected YYYY-MM-DDTHH:MM:SSZ"));
     }
@@ -179,31 +200,55 @@ fn prepare(plan: &Plan) -> Result<Prepared> {
     };
     let format = section.format("/sections/0")?;
     let mut paragraphs = Vec::with_capacity(section.blocks.len());
+    let mut images = Vec::new();
     for (i, block) in section.blocks.iter().enumerate() {
         let plan::Block::Paragraph(p) = block;
         let path = format!("/sections/0/blocks/{i}");
-        let mut new = p.new_paragraph(&path)?;
+        let (mut new, segs) = p.new_paragraph(&path)?;
+        if let Some(segs) = segs {
+            let mut steps = Vec::with_capacity(segs.len());
+            for seg in segs {
+                steps.push(match seg {
+                    plan::Seg::Runs(runs) => Step::Runs(runs),
+                    plan::Seg::Image(image, at) => {
+                        let Some(&bytes) = media.get(image.media.0 as usize) else {
+                            return Err(error("DanglingReference", &format!("{at}/media"), "no such media"));
+                        };
+                        if !image.r#type.matches(bytes) {
+                            return Err(error("MediaKindMismatch", &format!("{at}/type"), "the media bytes are not of the given type"));
+                        }
+                        Step::Image { path: at, bytes, image }
+                    }
+                });
+            }
+            images.push((paragraphs.len(), steps));
+        }
         // The style goes through set_paragraph_style so a bad id names `/style`.
         let style = new.style.take();
         paragraphs.push((path, style, new));
     }
-    Ok(Prepared { format, paragraphs })
+    Ok(Prepared { format, paragraphs, images })
 }
 
 /// Apply a version 1 plan to `base` (or the blank base) and return the package.
 pub fn build(base: Option<&[u8]>, plan_text: &str) -> Result<Vec<u8>> {
-    build_with(base, plan_text, true)
+    build_media(base, plan_text, &[])
+}
+
+/// [`build`] for a plan with `media`: their bytes, back to back in the order of the plan's list.
+pub fn build_media(base: Option<&[u8]>, plan_text: &str, media: &[u8]) -> Result<Vec<u8>> {
+    build_with(base, plan_text, media, true)
 }
 
 /// `batch: false` takes the one-by-one reference path (what the tests compare against).
-fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u8>> {
+fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -> Result<Vec<u8>> {
     let plan = plan::parse(plan_text)?;
     match (base, &plan.base) {
         (None, None) => {}
         (Some(bytes), Some(b)) if digest(bytes) == b.sha256 => {}
         _ => return Err(error("BaseMismatch", "/base", "the plan was made for a different base")),
     }
-    let prepared = prepare(&plan)?;
+    let prepared = prepare(&plan, media)?;
     let mut doc = at(Document::from_bytes(Arc::<[u8]>::from(base.unwrap_or(BLANK))), "/base")?;
     // shortcut: section settings reach only a one-section base (format_section(0) would rewrite
     // the first of several); lift when the unit that adds sections lands.
@@ -243,9 +288,11 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     // names the item and step that refuse, so no replay is needed to find the path. A base the
     // batch cannot place into (alternate content in the body, a section break at its end) takes
     // the one-by-one loop, which is quadratic but never writes twice.
-    if batch && doc.can_append_paragraphs() {
+    let indexes: Vec<usize> = if batch && doc.can_append_paragraphs() {
         let items: Vec<_> = prepared.paragraphs.iter().map(|(_, style, p)| docx::NewParagraph { style: style.clone(), ..p.clone() }).collect();
-        if let Err(e) = doc.append_paragraphs_at(&items) {
+        let first = match doc.append_paragraphs_at(&items) {
+            Ok(first) => first,
+            Err(e) => {
             let path = &prepared.paragraphs[e.index].0;
             let path = match e.step {
                 docx::BatchStep::Append => path.clone(),
@@ -254,17 +301,47 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
                 docx::BatchStep::Runs => format!("{path}/inlines"),
             };
             return at(Err(e.error), &path);
-        }
+            }
+        };
+        (first..first + items.len()).collect()
     } else {
-        append_one_by_one(&mut doc, &prepared.paragraphs)?;
+        append_one_by_one(&mut doc, &prepared.paragraphs)?
+    };
+    // Paragraphs with an image take their inlines in order, after every paragraph is in place
+    // (the same on both paths, so they refuse in the same order).
+    for (k, steps) in &prepared.images {
+        let path = &prepared.paragraphs[*k].0;
+        for step in steps {
+            let p = doc.paragraph(indexes[*k]).expect("just appended").para_ref();
+            match step {
+                Step::Runs(runs) => { at(doc.insert_runs(RunPosition::EndOf(p), runs), &format!("{path}/inlines"))?; }
+                Step::Image { path, bytes, image } => {
+                    let alt = image.alt.as_ref();
+                    // shortcut: ImageOptions has no name/title until dg14 (#918) is in this tree; refuse, never drop.
+                    if let Some(key) = alt.and_then(|a| a.name.as_ref().map(|_| "name").or(a.title.as_ref().map(|_| "title"))) {
+                        return Err(error("UnsupportedInUnit", &format!("{path}/alt/{key}"), "needs dg14 (ImageOptions name/title)"));
+                    }
+                    let options = docx::ImageOptions {
+                        size: docx::ImageSize::Emu { cx: image.cx.0 as u64, cy: image.cy.0 as u64 },
+                        alt: alt.and_then(|a| a.description.as_deref()).unwrap_or(""),
+                        rotation: image.rotation.map_or(0, |n| n.0 as i32),
+                        flip_horizontal: image.flip_h.unwrap_or(false),
+                        flip_vertical: image.flip_v.unwrap_or(false),
+                    };
+                    at(doc.insert_image_with(RunPosition::EndOf(p), bytes, &options), path)?;
+                }
+            }
+        }
     }
     at(doc.to_bytes(), "")
 }
 
 /// The reference path of [`build`]: one paragraph at a time, each error at its own path.
-fn append_one_by_one(doc: &mut Document, paragraphs: &[(String, Option<String>, docx::NewParagraph)]) -> Result<()> {
+fn append_one_by_one(doc: &mut Document, paragraphs: &[(String, Option<String>, docx::NewParagraph)]) -> Result<Vec<usize>> {
+    let mut indexes = Vec::with_capacity(paragraphs.len());
     for (path, style, paragraph) in paragraphs {
         let index = at(doc.append_paragraph(""), path)?;
+        indexes.push(index);
         let p: ParaRef = doc.paragraph(index).expect("just appended").para_ref();
         if style.is_some() {
             at(doc.set_paragraph_style(p, style.as_deref()), &format!("{path}/style"))?;
@@ -274,7 +351,7 @@ fn append_one_by_one(doc: &mut Document, paragraphs: &[(String, Option<String>, 
             at(doc.insert_runs(RunPosition::EndOf(p), &paragraph.runs), &format!("{path}/inlines"))?;
         }
     }
-    Ok(())
+    Ok(indexes)
 }
 
 
@@ -346,7 +423,7 @@ mod tests {
             if let Some(base) = base {
                 *text = text.replacen("\"base\":null", &format!("\"base\":{{\"sha256\":\"{}\"}}", digest(base)), 1);
             }
-            let (a, b) = (build_with(*base, text, true), build_with(*base, text, false));
+            let (a, b) = (build_with(*base, text, &[], true), build_with(*base, text, &[], false));
             match (a, b) {
                 (Ok(a), Ok(b)) => assert_eq!(a, b, "{text}"),
                 (Err(a), Err(b)) => assert_eq!((a.code, a.path), (b.code, b.path), "{text}"),

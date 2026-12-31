@@ -92,6 +92,69 @@ const MAX_BREAKS = 100_000;
 // M1: 1 break is >= 31 bytes of plan, so more than 541,187 breaks in one document always exceed the 16 MiB plan limit
 const MAX_TOTAL_BREAKS = 541_187;
 
+// src/file/paragraph/run/image-data.ts:48-53 (a data URI or bare base64 string), 62-67 (the signatures)
+const SIGNATURES = [
+  ['png', [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]], ['jpg', [0xff, 0xd8, 0xff]],
+  ['gif', [0x47, 0x49, 0x46, 0x38, 0x37, 0x61]], ['gif', [0x47, 0x49, 0x46, 0x38, 0x39, 0x61]], ['bmp', [0x42, 0x4d]],
+];
+const IMAGE_TYPES = ['png', 'jpg', 'gif', 'bmp'];
+
+// A snapshot of the bytes, so changing the caller's buffer later changes nothing.
+function imageBytes(data, api) {
+  if (typeof data === 'string') {
+    const marker = ';base64,';
+    const at = data.indexOf(marker);
+    let binary;
+    try { binary = atob(data.substring(at === -1 ? 0 : at + marker.length)); } catch { check(false, api, 'data', data); }
+    return Uint8Array.from(binary, c => c.charCodeAt(0));
+  }
+  if (ArrayBuffer.isView(data)) return Uint8Array.from(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+  check(data instanceof ArrayBuffer, api, 'data', data);
+  return new Uint8Array(data.slice(0));
+}
+
+// src/file/paragraph/run/image-run.ts:68-82 (createImageData: pixels to EMU, rotation in degrees to 60,000ths)
+// and 114-143 (the constructor). Only the inline form is in the plan: `floating`, `outline`, `solidFill`,
+// `crop`, `locks`, `run`, `insertion`, `deletion`, `link`, `decorative` and an svg `type` are refused.
+export function imageRun(input) {
+  const api = 'ImageRun';
+  // svg first: its `fallback` option would otherwise be the one named
+  if (input?.type === 'svg') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'type', input.type);
+  const o = options(api, input);
+  check(o.data !== undefined, api, 'data', o.data);
+  const data = imageBytes(o.data, api);
+  // image-data.ts:75-89: a missing `type` is read from the first bytes
+  const type = o.type ?? SIGNATURES.find(([, start]) => start.every((b, i) => data[i] === b))?.[0];
+  check(IMAGE_TYPES.includes(type), api, 'type', o.type);
+  const t = options(api, o.transformation, 'ImageRun.transformation', 'transformation.');
+  for (const k of ['width', 'height']) check(typeof t[k] === 'number' && Number.isFinite(t[k]), api, 'transformation.' + k, t[k]);
+  const image = { kind: 'image', data, type, cx: Math.round(t.width * 9525), cy: Math.round(t.height * 9525) };
+  // image-run.ts:80 (`rotation ? … : undefined`); form.ts:82 wholeNumber
+  if (t.rotation) {
+    check(typeof t.rotation === 'number' && Number.isFinite(t.rotation), api, 'transformation.rotation', t.rotation);
+    image.rotation = Math.round(t.rotation * 60000);
+  }
+  if (t.flip !== undefined) {
+    const f = options(api, t.flip, 'ImageRun.transformation.flip', 'transformation.flip.');
+    // form.ts:80-81: flipH / flipV are written when true
+    for (const [k, key] of [['horizontal', 'flipH'], ['vertical', 'flipV']]) {
+      if (f[k] !== undefined && bool(f[k], api, 'transformation.flip.' + k)) image[key] = true;
+    }
+  }
+  // doc-properties.ts:43-83 (`id` is not accepted: Rust allocates ids). Empty description and title are left out.
+  if (o.altText !== undefined) {
+    const a = options(api, o.altText, 'ImageRun.altText', 'altText.');
+    const alt = {};
+    for (const k of ['name', 'description', 'title']) {
+      if (a[k] === undefined) continue;
+      check(typeof a[k] === 'string', api, 'altText.' + k, a[k]);
+      if (k === 'name' || a[k] !== '') alt[k] = a[k];
+    }
+    if (Object.keys(alt).length) image.alt = alt;
+  }
+  return { kind: 'runs', inlines: [image] };
+}
+
 export function textRun(input) {
   const api = 'TextRun';
   const o = typeof input === 'string' ? { text: input } : options(api, input);
@@ -266,5 +329,24 @@ export function toPlan(doc, created) {
   // m2: a copy, so changing the returned plan never changes the record behind the next toPlan
   countBreaks(section.blocks);
   const blocks = section.blocks.map(b => ({ ...b, inlines: b.inlines.flatMap(i => i.kind === 'breaks' ? Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' })) : [i]) }));
-  return structuredClone({ version: 1, base: null, created, props, sections: [{ ...section, blocks }] });
+  const { media, lengths } = mediaOf(blocks);
+  const withMedia = blocks.map(b => ({ ...b, inlines: b.inlines.map(i => i.kind === 'image' ? imagePlan(i, media) : i) }));
+  return structuredClone({ version: 1, base: null, created, props, ...(lengths.length ? { media: lengths } : {}), sections: [{ ...section, blocks: withMedia }] });
+}
+
+// An image's bytes by index, in plan order; one ImageRun used twice is one entry.
+function mediaOf(blocks) {
+  const media = new Map();
+  for (const b of blocks) for (const i of b.inlines) if (i.kind === 'image' && !media.has(i.data)) media.set(i.data, media.size);
+  return { media, lengths: [...media.keys()].map(d => ({ len: d.length })) };
+}
+const imagePlan = ({ data, ...image }, media) => ({ ...image, media: media.get(data) });
+
+// The media bytes `toPlan` lists, back to back (one buffer crosses into Wasm).
+export function toMedia(doc) {
+  const { section } = recordOf(doc, 'Document');
+  const parts = [...mediaOf(section.blocks).media.keys()];
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  parts.reduce((at, p) => (out.set(p, at), at + p.length), 0);
+  return out;
 }

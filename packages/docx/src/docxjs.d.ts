@@ -37,9 +37,18 @@ export class TextRun { private readonly _brandTextRun: never; constructor(option
 export class Tab { private readonly _brandTab: never; constructor(); }
 export class PageBreak { private readonly _brandPageBreak: never; constructor(); }
 
+/** `data` is bytes or a base64 string (a data URI too); `width` and `height` are pixels at 96 to the inch. */
+export interface IImageOptions {
+  type?: 'png' | 'jpg' | 'gif' | 'bmp';
+  data: Uint8Array | ArrayBuffer | string;
+  transformation: { width: number; height: number; rotation?: number; flip?: { horizontal?: boolean; vertical?: boolean } };
+  altText?: { name?: string; description?: string; title?: string };
+}
+export class ImageRun { private readonly _brandImageRun: never; constructor(options: IImageOptions); }
+
 export interface IParagraphOptions {
   text?: string;
-  children?: (TextRun | PageBreak)[];
+  children?: (TextRun | PageBreak | ImageRun)[];
   heading?: string;
   style?: string;
   alignment?: string;

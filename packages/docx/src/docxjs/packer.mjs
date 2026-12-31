@@ -1,5 +1,5 @@
 import { DocxJSCompatError, PACKER_REFUSED_ARGS } from './contract.mjs';
-import { toPlan } from './normalize.mjs';
+import { toMedia, toPlan } from './normalize.mjs';
 
 const MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
@@ -22,7 +22,7 @@ export function createPacker(build, { Readable } = {}) {
     // Second precision, UTC; the Wasm side never reads a clock (ADR-0038 §1).
     const created = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
     try {
-      return build(null, JSON.stringify(toPlan(doc, created)));
+      return build(null, JSON.stringify(toPlan(doc, created)), toMedia(doc));
     } catch (e) {
       throw e instanceof DocxJSCompatError ? e : buildError(e);
     }

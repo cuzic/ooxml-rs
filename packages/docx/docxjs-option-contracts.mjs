@@ -10,6 +10,12 @@ export const contracts = {
       "description",
       "lastModifiedBy"
     ],
+    "ImageRun": [
+      "type",
+      "data",
+      "transformation",
+      "altText"
+    ],
     "PageBreak": [],
     "Paragraph": [
       "text",
@@ -86,6 +92,21 @@ export const contracts = {
       "hAnsi",
       "eastAsia",
       "cs"
+    ],
+    "ImageRun.transformation": [
+      "width",
+      "height",
+      "rotation",
+      "flip"
+    ],
+    "ImageRun.transformation.flip": [
+      "horizontal",
+      "vertical"
+    ],
+    "ImageRun.altText": [
+      "name",
+      "description",
+      "title"
     ]
   },
   "enums": {

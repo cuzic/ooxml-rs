@@ -112,7 +112,75 @@ pub struct Plan {
     pub created: String,
     #[serde(default)]
     pub props: Props,
+    /// The images' bytes: this lists their lengths; the bytes follow in one buffer (`build_media`).
+    #[serde(default)]
+    pub media: Vec<MediaRef>,
     pub sections: Vec<Section>,
+}
+
+/// Total media bytes one plan may carry.
+/// shortcut: provisional, like the 16 MiB plan limit; set from spike S1b later.
+pub const MAX_MEDIA_BYTES: i64 = 64 * 1024 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct MediaRef {
+    pub len: Number<1, MAX_MEDIA_BYTES>,
+}
+
+/// OOXML ST_PositiveCoordinate upper bound (what `insert_image` accepts).
+type Emu = Number<1, 27_273_042_316_900>;
+type Angle = Number<{ i32::MIN as i64 }, { i32::MAX as i64 }>;
+
+#[derive(Clone, Copy, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub enum ImageType {
+    #[serde(rename = "png")]
+    Png,
+    #[serde(rename = "jpg")]
+    Jpg,
+    #[serde(rename = "gif")]
+    Gif,
+    #[serde(rename = "bmp")]
+    Bmp,
+}
+
+impl ImageType {
+    /// The signature test of `type` against the bytes (the sniffing itself is ooxml-docx's).
+    pub fn matches(self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            Self::Jpg => bytes.starts_with(b"\xff\xd8\xff"),
+            Self::Gif => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+            Self::Bmp => bytes.starts_with(b"BM"),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Image {
+    /// Index into the plan's `media`.
+    pub media: Number<0, { u32::MAX as i64 }>,
+    pub r#type: ImageType,
+    pub cx: Emu,
+    pub cy: Emu,
+    /// 60,000ths of a degree (`a:xfrm/@rot`); 0 or absent writes nothing.
+    pub rotation: Option<Angle>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub alt: Option<Alt>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Alt {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub title: Option<String>,
 }
 
 #[cfg(test)]
@@ -236,6 +304,7 @@ pub enum Inline {
     Run(Run),
     Break(Break),
     Tab(Tab),
+    Image(Image),
 }
 
 // `kind` is the tag of Block and Inline. serde's own internally tagged enums buffer the
@@ -270,10 +339,11 @@ impl<'de> Deserialize<'de> for Block {
 
 impl<'de> Deserialize<'de> for Inline {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let (kind, value) = tagged(Value::deserialize(d)?, &["run", "break", "tab"])?;
+        let (kind, value) = tagged(Value::deserialize(d)?, &["run", "break", "tab", "image"])?;
         match kind.as_str() {
             "run" => decode(value).map(Inline::Run),
             "break" => decode(value).map(Inline::Break),
+            "image" => decode(value).map(Inline::Image),
             _ => decode(value).map(Inline::Tab),
         }
     }
@@ -293,7 +363,7 @@ mod schema_of_tagged {
     #[derive(JsonSchema)]
     #[serde(tag = "kind", rename_all = "camelCase")]
     #[allow(dead_code)]
-    enum InlineSchema { Run(Run), Break(Break), Tab(Tab) }
+    enum InlineSchema { Run(Run), Break(Break), Tab(Tab), Image(Image) }
 
     impl JsonSchema for Block {
         fn schema_name() -> Cow<'static, str> { "Block".into() }
@@ -364,13 +434,13 @@ const LATER_FIELDS: &[&str] = &[
     "settings", "styles", "abstractNums", "nums", "footnotes", "columns", "pageNumbers", "headers",
     "footers", "numbering", "border", "shading", "tabs",
 ];
-const LATER_KINDS: &[&str] = &["table", "toc", "image", "hyperlink", "bookmark", "field", "footnoteRef"];
+const LATER_KINDS: &[&str] = &["table", "toc", "hyperlink", "bookmark", "field", "footnoteRef"];
 
 /// Fields whose value must be a JSON string. Derived enum decoders would also
 /// take `{"left": null}`.
-const STRING_FIELDS: &[&str] = &["jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind"];
+const STRING_FIELDS: &[&str] = &["jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind", "name", "description", "title"];
 /// The only arrays of the wire format; derived struct decoders would otherwise take positional ones.
-const ARRAY_FIELDS: &[&str] = &["sections", "blocks", "inlines"];
+const ARRAY_FIELDS: &[&str] = &["sections", "blocks", "inlines", "media"];
 
 /// Later-unit fields and kinds anywhere in the plan, before any shape check
 /// (a `nums: []` is unsupported, not a misplaced array).
@@ -583,9 +653,18 @@ impl PPr {
     }
 }
 
+/// A paragraph's inlines in order, once it holds an image (runs go in one batch, an image
+/// through `insert_image_with`).
+pub enum Seg<'a> {
+    Runs(Vec<docx::NewRun>),
+    Image(&'a Image, String),
+}
+
 impl Paragraph {
-    pub fn new_paragraph(&self, path: &str) -> Result<docx::NewParagraph> {
+    /// The paragraph's runs, or (when it holds an image) no runs and the segments to insert in order.
+    pub fn new_paragraph(&self, path: &str) -> Result<(docx::NewParagraph, Option<Vec<Seg<'_>>>)> {
         let mut runs = Vec::with_capacity(self.inlines.len());
+        let mut segs: Vec<Seg<'_>> = Vec::new();
         for (i, inline) in self.inlines.iter().enumerate() {
             let at = format!("{path}/inlines/{i}");
             runs.push(match inline {
@@ -602,10 +681,24 @@ impl Paragraph {
                 }
                 Inline::Break(b) => docx::NewRun { pieces: vec![docx::RunPiece::Break(b.kind.docx())], ..Default::default() },
                 Inline::Tab(_) => docx::NewRun { pieces: vec![docx::RunPiece::Tab], ..Default::default() },
+                Inline::Image(image) => {
+                    if !runs.is_empty() {
+                        segs.push(Seg::Runs(std::mem::take(&mut runs)));
+                    }
+                    segs.push(Seg::Image(image, at));
+                    continue;
+                }
             });
         }
         let format = self.p_pr.as_ref().map(|p| p.format(&format!("{path}/pPr"))).transpose()?;
-        Ok(docx::NewParagraph { style: self.style.clone(), format: format.unwrap_or_default(), runs })
+        let style = self.style.clone();
+        if segs.is_empty() {
+            return Ok((docx::NewParagraph { style, format: format.unwrap_or_default(), runs }, None));
+        }
+        if !runs.is_empty() {
+            segs.push(Seg::Runs(runs));
+        }
+        Ok((docx::NewParagraph { style, format: format.unwrap_or_default(), runs: Vec::new() }, Some(segs)))
     }
 }
 

@@ -32,6 +32,10 @@ print(json.dumps({
     ],
     "page": [sec.page_width, sec.page_height, sec.orientation.name,
              sec.top_margin, sec.right_margin, sec.bottom_margin, sec.left_margin],
+    # du8: inline pictures, in document order (EMU), and the XML attributes a size cannot show.
+    "shapes": [[s.width, s.height] for s in d.inline_shapes],
+    "xfrm": [dict(e.attrib) for e in d.element.body.iter("{http://schemas.openxmlformats.org/drawingml/2006/main}xfrm")],
+    "docpr": [dict(e.attrib) for e in d.element.body.iter("{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}docPr")],
     "core": {"title": core.title, "author": core.author, "subject": core.subject,
              "created": core.created.isoformat() if core.created else None},
 }))

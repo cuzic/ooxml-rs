@@ -185,7 +185,9 @@ fn refusals() {
     refused(&with_blocks(json!([para(json!({"numbering":{"num":0,"ilvl":0}}), json!([]))])), "UnsupportedInUnit", "/sections/0/blocks/0/pPr/numbering");
     refused(&with_blocks(json!([para(json!({"jc":"middle"}), json!([]))])), "InvalidPlan", "/sections/0/blocks/0/pPr/jc");
     refused(&with_blocks(json!([para(json!({"jc":{"left":null}}), json!([]))])), "InvalidPlan", "/sections/0/blocks/0/pPr/jc");
-    refused(&with_blocks(json!([para(json!(null), json!([{"kind":"image"}]))])), "UnsupportedInUnit", "/sections/0/blocks/0/inlines/0/kind");
+    refused(&with_blocks(json!([para(json!(null), json!([{"kind":"hyperlink"}]))])), "UnsupportedInUnit", "/sections/0/blocks/0/inlines/0/kind");
+    // du8: `image` is in the plan now, so an image without its fields is malformed
+    refused(&with_blocks(json!([para(json!(null), json!([{"kind":"image"}]))])), "InvalidPlan", "/sections/0/blocks/0/inlines/0");
     refused(&with_blocks(json!([para(json!(null), json!([{"kind":"nope"}]))])), "UnsupportedInUnit", "/sections/0/blocks/0/inlines/0/kind");
     refused(&with_blocks(json!([para(json!(null), json!([run("a", json!({"color":"red"}))]))])), "InvalidPlan", "/sections/0/blocks/0/inlines/0/rPr/color");
     refused(&with_blocks(json!([para(json!(null), json!([run("", json!(null))]))])), "InvalidPlan", "/sections/0/blocks/0/inlines/0/text");
@@ -404,4 +406,81 @@ fn version_is_checked_before_unknown_fields() {
     plan["version"] = json!(2);
     plan["styles"] = json!({});
     refused(&plan, "UnsupportedVersion", "/version");
+}
+
+// ---------------------------------------------------------------- images (du8)
+
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41,
+    0x54, 0x78, 0x9c, 0x63, 0x60, 0x60, 0x60, 0x00, 0x00, 0x00, 0x04, 0x00, 0x01, 0xf6, 0x17, 0x38, 0x55, 0x00, 0x00, 0x00,
+    0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+fn image(extra: Value) -> Value {
+    let mut i = json!({"kind":"image","media":0,"type":"png","cx":1905000,"cy":952500});
+    for (k, v) in extra.as_object().unwrap() {
+        i[k] = v.clone();
+    }
+    i
+}
+
+fn with_media(inlines: Value, lens: &[usize]) -> Value {
+    let mut p = with_blocks(json!([para(json!({}), inlines)]));
+    p["media"] = lens.iter().map(|n| json!({"len": n})).collect();
+    p
+}
+
+fn make_media(plan: &Value, media: &[u8]) -> Vec<u8> {
+    ooxml_docx_wasm::build_media(None, &plan.to_string(), media).unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+#[track_caller]
+fn refused_media(plan: &Value, media: &[u8], code: &str, path: &str) {
+    let e = ooxml_docx_wasm::build_media(None, &plan.to_string(), media).expect_err("expected a refusal");
+    assert_eq!((e.code, e.path.as_str()), (code, path));
+}
+
+#[test]
+fn image_is_written_in_order_with_size_rotation_flip_and_alt() {
+    let plan = with_media(
+        json!([run("a", json!({})), image(json!({"rotation":2700000,"flipH":true,"alt":{"description":"d"}})), run("b", json!({}))]),
+        &[PNG.len()],
+    );
+    let out = make_media(&plan, PNG);
+    let xml = body(&out);
+    let (a, img, b) = (xml.find("<w:t>a</w:t>").unwrap(), xml.find("<w:drawing>").unwrap(), xml.find("<w:t>b</w:t>").unwrap());
+    assert!(a < img && img < b, "{xml}");
+    assert!(xml.contains(r#"<wp:extent cx="1905000" cy="952500"/>"#), "{xml}");
+    assert!(xml.contains(r#"rot="2700000""#) && xml.contains(r#"flipH="1""#) && !xml.contains("flipV"), "{xml}");
+    assert!(xml.contains(r#"descr="d""#), "{xml}");
+    assert!(names(&out).contains("word/media/image1.png"));
+    assert_eq!(out, make_media(&plan, PNG), "byte-identical twice");
+}
+
+#[test]
+fn the_same_bytes_are_one_part() {
+    let plan = with_media(json!([image(json!({})), image(json!({"media":1}))]), &[PNG.len(), PNG.len()]);
+    let out = make_media(&plan, &[PNG, PNG].concat());
+    assert_eq!(names(&out).iter().filter(|n| n.starts_with("word/media/")).count(), 1);
+    assert_eq!(body(&out).matches("<w:drawing>").count(), 2);
+}
+
+#[test]
+fn image_refusals() {
+    let ok = with_media(json!([image(json!({}))]), &[PNG.len()]);
+    let at = "/sections/0/blocks/0/inlines/0";
+    refused_media(&with_media(json!([image(json!({"type":"jpg"}))]), &[PNG.len()]), PNG, "MediaKindMismatch", &format!("{at}/type"));
+    refused_media(&with_media(json!([image(json!({"media":1}))]), &[PNG.len()]), PNG, "DanglingReference", &format!("{at}/media"));
+    refused_media(&ok, &PNG[1..], "InvalidPlan", "/media");
+    refused_media(&with_media(json!([image(json!({}))]), &[64 * 1024 * 1024 + 1]), PNG, "ValueOutOfRange", "/media/0/len");
+    refused_media(&with_media(json!([image(json!({}))]), &[40 << 20, 40 << 20]), PNG, "PlanTooLarge", "/media");
+    refused_media(&with_media(json!([image(json!({"cx":0}))]), &[PNG.len()]), PNG, "ValueOutOfRange", &format!("{at}/cx"));
+    refused_media(&with_media(json!([image(json!({"floating":{}}))]), &[PNG.len()]), PNG, "UnsupportedInUnit", &format!("{at}/floating"));
+    refused_media(&with_media(json!([image(json!({"alt":{"name":"n"}}))]), &[PNG.len()]), PNG, "UnsupportedInUnit", &format!("{at}/alt/name"));
+    refused_media(&with_media(json!([image(json!({"alt":{"id":"7"}}))]), &[PNG.len()]), PNG, "UnsupportedInUnit", &format!("{at}/alt/id"));
+    refused_media(&with_media(json!([image(json!({"type":"svg"}))]), &[PNG.len()]), PNG, "InvalidPlan", &format!("{at}/type"));
+    // a header-looking but unreadable image reaches ooxml-docx's own refusal, at the inline
+    let bad = [&PNG[..8], &[0u8; 8]].concat();
+    refused_media(&with_media(json!([image(json!({}))]), &[bad.len()]), &bad, "UnsupportedImage", at);
 }

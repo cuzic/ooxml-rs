@@ -797,3 +797,21 @@ file says `Promise<Uint8Array>`. `test/imports.mts` and `test/imports-node.mts` 
 - **Not done**: the generated option-contract table has no per-option entry for `Packer`, only
   `packerRefusedArgs` (`['prettify', 'overrides']`); the
   browser entry `docxjs.js` is covered by the same Wasm but is not exercised in a browser here.
+
+### M1 unit du8 (ImageRun)
+
+- **Plan**: `media: [{ "len": n }]` (optional) lists the byte lengths; the bytes cross in one buffer, back to back, as the
+  third argument of the Wasm `build(base, plan, media)` (Rust: `build_media`). Inline `{ "kind": "image", "media", "type":
+  "png"|"jpg"|"gif"|"bmp", "cx", "cy" (EMU), "rotation"? (60,000ths), "flipH"?, "flipV"?, "alt"?: { name, description, title } }`.
+  One `ImageRun` used twice is one media entry; ooxml-docx also reuses a part with equal bytes.
+- **JS** (`new ImageRun({ type?, data, transformation: { width, height, rotation, flip }, altText })`): px → EMU
+  `Math.round(px * 9525)`, degrees → `Math.round(deg * 60000)` (image-run.ts:68-82). `data` is `Uint8Array`/`Buffer`/`ArrayBuffer` or a base64
+  string or data URI, copied at the constructor; a missing `type` is read from the signature (image-data.ts). Refused with
+  `UNSUPPORTED_OPTION`: `floating`, `outline`, `solidFill`, `crop`, `locks`, `run`, `insertion`, `deletion`, `link`, `decorative`,
+  `type: "svg"`, `transformation.offset`, `altText.id`.
+- **Rust refusals**: `MediaKindMismatch` (`…/type`), `DanglingReference` (`…/media`), `PlanTooLarge` (`/media`, 64 MiB in total,
+  provisional), `ValueOutOfRange` (`cx`, `cy`, `rotation`, a media `len`), `InvalidPlan` (`/media` when the lengths do not add up
+  to the buffer), `UnsupportedInUnit` (any other key, e.g. `floating`, `alt/id`), `UnsupportedImage` (bytes ooxml-docx cannot read).
+- **Known differences**: an image without `altText.name` is named `Picture {id}` (upstream: empty name); `docPr/@id` is allocated
+  by Rust in plan order. Images in table cells, headers/footers and footnotes wait for those containers' units.
+- **Open (dg14)**: this tree lacks `ImageOptions::{name, title}` (PR #918), so Rust refuses `alt.name`/`alt.title` with `UnsupportedInUnit` instead of dropping them; after dg14 lands, pass them through (`doc.rs`, marked `shortcut:`) and extend the tests.

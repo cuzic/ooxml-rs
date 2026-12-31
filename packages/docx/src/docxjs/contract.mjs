@@ -30,6 +30,10 @@ export const CONTRACTS = {
   TextRun: ['text', 'children', 'break', 'bold', 'italics', 'underline', 'strike', 'color', 'size', 'font', 'highlight'],
   'TextRun.underline': ['type'],
   'TextRun.font': ['ascii', 'hAnsi', 'eastAsia', 'cs'],
+  ImageRun: ['type', 'data', 'transformation', 'altText'],
+  'ImageRun.transformation': ['width', 'height', 'rotation', 'flip'],
+  'ImageRun.transformation.flip': ['horizontal', 'vertical'],
+  'ImageRun.altText': ['name', 'description', 'title'],
   Tab: [],
   PageBreak: [],
 };
