@@ -4,6 +4,11 @@ const paragraph = ['bullet', 'paraSpaceBefore', 'paraSpaceAfter', 'lineSpacing',
 
 export const contracts = {
   'pres.defineLayout': ['name', 'width', 'height'],
+  'pres.defineSlideMaster': ['title', 'objects', 'background', 'slideNumber'],
+  'pres.defineSlideMaster.object': ['image', 'line', 'rect', 'text', 'placeholder'],
+  'pres.defineSlideMaster.text': ['text', 'options'],
+  'pres.defineSlideMaster.placeholder': ['name', 'type', 'x', 'y', 'w', 'h'],
+  'pres.addSlide.defined': ['masterName', 'sectionTitle'],
   'pres.addSection': ['title', 'order'],
   'pres.addSlide': ['sectionTitle'],
   // Extension options of a deck made by `load` (ADR-0037 §4).
@@ -14,6 +19,10 @@ export const contracts = {
   sizing: ['type', 'w', 'h', 'x', 'y'],
   'slide.slideNumber': ['x', 'y', 'w', 'h', 'align', 'bold', 'color', 'fontFace', 'fontSize', 'margin', 'valign'],
   'slide.addShape': frame,
+  'slide.addTable': ['x', 'y', 'colW'],
+  tableCell: ['text', 'options'],
+  tableCellOptions: ['color', 'margin', 'align', 'border'],
+  tableBorder: ['pt', 'color'],
   'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap', 'placeholder', ...paragraph],
   run: ['text', 'options'],
   runOptions: [...style, 'breakLine', ...paragraph, 'hyperlink'],

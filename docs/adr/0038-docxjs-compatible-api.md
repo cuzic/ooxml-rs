@@ -759,3 +759,41 @@ good plan takes (release, 4000 paragraphs: 0.07 s against 0.16 s). A base that t
 place into (`Document::can_append_paragraphs` is false: alternate content in the body, or a story
 ending in a section break) takes the one-by-one loop, as before #859: it is quadratic (4000
 paragraphs: 8 s with alternate content, 24 s with a closing section break) but never writes twice.
+
+### M1 unit du3 (entry, `Packer`, Wasm, e2e)
+
+`@ooxml-rs/docx/docxjs` is now importable: `exports["./docxjs"]` maps `node` to `src/docxjs-node.js`
+(reads the `.wasm` from disk) and everything else to `src/docxjs.js`; both initialize the Wasm at
+import (top-level await) and re-export `src/docxjs/index.mjs` plus `Packer` (`src/docxjs/packer.mjs`).
+`packages/docx/build.sh` builds `ooxml-docx-wasm` for wasm32 and runs `wasm-bindgen --target web`
+into `packages/docx/wasm/` (git-ignored); it needs cargo and wasm-bindgen only, no `npm ci`.
+`src/docxjs.d.ts` types the M1 contract; the document classes carry a private brand so they are not
+interchangeable. `docxjs-node.d.ts` (the `node` condition) types `toBuffer` as `Promise<Buffer>`; the browser
+file says `Promise<Uint8Array>`. `test/imports.mts` and `test/imports-node.mts` are type tests that
+`ci-node.sh` checks with tsc under nodenext and bundler. `toPlan` is internal (`normalize.mjs`), not exported.
+
+- **`Packer`**: `toBuffer` (a `Buffer` on Node, a `Uint8Array` where there is no `Buffer`), `toBlob`
+  (the docx MIME type), `toArrayBuffer`, `toBase64String`, `toString` (a binary string, one character
+  per byte, as JSZip's `string` output) and, on Node only, `toStream` (one `Buffer`, then the end, as
+  upstream). The upstream `prettify` and `overrides` arguments are
+  refused with `UNSUPPORTED_OPTION` (`option` `prettify` / `overrides`), except for the values upstream
+  treats as not set (`false`, `PrettifyType.NONE` = `""`, `undefined`, and `[]`), which are no-ops. Each call makes one
+  `build(null, plan)` call with `created` from `new Date()` at second precision in UTC. A Rust
+  refusal becomes an `Error` (`name` `DocxJSBuildError`) with `code`, `path` and `message`; a JS refusal
+  stays a `DocxJSCompatError` and is thrown by the constructor, as before. `toStream` throws at the call
+  rather than emitting `error` on the stream (known difference).
+- **Tests** (`node --test test/*.test.mjs`, run by `test/ci-node.sh` after `build.sh`): `docxjs-e2e`
+  writes a document through every output form and reads it back with python-docx (`python3 -I`,
+  `docxjs-readback.py`; paragraphs, styles, alignment, run formatting, page size and margins, core
+  properties, `created`); without a Wasm build the import fails, so the suite is not skipped.
+  `docxjs-pack` packs with `npm pack`, unpacks into a scratch directory and imports from there
+  (criterion 8, no network). CI job `docx-node` runs it for `packages/docx/**`,
+  `crates/ooxml-docx-wasm/**` and `crates/ooxml-docx/**`.
+- **Timings** (S1 item 5, remainder; Node 25, one run, the machine under load average ~60, so
+  indicative only): the `.wasm` after wasm-bindgen is 2,464,924 bytes raw, 568,953 bytes gzip -9;
+  importing the entry (compile and initialize) 93 ms; `Packer.toBuffer` of a one-paragraph document
+  5 ms (median of 7; the first call 45 ms), of 200 paragraphs with a bold run each 83 ms (first call
+  98 ms). They are re-measured on a quiet machine when S1 runs.
+- **Not done**: the generated option-contract table has no per-option entry for `Packer`, only
+  `packerRefusedArgs` (`['prettify', 'overrides']`); the
+  browser entry `docxjs.js` is covered by the same Wasm but is not exercised in a browser here.

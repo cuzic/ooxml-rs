@@ -2,7 +2,7 @@
 //! represent is the string `"not_expressible"`; a missing cell is `None`.
 
 use ooxml_xlsx::{
-    Alignment, Border, CellStyleRead, Color, DeclaredFlags, DECLARED_FONT_NAME, DECLARED_FONT_SIZE, DeclaredFont, Fill, Gradient, GroupRead, Side,
+    Alignment, Border, CellStyleRead, Color, DeclaredFlags, DECLARED_FONT_NAME, DECLARED_FONT_OUTLINE, DECLARED_FONT_SHADOW, DECLARED_FONT_SIZE, DeclaredFont, Fill, Gradient, GroupRead, Side,
     Underline, VertAlign,
 };
 use pyo3::prelude::*;
@@ -10,7 +10,7 @@ use pyo3::types::{PyDict, PyList};
 
 const NOT_EXPRESSIBLE: &str = "not_expressible";
 
-fn color<'py>(py: Python<'py>, c: &Option<Color>) -> PyResult<Option<Bound<'py, PyDict>>> {
+pub(crate) fn color<'py>(py: Python<'py>, c: &Option<Color>) -> PyResult<Option<Bound<'py, PyDict>>> {
     let Some(c) = c else { return Ok(None) };
     let d = PyDict::new(py);
     match c {
@@ -25,7 +25,7 @@ fn color<'py>(py: Python<'py>, c: &Option<Color>) -> PyResult<Option<Bound<'py, 
     Ok(Some(d))
 }
 
-fn group<'py, T>(
+pub(crate) fn group<'py, T>(
     py: Python<'py>, g: &GroupRead<T>, f: impl FnOnce(Python<'py>, &T) -> PyResult<Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     match g {
@@ -34,7 +34,7 @@ fn group<'py, T>(
     }
 }
 
-fn font<'py>(py: Python<'py>, f: &DeclaredFont, fl: &DeclaredFlags) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn font<'py>(py: Python<'py>, f: &DeclaredFont, fl: &DeclaredFlags) -> PyResult<Bound<'py, PyAny>> {
     let (d, x, has) = (PyDict::new(py), &f.font, |bit| f.fields & bit != 0);
     d.set_item("name", has(DECLARED_FONT_NAME).then_some(&x.name))?;
     d.set_item("size", has(DECLARED_FONT_SIZE).then(|| x.size.get()))?;
@@ -63,7 +63,7 @@ fn font<'py>(py: Python<'py>, f: &DeclaredFont, fl: &DeclaredFlags) -> PyResult<
     Ok(d.into_any())
 }
 
-fn fill<'py>(py: Python<'py>, f: &Fill) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn fill<'py>(py: Python<'py>, f: &Fill) -> PyResult<Bound<'py, PyAny>> {
     let d = PyDict::new(py);
     match f {
         Fill::Pattern { pattern, fg, bg } => {
@@ -91,7 +91,7 @@ fn fill<'py>(py: Python<'py>, f: &Fill) -> PyResult<Bound<'py, PyAny>> {
     Ok(d.into_any())
 }
 
-fn border<'py>(py: Python<'py>, b: &Border) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn border<'py>(py: Python<'py>, b: &Border) -> PyResult<Bound<'py, PyAny>> {
     let d = PyDict::new(py);
     let side = |s: &Option<Side>| -> PyResult<Option<Bound<'py, PyDict>>> {
         let Some(s) = s else { return Ok(None) };
@@ -139,4 +139,15 @@ pub fn to_py<'py>(py: Python<'py>, s: &Option<CellStyleRead>) -> PyResult<Bound<
         Ok(d.into_any())
     })?)?;
     Ok(d.into_any())
+}
+
+// ADR-0039 M3 RT: a rich-text run's font as written: what it declares, as `cell_styles`' font dict
+// (a boolean the run does not declare is `None`; one it declares is `True`, as `DeclaredFont` cannot say `val="0"`).
+pub(crate) fn declared_font_dict<'py>(py: Python<'py>, f: &DeclaredFont) -> PyResult<Bound<'py, PyAny>> {
+    let on = |b: bool| b.then_some(true);
+    let mut flags = DeclaredFlags::default();
+    (flags.bold, flags.italic, flags.strike) = (on(f.font.bold), on(f.font.italic), on(f.font.strike));
+    (flags.condense, flags.extend) = (on(f.font.condense), on(f.font.extend));
+    (flags.outline, flags.shadow) = (on(f.fields & DECLARED_FONT_OUTLINE != 0), on(f.fields & DECLARED_FONT_SHADOW != 0));
+    font(py, f, &flags)
 }

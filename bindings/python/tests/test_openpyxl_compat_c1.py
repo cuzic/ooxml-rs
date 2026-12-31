@@ -258,20 +258,19 @@ def test_read_only():
 def test_flags():
     with pytest.raises(UnsupportedFeatureError):
         Workbook(write_only=True)
-    with pytest.raises(UnsupportedFeatureError):
-        load_workbook(io.BytesIO(_save(Workbook())), rich_text=True)
+    load_workbook(io.BytesIO(_save(Workbook())), rich_text=True)  # ADR-0039 M3 RT
     load_workbook(io.BytesIO(_save(Workbook())), keep_vba=True, keep_links=False)
 
 
 # ---- criterion 3: unsupported attributes fail at the access, naming the upstream attribute
 UNSUPPORTED = {
-    "Workbook": ["defined_names", "properties", "create_chartsheet", "calculation", "security"],
+    "Workbook": ["properties", "create_chartsheet", "calculation", "security"],
     "Worksheet": [
-        "move_range", "add_chart", "add_image", "conditional_formatting", "data_validations", "add_data_validation",
+        "move_range", "add_chart",
         "auto_filter", "print_area", "sheet_properties", "protection", "sheet_view", "add_table",
         "sheet_state", "sheet_format", "print_title_rows", "print_title_cols", "tables", "page_margins",
     ],
-    "Cell": ["hyperlink", "comment", "offset", "has_style"],
+    "Cell": ["offset", "has_style"],
 }
 
 

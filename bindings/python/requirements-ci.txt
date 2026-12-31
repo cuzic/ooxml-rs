@@ -1,4 +1,5 @@
 maturin==1.16.0
 pytest==9.2.0
 openpyxl==3.1.5
+pillow==12.3.0  # upstream side of the image cases only (ADR-0039 M3 IM); ooxml_rs.openpyxl does not use it
 tomli==2.2.1; python_version < '3.11'

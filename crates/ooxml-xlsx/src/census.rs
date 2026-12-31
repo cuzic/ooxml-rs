@@ -16,7 +16,7 @@ use crate::reference::{CellIndex, CellRange};
 
 /// What a `<sheet>` entry designates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SheetKind {
+pub enum SheetKind {
     Worksheet,
     Chartsheet,
     MacroSheet,
@@ -27,7 +27,7 @@ pub(crate) enum SheetKind {
 
 /// One `<sheet>` in workbook order.
 #[derive(Clone, Debug)]
-pub(crate) struct SheetEntry {
+pub struct SheetEntry {
     pub(crate) name: String,
     pub(crate) sheet_id: Option<u32>,
     pub(crate) part: Option<String>,
@@ -37,7 +37,7 @@ pub(crate) struct SheetEntry {
 
 /// Kind of a formula cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FKind {
+pub enum FKind {
     Normal,
     Shared { si: u32, master: bool },
     Array,
@@ -46,7 +46,7 @@ pub(crate) enum FKind {
 
 /// One cell with an `f` element.
 #[derive(Clone, Debug)]
-pub(crate) struct FCell {
+pub struct FCell {
     pub(crate) sheet: usize,
     pub(crate) at: CellIndex,
     pub(crate) kind: FKind,
@@ -97,7 +97,7 @@ impl FCell {
 
 /// Why every edit of the workbook is refused (ADR-0003 §1, §5).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum EditBlock {
+pub enum EditBlock {
     ScanFailed { part: String, reason: String },
     MissingReference { part: String },
     UnknownCellMetadata { part: String, cell: String },
@@ -128,7 +128,7 @@ impl EditBlock {
 
 /// The census: every formula cell of the workbook, indexed by position.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Census {
+pub struct Census {
     /// By formula id; `None` once removed.
     pub(crate) cells: Vec<Option<FCell>>,
     pub(crate) by_pos: HashMap<(usize, CellIndex), usize>,
@@ -151,11 +151,11 @@ pub(crate) struct Census {
 }
 
 impl Census {
-    pub(crate) fn get(&self, fid: usize) -> Option<&FCell> {
+    pub fn get(&self, fid: usize) -> Option<&FCell> {
         self.cells.get(fid).and_then(Option::as_ref)
     }
 
-    pub(crate) fn at(&self, sheet: usize, at: CellIndex) -> Option<usize> {
+    pub fn at(&self, sheet: usize, at: CellIndex) -> Option<usize> {
         self.by_pos.get(&(sheet, at)).copied()
     }
 
@@ -173,7 +173,7 @@ impl Census {
         }
     }
 
-    pub(crate) fn alive(&self) -> impl Iterator<Item = (usize, &FCell)> {
+    pub fn alive(&self) -> impl Iterator<Item = (usize, &FCell)> {
         self.cells.iter().enumerate().filter_map(|(i, c)| c.as_ref().map(|c| (i, c)))
     }
 
@@ -244,7 +244,7 @@ pub(crate) fn scan_sheet(
     dynamic_cm: &HashSet<u32>,
     census: &mut Census,
 ) -> Result<(), String> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     crate::read_counts::note(crate::read_counts::Read::Census);
     if xml.starts_with(&[0xFF, 0xFE]) || xml.starts_with(&[0xFE, 0xFF]) {
         return Err("UTF-16 parts are not supported".into());
@@ -324,7 +324,7 @@ pub(crate) fn scan_parsed_sheet(
     dynamic_cm: &HashSet<u32>,
     census: &mut Census,
 ) -> Result<(), String> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     crate::read_counts::note(crate::read_counts::Read::Census);
     let mut scan = SheetScan::new(sheet, dynamic_cm);
     scan.visit(root, None)?;
@@ -454,7 +454,7 @@ impl<'a> SheetScan<'a> {
             for item in node.children() {
                 match item {
                     RawItem::Element(child) => self.visit(child, Some(local))?,
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     RawItem::Text(_) if crate::mutant_hooks::on(crate::mutant_hooks::Hook::CensusTreeDropsText) => {}
                     RawItem::Text(text) => push_text(&mut self.cell, self.sink, text.value()),
                     RawItem::Markup(_) => {}
@@ -792,6 +792,201 @@ pub(crate) fn scan_dynamic_array_cms(
         }
     }
     Ok(out)
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Census {
+    #[doc(hidden)]
+    pub fn ts_block(&self) -> &Option<EditBlock> {
+        &self.block
+    }
+    #[doc(hidden)]
+    pub fn ts_block_mut(&mut self) -> &mut Option<EditBlock> {
+        &mut self.block
+    }
+
+    #[doc(hidden)]
+    pub fn ts_bx_any(&self) -> bool {
+        self.bx_any
+    }
+    #[doc(hidden)]
+    pub fn ts_bx_any_mut(&mut self) -> &mut bool {
+        &mut self.bx_any
+    }
+
+    #[doc(hidden)]
+    pub fn ts_by_pos(&self) -> &HashMap<(usize, CellIndex), usize> {
+        &self.by_pos
+    }
+    #[doc(hidden)]
+    pub fn ts_by_pos_mut(&mut self) -> &mut HashMap<(usize, CellIndex), usize> {
+        &mut self.by_pos
+    }
+
+    #[doc(hidden)]
+    pub fn ts_disturbed(&self) -> &HashSet<usize> {
+        &self.disturbed
+    }
+    #[doc(hidden)]
+    pub fn ts_disturbed_mut(&mut self) -> &mut HashSet<usize> {
+        &mut self.disturbed
+    }
+
+    #[doc(hidden)]
+    pub fn ts_dynamic_cms(&self) -> &HashSet<u32> {
+        &self.dynamic_cms
+    }
+    #[doc(hidden)]
+    pub fn ts_dynamic_cms_mut(&mut self) -> &mut HashSet<u32> {
+        &mut self.dynamic_cms
+    }
+
+    #[doc(hidden)]
+    pub fn ts_implicit_references(&self) -> &HashSet<usize> {
+        &self.implicit_references
+    }
+    #[doc(hidden)]
+    pub fn ts_implicit_references_mut(&mut self) -> &mut HashSet<usize> {
+        &mut self.implicit_references
+    }
+
+    #[doc(hidden)]
+    pub fn ts_vm_cells(&self) -> &HashSet<(usize, CellIndex)> {
+        &self.vm_cells
+    }
+    #[doc(hidden)]
+    pub fn ts_vm_cells_mut(&mut self) -> &mut HashSet<(usize, CellIndex)> {
+        &mut self.vm_cells
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl FCell {
+    #[doc(hidden)]
+    pub fn ts_has_cache(&self) -> bool {
+        self.has_cache
+    }
+    #[doc(hidden)]
+    pub fn ts_has_cache_mut(&mut self) -> &mut bool {
+        &mut self.has_cache
+    }
+
+    #[doc(hidden)]
+    pub fn ts_kind(&self) -> FKind {
+        self.kind
+    }
+    #[doc(hidden)]
+    pub fn ts_kind_mut(&mut self) -> &mut FKind {
+        &mut self.kind
+    }
+
+    #[doc(hidden)]
+    pub fn ts_range(&self) -> Option<CellRange> {
+        self.range
+    }
+    #[doc(hidden)]
+    pub fn ts_range_mut(&mut self) -> &mut Option<CellRange> {
+        &mut self.range
+    }
+
+    #[doc(hidden)]
+    pub fn ts_results_stripped(&self) -> bool {
+        self.results_stripped
+    }
+    #[doc(hidden)]
+    pub fn ts_results_stripped_mut(&mut self) -> &mut bool {
+        &mut self.results_stripped
+    }
+
+    #[doc(hidden)]
+    pub fn ts_text(&self) -> &String {
+        &self.text
+    }
+    #[doc(hidden)]
+    pub fn ts_text_mut(&mut self) -> &mut String {
+        &mut self.text
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl SheetEntry {
+    #[doc(hidden)]
+    pub fn ts_name(&self) -> &String {
+        &self.name
+    }
+    #[doc(hidden)]
+    pub fn ts_name_mut(&mut self) -> &mut String {
+        &mut self.name
+    }
+
+    #[doc(hidden)]
+    pub fn ts_part(&self) -> &Option<String> {
+        &self.part
+    }
+    #[doc(hidden)]
+    pub fn ts_part_mut(&mut self) -> &mut Option<String> {
+        &mut self.part
+    }
+
+    #[doc(hidden)]
+    pub fn ts_sheet_id(&self) -> Option<u32> {
+        self.sheet_id
+    }
+    #[doc(hidden)]
+    pub fn ts_sheet_id_mut(&mut self) -> &mut Option<u32> {
+        &mut self.sheet_id
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Census {
+    #[doc(hidden)]
+    pub fn ts_cells(&self) -> &Vec<Option<FCell>> {
+        &self.cells
+    }
+    #[doc(hidden)]
+    pub fn ts_cells_mut(&mut self) -> &mut Vec<Option<FCell>> {
+        &mut self.cells
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl FCell {
+    #[doc(hidden)]
+    pub fn ts_at(&self) -> CellIndex {
+        self.at
+    }
+    #[doc(hidden)]
+    pub fn ts_at_mut(&mut self) -> &mut CellIndex {
+        &mut self.at
+    }
+
+    #[doc(hidden)]
+    pub fn ts_sheet(&self) -> usize {
+        self.sheet
+    }
+    #[doc(hidden)]
+    pub fn ts_sheet_mut(&mut self) -> &mut usize {
+        &mut self.sheet
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl SheetEntry {
+    #[doc(hidden)]
+    pub fn ts_kind(&self) -> SheetKind {
+        self.kind
+    }
+    #[doc(hidden)]
+    pub fn ts_kind_mut(&mut self) -> &mut SheetKind {
+        &mut self.kind
+    }
 }
 
 #[cfg(test)]

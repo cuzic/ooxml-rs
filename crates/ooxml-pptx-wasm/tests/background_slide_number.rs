@@ -166,3 +166,24 @@ fn background_and_slide_number_refusals() {
     p["slides"].as_array_mut().unwrap().push(later);
     reject(p, "InvalidPlan", "/slides/1/background/solid/rgb");
 }
+
+#[test]
+fn defined_layout_slide_number_field_and_formatting() {
+    // PR #877 M1: the layout's number placeholder carries the field and the
+    // requested formatting, not just an empty sldNum shape.
+    let mut p = plan();
+    p["layouts"] = json!([{"name":"Numbered","objects":[],"placeholders":[],"slideNumber":{
+        "rect":{"x":914400,"y":1828800,"cx":800000,"cy":300000},"align":"r",
+        "run":{"sz":1400,"b":true,"color":{"rgb":"AA5500"},"font":"Arial"}}}]);
+    p["slides"][0]["layout"] = json!({"defined":0});
+    let bytes = build(Some(&BASE), &p.to_string(), None).unwrap();
+    let part = json!(inspect(&bytes).unwrap())["masters"][0]["layouts"][11]["part"]
+        .as_str().unwrap().to_owned();
+    let pres = Presentation::from_bytes(bytes).unwrap();
+    let xml = String::from_utf8(pres.package().read_part(part.trim_start_matches('/')).unwrap()).unwrap();
+    let shape = &xml[xml.find("sldNum").expect("sldNum placeholder")..];
+    for token in ["<a:fld ", "type=\"slidenum\"", "algn=\"r\"", "sz=\"1400\"", "b=\"1\"", "AA5500",
+                  "<a:latin typeface=\"Arial\"", "<a:ea typeface=\"Arial\"", "<a:cs typeface=\"Arial\""] {
+        assert!(shape.contains(token), "{token}: {xml}");
+    }
+}

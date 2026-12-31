@@ -93,11 +93,11 @@ if base == "--self-test":
     for path, expected in [
         ("crates/ooxml-docx/src/lib.rs", "-p ooxml-docx -p ooxml-docx-wasm -p ooxml-robustness"),
         ("crates/ooxml-xlsx/src/lib.rs",
-         "-p ooxml-bench -p ooxml-robustness -p ooxml-xlsx -p ooxml-xlsx-wasm"),
+         "-p ooxml-bench -p ooxml-robustness -p ooxml-xlsx -p ooxml-xlsx-oracles -p ooxml-xlsx-wasm"),
         ("crates/ooxml-core/src/lib.rs", "--workspace"),
         ("docs/guide.txt", ""),
         ("docs/adr/0014-xlsx-phase4-range-features.md",
-         "-p ooxml-bench -p ooxml-robustness -p ooxml-xlsx -p ooxml-xlsx-wasm"),
+         "-p ooxml-bench -p ooxml-robustness -p ooxml-xlsx -p ooxml-xlsx-oracles -p ooxml-xlsx-wasm"),
         ("spikes/pptx-phase1/results/chain-633.txt",
          "-p ooxml-bench -p ooxml-pptx -p ooxml-pptx-wasm -p ooxml-robustness"),
         ("reference/fixtures/sample", "--workspace"),

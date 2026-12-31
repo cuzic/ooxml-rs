@@ -1,0 +1,13 @@
+c16 mixed A1:B2->C5|H1|=$C5
+c16 mixed A1:B2->C5|H2|=C$5
+c16 mixed A1:B2->C5|H3|=SUM($C$5:D6)
+c16 mixed A1:B2->C5|H4|=SUM($C5:$D6)
+c16|name nmMixA|=S!$A1  R1C1==S!RC1
+c16|name nmMixB|=S!A$1:B$2  R1C1==S!R1C:R2C[1]
+c16|name S!Print_Area|=S!$C$5:$D$6  R1C1==S!R5C3:R6C4
+c16|name S!Print_Titles|=S!$1:$2  R1C1==S!R1:R2
+c16|PrintArea|$C$5:$D$6
+c16|PrintTitleRows|$1:$2
+c16|link K1|S!A1
+c16|link K2|S!A1:B2
+c17|PrintArea|$C$5

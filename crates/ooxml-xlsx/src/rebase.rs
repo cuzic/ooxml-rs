@@ -5,7 +5,7 @@
 //! clears every dirty flag ([`ooxml_core::Package::rebase_after_save`]). What
 //! this module adds is the workbook's own state: after the rebase it equals a
 //! fresh open of the output (the white-box oracle compares them field by field,
-//! `journal/tests/rebase.rs`).
+//! `crates/ooxml-xlsx-oracles/src/journal/rebase.rs`).
 //!
 //! Which state is **rebuilt** and which is **kept** follows one rule: state read
 //! from a part is rebuilt when the save re-rendered that part, and kept when it
@@ -70,7 +70,7 @@ fn is_family_rel(ty: &str) -> bool {
 }
 
 /// The census slices a rebase copies instead of scanning.
-pub(crate) struct CensusReuse<'a> {
+pub struct CensusReuse<'a> {
     pub(crate) old: &'a Census,
     pub(crate) old_sheets: &'a [SheetEntry],
     /// Sheet parts whose bytes the save replaced: their formulas are not the
@@ -113,7 +113,7 @@ impl CensusReuse<'_> {
     /// The new sheet list is the old one under the op's map: every old sheet the map names
     /// appears once, with the same part and kind, the others are the sheets the op added,
     /// and an old sheet the map does not name (a delete) left the list with its part.
-    pub(crate) fn maps_sheets(&self, sheets: &[SheetEntry]) -> bool {
+    pub fn maps_sheets(&self, sheets: &[SheetEntry]) -> bool {
         let Some(map) = self.old_of else { return self.same_sheets(sheets) };
         let mut seen = vec![false; self.old_sheets.len()];
         map.len() == sheets.len()
@@ -133,7 +133,7 @@ impl CensusReuse<'_> {
     /// added one of its entries (a restored cell has a new, later id).
     pub(crate) fn is_clean(&self, sheet: usize, part: &str) -> bool {
         let Some(old) = self.old_index(sheet) else { return false };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.old_of.is_some() && crate::workbook::NARROW_MUTANT.with(std::cell::Cell::get) == crate::workbook::NarrowMutant::CopyTouchedCensus {
             return !self.old.disturbed.contains(&old);
         }
@@ -150,9 +150,9 @@ impl CensusReuse<'_> {
         let Some(old) = self.old_index(sheet) else { return };
         for (_, c) in self.old.alive().filter(|(_, c)| c.sheet == old) {
             let mut c = c.clone();
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let keep_old = crate::workbook::NARROW_MUTANT.with(std::cell::Cell::get) == crate::workbook::NarrowMutant::CensusKeepsOldIndex;
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let keep_old = false;
             if !keep_old {
                 c.sheet = sheet;
@@ -161,9 +161,9 @@ impl CensusReuse<'_> {
             c.results_stripped = c.results_stripped && self.keep_results_stripped;
             // a strip removed the cached value `spill_error` was read from; a scan reads false
             // (the other fields come from `f` and `cm`, which a strip leaves alone)
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let keep_spill = crate::workbook::NARROW_MUTANT.with(std::cell::Cell::get) == crate::workbook::NarrowMutant::CensusKeepsSpill;
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let keep_spill = false;
             if !keep_spill {
                 c.spill_error &= c.has_cache;
@@ -179,68 +179,68 @@ impl CensusReuse<'_> {
 
 /// Test switches inside the rebase (the mutants of the C6c ledger).
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct RebaseHooks {
+pub struct RebaseHooks {
     /// The first re-rendered sheet is left out of the census.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) skip_first_rerendered: bool,
     /// A census entry of the old shadow survives with a stale `has_cache`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) stale_census_entry: bool,
     /// The session's `results_stripped` marks survive.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) keep_results_stripped: bool,
     /// Sheets with removed or added census entries are copied, not scanned.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) ignore_disturbed: bool,
     /// The dependency graph is kept although the census ids changed.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) keep_graph_always: bool,
     /// The rebuild fails (the save must then fail and change nothing).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fail: bool,
     /// A `full` plan fails just before `from_package`, after the core rebase (PR #623 n2).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fail_full: bool,
     /// A sheet's tree keeps a dirty flag.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) keep_dirty: bool,
     /// The package is not rebased: the old original and spans stay.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) keep_old_package: bool,
     /// The registries stay as the session left them (active, with their lookups).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) keep_registries: bool,
     /// The census keeps the old shadow's `cm` blocks (a stale cm index).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) keep_stale_cm_set: bool,
     /// The metadata part is not read again: sheets scanned afresh read their
     /// `cm` against the old blocks.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) skip_metadata_rebuild: bool,
     /// The deleted sheet ids stay (the next sheet id would skip them).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) keep_removed_sheet_ids: bool,
     /// The comment GUIDs, the VML block high-water mark and the object
     /// bookkeeping stay as the session left them (C6h).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) keep_comment_state: bool,
     /// The table id high-water mark and the table-name registry stay as the
     /// session left them (C6i).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) keep_table_registry: bool,
     /// The media (dedupe) index and the shape-id marks stay as the session left
     /// them (C6j).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) keep_object_state: bool,
     /// ADR-0029 R1 mutant: a `full` plan is applied as a vouched one (the census
     /// reuse of `rebuild_derived`, no `from_package`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) full_as_vouched: bool,
 }
 
 /// What [`Workbook::to_bytes_rebasable`] prepared: the core's rebase and the
 /// parts the save re-rendered.
-pub(crate) struct WorkbookRebase {
+pub struct WorkbookRebase {
     rebase: Rebase,
     rerendered: HashSet<String>,
     replaced: HashSet<String>,
@@ -248,19 +248,19 @@ pub(crate) struct WorkbookRebase {
     /// again by [`Workbook::from_package`] after the core rebase.
     pub(crate) full: bool,
     /// The detached worksheets taken as edited, not replaced ([`Workbook::views_only_original`]).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     views: HashSet<String>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Every rebase that took a views-only worksheet as edited also scans it and compares the
     /// census with the copied one (on in tests).
-    pub(crate) static VERIFY_VIEWS_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_VIEWS_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// Rebases that took a views-only worksheet as edited.
-    pub(crate) static VIEWS_REBASED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    pub static VIEWS_REBASED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// ADR-0029 §5: every plan is `full` (the full rebuild forced on every save that rebases).
-    pub(crate) static FORCE_FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static FORCE_FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl WorkbookRebase {
@@ -280,10 +280,10 @@ impl Workbook {
     /// rebase takes it as an edited part, not a replaced one. A restage replaces the tree and a
     /// fork clones it (a new identity), and the core rebase gives the (dirty) tree a new identity
     /// too. `is_detached` is a safety net on top (a rebased part is not detached).
-    pub(crate) fn views_only_original(&self, name: &str) -> bool {
-        #[cfg(test)]
+    pub fn views_only_original(&self, name: &str) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
         let by_name = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ViewsOnlyByName);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let by_name = false;
         self.pkg.is_detached(name)
             && self.views_only.get(name).is_some_and(|id| self.pkg.parsed_part(name).is_some_and(|d| by_name || d.tree_id() == *id))
@@ -291,7 +291,7 @@ impl Workbook {
 
     /// The parts whose bytes in the next output are not their original
     /// entry's: a tree with a dirty node, replaced bytes, or a detached part.
-    pub(crate) fn rerendered_parts(&self) -> HashSet<String> {
+    pub fn rerendered_parts(&self) -> HashSet<String> {
         self.pkg
             .part_names()
             .filter(|n| match self.pkg.state(n) {
@@ -312,7 +312,7 @@ impl Workbook {
     /// worksheet's relationships part that the save re-renders is vouched for
     /// when it differs from the Base's only in hyperlink relationships (C6g);
     /// without it such a part is not.
-    pub(crate) fn to_bytes_rebasable_against(&self, base: Option<&Arc<[u8]>>) -> Result<(Arc<[u8]>, RebasePlan)> {
+    pub fn to_bytes_rebasable_against(&self, base: Option<&Arc<[u8]>>) -> Result<(Arc<[u8]>, RebasePlan)> {
         self.check_poisoned()?;
         let rerendered = self.rerendered_parts();
         let (bytes, rebase) = self.pkg.to_bytes_rebasable()?;
@@ -322,9 +322,9 @@ impl Workbook {
             .filter(|n| matches!(self.pkg.state(n), Some(PartStateKind::Replaced)) || (self.pkg.is_detached(n) && !self.views_only_original(n)))
             .map(str::to_owned)
             .collect();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let views = self.pkg.part_names().filter(|n| self.views_only_original(n)).map(str::to_owned).collect();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             use crate::journal::rebase::{Reason, note_reason};
             match &rebase {
@@ -346,24 +346,24 @@ impl Workbook {
                 Ok(_) => {}
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let forced = FORCE_FULL.get();
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let forced = false;
         let plan = rebase.map(|rebase| WorkbookRebase {
             full: forced || !self.can_rebase(&rerendered, base),
             rebase,
             rerendered,
             replaced,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             views,
         });
         Ok((bytes, plan))
     }
 
     /// [`Self::to_bytes_rebasable_against`] with no Base.
-    #[cfg(test)]
-    pub(crate) fn to_bytes_rebasable(&self) -> Result<(Arc<[u8]>, RebasePlan)> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn to_bytes_rebasable(&self) -> Result<(Arc<[u8]>, RebasePlan)> {
         self.to_bytes_rebasable_against(None)
     }
 
@@ -413,7 +413,7 @@ impl Workbook {
         // The chart-sheet bundle (C6f): a chart sheet, its drawing, the charts
         // the drawing holds and their relationships. Nothing derived reads them.
         allowed.extend(self.chartsheet_bundle());
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::journal::rebase::VOUCH_EVERY_DRAWING.with(std::cell::Cell::get) {
             allowed.extend(rerendered.iter().filter(|n| n.starts_with("xl/drawings/") || n.starts_with("xl/charts/")).cloned());
         }
@@ -454,13 +454,13 @@ impl Workbook {
     /// Base is unknown or unreadable, or a relationships part cannot be read.
     fn hyperlink_only_sheet_rels(&self, rerendered: &HashSet<String>, base: Option<&Arc<[u8]>>) -> Vec<String> {
         let Some(base) = base else { return Vec::new() };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::journal::rebase::NO_HYPERLINK_RELS.with(std::cell::Cell::get) {
             return Vec::new();
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let vouch_any = crate::journal::rebase::VOUCH_ANY_SHEET_RELS.with(std::cell::Cell::get);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let vouch_any = false;
         let mut out = Vec::new();
         let mut base_pkg: Option<Option<ooxml_core::Package>> = None;
@@ -474,7 +474,7 @@ impl Workbook {
             let opened = base_pkg.get_or_insert_with(|| ooxml_core::Package::from_bytes_with(Arc::clone(base), self.pkg.parse_options()).ok());
             let Some(opened) = opened.as_ref() else { return Vec::new() };
             let (Ok(before), Ok(now)) = (opened.relationships(part), self.pkg.relationships(part)) else { continue };
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let before = if crate::journal::rebase::BASE_RELS_EMPTY.with(std::cell::Cell::get) {
                 ooxml_core::opc::Relationships::empty(Some(part))
             } else {
@@ -500,7 +500,7 @@ impl Workbook {
     /// resolve to a part of the package names nothing.
     fn comment_parts(&self, workbook_rels: &ooxml_core::opc::Relationships) -> Vec<String> {
         let mut out = Vec::new();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::journal::rebase::NO_COMMENT_PARTS.with(std::cell::Cell::get) {
             return out;
         }
@@ -515,7 +515,7 @@ impl Workbook {
                 name(&rels, &[(REL_NOTES, NOTES_TYPE), (REL_VML, vml::CONTENT_TYPE), (REL_THREADED, threads::TYPE)]);
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::journal::rebase::VOUCH_EVERY_OBJECT_PART.with(std::cell::Cell::get) {
             out.extend(self.pkg.part_names().filter(|n| n.starts_with("xl/drawings/")).map(str::to_owned));
         }
@@ -534,7 +534,7 @@ impl Workbook {
     }
 
     fn content_type_matches(&self, part: &str, content_type: &str) -> bool {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::journal::rebase::IGNORE_CONTENT_TYPES.with(std::cell::Cell::get) {
             return true;
         }
@@ -545,11 +545,11 @@ impl Workbook {
     /// relationships name, when the part has the table content type.
     fn table_parts(&self) -> Vec<String> {
         let mut out = Vec::new();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::journal::rebase::NO_TABLE_PARTS.with(std::cell::Cell::get) {
             return out;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::journal::rebase::VOUCH_EVERY_TABLE_PART.with(std::cell::Cell::get) {
             return self.pkg.part_names().filter(|n| n.starts_with("xl/tables/")).map(str::to_owned).collect();
         }
@@ -571,11 +571,11 @@ impl Workbook {
     /// background `image` relationship names.
     fn drawing_parts(&self) -> Vec<String> {
         let mut out = Vec::new();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::journal::rebase::NO_DRAWING_PARTS.with(std::cell::Cell::get) || std::env::var_os("OOXML_NO_DRAWING_PARTS").is_some() {
             return out;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::journal::rebase::VOUCH_EVERY_MEDIA_PART.with(std::cell::Cell::get) {
             out.extend(self.pkg.part_names().filter(|n| n.starts_with("xl/media/")).map(str::to_owned));
         }
@@ -600,7 +600,7 @@ impl Workbook {
     }
 
     fn is_image_part(&self, part: &str) -> bool {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::journal::rebase::IGNORE_CONTENT_TYPES.with(std::cell::Cell::get) {
             return true;
         }
@@ -614,7 +614,7 @@ impl Workbook {
     /// read leaves the rest of that sheet's bundle out (so it stays unvouched).
     fn chartsheet_bundle(&self) -> Vec<String> {
         let mut out = Vec::new();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::journal::rebase::NO_CHARTSHEET_BUNDLE.with(std::cell::Cell::get) {
             return out;
         }
@@ -649,7 +649,7 @@ impl Workbook {
     /// scan of the output reads; a block that was removed or changed would
     /// make a kept slice stale.
     fn metadata_blocks_kept(&self, m: Option<&str>) -> bool {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::journal::rebase::SKIP_METADATA_CHECK.with(std::cell::Cell::get) {
             return true;
         }
@@ -674,34 +674,34 @@ impl Workbook {
     /// An error before the core rebase changes nothing. An error after it
     /// poisons the workbook (the package and the derived state may disagree):
     /// the caller replaces it (the Journal fails the save and replays the old Base).
-    pub(crate) fn rebase_after_save(&mut self, plan: WorkbookRebase, hooks: &RebaseHooks) -> Result<()> {
-        #[cfg(test)]
+    pub fn rebase_after_save(&mut self, plan: WorkbookRebase, hooks: &RebaseHooks) -> Result<()> {
+        #[cfg(any(test, feature = "test-support"))]
         let WorkbookRebase { rebase, rerendered, replaced, full, views } = plan;
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let WorkbookRebase { rebase, rerendered, replaced, full } = plan;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if hooks.fail {
             return Err(Error::Malformed("rebase: injected failure".into()));
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let skip_core = hooks.keep_old_package;
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let skip_core = false;
         if !skip_core {
             self.pkg.rebase_after_save(rebase)?;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let full = full && !hooks.full_as_vouched;
         if full {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if hooks.fail_full {
                 return self.rebuild_from_package(true);
             }
             return self.rebuild_from_package(false);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let r = self.rebuild_derived(&rerendered, &replaced, &views, hooks);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let r = self.rebuild_derived(&rerendered, &replaced, hooks);
         if let Err(e) = r {
             let why = format!("rebuilding after a save failed: {e}");
@@ -743,10 +743,10 @@ impl Workbook {
         &mut self,
         rerendered: &HashSet<String>,
         replaced: &HashSet<String>,
-        #[cfg(test)] views: &HashSet<String>,
+        #[cfg(any(test, feature = "test-support"))] views: &HashSet<String>,
         hooks: &RebaseHooks,
     ) -> Result<()> {
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let _ = hooks;
         let rels = self.pkg.relationships(&self.workbook_part)?;
         let sst_part = rels
@@ -761,16 +761,16 @@ impl Workbook {
         // output holds. It would matter if a re-render of `sst` changed an entry
         // those two do not track (the cache would then disagree with a fresh open).
         let keep_shared_strings = sst_part.as_ref().is_none_or(|p| !rerendered.contains(p));
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let skip = hooks
             .skip_first_rerendered
             .then(|| self.sheets.iter().position(|s| s.part.as_ref().is_some_and(|p| rerendered.contains(p))))
             .flatten();
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let skip = None;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let (keep_results_stripped, ignore_disturbed) = (hooks.keep_results_stripped, hooks.ignore_disturbed);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let (keep_results_stripped, ignore_disturbed) = (false, false);
         // the census ids stay what they were (so the graph stays valid) when
         // no sheet was scanned again.
@@ -784,16 +784,16 @@ impl Workbook {
         // order and the same ids and the graph's ids stay valid. It would matter
         // once something changed the census without marking `disturbed`.
         let sheet_replaced = self.sheets.iter().any(|s| s.part.as_deref().is_some_and(|p| replaced.contains(p)));
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let keep_graph_always = hooks.keep_graph_always;
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let keep_graph_always = false;
         let keep_graph = keep_graph_always || (self.census.disturbed.is_empty() && !sheet_replaced);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let old_cms = self.census.dynamic_cms.clone();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let stale_dynamic_cms = hooks.skip_metadata_rebuild.then(|| old_cms.clone());
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let stale_dynamic_cms = None;
         let reuse = CensusReuse {
             old: &self.census,
@@ -809,11 +809,11 @@ impl Workbook {
         };
         let l = crate::workbook::Loaded::load(&mut self.pkg, self.sheets.is_empty(), Some(&reuse))?;
         // the census the views-only worksheets were copied into equals one that scans them
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if !views.is_empty() {
             VIEWS_REBASED.set(VIEWS_REBASED.get() + 1);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if !views.is_empty() && VERIFY_VIEWS_ONLY.get() {
             let all: HashSet<String> = replaced.union(views).cloned().collect();
             let scanned = crate::workbook::Loaded::load(&mut self.pkg, self.sheets.is_empty(), Some(&CensusReuse { replaced: &all, ..reuse }))?;
@@ -829,7 +829,7 @@ impl Workbook {
             self.shared_strings = l.shared_strings;
         }
         self.census = l.census;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if hooks.keep_stale_cm_set {
             self.census.dynamic_cms = old_cms;
         }
@@ -837,9 +837,9 @@ impl Workbook {
         self.calc = l.calc;
         self.calc_chain = l.calc_chain;
         // what a fresh open starts with
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let keep_comment_state = hooks.keep_comment_state;
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let keep_comment_state = false;
         let kept_comments = keep_comment_state.then(|| (self.comment_guids.clone(), self.vml_block_high, self.objects.clone()));
         self.comment_guids.clear();
@@ -854,7 +854,7 @@ impl Workbook {
         // 13), so they are kept, and a scan of every sheet is not paid again by
         // the next session's first write (the white-box comparison checks the
         // lookups against a fresh open's).
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if hooks.keep_registries
             && let Ok(Some(mut reg)) = crate::registry::strings::SharedStrings::activate(self)
         {
@@ -863,25 +863,25 @@ impl Workbook {
         }
         self.style_sensitive = None;
         self.structural_calc = None;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let keep_removed = hooks.keep_removed_sheet_ids;
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let keep_removed = false;
         if !keep_removed {
             self.removed_sheet_ids.clear();
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let kept_tables = hooks.keep_table_registry.then(|| (self.table_high_water, self.table_names.clone()));
         // an accumulator a fresh open starts at 0; the names are read again (a new generation)
         self.table_high_water = 0;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some((high, names)) = kept_tables {
             (self.table_high_water, self.table_names) = (high, names);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let kept_objects = hooks.keep_object_state.then(|| self.objects.clone());
         self.objects = Default::default();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(objects) = kept_objects {
             self.objects = objects;
         }
@@ -891,7 +891,7 @@ impl Workbook {
         if let Some(i) = self.first_visible {
             self.load_context(i)?;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             let first = self.census.alive().next().map(|(f, _)| f);
             if hooks.stale_census_entry
@@ -907,5 +907,28 @@ impl Workbook {
             }
         }
         Ok(())
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl WorkbookRebase {
+    #[doc(hidden)]
+    pub fn ts_full(&self) -> bool {
+        self.full
+    }
+    #[doc(hidden)]
+    pub fn ts_full_mut(&mut self) -> &mut bool {
+        &mut self.full
+    }
+}
+
+// ADR-0040 D3.3: constructor for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl<'a> CensusReuse<'a> {
+    #[doc(hidden)]
+    #[expect(clippy::too_many_arguments)]
+    pub fn ts_new(old: &'a Census, old_sheets: &'a [SheetEntry], replaced: &'a HashSet<String>, keep_results_stripped: bool, ignore_disturbed: bool, keep_shared_strings: bool, skip: Option<usize>, stale_dynamic_cms: Option<HashSet<u32>>, old_of: Option<&'a [Option<usize>]>, moved: Option<&'a crate::sheet_ops::grid::RowMove>) -> Self {
+        Self { old, old_sheets, replaced, keep_results_stripped, ignore_disturbed, keep_shared_strings, skip, stale_dynamic_cms, old_of, moved }
     }
 }

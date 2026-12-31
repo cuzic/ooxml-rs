@@ -92,6 +92,9 @@ fn resize_or_delete_cache_source_refuses_without_changing_bytes() {
     for (reference, op, at, count) in [
         ("B3:D5", "insert_rows", 3, 1),
         ("B3:D5", "delete_rows", 3, 1),
+        // #867: the source's last row (index 4) is inside the source
+        ("B3:D5", "insert_rows", 4, 1),
+        ("B3:D5", "delete_rows", 4, 1),
         ("B3:D5", "delete_rows", 2, 3),
         ("B3:D5", "insert_cols", 2, 1),
         ("B3:D5", "delete_cols", 2, 1),
@@ -159,4 +162,20 @@ fn pivot_table_on_the_edited_sheet_still_blocks_a_move() {
         .insert_rows(8, 1)
         .unwrap();
     assert_eq!(part(&book.to_bytes().unwrap(), CACHE), part(&before, CACHE));
+}
+
+/// #867: one row past the source's last row (index 5), an insert or a delete leaves the source.
+#[test]
+fn an_edit_just_past_the_source_leaves_it_unchanged() {
+    for delete in [false, true] {
+        let before = book("B3:D5", "");
+        let mut wb = Workbook::from_bytes(before.clone()).unwrap();
+        let mut sheet = wb.worksheet_mut("Data").unwrap();
+        if delete {
+            sheet.delete_rows(5, 1).unwrap();
+        } else {
+            sheet.insert_rows(5, 1).unwrap();
+        }
+        assert_eq!(part(&wb.to_bytes().unwrap(), CACHE), part(&before, CACHE), "delete {delete}");
+    }
 }

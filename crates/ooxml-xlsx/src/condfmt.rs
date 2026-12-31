@@ -359,7 +359,7 @@ fn rule_priority(rule: &RawNode) -> Option<u32> {
 }
 
 /// Priorities and pivot blocks are inspected before any renumbering.
-fn priorities(ws: &RawNode) -> (Vec<Option<u32>>, bool) {
+pub(crate) fn priorities(ws: &RawNode) -> (Vec<Option<u32>>, bool) {
     let mut out = Vec::new();
     let mut pivot = false;
     let mut linked_ids = Vec::new();

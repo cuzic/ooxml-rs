@@ -41,9 +41,9 @@ def test_data_table_anchor_is_unsupported_but_neighbours_read():
         ws["B1"].value
 
 
-def test_assigning_array_formula_is_refused_and_changes_nothing():
+def test_assigning_array_formula_without_text_is_refused_and_changes_nothing():
     wb = load_workbook(io.BytesIO(book(ARRAY)))
     before = wb._native.to_bytes()
     with pytest.raises(UnsupportedFeatureError):
-        wb.active["D1"] = ArrayFormula("D1:D2", "=A1:A2")
+        wb.active["D1"] = ArrayFormula("D1:D2")
     assert wb._native.to_bytes() == before

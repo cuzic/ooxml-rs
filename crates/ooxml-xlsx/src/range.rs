@@ -131,7 +131,7 @@ impl Workbook {
     }
 
     /// Cells of `r` that hold a value or a formula (`v`, `is` or `f`).
-    pub(crate) fn filled_cells(&mut self, sheet: usize, r: &CellRange) -> Result<Vec<CellIndex>> {
+    pub fn filled_cells(&mut self, sheet: usize, r: &CellRange) -> Result<Vec<CellIndex>> {
         self.ensure_index(sheet)?;
         let part = self.sheet_part(sheet);
         let doc = self.pkg.xml_part(&part)?;

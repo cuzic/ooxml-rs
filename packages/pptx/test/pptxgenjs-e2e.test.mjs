@@ -148,6 +148,52 @@ test('Wasm writes readable decks through all Node paths', async t => {
   }
 });
 
+test('heading tables read back frame, grid, and cell formatting', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-table-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const deck = new PptxGenJS();
+  deck.layout = 'LAYOUT_WIDE';
+  deck.addSlide().addTable(
+    [[
+      { text: 'Demo title', options: { color: '9F9F9F', margin: 3, border: [null, null, { pt: '1', color: 'CFCFCF' }, null] } },
+      { text: 'PptxGenJS', options: { color: '9F9F9F', margin: 3, border: [0, 0, { pt: '1', color: 'CFCFCF' }, 0], align: 'right' } },
+    ]],
+    { x: 0.5, y: 0.13, colW: [9, 3.33] });
+  deck.addSlide().addTable(
+    [[
+      { text: 'Left', options: { border: [null, { pt: 1, color: 'FF0000' }, null, null] } },
+      { text: 'Right', options: { border: [null, null, null, { pt: 1, color: 'FF0000' }] } },
+    ]],
+    { x: 0.5, y: 0.13, colW: [9, 3.33] });
+  const path = join(dir, 'table.pptx');
+  await writeFile(path, await deck.write({ outputType: 'uint8array' }));
+  const result = JSON.parse(execFileSync('python3', ['-I', reader, path]));
+  assert.deepEqual(result.slides[0].shapes[0], {
+    rect: [457200, 118872, 9144000, 914400],
+    table: {
+      grid: [8229600, 3044952], rowHeights: [0],
+      cells: [[
+        {
+          text: 'Demo title', align: [null], margins: [38100, 38100, 38100, 38100],
+          borders: { left: 'none', top: 'none', right: 'none', bottom: [12700, 'CFCFCF'] },
+          paragraphs: [[['Demo title', 12, '9F9F9F', null]]],
+        },
+        {
+          text: 'PptxGenJS', align: ['r'], margins: [38100, 38100, 38100, 38100],
+          borders: { left: 'none', top: 'none', right: 'none', bottom: [12700, 'CFCFCF'] },
+          paragraphs: [[['PptxGenJS', 12, '9F9F9F', null]]],
+        },
+      ]],
+    },
+  });
+  // Both sides of the shared edge read back the coupled line.
+  assert.deepEqual(result.slides[1].shapes[0].table.cells[0].map(cell => cell.borders), [
+    { left: 'none', top: 'none', right: [12700, 'FF0000'], bottom: 'none' },
+    { left: [12700, 'FF0000'], top: 'none', right: 'none', bottom: 'none' },
+  ]);
+});
+
+
 test('hyperlinks resolve to relationship targets with tooltips', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -297,6 +343,36 @@ test('option refusal is synchronous and Rust errors retain the plan path', async
     constructor: PptxGenJSCompatError, code: 'BUILD',
     path: '/presentation/props/title', rustCode: 'InvalidXmlChar',
   });
+});
+
+// Read the generated XML even on hosts without python-pptx.
+test('heading frame and grid are independent in slide XML', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const { DOMParser } = await import('@xmldom/xmldom');
+  const deck = new PptxGenJS();
+  deck.layout = 'LAYOUT_WIDE';
+  const slide = deck.addSlide();
+  const rows = [['7', 2].map(pt => ({
+    text: 'Heading', options: { border: [0, null, { pt, color: 'CFCFCF' }, null] },
+  }))];
+  slide.addTable(rows, { x: 50, colW: [9, 3.33] })
+    .addTable(rows, { x: 150, colW: [100, 150] })
+    .addTable(rows, { colW: [150] })
+    .addTable(rows);
+  const zip = new PizZip(await deck.write({ outputType: 'uint8array' }));
+  const xml = new DOMParser().parseFromString(zip.file('ppt/slides/slide1.xml').asText(), 'application/xml');
+  const frames = Array.from(xml.getElementsByTagNameNS('*', 'graphicFrame'));
+  const values = (frame, tag, key) =>
+    Array.from(frame.getElementsByTagNameNS('*', tag), el => Number(el.getAttribute(key)));
+  assert.deepEqual(frames.map(f => [
+    ...values(f, 'off', 'x'), ...values(f, 'ext', 'cx'), ...values(f, 'ext', 'cy'), values(f, 'gridCol', 'w'),
+  ]), [
+    [45720000, 9144000, 914400, [8229600, 3044952]],
+    [150, 9144000, 914400, [91440000, 150]],
+    [457200, 300, 914400, [150, 150]],
+    [457200, 10972800, 914400, [5486400, 5486400]],
+  ]);
+  assert.deepEqual(values(frames[0], 'lnB', 'w'), [12700, 25400]);
 });
 
 // PptxGenJS v4.0.1 src/pptxgen.ts:194-201,219-226; src/gen-xml.ts:1767-1769,1780-1784
@@ -590,4 +666,84 @@ test('load refuses a different slide size and the theme at assignment', { skip: 
   assert.throws(() => { pres.layout = 'LAYOUT_WIDE'; }, error => error.code === 'INVALID_VALUE');
   assert.throws(() => { pres.theme = { headFontFace: 'Arial' }; }, error => error.code === 'INVALID_VALUE');
   assert.deepEqual(await pres.write('uint8array'), base);
+});
+
+test('defineSlideMaster creates a layout on blank and loaded decks', async () => {
+  const fresh = new PptxGenJS();
+  fresh.addSlide().addText('Original');
+  const base = await fresh.write('uint8array');
+  for (const pres of [new PptxGenJS(), await PptxGenJS.load(base)]) {
+    pres.defineSlideMaster({ title: 'Custom', background: { color: '112233' }, slideNumber: { x: 1, y: 1, fontSize: 12 },
+      objects: [{ text: { text: 'Fixed' } }, { image: { data: 'data:image/png;base64,' + IMAGES.png.toString('base64'), w: 1, h: 1 } },
+        { placeholder: { options: { name: 'topic', type: 'body', w: '50%', h: 1 }, text: 'Prompt' } }] });
+    pres.addSlide({ masterName: 'Custom' }).addText('Filled', { placeholder: 'topic' });
+    const parts = zipParts(await pres.write('uint8array'));
+    const layout = parts.get('ppt/slideLayouts/slideLayout12.xml').toString();
+    for (const token of ['Custom', 'Fixed', '112233', 'topic', 'Prompt', 'sldNum', 'p:pic']) assert.ok(layout.includes(token), token);
+    const loaded = parts.has('ppt/slides/slide2.xml');
+    const slide = parts.get(loaded ? 'ppt/slides/slide2.xml' : 'ppt/slides/slide1.xml').toString();
+    assert.match(slide, /Filled/);
+    assert.match(slide, /slidenum/);
+    const changed = new Set(['[Content_Types].xml', 'docProps/app.xml', 'ppt/presentation.xml',
+      'ppt/_rels/presentation.xml.rels', 'ppt/slideMasters/slideMaster1.xml',
+      'ppt/slideMasters/_rels/slideMaster1.xml.rels']);
+    if (loaded) for (const [name, bytes] of zipParts(base)) {
+      if (!changed.has(name)) assert.deepEqual(parts.get(name), bytes, name);
+    }
+  }
+});
+
+test('defineSlideMaster inherits, overrides and clears slide numbers independently', async () => {
+  const pres = new PptxGenJS();
+  pres.defineSlideMaster({ title: 'Numbered', slideNumber: { color: '123456' } });
+  const add = () => pres.addSlide({ masterName: 'Numbered' });
+  assert.deepEqual(add().slideNumber, { color: '123456' });
+  const override = add();
+  override.slideNumber = { color: 'ABCDEF' };
+  assert.deepEqual(override.slideNumber, { color: 'ABCDEF' });
+  const clear = add();
+  clear.slideNumber = null;
+  assert.equal(clear.slideNumber, null);
+  const parts = zipParts(await pres.write('uint8array'));
+  const slide = n => parts.get('ppt/slides/slide' + n + '.xml').toString();
+  assert.match(slide(1), /slidenum/);
+  assert.match(slide(1), /123456/);
+  assert.match(slide(2), /slidenum/);
+  assert.match(slide(2), /ABCDEF/);
+  assert.doesNotMatch(slide(3), /slidenum/);
+});
+
+test('defineSlideMaster resolves body idx before and after load, skipping master indices', async () => {
+  const { default: Zip } = await import('pizzip');
+  const zip = new Zip(await new PptxGenJS().write('uint8array'));
+  const master = 'ppt/slideMasters/slideMaster1.xml';
+  const xml = zip.file(master).asText();
+  zip.file(master, xml.replace(/idx="1"/, 'idx="10"'));
+  for (const [pres, idx] of [[new PptxGenJS(), 10], [await PptxGenJS.load(zip.generate({ type: 'uint8array' })), 11]]) {
+    pres.defineSlideMaster({ title: 'Slots', objects: [{ placeholder: { options: { name: 'topic', type: 'body', w: 2, h: 1 } } }] });
+    const fill = deck => deck.addSlide({ masterName: 'Slots' }).addText('Filled', { placeholder: { type: 'body', idx } });
+    fill(pres);
+    const bytes = await pres.write('uint8array');
+    const loaded = await PptxGenJS.load(bytes);
+    fill(loaded);
+    const parts = zipParts(await loaded.write('uint8array'));
+    for (const n of [1, 2]) assert.match(parts.get('ppt/slides/slide' + n + '.xml').toString(), /Filled/);
+  }
+});
+
+test('a rejected non-text placeholder fill leaves the slide writable with or without a prompt', async () => {
+  for (const text of ['', 'Prompt']) {
+    const pres = new PptxGenJS();
+    pres.defineSlideMaster({ title: 'Photo', objects: [
+      { placeholder: { text, options: { name: 'photo', type: 'pic', w: 2, h: 1 } } },
+    ] });
+    const slide = pres.addSlide({ masterName: 'Photo' });
+    for (const placeholder of ['photo', { type: 'pic', idx: 10 }]) {
+      assert.throws(() => slide.addText('Rejected', { placeholder }), { code: 'UNSUPPORTED_OPTION' });
+    }
+    slide.addText('Accepted');
+    const xml = zipParts(await pres.write('uint8array')).get('ppt/slides/slide1.xml').toString();
+    assert.match(xml, /Accepted/);
+    assert.doesNotMatch(xml, /Rejected/);
+  }
 });

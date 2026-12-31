@@ -474,6 +474,225 @@ function style(o, prefix, defaults = {}, inherit = false) {
   };
 }
 
+const tableApi = 'slide.addTable';
+
+// src/gen-utils.ts:74-80. The boundary differs from getSmartParseNumber's:
+// `> 100` is already EMU, so 100 is inches and 150 is EMU.
+function inch2Emu(n, key) {
+  check(typeof n === 'number' && Number.isFinite(n), tableApi, key, n);
+  const emu = Math.round(n > 100 ? n : n * 914400);
+  check(emu >= 0 && emu <= 2147483647, tableApi, key, n);
+  return emu;
+}
+
+// src/gen-objects.ts:826-828 (STEP 3: the ordinary 100 rule at add time
+// against the captured layout), :906-909 (STEP 4: a truthy result below 20
+// is inches again) and src/gen-xml.ts:136-137 (the write-time
+// getSmartParseNumber: a stored value below 100 is inches once more). The
+// last pass is `coordinate` on the stored number, so a result outside the
+// valid coordinate range is refused. Omitted coordinates default to EMU / 2.
+function tableCoordinate(value, axis, key) {
+  if (value === undefined) return 457200;
+  let emu = coordinate(value, axis, tableApi, key);
+  if (emu && emu < 20) emu = Math.round(emu * 914400);
+  return coordinate(emu, axis, tableApi, key);
+}
+
+// src/gen-objects.ts:906-909 (STEP 4: a truthy width below 20 is inches),
+// then src/gen-xml.ts:138,203-210: the frame goes through smart parsing
+// again while the grid divides the stored width directly.
+function storedWidth(stored, ncols, slideWidth) {
+  const width = stored && stored < 20 ? Math.round(stored * 914400) : stored;
+  const frameCx = coordinate(width, slideWidth, tableApi, 'w');
+  const column = width ? Math.round(width / ncols) : 914400;
+  check(column <= 2147483647, tableApi, 'w', width);
+  return { frameCx, grid: Array(ncols).fill(column) };
+}
+
+// src/gen-objects.ts:877-904; each grid column is inch2Emu(colW[i])
+// (src/gen-xml.ts:195). Any length mismatch other than a one-item array
+// warns and drops colW upstream (:895-898), which M1 refuses instead
+// (known difference).
+function tableGrid(opts, ncols, slideWidth) {
+  // src/core-enums.ts:30, src/gen-objects.ts:859,903,909. Without
+  // colW, subtract two half-inch slide margins before flooring.
+  if (!Object.hasOwn(opts, 'colW')) return storedWidth(Math.floor(slideWidth / 914400 - 1), ncols, slideWidth);
+  const { colW } = opts;
+  if (colW === undefined || colW === null) {
+    throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, 'colW', colW);
+  }
+  if (typeof colW === 'string' || typeof colW === 'number') {
+    throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, 'colW', colW);
+  }
+  check(Array.isArray(colW), tableApi, 'colW', colW);
+  // Holes read as undefined at every index, but forEach and map skip
+  // them, so each index is visited explicitly and refused here, before
+  // anything is recorded.
+  for (let i = 0; i < colW.length; i++) {
+    const v = colW[i];
+    if (typeof v === 'string') throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, `colW[${i}]`, v);
+    check(typeof v === 'number', tableApi, `colW[${i}]`, v);
+  }
+  if (colW.length === ncols) {
+    const grid = [];
+    for (let i = 0; i < colW.length; i++) grid.push(inch2Emu(colW[i], `colW[${i}]`));
+    return { frameCx: undefined, grid };
+  }
+  if (colW.length === 1 && ncols > 1) {
+    // src/gen-objects.ts:891-894: `opt.w = Math.floor(colW * n)` and colW is
+    // unset, so the frame and the grid come from that stored width exactly
+    // as when colW is omitted (src/gen-xml.ts:203-210). The stored width is
+    // in inches, or in EMU from 20 up.
+    check(Number.isFinite(colW[0]), tableApi, 'colW[0]', colW[0]);
+    return storedWidth(Math.floor(colW[0] * ncols), ncols, slideWidth);
+  }
+  throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, 'colW', colW);
+}
+
+// src/gen-xml.ts:320-329: a number means all four sides; 1 or more is
+// points, less is inches. Plan order is left, top, right, bottom.
+function cellMargins(margin, prefix) {
+  // src/core-enums.ts:19: [0.05, 0.1, 0.05, 0.1] inches, top first.
+  if (margin === undefined) return [91440, 45720, 91440, 45720];
+  if (Array.isArray(margin)) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, prefix + 'margin', margin);
+  check(typeof margin === 'number' && Number.isFinite(margin) && margin >= 0, tableApi, prefix + 'margin', margin);
+  const emu = Math.round(margin * (margin >= 1 ? 12700 : 914400));
+  check(emu <= 2147483647, tableApi, prefix + 'margin', margin);
+  return [emu, emu, emu, emu];
+}
+
+// src/gen-objects.ts:793-802: falsy items become { type: 'none' }; :806-813
+// complete each side from DEF_CELL_BORDER (src/core-enums.ts:17). Input
+// order is top, right, bottom, left (src/gen-xml.ts:344-362).
+function cellBorder(border, prefix) {
+  const key = prefix + 'border';
+  const none = () => ({ left: null, top: null, right: null, bottom: null });
+  if (border === undefined) return none();
+  if (!Array.isArray(border)) {
+    if (typeof border === 'object' || !border) {
+      throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, key, border);
+    }
+    throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, key, border);
+  }
+  if (border.length !== 4) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, key, border);
+  const out = none();
+  for (const [i, side] of ['top', 'right', 'bottom', 'left'].entries()) {
+    const item = border[i];
+    if (item === null || item === 0) continue;
+    const path = `${key}[${i}]`;
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, path, item);
+    }
+    const { pt, color: ink } = options(tableApi, item, 'tableBorder', path + '.');
+    // src/gen-objects.ts:810. The §5 exception: a pt that is not a number
+    // (the demos pass "1") becomes the 1 pt default whatever its value.
+    let w = 12700;
+    if (typeof pt === 'number') {
+      check(Number.isFinite(pt) && pt >= 0, tableApi, path + '.pt', pt);
+      w = Math.round(pt * 12700);
+      check(w <= 20116800, tableApi, path + '.pt', pt);
+    }
+    out[side] = { w, solid: color(ink === undefined ? '666666' : ink, tableApi, path + '.') };
+  }
+  return out;
+}
+
+// src/gen-objects.ts:774-790 (STEP 2 A-B): M1 cells are { text, options }
+// objects with string text; plain strings and run arrays stay M2, as do
+// colspan/rowspan (read from cell options upstream).
+function tableCell(cell, i) {
+  const base = `rows[0][${i}]`;
+  if (typeof cell === 'string' || typeof cell === 'number') {
+    throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, base, cell);
+  }
+  check(cell !== null && typeof cell === 'object' && !Array.isArray(cell), tableApi, base, cell);
+  const { text, options: opts = {} } = options(tableApi, cell, 'tableCell', base + '.');
+  if (typeof text !== 'string') {
+    if (typeof text === 'number' || (text !== null && typeof text === 'object')) {
+      throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, base + '.text', text);
+    }
+    check(false, tableApi, base + '.text', text);
+  }
+  const prefix = base + '.options.';
+  const o = options(tableApi, opts, 'tableCellOptions', prefix);
+  // src/gen-objects.ts:830-834 with src/gen-xml.ts:300-303: with no
+  // hyperlinks (no links in M1) the table color defaults to black and the
+  // cell inherits it.
+  const ink = color(o.color === undefined ? '000000' : o.color, tableApi, prefix);
+  // src/gen-xml.ts:846-857. justify stays M2.
+  let align;
+  if (o.align !== undefined) {
+    if (o.align === 'justify') throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, prefix + 'align', o.align);
+    const aligns = { left: 'l', center: 'ctr', right: 'r' };
+    check(typeof o.align === 'string' && Object.hasOwn(aligns, o.align), tableApi, prefix + 'align', o.align);
+    align = aligns[o.align];
+  }
+  // Table font 12 pt: DEF_FONT_SIZE (src/core-enums.ts:23) through the table
+  // default (src/gen-objects.ts:829). Newlines split paragraphs, as for text.
+  // A lone CR splits too: it would survive /\r*\n/ normalization and stay in
+  // the run text, but plan runs must not contain line breaks (Rust
+  // validate_paragraphs), so recording it would fail only at write time.
+  const paragraphs = text.replace(/\r*\n/g, '\n').replace(/\r/g, '\n').split('\n')
+    .map(line => ({ align, runs: line ? [{ text: line, sz: 1200, color: ink }] : [] }));
+  return { paragraphs, margins: cellMargins(o.margin, prefix), borders: cellBorder(o.border, prefix) };
+}
+
+// Upstream writes each cell's edges independently
+// (src/gen-xml.ts:344-362), but ooxml-pptx `set_border` couples both sides
+// of a shared edge (ADR-0013 §3). M1 rejects differing normalized lines
+// before recording the table (ADR-0037 unit 11, owner decision 2026-12-30).
+function sameBorder(a, b) {
+  if (a === null || b === null) return a === b;
+  if (a.w !== b.w) return false;
+  const [x, y] = [a.solid, b.solid];
+  if (x.rgb !== undefined || y.rgb !== undefined) return x.rgb === y.rgb;
+  return x.scheme === y.scheme;
+}
+
+// src/slide.ts:231-234; src/gen-objects.ts:731-770 (addTableDefinition).
+// M1 accepts only the one-row heading-table form; anything else is refused
+// without recording anything.
+export function tableObject(rows, input, size, index) {
+  // src/gen-objects.ts:748-762 (STEP 1): null, empty and non-array rows.
+  // Without an array there are no row paths to report, as for the facade.
+  if (!Array.isArray(rows)) throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, undefined, rows);
+  if (rows.length !== 1) {
+    if (rows.length === 0) check(false, tableApi, 'rows', rows);
+    throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, 'rows', rows);
+  }
+  const cells = rows[0];
+  if (!Array.isArray(cells)) throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, 'rows[0]', cells);
+  // ooxml-pptx table_add.rs:79-86 caps columns before allocating the grid.
+  check(cells.length > 0 && cells.length <= 1000, tableApi, 'rows[0]', cells);
+  const o = options(tableApi, input);
+  // Cells before coordinates and widths, as upstream runs STEP 2 first.
+  // Holes read as undefined at every index, but map skips them and would
+  // record nulls, so each index is visited explicitly.
+  const normalized = [];
+  for (let i = 0; i < cells.length; i++) normalized.push(tableCell(cells[i], i));
+  for (let c = 0; c + 1 < normalized.length; c++) {
+    const next = c + 1;
+    if (!sameBorder(normalized[c].borders.right, normalized[next].borders.left)) {
+      const original = cells[next]?.options?.border?.[3] ?? normalized[next].borders.left;
+      throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, `rows[0][${next}].options.border[3]`, original);
+    }
+  }
+  // src/gen-xml.ts:109,180: with colW the frame defaults to 75% of the
+  // captured width. Without h the height is always 914400 EMU.
+  const { frameCx: cx = Math.round(0.75 * size.cx), grid } = tableGrid(o, cells.length, size.cx);
+  // add_table divides the frame equally before applying the explicit grid.
+  check(cx >= cells.length, tableApi, 'w', cx);
+  return {
+    kind: 'table',
+    rect: {
+      x: tableCoordinate(o.x, size.cx, 'x'), y: tableCoordinate(o.y, size.cy, 'y'),
+      cx, cy: 914400,
+    },
+    grid, rowHeights: [0], rows: [{ cells: normalized }],
+  };
+}
+
+
 // ST_TextAutonumberScheme (dml-main.xsd). src/gen-xml.ts:894 writes `style`
 // raw, so only schema-valid names reach the plan; anything else is refused.
 const schemes = 'alphaLcParenBoth alphaUcParenBoth alphaLcParenR alphaUcParenR alphaLcPeriod alphaUcPeriod arabicParenBoth arabicParenR arabicPeriod arabicPlain romanLcParenBoth romanUcParenBoth romanLcParenR romanUcParenR romanLcPeriod romanUcPeriod circleNumDbPlain circleNumWdBlackPlain circleNumWdWhitePlain arabicDbPeriod arabicDbPlain ea1ChsPeriod ea1ChsPlain ea1ChtPeriod ea1ChtPlain ea1JpnChsDbPeriod ea1JpnKorPlain ea1JpnKorPeriod arabic1Minus arabic2Minus hebrew2Minus thaiAlphaPeriod thaiAlphaParenR thaiAlphaParenBoth thaiNumPeriod thaiNumParenR thaiNumParenBoth hindiAlphaPeriod hindiNumPeriod hindiNumParenR hindiAlpha1Period'.split(' ');
@@ -656,7 +875,8 @@ const NO_BULLET = { value: { none: true }, indentEmu: 0, rawIndent: undefined };
 // one of the chosen layout's placeholders (PptxGenJS: `src/gen-objects.ts`
 // placeholder text via its own layouts). Returns the placeholder's index in
 // `layout.placeholders` and the selector the plan carries.
-const unfilled = ['dt', 'ftr', 'sldNum'];
+// ADR-0036: a prompt does not make a picture, chart, table or media slot text-editable.
+const unfilled = ['dt', 'ftr', 'sldNum', 'pic', 'chart', 'tbl', 'media'];
 function placeholderOf(value, layout) {
   const list = layout.placeholders;
   let hits, selector;
@@ -664,10 +884,14 @@ function placeholderOf(value, layout) {
     hits = list.flatMap((p, i) => (p.name === value ? [i] : []));
     if (hits.length === 1) {
       const { type, idx } = list[hits[0]];
-      selector = idx === null || idx === undefined ? { type } : { type, idx };
-      // The plan carries `{ type, idx }`, so the name is only usable when that selector is as unique as the name (§5).
-      if (list.filter(p => p.type === type && (selector.idx === undefined || p.idx === idx)).length > 1) {
-        throw new PptxGenJSCompatError('AMBIGUOUS', api, 'placeholder', value);
+      if (layout.defined) {
+        selector = { name: value };
+      } else {
+        selector = idx === null || idx === undefined ? { type } : { type, idx };
+        // The plan carries `{ type, idx }`, so the name is only usable when that selector is as unique as the name (§5).
+        if (list.filter(p => p.type === type && (selector.idx === undefined || p.idx === idx)).length > 1) {
+          throw new PptxGenJSCompatError('AMBIGUOUS', api, 'placeholder', value);
+        }
       }
     }
   } else {
@@ -697,7 +921,7 @@ export function textObject(text, input, size, index, layout) {
     target = placeholderOf(o.placeholder, layout);
     check(!layout.used.has(target.index), api, 'placeholder', o.placeholder);
     // The layout supplies geometry and style; overriding them is not in the contract.
-    for (const key of ['x', 'y', 'w', 'h', 'fill', 'line', 'shape']) {
+    for (const key of ['x', 'y', 'w', 'h', 'fill', 'line', 'shape', 'rectRadius', 'rotate', 'flipH', 'flipV', 'shadow', 'hyperlink']) {
       if (o[key] !== undefined) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, key, o[key]);
     }
     if (o.objectName !== undefined) check(typeof o.objectName === 'string', api, 'objectName', o.objectName);
@@ -774,4 +998,47 @@ export function textObject(text, input, size, index, layout) {
   }
   if (target) layout.used.add(target.index);
   return object;
+}
+
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:742-772 captures the size and copies
+// options now. Keep the draft private until every object has normalized.
+export function masterDefinition(input, size, taken) {
+  const api = 'pres.defineSlideMaster';
+  const { title, objects = [], background, slideNumber } = options(api, input, api);
+  if (!Reflect.ownKeys(input).length) throw new PptxGenJSCompatError('UNSUPPORTED_API', api);
+  check(typeof title === 'string' && title.length && !taken(title), api, 'title', title);
+  check(Array.isArray(objects), api, 'objects', objects);
+  const fixed = [], placeholders = [];
+  let images = 0;
+  // src/gen-objects.ts:66-84 dispatches by object key and remaps name/type.
+  for (const [i, item] of objects.entries()) {
+    const entry = options(api, item, 'pres.defineSlideMaster.object');
+    check(Object.keys(entry).length === 1, api, 'objects', item);
+    const [[key, value]] = Object.entries(entry);
+    let object;
+    if (key === 'text' || key === 'placeholder') {
+      const { text = '', options: opts = {} } = options(api, value, 'pres.defineSlideMaster.text');
+      check(typeof text === 'string', api, 'text', text);
+      if (key === 'placeholder') {
+        const { name, type = 'body', ...position } = options(api, opts, 'pres.defineSlideMaster.placeholder');
+        check(typeof name === 'string' && name.length && !placeholders.some(p => p.name === name), api, 'name', name);
+        check(['body', 'title', 'pic', 'chart', 'tbl', 'media'].includes(type)
+          && !(type === 'title' && placeholders.some(p => p.kind === type)), api, 'type', type);
+        const { rect } = textObject('', position, size, i);
+        placeholders.push({ name, kind: type, rect, prompt: text || null });
+        continue;
+      }
+      if (opts?.placeholder !== undefined) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, 'placeholder', opts.placeholder);
+      object = textObject(text, opts, size, i);
+    } else if (key === 'image') object = imageObject(value, size, images++);
+    else object = shapeObject(key, value, size, i);
+    if (object.link) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, 'hyperlink', object.link);
+    fixed.push(object);
+  }
+  // src/pptxgen.ts:756-769, src/gen-objects.ts:102-103
+  const number = slideNumber === undefined ? null : slideNumberProp(slideNumber, size);
+  return { numberSrc: number?.src ?? null, plan: { name: title, objects: fixed, placeholders,
+    background: background === undefined ? null : backgroundProp(background).plan,
+    slideNumber: number?.plan ?? null } };
 }

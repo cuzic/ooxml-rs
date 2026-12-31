@@ -14,6 +14,11 @@ These rows list the option keys each API accepts. A listed key can have value re
 | API | Allowed keys | Unknown key |
 | --- | --- | --- |
 | `pres.defineLayout` | `name`, `width`, `height` | `UNSUPPORTED_OPTION` |
+| `pres.defineSlideMaster` | `title`, `objects`, `background`, `slideNumber` | `UNSUPPORTED_OPTION` |
+| `pres.defineSlideMaster.object` | `image`, `line`, `rect`, `text`, `placeholder` | `UNSUPPORTED_OPTION` |
+| `pres.defineSlideMaster.text` | `text`, `options` | `UNSUPPORTED_OPTION` |
+| `pres.defineSlideMaster.placeholder` | `name`, `type`, `x`, `y`, `w`, `h` | `UNSUPPORTED_OPTION` |
+| `pres.addSlide.defined` | `masterName`, `sectionTitle` | `UNSUPPORTED_OPTION` |
 | `pres.addSection` | `title`, `order` | `UNSUPPORTED_OPTION` |
 | `pres.addSlide` | `sectionTitle` | `UNSUPPORTED_OPTION` |
 | `pres.addSlide.loaded` | `sectionTitle`, `masterName`, `layoutPart` | `UNSUPPORTED_OPTION` |
@@ -23,6 +28,10 @@ These rows list the option keys each API accepts. A listed key can have value re
 | `sizing` | `type`, `w`, `h`, `x`, `y` | `UNSUPPORTED_OPTION` |
 | `slide.slideNumber` | `x`, `y`, `w`, `h`, `align`, `bold`, `color`, `fontFace`, `fontSize`, `margin`, `valign` | `UNSUPPORTED_OPTION` |
 | `slide.addShape` | `x`, `y`, `w`, `h`, `objectName`, `fill`, `line`, `rectRadius`, `rotate`, `flipH`, `flipV`, `shadow`, `hyperlink` | `UNSUPPORTED_OPTION` |
+| `slide.addTable` | `x`, `y`, `colW` | `UNSUPPORTED_OPTION` |
+| `tableCell` | `text`, `options` | `UNSUPPORTED_OPTION` |
+| `tableCellOptions` | `color`, `margin`, `align`, `border` | `UNSUPPORTED_OPTION` |
+| `tableBorder` | `pt`, `color` | `UNSUPPORTED_OPTION` |
 | `slide.addText` | `x`, `y`, `w`, `h`, `objectName`, `fill`, `line`, `rectRadius`, `rotate`, `flipH`, `flipV`, `shadow`, `hyperlink`, `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `transparency`, `align`, `valign`, `margin`, `shape`, `fit`, `wrap`, `placeholder`, `bullet`, `paraSpaceBefore`, `paraSpaceAfter`, `lineSpacing`, `lineSpacingMultiple`, `tabStops`, `indentLevel` | `UNSUPPORTED_OPTION` |
 | `run` | `text`, `options` | `UNSUPPORTED_OPTION` |
 | `runOptions` | `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `transparency`, `align`, `breakLine`, `bullet`, `paraSpaceBefore`, `paraSpaceAfter`, `lineSpacing`, `lineSpacingMultiple`, `tabStops`, `indentLevel`, `hyperlink` | `UNSUPPORTED_OPTION` |

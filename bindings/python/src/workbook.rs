@@ -779,6 +779,14 @@ impl Workbook {
         self.on_sheet(py, &sheet, |j| j.set_page_setup(sheet.as_ref(), &setup))
     }
 
+    // ADR-0039 A-write
+    /// Writes a static array formula `text` over `range` ("E2:E11") with `cell` as its
+    /// anchor, which must be the range's first cell (else refused, nothing changed).
+    fn set_array_formula(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cell: &Bound<'_, PyAny>, range: &Bound<'_, PyAny>, text: String) -> PyResult<()> {
+        let (sheet, cell, range) = (SheetArg::parse(sheet)?, cell_arg(py, cell)?, range_arg(py, range)?);
+        self.on_sheet(py, &sheet, |j| j.set_array_formula(sheet.as_ref(), cell, range, &text))
+    }
+
     // ADR-0039 N
     /// Adds a named style: `font`, `fill`, `border`, `alignment` and `protection` take the keyword dicts of the
     /// matching cell setters (`None` = the group is not set); `number_format` a code. A refusal changes nothing.
@@ -889,6 +897,330 @@ impl Workbook {
         let (sheet, col) = (SheetArg::parse(sheet)?, column_arg(py, column)?);
         let st = self.on_sheet(py, &sheet, |j| j.column_style(sheet.as_ref(), col))?;
         crate::cell_styles::to_py(py, &st)
+    }
+
+    // ADR-0039 M3 H: sets one cell's link (`kind` is "url", "file" or "location") and replaces its own link.
+    #[pyo3(signature = (sheet, row, column, kind, text, display=None, tooltip=None, fill=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn set_hyperlink(
+        &self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>, kind: &str, text: String,
+        display: Option<String>, tooltip: Option<String>, fill: Option<String>,
+    ) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        let link = match kind {
+            "url" => ooxml_xlsx::Link::Url(text),
+            "file" => ooxml_xlsx::Link::File(text),
+            "location" => ooxml_xlsx::Link::Location(text),
+            _ => return Err(PyValueError::new_err("kind is url, file or location")),
+        };
+        self.on_sheet(py, &sheet, |j| j.set_hyperlink(sheet.as_ref(), at, &link, display.as_deref(), tooltip.as_deref(), fill.as_deref()))
+    }
+
+    // ADR-0039 M3 H: removes the link whose ref is exactly the cell (a no-op without one).
+    fn remove_hyperlink(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        self.on_sheet(py, &sheet, |j| j.remove_hyperlink(sheet.as_ref(), at))
+    }
+
+    // ADR-0039 M3 H: one dict per link (`ref`, `target`, `location`, `display`, `tooltip`).
+    fn hyperlinks<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let links = self.on_sheet(py, &sheet, |j| j.hyperlinks(sheet.as_ref()))?;
+        links
+            .into_iter()
+            .map(|l| {
+                let d = PyDict::new(py);
+                d.set_item("ref", l.range)?;
+                d.set_item("target", l.target)?;
+                d.set_item("location", l.location)?;
+                d.set_item("display", l.display)?;
+                d.set_item("tooltip", l.tooltip)?;
+                Ok(d)
+            })
+            .collect()
+    }
+
+    // ADR-0039 M3 RT
+    /// Writes one cell as rich text: `runs` is a list of `(text, fields | None)`, a run's `fields`
+    /// the keywords of `set_declared_font` (`None`: no run properties). One call, all or nothing.
+    fn set_rich_text(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cell: &Bound<'_, PyAny>, runs: &Bound<'_, PyAny>) -> PyResult<()> {
+        let (sheet, at) = (SheetArg::parse(sheet)?, cell_arg(py, cell)?);
+        let mut parsed = Vec::new();
+        for run in runs.try_iter()? {
+            let run = run?;
+            let (text, fields): (String, Option<Bound<'_, PyDict>>) = run.extract()?;
+            let font = fields.as_ref().map(|f| declared_font_arg(Some(f))).transpose()?;
+            parsed.push((font, text));
+        }
+        self.on_sheet(py, &sheet, |j| j.set_rich_string_declared(sheet.as_ref(), at, &parsed))
+    }
+
+    /// The rich-text cells of `ref`: `{(row, column): [(text, fields | None)]}` (1-based); a plain
+    /// string is not in it. `fields` holds what the run declares (`bold`, `italic`, ... as `True`).
+    fn rich_text<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>, r#ref: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
+        let (sheet, rng) = (SheetArg::parse(sheet)?, RefArg::parse(py, r#ref)?);
+        let found = self.on_sheet(py, &sheet, |j| {
+            let Some(range) = rng.clip(|| j.used_range(sheet.as_ref(), UsedRange::Stored))? else { return Ok(Vec::new()) };
+            j.declared_rich_text(sheet.as_ref(), range)
+        })?;
+        let out = PyDict::new(py);
+        for (at, runs) in found {
+            let list = PyList::empty(py);
+            for (text, font) in runs {
+                let font = font.as_ref().map(|f| crate::cell_styles::declared_font_dict(py, f)).transpose()?;
+                list.append((text, font))?;
+            }
+            out.set_item((at.row + 1, at.col + 1), list)?;
+        }
+        Ok(out)
+    }
+
+    // ADR-0039 M3 CM
+    /// Replaces the cell's note with `text` by `author`, a box of `width` by `height` px; one call.
+    #[expect(clippy::too_many_arguments)]
+    fn set_comment(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>, text: String, author: String, width: u32, height: u32) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        self.on_sheet(py, &sheet, |j| j.set_comment(sheet.as_ref(), at, &text, &author, width, height))
+    }
+
+    // ADR-0039 M3 CM: removes the cell's note; a no-op without one.
+    fn remove_comment(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        self.on_sheet(py, &sheet, |j| j.remove_comment(sheet.as_ref(), at))
+    }
+
+    // ADR-0039 M3 CM: `(author, text, width, height)` of the cell's note (the size `None` when its shape declares none), or None.
+    #[expect(clippy::type_complexity)]
+    fn comment(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>) -> PyResult<Option<(String, String, Option<u32>, Option<u32>)>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        let n = self.on_sheet(py, &sheet, |j| j.comment(sheet.as_ref(), at))?;
+        Ok(n.map(|(a, t, size)| (a, t, size.map(|s| s.0), size.map(|s| s.1))))
+    }
+
+    // ADR-0039 M3 DN: makes the name exactly `formula` with `comment` and `hidden`, as one op
+    // (what the name had before is replaced); an equal name is not logged.
+    #[pyo3(signature = (name, formula, scope=None, comment=None, hidden=false))]
+    fn replace_defined_name(
+        &self, py: Python<'_>, name: String, formula: String, scope: Option<&Bound<'_, PyAny>>, comment: Option<String>, hidden: bool,
+    ) -> PyResult<()> {
+        let scope = scope.map(SheetArg::parse).transpose()?;
+        run(py, &self.handle, None, None, |j| {
+            let scope = match &scope {
+                None => None,
+                Some(s) => Some(u32::try_from(s.index_in(&j.sheet_names()?)?).unwrap_or(u32::MAX)),
+            };
+            j.replace_defined_name(&name, &formula, scope, comment.as_deref(), hidden)
+        })
+    }
+
+    // ADR-0039 M3 DN: removes a name of the scope; a name that is not there is a no-op.
+    #[pyo3(signature = (name, scope=None))]
+    fn remove_defined_name(&self, py: Python<'_>, name: String, scope: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let scope = scope.map(SheetArg::parse).transpose()?;
+        run(py, &self.handle, None, None, |j| {
+            let scope = match &scope {
+                None => None,
+                Some(s) => Some(u32::try_from(s.index_in(&j.sheet_names()?)?).unwrap_or(u32::MAX)),
+            };
+            j.remove_defined_name(&name, scope)
+        })
+    }
+
+    // ADR-0039 M3 IM: `(format, (width, height) in pixels or None)` of a picture's header
+    #[staticmethod]
+    fn image_pixel_size(py: Python<'_>, data: &[u8]) -> PyResult<(&'static str, Option<(u32, u32)>)> {
+        Journal::image_pixel_size(data).map_err(|e| convert(py, e, None, None))
+    }
+
+    // ADR-0039 M3 IM: a one-cell picture at the cell, `width` by `height` EMU; the bytes are stored as given.
+    #[expect(clippy::too_many_arguments)]
+    fn insert_image(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>, data: Vec<u8>, width: u64, height: u64) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        self.on_sheet(py, &sheet, |j| j.insert_image(sheet.as_ref(), at, &data, width, height))
+    }
+
+    // ADR-0039 M3 DV: removes the validation whose sqref is exactly `old` (if any) and adds `fields` on `new`, one call;
+    // an empty `new` only removes. `fields`: type, operator, formula1, formula2, allow_blank, hide_dropdown, show_input,
+    // show_error, error_style, error_title, error, prompt_title, prompt.
+    #[pyo3(signature = (sheet, old, new, fields))]
+    fn replace_validation(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, old: Option<String>, new: String, fields: &Bound<'_, PyDict>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let f = ValidationFields::extract(fields)?;
+        self.on_sheet(py, &sheet, |j| {
+            // deleting only (an empty `new`) needs no valid rule
+            let v = if new.trim().is_empty() { ooxml_xlsx::Validation::any() } else { f.build()? };
+            j.replace_validation(sheet.as_ref(), old.as_deref(), &new, &v)
+        })
+    }
+
+    // ADR-0039 M3 DV: the sheet's validations as dicts (the `fields` keys plus sqref and `unsupported`: a reason or None).
+    fn validations<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let rules = self.on_sheet(py, &sheet, |j| j.validations(sheet.as_ref()))?;
+        rules.into_iter().map(|r| {
+            use ooxml_xlsx::{ErrorStyle as E, ValidationOperator as O, ValidationType as T};
+            let d = PyDict::new(py);
+            d.set_item("sqref", r.sqref)?;
+            d.set_item("type", r.kind.map(|k| match k {
+                T::Any => "none", T::Whole => "whole", T::Decimal => "decimal", T::List => "list", T::Date => "date",
+                T::Time => "time", T::TextLength => "textLength", T::Custom => "custom",
+            }))?;
+            d.set_item("operator", r.operator.map(|o| match o {
+                O::Between => "between", O::NotBetween => "notBetween", O::Equal => "equal", O::NotEqual => "notEqual",
+                O::LessThan => "lessThan", O::LessThanOrEqual => "lessThanOrEqual", O::GreaterThan => "greaterThan",
+                O::GreaterThanOrEqual => "greaterThanOrEqual",
+            }))?;
+            d.set_item("formula1", r.formula1)?;
+            d.set_item("formula2", r.formula2)?;
+            d.set_item("allow_blank", r.allow_blank)?;
+            d.set_item("hide_dropdown", r.hide_dropdown)?;
+            d.set_item("show_input", r.show_input)?;
+            d.set_item("show_error", r.show_error)?;
+            d.set_item("error_style", r.error_style.map(|e| match e { E::Stop => "stop", E::Warning => "warning", E::Information => "information" }))?;
+            d.set_item("ime_mode", r.ime_mode)?;
+            d.set_item("error_title", r.error_title)?;
+            d.set_item("error", r.error)?;
+            d.set_item("prompt_title", r.prompt_title)?;
+            d.set_item("prompt", r.prompt)?;
+            d.set_item("unsupported", r.unsupported)?;
+            Ok(d)
+        }).collect()
+    }
+
+    // ADR-0039 M3 CF: one rule (the layer's dict, priority included) on `range` with an optional differential
+    // format `{font, fill, border, num_format}`, in one call. No `dxfs` index crosses.
+    #[pyo3(signature = (sheet, range, rule, dxf=None))]
+    fn add_conditional_format(
+        &self, py: Python<'_>, sheet: &Bound<'_, PyAny>, range: String, rule: &Bound<'_, PyDict>, dxf: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let rule = crate::cf::rule_arg(rule)?;
+        let dxf = dxf.map(crate::cf::dxf_arg).transpose()?;
+        self.on_sheet(py, &sheet, |j| j.add_conditional_format(sheet.as_ref(), &range, &rule, dxf))
+    }
+
+    // ADR-0039 M3 CF: the sheet's standard conditional formats as `{blocks, used_priorities, standalone_x14}`.
+    fn conditional_formats<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let read = self.on_sheet(py, &sheet, |j| j.conditional_formats(sheet.as_ref()))?;
+        crate::cf::read_dict(py, &read)
+    }
+
+    // ADR-0039 M3 CF: `(used_priorities, rule_count)` of the sheet, without reading any rule or format.
+    fn conditional_format_priorities(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>) -> PyResult<(Vec<u32>, usize)> {
+        let sheet = SheetArg::parse(sheet)?;
+        self.on_sheet(py, &sheet, |j| j.conditional_format_priorities(sheet.as_ref()))
+    }
+}
+
+// ADR-0039 M3 DV: the keyword fields of a data validation, as the layer sends them.
+struct ValidationFields {
+    kind: Option<String>,
+    operator: Option<String>,
+    formula1: Option<String>,
+    formula2: Option<String>,
+    flags: [bool; 4], // allow_blank, hide_dropdown, show_input, show_error
+    error_style: Option<String>,
+    texts: [Option<String>; 4], // error_title, error, prompt_title, prompt
+}
+
+impl ValidationFields {
+    fn extract(d: &Bound<'_, PyDict>) -> PyResult<Self> {
+        fn text(d: &Bound<'_, PyDict>, k: &str) -> PyResult<Option<String>> {
+            match d.get_item(k)? {
+                Some(v) if !v.is_none() => v.extract::<String>().map(Some),
+                _ => Ok(None),
+            }
+        }
+        fn flag(d: &Bound<'_, PyDict>, k: &str) -> PyResult<bool> {
+            match d.get_item(k)? {
+                Some(v) if !v.is_none() => v.extract::<bool>(),
+                _ => Ok(false),
+            }
+        }
+        Ok(ValidationFields {
+            kind: text(d, "type")?,
+            operator: text(d, "operator")?,
+            formula1: text(d, "formula1")?,
+            formula2: text(d, "formula2")?,
+            flags: [flag(d, "allow_blank")?, flag(d, "hide_dropdown")?, flag(d, "show_input")?, flag(d, "show_error")?],
+            error_style: text(d, "error_style")?,
+            texts: [text(d, "error_title")?, text(d, "error")?, text(d, "prompt_title")?, text(d, "prompt")?],
+        })
+    }
+
+    /// The native validation; a combination the native does not write is `InvalidSetting` (nothing changes).
+    fn build(&self) -> Result<ooxml_xlsx::Validation, Error> {
+        use ooxml_xlsx::{ErrorStyle, Validation, ValidationOperator as O, ValidationType as T};
+        let bad = |what: &str, reason: &str| Error::InvalidSetting { what: what.into(), reason: reason.into() };
+        let (f1, f2) = (self.formula1.as_deref(), self.formula2.as_deref());
+        let operator = match self.operator.as_deref() {
+            None => None,
+            Some("between") => Some(O::Between),
+            Some("notBetween") => Some(O::NotBetween),
+            Some("equal") => Some(O::Equal),
+            Some("notEqual") => Some(O::NotEqual),
+            Some("lessThan") => Some(O::LessThan),
+            Some("lessThanOrEqual") => Some(O::LessThanOrEqual),
+            Some("greaterThan") => Some(O::GreaterThan),
+            Some("greaterThanOrEqual") => Some(O::GreaterThanOrEqual),
+            Some(_) => return Err(bad("validation operator", "unknown operator")),
+        };
+        let compared = |kind: T| match f1 {
+            Some(f1) => Ok(Validation::compare(kind, operator.unwrap_or(O::Between), f1, f2)),
+            None => Err(bad("validation formula1", "a comparison validation needs formula1")),
+        };
+        let mut v = match self.kind.as_deref() {
+            None => {
+                if f1.is_some() || f2.is_some() || operator.is_some() {
+                    return Err(bad("validation", "a validation without a type has no operator or formulas"));
+                }
+                Validation::any()
+            }
+            Some("whole") => compared(T::Whole)?,
+            Some("decimal") => compared(T::Decimal)?,
+            Some("date") => compared(T::Date)?,
+            Some("time") => compared(T::Time)?,
+            Some("textLength") => compared(T::TextLength)?,
+            Some(k @ ("list" | "custom")) => {
+                if f2.is_some() || operator.is_some() {
+                    return Err(bad("validation", "list and custom validations have no operator or formula2"));
+                }
+                let Some(f1) = f1 else { return Err(bad("validation formula1", "needs formula1")) };
+                match f1.strip_circumfix('"', '"').filter(|_| k == "list") {
+                    // an inline list `"a,b,c"` (a quote inside an item is doubled)
+                    Some(inner) => {
+                        let items: Vec<String> = inner.replace("\"\"", "\"").split(',').map(str::to_owned).collect();
+                        Validation::list(&items.iter().map(String::as_str).collect::<Vec<_>>())
+                    }
+                    None if k == "list" => Validation::list_from(f1),
+                    None => Validation::custom(f1),
+                }
+            }
+            Some(_) => return Err(bad("validation type", "unknown type")),
+        };
+        let [allow_blank, hide, show_input, show_error] = self.flags;
+        v = v.allow_blank(allow_blank).hide_dropdown(hide);
+        let [error_title, error, prompt_title, prompt] = &self.texts;
+        let style = match self.error_style.as_deref() {
+            None | Some("stop") => ErrorStyle::Stop,
+            Some("warning") => ErrorStyle::Warning,
+            Some("information") => ErrorStyle::Information,
+            Some(_) => return Err(bad("validation errorStyle", "unknown style")),
+        };
+        if error_title.is_some() || error.is_some() || self.error_style.is_some() {
+            v = v.error_message(error_title.as_deref().unwrap_or(""), error.as_deref().unwrap_or(""), style);
+        }
+        if prompt_title.is_some() || prompt.is_some() {
+            v = v.input_message(prompt_title.as_deref().unwrap_or(""), prompt.as_deref().unwrap_or(""));
+        }
+        Ok(v.show_messages(show_input, show_error))
     }
 }
 
@@ -1036,7 +1368,7 @@ fn cells_arg(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Vec<CellIndex>>
 
 /// `"RRGGBB"` (opaque) or `"AARRGGBB"`; or (ADR-0039 M2 C) a dict `{"theme": n, "tint": t}`, `{"indexed": n}`
 /// or `{"auto": True}`, the shape `cell_styles` reads.
-fn color_arg(obj: &Bound<'_, PyAny>) -> PyResult<Color> {
+pub(crate) fn color_arg(obj: &Bound<'_, PyAny>) -> PyResult<Color> {
     if let Ok(d) = obj.cast::<PyDict>() {
         let get = |k: &str| d.get_item(k);
         let byte = |v: Bound<'_, PyAny>| -> PyResult<u8> {
@@ -1087,11 +1419,11 @@ fn font_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Font> {
     Ok(f)
 }
 
-fn font_size(size: f64) -> PyResult<FontSize> {
+pub(crate) fn font_size(size: f64) -> PyResult<FontSize> {
     FontSize::new(size).ok_or_else(|| PyValueError::new_err(format!("size must be between 1 and 409, got {size}")))
 }
 
-fn font_parts(fields: Option<&Bound<'_, PyDict>>, declared: bool) -> PyResult<(Font, Option<String>, Option<f64>)> {
+pub(crate) fn font_parts(fields: Option<&Bound<'_, PyDict>>, declared: bool) -> PyResult<(Font, Option<String>, Option<f64>)> {
     let mut f = Font { color: None, family: None, scheme: None, ..Font::default() };
     let (mut name, mut size) = (None, None);
     // ADR-0039 M2 C: the fields of a font Excel made; condense/extend are for `set_declared_font` only
@@ -1142,7 +1474,20 @@ fn font_parts(fields: Option<&Bound<'_, PyDict>>, declared: bool) -> PyResult<(F
     Ok((f, name, size))
 }
 
-fn fill_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Fill> {
+// ADR-0039 M3 RT: the declared font of `set_declared_font`'s keywords.
+fn declared_font_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<DeclaredFont> {
+    let (mut font, name, size) = font_parts(fields, true)?;
+    let mut declared = if font.condense { DECLARED_FONT_CONDENSE } else { 0 } | if font.extend { DECLARED_FONT_EXTEND } else { 0 };
+    if let Some(name) = name {
+        (font.name, declared) = (name, declared | DECLARED_FONT_NAME);
+    }
+    if let Some(size) = size {
+        (font.size, declared) = (font_size(size)?, declared | DECLARED_FONT_SIZE);
+    }
+    Ok(DeclaredFont { font, fields: declared })
+}
+
+pub(crate) fn fill_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Fill> {
     let (mut pattern, mut fg, mut bg) = ("solid".to_owned(), None, None);
     for (k, v) in fields_of(fields, &["pattern", "fg", "bg", "gradient"])? {
         match k.as_str() {
@@ -1155,7 +1500,7 @@ fn fill_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Fill> {
     Ok(if pattern == "none" { Fill::NoFill } else { Fill::Pattern { pattern, fg, bg } })
 }
 
-fn border_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Border> {
+pub(crate) fn border_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Border> {
     let side = |v: &Bound<'_, PyAny>| -> PyResult<Option<Side>> {
         if v.is_none() {
             return Ok(None);

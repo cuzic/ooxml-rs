@@ -1,0 +1,21 @@
+c25 A:A->C:C|T!A1|=SUM(S!#REF!)
+c25 A:A->C:C|T!A2|=SUM(S!C:D)
+c25 A:A->C:C|T!A3|=SUM(S!B:C)
+c25 A:A->C:C|T!A4|=SUM(S!B:C)
+c25 A:A->C:C|T!A5|=SUM(S!C:C)
+c25 A:A->C:C|T!A6|=SUM(S!A:B)
+c25 A:A->C:C|T!A7|=S!#REF!
+c25 A:A->C:C|T!A8|=SUM(S!#REF!)
+c26 A:B->B:C|T!A1|=SUM(S!#REF!)
+c26 A:B->B:C|T!A2|=SUM(S!C:C)
+c26 A:B->B:C|T!A3|=SUM(S!B:C)
+c26 A:B->B:C|T!A4|=SUM(S!D:D)
+c26 A:B->B:C|T!A5|=SUM(S!B:C)
+c26 A:B->B:C|T!A6|=SUM(S!C:C)
+c27 1:1->3:3|T!A1|=SUM(S!#REF!)
+c27 1:1->3:3|T!A2|=SUM(S!3:4)
+c27 1:1->3:3|T!A3|=SUM(S!2:3)
+c27 1:1->3:3|T!A4|=SUM(S!2:3)
+c28|name nmRC|R1C1==S!RC[16379]
+c28|F1|=nmRC
+c28|G2|=nmRC

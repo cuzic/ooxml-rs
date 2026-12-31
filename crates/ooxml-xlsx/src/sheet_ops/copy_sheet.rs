@@ -4,8 +4,8 @@ mod guards;
 mod identities;
 mod parts;
 mod references;
-#[cfg(test)]
-pub(crate) use references::{FULL_WALK, VERIFY_FAST_WALK};
+#[cfg(any(test, feature = "test-support"))]
+pub use references::{FULL_WALK, VERIFY_FAST_WALK};
 
 use std::collections::BTreeMap;
 
@@ -65,18 +65,18 @@ impl Workbook {
         crate::workbook::prof("copy: fork", t);
         // the GUIDs are drawn on the fork: the live source moves there and back on every
         // path out (ADR-0031 §6.3 (1)); `fork` itself copies `Draw`
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let consume = crate::mutant_hooks::on(crate::mutant_hooks::Hook::CopyForkConsumesQueue);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let consume = false;
         shadow.guid_source = if consume { self.guid_source.clone() } else { std::mem::take(&mut self.guid_source) };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let styles_before = self.registries.styles.as_ref().filter(|_| VERIFY_COPY_KEEP.get()).map(|s| s.dump()).map(|kept| (kept, fresh_style_dump(self)));
         let copied = self.copy_sheet_on(&mut shadow, source_index, &source_name, &source_part, new_name, position);
         if !consume {
             self.guid_source = std::mem::take(&mut shadow.guid_source);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if copied.is_ok() && VERIFY_COPY_KEEP.get() {
             self.verify_copy_keep(styles_before);
         }
@@ -239,7 +239,7 @@ impl Workbook {
             })
             .collect();
         // the mutant forgets the shift: the sheets past the copy keep their old index
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let old_of: Vec<Option<usize>> = if crate::mutant_hooks::on(crate::mutant_hooks::Hook::CopyNarrowUnshifted) {
             old_of.iter().enumerate().map(|(i, o)| o.map(|_| i.min(shadow.sheets.len() - 1))).collect()
         } else {
@@ -249,7 +249,7 @@ impl Workbook {
         // copy's sheet (`None` in the map) or by no census
         let preview_touched: std::collections::HashSet<String> =
             change.docs.keys().chain(change.bytes.keys()).cloned().collect();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let (revs_before, no_views) = (shadow.census_revs(), std::collections::HashSet::new());
         let t = crate::workbook::tick();
         shadow.pkg.apply(preview)?;
@@ -260,7 +260,7 @@ impl Workbook {
             Some(crate::workbook::Narrow {
                 old_of: &old_of,
                 touched: &preview_touched,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 before: Some((&revs_before, &no_views)),
                 rows: None,
             }),
@@ -270,7 +270,7 @@ impl Workbook {
         // #656 U6a: `invalidate` strips on the copy through its row index; it is the source's
         let source_now = source_index + usize::from(source_index >= position);
         if let Some(index) = copy_index(shadow, source_now, &source_part) {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if VERIFY_COPY_INDEX.get() {
                 let part = shadow.sheets[position].part.clone().expect("the copy is a worksheet");
                 let built = crate::index::SheetIndex::build(shadow.pkg.xml_part(&part)?);
@@ -443,47 +443,47 @@ fn reparses_alike(node: &ooxml_core::RawNode) -> bool {
 /// detached, and parsed from this archive's entry (its source id is the part's `Original`
 /// revision). Otherwise `None`, and the copy parses the current text (ADR-0031 §8 item 2, #654).
 pub(crate) fn unedited_tree<'a>(pkg: &'a ooxml_core::Package, part: &str) -> Option<&'a XmlDocument> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if REUSE_TREE_OFF.get() {
         return None;
     }
     let doc = pkg.parsed_part(part)?;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if crate::mutant_hooks::on(crate::mutant_hooks::Hook::CopyReusesEditedTree) {
         return Some(doc);
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if crate::mutant_hooks::on(crate::mutant_hooks::Hook::CopyReusesCleanTree) {
         return (!doc.is_dirty()).then_some(doc);
     }
     let unedited = pkg.part_rev(part) == Some(ooxml_core::PartRev::Original(doc.source_id()));
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if unedited {
         REUSED_TREES.set(REUSED_TREES.get() + 1);
     }
     unedited.then_some(doc)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// The old path: every copied part is parsed from its text (`OOXML_C2_OFF=1`).
-    pub(crate) static REUSE_TREE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static REUSE_TREE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// How many parts the copies on this thread read from an unedited tree.
     pub(crate) static REUSED_TREES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// #656 U3: after every copy, the registries it kept are compared with a fresh activation
     /// (the measurements turn it off).
-    pub(crate) static VERIFY_COPY_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_COPY_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// #656 U6a: the copy's row index taken from the source's is compared with a fresh build (the
     /// measurements turn it off).
-    pub(crate) static VERIFY_COPY_INDEX: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_COPY_INDEX: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 /// A fresh activation's style registry, the workbook's own left in place.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn fresh_style_dump(wb: &mut Workbook) -> Option<String> {
     let kept = wb.registries.styles.take();
     let fresh = crate::registry::styles::Styles::activate(wb).ok().map(|s| s.dump());
@@ -491,7 +491,7 @@ fn fresh_style_dump(wb: &mut Workbook) -> Option<String> {
     fresh
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Workbook {
     /// #656 U3: a kept string registry equals a fresh activation in full. A kept style registry's
     /// `max_ref` is a memo once writes used it (writes do not raise it), so the copy must leave a
