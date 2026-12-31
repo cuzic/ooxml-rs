@@ -2699,3 +2699,11 @@ test('autoPage charges a line only at the last column and uses the tallest cell'
   ], { ...pageOpts, colW: [1, 1] });
   assert.deepEqual((await plan()).slides.map(pageRows), [['firstsecond', 'B'], ['C']]);
 });
+
+// v4.0.1 src/gen-tables.ts:56-62,80-94,159-161,479-487.
+test('autoPage counts an empty run array in the last column as one line', async () => {
+  const { pres, plan } = fixture();
+  const rows = [...'ABCDEFG'].map(label => [label, { text: [] }]);
+  pres.addSlide().addTable(rows, { ...pageOpts, colW: [1, 1] });
+  assert.deepEqual((await plan()).slides.map(pageRows), [['A', 'B', 'C'], ['D', 'E', 'F'], ['G']]);
+});

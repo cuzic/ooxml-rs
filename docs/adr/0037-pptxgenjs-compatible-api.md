@@ -1684,3 +1684,8 @@ invalid spans and table expansion beyond the 16 MiB plan budget
 fragment. An empty first page leaves the slide without a table.
 Words in the same estimated line of one run stay together in the plan.
 The facade does not expose references to generated slides.
+
+For M2 unit 3, an empty run array counts as one blank line
+(src/gen-tables.ts:56-62,80-94,159-161). In the last column this
+completes the cycle and charges the row height, just like an empty
+string. No plan fields or refusal codes change.

@@ -1,3 +1,26 @@
+/* Adapted from PptxGenJS v4.0.1, src/gen-tables.ts
+The MIT License (MIT)
+
+Copyright (c) 2015-2022 Brent Ely
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
 import { check, options, PptxGenJSCompatError, tableObject } from './normalize.mjs';
 
 const api = 'slide.addTable';
@@ -13,7 +36,10 @@ function lines(cell, width, weight) {
   // src/gen-objects.ts:774-790; src/gen-tables.ts:56-109,117-162.
   // Each run starts a new estimated line. A space belongs to the
   // preceding word, and an oversized first word emits an empty line.
-  const runs = Array.isArray(cell.text) ? cell.text : [{ text: String(cell.text || '').trim() }];
+  // src/gen-tables.ts:56-62,80-94. An empty array stringifies to ''
+  // and enters the whitespace branch before the array branch.
+  const runs = Array.isArray(cell.text) && cell.text.length
+    ? cell.text : [{ text: String(cell.text || '').trim() }];
   for (const run of runs) {
     if (typeof run.text !== 'string') continue;
     const parts = run.text.includes('\n') ? run.text.split('\n') : [run.text.trim()];
