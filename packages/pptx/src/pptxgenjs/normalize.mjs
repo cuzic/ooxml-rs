@@ -274,9 +274,8 @@ const imageApi = 'slide.addImage';
 
 // src/gen-xml.ts:593-601 and :46-78 (ImageSizingXml). Upstream takes the object's own w and h
 // as the image size (it never reads the file), and the box defaults to that size. The box
-// replaces the extent; x and y of the object stay. A srcRect edge can come out negative
-// (`contain` always does unless the ratios match, `cover` and `crop` when the box is
-// larger than the image); ooxml-pptx's PictureCrop is unsigned, so those are refused.
+// replaces the extent; x and y of the object stay.
+// Negative srcRect edges extend the source bounds (contain and oversized crop).
 // A falsy `type` writes no sizing upstream and ours records none.
 function sizing(input, rect, size) {
   check(input && typeof input === 'object' && !Array.isArray(input), imageApi, 'sizing', input);
@@ -302,8 +301,8 @@ function sizing(input, rect, size) {
     l = r = Math.round(1e5 * 0.5 * (1 - dim.w / width));
     t = b = Math.round(1e5 * 0.5 * (1 - dim.h / height));
   }
-  check([l, t, r, b].every(Number.isFinite), imageApi, 'sizing', input);
-  if ([l, t, r, b].some(n => n < 0)) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', imageApi, 'sizing', input);
+  // DrawingML ST_Percentage uses signed 32-bit integers.
+  check([l, t, r, b].every(n => n >= -2147483648 && n <= 2147483647), imageApi, 'sizing', input);
   // Opposite edges that reach 100000 leave nothing to show; Rust refuses them, so refuse at call time.
   check(l + r < 1e5 && t + b < 1e5, imageApi, 'sizing', input);
   return { box, srcRect: { l, t, r, b } };

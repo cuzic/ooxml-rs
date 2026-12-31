@@ -72,6 +72,7 @@ type Extent = Number<0, 27_273_042_316_900>;
 type SlideSize = Number<914_400, 51_206_400>;
 type Rotation = Number<{-2_147_483_648}, 2_147_483_647>;
 type FixedAngle = Number<0, 21_599_999>;
+type CropEdge = Number<{ i32::MIN as i64 }, { i32::MAX as i64 }>;
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
@@ -432,15 +433,15 @@ pub struct Shape {
     pub paragraphs: Vec<Paragraph>,
 }
 
-/// Per-edge crop; each edge is below 100000 and opposite edges sum to less (checked in `validate_picture`).
+/// Signed crop edges in thousandths of a percent. Opposite edges must total less than 100000 (checked in `validate_picture`).
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Crop {
-    pub l: Number<0, 99999>,
-    pub t: Number<0, 99999>,
-    pub r: Number<0, 99999>,
-    pub b: Number<0, 99999>,
+    pub l: CropEdge,
+    pub t: CropEdge,
+    pub r: CropEdge,
+    pub b: CropEdge,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
