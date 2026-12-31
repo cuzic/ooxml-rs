@@ -402,3 +402,18 @@ test('every contracted factory default produces its blank definition with style 
     assert.equal(byId[note + 'Reference'].superscript, true);
   }
 });
+
+test('style references omit empty overrides and self basedOn but keep self next', () => {
+  const styles = {
+    default: { heading1: { basedOn: '', next: '', link: '' } },
+    paragraphStyles: ['Normal', 'Custom'].map(id => ({ id, basedOn: id, next: id, link: '' })),
+  };
+  const { replace, add } = toPlan(one([], { styles }), created).styles;
+  const heading = replace.find(s => s.id === 'Heading1');
+  for (const key of ['basedOn', 'next', 'link']) assert.ok(!Object.hasOwn(heading, key));
+  for (const style of [replace.find(s => s.id === 'Normal'), add[0]]) {
+    assert.ok(!Object.hasOwn(style, 'basedOn'));
+    assert.ok(!Object.hasOwn(style, 'link'));
+    assert.equal(style.next, style.id);
+  }
+});

@@ -106,7 +106,9 @@ test('style precedence, displaced TOC and retained defaults survive packing', as
     sections: [{ children: [new Paragraph({ text: 'Item', style: 'Entry' })] }],
     styles: {
       default: { document: { run: { size: 24 } }, heading2: { run: { bold: true } }, heading3: { run: { size: 42 } } },
-      paragraphStyles: [{ id: 'Normal', name: 'Body' }, { id: 'Heading3', name: 'Old' },
+      paragraphStyles: [{ id: 'Normal', name: 'Body', basedOn: 'Normal', next: 'Normal', link: '' },
+        { id: 'Custom', name: 'Custom', basedOn: 'Custom', next: 'Custom', link: '' },
+        { id: 'Heading3', name: 'Old' },
         { id: 'Heading3', name: 'Final', run: { italics: true } },
         { id: 'Entry', name: 'toc 2', basedOn: 'Normal', next: 'Normal', link: 'Glyph', quickFormat: true }],
       characterStyles: [{ id: 'DefaultParagraphFont', name: 'Base font' },
@@ -123,6 +125,10 @@ with zipfile.ZipFile(data) as z:
         raise ValueError("unsafe styles")
 d = docx.Document(data)
 styles = {s.style_id: s for s in d.styles}
+for key in ('Normal', 'Custom'):
+    element = styles[key].element
+    assert element.find(qn('w:basedOn')) is None and element.find(qn('w:link')) is None
+    assert element.find(qn('w:next')).get(qn('w:val')) == key
 assert styles["Heading1"].font.size.pt == 16
 assert styles["Heading2"].font.bold and styles["Heading2"].font.size is None
 assert styles["Heading3"].name == "Final" and styles["Heading3"].font.italic and styles["Heading3"].font.size is None

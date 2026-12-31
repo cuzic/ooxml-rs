@@ -346,6 +346,10 @@ function normalizeStyles(input) {
     const { run, paragraph, ...entry } = style;
     if (entry.name === undefined) entry.name = id;
     for (const k of ['name', 'basedOn', 'next', 'link']) text(entry[k], api, path + '.' + k);
+    // src/file/styles/style/style.ts:171-183. Empty overrides clear inherited references.
+    if (!entry.basedOn || entry.basedOn === id) delete entry.basedOn;
+    if (!entry.next) delete entry.next;
+    if (!entry.link) delete entry.link;
     if (entry.quickFormat !== undefined) bool(entry.quickFormat, api, path + '.quickFormat');
     changed.delete(id);
     changed.set(id, { path, value: { ...entry, id, ...styleFormats({ run, paragraph }, path) } });

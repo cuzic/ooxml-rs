@@ -808,7 +808,8 @@ file says `Promise<Uint8Array>`. `test/imports.mts` and `test/imports-node.mts` 
   with `UnsupportedInUnit`. Invalid removals and repeated operations return `InvalidPlan`.
   Format and G7 errors retain their codes except for duplicate names.
 - JS applies shallow factory overrides from `styles.default`, then paragraph and character
-  definitions in order. Only final ids participate in name checks. Document size sets the TOC
+  definitions in order. After merging, JS omits empty references and self-referential
+  `basedOn`, preserving self-referential `next`. Only final ids participate in name checks. Document size sets the TOC
   indentation in ten twips per normalized half-point. G7 preserves the blank default flags
   on Normal, DefaultParagraphFont and TableNormal. The upstream paragraph and character
   constructors pass only type and styleId as attributes, so a per-style `default` flag is
