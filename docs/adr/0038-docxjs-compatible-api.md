@@ -767,12 +767,17 @@ paragraphs: 8 s with alternate content, 24 s with a closing section break) but n
 import (top-level await) and re-export `src/docxjs/index.mjs` plus `Packer` (`src/docxjs/packer.mjs`).
 `packages/docx/build.sh` builds `ooxml-docx-wasm` for wasm32 and runs `wasm-bindgen --target web`
 into `packages/docx/wasm/` (git-ignored); it needs cargo and wasm-bindgen only, no `npm ci`.
-`src/docxjs.d.ts` types the M1 contract.
+`src/docxjs.d.ts` types the M1 contract; the document classes carry a private brand so they are not
+interchangeable. `docxjs-node.d.ts` (the `node` condition) types `toBuffer` as `Promise<Buffer>`; the browser
+file says `Promise<Uint8Array>`. `test/imports.mts` and `test/imports-node.mts` are type tests that
+`ci-node.sh` checks with tsc under nodenext and bundler. `toPlan` is internal (`normalize.mjs`), not exported.
 
 - **`Packer`**: `toBuffer` (a `Buffer` on Node, a `Uint8Array` where there is no `Buffer`), `toBlob`
   (the docx MIME type), `toArrayBuffer`, `toBase64String`, `toString` (a binary string, one character
   per byte, as JSZip's `string` output) and, on Node only, `toStream` (one `Buffer`, then the end, as
-  upstream). The upstream `prettify` and `overrides` arguments are ignored. Each call makes one
+  upstream). The upstream `prettify` and `overrides` arguments are
+  refused with `UNSUPPORTED_OPTION` (`option` `prettify` / `overrides`), except for the values upstream
+  treats as not set (`false`, `PrettifyType.NONE` = `""`, `undefined`, and `[]`), which are no-ops. Each call makes one
   `build(null, plan)` call with `created` from `new Date()` at second precision in UTC. A Rust
   refusal becomes an `Error` (`name` `DocxJSBuildError`) with `code`, `path` and `message`; a JS refusal
   stays a `DocxJSCompatError` and is thrown by the constructor, as before. `toStream` throws at the call
@@ -789,5 +794,6 @@ into `packages/docx/wasm/` (git-ignored); it needs cargo and wasm-bindgen only, 
   importing the entry (compile and initialize) 93 ms; `Packer.toBuffer` of a one-paragraph document
   5 ms (median of 7; the first call 45 ms), of 200 paragraphs with a bold run each 83 ms (first call
   98 ms). They are re-measured on a quiet machine when S1 runs.
-- **Not done**: `Packer` is not in the generated option-contract table (it takes no options); the
+- **Not done**: the generated option-contract table has no per-option entry for `Packer`, only
+  `packerRefusedArgs` (`['prettify', 'overrides']`); the
   browser entry `docxjs.js` is covered by the same Wasm but is not exercised in a browser here.

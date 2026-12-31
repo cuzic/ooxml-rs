@@ -33,9 +33,9 @@ export interface ITextRunOptions {
   font?: string | { ascii?: string; hAnsi?: string; eastAsia?: string; cs?: string };
   highlight?: string;
 }
-export class TextRun { constructor(options: string | ITextRunOptions); }
-export class Tab { constructor(); }
-export class PageBreak { constructor(); }
+export class TextRun { private readonly _brandTextRun: never; constructor(options: string | ITextRunOptions); }
+export class Tab { private readonly _brandTab: never; constructor(); }
+export class PageBreak { private readonly _brandPageBreak: never; constructor(); }
 
 export interface IParagraphOptions {
   text?: string;
@@ -49,7 +49,7 @@ export interface IParagraphOptions {
   keepLines?: boolean;
   pageBreakBefore?: boolean;
 }
-export class Paragraph { constructor(options: string | IParagraphOptions); }
+export class Paragraph { private readonly _brandParagraph: never; constructor(options: string | IParagraphOptions); }
 
 export interface IDocumentOptions {
   sections: {
@@ -70,16 +70,19 @@ export interface IDocumentOptions {
   description?: string;
   lastModifiedBy?: string;
 }
-export class Document { constructor(options: IDocumentOptions); }
+export class Document { private readonly _brandDocument: never; constructor(options: IDocumentOptions); }
 
-// Use Buffer when Node types are present without requiring them in browsers.
-type NodeBuffer = typeof globalThis extends { Buffer: { prototype: infer B } } ? B : Uint8Array;
-/** `prettify` and `overrides` are outside the contract: passing either rejects with UNSUPPORTED_OPTION. */
+/**
+ * `prettify` and `overrides` are outside the contract. Only the values upstream treats as not set are
+ * accepted (`false`, `PrettifyType.NONE` = `""`, `undefined`, `[]`); anything else rejects with UNSUPPORTED_OPTION.
+ */
+type Prettify = false | '';
+type Overrides = readonly [];
 export const Packer: {
-  toBuffer(doc: Document, prettify?: undefined, overrides?: undefined): Promise<NodeBuffer>;
-  toBlob(doc: Document, prettify?: undefined, overrides?: undefined): Promise<Blob>;
-  toArrayBuffer(doc: Document, prettify?: undefined, overrides?: undefined): Promise<ArrayBuffer>;
-  toBase64String(doc: Document, prettify?: undefined, overrides?: undefined): Promise<string>;
+  toBuffer(doc: Document, prettify?: Prettify, overrides?: Overrides): Promise<Uint8Array>;
+  toBlob(doc: Document, prettify?: Prettify, overrides?: Overrides): Promise<Blob>;
+  toArrayBuffer(doc: Document, prettify?: Prettify, overrides?: Overrides): Promise<ArrayBuffer>;
+  toBase64String(doc: Document, prettify?: Prettify, overrides?: Overrides): Promise<string>;
   /** A binary string, one character per byte, as upstream's JSZip `string` output. */
-  toString(doc: Document, prettify?: undefined, overrides?: undefined): Promise<string>;
+  toString(doc: Document, prettify?: Prettify, overrides?: Overrides): Promise<string>;
 };

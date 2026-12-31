@@ -7,7 +7,7 @@ const MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 function buildError(thrown) {
   try {
     const { code, path, message } = JSON.parse(String(thrown));
-    return Object.assign(new Error(`${code} at ${path}: ${message}`), { name: 'DocxJSBuildError', code, path, message });
+    return Object.assign(new Error(message), { name: 'DocxJSBuildError', code, path });
   } catch {
     return thrown;
   }
@@ -16,7 +16,8 @@ function buildError(thrown) {
 export function createPacker(build, { Readable } = {}) {
   const bytes = (api, doc, extra) => {
     extra.forEach((v, i) => {
-      if (v !== undefined) throw new DocxJSCompatError('UNSUPPORTED_OPTION', 'Packer.' + api, PACKER_REFUSED_ARGS[i], v);
+      // Upstream treats these as "not set": prettify false/NONE (""), overrides [].
+      if (!(v === undefined || (i === 0 ? v === false || v === '' : Array.isArray(v) && v.length === 0))) throw new DocxJSCompatError('UNSUPPORTED_OPTION', 'Packer.' + api, PACKER_REFUSED_ARGS[i], v);
     });
     // Second precision, UTC; the Wasm side never reads a clock (ADR-0038 §1).
     const created = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
