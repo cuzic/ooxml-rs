@@ -248,6 +248,11 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     // batch cannot place into (alternate content in the body, a section break at its end) takes
     // the one-by-one loop, which is quadratic but never writes twice.
     if prepared.paragraphs.is_empty() && !section.blocks.is_empty() {
+        // ADR-0038 du7: retain the initial placement paragraph in a new
+        // table-only body. Cells already have their own G3 paragraph.
+        if base.is_none() && section.blocks.iter().all(|b| matches!(b, plan::Block::Table(_))) {
+            at(doc.append_paragraph(""), "/sections/0/blocks/0")?;
+        }
         write_blocks(&mut doc, &section.blocks, "/sections/0/blocks", None)?;
     } else if batch && doc.can_append_paragraphs() {
         let items: Vec<_> = prepared.paragraphs.iter().map(|(_, style, p)| docx::NewParagraph { style: style.clone(), ..p.clone() }).collect();

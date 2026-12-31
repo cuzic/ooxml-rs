@@ -819,3 +819,10 @@ be positive. The du1 twips bound applies, and spans are limited to 16384 columns
 Rust reports `InvalidPlan`, `ValueOutOfRange`, `UnsupportedInUnit` or the public API
 error (including `InconsistentGrid` and `InvalidValue`) at the offending field or table.
 Paragraph-only sections retain the batch path. Mixed sections use individual insertions.
+
+**Known difference (owner decision 2026-12-31).** In a new document containing only
+tables, G3 needs a paragraph for relative placement and the caller supplies none.
+We retain one empty paragraph before the first table, consistent with Word placing
+a paragraph beside a table. This requires no new ooxml-docx API. The trailing
+paragraph rule is unchanged, including in nested cells. See
+`packages/docx/test/docxjs/known-differences.json` and the body-order read-back test.

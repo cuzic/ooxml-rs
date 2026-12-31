@@ -133,3 +133,16 @@ test('python-docx reads table widths, mixed spans, nested blocks and trailing pa
     assert.deepEqual(table.nested[0].grid, [3000]);
   }
 });
+
+test('a new table-only body retains one leading anchor and one trailing paragraph', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const table = new Table({ rows: [new TableRow({ children: [
+    new TableCell({ children: [new Paragraph('cell')] }),
+  ] })] });
+  for (const children of [[table], [table, table]]) {
+    const result = await readback(await Packer.toBuffer(new Document({ sections: [{ children }] })), dir);
+    assert.deepEqual(result.body, ['p', ...children.map(() => 'tbl'), 'p', 'sectPr']);
+    assert.deepEqual(result.paragraphs.map(p => p.text), ['', '']);
+  }
+});

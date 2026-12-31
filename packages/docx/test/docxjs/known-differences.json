@@ -1,0 +1,8 @@
+[
+  {
+    "id": "table-only-leading-paragraph",
+    "scope": "A blank document whose body contains one or more tables and no other blocks",
+    "difference": "One extra empty paragraph immediately before the first table.",
+    "reason": "G3 places tables relative to a paragraph. With no caller paragraph, we retain a placement paragraph next to the table, as Word also does (ADR-0038 du7, owner decision 2026-12-31)."
+  }
+]

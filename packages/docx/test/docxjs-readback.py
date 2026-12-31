@@ -32,6 +32,7 @@ def table_info(table):
 
 
 print(json.dumps({
+    "body": [block.tag.split("}")[-1] for block in d._element.body],
     "tables": [table_info(table) for table in d.tables],
     "paragraphs": [
         {
