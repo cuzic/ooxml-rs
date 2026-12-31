@@ -175,3 +175,113 @@ def test_off_sheet_direction_by_the_offsets_signs():  # PR 909 m2
     ws["D4"] = "=A1"
     with pytest.raises(RefusedError):  # known difference (c122): upstream raises TranslatorError
         ws.move_range("D4", rows=-1, cols=1, translate=True)
+
+
+def _probe(m, steps):
+    """Runs `steps` on a fresh sheet of the module `m`; returns the extent and the row an append lands on."""
+    ws = m.Workbook().active
+    steps(ws)
+    ws.append(["x"])
+    row = next(r for r in range(1, ws.max_row + 1) if ws.cell(r, 1).value == "x")
+    return (ws.min_row, ws.max_row, ws.min_column, ws.max_column, ws.dimensions, row)
+
+
+def _both(steps):
+    import openpyxl
+
+    import ooxml_rs.openpyxl as compat
+
+    return _probe(compat, steps), _probe(openpyxl, steps)
+
+
+def _touch(ws, ref):
+    ws[ref].value  # hands the cell out (upstream creates it)
+
+
+def test_touched_rectangles_after_a_move_are_taller_than_one_row():  # PR 909 M2, M3, m4
+    def one(ws):
+        _touch(ws, "A1")
+        ws.move_range("A1:A5", rows=3)
+        ws.move_range("A6", cols=1)
+
+    def two(ws):
+        ws["A1"] = 1
+        ws.move_range("A1:A5", rows=3)
+        ws.move_range("A6", cols=1)
+
+    def three(ws):
+        ws["A1:C10"]
+        ws.move_range("A5:C10", rows=1)
+        ws.move_range("A6:C6", cols=5)
+        ws.insert_rows(1)
+
+    def four(ws):  # M3: moving a cell a move put there creates nothing
+        ws["A1"] = 1
+        ws.move_range("A1", rows=4)
+        ws.move_range("A5", cols=1)
+
+    def five(ws):
+        ws["A1:C3"]
+        ws.move_range("A1:C3", rows=2, cols=2)
+        ws.move_range("D4", rows=-3)
+
+    def six(ws):  # m4: the piece right of the moved columns
+        ws["A1:E1"]
+        ws.move_range("B1:D1", cols=9)
+        ws.move_range("E1", cols=-1)
+
+    def seven(ws):  # a touched cell nested in a touched row: the row stays covered
+        ws["A1:E1"]
+        ws.move_range("A1:E1", rows=5)
+        _touch(ws, "B6")
+        ws.move_range("A6:E6", rows=1)
+
+    def eight(ws):  # the destination starts below the first new row of the next source
+        ws["A1:E2"]
+        ws.move_range("A1:E2", rows=5)
+        ws.move_range("A5:E7", cols=1)
+
+    for steps in (one, two, three, four, five, six, seven, eight):
+        ours, upstream = _both(steps)
+        assert ours == upstream, steps.__name__
+
+
+def test_random_moves_and_appends_match_upstream():  # PR 909 M2, M3: openpyxl 3.1.5 as the oracle (insert_rows has its own differences: n3, and is in the probes above)
+    import random
+
+    import openpyxl
+
+    import ooxml_rs.openpyxl as compat
+
+    rng = random.Random(909)
+    for _ in range(40):
+        pair = [m.Workbook().active for m in (compat, openpyxl)]
+        for step in range(15):
+            kind = rng.choice(["touch", "set", "slice", "append", "move", "move", "move", "setmove"])
+            r, c = rng.randint(1, 9), rng.randint(1, 6)
+            r2, c2 = r + rng.randint(0, 4), c + rng.randint(0, 3)
+            dr, dc = rng.randint(-r + 1, 5), rng.randint(-c + 1, 4)
+            for ws in pair:
+                if kind == "touch":
+                    ws.cell(r, c).value
+                elif kind == "set":
+                    ws.cell(r, c).value = step
+                elif kind == "slice":
+                    ws.cell(r, c).coordinate  # a cell handed out
+                    list(ws.iter_rows(min_row=r, max_row=r2, min_col=c, max_col=c2))
+                elif kind == "append":
+                    ws.append([step])
+                elif kind == "move":
+                    ws.move_range(f"{openpyxl.utils.get_column_letter(c)}{r}:{openpyxl.utils.get_column_letter(c2)}{r2}", rows=dr, cols=dc)
+                elif kind == "setmove":
+                    ws.cell(r, c).value = step
+                    ws.move_range(f"{openpyxl.utils.get_column_letter(c)}{r}:{openpyxl.utils.get_column_letter(c2)}{r2}", rows=dr, cols=dc)
+            ours, upstream = pair
+            where = (kind, r, c, r2, c2, dr, dc)
+            assert (ours.min_row, ours.max_row, ours.min_column, ours.max_column, ours.dimensions) == (
+                upstream.min_row, upstream.max_row, upstream.min_column, upstream.max_column, upstream.dimensions,
+            ), where
+        for ws in pair:
+            ws.append(["end"])
+        rows = [next(i for i, v in enumerate(w.iter_rows(min_col=1, max_col=1, values_only=True), 1) if v[0] == "end") for w in pair]
+        assert rows[0] == rows[1]
