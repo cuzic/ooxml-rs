@@ -18,7 +18,8 @@ const margin = ['top', 'right', 'bottom', 'left', 'header', 'footer', 'gutter'];
 
 // Keys are the option objects a class reads; a value is the list of option keys it accepts.
 export const CONTRACTS = {
-  Document: ['sections', 'title', 'subject', 'creator', 'keywords', 'description', 'lastModifiedBy'],
+  Document: ['sections', 'features', 'title', 'subject', 'creator', 'keywords', 'description', 'lastModifiedBy'],
+  'Document.features': ['updateFields'],
   section: ['properties', 'children'],
   'section.properties': ['page', 'type', 'titlePage'],
   'section.properties.page': ['size', 'margin'],
@@ -32,6 +33,12 @@ export const CONTRACTS = {
   'TextRun.font': ['ascii', 'hAnsi', 'eastAsia', 'cs'],
   Tab: [],
   PageBreak: [],
+  // links/hyperlink.ts:33-61 (`tooltip` has no ooxml-docx API: refused)
+  ExternalHyperlink: ['children', 'link'],
+  InternalHyperlink: ['children', 'anchor'],
+  Bookmark: ['id', 'children'],
+  // links/pageref.ts:22-37 (`useRelativePosition`, the \\p switch, has no ooxml-docx API: refused)
+  PageReference: ['hyperlink'],
 };
 
 // Every member of upstream's enum constants (src/file/...), exported as upstream does so that

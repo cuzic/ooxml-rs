@@ -797,3 +797,52 @@ file says `Promise<Uint8Array>`. `test/imports.mts` and `test/imports-node.mts` 
 - **Not done**: the generated option-contract table has no per-option entry for `Packer`, only
   `packerRefusedArgs` (`['prettify', 'overrides']`); the
   browser entry `docxjs.js` is covered by the same Wasm but is not exercised in a browser here.
+
+### M1 unit du10 (links, bookmarks, `PAGEREF`, `SEQ`, `features.updateFields`)
+
+**JS.** New classes (all in the generated compatibility table): `ExternalHyperlink` (`children`, `link`),
+`InternalHyperlink` (`children`, `anchor`), `Bookmark` (`id`, `children`), `PageReference(bookmarkId,
+{ hyperlink })`, `SequentialIdentifier(identifier)`; and `Document.features` (`updateFields` only, a
+boolean). They are `Paragraph.children` (and `Bookmark.children`) like a `TextRun`. Refused with
+`UNSUPPORTED_OPTION`: `tooltip` (no ooxml-docx API), `PageReference`'s `useRelativePosition` (`\p`),
+`features.trackRevisions`, and a hyperlink whose children are not exactly one `TextRun` with text (a
+break, a page break, a bookmark, two runs: ooxml-docx writes a hyperlink around the text of one run).
+
+**Plan** (version 1, only added fields): `settings: { updateFields: true }`; inlines
+`{ kind: "hyperlink", url | anchor, inlines: [run] }`, `{ kind: "bookmark", name, inlines }` (nests) and
+`{ kind: "field", field: "pageRef", bookmark, hyperlink? }` / `{ kind: "field", field: "seq", identifier }`.
+`field: "page" | "numPages"` stays `UnsupportedInUnit` until du9. `features.updateFields: false` writes no
+`settings` (upstream writes `w:val="0"`, `settings.ts:353`): a known difference.
+
+**Rust** (`ooxml-docx-wasm`, public API only). Fields use `insert_dirty_field` (G12), so `settings.xml`
+changes only for `settings.updateFields`, which calls `enable_update_fields_on_open` before any edit
+(a base with fields then passes the stale-field gate). A paragraph with a link, field or bookmark is
+built item by item (the whole plan then leaves the batch path). A bookmark is added with `add_bookmark`
+over the text of its inlines when its last inline is written (so nested bookmarks and later references
+work); fields are added last, each after the run that ends at its text offset. Refusals, with the
+JSON Pointer of the inline: `BookmarkExists` (a name used earlier in the plan, or one the base has;
+compared ignoring case), `UnknownBookmark` (an `anchor` or `PAGEREF` target that does not exist),
+`UnsupportedInUnit` (a hyperlink without exactly one run; a field before the first text of a paragraph
+that also has text), `InvalidPlan` (both or neither of `url`/`anchor`; a bookmark with no text; bad
+field combinations), plus ooxml-docx's own (`InvalidValue` for a name over 40 characters or not made
+of letters, digits and `_`, a URL without a scheme, a bad `SEQ` identifier; `InsideField` for a
+bookmark around a field).
+
+**Hyperlink style (§4).** A blank base keeps upstream's unstyled link: the `Hyperlink` character style
+that `insert_hyperlink` adds is removed again. A loaded base keeps ooxml-docx's default (the style found
+by name). `TextRun` has no `style` option yet, so a blank-base link cannot be styled until it has.
+
+**Known differences.** (1) A reference to a bookmark in a *later paragraph* is `UnknownBookmark`
+(upstream writes it; `add_bookmark` refuses a name a reference already uses, so references must come
+after). Within one paragraph a field may name a later bookmark. (2) The `instrText` is `PAGEREF "name"
+\h` and `SEQ "id"` (ooxml-docx quotes the argument) where upstream writes the bare name. (3) A field
+copies the formatting of the run before it (ooxml-docx), where upstream's field runs carry none. (4) An
+external URL is stored whole in the relationship; upstream moves a `#fragment` to `w:anchor`. (5)
+Bookmark names are limited as Word limits them (no leading `_`, 40 characters); upstream writes any
+string. (6) Bookmark ids follow the order the bookmarks are completed (inner before outer), not
+upstream's counter.
+
+**Open questions (ooxml-docx gaps).** (a) `insert_runs` and `insert_hyperlink` refuse any paragraph
+that already holds a field (`check_structure_neighbour`), so a field cannot come first in a paragraph
+with text; (b) a field cannot be added right after a hyperlink (`UnsupportedContext`: the anchor run is
+inside `w:hyperlink`); (c) a hyperlink cannot hold several runs, or a picture; (d) no run `style`.

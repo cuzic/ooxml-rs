@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  AlignmentType, convertInchesToTwip, Document, DocxJSCompatError, HeadingLevel, Packer, PageOrientation, Paragraph, TextRun,
+  AlignmentType, Bookmark, convertInchesToTwip, Document, DocxJSCompatError, ExternalHyperlink, HeadingLevel, InternalHyperlink, Packer, PageOrientation, PageReference, Paragraph, SequentialIdentifier, TextRun,
 } from '@ooxml-rs/docx/docxjs';
 
 const reader = fileURLToPath(new URL('./docxjs-readback.py', import.meta.url));
@@ -99,4 +99,63 @@ test('Packer refuses prettify and overrides with UNSUPPORTED_OPTION and the argu
     await assert.rejects(Packer[m](doc, undefined, [{ path: 'a', data: 'b' }]), e => e.code === 'UNSUPPORTED_OPTION' && e.option === 'overrides');
   }
   assert.throws(() => Packer.toStream(doc, true), e => e.code === 'UNSUPPORTED_OPTION' && e.option === 'prettify');
+});
+
+// ---- du10
+
+const linked = features => new Document({
+  ...(features ? { features } : {}),
+  sections: [{
+    children: [
+      new Paragraph({ children: [new Bookmark({ id: 'chapter1', children: [new TextRun('Chapter 1 ')] }), new TextRun('body')] }),
+      new Paragraph({
+        children: [
+          new TextRun('See '),
+          new ExternalHyperlink({ link: 'https://example.com/path?q=1&r=2#frag', children: [new TextRun({ text: 'the site', bold: true })] }),
+          new TextRun(' and '),
+          new InternalHyperlink({ anchor: 'chapter1', children: [new TextRun('chapter 1')] }),
+          new TextRun(', page '),
+          new PageReference('chapter1', { hyperlink: true }),
+          new TextRun(' / '),
+          new SequentialIdentifier('Figure'),
+        ],
+      }),
+    ],
+  }],
+});
+
+test('links, bookmarks, PAGEREF and SEQ read back through python-docx; fields are dirty, settings untouched', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const result = await readback(await Packer.toBuffer(linked()), dir);
+  const [first, second] = result.paragraphs;
+  assert.deepEqual(first.bookmarks, ['chapter1']);
+  assert.equal(first.text, 'Chapter 1 body');
+  assert.deepEqual(second.hyperlinks, [
+    { text: 'the site', url: 'https://example.com/path?q=1&r=2#frag', fragment: '', address: 'https://example.com/path?q=1&r=2#frag' },
+    { text: 'chapter 1', url: '', fragment: 'chapter1', address: '' },
+  ]);
+  assert.deepEqual(second.fields, [
+    { instr: 'PAGEREF "chapter1" \\h', dirty: 'true' },
+    { instr: 'SEQ "Figure"', dirty: 'true' },
+  ]);
+  assert.deepEqual(result.updateFields, []); // settings change only for features.updateFields
+  const on = await readback(await Packer.toBuffer(linked({ updateFields: true })), dir);
+  assert.deepEqual(on.updateFields, ['true']);
+});
+
+test('link refusals from Rust: unknown anchor, duplicate bookmark, reference in an earlier paragraph than its bookmark, no scheme, field before the first text', async () => {
+  const para = children => new Document({ sections: [{ children: [new Paragraph({ children })] }] });
+  const bm = id => new Bookmark({ id, children: [new TextRun('x')] });
+  const rejects = (doc, code, path) => assert.rejects(Packer.toBuffer(doc), e => e.code === code && e.path === path);
+  await rejects(para([new InternalHyperlink({ anchor: 'nope', children: [new TextRun('x')] })]), 'UnknownBookmark', '/sections/0/blocks/0/inlines/0');
+  await rejects(para([bm('a'), bm('A')]), 'BookmarkExists', '/sections/0/blocks/0/inlines/1/name');
+  const two = new Document({ sections: [{ children: [
+    new Paragraph({ children: [new TextRun('see '), new PageReference('later')] }),
+    new Paragraph({ children: [bm('later')] }),
+  ] }] });
+  await rejects(two, 'UnknownBookmark', '/sections/0/blocks/0/inlines/1');
+  await rejects(para([new PageReference('x'), new TextRun('t'), bm('x')]), 'UnsupportedInUnit', '/sections/0/blocks/0/inlines/0');
+  await Packer.toBuffer(para([new TextRun('t'), new PageReference('x'), bm('x')])); // same paragraph: the field is added last
+  await rejects(para([new ExternalHyperlink({ link: 'example.com', children: [new TextRun('x')] })]), 'InvalidValue', '/sections/0/blocks/0/inlines/0');
 });

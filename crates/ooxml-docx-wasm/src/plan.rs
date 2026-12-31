@@ -112,7 +112,16 @@ pub struct Plan {
     pub created: String,
     #[serde(default)]
     pub props: Props,
+    pub settings: Option<Settings>,
     pub sections: Vec<Section>,
+}
+
+/// `settings` of the plan (ADR-0038 §1): `evenAndOddHeaders` and `defaultTabStop` are later units.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Settings {
+    pub update_fields: Option<bool>,
 }
 
 #[cfg(test)]
@@ -236,6 +245,40 @@ pub enum Inline {
     Run(Run),
     Break(Break),
     Tab(Tab),
+    Hyperlink(Hyperlink),
+    Bookmark(Bookmark),
+    Field(Field),
+}
+
+/// Exactly one of `url` (external) and `anchor` (a bookmark). One run only in this unit:
+/// `ooxml-docx` writes a hyperlink around the text of a single run.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Hyperlink {
+    pub url: Option<String>,
+    pub anchor: Option<String>,
+    pub inlines: Vec<Inline>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Bookmark {
+    pub name: String,
+    pub inlines: Vec<Inline>,
+}
+
+/// `field` is `pageRef` (needs `bookmark`, may have `hyperlink`) or `seq` (needs `identifier`).
+/// `page` and `numPages` belong to the headers/footers unit. Written dirty (ADR-0038 §1b).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Field {
+    pub field: String,
+    pub bookmark: Option<String>,
+    pub hyperlink: Option<bool>,
+    pub identifier: Option<String>,
 }
 
 // `kind` is the tag of Block and Inline. serde's own internally tagged enums buffer the
@@ -270,10 +313,13 @@ impl<'de> Deserialize<'de> for Block {
 
 impl<'de> Deserialize<'de> for Inline {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let (kind, value) = tagged(Value::deserialize(d)?, &["run", "break", "tab"])?;
+        let (kind, value) = tagged(Value::deserialize(d)?, &["run", "break", "tab", "hyperlink", "bookmark", "field"])?;
         match kind.as_str() {
             "run" => decode(value).map(Inline::Run),
             "break" => decode(value).map(Inline::Break),
+            "hyperlink" => decode(value).map(Inline::Hyperlink),
+            "bookmark" => decode(value).map(Inline::Bookmark),
+            "field" => decode(value).map(Inline::Field),
             _ => decode(value).map(Inline::Tab),
         }
     }
@@ -293,7 +339,7 @@ mod schema_of_tagged {
     #[derive(JsonSchema)]
     #[serde(tag = "kind", rename_all = "camelCase")]
     #[allow(dead_code)]
-    enum InlineSchema { Run(Run), Break(Break), Tab(Tab) }
+    enum InlineSchema { Run(Run), Break(Break), Tab(Tab), Hyperlink(Hyperlink), Bookmark(Bookmark), Field(Field) }
 
     impl JsonSchema for Block {
         fn schema_name() -> Cow<'static, str> { "Block".into() }
@@ -361,10 +407,10 @@ fn pointer(path: &str, key: &str) -> String {
 /// Fields and kinds the ADR §1 sketch has that a later unit adds (spec: refused
 /// with `UnsupportedInUnit` until then). Any other unknown field or kind is refused the same way.
 const LATER_FIELDS: &[&str] = &[
-    "settings", "styles", "abstractNums", "nums", "footnotes", "columns", "pageNumbers", "headers",
+    "styles", "abstractNums", "nums", "footnotes", "columns", "pageNumbers", "headers",
     "footers", "numbering", "border", "shading", "tabs",
 ];
-const LATER_KINDS: &[&str] = &["table", "toc", "image", "hyperlink", "bookmark", "field", "footnoteRef"];
+const LATER_KINDS: &[&str] = &["table", "toc", "image", "footnoteRef"];
 
 /// Fields whose value must be a JSON string. Derived enum decoders would also
 /// take `{"left": null}`.
@@ -583,29 +629,91 @@ impl PPr {
     }
 }
 
-impl Paragraph {
-    pub fn new_paragraph(&self, path: &str) -> Result<docx::NewParagraph> {
-        let mut runs = Vec::with_capacity(self.inlines.len());
-        for (i, inline) in self.inlines.iter().enumerate() {
-            let at = format!("{path}/inlines/{i}");
-            runs.push(match inline {
-                Inline::Run(run) => {
-                    if run.text.is_empty() {
-                        return Err(invalid(&format!("{at}/text"), "expected non-empty text"));
-                    }
-                    let format = run.r_pr.as_ref().map(|r| r.format(&format!("{at}/rPr"))).transpose()?;
-                    docx::NewRun {
-                        pieces: vec![docx::RunPiece::Text(run.text.clone())],
-                        format: format.unwrap_or_default(),
-                        ..Default::default()
-                    }
-                }
-                Inline::Break(b) => docx::NewRun { pieces: vec![docx::RunPiece::Break(b.kind.docx())], ..Default::default() },
-                Inline::Tab(_) => docx::NewRun { pieces: vec![docx::RunPiece::Tab], ..Default::default() },
-            });
+/// One piece of a paragraph that needs the one-by-one path (hyperlinks, fields, bookmarks).
+pub enum Item {
+    Run(docx::NewRun, String),
+    /// A hyperlink around one run; `format` is the run's `rPr`, if any.
+    Hyperlink { path: String, text: String, target: docx::HyperlinkTarget, format: Option<docx::RunFormat> },
+    Field { path: String, spec: docx::FieldSpec },
+    /// A bookmark starts here; it is added when its `Close` comes, over the text between.
+    Open { path: String, name: String },
+    Close,
+}
+
+fn plain_run(inline: &Inline, at: &str) -> Result<docx::NewRun> {
+    Ok(match inline {
+        Inline::Run(run) => {
+            if run.text.is_empty() {
+                return Err(invalid(&format!("{at}/text"), "expected non-empty text"));
+            }
+            let format = run.r_pr.as_ref().map(|r| r.format(&format!("{at}/rPr"))).transpose()?;
+            docx::NewRun {
+                pieces: vec![docx::RunPiece::Text(run.text.clone())],
+                format: format.unwrap_or_default(),
+                ..Default::default()
+            }
         }
+        Inline::Break(b) => docx::NewRun { pieces: vec![docx::RunPiece::Break(b.kind.docx())], ..Default::default() },
+        Inline::Tab(_) => docx::NewRun { pieces: vec![docx::RunPiece::Tab], ..Default::default() },
+        _ => unreachable!("plain_run takes runs, breaks and tabs"),
+    })
+}
+
+fn flatten(inlines: &[Inline], path: &str, names: &mut std::collections::HashSet<String>, out: &mut Vec<Item>) -> Result<()> {
+    for (i, inline) in inlines.iter().enumerate() {
+        let at = format!("{path}/inlines/{i}");
+        match inline {
+            Inline::Run(_) | Inline::Break(_) | Inline::Tab(_) => out.push(Item::Run(plain_run(inline, &at)?, at)),
+            Inline::Hyperlink(h) => {
+                let target = match (&h.url, &h.anchor) {
+                    (Some(url), None) => docx::HyperlinkTarget::External(url.clone()),
+                    (None, Some(anchor)) => docx::HyperlinkTarget::Bookmark(anchor.clone()),
+                    _ => return Err(invalid(&at, "expected exactly one of url and anchor")),
+                };
+                let [Inline::Run(run)] = h.inlines.as_slice() else {
+                    return Err(error("UnsupportedInUnit", &format!("{at}/inlines"), "a hyperlink holds exactly one run in this unit"));
+                };
+                plain_run(&h.inlines[0], &format!("{at}/inlines/0"))?;
+                let format = run.r_pr.as_ref().map(|r| r.format(&format!("{at}/inlines/0/rPr"))).transpose()?;
+                out.push(Item::Hyperlink { path: at, text: run.text.clone(), target, format });
+            }
+            Inline::Bookmark(b) => {
+                // Word compares bookmark names ignoring case.
+                if !names.insert(b.name.to_lowercase()) {
+                    return Err(error("BookmarkExists", &format!("{at}/name"), format!("bookmark {:?} is already defined", b.name)));
+                }
+                out.push(Item::Open { path: at.clone(), name: b.name.clone() });
+                flatten(&b.inlines, &at, names, out)?;
+                out.push(Item::Close);
+            }
+            Inline::Field(f) => {
+                let spec = match (f.field.as_str(), &f.bookmark, &f.identifier) {
+                    ("pageRef", Some(bookmark), None) => docx::FieldSpec::PageRef { bookmark: bookmark.clone(), hyperlink: f.hyperlink.unwrap_or(false) },
+                    ("seq", None, Some(identifier)) if f.hyperlink.is_none() => docx::FieldSpec::Seq { identifier: identifier.clone() },
+                    ("pageRef" | "seq", ..) => return Err(invalid(&at, "pageRef takes bookmark and hyperlink, seq takes identifier")),
+                    ("page" | "numPages", ..) => return Err(error("UnsupportedInUnit", &format!("{at}/field"), "not supported in this unit")),
+                    _ => return Err(invalid(&format!("{at}/field"), "expected pageRef or seq")),
+                };
+                out.push(Item::Field { path: at, spec });
+            }
+        }
+    }
+    Ok(())
+}
+
+impl Paragraph {
+    /// The paragraph, and `Some(items)` when it has a hyperlink, field or bookmark (then `runs` is
+    /// empty and the items are applied one by one, in order).
+    pub fn new_paragraph(&self, path: &str, names: &mut std::collections::HashSet<String>) -> Result<(docx::NewParagraph, Option<Vec<Item>>)> {
+        let mut items = Vec::with_capacity(self.inlines.len());
+        flatten(&self.inlines, path, names, &mut items)?;
         let format = self.p_pr.as_ref().map(|p| p.format(&format!("{path}/pPr"))).transpose()?;
-        Ok(docx::NewParagraph { style: self.style.clone(), format: format.unwrap_or_default(), runs })
+        let mut paragraph = docx::NewParagraph { style: self.style.clone(), format: format.unwrap_or_default(), runs: Vec::new() };
+        if items.iter().all(|i| matches!(i, Item::Run(..))) {
+            paragraph.runs = items.into_iter().map(|i| match i { Item::Run(r, _) => r, _ => unreachable!() }).collect();
+            return Ok((paragraph, None));
+        }
+        Ok((paragraph, Some(items)))
     }
 }
 
