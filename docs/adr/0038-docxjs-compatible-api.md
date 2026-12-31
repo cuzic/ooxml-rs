@@ -818,12 +818,12 @@ break, a page break, a bookmark, two runs: ooxml-docx writes a hyperlink around 
 changes only for `settings.updateFields`, which calls `enable_update_fields_on_open` before any edit
 (a base with fields then passes the stale-field gate). A paragraph with a link, field or bookmark is
 built item by item (the whole plan then leaves the batch path). A bookmark is added with `add_bookmark`
-over the text of its inlines when its last inline is written (so nested bookmarks and later references
-work); fields are added last, each after the run that ends at its text offset. Refusals, with the
+over the text of its inlines when it closes (a nested one waits for the outermost, and all are added in
+plan order, so ids follow plan order as upstream's counter does); fields are added last, each after the run that ends at its text offset. Refusals, with the
 JSON Pointer of the inline: `BookmarkExists` (a name used earlier in the plan, or one the base has;
 compared ignoring case), `UnknownBookmark` (an `anchor` or `PAGEREF` target that does not exist),
-`UnsupportedInUnit` (a hyperlink without exactly one run; a field before the first text of a paragraph
-that also has text), `InvalidPlan` (both or neither of `url`/`anchor`; a bookmark with no text; bad
+`UnsupportedInUnit` (a hyperlink without exactly one run; a field or link to a later bookmark before the first
+text of a paragraph that also has text, inside a bookmark, or right after a bookmark boundary with more text behind), `InvalidPlan` (both or neither of `url`/`anchor`; a bookmark with no text; bad
 field combinations), plus ooxml-docx's own (`InvalidValue` for a name over 40 characters or not made
 of letters, digits and `_`, a URL without a scheme, a bad `SEQ` identifier; `InsideField` for a
 bookmark around a field).
@@ -832,20 +832,30 @@ bookmark around a field).
 that `insert_hyperlink` adds is removed again. A loaded base keeps ooxml-docx's default (the style found
 by name). `TextRun` has no `style` option yet, so a blank-base link cannot be styled until it has.
 
-**Known differences.** (1) A reference to a bookmark in a *later paragraph* is `UnknownBookmark`
-(upstream writes it; `add_bookmark` refuses a name a reference already uses, so references must come
-after). Within one paragraph a field may name a later bookmark. (2) The `instrText` is `PAGEREF "name"
+**Known differences.** (1) A reference to a bookmark in a *later paragraph* is allowed (references
+resolve against the whole plan; links and fields are added after all paragraphs). The limits are
+positional (`UnsupportedInUnit`): a deferred link or field cannot come before the first text of its
+paragraph, inside a bookmark, or right after a bookmark boundary with more text behind it. (2) The `instrText` is `PAGEREF "name"
 \h` and `SEQ "id"` (ooxml-docx quotes the argument) where upstream writes the bare name. (3) A field
 copies the formatting of the run before it (ooxml-docx), where upstream's field runs carry none. (4) An
 external URL is stored whole in the relationship; upstream moves a `#fragment` to `w:anchor`. (5)
 Bookmark names are limited as Word limits them (no leading `_`, 40 characters); upstream writes any
-string. (6) Bookmark ids follow the order the bookmarks are completed (inner before outer), not
-upstream's counter.
+string. (6) Bookmark ids follow plan order, nested ones included, as upstream's counter does. (7) The
+URL scheme is not restricted (ADR-0011 §4, as upstream's `hyperlink.ts` does no check): `javascript:` and
+`file:` URLs are written as external relationships. Whether to add a deny list is the owner's decision.
 
 **Open questions (ooxml-docx gaps).** (a) `insert_runs` and `insert_hyperlink` refuse any paragraph
 that already holds a field (`check_structure_neighbour`), so a field cannot come first in a paragraph
 with text; (b) a field cannot be added right after a hyperlink (`UnsupportedContext`: the anchor run is
-inside `w:hyperlink`); (c) a hyperlink cannot hold several runs, or a picture; (d) no run `style`.
+inside `w:hyperlink`); (c) a hyperlink cannot hold several runs, or a picture; (d) no run `style`. (e) A `Bookmark` around an `ExternalHyperlink` or `InternalHyperlink`
+(at any depth) cannot be written: ooxml-docx refuses to bookmark a run inside `w:hyperlink`
+(`UnsupportedContext`). JS refuses it at construction (`UNSUPPORTED_OPTION`, `children[i]`).
+
+**Error codes.** `UnknownBookmark`, `BookmarkExists`, `AmbiguousStyle` (a Hyperlink or Default Paragraph
+Font style that is ambiguous or of the wrong type in the base) and `UnsupportedContext` reach JS as
+`UNKNOWN_BOOKMARK`, `BOOKMARK_EXISTS`, `STYLE_AMBIGUOUS`, `UNSUPPORTED_CONTEXT`. Codes shared with older
+units (`UnsupportedInUnit`, `InvalidValue`, `UnknownStyle`, ...) keep their Rust names for existing callers;
+unifying them is a du-wide decision.
 
 ### M1 unit du12 (TableOfContents)
 

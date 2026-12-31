@@ -184,6 +184,8 @@ export function hyperlink(input, api) {
   return { kind: 'runs', inlines: [{ kind: 'hyperlink', ...target, inlines: hyperlinkRun(o.children, api) }] };
 }
 
+const holdsLink = inlines => inlines.some(i => i.kind === 'hyperlink' || (i.kind === 'bookmark' && holdsLink(i.inlines)));
+
 // links/bookmark.ts:60-72 (`id` is the bookmark's name, `children` are written between its start and end)
 export function bookmark(input) {
   const api = 'Bookmark';
@@ -193,7 +195,8 @@ export function bookmark(input) {
   const inlines = [];
   for (const [i, child] of o.children.entries()) {
     const rec = records.get(child);
-    if (rec?.kind !== 'runs') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children[' + i + ']', child);
+    // ooxml-docx cannot bookmark a run inside w:hyperlink (UnsupportedContext at Packer time)
+    if (rec?.kind !== 'runs' || holdsLink(rec.inlines)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children[' + i + ']', child);
     inlines.push(...rec.inlines);
   }
   return { kind: 'runs', inlines: [{ kind: 'bookmark', name: o.id, inlines }] };

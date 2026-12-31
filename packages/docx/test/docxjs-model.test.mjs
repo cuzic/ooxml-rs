@@ -394,6 +394,9 @@ test('link option rules: unknown options, wrong types and shapes ooxml-docx cann
   refused(() => new ExternalHyperlink({ link: 'https://a.b', children: [new TextRun({ text: 'x', break: 1 })] }), 'UNSUPPORTED_OPTION', 'children[0]');
   refused(() => new ExternalHyperlink({ link: 'https://a.b', children: [new PageBreak()] }), 'UNSUPPORTED_OPTION', 'children[0]');
   refused(() => new ExternalHyperlink({ link: 'https://a.b', children: [new Bookmark({ id: 'b', children: [run()] })] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  // m5: a bookmark around a link is refused here (Rust would say UnsupportedContext)
+  refused(() => new Bookmark({ id: 'b', children: [new ExternalHyperlink({ link: 'https://a.b', children: [run()] })] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Bookmark({ id: 'b', children: [new Bookmark({ id: 'c', children: [new InternalHyperlink({ anchor: 'a', children: [run()] })] })] }), 'UNSUPPORTED_OPTION', 'children[0]');
   refused(() => new Bookmark({ id: '', children: [run()] }), 'INVALID_VALUE', 'id');
   refused(() => new Bookmark({ id: 'b' }), 'INVALID_VALUE', 'children');
   refused(() => new Bookmark({ id: 'b', children: [{}] }), 'UNSUPPORTED_OPTION', 'children[0]');
