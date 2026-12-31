@@ -122,7 +122,6 @@ fn the_move_generator_logs_moves_and_each_case_replays() {
 use crate::error::Error;
 use crate::lib_journal::op::{BarrierCall, Field};
 use crate::lib_journal::{Journal, JournalError};
-use crate::MoveReason;
 
 fn run_ops(j: &mut Journal, ops: &[OpInput]) {
     for op in ops {
