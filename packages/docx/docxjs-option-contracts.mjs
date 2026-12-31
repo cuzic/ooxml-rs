@@ -358,13 +358,6 @@ export const contracts = {
       "num",
       "start"
     ],
-    "LeaderType": [
-      "dot",
-      "hyphen",
-      "middleDot",
-      "none",
-      "underscore"
-    ],
     "PageOrientation": [
       "portrait",
       "landscape"
