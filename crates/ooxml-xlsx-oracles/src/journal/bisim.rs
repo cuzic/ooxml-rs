@@ -27,10 +27,10 @@ const SHEETS: usize = 2;
 
 /// Reads over the used range of each sheet plus one row and one column (the
 /// larger of the two Journals' ranges), by position, and the extents.
-fn read_all(j: &mut Journal, dims: &[(u32, u32); SHEETS]) -> Grid {
+fn read_all(j: &mut Journal, dims: &[(u32, u32); SHEETS], scan: &[Vec<u32>]) -> Grid {
     let mut out = Vec::new();
-    for (sheet, &(rows, cols)) in dims.iter().enumerate() {
-        for row in 0..rows {
+    for (sheet, &(_, cols)) in dims.iter().enumerate() {
+        for &row in &scan[sheet] {
             for col in 0..cols {
                 let p = CellIndex { row, col };
                 let c = j.read_normalized(sheet, p).map_err(|e| format!("{e:?}"));
@@ -39,6 +39,25 @@ fn read_all(j: &mut Journal, dims: &[(u32, u32); SHEETS]) -> Grid {
         }
     }
     out
+}
+
+/// Rows below this are compared position by position. Past it only the rows that hold a cell in
+/// either Journal (and the row after the used range) are: a cell at the last row of the sheet
+/// (ADR-0041's moves) would otherwise make `read_all` hold a million rows of reads, GBs of memory.
+/// Every fixture and generated case of the other oracles stays under it, so they compare in full.
+const DENSE_ROWS: u32 = 4096;
+
+fn scan_rows(live: &mut Journal, j2: &mut Journal, sheet: usize, rows: u32) -> Vec<u32> {
+    let mut at: BTreeSet<u32> = (0..rows.min(DENSE_ROWS)).collect();
+    if rows > DENSE_ROWS {
+        at.insert(rows - 1);
+        for j in [live, j2] {
+            if let Ok(ws) = j.shadow_mut().worksheet_by_index(sheet) {
+                at.extend(ws.cells().flatten().map(|c| c.index().row));
+            }
+        }
+    }
+    at.into_iter().collect()
 }
 
 fn extent(j: &mut Journal, sheet: usize) -> String {
@@ -94,12 +113,13 @@ pub(super) fn compare(live: &mut Journal, j2: &mut Journal, when: &str) -> Resul
         let (x, y) = (dims_of(live, s), dims_of(j2, s));
         *d = (x.0.max(y.0), x.1.max(y.1));
     }
-    let (a, b) = (read_all(live, &dims), read_all(j2, &dims));
+    let scan: Vec<Vec<u32>> = dims.iter().enumerate().map(|(s, d)| scan_rows(live, j2, s, d.0)).collect();
+    let (a, b) = (read_all(live, &dims, &scan), read_all(j2, &dims, &scan));
     if let Some(d) = first_diff_grid(&a, &b) {
         return Err(format!("{when}: normalized read {d}"));
     }
-    for (sheet, &(rows, cols)) in dims.iter().enumerate() {
-        for row in 0..rows {
+    for (sheet, &(_, cols)) in dims.iter().enumerate() {
+        for &row in &scan[sheet] {
             for col in 0..cols {
                 let p = CellIndex { row, col };
                 let (x, y) = (derived_at(live, sheet, p), derived_at(j2, sheet, p));
