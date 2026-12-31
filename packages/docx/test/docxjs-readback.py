@@ -3,13 +3,14 @@ import sys
 import zipfile
 
 import docx
+from docx.text.paragraph import Paragraph
 from docx.oxml import parse_xml
 from docx.oxml.ns import qn
 
 path = sys.argv[1]
 # python-docx parses with lxml, which does not resolve entities by default; refuse a DOCTYPE anyway.
 with zipfile.ZipFile(path) as archive:
-    for name in ("word/document.xml", "docProps/core.xml"):
+    for name in ("word/document.xml", "docProps/core.xml", "word/footnotes.xml", "word/endnotes.xml"):
         head = archive.read(name).upper()
         if b"<!DOCTYPE" in head or b"<!ENTITY" in head:
             raise SystemExit("refusing " + name + " with a doctype")
@@ -22,12 +23,16 @@ def notes(part, tag):
     for n in root.findall(qn(tag)):
         if n.get(qn("w:type")) in ("separator", "continuationSeparator"):
             continue
-        paragraphs = n.findall(qn("w:p"))
+        paragraphs = [Paragraph(p, d) for p in n.findall(qn("w:p"))]
+        first = paragraphs[0]
+        mark = qn("w:footnoteRef" if tag == "w:footnote" else "w:endnoteRef")
         out.append({
             "id": n.get(qn("w:id")),
-            "paragraphs": ["".join(t.text or "" for t in p.iter(qn("w:t"))) for p in paragraphs],
-            # the number's run: in the first paragraph, before its text
-            "mark": len(paragraphs[0].findall("{0}/{1}".format(qn("w:r"), qn("w:footnoteRef" if tag == "w:footnote" else "w:endnoteRef")))) if paragraphs else 0,
+            "paragraphs": [p.text for p in paragraphs],
+            "mark": len(list(n.iter(mark))),
+            "markFirst": first.runs[0]._r.find(mark) is not None,
+            "bold": [r.text for r in first.runs if r.bold],
+            "align": first.alignment.name if first.alignment is not None else None,
         })
     return out
 

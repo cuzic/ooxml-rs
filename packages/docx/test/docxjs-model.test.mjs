@@ -404,3 +404,15 @@ test('du11: ids are positive 32-bit integers (0 and -1 are the separators)', () 
   refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [new Paragraph('x')] }, '01': { children: [new Paragraph('y')] } } }), 'INVALID_VALUE', 'footnotes.01');
   new FootnoteReferenceRun(2 ** 31 - 1);
 });
+
+test('du11: parseFloat keys are scoped to each note kind and missing children fail immediately', () => {
+  const body = [para(new FootnoteReferenceRun(10), new EndnoteReferenceRun(10))];
+  const p = withNotes(body, {
+    footnotes: { '1e1': { children: [new Paragraph('foot')] } },
+    endnotes: { '010': { children: [new Paragraph('end')] } },
+  });
+  assert.equal(p.footnotes[0].key, '10');
+  assert.equal(p.endnotes[0].key, '10');
+  refused(() => one([], { endnotes: { 1: { children: Array(1) } } }),
+    'UNSUPPORTED_OPTION', 'endnotes.1.children[0]');
+});

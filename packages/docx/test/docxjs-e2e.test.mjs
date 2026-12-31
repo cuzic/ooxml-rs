@@ -124,10 +124,10 @@ test('footnotes and endnotes: bodies and reference positions read back from the 
   ]);
   // the note named by key 5 is the first reference, so it is w:id 1; the number's run starts its first paragraph
   assert.deepEqual(out.footnotes, [
-    { id: '1', paragraphs: ['Five', 'Five, second paragraph'], mark: 1 },
-    { id: '2', paragraphs: ['One'], mark: 1 },
+    { id: '1', paragraphs: ['Five', 'Five, second paragraph'], mark: 1, markFirst: true, bold: ['Five'], align: null },
+    { id: '2', paragraphs: ['One'], mark: 1, markFirst: true, bold: [], align: null },
   ]);
-  assert.deepEqual(out.endnotes, [{ id: '1', paragraphs: ['Two'], mark: 1 }]);
+  assert.deepEqual(out.endnotes, [{ id: '1', paragraphs: ['Two'], mark: 1, markFirst: true, bold: [], align: 'RIGHT' }]);
   // not a body paragraph's text: python-docx's paragraph text has no note text in it
   assert.deepEqual(out.paragraphs.map(p => p.text), ['Before middle after', '']);
 });

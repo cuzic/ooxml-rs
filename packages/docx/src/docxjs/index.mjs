@@ -19,7 +19,7 @@ export class PageBreak {
   constructor() { record(this, { kind: 'runs', inlines: [{ kind: 'break', type: 'page' }] }); }
 }
 
-// src/file/footnotes/footnote/run/reference-run.ts:39 and src/file/endnotes/endnote/run/reference-run.ts
+// src/file/footnotes/footnote/run/reference-run.ts:117-125 and src/file/endnotes/endnote/run/reference-run.ts:48-56
 export class FootnoteReferenceRun {
   constructor(id) { record(this, noteReferenceRun(id, false)); }
 }

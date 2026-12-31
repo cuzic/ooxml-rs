@@ -221,8 +221,8 @@ function sectionProperties(input, api) {
   return section;
 }
 
-// src/file/footnotes/footnote/run/reference-run.ts:39-52 (FootnoteReferenceRun) and
-// src/file/endnotes/endnote/run/reference-run.ts (EndnoteReferenceRun): a number is the note's id, an object is a
+// src/file/footnotes/footnote/run/reference-run.ts:117-125 (FootnoteReferenceRun) and
+// src/file/endnotes/endnote/run/reference-run.ts:48-56 (EndnoteReferenceRun): a number is the note's id, an object is a
 // note the run brings with it (`NoteContent`), which ooxml-docx cannot write (refused, not dropped).
 // Ids 0 and -1 are the separators; the id is a w:id (ST_DecimalNumber, here 32-bit).
 const MAX_NOTE_ID = 2_147_483_647;
@@ -239,7 +239,8 @@ export const noteReferenceRun = (id, endnote) => {
 const NOTE_REFS = { footnoteRef: ['footnotes', 'UNKNOWN_FOOTNOTE'], endnoteRef: ['endnotes', 'UNKNOWN_ENDNOTE'] };
 
 // src/file/file.ts:340-352: `for (const key in options.footnotes)` makes a note of `parseFloat(key)` with the
-// content's children; the first paragraph gets the number (footnote.ts withNoteMark, note-paragraph.ts:37-44).
+// supplied children (src/file/footnotes/footnotes.ts:135-141). The mark precedes the first paragraph’s text
+// (src/file/footnotes/footnote/note-paragraph.ts:34-37,51-56).
 // Written in key order (the order of for...in), whether referenced or not.
 function notes(input, api, name) {
   if (input === undefined) return [];
@@ -259,7 +260,7 @@ function notes(input, api, name) {
     check(Array.isArray(content.children), api, at + '.children', content.children);
     // An empty note has no paragraph to hold the number; ooxml-docx refuses it too.
     if (content.children.length === 0) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, at + '.children', content.children);
-    const blocks = content.children.map((child, i) => {
+    const blocks = Array.from(content.children, (child, i) => {
       const rec = records.get(child);
       if (rec?.kind !== 'paragraph') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, at + '.children[' + i + ']', child);
       // Word has no note inside a note.
