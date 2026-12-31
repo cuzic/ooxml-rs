@@ -404,10 +404,31 @@ fn unsupported_in_bookmark(path: &str) -> plan::BuildError {
     error("UnsupportedInUnit", path, "a field or a link to a later bookmark inside a bookmark is not supported in this unit")
 }
 
+/// A closed bookmark waiting to be added; `seq` is its place in plan order.
+struct Pending<'a> {
+    seq: usize,
+    path: &'a str,
+    name: &'a str,
+    range: std::ops::Range<usize>,
+}
+
+fn flush_bookmarks(doc: &mut Document, p: ParaRef, index: usize, pending: &mut Vec<Pending>) -> Result<()> {
+    pending.sort_by_key(|b| b.seq);
+    for b in pending.drain(..) {
+        let text = doc.paragraph(index).expect("appended").text()[b.range.clone()].to_owned();
+        let m = docx::Match { para: p, range: b.range, text, doc: doc.id(), generation: doc.generation(p), status: Ok(()) };
+        at(doc.add_bookmark(b.name, docx::BookmarkRange::Match(&m)), &format!("{}/name", b.path))?;
+    }
+    Ok(())
+}
+
 /// One item at a time at the end of the paragraph. A bookmark is added when its content is complete.
 /// A link to a bookmark that is not there yet, and every field, go to `later`.
 fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Item], blank: bool, later: &mut Vec<Later<'a>>) -> Result<()> {
-    let mut open: Vec<(&str, &str, usize)> = Vec::new();
+    let mut open: Vec<(&str, &str, usize, usize)> = Vec::new();
+    // Closed bookmarks inside an open one wait, so ids follow plan order (outer first), as upstream's counter does.
+    let mut pending: Vec<Pending> = Vec::new();
+    let mut opened = 0;
     let mut markers: Vec<usize> = Vec::new();
     let first = later.len();
     for item in items {
@@ -441,18 +462,20 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Ite
             Item::Open { path, name } => {
                 let offset = text_len(doc, index);
                 markers.push(offset);
-                open.push((path, name, offset));
+                open.push((path, name, offset, opened));
+                opened += 1;
             }
             Item::Close => {
-                let (path, name, start) = open.pop().expect("Open comes before Close");
+                let (path, name, start, seq) = open.pop().expect("Open comes before Close");
                 let end = text_len(doc, index);
                 markers.push(end);
                 if start == end {
                     return Err(error("InvalidPlan", &format!("{path}/inlines"), "a bookmark must cover text"));
                 }
-                let text = doc.paragraph(index).expect("appended").text()[start..end].to_owned();
-                let m = docx::Match { para: p, range: start..end, text, doc: doc.id(), generation: doc.generation(p), status: Ok(()) };
-                at(doc.add_bookmark(name, docx::BookmarkRange::Match(&m)), &format!("{path}/name"))?;
+                pending.push(Pending { seq, path, name, range: start..end });
+                if open.is_empty() {
+                    flush_bookmarks(doc, p, index, &mut pending)?;
+                }
             }
         }
     }
@@ -776,6 +799,24 @@ mod tests {
         let links: Vec<&str> = xml.split("<w:hyperlink ").skip(1).map(|h| &h[..h.find("</w:hyperlink>").unwrap()]).collect();
         assert_eq!(links.len(), 3, "{xml}");
         assert!(links.iter().all(|l| l.contains("<w:b/>")), "{xml}");
+    }
+
+    /// #931 m3: bookmark ids follow plan order, nested ones included (du-common).
+    #[test]
+    fn bookmark_ids_follow_plan_order() {
+        let bm = |name: &str, inner: Vec<Value>| json!({"kind":"bookmark","name":name,"inlines":inner});
+        let ids = |inlines: Value| {
+            let xml = part(&build(None, &links_plan(inlines)).unwrap(), "word/document.xml");
+            xml.split("<w:bookmarkStart ").skip(1).map(|s| {
+                let attr = |k: &str| { let at = s.find(k).unwrap() + k.len(); s[at..at + s[at..].find('"').unwrap()].to_owned() };
+                (attr("w:name=\""), attr("w:id=\""))
+            }).collect::<Vec<_>>()
+        };
+        let want = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        assert_eq!(ids(json!([bm("o", vec![text_run("A"), bm("i", vec![text_run("B")]), text_run("C")])])), want(&[("o", "1"), ("i", "2")]));
+        assert_eq!(ids(json!([bm("o", vec![bm("i", vec![text_run("B")])])])), want(&[("o", "1"), ("i", "2")]));
+        assert_eq!(ids(json!([bm("a", vec![bm("b", vec![text_run("B")]), bm("c", vec![text_run("C")])]), bm("d", vec![text_run("D")])])),
+            want(&[("a", "1"), ("b", "2"), ("c", "3"), ("d", "4")]));
     }
 
     /// du10: every refusal names its code and path, and returns no bytes.
