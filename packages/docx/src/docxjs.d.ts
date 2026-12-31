@@ -9,7 +9,6 @@ export const SectionType: Readonly<Record<string, string>>;
 export const BorderStyle: Readonly<Record<string, string>>;
 export const ShadingType: Readonly<Record<string, string>>;
 export const TabStopType: Readonly<Record<'LEFT' | 'RIGHT' | 'CENTER' | 'BAR' | 'CLEAR' | 'DECIMAL' | 'END' | 'NUM' | 'START', string>>;
-export const LeaderType: Readonly<Record<'DOT' | 'HYPHEN' | 'MIDDLE_DOT' | 'NONE' | 'UNDERSCORE', string>>;
 export const TabStopPosition: Readonly<{ MAX: 9026 }>;
 export function convertInchesToTwip(inches: number): number;
 export function convertMillimetersToTwip(millimeters: number): number;
