@@ -519,6 +519,7 @@ impl GridPlan {
                 if emptied_plain_row(row, drop.len()) {
                     // #923: the delete leaves nothing in this plain row; it goes with its cells
                     plan.drop_rows.push(ri);
+                    plan.deleted_uses.add_removed(doc.source(), row);
                     removed(report, part, format!("row {}", old + 1));
                 } else {
                     plan.deleted_uses.add_container(row);
