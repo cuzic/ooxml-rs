@@ -214,7 +214,13 @@ impl Document {
 
     /// Inserts a formatted paragraph with the placement and structural
     /// checks of [Self::insert_paragraph]. An empty paragraph is allowed.
+    ///
+    /// `p.list` is not written here (only [`Self::append_paragraphs_at`] numbers a paragraph):
+    /// `Some` is refused with [`Error::InvalidValue`] before any change.
     pub fn insert_paragraph_with(&mut self, place: Place, p: &NewParagraph) -> Result<ParaRef> {
+        if p.list.is_some() {
+            return Err(Error::InvalidValue { what: "list", value: "numbering is written only by append_paragraphs".into() });
+        }
         let spec = p.style.clone().map_or(ParagraphSpec::Plain, ParagraphSpec::Style);
         self.insert_paragraph_inner(place, "", &spec, Some(p))
     }
@@ -269,6 +275,7 @@ impl Document {
         let limit = self.pkg.parse_options().max_depth;
         let mut plans = Vec::with_capacity(items.len());
         let mut known_num = None;
+        let mut num_part = None;
         for (i, item) in items.iter().enumerate() {
             if let Some(id) = &item.style {
                 let style = || -> Result<()> {
@@ -300,7 +307,11 @@ impl Document {
             let spec = item.style.clone().map_or(ParagraphSpec::Plain, ParagraphSpec::Style);
             if let Some((num, level)) = item.list {
                 let mut list = || -> Result<()> {
-                    self.check_batch_list(num, level, &mut known_num)?;
+                    self.check_batch_list(num, level, &mut known_num, &mut num_part)?;
+                    // The position check of `apply_list`: the new paragraph lands in an open range.
+                    if self.stories[0].index.in_revision_range_at_end {
+                        return Err(Error::InsideRevision { context: crate::RunContext::Direct });
+                    }
                     if !crate::format::wml_prefix_in_scope(self.story_root_node(StoryIndex::MAIN), &[b]) {
                         return Err(Error::Core(ooxml_core::Error::NamespaceNotInScope(NS_W.into())));
                     }

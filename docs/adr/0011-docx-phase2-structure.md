@@ -1309,6 +1309,10 @@ and its own gate and rollback story.
 Refusals are decided before the first write (`Err` leaves the package byte-identical) and report
 `BatchStep::List` with the item index: the Structure gate (only looked at by an item with a list),
 level above 8 (`InvalidValue`), no numbering part or unknown `numId` (`UnknownNumId`; an
-ambiguous instance gives `InvalidNumbering`), `w:` not bound in the body (`NamespaceNotInScope`).
+ambiguous instance gives `InvalidNumbering`), `w:` not bound in the body (`NamespaceNotInScope`),
+and a body that ends inside an open revision range (`customXmlInsRangeStart`, `moveToRangeStart`,
+`moveFromRangeStart`; `InsideRevision`, the position check of `apply_list`). The numbering part name
+is read once per batch. `insert_paragraph_with`, `add_footnote_blocks` and `add_endnote_blocks` do
+not write `list`: `Some` is refused with `InvalidValue { what: "list" }` before any change.
 The nesting-depth check of the one-by-one path cannot trigger at the body (no API lowers the limit), so the batch has none. `NewParagraph` literals without `..Default::default()` must add
 `list: None`. The wasm crate still calls `apply_list` per paragraph; switching it over is a follow-up.

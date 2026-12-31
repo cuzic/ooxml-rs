@@ -663,12 +663,15 @@ impl Document {
 
     /// The `apply_list` refusals that do not depend on the paragraph (gate, level, numbering
     /// part, instance), for `append_paragraphs_at`. `known` caches the last instance looked up.
-    pub(crate) fn check_batch_list(&mut self, num: NumId, level: u8, known: &mut Option<NumId>) -> Result<()> {
+    pub(crate) fn check_batch_list(&mut self, num: NumId, level: u8, known: &mut Option<NumId>, part: &mut Option<Option<String>>) -> Result<()> {
         self.write_gate_for(Operation::Structure)?;
         check_level(level)?;
-        let part = self.numbering_part()?.ok_or(Error::UnknownNumId { id: num })?;
+        if part.is_none() {
+            *part = Some(self.numbering_part()?);
+        }
+        let part = part.as_ref().and_then(|p| p.as_deref()).ok_or(Error::UnknownNumId { id: num })?;
         if *known != Some(num) {
-            find_num(self.pkg.xml_part(&part)?.root(), num)?;
+            find_num(self.pkg.xml_part(part)?.root(), num)?;
             *known = Some(num);
         }
         Ok(())

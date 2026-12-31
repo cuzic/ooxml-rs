@@ -1388,3 +1388,30 @@ fn append_paragraphs_list_refusals_name_the_item_and_write_nothing() {
     let e = doc.append_paragraphs_at(&[with((1, 0))]).unwrap_err();
     assert_matches!(e.error, Error::UnknownNumId { .. });
 }
+
+/// dg15 round 1 M1: a body ending in an open revision range refuses like `apply_list`.
+#[test]
+fn append_paragraphs_list_refuses_inside_an_open_revision_range() {
+    for marker in ["customXmlInsRangeStart", "moveToRangeStart", "moveFromRangeStart"] {
+        let (mut doc, num) = list_doc(&format!(r#"<w:p/><w:{marker} w:id="9"/>"#));
+        let plain = NewParagraph::default();
+        let item = NewParagraph { list: Some((num, 0)), ..Default::default() };
+        let before = doc.to_bytes().unwrap();
+        let e = doc.append_paragraphs_at(&[plain.clone(), item]).unwrap_err();
+        assert_matches!(e.error, Error::InsideRevision { .. }, "{marker}");
+        assert_eq!((e.index, e.step), (1, BatchStep::List), "{marker}");
+        assert_eq!(doc.to_bytes().unwrap(), before, "{marker}");
+        // Without a list the same body is fine.
+        doc.append_paragraphs(&[plain]).unwrap();
+    }
+}
+
+/// dg15 round 1 M2: the other APIs taking a `NewParagraph` do not drop `list` silently.
+#[test]
+fn list_is_refused_outside_append_paragraphs() {
+    let (mut doc, num) = list_doc("<w:p><w:r><w:t>x</w:t></w:r></w:p>");
+    let item = NewParagraph { list: Some((num, 0)), ..Default::default() };
+    assert_matches!(refused(&mut doc, |d| d.insert_paragraph_with(Place::After(p(0)), &item)), Error::InvalidValue { what: "list", .. });
+    assert_matches!(refused(&mut doc, |d| d.add_footnote_blocks(RunPosition::EndOf(p(0)), std::slice::from_ref(&item))), Error::InvalidValue { what: "list", .. });
+    assert_matches!(refused(&mut doc, |d| d.add_endnote_blocks(RunPosition::EndOf(p(0)), std::slice::from_ref(&item))), Error::InvalidValue { what: "list", .. });
+}
