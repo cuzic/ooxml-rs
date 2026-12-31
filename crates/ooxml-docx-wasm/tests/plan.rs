@@ -179,7 +179,8 @@ fn refusals() {
     p["created"] = json!("2024-02-30T00:00:00Z");
     refused(&p, "InvalidPlan", "/created");
     refused(&json!({"version":1,"base":null,"created":CREATED,"sections":[]}), "InvalidPlan", "/sections");
-    refused(&json!({"version":1,"base":null,"created":CREATED,"sections":[{"blocks":[]},{"blocks":[]}]}), "UnsupportedInUnit", "/sections/1");
+    let two = json!({"version":1,"base":null,"created":CREATED,"sections":[{"blocks":[]},{"blocks":[]}]});
+    assert_eq!(body(&make(&two)).matches("<w:sectPr").count(), 2);
     refused(&with_blocks(json!([{"kind":"table"}])), "UnsupportedInUnit", "/sections/0/blocks/0/kind");
     refused(&with_blocks(json!([{"kind":"nope","inlines":[]}])), "UnsupportedInUnit", "/sections/0/blocks/0/kind");
     refused(&with_blocks(json!([para(json!({"numbering":{"num":0,"ilvl":0}}), json!([]))])), "UnsupportedInUnit", "/sections/0/blocks/0/pPr/numbering");
@@ -404,4 +405,42 @@ fn version_is_checked_before_unknown_fields() {
     plan["version"] = json!(2);
     plan["styles"] = json!({});
     refused(&plan, "UnsupportedVersion", "/version");
+}
+
+#[test]
+fn section_stories_and_fields() {
+    let mut p = empty();
+    p["sections"][0]["columns"] = json!({"count":2,"equalWidth":false,"children":[{"width":2000,"space":720},{"width":4000}]});
+    p["sections"][0]["pageNumbers"] = json!({"start":7,"fmt":"upperRoman"});
+    p["sections"][0]["headers"] = json!({"first":{"blocks":[para(json!(null),json!([
+        {"kind":"field","field":"page"}, {"kind":"field","field":"numPages"}, {"kind":"field","field":"sectionPages"}
+    ]))]}});
+    p["sections"][0]["blocks"] = json!([para(json!(null),json!([
+        {"kind":"field","field":"page","rPr":{"b":true}}, {"kind":"run","text":"after"}
+    ]))]);
+    let bytes = make(&p);
+    assert_eq!(bytes, make(&p));
+    let xml = body(&bytes);
+    assert!(xml.find(" PAGE ").unwrap() < xml.find("after").unwrap());
+    assert!(xml.matches("<w:b").count() >= 6, "{xml}");
+    for attr in ["w:start=\"7\"", "w:fmt=\"upperRoman\"", "w:w=\"2000\"", "w:space=\"720\"", "w:w=\"4000\""] {
+        assert!(xml.contains(attr), "{xml}");
+    }
+    let header = part(&bytes, &names(&bytes).into_iter().find(|n| n.starts_with("word/header")).unwrap());
+    for field in [" PAGE ", " NUMPAGES ", " SECTIONPAGES "] {
+        assert!(header.contains(field), "{header}");
+    }
+    let mut too_many = p.clone();
+    too_many["sections"][0]["columns"] = json!({"count":46,"children":vec![json!({"width":100});46]});
+    refused(&too_many, "InvalidPlan", "/sections/0/columns/children");
+    p["sections"][0]["columns"]["count"] = json!(3);
+    refused(&p, "InvalidPlan", "/sections/0/columns/children");
+    p["sections"][0]["columns"]["count"] = json!(0);
+    refused(&p, "ValueOutOfRange", "/sections/0/columns/count");
+    p["sections"][0]["columns"]["count"] = json!(2);
+    p["sections"][0]["pageNumbers"]["start"] = json!(-1);
+    refused(&p, "ValueOutOfRange", "/sections/0/pageNumbers/start");
+    p["sections"][0]["pageNumbers"]["start"] = json!(1);
+    p["sections"][0]["headers"]["first"]["blocks"][0]["inlines"][0]["field"] = json!("bad");
+    refused(&p, "InvalidPlan", "/sections/0/headers/first/blocks/0/inlines/0/field");
 }

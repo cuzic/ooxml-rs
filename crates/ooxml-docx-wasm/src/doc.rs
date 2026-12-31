@@ -2,7 +2,7 @@
 //! ooxml-docx's public API, the package out. Nothing outlives the call.
 use std::{collections::BTreeSet, sync::Arc};
 
-use crate::plan::{self, Plan, Result, error};
+use crate::plan::{self, Result, error};
 use ooxml_docx::{self as docx, Container, Document, HeaderFooterType, ParaRef, RunPosition, StoryKind, StyleKind};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -162,32 +162,22 @@ pub fn inspect(bytes: &[u8]) -> Result<DocInfo> {
     Ok(facts(&doc, digest(bytes)))
 }
 
-/// Everything that can be refused without opening the document.
-struct Prepared {
-    format: docx::SectionFormat,
-    paragraphs: Vec<(String, Option<String>, docx::NewParagraph)>,
+struct Item {
+    path: String,
+    paragraph: docx::NewParagraph,
+    fields: Vec<(usize, plan::PageField)>,
 }
 
-fn prepare(plan: &Plan) -> Result<Prepared> {
-    if !plan::valid_timestamp(&plan.created) {
-        return Err(error("InvalidPlan", "/created", "expected YYYY-MM-DDTHH:MM:SSZ"));
-    }
-    let section = match plan.sections.as_slice() {
-        [one] => one,
-        [] => return Err(error("InvalidPlan", "/sections", "expected one section")),
-        _ => return Err(error("UnsupportedInUnit", "/sections/1", "one section only in this unit")),
-    };
-    let format = section.format("/sections/0")?;
-    let mut paragraphs = Vec::with_capacity(section.blocks.len());
-    for (i, block) in section.blocks.iter().enumerate() {
-        let plan::Block::Paragraph(p) = block;
-        let path = format!("/sections/0/blocks/{i}");
-        let mut new = p.new_paragraph(&path)?;
-        // The style goes through set_paragraph_style so a bad id names `/style`.
-        let style = new.style.take();
-        paragraphs.push((path, style, new));
-    }
-    Ok(Prepared { format, paragraphs })
+fn prepare(blocks: &[plan::Block], root: &str) -> Result<Vec<Item>> {
+    blocks.iter().enumerate().map(|(i, plan::Block::Paragraph(p))| {
+        let path = format!("{root}/blocks/{i}");
+        let paragraph = p.new_paragraph(&path)?;
+        let fields = p.inlines.iter().enumerate().filter_map(|(i, inline)| match inline {
+            plan::Inline::Field(f) => Some((i, f.field)),
+            _ => None,
+        }).collect();
+        Ok(Item { path, paragraph, fields })
+    }).collect()
 }
 
 /// Apply a version 1 plan to `base` (or the blank base) and return the package.
@@ -203,12 +193,20 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
         (Some(bytes), Some(b)) if digest(bytes) == b.sha256 => {}
         _ => return Err(error("BaseMismatch", "/base", "the plan was made for a different base")),
     }
-    let prepared = prepare(&plan)?;
+    if !plan::valid_timestamp(&plan.created) {
+        return Err(error("InvalidPlan", "/created", "expected YYYY-MM-DDTHH:MM:SSZ"));
+    }
+    if plan.sections.is_empty() {
+        return Err(error("InvalidPlan", "/sections", "expected at least one section"));
+    }
     let mut doc = at(Document::from_bytes(Arc::<[u8]>::from(base.unwrap_or(BLANK))), "/base")?;
     // shortcut: section settings reach only a one-section base (format_section(0) would rewrite
-    // the first of several); lift when the unit that adds sections lands.
+    // the first of several); Document.load applies its own base boundary in du13.
     let section = &plan.sections[0];
-    if section.page.is_some() || section.kind.is_some() || section.title_page.is_some() {
+    let needs_section = plan.sections.len() > 1 || section.page.is_some() || section.kind.is_some()
+        || section.title_page.is_some() || section.columns.is_some() || section.page_numbers.is_some()
+        || section.headers.is_some() || section.footers.is_some();
+    if needs_section {
         if doc.section_count() > 1 {
             return Err(error("UnsupportedInUnit", "/sections/0", "section settings on a base with several sections"));
         }
@@ -235,48 +233,107 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     if base.is_none() || !assigned.is_empty() {
         at(doc.set_core_text_property("modified", &plan.created), "/created")?;
     }
-    // m1 (PR #846): a plan without section settings must not need a body-level w:sectPr.
-    if section.page.is_some() || section.kind.is_some() || section.title_page.is_some() {
-        at(doc.format_section(0, &prepared.format), "/sections/0")?;
+    if let Some(on) = plan.settings.and_then(|s| s.even_and_odd_headers) {
+        at(doc.set_even_and_odd_headers(on), "/settings/evenAndOddHeaders")?;
     }
+    // Split before formatting: a break copies the trailing section's properties.
+    let mut ends = Vec::new();
+    for (i, section) in plan.sections.iter().enumerate() {
+        let path = format!("/sections/{i}");
+        let items = prepare(&section.blocks, &path)?;
+        if items.is_empty() && plan.sections.len() > 1 {
+            at(doc.append_paragraph(""), &path)?;
+        } else {
+            append(&mut doc, &items, batch)?;
+        }
+        if i + 1 < plan.sections.len() {
+            ends.push(ParaRef::new(docx::StoryIndex::MAIN, doc.paragraph_count() - 1));
+        }
+    }
+    for (i, end) in ends.into_iter().enumerate() {
+        at(doc.insert_section_break(end, docx::SectionBreak::NextPage), &format!("/sections/{}", i + 1))?;
+    }
+    if needs_section {
+        for (i, section) in plan.sections.iter().enumerate() {
+            let path = format!("/sections/{i}");
+            at(doc.format_section(i, &section.format(&path)?), &path)?;
+            for (name, stories) in [("headers", &section.headers), ("footers", &section.footers)] {
+                let Some(stories) = stories else { continue };
+                for (key, kind, story) in [
+                    ("default", HeaderFooterType::Default, &stories.default),
+                    ("first", HeaderFooterType::First, &stories.first),
+                    ("even", HeaderFooterType::Even, &stories.even),
+                ] {
+                    let Some(story) = story else { continue };
+                    let root = format!("{path}/{name}/{key}");
+                    let id = at(if name == "headers" { doc.add_header(i, kind) } else { doc.add_footer(i, kind) }, &root)?;
+                    let mut p = ParaRef::new(id, 0);
+                    for (j, item) in prepare(&story.blocks, &root)?.iter().enumerate() {
+                        if j != 0 {
+                            p = at(doc.insert_paragraph(docx::Place::After(p), "", &docx::ParagraphSpec::Plain), &item.path)?;
+                        }
+                        write_item(&mut doc, p, item)?;
+                    }
+                }
+            }
+        }
+    }
+    at(doc.to_bytes(), "")
+}
+
+fn append(doc: &mut Document, paragraphs: &[Item], batch: bool) -> Result<()> {
     // #859: one batch is linear; a loop of single appends re-walks the body each time. The batch
     // names the item and step that refuse, so no replay is needed to find the path. A base the
     // batch cannot place into (alternate content in the body, a section break at its end) takes
     // the one-by-one loop, which is quadratic but never writes twice.
     if batch && doc.can_append_paragraphs() {
-        let items: Vec<_> = prepared.paragraphs.iter().map(|(_, style, p)| docx::NewParagraph { style: style.clone(), ..p.clone() }).collect();
-        if let Err(e) = doc.append_paragraphs_at(&items) {
-            let path = &prepared.paragraphs[e.index].0;
+        let items: Vec<_> = paragraphs.iter().map(|item| item.paragraph.clone()).collect();
+        let first = doc.append_paragraphs_at(&items).map_err(|e| {
+            let path = &paragraphs[e.index].path;
             let path = match e.step {
                 docx::BatchStep::Append => path.clone(),
                 docx::BatchStep::Style => format!("{path}/style"),
                 docx::BatchStep::Format => format!("{path}/pPr"),
                 docx::BatchStep::Runs => format!("{path}/inlines"),
             };
-            return at(Err(e.error), &path);
+            error(e.error.kind(), &path, e.error.to_string())
+        })?;
+        for (i, item) in paragraphs.iter().enumerate() {
+            write_fields(doc, ParaRef::new(docx::StoryIndex::MAIN, first + i), item)?;
         }
     } else {
-        append_one_by_one(&mut doc, &prepared.paragraphs)?;
-    }
-    at(doc.to_bytes(), "")
-}
-
-/// The reference path of [`build`]: one paragraph at a time, each error at its own path.
-fn append_one_by_one(doc: &mut Document, paragraphs: &[(String, Option<String>, docx::NewParagraph)]) -> Result<()> {
-    for (path, style, paragraph) in paragraphs {
-        let index = at(doc.append_paragraph(""), path)?;
-        let p: ParaRef = doc.paragraph(index).expect("just appended").para_ref();
-        if style.is_some() {
-            at(doc.set_paragraph_style(p, style.as_deref()), &format!("{path}/style"))?;
-        }
-        at(doc.format_paragraph(p, &paragraph.format), &format!("{path}/pPr"))?;
-        if !paragraph.runs.is_empty() {
-            at(doc.insert_runs(RunPosition::EndOf(p), &paragraph.runs), &format!("{path}/inlines"))?;
+        for item in paragraphs {
+            let index = at(doc.append_paragraph(""), &item.path)?;
+            write_item(doc, ParaRef::new(docx::StoryIndex::MAIN, index), item)?;
         }
     }
     Ok(())
 }
 
+fn write_item(doc: &mut Document, p: ParaRef, item: &Item) -> Result<()> {
+    let Item { path, paragraph, .. } = item;
+    if paragraph.style.is_some() {
+        at(doc.set_paragraph_style(p, paragraph.style.as_deref()), &format!("{path}/style"))?;
+    }
+    at(doc.format_paragraph(p, &paragraph.format), &format!("{path}/pPr"))?;
+    if !paragraph.runs.is_empty() {
+        at(doc.insert_runs(RunPosition::EndOf(p), &paragraph.runs), &format!("{path}/inlines"))?;
+    }
+    write_fields(doc, p, item)
+}
+
+fn write_fields(doc: &mut Document, p: ParaRef, item: &Item) -> Result<()> {
+    let Item { path, fields, .. } = item;
+    // A field copies the anchor's formatting. Work backwards so inserting
+    // its five runs does not move any remaining anchor.
+    for &(index, field) in fields.iter().rev() {
+        let anchor = docx::RunRef::new(p, index);
+        let key = format!("{path}/inlines/{index}");
+        at(doc.set_run_text_at(anchor, ""), &key)?;
+        at(doc.insert_field(RunPosition::After(anchor), field.docx()), &key)?;
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {

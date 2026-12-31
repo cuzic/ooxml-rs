@@ -59,8 +59,6 @@ function hexColor(val, api, key) {
 const bool = (val, api, key) => check(typeof val === 'boolean', api, key, val);
 
 // src/file/paragraph/run/properties.ts:299-398 (the order and conditions below follow the constructor at 288)
-const PAGE_NUMBER_FIELDS = ['CURRENT', 'TOTAL_PAGES', 'TOTAL_PAGES_IN_SECTION', 'SECTION'];
-
 function runProperties(o, api) {
   const rPr = {};
   if (o.font) {
@@ -92,6 +90,8 @@ const MAX_BREAKS = 100_000;
 // M1: 1 break is >= 31 bytes of plan, so more than 541,187 breaks in one document always exceed the 16 MiB plan limit
 const MAX_TOTAL_BREAKS = 541_187;
 
+const PAGE_FIELDS = new Map([['CURRENT', 'page'], ['TOTAL_PAGES', 'numPages'], ['TOTAL_PAGES_IN_SECTION', 'sectionPages']]);
+
 export function textRun(input) {
   const api = 'TextRun';
   const o = typeof input === 'string' ? { text: input } : options(api, input);
@@ -113,9 +113,11 @@ export function textRun(input) {
     check(Array.isArray(o.children), api, 'children', o.children);
     for (const [i, child] of o.children.entries()) {
       if (typeof child === 'string') {
-        // M2: run.ts:129-139 (PageNumber) and 141-154 (pageNumberFieldOf) turn these into fields; until du9 they are refused
-        if (PAGE_NUMBER_FIELDS.includes(child)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children[' + i + ']', child);
-        if (child !== '') inlines.push(run(child));
+        // src/file/paragraph/run/run.ts:129-154,206-247 (only children recognize fields)
+        const field = PAGE_FIELDS.get(child);
+        if (child === 'SECTION') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children[' + i + ']', child);
+        if (field) inlines.push({ kind: 'field', field, ...(Object.keys(rPr).length ? { rPr } : {}) });
+        else if (child !== '') inlines.push(run(child));
       } else if (records.get(child)?.kind === 'tab') {
         inlines.push({ kind: 'tab' });
       } else {
@@ -196,45 +198,108 @@ export function paragraph(input) {
 const MARGIN_DEFAULTS = { top: 1440, right: 1440, bottom: 1440, left: 1440, header: 708, footer: 708, gutter: 0 };
 const SIGNED_MARGINS = ['top', 'bottom'];
 
-function sectionProperties(input, api) {
+// src/file/document/body/section-properties/properties/column.ts:63-75
+export function column(input) {
+  const c = options('Column', input);
+  const value = { width: twips(c.width, 'Column', 'width') };
+  if (c.space !== undefined) value.space = twips(c.space, 'Column', 'space');
+  return { kind: 'column', value };
+}
+
+// src/util/values.ts:99-104
+const decimal = (v, api, key) => Math.floor(check(Number.isFinite(v), api, key, v));
+
+// src/file/document/body/section-properties/properties/columns.ts:78-88
+function columns(input, api, prefix) {
+  const c = options(api, input, 'section.properties.column', prefix);
+  const result = {};
+  if (c.space !== undefined) result.space = twips(c.space, api, prefix + 'space');
+  for (const k of ['separate', 'equalWidth']) if (c[k] !== undefined) result[k] = bool(c[k], api, prefix + k);
+  if (c.children !== undefined) {
+    check(Array.isArray(c.children), api, prefix + 'children', c.children);
+    const children = Array.from(c.children, (child, i) => {
+      const rec = records.get(child);
+      if (rec?.kind !== 'column') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, prefix + 'children[' + i + ']', child);
+      return rec.value;
+    });
+    if (!c.equalWidth) result.children = children;
+  }
+  result.count = c.count === undefined ? (result.children?.length || 1) : decimal(c.count, api, prefix + 'count');
+  return result;
+}
+
+function sectionProperties(input, api, root) {
   // Upstream defaults apply to `undefined` only (destructuring), so `null` is refused as an object.
   const orEmpty = x => (x === undefined ? {} : x);
-  const p = options(api, orEmpty(input), 'section.properties', 'sections[0].properties.');
-  const page = options(api, orEmpty(p.page), 'section.properties.page', 'sections[0].properties.page.');
-  const size = options(api, orEmpty(page.size), 'section.properties.page.size', 'sections[0].properties.page.size.');
-  const m = options(api, orEmpty(page.margin), 'section.properties.page.margin', 'sections[0].properties.page.margin.');
+  const p = options(api, orEmpty(input), 'section.properties', root + 'properties.');
+  const page = options(api, orEmpty(p.page), 'section.properties.page', root + 'properties.page.');
+  const size = options(api, orEmpty(page.size), 'section.properties.page.size', root + 'properties.page.size.');
+  const m = options(api, orEmpty(page.margin), 'section.properties.page.margin', root + 'properties.page.margin.');
   // section-properties.ts:187-198 (default A4); page-size.ts:122-133 (createPageSize: LANDSCAPE swaps width and height, 128-129)
-  const w = twips(size.width === undefined ? 11906 : size.width, api, 'sections[0].properties.page.size.width');
-  const h = twips(size.height === undefined ? 16838 : size.height, api, 'sections[0].properties.page.size.height');
+  const w = twips(size.width === undefined ? 11906 : size.width, api, root + 'properties.page.size.width');
+  const h = twips(size.height === undefined ? 16838 : size.height, api, root + 'properties.page.size.height');
   // m4: a null orientation is not LANDSCAPE upstream (it skips the default, page-size.ts:128), so it is portrait here
-  const orient = size.orientation == null ? 'portrait' : enumValue('PageOrientation', size.orientation, api, 'sections[0].properties.page.size.orientation');
+  const orient = size.orientation == null ? 'portrait' : enumValue('PageOrientation', size.orientation, api, root + 'properties.page.size.orientation');
   const landscape = orient === 'landscape';
   // page-margin.ts:70-90 (createPageMargin: top and bottom are signed)
   const margin = {};
   for (const k of Object.keys(MARGIN_DEFAULTS)) {
-    margin[k] = twips(m[k] === undefined ? MARGIN_DEFAULTS[k] : m[k], api, 'sections[0].properties.page.margin.' + k, SIGNED_MARGINS.includes(k));
+    margin[k] = twips(m[k] === undefined ? MARGIN_DEFAULTS[k] : m[k], api, root + 'properties.page.margin.' + k, SIGNED_MARGINS.includes(k));
   }
   const section = { page: { w: landscape ? h : w, h: landscape ? w : h, orient, margin } };
   // section-properties.ts:309-311 (type, truthy), 334-336 (titlePage, defined)
-  if (p.type) section.type = enumValue('SectionType', p.type, api, 'sections[0].properties.type');
-  if (p.titlePage !== undefined) section.titlePage = bool(p.titlePage, api, 'sections[0].properties.titlePage');
+  if (p.type) section.type = enumValue('SectionType', p.type, api, root + 'properties.type');
+  if (p.titlePage !== undefined) section.titlePage = bool(p.titlePage, api, root + 'properties.titlePage');
+  // section-properties.ts:324-327 and properties/page-number.ts:95-100
+  if (page.pageNumbers !== undefined) {
+    const key = root + 'properties.page.pageNumbers.';
+    const n = options(api, page.pageNumbers, 'section.properties.page.pageNumbers', key);
+    section.pageNumbers = {};
+    if (n.start !== undefined) section.pageNumbers.start = decimal(n.start, api, key + 'start');
+    if (n.formatType !== undefined) section.pageNumbers.fmt = enumValue('NumberFormat', n.formatType, api, key + 'formatType');
+  }
+  if (p.column !== undefined) section.columns = columns(p.column, api, root + 'properties.column.');
   return section;
 }
 
 const text = (val, api, key) => (val === undefined ? undefined : check(typeof val === 'string', api, key, val));
 
+function paragraphs(children, api, key) {
+  check(Array.isArray(children), api, key, children);
+  return Array.from(children, (child, i) => {
+    const rec = records.get(child);
+    if (rec?.kind !== 'paragraph') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, key + '[' + i + ']', child);
+    return rec;
+  });
+}
+
+export function story(input, api) {
+  return { kind: api, blocks: paragraphs(options(api, input).children, api, 'children') };
+}
+
 export function document(input) {
   const api = 'Document';
   const o = options(api, input);
   check(Array.isArray(o.sections), api, 'sections', o.sections);
-  // du1: one section per plan.
-  if (o.sections.length !== 1) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'sections', o.sections);
-  const s = options(api, o.sections[0], 'section', 'sections[0].');
-  check(Array.isArray(s.children), api, 'sections[0].children', s.children);
-  const blocks = s.children.map((child, i) => {
-    const rec = records.get(child);
-    if (rec?.kind !== 'paragraph') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'sections[0].children[' + i + ']', child);
-    return rec;
+  if (!o.sections.length) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'sections', o.sections);
+  // src/file/file.ts:376-423
+  const sections = Array.from(o.sections, (input, i) => {
+    const root = 'sections[' + i + '].';
+    const s = options(api, input, 'section', root);
+    const section = sectionProperties(s.properties, api, root);
+    section.blocks = paragraphs(s.children, api, root + 'children');
+    for (const [name, kind] of [['headers', 'Header'], ['footers', 'Footer']]) {
+      if (s[name] === undefined) continue;
+      const prefix = root + name + '.';
+      const stories = options(api, s[name], 'section.' + name, prefix);
+      section[name] = {};
+      for (const [key, child] of Object.entries(stories)) {
+        const rec = records.get(child);
+        if (rec?.kind !== kind) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, prefix + key, child);
+        section[name][key] = { blocks: rec.blocks };
+      }
+    }
+    return section;
   });
   const props = {};
   // src/file/file.ts:230-232 (`??`, so null is "Un-named" too: m4); core-properties/properties.ts:182-203
@@ -244,7 +309,12 @@ export function document(input) {
     if (v !== '') props[k] = v;
   }
   for (const k of ['title', 'subject', 'keywords', 'description']) if (o[k] != null) { const v = text(o[k], api, k); if (v !== '') props[k] = v; }
-  return { props, section: { ...sectionProperties(s.properties, api), blocks } };
+  // src/file/file.ts:277
+  const result = { props, sections };
+  if (o.evenAndOddHeaderAndFooters !== undefined) {
+    result.settings = { evenAndOddHeaders: bool(o.evenAndOddHeaderAndFooters, api, 'evenAndOddHeaderAndFooters') };
+  }
+  return result;
 }
 
 // Sums the break counts (a reused run counts every time) before any break object exists.
@@ -262,9 +332,12 @@ export function countBreaks(blocks) {
 
 // The document plan (plan.schema.json). `created` is `YYYY-MM-DDTHH:MM:SSZ`, supplied by the Packer.
 export function toPlan(doc, created) {
-  const { props, section } = recordOf(doc, 'Document');
-  // m2: a copy, so changing the returned plan never changes the record behind the next toPlan
-  countBreaks(section.blocks);
-  const blocks = section.blocks.map(b => ({ ...b, inlines: b.inlines.flatMap(i => i.kind === 'breaks' ? Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' })) : [i]) }));
-  return structuredClone({ version: 1, base: null, created, props, sections: [{ ...section, blocks }] });
+  const plan = structuredClone(recordOf(doc, 'Document'));
+  const stories = plan.sections.flatMap(s => [s, ...Object.values(s.headers ?? {}), ...Object.values(s.footers ?? {})]);
+  countBreaks(stories.flatMap(s => s.blocks));
+  for (const story of stories) {
+    story.blocks = story.blocks.map(b => ({ ...b, inlines: b.inlines.flatMap(i => i.kind === 'breaks'
+      ? Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' })) : [i]) }));
+  }
+  return { version: 1, base: null, created, ...plan };
 }

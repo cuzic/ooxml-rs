@@ -797,3 +797,33 @@ file says `Promise<Uint8Array>`. `test/imports.mts` and `test/imports-node.mts` 
 - **Not done**: the generated option-contract table has no per-option entry for `Packer`, only
   `packerRefusedArgs` (`['prettify', 'overrides']`); the
   browser entry `docxjs.js` is covered by the same Wasm but is not exercised in a browser here.
+
+### M1 unit du9 (sections, headers, footers and page fields)
+
+Plan v1 accepts one or more sections. Each keeps its own page dimensions, margins, type and
+titlePage. The writer appends the body paragraphs, supplies a paragraph for each empty section in
+a multi-section document, splits the body with `insert_section_break`, then applies
+`format_section` to each section. This order keeps a page-number restart, columns or titlePage
+from leaking into the next section. The loaded-base boundary and inheritance rules of §4 belong
+to du13. The existing restrictions on formatting a base with several sections or no trailing
+body section remain.
+
+- `properties.page.pageNumbers.{start,formatType}` becomes `pageNumbers.{start,fmt}`.
+  `properties.column` becomes `columns` with count, space, separate, equalWidth and optional
+  children (Column instances become width and optional space in twips). JS floors start and
+  count, omits children for equalWidth true, and infers an omitted count from the explicit
+  widths or uses one. G4 accepts at most 45 explicit widths and requires one per unequal column.
+- `headers` and `footers` map default, first and even to stories with `blocks`. Header and Footer
+  take paragraphs in this build (du7 is absent). Each specified story gets a part in section
+  order. An omitted kind inherits the preceding story. Display depends on titlePage and the
+  Document option `evenAndOddHeaderAndFooters`, which sets `settings.evenAndOddHeaders`.
+- TextRun children PageNumber.CURRENT, TOTAL_PAGES and TOTAL_PAGES_IN_SECTION produce
+  `kind: "field"` with field page, numPages or sectionPages and optional rPr. A formatted empty
+  anchor run precedes each field. G4's companion field API supplies a cached 1 until pagination.
+- Known differences (owner decisions 2026-12-31) include SectionType.NEXT_COLUMN because
+  G4 has no next-column break, and NumberFormat.CUSTOM because G4 only exposes built-in formats.
+  Both raise UNSUPPORTED_OPTION, as do lineNumbers, PageNumber.CURRENT_SECTION and unknown JS
+  options. Invalid JS shapes raise INVALID_VALUE. Rust reports InvalidPlan for inconsistent
+  columns or malformed values, ValueOutOfRange for bounded integers and UnsupportedInUnit for
+  unknown fields or kinds. The python-docx test reads two sections and all six story slots,
+  including first and even pages together, inherited stories and overrides.

@@ -51,10 +51,21 @@ export interface IParagraphOptions {
 }
 export class Paragraph { private readonly _brandParagraph: never; constructor(options: string | IParagraphOptions); }
 
+export const NumberFormat: Readonly<Record<string, string>>;
+export const PageNumber: Readonly<{ CURRENT: 'CURRENT'; TOTAL_PAGES: 'TOTAL_PAGES'; TOTAL_PAGES_IN_SECTION: 'TOTAL_PAGES_IN_SECTION'; CURRENT_SECTION: 'SECTION' }>;
+export class Header { private readonly _brandHeader: never; constructor(options?: { children: Paragraph[] }); }
+export class Footer { private readonly _brandFooter: never; constructor(options?: { children: Paragraph[] }); }
+export class Column { private readonly _brandColumn: never; constructor(options: { width: Measure; space?: Measure }); }
+
 export interface IDocumentOptions {
+  evenAndOddHeaderAndFooters?: boolean;
   sections: {
+    headers?: Partial<Record<'default' | 'first' | 'even', Header>>;
+    footers?: Partial<Record<'default' | 'first' | 'even', Footer>>;
     properties?: {
+      column?: { count?: number; space?: Measure; separate?: boolean; equalWidth?: boolean; children?: Column[] };
       page?: {
+        pageNumbers?: { start?: number; formatType?: string };
         size?: { width?: Measure; height?: Measure; orientation?: 'portrait' | 'landscape' };
         margin?: Partial<Record<'top' | 'right' | 'bottom' | 'left' | 'header' | 'footer' | 'gutter', Measure>>;
       };

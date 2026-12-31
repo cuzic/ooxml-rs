@@ -63,7 +63,7 @@ macro_rules! mirror {
         #[cfg_attr(test, derive(schemars::JsonSchema))]
         pub enum $name { $(#[serde(rename = $s)] $v),+ }
         impl $name {
-            fn docx(self) -> $target { match self { $(Self::$v => <$target>::$v),+ } }
+            pub(crate) fn docx(self) -> $target { match self { $(Self::$v => <$target>::$v),+ } }
         }
     };
 }
@@ -112,6 +112,7 @@ pub struct Plan {
     pub created: String,
     #[serde(default)]
     pub props: Props,
+    pub settings: Option<Settings>,
     pub sections: Vec<Section>,
 }
 
@@ -160,6 +161,10 @@ pub struct Section {
     pub page: Option<Page>,
     #[serde(rename = "type")]
     pub kind: Option<SectionType>,
+    pub columns: Option<Columns>,
+    pub page_numbers: Option<PageNumbers>,
+    pub headers: Option<Stories>,
+    pub footers: Option<Stories>,
     pub title_page: Option<bool>,
     pub blocks: Vec<Block>,
 }
@@ -232,7 +237,135 @@ pub struct Ind {
     pub hanging: Option<Twips>,
 }
 
+mirror!(NumberFormat => docx::NumberFormat {
+    Decimal = "decimal",
+    UpperRoman = "upperRoman",
+    LowerRoman = "lowerRoman",
+    UpperLetter = "upperLetter",
+    LowerLetter = "lowerLetter",
+    Ordinal = "ordinal",
+    CardinalText = "cardinalText",
+    OrdinalText = "ordinalText",
+    Hex = "hex",
+    Chicago = "chicago",
+    IdeographDigital = "ideographDigital",
+    JapaneseCounting = "japaneseCounting",
+    Aiueo = "aiueo",
+    Iroha = "iroha",
+    DecimalFullWidth = "decimalFullWidth",
+    DecimalHalfWidth = "decimalHalfWidth",
+    JapaneseLegal = "japaneseLegal",
+    JapaneseDigitalTenThousand = "japaneseDigitalTenThousand",
+    DecimalEnclosedCircle = "decimalEnclosedCircle",
+    DecimalFullWidth2 = "decimalFullWidth2",
+    AiueoFullWidth = "aiueoFullWidth",
+    IrohaFullWidth = "irohaFullWidth",
+    DecimalZero = "decimalZero",
+    Bullet = "bullet",
+    Ganada = "ganada",
+    Chosung = "chosung",
+    DecimalEnclosedFullstop = "decimalEnclosedFullstop",
+    DecimalEnclosedParen = "decimalEnclosedParen",
+    DecimalEnclosedCircleChinese = "decimalEnclosedCircleChinese",
+    IdeographEnclosedCircle = "ideographEnclosedCircle",
+    IdeographTraditional = "ideographTraditional",
+    IdeographZodiac = "ideographZodiac",
+    IdeographZodiacTraditional = "ideographZodiacTraditional",
+    TaiwaneseCounting = "taiwaneseCounting",
+    IdeographLegalTraditional = "ideographLegalTraditional",
+    TaiwaneseCountingThousand = "taiwaneseCountingThousand",
+    TaiwaneseDigital = "taiwaneseDigital",
+    ChineseCounting = "chineseCounting",
+    ChineseLegalSimplified = "chineseLegalSimplified",
+    ChineseCountingThousand = "chineseCountingThousand",
+    KoreanDigital = "koreanDigital",
+    KoreanCounting = "koreanCounting",
+    KoreanLegal = "koreanLegal",
+    KoreanDigital2 = "koreanDigital2",
+    VietnameseCounting = "vietnameseCounting",
+    RussianLower = "russianLower",
+    RussianUpper = "russianUpper",
+    None = "none",
+    NumberInDash = "numberInDash",
+    Hebrew1 = "hebrew1",
+    Hebrew2 = "hebrew2",
+    ArabicAlpha = "arabicAlpha",
+    ArabicAbjad = "arabicAbjad",
+    HindiVowels = "hindiVowels",
+    HindiConsonants = "hindiConsonants",
+    HindiNumbers = "hindiNumbers",
+    HindiCounting = "hindiCounting",
+    ThaiLetters = "thaiLetters",
+    ThaiNumbers = "thaiNumbers",
+    ThaiCounting = "thaiCounting",
+    BahtText = "bahtText",
+    DollarText = "dollarText",
+});
+mirror!(PageField => docx::FieldSpec {
+    Page = "page", NumPages = "numPages", SectionPages = "sectionPages",
+});
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Settings {
+    pub even_and_odd_headers: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Stories {
+    pub default: Option<Story>,
+    pub first: Option<Story>,
+    pub even: Option<Story>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Story {
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct PageNumbers {
+    pub start: Option<Number<0, 4294967295>>,
+    pub fmt: Option<NumberFormat>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Columns {
+    pub count: Number<1, 65535>,
+    pub space: Option<Twips>,
+    pub separate: Option<bool>,
+    pub equal_width: Option<bool>,
+    #[serde(default)]
+    pub children: Vec<Column>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Column {
+    pub width: Twips,
+    pub space: Option<Twips>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Field {
+    pub field: PageField,
+    pub r_pr: Option<RPr>,
+}
+
 pub enum Inline {
+    Field(Field),
     Run(Run),
     Break(Break),
     Tab(Tab),
@@ -270,8 +403,9 @@ impl<'de> Deserialize<'de> for Block {
 
 impl<'de> Deserialize<'de> for Inline {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let (kind, value) = tagged(Value::deserialize(d)?, &["run", "break", "tab"])?;
+        let (kind, value) = tagged(Value::deserialize(d)?, &["run", "break", "tab", "field"])?;
         match kind.as_str() {
+            "field" => decode(value).map(Inline::Field),
             "run" => decode(value).map(Inline::Run),
             "break" => decode(value).map(Inline::Break),
             _ => decode(value).map(Inline::Tab),
@@ -293,7 +427,7 @@ mod schema_of_tagged {
     #[derive(JsonSchema)]
     #[serde(tag = "kind", rename_all = "camelCase")]
     #[allow(dead_code)]
-    enum InlineSchema { Run(Run), Break(Break), Tab(Tab) }
+    enum InlineSchema { Field(Field), Run(Run), Break(Break), Tab(Tab) }
 
     impl JsonSchema for Block {
         fn schema_name() -> Cow<'static, str> { "Block".into() }
@@ -361,16 +495,16 @@ fn pointer(path: &str, key: &str) -> String {
 /// Fields and kinds the ADR §1 sketch has that a later unit adds (spec: refused
 /// with `UnsupportedInUnit` until then). Any other unknown field or kind is refused the same way.
 const LATER_FIELDS: &[&str] = &[
-    "settings", "styles", "abstractNums", "nums", "footnotes", "columns", "pageNumbers", "headers",
-    "footers", "numbering", "border", "shading", "tabs",
+    "styles", "abstractNums", "nums", "footnotes",
+    "numbering", "border", "shading", "tabs",
 ];
-const LATER_KINDS: &[&str] = &["table", "toc", "image", "hyperlink", "bookmark", "field", "footnoteRef"];
+const LATER_KINDS: &[&str] = &["table", "toc", "image", "hyperlink", "bookmark", "footnoteRef"];
 
 /// Fields whose value must be a JSON string. Derived enum decoders would also
 /// take `{"left": null}`.
-const STRING_FIELDS: &[&str] = &["jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind"];
+const STRING_FIELDS: &[&str] = &["fmt", "field", "jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind"];
 /// The only arrays of the wire format; derived struct decoders would otherwise take positional ones.
-const ARRAY_FIELDS: &[&str] = &["sections", "blocks", "inlines"];
+const ARRAY_FIELDS: &[&str] = &["sections", "blocks", "inlines", "children"];
 
 /// Later-unit fields and kinds anywhere in the plan, before any shape check
 /// (a `nums: []` is unsupported, not a misplaced array).
@@ -589,6 +723,12 @@ impl Paragraph {
         for (i, inline) in self.inlines.iter().enumerate() {
             let at = format!("{path}/inlines/{i}");
             runs.push(match inline {
+                // Temporary formatted anchor, emptied before inserting the field.
+                Inline::Field(field) => docx::NewRun {
+                    pieces: vec![docx::RunPiece::Text(" ".into())],
+                    format: field.r_pr.as_ref().map(|r| r.format(&format!("{at}/rPr"))).transpose()?.unwrap_or_default(),
+                    ..Default::default()
+                },
                 Inline::Run(run) => {
                     if run.text.is_empty() {
                         return Err(invalid(&format!("{at}/text"), "expected non-empty text"));
@@ -616,6 +756,26 @@ impl Section {
             title_page: prop(self.title_page),
             ..Default::default()
         };
+        if let Some(n) = &self.page_numbers {
+            f.page_numbering.start = prop(n.start.map(|v| v.0 as u32));
+            f.page_numbering.format = prop(n.fmt.map(NumberFormat::docx));
+        }
+        if let Some(c) = &self.columns {
+            let equal_width = c.equal_width.unwrap_or(c.children.is_empty());
+            let expected = if equal_width { 0 } else { c.count.0 as usize };
+            if c.children.len() != expected || expected > 45 {
+                return Err(invalid(&format!("{path}/columns/children"), "expected up to 45 explicit widths, one per unequal column"));
+            }
+            f.columns = docx::Prop::Set(docx::Columns {
+                count: c.count.0 as u16,
+                space: c.space.map(|v| v.0 as u32),
+                separator: c.separate.unwrap_or(false),
+                equal_width,
+                widths: c.children.iter().map(|v| docx::Column {
+                    width: v.width.0 as u32, space: v.space.map(|n| n.0 as u32),
+                }).collect(),
+            });
+        }
         if let Some(page) = &self.page {
             match (page.w, page.h, page.orient) {
                 (Some(w), Some(h), orient) => {
