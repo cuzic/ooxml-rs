@@ -346,7 +346,7 @@ test('styles resolve factory defaults, shallow overrides and final ids before na
     default: { heading1: { paragraph: { keepNext: true } }, heading2: { run: { italics: true } },
       heading3: { run: { size: 30 } }, document: { run: { size: '12pt' } } },
     paragraphStyles: [{ id: 'Heading3', name: 'Normal' }, { id: 'Heading3', name: 'Final', run: { bold: true } },
-      { id: 'Entry', name: 'TOC 2', next: 'Normal', link: 'C', quickFormat: false, paragraph: { indent: { left: '1in' } } }],
+      { id: 'Entry', name: 'toc 2', next: 'Normal', link: 'C', quickFormat: false, paragraph: { indent: { left: '1in' } } }],
     characterStyles: [{ id: 'C', name: 'Glyph', basedOn: 'DefaultParagraphFont', link: 'Entry', run: { color: '#456789' } }],
   };
   const plan = toPlan(one([], { styles }), created);
@@ -361,10 +361,18 @@ test('styles resolve factory defaults, shallow overrides and final ids before na
   assert.equal(byId.TOC3.pPr.ind.left, 480);
   assert.equal(byId.TOC2, undefined);
   assert.deepEqual(remove, ['TOC2']);
-  assert.deepEqual(add[0], { type: 'paragraph', id: 'Entry', name: 'TOC 2', next: 'Normal', link: 'C',
+  assert.deepEqual(add[0], { type: 'paragraph', id: 'Entry', name: 'toc 2', next: 'Normal', link: 'C',
     quickFormat: false, pPr: { ind: { left: 1440 } } });
   assert.equal(add[1].basedOn, 'DefaultParagraphFont');
   assert.equal(add[1].rPr.color, '456789');
+});
+
+test('rule (a) compares names exactly; empty name falls back to the id', () => {
+  // styles.ts:188-191: `TOC 2` is not `toc 2`, so TOC2 stays and the folded names collide.
+  refused(() => one([], { styles: { paragraphStyles: [{ id: 'Entry', name: 'TOC 2' }] } }),
+    'DUPLICATE_STYLE_NAME', 'styles.paragraphStyles[0].name');
+  const add = plan(one([], { styles: { paragraphStyles: [{ id: 'Blank', name: '' }] } })).styles.add;
+  assert.equal(add[0].name, 'Blank');
 });
 
 test('default ids stay replacements, TOC exceptions are paragraph-only and invalid options have paths', () => {

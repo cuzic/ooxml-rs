@@ -344,7 +344,7 @@ function normalizeStyles(input) {
   function put(id, style, path) {
     check(typeof id === 'string' && id.trim(), api, path + '.id', id);
     const { run, paragraph, ...entry } = style;
-    if (entry.name === undefined) entry.name = id;
+    if (!entry.name) entry.name = id;
     for (const k of ['name', 'basedOn', 'next', 'link']) text(entry[k], api, path + '.' + k);
     // src/file/styles/style/style.ts:171-183. Empty overrides clear inherited references.
     if (!entry.basedOn || entry.basedOn === id) delete entry.basedOn;
@@ -383,7 +383,7 @@ function normalizeStyles(input) {
   // stay on the blank's ids: style constructors expose no default attribute.
   for (const [id, { value }] of changed) {
     if (/^TOC[1-9]$/.test(id) && !explicit.has(id)) continue;
-    const match = /^toc ([1-9])$/i.exec(value.name);
+    const match = /^toc ([1-9])$/.exec(value.name);
     if (value.type === 'paragraph' && match && !explicit.has('TOC' + match[1])) {
       const toc = 'TOC' + match[1];
       if (names.delete(toc)) plan.remove.push(toc);

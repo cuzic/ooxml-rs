@@ -209,10 +209,12 @@ fn apply_styles(doc: &mut Document, styles: &plan::Styles) -> Result<()> {
         };
         let name = format!("toc {level}");
         if !styles.add.iter().chain(&styles.replace).any(|s| matches!(s.kind, plan::StyleType::Paragraph)
-            && s.id != *id && s.name.eq_ignore_ascii_case(&name)) {
+            && s.id != *id && s.name == name) {
             return Err(error("InvalidPlan", &path, "missing replacement TOC paragraph style"));
         }
-        ids.insert(id);
+        if !ids.insert(id) {
+            return Err(error("InvalidPlan", &path, "duplicate style operation"));
+        }
         at(doc.remove_style(id), &path)?;
     }
 
