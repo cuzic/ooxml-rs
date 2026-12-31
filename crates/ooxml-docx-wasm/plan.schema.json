@@ -17,6 +17,19 @@
     "created": {
       "type": "string"
     },
+    "endnotes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Note"
+      }
+    },
+    "footnotes": {
+      "description": "Notes by key (ADR-0038 §1); a body reference names one by `key`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Note"
+      }
+    },
     "props": {
       "$ref": "#/$defs/Props"
     },
@@ -255,6 +268,42 @@
           "required": [
             "kind"
           ]
+        },
+        {
+          "description": "A reference to a note of the same kind.",
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "footnoteRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key"
+          ]
+        },
+        {
+          "description": "A reference to a note of the same kind.",
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "endnoteRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key"
+          ]
         }
       ]
     },
@@ -310,6 +359,26 @@
         "header",
         "footer",
         "gutter"
+      ]
+    },
+    "Note": {
+      "description": "A note's content: paragraphs only in this unit.",
+      "type": "object",
+      "properties": {
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Block"
+          }
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "blocks"
       ]
     },
     "Number_0_31680": {

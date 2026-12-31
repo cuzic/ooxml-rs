@@ -3,6 +3,8 @@ export const contracts = {
   "classes": {
     "Document": [
       "sections",
+      "footnotes",
+      "endnotes",
       "title",
       "subject",
       "creator",
@@ -10,6 +12,8 @@ export const contracts = {
       "description",
       "lastModifiedBy"
     ],
+    "EndnoteReferenceRun": [],
+    "FootnoteReferenceRun": [],
     "PageBreak": [],
     "Paragraph": [
       "text",
@@ -39,6 +43,12 @@ export const contracts = {
     ]
   },
   "nested": {
+    "Document.footnotes": [
+      "children"
+    ],
+    "Document.endnotes": [
+      "children"
+    ],
     "section": [
       "properties",
       "children"

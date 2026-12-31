@@ -286,8 +286,8 @@ fn later_unit_payloads_are_unsupported_not_malformed() {
     p["nums"] = json!([]);
     refused(&p, "UnsupportedInUnit", "/nums");
     let mut p = empty();
-    p["footnotes"] = json!([]);
-    refused(&p, "UnsupportedInUnit", "/footnotes");
+    p["styles"] = json!({});
+    refused(&p, "UnsupportedInUnit", "/styles");
     refused(
         &with_blocks(json!([{"kind":"table","rows":[{"cells":[]}]}])),
         "UnsupportedInUnit",
@@ -404,4 +404,63 @@ fn version_is_checked_before_unknown_fields() {
     plan["version"] = json!(2);
     plan["styles"] = json!({});
     refused(&plan, "UnsupportedVersion", "/version");
+}
+
+fn notes_plan(footnotes: Value, endnotes: Value, inlines: Value) -> Value {
+    let mut p = with_blocks(json!([para(json!(null), inlines)]));
+    p["footnotes"] = footnotes;
+    p["endnotes"] = endnotes;
+    p
+}
+
+fn note(key: &str, text: &str) -> Value {
+    json!({"key":key,"blocks":[para(json!({"jc":"right"}), json!([run(text, json!({"b":true}))]))]})
+}
+
+#[test]
+fn notes_are_written_where_they_are_referenced() {
+    let plan = notes_plan(
+        json!([note("7", "first"), note("2", "second")]),
+        json!([note("1", "end")]),
+        json!([run("a", json!(null)), {"kind":"footnoteRef","key":"2"}, run("b", json!(null)), {"kind":"endnoteRef","key":"1"},
+               {"kind":"footnoteRef","key":"7"}, run("c", json!(null))]),
+    );
+    let out = make(&plan);
+    assert_eq!(out, make(&plan), "deterministic");
+    let b = body(&out);
+    // runs and references keep the plan order; ids are Rust's, in reference order
+    let at = |s: &str| b.find(s).unwrap_or_else(|| panic!("{s} in {b}"));
+    assert!(at("<w:t>a</w:t>") < at("w:footnoteReference w:id=\"1\"") && at("w:footnoteReference w:id=\"1\"") < at("<w:t>b</w:t>"));
+    assert!(at("<w:t>b</w:t>") < at("w:endnoteReference w:id=\"1\"") && at("w:endnoteReference w:id=\"1\"") < at("w:footnoteReference w:id=\"2\""));
+    assert!(at("w:footnoteReference w:id=\"2\"") < at("<w:t>c</w:t>"));
+    let foot = part(&out, "word/footnotes.xml");
+    assert!(foot.contains("<w:footnoteRef/>") && foot.contains("<w:t>second</w:t>") && foot.contains("<w:t>first</w:t>"), "{foot}");
+    assert!(foot.find("second").unwrap() < foot.find("first").unwrap(), "id 1 is the first reference: {foot}");
+    assert!(foot.contains("<w:jc w:val=\"right\"/>"), "{foot}");
+    assert!(part(&out, "word/endnotes.xml").contains("<w:t>end</w:t>"));
+    assert_eq!(inspect(&out).unwrap().footnote_count, 2);
+}
+
+#[test]
+fn note_refusals() {
+    let r = |t: &str| json!({"kind":"footnoteRef","key":t});
+    // a reference to a note nobody defined
+    refused(&notes_plan(json!([]), json!([]), json!([r("9")])), "UnknownFootnote", "/sections/0/blocks/0/inlines/0");
+    refused(&notes_plan(json!([]), json!([]), json!([{"kind":"endnoteRef","key":"9"}])), "UnknownEndnote", "/sections/0/blocks/0/inlines/0");
+    // a footnote key does not name an endnote
+    refused(&notes_plan(json!([note("1", "x")]), json!([]), json!([{"kind":"endnoteRef","key":"1"}])), "UnknownEndnote", "/sections/0/blocks/0/inlines/0");
+    // ooxml-docx writes a note with its one reference
+    refused(&notes_plan(json!([note("1", "x")]), json!([]), json!([r("1"), r("1")])), "UnsupportedInUnit", "/sections/0/blocks/0/inlines/1");
+    refused(&notes_plan(json!([note("1", "x")]), json!([]), json!([])), "UnsupportedInUnit", "/footnotes/0");
+    refused(&notes_plan(json!([note("1", "x"), note("1", "y")]), json!([]), json!([r("1")])), "InvalidPlan", "/footnotes/1/key");
+    refused(&notes_plan(json!([{"key":"1","blocks":[]}]), json!([]), json!([r("1")])), "UnsupportedInUnit", "/footnotes/0/blocks");
+    // no note inside a note
+    let inner = json!({"key":"1","blocks":[para(json!(null), json!([r("1")]))]});
+    refused(&notes_plan(json!([inner]), json!([]), json!([r("1")])), "UnsupportedInUnit", "/footnotes/0/blocks/0/inlines/0");
+    // content errors name the note
+    let bad = json!({"key":"1","blocks":[{"kind":"paragraph","style":"NoSuchStyle","inlines":[]}]});
+    refused(&notes_plan(json!([bad]), json!([]), json!([r("1")])), "UnknownStyle", "/footnotes/0/blocks");
+    refused(&notes_plan(json!([{"key":1,"blocks":[]}]), json!([]), json!([])), "InvalidPlan", "/footnotes/0/key");
+    refused(&notes_plan(json!({}), json!([]), json!([])), "InvalidPlan", "/footnotes");
+    refused(&notes_plan(json!([{"key":"1","blocks":[],"x":1}]), json!([]), json!([])), "UnsupportedInUnit", "/footnotes/0/x");
 }

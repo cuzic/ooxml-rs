@@ -1,5 +1,5 @@
 import { DocxJSCompatError, ENUMS } from './contract.mjs';
-import { convertInchesToTwip, convertMillimetersToTwip, document, paragraph, record, textRun } from './normalize.mjs';
+import { convertInchesToTwip, convertMillimetersToTwip, document, noteReferenceRun, paragraph, record, textRun } from './normalize.mjs';
 
 export { DocxJSCompatError, convertInchesToTwip, convertMillimetersToTwip };
 export const { HeadingLevel, AlignmentType, UnderlineType, LineRuleType, HighlightColor, PageOrientation, SectionType } = ENUMS;
@@ -17,6 +17,14 @@ export class Tab {
 // src/file/paragraph/formatting/break.ts:65-70
 export class PageBreak {
   constructor() { record(this, { kind: 'runs', inlines: [{ kind: 'break', type: 'page' }] }); }
+}
+
+// src/file/footnotes/footnote/run/reference-run.ts:39 and src/file/endnotes/endnote/run/reference-run.ts
+export class FootnoteReferenceRun {
+  constructor(id) { record(this, noteReferenceRun(id, false)); }
+}
+export class EndnoteReferenceRun {
+  constructor(id) { record(this, noteReferenceRun(id, true)); }
 }
 
 export class Paragraph {

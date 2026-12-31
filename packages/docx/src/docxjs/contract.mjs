@@ -18,7 +18,9 @@ const margin = ['top', 'right', 'bottom', 'left', 'header', 'footer', 'gutter'];
 
 // Keys are the option objects a class reads; a value is the list of option keys it accepts.
 export const CONTRACTS = {
-  Document: ['sections', 'title', 'subject', 'creator', 'keywords', 'description', 'lastModifiedBy'],
+  Document: ['sections', 'footnotes', 'endnotes', 'title', 'subject', 'creator', 'keywords', 'description', 'lastModifiedBy'],
+  'Document.footnotes': ['children'],
+  'Document.endnotes': ['children'],
   section: ['properties', 'children'],
   'section.properties': ['page', 'type', 'titlePage'],
   'section.properties.page': ['size', 'margin'],
@@ -32,6 +34,8 @@ export const CONTRACTS = {
   'TextRun.font': ['ascii', 'hAnsi', 'eastAsia', 'cs'],
   Tab: [],
   PageBreak: [],
+  FootnoteReferenceRun: [],
+  EndnoteReferenceRun: [],
 };
 
 // Every member of upstream's enum constants (src/file/...), exported as upstream does so that

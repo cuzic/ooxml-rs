@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   AlignmentType, convertInchesToTwip, convertMillimetersToTwip, Document, DocxJSCompatError, HeadingLevel,
-  PageBreak, Paragraph, Tab, TextRun, UnderlineType, PageOrientation, LineRuleType, SectionType,
+  EndnoteReferenceRun, FootnoteReferenceRun, PageBreak, Paragraph, Tab, TextRun, UnderlineType, PageOrientation, LineRuleType, SectionType,
 } from '../src/docxjs/index.mjs';
 import { toPlan } from '../src/docxjs/normalize.mjs';
 import { CONTRACTS, ENUMS } from '../src/docxjs/contract.mjs';
@@ -261,7 +261,7 @@ test('options outside the contract are UNSUPPORTED_OPTION and record nothing (AD
 
 test('every contracted option is accepted and every other key refused', () => {
   const ok = {
-    Document: { title: 't', subject: 's', creator: 'c', keywords: 'k', description: 'd', lastModifiedBy: 'l', sections: [{ children: [] }] },
+    Document: { title: 't', subject: 's', creator: 'c', keywords: 'k', description: 'd', lastModifiedBy: 'l', sections: [{ children: [] }], footnotes: {}, endnotes: {} },
     Paragraph: { text: 'x', children: [], heading: 'Heading1', style: 's', alignment: 'left', spacing: {}, indent: {}, keepNext: true, keepLines: true, pageBreakBefore: true },
     TextRun: { text: 'x', children: ['x'], break: 1, bold: true, italics: true, underline: {}, strike: true, color: 'auto', size: 2, font: 'F', highlight: 'red' },
   };
@@ -339,4 +339,68 @@ test('m4: values upstream accepts through JS coercion are accepted', () => {
   assert.deepEqual([page({ orientation: null }).orient, page({ orientation: null }).w], ['portrait', 11906]);
   // still refused (known differences): upstream writes a val-less `w:b` for null
   refused(() => new TextRun({ text: 'x', bold: null }), 'INVALID_VALUE', 'bold');
+});
+
+// ---- du11: FootnoteReferenceRun, EndnoteReferenceRun, footnotes, endnotes
+const para = (...children) => new Paragraph({ children });
+const withNotes = (children, extra) => plan(new Document({ sections: [{ children }], ...extra }));
+
+test('du11: notes and references reach the plan, keys in for...in order (file.ts:340-352)', () => {
+  const p = withNotes(
+    [para(new TextRun('a'), new FootnoteReferenceRun(10), new EndnoteReferenceRun(1), new FootnoteReferenceRun(2))],
+    { footnotes: { 10: { children: [new Paragraph('ten')] }, 2: { children: [new Paragraph({ text: 'two', alignment: 'right' }), new Paragraph('more')] } }, endnotes: { 1: { children: [new Paragraph('end')] } } },
+  );
+  assert.deepEqual(p.sections[0].blocks[0].inlines.map(i => [i.kind, i.key]),
+    [['run'], ['footnoteRef', '10'], ['endnoteRef', '1'], ['footnoteRef', '2']].map(([k, key]) => [k, key]));
+  // integer keys ascend, as for...in does; a note's paragraphs are plan blocks
+  assert.deepEqual(p.footnotes.map(n => [n.key, n.blocks.length]), [['2', 2], ['10', 1]]);
+  assert.equal(p.footnotes[0].blocks[0].pPr.jc, 'right');
+  assert.deepEqual(p.endnotes, [{ key: '1', blocks: [{ kind: 'paragraph', inlines: [{ kind: 'run', text: 'end' }] }] }]);
+  // a document without notes has no note fields
+  assert.ok(!('footnotes' in plan(one([new Paragraph('x')]))) && !('endnotes' in plan(one([new Paragraph('x')]))));
+  // a note's breaks are expanded like the body's
+  const b = withNotes([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [new Paragraph({ children: [new TextRun({ text: 'x', break: 2 })] })] } } });
+  assert.equal(b.footnotes[0].blocks[0].inlines.filter(i => i.kind === 'break').length, 2);
+});
+
+test('du11: UNKNOWN_FOOTNOTE / UNKNOWN_ENDNOTE for a reference with no note (upstream writes a dangling id)', () => {
+  refused(() => one([para(new FootnoteReferenceRun(3))]), 'UNKNOWN_FOOTNOTE', 'sections[0].children[0]');
+  refused(() => one([para(new EndnoteReferenceRun(3))]), 'UNKNOWN_ENDNOTE', 'sections[0].children[0]');
+  // the two kinds have their own ids
+  refused(() => one([para(new EndnoteReferenceRun(1))], { footnotes: { 1: { children: [new Paragraph('x')] } } }), 'UNKNOWN_ENDNOTE');
+  assert.throws(() => one([para(new FootnoteReferenceRun(3))]), e => e.value === 3);
+});
+
+test('du11: what ooxml-docx cannot write is refused, never dropped', () => {
+  const note = { children: [new Paragraph('x')] };
+  // a note nobody references, and one referenced twice (a note is written with its one reference)
+  refused(() => one([para(new TextRun('a'))], { footnotes: { 1: note } }), 'UNSUPPORTED_OPTION', 'footnotes.1');
+  refused(() => one([], { endnotes: { 1: note } }), 'UNSUPPORTED_OPTION', 'endnotes.1');
+  refused(() => one([para(new FootnoteReferenceRun(1)), para(new FootnoteReferenceRun(1))], { footnotes: { 1: note } }), 'UNSUPPORTED_OPTION', 'sections[0].children[1]');
+  const ref = new FootnoteReferenceRun(1);
+  refused(() => one([para(ref, ref)], { footnotes: { 1: note } }), 'UNSUPPORTED_OPTION', 'sections[0].children[0]');
+  // an object in place of the id: a note the run brings along (reference-run.ts:44-52)
+  refused(() => new FootnoteReferenceRun({ children: [new Paragraph('x')] }), 'UNSUPPORTED_OPTION', 'id');
+  refused(() => new EndnoteReferenceRun({ children: [] }), 'UNSUPPORTED_OPTION', 'id');
+  // empty note, a note in a note, a table-like child, bad content options
+  refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [] } } }), 'UNSUPPORTED_OPTION', 'footnotes.1.children');
+  refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [{ not: 'a paragraph' }] } } }), 'UNSUPPORTED_OPTION', 'footnotes.1.children[0]');
+  refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [para(new FootnoteReferenceRun(1))] } } }), 'UNSUPPORTED_OPTION', 'footnotes.1.children[0]');
+  refused(() => one([], { footnotes: { 1: { children: [], extra: 1 } } }), 'UNSUPPORTED_OPTION', 'footnotes.1.extra');
+  refused(() => one([], { footnotes: { 1: { } } }), 'INVALID_VALUE', 'footnotes.1.children');
+  refused(() => one([], { footnotes: [] }), 'INVALID_VALUE', 'footnotes');
+  refused(() => one([], { endnotes: 'x' }), 'INVALID_VALUE', 'endnotes');
+});
+
+test('du11: ids are positive 32-bit integers (0 and -1 are the separators)', () => {
+  for (const id of [0, -1, 1.5, NaN, '1', undefined, null, 2 ** 31]) {
+    refused(() => new FootnoteReferenceRun(id), 'INVALID_VALUE', 'id');
+    refused(() => new EndnoteReferenceRun(id), 'INVALID_VALUE', 'id');
+  }
+  for (const key of ['0', '-1', '1.5', 'x', '']) {
+    refused(() => one([], { footnotes: { [key]: { children: [new Paragraph('x')] } } }), 'INVALID_VALUE', 'footnotes.' + key);
+  }
+  // "1" and "01" are one w:id
+  refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [new Paragraph('x')] }, '01': { children: [new Paragraph('y')] } } }), 'INVALID_VALUE', 'footnotes.01');
+  new FootnoteReferenceRun(2 ** 31 - 1);
 });

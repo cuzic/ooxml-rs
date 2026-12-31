@@ -221,6 +221,78 @@ function sectionProperties(input, api) {
   return section;
 }
 
+// src/file/footnotes/footnote/run/reference-run.ts:39-52 (FootnoteReferenceRun) and
+// src/file/endnotes/endnote/run/reference-run.ts (EndnoteReferenceRun): a number is the note's id, an object is a
+// note the run brings with it (`NoteContent`), which ooxml-docx cannot write (refused, not dropped).
+// Ids 0 and -1 are the separators; the id is a w:id (ST_DecimalNumber, here 32-bit).
+const MAX_NOTE_ID = 2_147_483_647;
+function noteId(id, api, key) {
+  if (id !== null && typeof id === 'object') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, key, id);
+  check(Number.isInteger(id) && id >= 1 && id <= MAX_NOTE_ID, api, key, id);
+  return id;
+}
+export const noteReferenceRun = (id, endnote) => {
+  const api = endnote ? 'EndnoteReferenceRun' : 'FootnoteReferenceRun';
+  return { kind: 'runs', inlines: [{ kind: endnote ? 'endnoteRef' : 'footnoteRef', key: String(noteId(id, api, 'id')) }] };
+};
+
+const NOTE_REFS = { footnoteRef: ['footnotes', 'UNKNOWN_FOOTNOTE'], endnoteRef: ['endnotes', 'UNKNOWN_ENDNOTE'] };
+
+// src/file/file.ts:340-352: `for (const key in options.footnotes)` makes a note of `parseFloat(key)` with the
+// content's children; the first paragraph gets the number (footnote.ts withNoteMark, note-paragraph.ts:37-44).
+// Written in key order (the order of for...in), whether referenced or not.
+function notes(input, api, name) {
+  if (input === undefined) return [];
+  const o = input;
+  check(o && typeof o === 'object' && !Array.isArray(o), api, name, input);
+  const proto = Object.getPrototypeOf(o);
+  check(proto === Object.prototype || proto === null, api, name, input);
+  const seen = new Set();
+  const out = [];
+  for (const key of Object.keys(o)) {
+    const at = name + '.' + key;
+    const id = parseFloat(key);
+    check(Number.isInteger(id) && id >= 1 && id <= MAX_NOTE_ID, api, at, key);
+    check(!seen.has(id), api, at, key); // "1" and "01" are the same w:id
+    seen.add(id);
+    const content = options(api, o[key], 'Document.' + name, at + '.');
+    check(Array.isArray(content.children), api, at + '.children', content.children);
+    // An empty note has no paragraph to hold the number; ooxml-docx refuses it too.
+    if (content.children.length === 0) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, at + '.children', content.children);
+    const blocks = content.children.map((child, i) => {
+      const rec = records.get(child);
+      if (rec?.kind !== 'paragraph') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, at + '.children[' + i + ']', child);
+      // Word has no note inside a note.
+      if (rec.inlines.some(n => n.kind in NOTE_REFS)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, at + '.children[' + i + ']', child);
+      return rec;
+    });
+    out.push({ key: String(id), blocks });
+  }
+  return out;
+}
+
+// A reference needs its note (upstream writes a dangling w:id; Word then drops the run), and ooxml-docx writes a note
+// with its one reference, so a note is referenced once and a note nobody references is refused.
+function checkReferences(blocks, noteLists, api) {
+  const used = { footnotes: new Set(), endnotes: new Set() };
+  blocks.forEach((b, i) => {
+    for (const n of b.inlines) {
+      const ref = NOTE_REFS[n.kind];
+      if (!ref) continue;
+      const [name, code] = ref;
+      const option = 'sections[0].children[' + i + ']';
+      if (!noteLists[name].some(x => x.key === n.key)) throw new DocxJSCompatError(code, api, option, Number(n.key));
+      if (used[name].has(n.key)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, option, Number(n.key));
+      used[name].add(n.key);
+    }
+  });
+  for (const name of ['footnotes', 'endnotes']) {
+    for (const note of noteLists[name]) {
+      if (!used[name].has(note.key)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, name + '.' + note.key, note);
+    }
+  }
+}
+
 const text = (val, api, key) => (val === undefined ? undefined : check(typeof val === 'string', api, key, val));
 
 export function document(input) {
@@ -244,7 +316,9 @@ export function document(input) {
     if (v !== '') props[k] = v;
   }
   for (const k of ['title', 'subject', 'keywords', 'description']) if (o[k] != null) { const v = text(o[k], api, k); if (v !== '') props[k] = v; }
-  return { props, section: { ...sectionProperties(s.properties, api), blocks } };
+  const noteLists = { footnotes: notes(o.footnotes, api, 'footnotes'), endnotes: notes(o.endnotes, api, 'endnotes') };
+  checkReferences(blocks, noteLists, api);
+  return { props, section: { ...sectionProperties(s.properties, api), blocks }, ...noteLists };
 }
 
 // Sums the break counts (a reused run counts every time) before any break object exists.
@@ -262,9 +336,16 @@ export function countBreaks(blocks) {
 
 // The document plan (plan.schema.json). `created` is `YYYY-MM-DDTHH:MM:SSZ`, supplied by the Packer.
 export function toPlan(doc, created) {
-  const { props, section } = recordOf(doc, 'Document');
+  const { props, section, footnotes, endnotes } = recordOf(doc, 'Document');
+  // The limit is on the whole document, notes included.
+  countBreaks([...section.blocks, ...footnotes.flatMap(n => n.blocks), ...endnotes.flatMap(n => n.blocks)]);
   // m2: a copy, so changing the returned plan never changes the record behind the next toPlan
-  countBreaks(section.blocks);
-  const blocks = section.blocks.map(b => ({ ...b, inlines: b.inlines.flatMap(i => i.kind === 'breaks' ? Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' })) : [i]) }));
-  return structuredClone({ version: 1, base: null, created, props, sections: [{ ...section, blocks }] });
+  const expand = b => ({ ...b, inlines: b.inlines.flatMap(i => i.kind === 'breaks' ? Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' })) : [i]) });
+  const noteList = list => list.map(n => ({ key: n.key, blocks: n.blocks.map(expand) }));
+  return structuredClone({
+    version: 1, base: null, created, props,
+    ...(footnotes.length ? { footnotes: noteList(footnotes) } : {}),
+    ...(endnotes.length ? { endnotes: noteList(endnotes) } : {}),
+    sections: [{ ...section, blocks: section.blocks.map(expand) }],
+  });
 }

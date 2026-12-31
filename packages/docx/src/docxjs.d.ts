@@ -12,7 +12,7 @@ export function convertMillimetersToTwip(millimeters: number): number;
 export type Measure = number | `${number}` | `${number}${'mm' | 'cm' | 'in' | 'pt' | 'pc' | 'pi'}`;
 
 export class DocxJSCompatError extends Error {
-  code: 'UNSUPPORTED_OPTION' | 'INVALID_VALUE';
+  code: 'UNSUPPORTED_OPTION' | 'INVALID_VALUE' | 'UNKNOWN_FOOTNOTE' | 'UNKNOWN_ENDNOTE';
   api: string;
   option: string;
   value: unknown;
@@ -34,12 +34,15 @@ export interface ITextRunOptions {
   highlight?: string;
 }
 export class TextRun { private readonly _brandTextRun: never; constructor(options: string | ITextRunOptions); }
+/** The id of a note in `footnotes` / `endnotes` (an integer from 1). A note object in its place is refused (UNSUPPORTED_OPTION). */
+export class FootnoteReferenceRun { private readonly _brandFootnoteReferenceRun: never; constructor(id: number); }
+export class EndnoteReferenceRun { private readonly _brandEndnoteReferenceRun: never; constructor(id: number); }
 export class Tab { private readonly _brandTab: never; constructor(); }
 export class PageBreak { private readonly _brandPageBreak: never; constructor(); }
 
 export interface IParagraphOptions {
   text?: string;
-  children?: (TextRun | PageBreak)[];
+  children?: (TextRun | PageBreak | FootnoteReferenceRun | EndnoteReferenceRun)[];
   heading?: string;
   style?: string;
   alignment?: string;
@@ -63,6 +66,9 @@ export interface IDocumentOptions {
     };
     children: Paragraph[];
   }[];
+  /** Keyed by the id a reference names; each must be referenced once. Paragraphs only. */
+  footnotes?: Record<number, { children: Paragraph[] }>;
+  endnotes?: Record<number, { children: Paragraph[] }>;
   title?: string;
   subject?: string;
   creator?: string;

@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  AlignmentType, convertInchesToTwip, Document, DocxJSCompatError, HeadingLevel, Packer, PageOrientation, Paragraph, TextRun,
+  AlignmentType, convertInchesToTwip, Document, DocxJSCompatError, EndnoteReferenceRun, FootnoteReferenceRun, HeadingLevel, Packer,
+  PageOrientation, Paragraph, TextRun,
 } from '@ooxml-rs/docx/docxjs';
 
 const reader = fileURLToPath(new URL('./docxjs-readback.py', import.meta.url));
@@ -99,4 +100,45 @@ test('Packer refuses prettify and overrides with UNSUPPORTED_OPTION and the argu
     await assert.rejects(Packer[m](doc, undefined, [{ path: 'a', data: 'b' }]), e => e.code === 'UNSUPPORTED_OPTION' && e.option === 'overrides');
   }
   assert.throws(() => Packer.toStream(doc, true), e => e.code === 'UNSUPPORTED_OPTION' && e.option === 'prettify');
+});
+
+test('footnotes and endnotes: bodies and reference positions read back from the XML and python-docx', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const doc = new Document({
+    sections: [{ children: [
+      new Paragraph({ children: [new TextRun('Before'), new FootnoteReferenceRun(5), new TextRun(' middle'), new EndnoteReferenceRun(2), new TextRun(' after')] }),
+      new Paragraph({ children: [new FootnoteReferenceRun(1)] }),
+    ] }],
+    // keys ascend and reference ids follow the order of the references, whatever the keys are
+    footnotes: {
+      5: { children: [new Paragraph({ children: [new TextRun({ text: 'Five', bold: true })] }), new Paragraph('Five, second paragraph')] },
+      1: { children: [new Paragraph('One')] },
+    },
+    endnotes: { 2: { children: [new Paragraph({ text: 'Two', alignment: AlignmentType.RIGHT })] } },
+  });
+  const out = await readback(await Packer.toBuffer(doc), dir);
+  assert.deepEqual(out.paragraphs.map(p => p.refs), [
+    ['Before', ['footnote', '1'], ' middle', ['endnote', '1'], ' after'],
+    [['footnote', '2']],
+  ]);
+  // the note named by key 5 is the first reference, so it is w:id 1; the number's run starts its first paragraph
+  assert.deepEqual(out.footnotes, [
+    { id: '1', paragraphs: ['Five', 'Five, second paragraph'], mark: 1 },
+    { id: '2', paragraphs: ['One'], mark: 1 },
+  ]);
+  assert.deepEqual(out.endnotes, [{ id: '1', paragraphs: ['Two'], mark: 1 }]);
+  // not a body paragraph's text: python-docx's paragraph text has no note text in it
+  assert.deepEqual(out.paragraphs.map(p => p.text), ['Before middle after', '']);
+});
+
+test('a reference to a missing note is refused at the constructor; the Rust refusals carry code and path', async () => {
+  assert.throws(() => new Document({ sections: [{ children: [new Paragraph({ children: [new FootnoteReferenceRun(9)] })] }] }),
+    e => e instanceof DocxJSCompatError && e.code === 'UNKNOWN_FOOTNOTE');
+  // a note whose paragraph style the blank base lacks: Rust refuses, at the note
+  const bad = new Document({
+    sections: [{ children: [new Paragraph({ children: [new FootnoteReferenceRun(1)] })] }],
+    footnotes: { 1: { children: [new Paragraph({ text: 'x', style: 'NoSuchStyle' })] } },
+  });
+  await assert.rejects(Packer.toBuffer(bad), e => e.code === 'UnknownStyle' && e.path === '/footnotes/0/blocks');
 });

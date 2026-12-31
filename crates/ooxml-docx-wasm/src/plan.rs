@@ -112,7 +112,29 @@ pub struct Plan {
     pub created: String,
     #[serde(default)]
     pub props: Props,
+    /// Notes by key (ADR-0038 §1); a body reference names one by `key`.
+    #[serde(default)]
+    pub footnotes: Vec<Note>,
+    #[serde(default)]
+    pub endnotes: Vec<Note>,
     pub sections: Vec<Section>,
+}
+
+/// A note's content: paragraphs only in this unit.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Note {
+    pub key: String,
+    pub blocks: Vec<Block>,
+}
+
+/// A reference to a note of the same kind.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct NoteRef {
+    pub key: String,
 }
 
 #[cfg(test)]
@@ -236,6 +258,8 @@ pub enum Inline {
     Run(Run),
     Break(Break),
     Tab(Tab),
+    FootnoteRef(NoteRef),
+    EndnoteRef(NoteRef),
 }
 
 // `kind` is the tag of Block and Inline. serde's own internally tagged enums buffer the
@@ -270,10 +294,12 @@ impl<'de> Deserialize<'de> for Block {
 
 impl<'de> Deserialize<'de> for Inline {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let (kind, value) = tagged(Value::deserialize(d)?, &["run", "break", "tab"])?;
+        let (kind, value) = tagged(Value::deserialize(d)?, &["run", "break", "tab", "footnoteRef", "endnoteRef"])?;
         match kind.as_str() {
             "run" => decode(value).map(Inline::Run),
             "break" => decode(value).map(Inline::Break),
+            "footnoteRef" => decode(value).map(Inline::FootnoteRef),
+            "endnoteRef" => decode(value).map(Inline::EndnoteRef),
             _ => decode(value).map(Inline::Tab),
         }
     }
@@ -293,7 +319,7 @@ mod schema_of_tagged {
     #[derive(JsonSchema)]
     #[serde(tag = "kind", rename_all = "camelCase")]
     #[allow(dead_code)]
-    enum InlineSchema { Run(Run), Break(Break), Tab(Tab) }
+    enum InlineSchema { Run(Run), Break(Break), Tab(Tab), FootnoteRef(NoteRef), EndnoteRef(NoteRef) }
 
     impl JsonSchema for Block {
         fn schema_name() -> Cow<'static, str> { "Block".into() }
@@ -361,16 +387,16 @@ fn pointer(path: &str, key: &str) -> String {
 /// Fields and kinds the ADR §1 sketch has that a later unit adds (spec: refused
 /// with `UnsupportedInUnit` until then). Any other unknown field or kind is refused the same way.
 const LATER_FIELDS: &[&str] = &[
-    "settings", "styles", "abstractNums", "nums", "footnotes", "columns", "pageNumbers", "headers",
+    "settings", "styles", "abstractNums", "nums", "columns", "pageNumbers", "headers",
     "footers", "numbering", "border", "shading", "tabs",
 ];
-const LATER_KINDS: &[&str] = &["table", "toc", "image", "hyperlink", "bookmark", "field", "footnoteRef"];
+const LATER_KINDS: &[&str] = &["table", "toc", "image", "hyperlink", "bookmark", "field"];
 
 /// Fields whose value must be a JSON string. Derived enum decoders would also
 /// take `{"left": null}`.
 const STRING_FIELDS: &[&str] = &["jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind"];
 /// The only arrays of the wire format; derived struct decoders would otherwise take positional ones.
-const ARRAY_FIELDS: &[&str] = &["sections", "blocks", "inlines"];
+const ARRAY_FIELDS: &[&str] = &["sections", "blocks", "inlines", "footnotes", "endnotes"];
 
 /// Later-unit fields and kinds anywhere in the plan, before any shape check
 /// (a `nums: []` is unsupported, not a misplaced array).
@@ -583,9 +609,20 @@ impl PPr {
     }
 }
 
+/// A note reference found in a paragraph: how many runs precede it, and which note.
+pub struct RefAt<'a> {
+    pub runs_before: usize,
+    pub endnote: bool,
+    pub key: &'a str,
+    pub path: String,
+}
+
 impl Paragraph {
-    pub fn new_paragraph(&self, path: &str) -> Result<docx::NewParagraph> {
+    /// The paragraph without its note references (each other inline is exactly one run), and
+    /// where the references go.
+    pub fn new_paragraph(&self, path: &str) -> Result<(docx::NewParagraph, Vec<RefAt<'_>>)> {
         let mut runs = Vec::with_capacity(self.inlines.len());
+        let mut refs = Vec::new();
         for (i, inline) in self.inlines.iter().enumerate() {
             let at = format!("{path}/inlines/{i}");
             runs.push(match inline {
@@ -602,10 +639,14 @@ impl Paragraph {
                 }
                 Inline::Break(b) => docx::NewRun { pieces: vec![docx::RunPiece::Break(b.kind.docx())], ..Default::default() },
                 Inline::Tab(_) => docx::NewRun { pieces: vec![docx::RunPiece::Tab], ..Default::default() },
+                Inline::FootnoteRef(r) | Inline::EndnoteRef(r) => {
+                    refs.push(RefAt { runs_before: runs.len(), endnote: matches!(inline, Inline::EndnoteRef(_)), key: &r.key, path: at });
+                    continue;
+                }
             });
         }
         let format = self.p_pr.as_ref().map(|p| p.format(&format!("{path}/pPr"))).transpose()?;
-        Ok(docx::NewParagraph { style: self.style.clone(), format: format.unwrap_or_default(), runs })
+        Ok((docx::NewParagraph { style: self.style.clone(), format: format.unwrap_or_default(), runs }, refs))
     }
 }
 

@@ -165,7 +165,58 @@ pub fn inspect(bytes: &[u8]) -> Result<DocInfo> {
 /// Everything that can be refused without opening the document.
 struct Prepared {
     format: docx::SectionFormat,
-    paragraphs: Vec<(String, Option<String>, docx::NewParagraph)>,
+    paragraphs: Vec<Item>,
+    /// Notes by plan index, written where they are first referenced.
+    footnotes: Vec<NoteDef>,
+    endnotes: Vec<NoteDef>,
+}
+
+/// A body paragraph: its runs up to the first note reference, then each reference with the runs after it.
+struct Item {
+    path: String,
+    style: Option<String>,
+    head: docx::NewParagraph,
+    rest: Vec<(Slot, Vec<docx::NewRun>)>,
+}
+
+#[derive(Clone, Copy)]
+struct Slot {
+    endnote: bool,
+    index: usize,
+}
+
+struct NoteDef {
+    path: String,
+    blocks: Vec<docx::NewParagraph>,
+}
+
+/// One kind of note: the definitions, and the references to them in document order. A note is written
+/// where it is referenced (ooxml-docx has no way to write a note without its reference), so each must be
+/// referenced exactly once; the refusals are `UnknownFootnote`/`UnknownEndnote` and `UnsupportedInUnit`.
+fn prepare_notes(kind: &str, notes: &[plan::Note]) -> Result<Vec<NoteDef>> {
+    let mut seen = BTreeSet::new();
+    let mut defs = Vec::with_capacity(notes.len());
+    for (i, note) in notes.iter().enumerate() {
+        let path = format!("/{kind}/{i}");
+        if !seen.insert(note.key.as_str()) {
+            return Err(error("InvalidPlan", &format!("{path}/key"), "duplicate note key"));
+        }
+        let mut blocks = Vec::with_capacity(note.blocks.len());
+        for (j, block) in note.blocks.iter().enumerate() {
+            let plan::Block::Paragraph(p) = block;
+            let at = format!("{path}/blocks/{j}");
+            let (new, refs) = p.new_paragraph(&at)?;
+            if let Some(r) = refs.first() {
+                return Err(error("UnsupportedInUnit", &r.path, "a note cannot contain a note reference"));
+            }
+            blocks.push(new);
+        }
+        if blocks.is_empty() {
+            return Err(error("UnsupportedInUnit", &format!("{path}/blocks"), "a note needs at least one paragraph"));
+        }
+        defs.push(NoteDef { path: format!("{path}/blocks"), blocks });
+    }
+    Ok(defs)
 }
 
 fn prepare(plan: &Plan) -> Result<Prepared> {
@@ -178,16 +229,40 @@ fn prepare(plan: &Plan) -> Result<Prepared> {
         _ => return Err(error("UnsupportedInUnit", "/sections/1", "one section only in this unit")),
     };
     let format = section.format("/sections/0")?;
+    let footnotes = prepare_notes("footnotes", &plan.footnotes)?;
+    let endnotes = prepare_notes("endnotes", &plan.endnotes)?;
     let mut paragraphs = Vec::with_capacity(section.blocks.len());
+    let mut referenced = [vec![false; footnotes.len()], vec![false; endnotes.len()]];
     for (i, block) in section.blocks.iter().enumerate() {
         let plan::Block::Paragraph(p) = block;
         let path = format!("/sections/0/blocks/{i}");
-        let mut new = p.new_paragraph(&path)?;
+        let (mut new, refs) = p.new_paragraph(&path)?;
         // The style goes through set_paragraph_style so a bad id names `/style`.
         let style = new.style.take();
-        paragraphs.push((path, style, new));
+        let total = new.runs.len();
+        let mut runs = std::mem::take(&mut new.runs).into_iter();
+        new.runs = runs.by_ref().take(refs.first().map_or(total, |r| r.runs_before)).collect();
+        let mut rest = Vec::with_capacity(refs.len());
+        for (k, r) in refs.iter().enumerate() {
+            let (src, name) = if r.endnote { (&plan.endnotes, "UnknownEndnote") } else { (&plan.footnotes, "UnknownFootnote") };
+            let Some(index) = src.iter().position(|n| n.key == r.key) else {
+                return Err(error(name, &r.path, format!("no note with key {:?}", r.key)));
+            };
+            if std::mem::replace(&mut referenced[usize::from(r.endnote)][index], true) {
+                return Err(error("UnsupportedInUnit", &r.path, "a note can be referenced once"));
+            }
+            let end = refs.get(k + 1).map_or(total, |n| n.runs_before);
+            let after = runs.by_ref().take(end - r.runs_before).collect();
+            rest.push((Slot { endnote: r.endnote, index }, after));
+        }
+        paragraphs.push(Item { path, style, head: new, rest });
     }
-    Ok(Prepared { format, paragraphs })
+    for (kind, flags) in ["footnotes", "endnotes"].into_iter().zip(&referenced) {
+        if let Some(i) = flags.iter().position(|f| !f) {
+            return Err(error("UnsupportedInUnit", &format!("/{kind}/{i}"), "a note nobody references cannot be written"));
+        }
+    }
+    Ok(Prepared { format, paragraphs, footnotes, endnotes })
 }
 
 /// Apply a version 1 plan to `base` (or the blank base) and return the package.
@@ -243,38 +318,56 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     // names the item and step that refuse, so no replay is needed to find the path. A base the
     // batch cannot place into (alternate content in the body, a section break at its end) takes
     // the one-by-one loop, which is quadratic but never writes twice.
-    if batch && doc.can_append_paragraphs() {
-        let items: Vec<_> = prepared.paragraphs.iter().map(|(_, style, p)| docx::NewParagraph { style: style.clone(), ..p.clone() }).collect();
-        if let Err(e) = doc.append_paragraphs_at(&items) {
-            let path = &prepared.paragraphs[e.index].0;
-            let path = match e.step {
-                docx::BatchStep::Append => path.clone(),
-                docx::BatchStep::Style => format!("{path}/style"),
-                docx::BatchStep::Format => format!("{path}/pPr"),
-                docx::BatchStep::Runs => format!("{path}/inlines"),
-            };
-            return at(Err(e.error), &path);
+    let indices = if batch && doc.can_append_paragraphs() {
+        let items: Vec<_> = prepared.paragraphs.iter().map(|i| docx::NewParagraph { style: i.style.clone(), ..i.head.clone() }).collect();
+        match doc.append_paragraphs_at(&items) {
+            Ok(first) => (0..items.len()).map(|n| first + n).collect(),
+            Err(e) => {
+                let path = &prepared.paragraphs[e.index].path;
+                let path = match e.step {
+                    docx::BatchStep::Append => path.clone(),
+                    docx::BatchStep::Style => format!("{path}/style"),
+                    docx::BatchStep::Format => format!("{path}/pPr"),
+                    docx::BatchStep::Runs => format!("{path}/inlines"),
+                };
+                return at(Err(e.error), &path);
+            }
         }
     } else {
-        append_one_by_one(&mut doc, &prepared.paragraphs)?;
+        append_one_by_one(&mut doc, &prepared.paragraphs)?
+    };
+    // A note is written with its reference, which goes at the end of the paragraph as it stands,
+    // so the runs after it come afterwards.
+    for (item, index) in prepared.paragraphs.iter().zip(indices) {
+        let p: ParaRef = doc.paragraph(index).expect("just appended").para_ref();
+        for (slot, runs) in &item.rest {
+            let note = &(if slot.endnote { &prepared.endnotes } else { &prepared.footnotes })[slot.index];
+            let result = if slot.endnote { doc.add_endnote_blocks(RunPosition::EndOf(p), &note.blocks) } else { doc.add_footnote_blocks(RunPosition::EndOf(p), &note.blocks) };
+            at(result, &note.path)?;
+            if !runs.is_empty() {
+                at(doc.insert_runs(RunPosition::EndOf(p), runs), &format!("{}/inlines", item.path))?;
+            }
+        }
     }
     at(doc.to_bytes(), "")
 }
 
-/// The reference path of [`build`]: one paragraph at a time, each error at its own path.
-fn append_one_by_one(doc: &mut Document, paragraphs: &[(String, Option<String>, docx::NewParagraph)]) -> Result<()> {
-    for (path, style, paragraph) in paragraphs {
+/// The reference path of [`build`]: one paragraph at a time, each error at its own path. Returns the indices.
+fn append_one_by_one(doc: &mut Document, items: &[Item]) -> Result<Vec<usize>> {
+    let mut indices = Vec::with_capacity(items.len());
+    for Item { path, style, head, .. } in items {
         let index = at(doc.append_paragraph(""), path)?;
         let p: ParaRef = doc.paragraph(index).expect("just appended").para_ref();
         if style.is_some() {
             at(doc.set_paragraph_style(p, style.as_deref()), &format!("{path}/style"))?;
         }
-        at(doc.format_paragraph(p, &paragraph.format), &format!("{path}/pPr"))?;
-        if !paragraph.runs.is_empty() {
-            at(doc.insert_runs(RunPosition::EndOf(p), &paragraph.runs), &format!("{path}/inlines"))?;
+        at(doc.format_paragraph(p, &head.format), &format!("{path}/pPr"))?;
+        if !head.runs.is_empty() {
+            at(doc.insert_runs(RunPosition::EndOf(p), &head.runs), &format!("{path}/inlines"))?;
         }
+        indices.push(index);
     }
-    Ok(())
+    Ok(indices)
 }
 
 
@@ -338,7 +431,21 @@ mod tests {
             (None, styled("Heading1", json!({"kind":"paragraph","pPr":{"spacing":{"before":-1}},"inlines":[]}))),
             (None, styled("Heading1", json!({"kind":"paragraph","inlines":[{"kind":"run","text":"","rPr":{}}]}))),
         ];
+        // notes: written after the batch, so both paths must agree on bytes and on refusals
+        let with_notes = |refs: Value| {
+            let mut p: Value = serde_json::from_str(&plan(json!([
+                {"kind":"paragraph","inlines":[run(0), {"kind":"footnoteRef","key":"a"}, run(1), {"kind":"endnoteRef","key":"b"}, run(2)]},
+                {"kind":"paragraph","inlines":refs},
+            ]))).unwrap();
+            p["footnotes"] = json!([{"key":"a","blocks":[{"kind":"paragraph","inlines":[run(3)]}]}]);
+            p["endnotes"] = json!([{"key":"b","blocks":[{"kind":"paragraph","inlines":[run(4)]}]}]);
+            p.to_string()
+        };
+        plans.push((None, with_notes(json!([run(5)]))));
+        plans.push((None, with_notes(json!([{"kind":"footnoteRef","key":"a"}]))));
+        plans.push((None, with_notes(json!([{"kind":"footnoteRef","key":"zz"}]))));
         for base in [&with_ac, &section_end] {
+            plans.push((Some(base), with_notes(json!([run(5)]))));
             plans.push((Some(base), plan(json!([{"kind":"paragraph","inlines":[run(0)]}, {"kind":"paragraph","inlines":[run(1)]}]))));
             plans.push((Some(base), plan(json!([{"kind":"paragraph","inlines":[]}, {"kind":"paragraph","style":"NoSuchStyle","inlines":[]}]))));
         }
