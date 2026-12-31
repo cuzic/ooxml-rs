@@ -840,6 +840,32 @@ class Worksheet:
     def delete_cols(self, idx, amount=1):
         self._structural("delete_cols", idx, amount, 1)
 
+    # ADR-0041 D4
+    def move_range(self, cell_range, rows=0, cols=0, translate=False):
+        if isinstance(cell_range, str):
+            cell_range = CellRange(cell_range)
+        if not isinstance(cell_range, CellRange):
+            raise ValueError("Only CellRange objects can be moved")
+        if not rows and not cols:
+            return
+        wb = self._wb
+        with wb._state_lock:
+            self._check()
+            self._writable()
+            s = object.__setattr__
+            s(self, "_sgen", self._sgen + 1)  # as _structural: advanced even if the call refuses
+            try:
+                wb._native.move_range(self._name, cell_range.coord, rows, cols, bool(translate))
+            except RefusedError as e:
+                if e.crate == "move" and e.kind == "OffSheet" and rows <= 0 and cols <= 0:  # upstream: above or left
+                    from .formula.translate import TranslatorError
+
+                    raise TranslatorError("Formula out of range") from e
+                raise
+            finally:
+                wb._clear_all()
+            self._rich.clear()
+
     # ADR-0039 M2 L: page setup (upstream's constants, as strings)
     PAPERSIZE_LETTER = '1'
     PAPERSIZE_LETTER_SMALL = '2'

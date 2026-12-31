@@ -438,3 +438,11 @@ Copies keep the current Q3 row.
 - The call's record keeps `removes_calc_chain` under every policy (it was `false` under `Deferred`, the Journal's shadow); the removal itself still needs a non-`Deferred` policy.
 - Sequential op, two changes the Journal oracle found: `dimension` also covers the positions of `S ∪ D` that had a cell (§ 1.5 counts them as written; the Journal's `dimension` is grown by the changed set), and rows out of order are refused (`OutOfOrder`) as a cell write refuses them.
 - Review nits of PR #904: n1 (a comment on the `MoveRule::Refuse` branch) and n2 (the chart-ex test).
+
+## Post-acceptance note: Delivery 4 (the openpyxl layer)
+
+- New public API: `ooxml_rs.openpyxl` `Worksheet.move_range(cell_range, rows=0, cols=0, translate=False)` (a range string or a `CellRange`, else `ValueError`; a zero offset returns before any native call), over the native `Workbook.move_range(sheet, range, rows, cols, translate)` (A1 range string; `_native.pyi`).
+- Behaviour on a call that reaches the native: the sheet's structure generation advances first, as `insert_rows` does, so a refused call also makes earlier `Cell` proxies `StaleCell` and detaches the registered `DataValidation`s (ADR-0039 § 10); every sheet's prefetch is cleared; the sheet's rich-text record is cleared on success.
+- Errors: `Error::MoveRefused` reaches Python as `RefusedError` with `crate == "move"` and `kind` the reason name (`Merge`, `OffSheet`, ...); the category is that of `("xlsx", "MoveRefused")`. `OffSheet` raises `ooxml_rs.openpyxl.formula.translate.TranslatorError("Formula out of range")` when `rows <= 0 and cols <= 0` (a translated reference can then only leave above or left, as upstream's translator raises) and `RefusedError` otherwise. A mixed-sign offset whose reference leaves above or left therefore raises `RefusedError` (the reason carries no direction).
+- Limit found: a note added in the same session is a new part and cannot be moved (`PartNotEditable`, byte-identical); case c115 reloads first.
+- Own cases c114 to c119 and `tests/test_openpyxl_compat_mr.py`; `u20_editing_move_range` passes (its `KNOWN_UNSUPPORTED` is gone). Known differences: references and names that follow the block (c117, c118), the absolute reference into the source with `translate=True` (c116), the moved hyperlink (c115), and the refusals upstream accepts (c119).

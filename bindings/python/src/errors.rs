@@ -481,13 +481,19 @@ pub fn convert<E: CrateError>(
     let kind = error.error_kind().to_owned();
     let cell = error.error_cell().map(str::to_owned);
     let message = error.to_string();
+    // ADR-0041 §5: a `move_range` refusal reads as kind `("move", reason)`; its category is that of `MoveRefused`
+    let category_key = (crate_name, kind.clone());
+    let (crate_name, kind) = match message.strip_prefix("move_range refused: ").and_then(|m| m.split(' ').next()) {
+        Some(reason) if category_key == ("xlsx", "MoveRefused".to_owned()) => ("move", reason.to_owned()),
+        _ => category_key.clone(),
+    };
     let kwargs = PyDict::new(py);
     kwargs.set_item("crate", crate_name).expect("str");
     kwargs.set_item("kind", &kind).expect("str");
     kwargs.set_item("cell", cell.as_deref()).expect("cell");
     kwargs.set_item("sheet", sheet).expect("sheet");
     let mut io_kind = None;
-    if categorize(crate_name, &kind) == Some(Category::Io)
+    if categorize(category_key.0, &category_key.1) == Some(Category::Io)
         && let Some(io) = error.io_error()
     {
         io_kind = Some(io.kind());
@@ -508,7 +514,7 @@ pub fn convert<E: CrateError>(
         #[cfg(windows)]
         kwargs.set_item("winerror", io.raw_os_error()).expect("winerror");
     }
-    let class = category_class(py, categorize(crate_name, &kind), io_kind);
+    let class = category_class(py, categorize(category_key.0, &category_key.1), io_kind);
     PyErr::from_value(class.call((message,), Some(&kwargs)).expect("exception __init__"))
 }
 
