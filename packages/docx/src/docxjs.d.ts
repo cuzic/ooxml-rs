@@ -93,7 +93,7 @@ export interface ILevelOptions {
 }
 
 type StyleRun = Omit<ITextRunOptions, 'text' | 'children' | 'break'>;
-type StyleParagraph = Omit<IParagraphOptions, 'text' | 'children' | 'heading' | 'style'>;
+type StyleParagraph = Omit<IParagraphOptions, 'text' | 'children' | 'heading' | 'style' | 'numbering' | 'bullet'>;
 interface CharacterStyle {
   name?: string;
   basedOn?: string;

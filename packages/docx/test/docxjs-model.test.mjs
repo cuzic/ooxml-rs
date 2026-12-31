@@ -431,6 +431,16 @@ test('numbering: false and an inline definition are UNSUPPORTED_OPTION', () => {
   refused(() => new Paragraph({ numbering: { reference: 1, level: 0 } }), 'INVALID_VALUE', 'numbering.reference');
 });
 
+// du5 x du6 (PR #913): paragraph styles derive their options from Paragraph; a list option there would be dropped.
+test('numbering and bullet are refused in paragraph styles, not dropped', () => {
+  for (const key of ['numbering', 'bullet']) {
+    const value = key === 'bullet' ? { level: 0 } : { reference: 'x', level: 0 };
+    refused(() => one([], { styles: { paragraphStyles: [{ id: 'P', paragraph: { [key]: value } }] } }), 'UNSUPPORTED_OPTION', 'styles.paragraphStyles[0].paragraph.' + key);
+    refused(() => one([], { styles: { default: { heading1: { paragraph: { [key]: value } } } } }), 'UNSUPPORTED_OPTION', 'styles.default.heading1.paragraph.' + key);
+    refused(() => one([], { styles: { default: { document: { paragraph: { [key]: value } } } } }), 'UNSUPPORTED_OPTION', 'styles.default.document.paragraph.' + key);
+  }
+});
+
 test('level.ts:441-442 drops highlight only from the marker', () => {
   const run = { bold: true, highlight: 'yellow' };
   const config = [{ reference: 'r', levels: [{ level: 0, style: { run } }] }];
