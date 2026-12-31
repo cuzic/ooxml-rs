@@ -38,7 +38,7 @@
 - 修正案: ADR note の known differences に記録する（G10 に複数 TOC の一括挿入を足すなら Open question に）。
 
 ### m2（Minor）: `cachedEntries: []` が空の TOC になる（upstream は見出しから埋める）
-- 根拠: upstream は `hasCachedContent = cachedEntries.length > 0`（`table-of-contents.ts:147`）で、空配列は未指定と同じ。
+- 根拠: upstream は `hasCachedContent = cachedEntries.length > 0`（`table-of-contents.ts:123`）で、空配列は未指定と同じ。
   本 PR は `fill: "cached"` で空の TOC を書く（プローブで確認）。ADR note に差として書かれているが理由が無く、
   JS で空配列を未指定扱いにする 1 行で upstream と揃う。
 - 修正案: `cachedEntries.length === 0` は `fromHeadings` にする（load では従来どおり `empty`）。差を残すなら理由を note に書く。
