@@ -24,7 +24,8 @@ These rows list the option keys each API accepts. A listed key can have value re
 | `pres.addSlide.loaded` | `sectionTitle`, `masterName`, `layoutPart` | `UNSUPPORTED_OPTION` |
 | `pres.write` | `outputType`, `compression` | `UNSUPPORTED_OPTION` |
 | `slide.background` | `color`, `transparency`, `data`, `path` | `UNSUPPORTED_OPTION` |
-| `slide.addImage` | `x`, `y`, `w`, `h`, `data`, `path`, `altText`, `objectName`, `rotate`, `flipH`, `flipV`, `transparency`, `shadow`, `hyperlink` | `UNSUPPORTED_OPTION` |
+| `slide.addImage` | `x`, `y`, `w`, `h`, `data`, `path`, `altText`, `objectName`, `rotate`, `flipH`, `flipV`, `transparency`, `shadow`, `hyperlink`, `sizing`, `rounding` | `UNSUPPORTED_OPTION` |
+| `sizing` | `type`, `w`, `h`, `x`, `y` | `UNSUPPORTED_OPTION` |
 | `slide.slideNumber` | `x`, `y`, `w`, `h`, `align`, `bold`, `color`, `fontFace`, `fontSize`, `margin`, `valign` | `UNSUPPORTED_OPTION` |
 | `slide.addShape` | `x`, `y`, `w`, `h`, `objectName`, `fill`, `line`, `rectRadius`, `rotate`, `flipH`, `flipV`, `shadow`, `hyperlink` | `UNSUPPORTED_OPTION` |
 | `slide.addTable` | `x`, `y`, `w`, `h`, `colW`, `rowH`, `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `hyperlink`, `margin`, `align`, `border`, `fill`, `valign` | `UNSUPPORTED_OPTION` |

@@ -1565,6 +1565,53 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
   are refused with `UnsupportedInUnit` until M2 (targets are resolved for
   shapes only).
 
+### M1 unit 12 (addImage: SVG, sizing, rounding)
+
+Unit 10 refused these; this unit supports them (owner decision 2026-12-30: SVG fallback follows PptxGenJS 4.0.1).
+
+- **Plan v1** picture object gains `svg` (media index of an `svg` item; `media` is then its PNG fallback), `crop`
+  `{ l, t, r, b }` (each `0..=99999`, thousandths of a percent, written as `a:srcRect`) and `rounding: true`
+  (clip to `ellipse`, `src/gen-xml.ts:611`). The media `kind` list gains `"svg"` (no magic number: the bytes must be UTF-8;
+  ooxml-pptx's `add_picture_with_options` then refuses a DTD, `foreignObject`, `script`, every `href`/`src` that is not `data:` and CSS URLs; Rust adds the `data:` refusal).
+  All three fields are picture-only (`InvalidPlan` on a shape).
+- **Rust checks** (before anything is applied): `svg` must index an `svg` item (`InvalidPlan` at `…/svg`), the fallback `media`
+  must be `png` (`InvalidPlan` at `…/media`), an edge over 99999 is `ValueOutOfRange` at `…/crop/<edge>`, opposite edges totalling
+  100000 or more are `ValueOutOfRange` at `…/crop`. A refused SVG is `UnsupportedImage` at `…/svg`. Every refusal builds nothing (`Err ⇒ no output`).
+- **SVG fallback** (`src/gen-media.ts:136-190`): one SVG is two media items, the SVG and a PNG. Node keeps upstream's fixed
+  `IMG_BROKEN` (`src/core-enums.ts:767`, 100×119, copied to `img-broken.mjs`). With a DOM (`document` and `Image`) the SVG is drawn on a canvas at its own size
+  (`createSvgPngPreview`). **Order**: the build runs first with `IMG_BROKEN`, so Rust's SVG checks decide before anything is rasterized;
+  only an accepted build is followed by the rasterization and a second build. Either zero dimension, a tainted canvas or an empty PNG
+  rejects the write with `MEDIA_LOAD` before the second build. A Rust refusal of the fallback retains its `BUILD` error
+  and media pointer, with `source` identifying the original SVG.
+  No option takes a caller-supplied PNG.
+- **sizing** (`src/gen-xml.ts:46-78,593-601`): upstream takes the object's own `w`/`h` as the image size (it never reads the file), the box defaults to that size,
+  the extent becomes the box and `x`/`y` stay. `cover`, `contain` and `crop` use upstream's formulas verbatim (rounded per edge). A falsy `type` records nothing.
+  `sizing.w/h/x/y` accept the same inch/EMU/percent forms as `w`/`h` (negative `x`/`y` refused).
+- **rounding**: boolean only (`INVALID_VALUE` otherwise; upstream treats other types as `false`). `true` is an ellipse, as upstream, not `roundRect`.
+- **Known differences**: (1) Owner decision 2 (2026-12-30) defers signed `PictureCrop` edges (i32) to **m1u18**.
+  Until then, any negative rounded `a:srcRect` edge causes `UNSUPPORTED_OPTION` at `sizing` before recording the picture.
+  This affects `contain` with mismatched aspect ratios and any `cover` or `crop` whose box produces a negative edge.
+  Matching ratios need no padding and remain supported.
+  (2) A DOM shim in Node rasterizes like a browser.
+  (3) Upstream's `rounding` and `sizing` on a placeholder image are out of scope (`placeholder` stays refused).
+- **Layouts** (PR #903 review M1): `LayoutMut::add_picture_with_options(rect, bytes, PictureOptions)` is new public API in ooxml-pptx
+  (same options and refusals as `SlideMut::add_picture_with_options`; `PictureOptions`, `PictureCrop`, `PictureGeometry` are the ADR-0012 §4 types).
+  The wasm builder uses it for pictures in `layouts[i].objects` (svg, crop, rounding as on slides; a refused SVG is `UnsupportedImage` at
+  `/layouts/i/objects/j/svg`). A layout background SVG is refused: `UnsupportedImage` at `/layouts/i/background/image/media`
+  (as slide backgrounds). Both have `Err => no output, base unchanged` tests.
+- **More known differences** (PR #903 review): (4) m1: for a path-sourced SVG upstream leaves the SVG bytes in the `.png` part
+  (`src/gen-media.ts:139` only applies to `data`); ours always writes a PNG fallback (IMG_BROKEN or rasterized). (5) n1: the rasterization
+  refuses a zero width or a zero height; upstream refuses only when `width + height === 0` (`src/gen-media.ts:166`).
+  (6) m2: when rounded opposite crop edges total 100000 or more, `addImage` throws `INVALID_VALUE` at `sizing` at call time (upstream writes the invalid `srcRect`).
+  Crop percentages use upstream's order of operations, `Math.round(1e5 * (l / w))` (M2).
+- **SVG reference policy** (review round fix): Rust refuses an `href`/`src` that starts with `data:` (`UnsupportedImage` at `…/svg`)
+  before calling ooxml-pptx, which alone accepts it (§2). ooxml-pptx still refuses a same-document `#fragment` href and `url(#id)`,
+  which §2 permits: a known difference that is stricter than §2 (fail closed). Unit 12 retains the public ooxml-pptx validator’s stricter behavior.
+- Every SVG media index must occur in a picture’s `svg` field so the writer checks its XML and references.
+  Unused SVG entries give `InvalidPlan` at `/media/{i}`. An SVG in a plain picture or background gives
+  `UnsupportedImage` at the offending `media` field, even if the bytes also pass raster detection.
+- Background images still refuse SVG (`UNSUPPORTED_OPTION`).
+
 ### M2 unit 1 — addTable (continuation of M1 unit 11)
 
 The v1 plan retains the heading form. Each row lists the cells starting in
