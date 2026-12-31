@@ -7,7 +7,10 @@ const MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 function buildError(thrown) {
   try {
     const { code: raw, path, message } = JSON.parse(String(thrown));
-    const code = { UnknownBookmark: 'UNKNOWN_BOOKMARK', BookmarkExists: 'BOOKMARK_EXISTS' }[raw] ?? raw;
+    // Codes first raised by du10 are upper snake case. Shared ones (UnsupportedInUnit, InvalidValue, UnknownStyle, ...)
+    // keep their Rust names for existing callers; renaming them is a du-wide decision.
+    const code = { UnknownBookmark: 'UNKNOWN_BOOKMARK', BookmarkExists: 'BOOKMARK_EXISTS', AmbiguousStyle: 'STYLE_AMBIGUOUS',
+      UnsupportedContext: 'UNSUPPORTED_CONTEXT' }[raw] ?? raw;
     return Object.assign(new Error(message), { name: 'DocxJSBuildError', code, path });
   } catch {
     return thrown;

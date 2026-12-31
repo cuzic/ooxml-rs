@@ -315,9 +315,15 @@ fn ensure_hyperlink_style(doc: &mut Document, path: &str) -> Result<()> {
         [StyleKind::Character] => Ok(()),
         [] => {
             // §4: based on Default Paragraph Font, resolved by name, when the base has it.
-            let dpf: Option<String> = doc.styles()
-                .find(|s| s.kind == StyleKind::Character && s.name.is_some_and(|n| n.eq_ignore_ascii_case("default paragraph font")))
-                .map(|s| s.id.to_owned());
+            // Like Hyperlink above: several matches, or one of the wrong type, are refused.
+            let dpfs: Vec<(StyleKind, String)> = doc.styles()
+                .filter(|s| s.name.is_some_and(|n| n.eq_ignore_ascii_case("default paragraph font")))
+                .map(|s| (s.kind, s.id.to_owned())).collect();
+            let dpf = match dpfs.as_slice() {
+                [] => None,
+                [(StyleKind::Character, id)] => Some(id.clone()),
+                _ => return Err(error("AmbiguousStyle", path, "the base's Default Paragraph Font style is ambiguous or not a character style")),
+            };
             let spec = docx::StyleSpec {
                 kind: StyleKind::Character, name: "Hyperlink", id: None, based_on: dpf.as_deref(), next: None, link: None,
                 ui_priority: Some(99), semi_hidden: None, unhide_when_used: Some(true), quick_format: None,
@@ -546,6 +552,10 @@ mod tests {
 
     /// The blank base with `edit` applied to `word/document.xml`.
     fn base_with(edit: impl Fn(String) -> String) -> Vec<u8> {
+        base_with_part("word/document.xml", edit)
+    }
+
+    fn base_with_part(part: &str, edit: impl Fn(String) -> String) -> Vec<u8> {
         use std::io::{Read, Write};
         let mut zin = zip::ZipArchive::new(std::io::Cursor::new(BLANK)).unwrap();
         let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -554,7 +564,7 @@ mod tests {
             let name = f.name().unwrap().into_owned();
             let mut data = Vec::new();
             f.read_to_end(&mut data).unwrap();
-            if name == "word/document.xml" {
+            if name == part {
                 data = edit(String::from_utf8(data).unwrap()).into_bytes();
             }
             out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
@@ -705,6 +715,67 @@ mod tests {
             let xml = part(&build(None, &plan).unwrap(), "word/document.xml");
             assert!(outline(&xml).starts_with(&format!("{shown}C[SEQ \"F\"]D")), "{text:?}: {xml}");
         }
+    }
+
+    /// #931 M2 (R3, R4) and m1: a loaded base without a Hyperlink style gets one, based on its Default
+    /// Paragraph Font; an ambiguous Hyperlink or Default Paragraph Font is refused.
+    #[test]
+    fn hyperlink_style_in_a_loaded_base() {
+        let without = |what: &str| {
+            let what = what.to_owned();
+            move |x: String| {
+                let at = x.find(&format!("<w:style w:type=\"character\" w:styleId=\"{what}\"")).unwrap();
+                let end = at + x[at..].find("</w:style>").unwrap() + "</w:style>".len();
+                format!("{}{}", &x[..at], &x[end..])
+            }
+        };
+        let run_with = |base: &[u8]| {
+            links_plan(json!([text_run("x"), {"kind":"hyperlink","url":"https://a.b","inlines":[text_run("l")]}]))
+                .replacen("\"base\":null", &format!("\"base\":{{\"sha256\":\"{}\"}}", digest(base)), 1)
+        };
+        let style = |out: &[u8]| {
+            let s = part(out, "word/styles.xml");
+            let at = s.find("w:styleId=\"Hyperlink\"").unwrap_or_else(|| panic!("no Hyperlink style: {s}"));
+            s[at..at + s[at..].find("</w:style>").unwrap()].to_owned()
+        };
+        // Default Paragraph Font under another id: the new style is based on it
+        let renamed = base_with_part("word/styles.xml", |x| without("Hyperlink")(x).replace("w:styleId=\"DefaultParagraphFont\"", "w:styleId=\"DPF1\""));
+        let out = build(Some(&renamed), &run_with(&renamed)).unwrap();
+        assert!(style(&out).contains("<w:basedOn w:val=\"DPF1\"/>"), "{}", style(&out));
+        assert!(part(&out, "word/document.xml").contains("w:rStyle w:val=\"Hyperlink\""));
+        // neither style: added without basedOn
+        let neither = base_with_part("word/styles.xml", |x| without("DefaultParagraphFont")(without("Hyperlink")(x)));
+        let out = build(Some(&neither), &run_with(&neither)).unwrap();
+        assert!(!style(&out).contains("basedOn"), "{}", style(&out));
+        // two Hyperlink styles, or two Default Paragraph Fonts when Hyperlink is missing: refused
+        let twice = |x: String, id: &str| {
+            let at = x.find(&format!("<w:style w:type=\"character\" w:styleId=\"{id}\"")).unwrap();
+            let end = at + x[at..].find("</w:style>").unwrap() + "</w:style>".len();
+            let copy = x[at..end].replacen(&format!("w:styleId=\"{id}\""), "w:styleId=\"Copy\"", 1).replace(" w:default=\"1\"", "");
+            format!("{}{}", &x[..end], x[end..].replacen("</w:styles>", &format!("{copy}</w:styles>"), 1))
+        };
+        let two_links = base_with_part("word/styles.xml", |x| twice(x, "Hyperlink"));
+        let two_dpf = base_with_part("word/styles.xml", |x| twice(without("Hyperlink")(x), "DefaultParagraphFont"));
+        for base in [&two_links, &two_dpf] {
+            let e = build(Some(base), &run_with(base)).unwrap_err();
+            assert_eq!((e.code, e.path), ("AmbiguousStyle", "/sections/0/blocks/0/inlines/1".into()));
+        }
+    }
+
+    /// #931 M2 (R2): a link's run keeps its formatting, whether added in order or later.
+    #[test]
+    fn link_run_keeps_its_format() {
+        let bold = |anchor: &str| json!({"kind":"hyperlink","anchor":anchor,"inlines":[{"kind":"run","text":"l","rPr":{"b":true}}]});
+        let plan = plan(json!([
+            {"kind":"paragraph","inlines":[{"kind":"bookmark","name":"known","inlines":[text_run("k")]}, bold("known")]},
+            {"kind":"paragraph","inlines":[text_run("x"), bold("later"), text_run("y"), bold("here")]},
+            {"kind":"paragraph","inlines":[{"kind":"bookmark","name":"later","inlines":[text_run("z")]}]},
+            {"kind":"paragraph","inlines":[{"kind":"bookmark","name":"here","inlines":[text_run("w")]}]},
+        ]));
+        let xml = part(&build(None, &plan).unwrap(), "word/document.xml");
+        let links: Vec<&str> = xml.split("<w:hyperlink ").skip(1).map(|h| &h[..h.find("</w:hyperlink>").unwrap()]).collect();
+        assert_eq!(links.len(), 3, "{xml}");
+        assert!(links.iter().all(|l| l.contains("<w:b/>")), "{xml}");
     }
 
     /// du10: every refusal names its code and path, and returns no bytes.
