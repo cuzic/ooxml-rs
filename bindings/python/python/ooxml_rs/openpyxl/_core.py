@@ -865,6 +865,22 @@ class Worksheet:
             finally:
                 wb._clear_all()
             self._rich.clear()
+            # upstream creates every cell of S (raising _current_row) and puts them on D: touched := (touched - S) + D
+            r1, c1, r2, c2 = cell_range.min_row, cell_range.min_col, cell_range.max_row, cell_range.max_col
+            new = []
+            for (a1, b1, a2, b2) in self._touched:
+                if a2 < r1 or a1 > r2 or b2 < c1 or b1 > c2:
+                    new.append((a1, b1, a2, b2))
+                    continue
+                # touched rectangles are one row high (see _touch's callers), so the rows overlap whole
+                if b1 < c1:
+                    new.append((a1, b1, a2, c1 - 1))
+                if b2 > c2:
+                    new.append((a1, c2 + 1, a2, b2))
+            new.append((r1 + rows, c1 + cols, r2 + rows, c2 + cols))
+            self._touched[:] = new
+            s(self, "_tx", (min(t[0] for t in new), min(t[1] for t in new), max(t[2] for t in new), max(t[3] for t in new)))
+            s(self, "_current_row", max(self._current_row, r2))
 
     # ADR-0039 M2 L: page setup (upstream's constants, as strings)
     PAPERSIZE_LETTER = '1'

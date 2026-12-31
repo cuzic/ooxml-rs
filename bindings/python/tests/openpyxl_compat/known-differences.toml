@@ -657,3 +657,37 @@ upstream = "worksheet/worksheet.py L771-816; formula/translate.py"
 "record|3|implicit" = "refused"
 "record|4|off the sheet" = "refused"
 "record|6|translate below" = "refused"
+
+[[difference]]
+case = "c121_move_unsaved_note"
+reason = "a note added since the last save makes every move on that sheet refuse (RefusedError PartNotEditable, nothing changed: the comments part is new and cannot be edited in place); upstream moves (ADR-0041 section 1.2, ADR-0039 section 10)"
+upstream = "worksheet/worksheet.py L771-816"
+
+[difference.expect]
+"record|0|move" = "refused"
+"formulas|Sheet|cells|A1|dt" = "n"
+"formulas|Sheet|cells|A1|nf" = "General"
+"formulas|Sheet|cells|A1|v" = 1
+"formulas|Sheet|cells|A3|dt" = "<absent>"
+"formulas|Sheet|cells|A3|nf" = "<absent>"
+"formulas|Sheet|cells|A3|v" = "<absent>"
+"cached|Sheet|cells|A1|dt" = "n"
+"cached|Sheet|cells|A1|nf" = "General"
+"cached|Sheet|cells|A1|v" = 1
+"cached|Sheet|cells|A3|dt" = "<absent>"
+"cached|Sheet|cells|A3|nf" = "<absent>"
+"cached|Sheet|cells|A3|v" = "<absent>"
+
+[[difference]]
+case = "c122_move_translate_mixed_sign"
+reason = "translate=True with offsets of mixed sign and a reference that leaves the sheet above or left is a RefusedError (kind OffSheet; the reason carries no direction); upstream raises TranslatorError (ADR-0041 section 4)"
+upstream = "formula/translate.py L72-87"
+
+[difference.expect]
+"record|0|mixed" = "refused"
+"formulas|Sheet|cells|B2|dt" = "f"
+"formulas|Sheet|cells|B2|nf" = "General"
+"formulas|Sheet|cells|B2|v" = "=A1"
+"formulas|Sheet|cells|C1|dt" = "<absent>"
+"formulas|Sheet|cells|C1|nf" = "<absent>"
+"formulas|Sheet|cells|C1|v" = "<absent>"

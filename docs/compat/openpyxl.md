@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=109, known=60, unsupported=1, fail=0 (total 170)
+pass=110, known=62, unsupported=1, fail=0 (total 173)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -37,6 +37,9 @@ pass=109, known=60, unsupported=1, fail=0 (total 170)
 | c118_move_overwritten_ref | known | a reference to a cell the move overwrites becomes #REF! and a reference to a moved cell follows it (ADR-0041 section 2.1 rules X and F); upstream leaves both |
 | c119_move_refusals | known | a move that meets a merged range, an array formula, a partial reference (rule E) or an implicit-intersection reference (rule I) is refused (RefusedError, nothin |
 | c11_delete_cols_far_read | pass |  |
+| c120_move_touched_append | pass |  |
+| c121_move_unsaved_note | known | a note added since the last save makes every move on that sheet refuse (RefusedError PartNotEditable, nothing changed: the comments part is new and cannot be ed |
+| c122_move_translate_mixed_sign | known | translate=True with offsets of mixed sign and a reference that leaves the sheet above or left is a RefusedError (kind OffSheet; the reason carries no direction) |
 | c12_structure_formulas | known | references are rewritten on insert/delete (owner decision 4); upstream leaves them stale |
 | c13_sheet_rename_refs | known | ws.title = new rewrites other sheets' formulas (owner decision 4); upstream keeps the old name |
 | c14_stale_cell | known | compat refuses with StaleCell (ADR section 2, section 10) |

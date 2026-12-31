@@ -14,7 +14,7 @@ ws["B2"] = "x"
 ws["B2"].hyperlink = "https://example.com/m"
 ws["B2"].comment = Comment("hi", "me")
 wb.save(OUT)
-wb = openpyxl.load_workbook(OUT)  # a note made in this session cannot be moved yet (PartNotEditable): reload first
+wb = openpyxl.load_workbook(OUT)  # a note added since the last save refuses every move on its sheet (c121): reload first
 ws = wb.active
 ws.move_range("B2", rows=2, cols=1)
 wb.save(OUT)
