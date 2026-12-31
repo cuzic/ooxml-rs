@@ -494,6 +494,15 @@ test('table cell run ending in a newline adds no empty paragraph', async () => {
   assert.equal((await cell([{ text: 'A\nB' }])).paragraphs.length, 2);
 });
 
+test('table cell with internal newlines and a trailing newline still splits paragraphs', async () => {
+  const cell = async text => (await table([[{ text }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0];
+  const texts = c => c.paragraphs.map(p => p.runs.map(r => r.text));
+  assert.deepEqual(texts(await cell('A\nB\n')), [['A'], ['B']]);
+  assert.deepEqual(texts(await cell('A\r\nB\r\n')), [['A'], ['B']]);
+  assert.deepEqual(texts(await cell([{ text: 'A\nB\n' }])), [['A'], ['B']]);
+  assert.deepEqual(texts(await cell([{ text: 'A\nB\n' }, { text: 'C' }])), [['A'], ['B'], ['C']]);
+});
+
 // src/gen-xml.ts:109,180,195; src/gen-objects.ts:806-813,826-828
 test('heading table frame and grid on LAYOUT_WIDE', async () => {
   const bottom = { w: 12700, solid: { rgb: 'CFCFCF' } };

@@ -635,8 +635,8 @@ function tableCell(input, base, defaults) {
     if (paragraph?.align !== token || (own.bullet && !own.bullet.value.none)) paragraph = undefined;
     // src/gen-xml.ts:1214-1222: a trailing newline is neither split nor given breakLine; drop it
     // (Rust refuses line breaks inside a run).
-    const trailing = /\n$/.test(String(raw));
-    const lines = trailing ? [String(raw).replace(/\r*\n$/, '')] : String(raw).split(/\r*\n|\r/);
+    // Internal newlines still become paragraphs (upstream would emit them raw; Rust refuses that).
+    const lines = String(raw).replace(/\r*\n$/, '').split(/\r*\n|\r/);
     for (const [j, line] of lines.entries()) {
       if (j || !paragraph) {
         paragraph = { align: token, runs: [] };

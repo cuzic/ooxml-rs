@@ -781,3 +781,14 @@ test('M2 multiline table run followed by another run writes three XML paragraphs
     ([, p]) => Array.from(p.matchAll(/<a:t>(.*?)<\/a:t>/gs), m => m[1]));
   assert.deepEqual(paragraphs, [['A'], ['B'], ['C']]);
 });
+
+test('M2 table cells ending in a newline write without error', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const pptx = new PptxGenJS();
+  pptx.addSlide().addTable([['A\nB\n', { text: [{ text: 'C\nD\n' }] }]]);
+  const zip = new PizZip(await pptx.write('uint8array'));
+  const xml = zip.file('ppt/slides/slide1.xml').asText();
+  const paragraphs = Array.from(xml.matchAll(/<a:p\b[^>]*>(.*?)<\/a:p>/gs),
+    ([, p]) => Array.from(p.matchAll(/<a:t>(.*?)<\/a:t>/gs), m => m[1]));
+  assert.deepEqual(paragraphs, [['A'], ['B'], ['C'], ['D']]);
+});
