@@ -429,3 +429,22 @@ Copies keep the current Q3 row.
 - § 1.1's "`row/@spans` as ADR-0018 §3 renumbering does" is read as the registry row L2's rule, "as a cell write sets it": a move does not touch `spans`.
 - L63 (`webPublishObjects`, X) is not evaluated, as in the G1 row and column edits; only `copy_sheet` checks it.
 - Review round 1: cells arriving in a row with non-`c` children are written before the first of them (CT_Row is `c*, extLst?`).
+
+## Post-acceptance note: Delivery 3 (the Journal op)
+
+- New public API: `Journal::move_range(sheet, range, rows, cols, translate) -> Result<()>` (0-based `range`; the sequential report is not returned), `OpKind::MoveRange`, `Op::MoveRange` (the block's corners by row and column id).
+- A zero offset is validated and leaves no trace (not logged), as the other no-op calls (ADR-0031 §2.5).
+- The changed set marks every position of `S ∪ D` that has a cell before or after, and every cell whose formula the call rewrote (the cell locations of `MoveReport::rewritten`), with a content mark, and a style mark when the workbook is style-sensitive (R3 (c)). A rewritten cell the session never touched gets a carried mark at once (it was a formula at the Base, its `s` is unchanged).
+- The call's record keeps `removes_calc_chain` under every policy (it was `false` under `Deferred`, the Journal's shadow); the removal itself still needs a non-`Deferred` policy.
+- Sequential op, two changes the Journal oracle found: `dimension` also covers the positions of `S ∪ D` that had a cell (§ 1.5 counts them as written; the Journal's `dimension` is grown by the changed set), and rows out of order are refused (`OutOfOrder`) as a cell write refuses them.
+- Review nits of PR #904: n1 (a comment on the `MoveRule::Refuse` branch) and n2 (the chart-ex test).
+
+## Post-acceptance note: Delivery 4 (the openpyxl layer)
+
+- New public API: `ooxml_rs.openpyxl` `Worksheet.move_range(cell_range, rows=0, cols=0, translate=False)` (a range string or a `CellRange`, else `ValueError`; a zero offset returns before any native call), over the native `Workbook.move_range(sheet, range, rows, cols, translate)` (A1 range string; `_native.pyi`).
+- Behaviour on a call that reaches the native: the sheet's structure generation advances first, as `insert_rows` does, so a refused call also makes earlier `Cell` proxies `StaleCell` and detaches the registered `DataValidation`s (ADR-0039 § 10); every sheet's prefetch is cleared; the sheet's rich-text record is cleared on success.
+- Errors: `Error::MoveRefused` reaches Python as `RefusedError` with `crate == "move"` and `kind` the reason name (`Merge`, `OffSheet`, ...); the category is that of `("xlsx", "MoveRefused")`. `OffSheet` raises `ooxml_rs.openpyxl.formula.translate.TranslatorError("Formula out of range")` when `rows <= 0 and cols <= 0` (a translated reference can then only leave above or left, as upstream's translator raises) and `RefusedError` otherwise. A mixed-sign offset whose reference leaves above or left therefore raises `RefusedError` (the reason carries no direction).
+- Limit found: a note added since the last save makes every `move_range` on that sheet refuse (`PartNotEditable`, byte-identical), also a move that does not touch the note; a save lifts it. Case c121 (known difference); c115 reloads first.
+- The layer's touched rectangles, extent and `append` row follow upstream (it creates every cell of `S`: `_current_row` rises to `S`'s last row; touched := touched minus `S` plus `D`); cases c120.
+- Mixed-sign offsets: a reference that leaves above or left raises `RefusedError` (case c122, known difference); a Rust-side direction is a possible follow-up.
+- Own cases c114 to c122 and `tests/test_openpyxl_compat_mr.py`; `u20_editing_move_range` passes (its `KNOWN_UNSUPPORTED` is gone). Known differences: references and names that follow the block (c117, c118), the absolute reference into the source with `translate=True` (c116), the moved hyperlink (c115), and the refusals upstream accepts (c119).

@@ -160,6 +160,8 @@ pub(crate) struct BodyIndex {
     pub notes: Vec<NoteInfo>,
     /// Complex fields still open after the last run of the body.
     pub open_fields_at_end: usize,
+    /// A revision range (`customXmlInsRangeStart` and the like) is still open after the last child.
+    pub in_revision_range_at_end: bool,
     // Positions immediately before ranged rows, or at a table’s end.
     row_positions_in_revision_ranges: std::collections::BTreeSet<Vec<usize>>,
     frames: Vec<Frame>,
@@ -354,5 +356,6 @@ fn walk(top: &RawNode, top_index: Option<usize>, top_mode: Mode) -> BodyIndex {
         stack.push((child, f, child_mode, 0));
     }
     out.open_fields_at_end = depth;
+    out.in_revision_range_at_end = !revision_ranges.is_empty();
     out
 }

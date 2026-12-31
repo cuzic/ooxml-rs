@@ -553,3 +553,41 @@ fn reuses_fixture_image_parts_wherever_they_live() {
     let target = rels.resolve(rels.by_id(embed_of(last_pic(&xml))).unwrap()).unwrap();
     assert_eq!(target, "docProps/cover.bin");
 }
+
+// Review PR #903 M1: `LayoutMut::add_picture_with_options` (svg, crop, ellipse).
+#[test]
+fn layout_picture_with_options_writes_svg_crop_and_ellipse() {
+    use ooxml_pptx::{PictureCrop, PictureGeometry, PictureOptions};
+    let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2\" height=\"3\"/>";
+    let mut deck = Presentation::new().unwrap();
+    let layout = deck.add_layout(0, "Pic Layout").unwrap();
+    let options = PictureOptions {
+        crop: Some(PictureCrop { left: 1000, top: 0, right: 2000, bottom: 5 }),
+        geometry: PictureGeometry::Ellipse,
+        svg: Some(svg),
+    };
+    deck.layout_mut(&layout).unwrap().add_picture_with_options(RECT, &png(2, 3, None), options).unwrap();
+    let out = deck.to_bytes().unwrap();
+    let xml = part(&out, &layout.part);
+    for token in ["<a:srcRect l=\"1000\" t=\"0\" r=\"2000\" b=\"5\"", "asvg:svgBlip", "prst=\"ellipse\""] {
+        assert!(xml.contains(token), "{token}: {xml}");
+    }
+    let reopened = Presentation::from_bytes(out).unwrap();
+    assert_eq!(image_rels(&reopened, &layout.part).len(), 2);
+
+    // Refusals (a DTD in the svg, an unsniffable fallback, crossing crop edges) leave the bytes identical.
+    let base = deck.to_bytes().unwrap();
+    let bad_svg: &[u8] = b"<!DOCTYPE svg [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><svg xmlns=\"http://www.w3.org/2000/svg\">&x;</svg>";
+    let crossing = PictureCrop { left: 50_000, top: 0, right: 50_000, bottom: 0 };
+    for (raster, opts, want_svg) in [
+        (png(2, 3, None), PictureOptions { svg: Some(bad_svg), ..Default::default() }, true),
+        (b"not an image".to_vec(), PictureOptions { svg: Some(svg), ..Default::default() }, true),
+        (png(2, 3, None), PictureOptions { crop: Some(crossing), ..Default::default() }, false),
+    ] {
+        let mut d = Presentation::from_bytes(base.clone()).unwrap();
+        let layout = d.layouts().unwrap().into_iter().find(|l| l.name.as_deref() == Some("Pic Layout")).unwrap();
+        let err = d.layout_mut(&layout).unwrap().add_picture_with_options(RECT, &raster, opts).map(|_| ()).unwrap_err();
+        if want_svg { assert_matches!(err, Error::UnsupportedImage) } else { assert_matches!(err, Error::ValueOutOfRange { .. }) }
+        assert_eq!(d.to_bytes().unwrap(), unchanged(&base));
+    }
+}

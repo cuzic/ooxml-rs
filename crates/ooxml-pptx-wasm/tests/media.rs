@@ -77,13 +77,14 @@ fn pictures_and_background_round_trip() {
     assert_eq!(names.len(), 3, "{names:?}");
 }
 
-fn refuse(p: Value, blob: &[u8], code: &str, path: &str) {
+fn refuse(mut p: Value, blob: &[u8], code: &str, path: &str) {
     let err = build_with_media(None, &p.to_string(), None, blob).expect_err("unexpected success");
     assert_eq!((err.code, err.path.as_str()), (code, path), "{err:?}");
     // A refusal produces no output; the loaded base is never touched.
     let base = BASE.clone();
-    let err = build_with_media(Some(&base), &p.to_string(), None, blob);
-    assert!(err.is_err());
+    p["base"] = json!({"sha256": INFO["sha256"]});
+    let err = build_with_media(Some(&base), &p.to_string(), None, blob).expect_err("unexpected success");
+    assert_eq!((err.code, err.path.as_str()), (code, path), "{err:?}");
     assert_eq!(base, *BASE);
 }
 
@@ -104,7 +105,7 @@ fn media_refusals() {
     refuse(p, &blob, "UnsupportedImage", "/slides/0/objects/0/media");
     // Unknown kind, over-limit length, length that does not match the buffer.
     let (mut p, blob) = plan(&[("png", &png)], json!({"objects":[]}));
-    p["media"][0]["kind"] = json!("svg");
+    p["media"][0]["kind"] = json!("webp");
     refuse(p, &blob, "InvalidPlan", "/media/0/kind");
     let (mut p, blob) = plan(&[("png", &png)], json!({"objects":[]}));
     p["media"][0]["len"] = json!(16 * 1024 * 1024 + 1);
@@ -194,4 +195,166 @@ fn media_added_to_a_loaded_deck() {
     for name in before.package().part_names().filter(|n| n.contains("media/") || *n == "ppt/slides/slide1.xml") {
         assert_eq!(before.package().read_part(name).unwrap(), after.package().read_part(name).unwrap(), "{name}");
     }
+}
+
+const SVG: &[u8] = b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2\" height=\"3\"/>";
+
+fn svg_picture(svg: usize, media: usize) -> Value {
+    let mut p = picture();
+    p["media"] = json!(media);
+    p["svg"] = json!(svg);
+    p
+}
+
+// ADR-0037 M1 unit 12: svg + PNG fallback, srcRect and an elliptical clip.
+#[test]
+fn svg_crop_and_rounding_are_written() {
+    let png = png();
+    let mut pic = svg_picture(0, 1);
+    pic["crop"] = json!({"l":25000,"t":0,"r":25000,"b":10});
+    pic["rounding"] = json!(true);
+    let (p, blob) = plan(&[("svg", SVG), ("png", &png)], json!({"objects":[pic]}));
+    let out = build_with_media(None, &p.to_string(), None, &blob).unwrap();
+    let slide = xml(out.clone(), "ppt/slides/slide1.xml");
+    for token in ["<a:srcRect l=\"25000\" t=\"0\" r=\"25000\" b=\"10\"", "<asvg:svgBlip", "prst=\"ellipse\""] {
+        assert!(slide.contains(token), "{token}: {slide}");
+    }
+    let pres = Presentation::from_bytes(out).unwrap();
+    let mut names: Vec<_> = pres.package().part_names().filter(|n| n.contains("media/")).map(|n| n.rsplit('.').next().unwrap().to_owned()).collect();
+    names.sort();
+    assert_eq!(names, ["png", "svg"]);
+    // Without rounding the clip stays a rectangle.
+    let mut plain = svg_picture(0, 1);
+    plain["rounding"] = json!(false);
+    let (p, blob) = plan(&[("svg", SVG), ("png", &png)], json!({"objects":[plain]}));
+    let slide = xml(build_with_media(None, &p.to_string(), None, &blob).unwrap(), "ppt/slides/slide1.xml");
+    assert!(slide.contains("prst=\"rect\"") && !slide.contains("srcRect"), "{slide}");
+}
+
+#[test]
+fn signed_crop_extremes_are_written() {
+    let mut pic = picture();
+    pic["crop"] = json!({"l":i32::MIN,"t":i32::MIN,"r":i32::MAX,"b":-1});
+    let (p, blob) = plan(&[("png", &png())], json!({"objects":[pic]}));
+    let slide = xml(build_with_media(None, &p.to_string(), None, &blob).unwrap(), "ppt/slides/slide1.xml");
+    assert!(slide.contains(r#"<a:srcRect l="-2147483648" t="-2147483648" r="2147483647" b="-1""#), "{slide}");
+}
+
+#[test]
+fn svg_and_crop_refusals_produce_no_output() {
+    let png = png();
+    let ok = |objects: Vec<Value>| plan(&[("svg", SVG), ("png", &png)], json!({"objects": objects}));
+    // The SVG checks of ooxml-pptx run before any media is written: DTD, external href, script.
+    for bad in [
+        &b"<!DOCTYPE svg [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><svg xmlns=\"http://www.w3.org/2000/svg\">&x;</svg>"[..],
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:l=\"http://www.w3.org/1999/xlink\"><image href=\"http://example.test/a.png\"/></svg>",
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>1</script></svg>",
+        // ADR-0037 §2: embedded data: references are refused (ooxml-pptx alone would accept them);
+        // a same-document #fragment href and url(#id) are refused too (stricter than §2, see the ADR note).
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"data:image/png;base64,AAAA\"/></svg>",
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"DATA:image/svg+xml,%3Csvg/%3E\"/></svg>",
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><defs><g id=\"a\"/></defs><use href=\"#a\"/></svg>",
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect style=\"fill:url(#a)\"/></svg>",
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><style>@import url(http://example.test/a.css);</style></svg>",
+    ] {
+        let (p, blob) = plan(&[("svg", bad), ("png", &png)], json!({"objects":[svg_picture(0, 1)]}));
+        refuse(p, &blob, "UnsupportedImage", "/slides/0/objects/0/svg");
+    }
+    // svg must name an svg item, the fallback must be a png.
+    let (p, blob) = ok(vec![svg_picture(1, 1)]);
+    refuse(p, &blob, "InvalidPlan", "/slides/0/objects/0/svg");
+    let (p, blob) = ok(vec![svg_picture(5, 1)]);
+    refuse(p, &blob, "InvalidPlan", "/slides/0/objects/0/svg");
+    let (p, blob) = ok(vec![svg_picture(0, 0)]);
+    refuse(p, &blob, "InvalidPlan", "/slides/0/objects/0/media");
+    // An svg item used as a plain picture is not an image the writer can sniff.
+    let mut plain = picture();
+    plain["media"] = json!(0);
+    let (p, blob) = ok(vec![plain]);
+    refuse(p, &blob, "UnsupportedImage", "/slides/0/objects/0/media");
+    // Bytes that are not UTF-8 are not an svg.
+    let (p, blob) = plan(&[("svg", &[0xFF, 0xFE, 0x00][..]), ("png", &png)], json!({"objects":[svg_picture(0, 1)]}));
+    refuse(p, &blob, "MediaKindMismatch", "/media/0/kind");
+    // Crop: out of range per edge, and opposite edges must total less than 100000.
+    for (crop, code, path) in [
+        (json!({"l":-2147483649_i64,"t":0,"r":0,"b":0}), "ValueOutOfRange", "/slides/0/objects/0/crop/l"),
+        (json!({"l":2147483648_i64,"t":0,"r":-2147483648_i64,"b":0}), "ValueOutOfRange", "/slides/0/objects/0/crop/l"),
+        (json!({"l":100000,"t":0,"r":0,"b":0}), "ValueOutOfRange", "/slides/0/objects/0/crop"),
+        (json!({"l":0,"t":-1,"r":0,"b":100001}), "ValueOutOfRange", "/slides/0/objects/0/crop"),
+        (json!({"l":50000,"t":0,"r":50000,"b":0}), "ValueOutOfRange", "/slides/0/objects/0/crop"),
+        (json!({"l":0,"t":60000,"r":0,"b":40000}), "ValueOutOfRange", "/slides/0/objects/0/crop"),
+        (json!({"l":0,"t":0,"r":0}), "InvalidPlan", "/slides/0/objects/0/crop"),
+    ] {
+        let mut pic = picture();
+        pic["crop"] = crop;
+        let (p, blob) = plan(&[("png", &png)], json!({"objects":[pic]}));
+        refuse(p, &blob, code, path);
+    }
+    // svg, crop and rounding belong to pictures.
+    for (field, value) in [("svg", json!(0)), ("crop", json!({"l":0,"t":0,"r":0,"b":0})), ("rounding", json!(true))] {
+        let mut shape = json!({"kind":"shape","paragraphs":[],"rect":{"x":0,"y":0,"cx":1,"cy":1}});
+        shape[field] = value;
+        let (p, blob) = plan(&[("svg", SVG)], json!({"objects":[shape]}));
+        refuse(p, &blob, "InvalidPlan", &format!("/slides/0/objects/0/{field}"));
+    }
+}
+
+#[test]
+fn svg_role_requires_each_index_to_be_used() {
+    for bytes in [b"not xml".as_slice(), b"<!DOCTYPE svg><svg/>", SVG] {
+        let (mut p, blob) = plan(&[("svg", bytes)], json!({"objects":[]}));
+        p["slides"] = json!([]);
+        refuse(p, &blob, "InvalidPlan", "/media/0");
+    }
+    let (p, blob) = plan(&[("svg", SVG), ("png", &png()), ("svg", SVG)],
+        json!({"objects":[svg_picture(0, 1)]}));
+    refuse(p, &blob, "InvalidPlan", "/media/2");
+}
+
+// A GIF can pass the preliminary UTF-8 check and the raster writer's sniffer.
+#[test]
+fn svg_role_excludes_plain_pictures() {
+    let (p, blob) = plan(&[("svg", &gif())], json!({"objects":[picture()]}));
+    refuse(p, &blob, "UnsupportedImage", "/slides/0/objects/0/media");
+}
+
+#[test]
+fn svg_role_excludes_backgrounds() {
+    for bytes in [gif().as_slice(), SVG] {
+        let (p, blob) = plan(&[("svg", bytes)], json!({"objects":[], "background":{"image":{"media":0}}}));
+        refuse(p, &blob, "UnsupportedImage", "/slides/0/background/image/media");
+    }
+}
+
+// PR #903 M1: pictures and backgrounds on a defined layout take the same SVG paths.
+fn layout_plan(media: &[(&str, &[u8])], layout: Value) -> (Value, Vec<u8>) {
+    let (mut p, blob) = plan(media, json!({"objects":[]}));
+    p["layouts"] = json!([layout]);
+    p["slides"][0]["layout"] = json!({"defined":0});
+    (p, blob)
+}
+
+#[test]
+fn layout_svg_picture_is_written_and_refused() {
+    let png = png();
+    let mut pic = svg_picture(0, 1);
+    pic["crop"] = json!({"l":1000,"t":0,"r":0,"b":0});
+    pic["rounding"] = json!(true);
+    let layout = json!({"name":"L","placeholders":[],"objects":[pic]});
+    let (p, blob) = layout_plan(&[("svg", SVG), ("png", &png)], layout.clone());
+    let out = build_with_media(None, &p.to_string(), None, &blob).unwrap();
+    let part = json!(inspect(&out).unwrap())["masters"][0]["layouts"][11]["part"].as_str().unwrap().to_owned();
+    let xml = xml(out, part.trim_start_matches('/'));
+    for token in ["<a:srcRect l=\"1000\"", "<asvg:svgBlip", "prst=\"ellipse\""] {
+        assert!(xml.contains(token), "{token}: {xml}");
+    }
+    let bad: &[u8] = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>1</script></svg>";
+    let (p, blob) = layout_plan(&[("svg", bad), ("png", &png)], layout);
+    refuse(p, &blob, "UnsupportedImage", "/layouts/0/objects/0/svg");
+}
+
+#[test]
+fn layout_svg_background_is_refused() {
+    let (p, blob) = layout_plan(&[("svg", SVG)], json!({"name":"L","placeholders":[],"objects":[],"background":{"image":{"media":0}}}));
+    refuse(p, &blob, "UnsupportedImage", "/layouts/0/background/image/media");
 }

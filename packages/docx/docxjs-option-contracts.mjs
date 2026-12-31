@@ -3,6 +3,7 @@ export const contracts = {
   "classes": {
     "Document": [
       "numbering",
+      "styles",
       "sections",
       "title",
       "subject",
@@ -24,9 +25,43 @@ export const contracts = {
       "indent",
       "keepNext",
       "keepLines",
-      "pageBreakBefore"
+      "pageBreakBefore",
+      "border",
+      "shading",
+      "tabStops",
+      "leftTabStop",
+      "rightTabStop",
+      "outlineLevel",
+      "widowControl",
+      "bidirectional",
+      "thematicBreak"
+    ],
+    "StyleLevel": [
+      "styleName",
+      "level"
     ],
     "Tab": [],
+    "TableOfContents": [
+      "captionLabel",
+      "entriesFromBookmark",
+      "captionLabelIncludingNumbers",
+      "sequenceAndPageNumbersSeparator",
+      "tcFieldIdentifier",
+      "hyperlink",
+      "tcFieldLevelRange",
+      "pageNumbersEntryLevelsRange",
+      "headingStyleRange",
+      "entryAndPageNumberSeparator",
+      "seqFieldIdentifierForPrefix",
+      "stylesWithLevels",
+      "useAppliedParagraphOutlineLevel",
+      "preserveTabInEntries",
+      "preserveNewLineInEntries",
+      "hideTabAndPageNumbersInWebView",
+      "cachedEntries",
+      "beginDirty",
+      "tabLeader"
+    ],
     "TextRun": [
       "text",
       "children",
@@ -38,10 +73,27 @@ export const contracts = {
       "color",
       "size",
       "font",
-      "highlight"
+      "highlight",
+      "allCaps",
+      "smallCaps",
+      "doubleStrike",
+      "characterSpacing",
+      "kern",
+      "language",
+      "border",
+      "shading",
+      "superScript",
+      "subScript",
+      "sizeComplexScript"
     ]
   },
   "nested": {
+    "TableOfContents.cachedEntries": [
+      "title",
+      "level",
+      "page",
+      "href"
+    ],
     "Document.numbering": [
       "config"
     ],
@@ -89,6 +141,37 @@ export const contracts = {
     "Paragraph.bullet": [
       "level"
     ],
+    "styles": [
+      "default",
+      "paragraphStyles",
+      "characterStyles"
+    ],
+    "styles.default": [
+      "document",
+      "title",
+      "heading1",
+      "heading2",
+      "heading3",
+      "heading4",
+      "heading5",
+      "heading6",
+      "strong",
+      "listParagraph",
+      "caption",
+      "bibliography",
+      "hyperlink",
+      "footnoteReference",
+      "footnoteText",
+      "footnoteTextChar",
+      "endnoteReference",
+      "endnoteText",
+      "endnoteTextChar",
+      "lineNumber"
+    ],
+    "styles.default.document": [
+      "run",
+      "paragraph"
+    ],
     "section": [
       "properties",
       "children"
@@ -116,13 +199,19 @@ export const contracts = {
       "footer",
       "gutter"
     ],
-    "Paragraph.spacing": [
-      "before",
-      "after",
-      "line",
-      "lineRule"
+    "Paragraph.border": [
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "between"
     ],
-    "numbering.config[].levels[].style.paragraph.spacing": [
+    "Paragraph.tabStops": [
+      "type",
+      "position",
+      "leader"
+    ],
+    "Paragraph.spacing": [
       "before",
       "after",
       "line",
@@ -134,11 +223,68 @@ export const contracts = {
       "firstLine",
       "hanging"
     ],
+    "numbering.config[].levels[].style.paragraph.spacing": [
+      "before",
+      "after",
+      "line",
+      "lineRule"
+    ],
     "numbering.config[].levels[].style.paragraph.indent": [
       "left",
       "right",
       "firstLine",
       "hanging"
+    ],
+    "TextRun.border": [
+      "style",
+      "color",
+      "size",
+      "space"
+    ],
+    "TextRun.shading": [
+      "fill",
+      "color",
+      "type"
+    ],
+    "Paragraph.shading": [
+      "fill",
+      "color",
+      "type"
+    ],
+    "Paragraph.border.top": [
+      "style",
+      "color",
+      "size",
+      "space"
+    ],
+    "Paragraph.border.bottom": [
+      "style",
+      "color",
+      "size",
+      "space"
+    ],
+    "Paragraph.border.left": [
+      "style",
+      "color",
+      "size",
+      "space"
+    ],
+    "Paragraph.border.right": [
+      "style",
+      "color",
+      "size",
+      "space"
+    ],
+    "Paragraph.border.between": [
+      "style",
+      "color",
+      "size",
+      "space"
+    ],
+    "TextRun.language": [
+      "value",
+      "eastAsia",
+      "bidirectional"
     ],
     "TextRun.underline": [
       "type"
@@ -157,9 +303,111 @@ export const contracts = {
       "hAnsi",
       "eastAsia",
       "cs"
+    ],
+    "styles.default.character": [
+      "name",
+      "basedOn",
+      "next",
+      "link",
+      "quickFormat",
+      "run"
+    ],
+    "styles.default.paragraph": [
+      "name",
+      "basedOn",
+      "next",
+      "link",
+      "quickFormat",
+      "run",
+      "paragraph"
+    ],
+    "styles.characterStyles": [
+      "id",
+      "name",
+      "basedOn",
+      "next",
+      "link",
+      "quickFormat",
+      "run"
+    ],
+    "styles.paragraphStyles": [
+      "id",
+      "name",
+      "basedOn",
+      "next",
+      "link",
+      "quickFormat",
+      "run",
+      "paragraph"
+    ],
+    "styles.run": [
+      "bold",
+      "italics",
+      "underline",
+      "strike",
+      "color",
+      "size",
+      "font",
+      "highlight",
+      "allCaps",
+      "smallCaps",
+      "doubleStrike",
+      "characterSpacing",
+      "kern",
+      "language",
+      "border",
+      "shading",
+      "superScript",
+      "subScript",
+      "sizeComplexScript"
+    ],
+    "styles.paragraph": [
+      "alignment",
+      "spacing",
+      "indent",
+      "keepNext",
+      "keepLines",
+      "pageBreakBefore",
+      "border",
+      "shading",
+      "tabStops",
+      "leftTabStop",
+      "rightTabStop",
+      "outlineLevel",
+      "widowControl",
+      "bidirectional",
+      "thematicBreak"
+    ],
+    "styles.run.font": [
+      "ascii",
+      "hAnsi",
+      "eastAsia",
+      "cs"
+    ],
+    "styles.run.underline": [
+      "type"
+    ],
+    "styles.paragraph.spacing": [
+      "before",
+      "after",
+      "line",
+      "lineRule"
+    ],
+    "styles.paragraph.indent": [
+      "left",
+      "right",
+      "firstLine",
+      "hanging"
     ]
   },
   "enums": {
+    "LeaderType": [
+      "dot",
+      "hyphen",
+      "middleDot",
+      "none",
+      "underscore"
+    ],
     "LevelFormat": [
       "decimal",
       "upperRoman",
@@ -293,6 +541,85 @@ export const contracts = {
       "red",
       "white",
       "yellow"
+    ],
+    "BorderStyle": [
+      "single",
+      "dashDotStroked",
+      "dashed",
+      "dashSmallGap",
+      "dotDash",
+      "dotDotDash",
+      "dotted",
+      "double",
+      "doubleWave",
+      "inset",
+      "nil",
+      "none",
+      "outset",
+      "thick",
+      "thickThinLargeGap",
+      "thickThinMediumGap",
+      "thickThinSmallGap",
+      "thinThickLargeGap",
+      "thinThickMediumGap",
+      "thinThickSmallGap",
+      "thinThickThinLargeGap",
+      "thinThickThinMediumGap",
+      "thinThickThinSmallGap",
+      "threeDEmboss",
+      "threeDEngrave",
+      "triple",
+      "wave"
+    ],
+    "ShadingType": [
+      "clear",
+      "diagCross",
+      "diagStripe",
+      "horzCross",
+      "horzStripe",
+      "nil",
+      "pct5",
+      "pct10",
+      "pct12",
+      "pct15",
+      "pct20",
+      "pct25",
+      "pct30",
+      "pct35",
+      "pct37",
+      "pct40",
+      "pct45",
+      "pct50",
+      "pct55",
+      "pct60",
+      "pct62",
+      "pct65",
+      "pct70",
+      "pct75",
+      "pct80",
+      "pct85",
+      "pct87",
+      "pct90",
+      "pct95",
+      "reverseDiagStripe",
+      "solid",
+      "thinDiagCross",
+      "thinDiagStripe",
+      "thinHorzCross",
+      "thinReverseDiagStripe",
+      "thinVertStripe",
+      "vertStripe"
+    ],
+    "TabStopType": [
+      "left",
+      "right",
+      "center",
+      "bar",
+      "clear",
+      "decimal",
+      "end",
+      "num",
+      "start"
     ],
     "PageOrientation": [
       "portrait",

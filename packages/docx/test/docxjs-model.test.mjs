@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
   AlignmentType, convertInchesToTwip, convertMillimetersToTwip, Document, DocxJSCompatError, HeadingLevel,
   PageBreak, Paragraph, Tab, TextRun, UnderlineType, PageOrientation, LineRuleType, SectionType,
+  BorderStyle, ShadingType, TabStopType, LeaderType, TabStopPosition, TableOfContents, StyleLevel,
 } from '../src/docxjs/index.mjs';
 import { toPlan } from '../src/docxjs/normalize.mjs';
 import { CONTRACTS, ENUMS } from '../src/docxjs/contract.mjs';
@@ -162,10 +163,10 @@ test('colours: with and without #, auto, invalid (values.ts:373-381)', () => {
 
 test('run formats (run/properties.ts:299-398)', () => {
   const rPr = o => body([new Paragraph({ children: [new TextRun({ text: 'x', ...o })] })])[0].inlines[0].rPr;
-  assert.deepEqual(rPr({ bold: true, italics: false, strike: true }), { b: true, i: false, strike: true });
-  assert.deepEqual(rPr({ size: '12pt' }), { sz: 24 });
-  assert.deepEqual(rPr({ size: 24.9 }), { sz: 24 });
-  assert.deepEqual(rPr({ size: '10.25pt' }), { sz: 21 }); // 20.5 half-points
+  assert.deepEqual(rPr({ bold: true, italics: false, strike: true }), { b: true, bCs: true, i: false, iCs: false, strike: true }); // run/properties.ts:313-323: bCs/iCs follow b/i, false included
+  assert.deepEqual(rPr({ size: '12pt' }), { sz: 24, szCs: 24 }); // run/properties.ts:395-399: szCs follows size
+  assert.deepEqual(rPr({ size: 24.9 }), { sz: 24, szCs: 24 });
+  assert.deepEqual(rPr({ size: '10.25pt' }), { sz: 21, szCs: 21 }); // 20.5 half-points
   assert.deepEqual(rPr({ underline: {} }), { u: 'single' }); // underline.ts:122
   assert.deepEqual(rPr({ underline: { type: UnderlineType.WAVE } }), { u: 'wave' });
   assert.deepEqual(rPr({ highlight: 'yellow' }), { highlight: 'yellow' });
@@ -186,7 +187,7 @@ test('text, children and break in a run (run.ts:200-249)', () => {
   assert.deepEqual(inl('plain'), [{ kind: 'run', text: 'plain' }]);
   // children wins over text (run.ts:247 `else if`)
   assert.deepEqual(inl({ text: 'ignored', children: ['a', new Tab(), 'b'], bold: true }), [
-    { kind: 'run', text: 'a', rPr: { b: true } }, { kind: 'tab' }, { kind: 'run', text: 'b', rPr: { b: true } },
+    { kind: 'run', text: 'a', rPr: { b: true, bCs: true } }, { kind: 'tab' }, { kind: 'run', text: 'b', rPr: { b: true, bCs: true } },
   ]);
   assert.deepEqual(inl({ text: 'x', break: 2 }), [{ kind: 'break', type: 'line' }, { kind: 'break', type: 'line' }, { kind: 'run', text: 'x' }]);
   assert.deepEqual(inl({ text: '' }), []); // an empty plan run is refused by Rust (du1 known difference)
@@ -201,7 +202,7 @@ test('paragraph: string, text, children (paragraph.ts:126-155)', () => {
   // `text` comes first, then `children`
   const b = body([new Paragraph({ text: 'a', children: [new TextRun('b'), new PageBreak(), new TextRun({ text: 'c', italics: true })] })]);
   assert.deepEqual(b[0].inlines, [
-    { kind: 'run', text: 'a' }, { kind: 'run', text: 'b' }, { kind: 'break', type: 'page' }, { kind: 'run', text: 'c', rPr: { i: true } },
+    { kind: 'run', text: 'a' }, { kind: 'run', text: 'b' }, { kind: 'break', type: 'page' }, { kind: 'run', text: 'c', rPr: { i: true, iCs: true } },
   ]);
   assert.deepEqual(body([new Paragraph({ text: '' })])[0].inlines, []); // `if (options.text)` is truthy-only
   refused(() => new Paragraph({ children: ['loose'] }), 'UNSUPPORTED_OPTION', 'children[0]');
@@ -243,7 +244,7 @@ test('spacing and indent (spacing.ts:93-104; indent.ts:73-85)', () => {
 });
 
 test('options outside the contract are UNSUPPORTED_OPTION and record nothing (ADR-0038 criterion 4)', () => {
-  for (const [Class, option] of [[Paragraph, 'numbering'], [Paragraph, 'bullet'], [Paragraph, 'border'], [TextRun, 'superScript'], [TextRun, 'style']]) {
+  for (const [Class, option] of [[Paragraph, 'numbering'], [Paragraph, 'bullet'], [Paragraph, 'frame'], [TextRun, 'emphasisMark'], [TextRun, 'style']]) {
     refused(() => new Class({ [option]: {} }), 'UNSUPPORTED_OPTION', option);
   }
   refused(() => one([], { styles: {} }), 'UNSUPPORTED_OPTION', 'styles');
@@ -261,9 +262,12 @@ test('options outside the contract are UNSUPPORTED_OPTION and record nothing (AD
 
 test('every contracted option is accepted and every other key refused', () => {
   const ok = {
-    Document: { numbering: { config: [] }, title: 't', subject: 's', creator: 'c', keywords: 'k', description: 'd', lastModifiedBy: 'l', sections: [{ children: [] }] },
-    Paragraph: { bullet: undefined, numbering: { reference: 'a', level: 0 }, text: 'x', children: [], heading: 'Heading1', style: 's', alignment: 'left', spacing: {}, indent: {}, keepNext: true, keepLines: true, pageBreakBefore: true },
-    TextRun: { text: 'x', children: ['x'], break: 1, bold: true, italics: true, underline: {}, strike: true, color: 'auto', size: 2, font: 'F', highlight: 'red' },
+    Document: { numbering: { config: [] }, styles: { default: {} }, title: 't', subject: 's', creator: 'c', keywords: 'k', description: 'd', lastModifiedBy: 'l', sections: [{ children: [] }] },
+    Paragraph: { bullet: undefined, numbering: { reference: 'a', level: 0 }, text: 'x', children: [], heading: 'Heading1', style: 's', alignment: 'left', spacing: {}, indent: {}, keepNext: true, keepLines: true, pageBreakBefore: true,
+      border: {}, shading: {}, tabStops: [], leftTabStop: 1, rightTabStop: 2, outlineLevel: 0, widowControl: true, bidirectional: false, thematicBreak: false },
+    TextRun: { text: 'x', children: ['x'], break: 1, bold: true, italics: true, underline: {}, strike: true, color: 'auto', size: 2, font: 'F', highlight: 'red',
+      allCaps: true, smallCaps: true, doubleStrike: true, characterSpacing: 1, kern: 1, language: {}, border: { style: 'single' }, shading: {},
+      superScript: true, subScript: false, sizeComplexScript: true },
   };
   const classes = { Document, Paragraph, TextRun };
   for (const [name, options] of Object.entries(ok)) {
@@ -322,7 +326,7 @@ test('m2: toPlan returns a deep copy', () => {
   const q = plan(d);
   assert.equal(q.sections[0].page.w, 11906);
   assert.equal(q.sections[0].page.margin.top, 1440);
-  assert.deepEqual(q.sections[0].blocks[0].inlines, [{ kind: 'run', text: 'x', rPr: { b: true } }]);
+  assert.deepEqual(q.sections[0].blocks[0].inlines, [{ kind: 'run', text: 'x', rPr: { b: true, bCs: true } }]);
   assert.equal(q.props.creator, 'Un-named');
 });
 
@@ -373,7 +377,7 @@ test('bullet and numbering styles, level formatting, and constructor errors', ()
   assert.deepEqual(p.nums[0], { abstract: 0, startOverrides: [[0, 1]] });
   assert.equal(p.abstractNums[0].levels.map(l => l.text).join(''), '●○■●○■●●●');
   assert.deepEqual(p.abstractNums[1].levels[0], { ilvl: 0, start: 1, text: '', fmt: 'decimal', jc: 'right',
-    pPr: { ind: { left: 1440 } }, rPr: { b: true, sz: 24 } });
+    pPr: { ind: { left: 1440 } }, rPr: { b: true, bCs: true, sz: 24, szCs: 24 } }); // du4: RunProperties also writes bCs and szCs (level.ts:442)
   refused(() => one([new Paragraph({ numbering: n })]), 'UNKNOWN_NUMBERING', 'sections[0].children[0].numbering.reference');
   refused(() => one([], { numbering: { config: config.concat(config) } }), 'INVALID_VALUE', 'numbering.config[1].reference');
   refused(() => new Paragraph({ bullet: { level: 9 } }), 'INVALID_VALUE', 'bullet.level');
@@ -408,6 +412,295 @@ test('level.ts:441-442 drops highlight only from the marker', () => {
   const run = { bold: true, highlight: 'yellow' };
   const config = [{ reference: 'r', levels: [{ level: 0, style: { run } }] }];
   const p = plan(one([new Paragraph({ children: [new TextRun({ ...run, text: 'x' })] })], { numbering: { config } }));
-  assert.deepEqual(p.abstractNums[0].levels[0].rPr, { b: true });
+  assert.deepEqual(p.abstractNums[0].levels[0].rPr, { b: true, bCs: true });
   assert.equal(p.sections[0].blocks[0].inlines[0].rPr.highlight, 'yellow');
+});
+
+// ---- du4 (ADR-0038 M1 unit 4): run and paragraph formats. Upstream lines are for ~/ref/docx-9.21.0/src/file.
+const rPr = o => body([new Paragraph({ children: [new TextRun({ text: 'x', ...o })] })])[0].inlines[0].rPr;
+const pPr = o => body([new Paragraph(o)])[0].pPr;
+
+test('du4 run: caps, smallCaps, doubleStrike (run/properties.ts:341-355)', () => {
+  assert.deepEqual(rPr({ allCaps: true }), { caps: true });
+  assert.deepEqual(rPr({ smallCaps: false }), { smallCaps: false });
+  assert.deepEqual(rPr({ doubleStrike: true }), { dstrike: true });
+  assert.deepEqual(rPr({ allCaps: true, smallCaps: true }), { smallCaps: true }); // mutually exclusive: smallCaps wins (:341-345)
+  assert.deepEqual(rPr({ allCaps: true, smallCaps: false }), { smallCaps: false });
+  for (const k of ['allCaps', 'smallCaps', 'doubleStrike']) refused(() => new TextRun({ text: 'x', [k]: 1 }), 'INVALID_VALUE', k);
+  refused(() => new TextRun({ text: 'x', allCaps: true, smallCaps: 'y' }), 'INVALID_VALUE', 'smallCaps');
+});
+
+test('du4 run: characterSpacing and kern are truthy options (properties.ts:379-387; formatting.ts:35-44)', () => {
+  assert.deepEqual(rPr({ characterSpacing: 20 }), { spacing: 20 });
+  assert.deepEqual(rPr({ characterSpacing: -20.9 }), { spacing: -21 }); // floor
+  assert.deepEqual(rPr({ characterSpacing: '1pt' }), { spacing: 20 });
+  assert.equal(rPr({ characterSpacing: 0 }), undefined);
+  assert.deepEqual(rPr({ kern: 16 }), { kern: 16 });
+  assert.deepEqual(rPr({ kern: '8pt' }), { kern: 16 });
+  assert.equal(rPr({ kern: 0 }), undefined);
+  refused(() => new TextRun({ text: 'x', kern: 0.5 }), 'INVALID_VALUE', 'kern'); // floors to 0: the plan range is 1..=3276
+  refused(() => new TextRun({ text: 'x', language: { value: 'en_US' } }), 'INVALID_VALUE', 'language.value');
+  refused(() => new TextRun({ text: 'x', kern: -1 }), 'INVALID_VALUE', 'kern');
+  refused(() => new TextRun({ text: 'x', kern: '-1pt' }), 'INVALID_VALUE', 'kern');
+  refused(() => new TextRun({ text: 'x', characterSpacing: 'wide' }), 'INVALID_VALUE', 'characterSpacing');
+  refused(() => new TextRun({ text: 'x', characterSpacing: Infinity }), 'INVALID_VALUE', 'characterSpacing');
+});
+
+test('du4 run: sizeComplexScript (properties.ts:395-399)', () => {
+  assert.deepEqual(rPr({ size: 24 }), { sz: 24, szCs: 24 });
+  assert.deepEqual(rPr({ size: 24, sizeComplexScript: true }), { sz: 24, szCs: 24 });
+  assert.deepEqual(rPr({ size: 24, sizeComplexScript: false }), { sz: 24 });
+  assert.deepEqual(rPr({ size: 24, sizeComplexScript: 30 }), { sz: 24, szCs: 30 });
+  assert.deepEqual(rPr({ size: 24, sizeComplexScript: '10pt' }), { sz: 24, szCs: 20 });
+  assert.deepEqual(rPr({ sizeComplexScript: 30 }), { szCs: 30 });
+  assert.equal(rPr({ sizeComplexScript: true }), undefined);
+  refused(() => new TextRun({ text: 'x', sizeComplexScript: -1 }), 'INVALID_VALUE', 'sizeComplexScript');
+  refused(() => new TextRun({ text: 'x', sizeComplexScript: 'big' }), 'INVALID_VALUE', 'sizeComplexScript');
+});
+
+test('du4 run: superScript, subScript (properties.ts:439-445)', () => {
+  assert.deepEqual(rPr({ superScript: true }), { vertAlign: 'superscript' });
+  assert.deepEqual(rPr({ subScript: true }), { vertAlign: 'subscript' });
+  assert.equal(rPr({ superScript: false, subScript: false }), undefined); // truthy: false writes nothing
+  assert.deepEqual(rPr({ superScript: false, subScript: true }), { vertAlign: 'subscript' });
+  refused(() => new TextRun({ text: 'x', superScript: true, subScript: true }), 'UNSUPPORTED_OPTION', 'superScript');
+  refused(() => new TextRun({ text: 'x', subScript: 'y' }), 'INVALID_VALUE', 'subScript');
+});
+
+test('du4 run: language, border, shading (properties.ts:419-437; border.ts:27-35; shading.ts:11-24)', () => {
+  assert.deepEqual(rPr({ language: { value: 'en-US', eastAsia: 'ja-JP', bidirectional: 'ar-SA' } }), { lang: { val: 'en-US', eastAsia: 'ja-JP', bidi: 'ar-SA' } });
+  assert.equal(rPr({ language: {} }), undefined); // known difference: upstream writes an empty w:lang
+  refused(() => new TextRun({ text: 'x', language: { value: 1 } }), 'INVALID_VALUE', 'language.value');
+  refused(() => new TextRun({ text: 'x', language: { id: 'en' } }), 'UNSUPPORTED_OPTION', 'language.id');
+  assert.deepEqual(rPr({ border: { style: BorderStyle.DOUBLE, color: '#ff0000', size: 6.9, space: 2 } }), { bdr: { val: 'double', color: 'ff0000', sz: 6, space: 2 } });
+  assert.deepEqual(rPr({ border: { style: 'single' } }), { bdr: { val: 'single' } });
+  refused(() => new TextRun({ text: 'x', border: {} }), 'INVALID_VALUE', 'border.style');
+  refused(() => new TextRun({ text: 'x', border: { style: 'wavy' } }), 'UNSUPPORTED_OPTION', 'border.style');
+  refused(() => new TextRun({ text: 'x', border: { style: 'single', size: -1 } }), 'INVALID_VALUE', 'border.size');
+  refused(() => new TextRun({ text: 'x', border: { style: 'single', space: '1' } }), 'INVALID_VALUE', 'border.space');
+  refused(() => new TextRun({ text: 'x', border: { style: 'single', color: 'red' } }), 'INVALID_VALUE', 'border.color');
+  refused(() => new TextRun({ text: 'x', border: { style: 'single', color: { value: 'FF0000', themeColor: 'accent1' } } }), 'UNSUPPORTED_OPTION', 'border.color');
+  assert.deepEqual(rPr({ shading: { type: ShadingType.PERCENT_25, fill: 'FFFF00', color: 'auto' } }), { shd: { val: 'pct25', fill: 'FFFF00', color: 'auto' } });
+  assert.deepEqual(rPr({ shading: { fill: '00ff00' } }), { shd: { fill: '00ff00' } });
+  refused(() => new TextRun({ text: 'x', shading: { type: 'pct7' } }), 'UNSUPPORTED_OPTION', 'shading.type');
+  refused(() => new TextRun({ text: 'x', shading: { fill: 'zz' } }), 'INVALID_VALUE', 'shading.fill');
+  refused(() => new TextRun({ text: 'x', shading: { fill: { value: 'FFFFFF', themeFill: 'accent1' } } }), 'UNSUPPORTED_OPTION', 'shading.fill');
+  refused(() => new TextRun({ text: 'x', emphasisMark: { type: 'dot' } }), 'UNSUPPORTED_OPTION', 'emphasisMark');
+});
+
+test('du4 paragraph: widowControl, bidirectional, outlineLevel, alignment under bidirectional (properties.ts:432-433,452-454,526-532)', () => {
+  assert.deepEqual(pPr({ widowControl: false, bidirectional: true, outlineLevel: 3 }), { widowControl: false, bidi: true, outlineLvl: 3 });
+  assert.deepEqual(pPr({ bidirectional: false }), { bidi: false });
+  assert.deepEqual(pPr({ outlineLevel: 0 }), { outlineLvl: 0 });
+  assert.deepEqual(pPr({ bidirectional: true, alignment: 'left' }), { bidi: true, jc: 'right' });
+  assert.deepEqual(pPr({ bidirectional: true, alignment: 'right' }), { bidi: true, jc: 'left' });
+  assert.deepEqual(pPr({ bidirectional: true, alignment: 'center' }), { bidi: true, jc: 'center' });
+  assert.deepEqual(pPr({ bidirectional: false, alignment: 'left' }), { bidi: false, jc: 'left' });
+  refused(() => new Paragraph({ widowControl: 1 }), 'INVALID_VALUE', 'widowControl');
+  refused(() => new Paragraph({ bidirectional: 'y' }), 'INVALID_VALUE', 'bidirectional');
+  refused(() => new Paragraph({ outlineLevel: 1.5 }), 'INVALID_VALUE', 'outlineLevel');
+  refused(() => new Paragraph({ outlineLevel: '1' }), 'INVALID_VALUE', 'outlineLevel');
+});
+
+test('du4 paragraph: border, thematicBreak, shading (properties.ts:467-475; border.ts:62-118)', () => {
+  const b = { style: BorderStyle.SINGLE, size: 4, color: 'ff0000' };
+  assert.deepEqual(pPr({ border: { top: b, bottom: { style: 'dotted' }, left: b, right: b, between: b } }).pBdr, {
+    top: { val: 'single', sz: 4, color: 'ff0000' }, left: { val: 'single', sz: 4, color: 'ff0000' }, bottom: { val: 'dotted' },
+    right: { val: 'single', sz: 4, color: 'ff0000' }, between: { val: 'single', sz: 4, color: 'ff0000' },
+  });
+  assert.equal(pPr({ border: {} }), undefined); // IgnoreIfEmptyXmlComponent
+  const rule = { val: 'single', sz: 6, space: 1, color: 'auto' };
+  assert.deepEqual(pPr({ thematicBreak: true }), { pBdr: { bottom: rule } });
+  assert.deepEqual(pPr({ thematicBreak: true, border: { top: b, bottom: { style: 'double' } } }).pBdr.bottom, rule); // the line gives way to `bottom`
+  assert.deepEqual(pPr({ thematicBreak: true, border: { top: b } }).pBdr.top, { val: 'single', sz: 4, color: 'ff0000' });
+  assert.equal(pPr({ thematicBreak: false }), undefined);
+  assert.deepEqual(pPr({ shading: { type: 'solid', fill: 'cccccc' } }), { shd: { val: 'solid', fill: 'cccccc' } });
+  refused(() => new Paragraph({ border: { diagonal: b } }), 'UNSUPPORTED_OPTION', 'border.diagonal');
+  refused(() => new Paragraph({ border: { top: {} } }), 'INVALID_VALUE', 'border.top.style');
+  refused(() => new Paragraph({ border: { top: { style: 'single', size: 'a' } } }), 'INVALID_VALUE', 'border.top.size');
+  refused(() => new Paragraph({ border: { top: { style: 'single', extra: 1 } } }), 'UNSUPPORTED_OPTION', 'border.top.extra');
+  refused(() => new Paragraph({ thematicBreak: 1 }), 'INVALID_VALUE', 'thematicBreak');
+  refused(() => new Paragraph({ shading: { type: 'nope' } }), 'UNSUPPORTED_OPTION', 'shading.type');
+  refused(() => new Paragraph({ shading: { fill: 5 } }), 'INVALID_VALUE', 'shading.fill');
+});
+
+test('du4 paragraph: tabStops, leftTabStop, rightTabStop (properties.ts:480-496; tab-stop.ts:35-92)', () => {
+  assert.deepEqual(pPr({ tabStops: [{ type: TabStopType.CENTER, position: 2000 }, { type: TabStopType.RIGHT, position: TabStopPosition.MAX, leader: LeaderType.DOT }] }).tabs,
+    [{ val: 'center', pos: 2000 }, { val: 'right', pos: 9026, leader: 'dot' }]);
+  assert.deepEqual(pPr({ leftTabStop: 100, rightTabStop: 200, tabStops: [{ type: 'bar', position: '1in' }] }).tabs,
+    [{ val: 'right', pos: 200 }, { val: 'bar', pos: 1440 }, { val: 'left', pos: 100 }]); // right, tabStops, left
+  assert.deepEqual(pPr({ tabStops: [{ type: 'clear', position: -5.5 }] }).tabs, [{ val: 'clear', pos: -6 }]);
+  assert.equal(pPr({ tabStops: [] }), undefined);
+  assert.equal(TabStopPosition.MAX, 9026);
+  for (const [k, v] of Object.entries({ LEFT: 'left', RIGHT: 'right', CENTER: 'center', BAR: 'bar', CLEAR: 'clear', DECIMAL: 'decimal', END: 'end', NUM: 'num', START: 'start' })) assert.equal(TabStopType[k], v);
+  for (const [k, v] of Object.entries({ DOT: 'dot', HYPHEN: 'hyphen', MIDDLE_DOT: 'middleDot', NONE: 'none', UNDERSCORE: 'underscore' })) assert.equal(LeaderType[k], v);
+  refused(() => new Paragraph({ tabStops: {} }), 'INVALID_VALUE', 'tabStops');
+  refused(() => new Paragraph({ tabStops: [{ type: 'left' }] }), 'INVALID_VALUE', 'tabStops[0]');
+  refused(() => new Paragraph({ tabStops: [{ position: 1 }] }), 'INVALID_VALUE', 'tabStops[0]');
+  refused(() => new Paragraph({ tabStops: [{ type: 'middle', position: 1 }] }), 'UNSUPPORTED_OPTION', 'tabStops[0].type');
+  refused(() => new Paragraph({ tabStops: [{ type: 'left', position: 1, leader: 'dash' }] }), 'UNSUPPORTED_OPTION', 'tabStops[0].leader');
+  refused(() => new Paragraph({ tabStops: [{ type: 'left', position: 'far' }] }), 'INVALID_VALUE', 'tabStops[0].position');
+  refused(() => new Paragraph({ tabStops: [{ type: 'left', position: 1, x: 1 }] }), 'UNSUPPORTED_OPTION', 'tabStops[0].x');
+  refused(() => new Paragraph({ leftTabStop: 'far' }), 'INVALID_VALUE', 'leftTabStop');
+  refused(() => new Paragraph({ rightTabStop: NaN }), 'INVALID_VALUE', 'rightTabStop');
+});
+
+test('du4 not in the contract: contextualSpacing and indent start/end are refused, not dropped (open question: ooxml-docx has no API)', () => {
+  refused(() => new Paragraph({ contextualSpacing: true }), 'UNSUPPORTED_OPTION', 'contextualSpacing');
+  refused(() => new Paragraph({ indent: { start: 1 } }), 'UNSUPPORTED_OPTION', 'indent.start');
+  refused(() => new Paragraph({ indent: { end: 1 } }), 'UNSUPPORTED_OPTION', 'indent.end');
+});
+
+test('du4 enums carry upstream values', () => {
+  assert.equal(Object.keys(BorderStyle).length, 27);
+  assert.equal(BorderStyle.THREE_D_EMBOSS, 'threeDEmboss');
+  assert.equal(BorderStyle.NIL, 'nil');
+  assert.equal(Object.keys(ShadingType).length, 37);
+  assert.equal(ShadingType.REVERSE_DIAGONAL_STRIPE, 'reverseDiagStripe');
+  assert.equal(ShadingType.PERCENT_5, 'pct5');
+  assert.equal(ShadingType.THIN_VERTICAL_STRIPE, 'thinVertStripe');
+  assert.throws(() => { BorderStyle.SINGLE = 'x'; }, TypeError);
+
+});
+
+test('styles resolve factory defaults, shallow overrides and final ids before names', () => {
+  const styles = {
+    default: { heading1: { paragraph: { keepNext: true } }, heading2: { run: { italics: true } },
+      heading3: { run: { size: 30 } }, document: { run: { size: '12pt' } } },
+    paragraphStyles: [{ id: 'Heading3', name: 'Normal' }, { id: 'Heading3', name: 'Final', run: { bold: true } },
+      { id: 'Entry', name: 'toc 2', next: 'Normal', link: 'C', quickFormat: false, paragraph: { indent: { left: '1in' } } }],
+    characterStyles: [{ id: 'C', name: 'Glyph', basedOn: 'DefaultParagraphFont', link: 'Entry', run: { color: '#456789' } }],
+  };
+  const plan = toPlan(one([], { styles }), created);
+  validate(plan, schema);
+  const { replace, remove, add, docDefaults } = plan.styles;
+  assert.deepEqual(docDefaults, { rPr: { sz: 24, szCs: 24 } });
+  const byId = Object.fromEntries(replace.map(s => [s.id, s]));
+  assert.deepEqual(byId.Heading1.rPr, { sz: 32, szCs: 32, color: '2E74B5' });
+  assert.equal(byId.Heading1.pPr.keepNext, true);
+  assert.deepEqual(byId.Heading2.rPr, { i: true, iCs: true });
+  assert.deepEqual(byId.Heading3, { id: 'Heading3', type: 'paragraph', name: 'Final', rPr: { b: true, bCs: true } });
+  assert.equal(byId.TOC3.pPr.ind.left, 480);
+  assert.equal(byId.TOC2, undefined);
+  assert.deepEqual(remove, ['TOC2']);
+  assert.deepEqual(add[0], { type: 'paragraph', id: 'Entry', name: 'toc 2', next: 'Normal', link: 'C',
+    quickFormat: false, pPr: { ind: { left: 1440 } } });
+  assert.equal(add[1].basedOn, 'DefaultParagraphFont');
+  assert.equal(add[1].rPr.color, '456789');
+});
+
+test('rule (a) ignores name case; empty name falls back to the id', () => {
+  // styles.ts:62-65 styleNameOf lower-cases names, so `TOC 2` removes TOC2 and is written as given.
+  const styles = plan(one([], { styles: { paragraphStyles: [{ id: 'Entry', name: 'TOC 2' }] } })).styles;
+  assert.deepEqual(styles.remove, ['TOC2']);
+  assert.equal(styles.add[0].name, 'TOC 2');
+  const add = plan(one([], { styles: { paragraphStyles: [{ id: 'Blank', name: '' }] } })).styles.add;
+  assert.equal(add[0].name, 'Blank');
+});
+
+test('default ids stay replacements, TOC exceptions are paragraph-only and invalid options have paths', () => {
+  const styles = { paragraphStyles: [{ id: 'Normal' }], characterStyles: [{ id: 'DefaultParagraphFont' }] };
+  const plan = toPlan(one([], { styles }), created).styles;
+  assert.deepEqual(plan.replace.map(s => s.id), ['Normal', 'DefaultParagraphFont']);
+  assert.deepEqual(plan.remove, []);
+  refused(() => one([], { styles: { characterStyles: [{ id: 'X', name: 'toc 1' }] } }),
+    'DUPLICATE_STYLE_NAME', 'styles.characterStyles[0].name');
+  refused(() => one([], { styles: { paragraphStyles: [{ id: 'X', name: 'a' }, { id: 'Y', name: 'A' }] } }),
+    'DUPLICATE_STYLE_NAME', 'styles.paragraphStyles[1].name');
+  refused(() => one([], { styles: { default: { heading1: { run: { font: { hint: 'x' } } } } } }),
+    'UNSUPPORTED_OPTION', 'styles.default.heading1.run.font.hint');
+  refused(() => one([], { styles: { paragraphStyles: [{ id: 'X', default: true }] } }),
+    'UNSUPPORTED_OPTION', 'styles.paragraphStyles[0].default');
+});
+
+test('every contracted factory default produces its blank definition with style metadata', () => {
+  const defaults = Object.fromEntries(CONTRACTS['styles.default'].map(key => [key, {}]));
+  const plan = toPlan(one([], { styles: { default: defaults } }), created);
+  validate(plan, schema);
+  const byId = Object.fromEntries(plan.styles.replace.map(s => [s.id, s]));
+  for (const key of Object.keys(defaults)) {
+    if (key !== 'document') assert.ok(byId[key[0].toUpperCase() + key.slice(1)], key);
+  }
+  assert.deepEqual(byId.Title.rPr, { sz: 56, szCs: 56 });
+  assert.deepEqual(byId.Strong.rPr, { b: true, bCs: true });
+  assert.deepEqual(byId.Hyperlink.rPr, { color: '0563C1', u: 'single' });
+  assert.equal(byId.Caption.pPr.spacing.after, 200);
+  assert.equal(byId.Bibliography.uiPriority, 37);
+  assert.equal(byId.LineNumber.semiHidden, true);
+  for (const note of ['Footnote', 'Endnote']) {
+    assert.equal(byId[note + 'TextChar'].link, note + 'Text');
+    assert.equal(byId[note + 'Text'].link, note + 'TextChar');
+    assert.equal(byId[note + 'Reference'].superscript, true);
+  }
+});
+
+test('style references omit empty overrides and self basedOn but keep self next', () => {
+  const styles = {
+    default: { heading1: { basedOn: '', next: '', link: '' } },
+    paragraphStyles: ['Normal', 'Custom'].map(id => ({ id, basedOn: id, next: id, link: '' })),
+  };
+  const { replace, add } = toPlan(one([], { styles }), created).styles;
+  const heading = replace.find(s => s.id === 'Heading1');
+  for (const key of ['basedOn', 'next', 'link']) assert.ok(!Object.hasOwn(heading, key));
+  for (const style of [replace.find(s => s.id === 'Normal'), add[0]]) {
+    assert.ok(!Object.hasOwn(style, 'basedOn'));
+    assert.ok(!Object.hasOwn(style, 'link'));
+    assert.equal(style.next, style.id);
+  }
+});
+
+test('TOC switches and caches (src/file/table-of-contents/field-instruction.ts:55-103, table-of-contents.ts:75-146)', () => {
+  const plan = toc => toPlan(new Document({ sections: [{ children: [toc] }] }), created);
+  const block = toc => plan(toc).sections[0].blocks[0];
+  assert.deepEqual(block(new TableOfContents()), {
+    kind: 'toc', alias: 'Table of Contents', switches: {}, fill: 'fromHeadings', tabLeader: 'dot',
+  });
+  const switches = {
+    captionLabel: 'A', entriesFromBookmark: 'Book', captionLabelIncludingNumbers: 'C',
+    sequenceAndPageNumbersSeparator: '-', tcFieldIdentifier: 'F', hyperlink: true,
+    tcFieldLevelRange: '1-2', pageNumbersEntryLevelsRange: '2-3', headingStyleRange: '1-4',
+    entryAndPageNumberSeparator: '/', seqFieldIdentifierForPrefix: 'S',
+    stylesWithLevels: [{ styleName: 'Display Name', level: 2 }],
+    useAppliedParagraphOutlineLevel: true, preserveTabInEntries: true, preserveNewLineInEntries: true,
+    hideTabAndPageNumbersInWebView: true,
+  };
+  const entry = { title: 'Cached', level: 2, page: 8, href: 'Bookmark' };
+  const toc = new TableOfContents('', { ...switches, stylesWithLevels: [new StyleLevel('Display Name', 2)],
+    cachedEntries: [entry], beginDirty: true, tabLeader: LeaderType.HYPHEN });
+  validate(plan(toc), schema);
+  assert.deepEqual(block(toc), { kind: 'toc', alias: '', switches, fill: 'cached', cachedEntries: [entry],
+    beginDirty: true, tabLeader: 'hyphen' });
+  const doc = new Document({ sections: [{ children: [new TableOfContents(), toc] }] });
+  const loaded = toPlan(doc, created, { sha256: 'a'.repeat(64) });
+  assert.deepEqual(loaded.sections[0].blocks.map(b => b.fill), ['empty', 'cached']);
+  assert.equal(toPlan(doc, created).sections[0].blocks[0].fill, 'fromHeadings');
+  entry.page = 10;
+  assert.equal(block(toc).cachedEntries[0].page, 8);
+  // m2: an empty cachedEntries is absent (table-of-contents.ts:123)
+  assert.equal(block(new TableOfContents('', { cachedEntries: [] })).fill, 'fromHeadings');
+  // M1: empty-string switches are dropped, as upstream writes nothing for them
+  const dropped = block(new TableOfContents('', { captionLabel: '', headingStyleRange: '', entryAndPageNumberSeparator: '' }));
+  assert.deepEqual(dropped.switches, {});
+  // m3: values the Packer can never write are refused at construction
+  refused(() => new TableOfContents('', { beginDirty: false }), 'UNSUPPORTED_OPTION', 'beginDirty');
+  for (const v of [' ', 'a"b', 'a\\b', 'a\nb']) {
+    assert.throws(() => new TableOfContents('', { entryAndPageNumberSeparator: v }), { code: 'INVALID_VALUE', option: 'entryAndPageNumberSeparator' });
+    assert.throws(() => new StyleLevel(v, 1), { code: 'INVALID_VALUE' });
+  }
+  // href is read only with hyperlink (upstream); a bad name is refused only then
+  const bad = { title: 't', level: 1, href: 'bad name' };
+  assert.equal(block(new TableOfContents('', { cachedEntries: [bad] })).cachedEntries[0].href, undefined);
+  assert.throws(() => new TableOfContents('', { hyperlink: true, cachedEntries: [bad] }), { code: 'INVALID_VALUE' });
+  // m4: a non-enumerable own key is not copied away
+  const hidden = { styleName: 'S', level: 1 };
+  Object.defineProperty(hidden, 'x', { value: 1, enumerable: false });
+  assert.throws(() => new TableOfContents('', { stylesWithLevels: [hidden] }), { code: 'UNSUPPORTED_OPTION', option: 'stylesWithLevels[0].x' });
+  for (const [input, option] of [
+    [{ contentChildren: [] }, 'contentChildren'], [{ cachedEntries: [{ x: 1 }] }, 'cachedEntries[0].x'],
+    [{ stylesWithLevels: [{ x: 1 }] }, 'stylesWithLevels[0].x'],
+  ]) assert.throws(() => new TableOfContents('', input), { code: 'UNSUPPORTED_OPTION', option });
+  for (const input of [{ headingStyleRange: '2-1' }, { cachedEntries: [{ title: '', level: 0 }] },
+    { hyperlink: 1 }, { beginDirty: 1 }, { cachedEntries: [{ title: '', level: 1, page: -1 }] }])
+    assert.throws(() => new TableOfContents('', input), { code: 'INVALID_VALUE' });
+  assert.throws(() => new StyleLevel('a,b', 2), { code: 'INVALID_VALUE' });
 });

@@ -1592,10 +1592,36 @@
       "history": []
     },
     {
+      "id": "dg14",
+      "spec": "docs/tasks/dg14.md",
+      "depends_on": [],
+      "targets": [
+        "codex",
+        "sonnet",
+        "muse"
+      ],
+      "verify": "cargo test -p ooxml-docx --all-features && cargo clippy -p ooxml-docx --all-targets --all-features -- -D warnings",
+      "protect": [
+        ".github/**",
+        "tools/**"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-docx/src/images.rs",
+        "crates/ooxml-docx/src/lib.rs",
+        "crates/ooxml-docx/tests/**",
+        "docs/adr/**"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
+    },
+    {
       "id": "du8",
       "spec": "docs/tasks/du8.md",
       "depends_on": [
-        "du3"
+        "du3",
+        "dg14"
       ],
       "targets": [
         "codex",

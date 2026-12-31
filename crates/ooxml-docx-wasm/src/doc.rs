@@ -164,6 +164,7 @@ pub fn inspect(bytes: &[u8]) -> Result<DocInfo> {
 
 /// Everything that can be refused without opening the document.
 struct Prepared {
+    tocs: Vec<(usize, String, docx::TocSpec)>,
     format: docx::SectionFormat,
     paragraphs: Vec<(String, Option<String>, docx::NewParagraph)>,
 }
@@ -178,21 +179,95 @@ fn prepare(plan: &Plan) -> Result<Prepared> {
         _ => return Err(error("UnsupportedInUnit", "/sections/1", "one section only in this unit")),
     };
     let format = section.format("/sections/0")?;
+    let mut tocs = Vec::new();
     let mut paragraphs = Vec::with_capacity(section.blocks.len());
     for (i, block) in section.blocks.iter().enumerate() {
-        let plan::Block::Paragraph(p) = block;
         let path = format!("/sections/0/blocks/{i}");
+        let p = match block {
+            plan::Block::Paragraph(p) => p,
+            plan::Block::Toc(t) => {
+                tocs.push((paragraphs.len(), path.clone(), t.spec(plan.base.is_some(), &path)?));
+                continue;
+            }
+        };
         let mut new = p.new_paragraph(&path)?;
         // The style goes through set_paragraph_style so a bad id names `/style`.
         let style = new.style.take();
         paragraphs.push((path, style, new));
     }
-    Ok(Prepared { format, paragraphs })
+    Ok(Prepared { format, paragraphs, tocs })
 }
 
 /// Apply a version 1 plan to `base` (or the blank base) and return the package.
 pub fn build(base: Option<&[u8]>, plan_text: &str) -> Result<Vec<u8>> {
     build_with(base, plan_text, true)
+}
+
+fn apply_styles(doc: &mut Document, styles: &plan::Styles) -> Result<()> {
+    if let Some(d) = &styles.doc_defaults {
+        let path = "/styles/docDefaults";
+        let (run, para) = plan::formats(d.r_pr.as_ref(), d.p_pr.as_ref(), path)?;
+        at(doc.replace_doc_defaults(&run, &para), path)?;
+    }
+    let mut ids = BTreeSet::new();
+    for (i, id) in styles.remove.iter().enumerate() {
+        let path = format!("/styles/remove/{i}");
+        let Some(level) = id.strip_prefix("TOC").filter(|n| matches!(n.as_bytes(), [b'1'..=b'9'])) else {
+            return Err(error("InvalidPlan", &path, "only blank TOC styles may be removed"));
+        };
+        let name = format!("toc {level}");
+        if !styles.add.iter().chain(&styles.replace).any(|s| matches!(s.kind, plan::StyleType::Paragraph)
+            && s.id != *id && s.name.eq_ignore_ascii_case(&name)) {
+            return Err(error("InvalidPlan", &path, "missing replacement TOC paragraph style"));
+        }
+        if !ids.insert(id) {
+            return Err(error("InvalidPlan", &path, "duplicate style operation"));
+        }
+        at(doc.remove_style(id), &path)?;
+    }
+
+    // Reserve all ids before resolving forward references and reciprocal links.
+    // Clear replaced definitions first so even swaps of names or parents are safe.
+    let mut names: BTreeSet<_> = doc.styles().filter_map(|s| s.name.map(str::to_lowercase)).collect();
+    names.extend(styles.replace.iter().chain(&styles.add).map(|s| s.name.to_lowercase()));
+    let mut serial = 0;
+    let mut definitions = Vec::new();
+    for (op, entries) in [("replace", &styles.replace), ("add", &styles.add)] {
+        for (i, style) in entries.iter().enumerate() {
+            let path = format!("/styles/{op}/{i}");
+            if !ids.insert(&style.id) {
+                return Err(error("InvalidPlan", &format!("{path}/id"), "duplicate style operation"));
+            }
+            let spec = style.spec(&path)?;
+            let temporary = loop {
+                serial += 1;
+                let name = format!("reserved-{serial}");
+                if !names.contains(&name) { break name; }
+            };
+            let shell = docx::StyleSpec {
+                name: &temporary, based_on: None, next: None, link: None,
+                run: Default::default(), paragraph: Default::default(), ..spec
+            };
+            if op == "replace" {
+                at(doc.replace_style(&style.id, &shell), &path)?;
+            } else if spec.name.to_ascii_lowercase().strip_prefix("toc ")
+                .is_some_and(|n| styles.remove.contains(&format!("TOC{n}"))) {
+                at(doc.add_builtin_style(&docx::StyleSpec { name: spec.name, ..shell }), &path)?;
+            } else {
+                at(doc.add_style(&shell), &path)?;
+            }
+            definitions.push((&style.id, spec, path));
+        }
+    }
+    for (id, spec, path) in definitions {
+        if let Err(e) = doc.replace_style(id, &spec) {
+            if e.kind() == "DuplicateStyleName" {
+                return Err(error("DUPLICATE_STYLE_NAME", &format!("{path}/name"), e.to_string()));
+            }
+            return Err(error(e.kind(), &path, e.to_string()));
+        }
+    }
+    Ok(())
 }
 
 /// `batch: false` takes the one-by-one reference path (what the tests compare against).
@@ -203,8 +278,14 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
         (Some(bytes), Some(b)) if digest(bytes) == b.sha256 => {}
         _ => return Err(error("BaseMismatch", "/base", "the plan was made for a different base")),
     }
+    if base.is_some() && plan.styles.is_some() {
+        return Err(error("UnsupportedInUnit", "/styles", "styles require a blank document"));
+    }
     let prepared = prepare(&plan)?;
     let mut doc = at(Document::from_bytes(Arc::<[u8]>::from(base.unwrap_or(BLANK))), "/base")?;
+    if let Some(styles) = &plan.styles {
+        apply_styles(&mut doc, styles)?;
+    }
     // shortcut: section settings reach only a one-section base (format_section(0) would rewrite
     // the first of several); lift when the unit that adds sections lands.
     let section = &plan.sections[0];
@@ -254,14 +335,17 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
                 docx::BatchStep::Style => format!("{path}/style"),
                 docx::BatchStep::Format => format!("{path}/pPr"),
                 docx::BatchStep::Runs => format!("{path}/inlines"),
+                docx::BatchStep::List => format!("{path}/pPr/numbering"),
             };
             return at(Err(e.error), &path);
         }
     } else {
         append_one_by_one(&mut doc, &prepared.paragraphs)?;
     }
+    // `k` counts paragraphs only: a TOC block is not a body paragraph here.
+    let mut k = 0;
     for (i, block) in section.blocks.iter().enumerate() {
-        let plan::Block::Paragraph(p) = block;
+        let plan::Block::Paragraph(p) = block else { continue };
         if let Some(n) = p.p_pr.as_ref().and_then(|p| p.numbering.as_ref()) {
             let path = format!("/sections/0/blocks/{i}/pPr/numbering");
             let id = nums.get(n.num).ok_or_else(|| error("InvalidPlan", &format!("{path}/num"), "unknown list"))?;
@@ -269,9 +353,27 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
             if !levels.iter().any(|l| l.ilvl.0 == n.ilvl.0) {
                 return Err(error("InvalidPlan", &format!("{path}/ilvl"), "undefined level"));
             }
-            let para = doc.paragraph(first + i).expect("just appended").para_ref();
+            let para = doc.paragraph(first + k).expect("just appended").para_ref();
             at(doc.apply_list(para, *id, n.ilvl.0 as u8), &path)?;
         }
+        k += 1;
+    }
+    // G10 scans the finished body. Keep the next paragraph as the anchor across
+    // adjacent TOCs, accounting for any SDT paragraphs added to the index.
+    let mut count = prepared.paragraphs.len();
+    // An SDT cannot itself anchor the next insertion. A TOC-only body or
+    // several trailing TOCs need one final body paragraph to retain plan order.
+    let mut tail = prepared.tocs.iter().rev().take_while(|(offset, _, _)| *offset == count);
+    if let Some((_, path, _)) = tail.next() && (count == 0 || tail.next().is_some()) {
+        at(doc.append_paragraph(""), path)?;
+        count += 1;
+    }
+    for (offset, path, spec) in prepared.tocs {
+        let trailing = offset == count;
+        let index = doc.paragraph_count() - (count - offset).max(1);
+        let anchor = doc.paragraph(index).expect("placement paragraph").para_ref();
+        let place = if trailing { docx::Place::After(anchor) } else { docx::Place::Before(anchor) };
+        at(doc.insert_table_of_contents(place, &spec), &path)?;
     }
     at(doc.to_bytes(), "")
 }

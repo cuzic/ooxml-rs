@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn quoting() {
-        for (n, q) in [("Sheet1", false), ("My Sheet", true), ("A1", true), ("R1C1", true), ("R", true), ("c", true), ("TRUE", true), ("_x", false), ("Q1.2024", false), ("1abc", true), ("Данные", true), ("RC", true), ("RCX", false)] {
+        for (n, q) in [("Sheet1", false), ("My Sheet", true), ("A1", true), ("R1C1", true), ("R", true), ("c", true), ("TRUE", true), ("_x", false), ("Q1.2024", false), ("1abc", true), ("Данные", true), ("RC", true), ("RCX", false), ("R1C", true), ("R12C", true)] {
             assert_eq!(needs_quotes(n), q, "{n}");
         }
         assert_eq!(quote_sheet("It's"), "'It''s'");

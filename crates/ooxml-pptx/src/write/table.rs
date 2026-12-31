@@ -294,6 +294,13 @@ pub enum Line {
         /// Colour.
         color: TableColor,
     },
+    /// System dash pattern (`sysDash`), with the same limits as a solid line.
+    SysDash {
+        /// Width (EMU).
+        width: i64,
+        /// Colour.
+        color: TableColor,
+    },
     /// No line (`a:noFill`).
     None,
 }
@@ -1117,6 +1124,15 @@ impl TableMut<'_> {
         })
     }
 
+    /// Replaces the cell fill with a solid colour including its DrawingML transforms.
+    pub fn set_solid_fill(&mut self, r: usize, c: usize, color: &crate::ColorSpec) -> Result<()> {
+        color.validate()?;
+        self.tcpr_edit(r, c, true, |mut pr| {
+            remove_fills(&mut pr);
+            color.write(&mut pr.insert::<SolidFill>()?)
+        })
+    }
+
     fn tcpr_edit(
         &mut self,
         r: usize,
@@ -1234,7 +1250,7 @@ fn border_cells(g: &Grid, r: usize, c: usize, edge: Edge) -> Vec<(usize, usize, 
 }
 
 fn check_line(line: &Line) -> Result<()> {
-    if let Line::Solid { width, color } = line {
+    if let Line::Solid { width, color } | Line::SysDash { width, color } = line {
         if !(0..=20_116_800).contains(width) {
             return Err(Error::ValueOutOfRange { what: "a:ln*@w" });
         }
@@ -1275,11 +1291,16 @@ fn fill_line<L: ooxml_core::ElementSpec>(l: &mut LensMut<'_, L>, line: &Line) ->
 where
     SolidFill: ooxml_core::ChildOf<L>,
     NoFill: ooxml_core::ChildOf<L>,
+    dml::PresetDash: ooxml_core::ChildOf<L>,
 {
     match line {
-        Line::Solid { width, color } => {
+        Line::Solid { width, color } | Line::SysDash { width, color } => {
             l.set_attr(QName::new("", "w"), &width.to_string())?;
-            write_color(&mut l.insert::<SolidFill>()?, color)
+            write_color(&mut l.insert::<SolidFill>()?, color)?;
+            if matches!(line, Line::SysDash { .. }) {
+                l.insert::<dml::PresetDash>()?.set_attr(dml::PresetDash::ATTR_VAL, "sysDash")?;
+            }
+            Ok(())
         }
         Line::None => l.insert::<NoFill>().map(drop).map_err(Into::into),
     }
