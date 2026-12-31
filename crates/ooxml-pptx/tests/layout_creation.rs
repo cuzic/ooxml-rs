@@ -627,3 +627,31 @@ fn rotation_on_layout_placeholder_uses_master_rect() {
         assert!(xml.contains(attr), "{attr} in {xml}");
     }
 }
+
+#[test]
+fn layout_add_slide_number_writes_a_slidenum_field() {
+    // M1 (PR #877): the layout's number placeholder holds an a:fld, and the
+    // edit touches only the layout part.
+    let mut p = Presentation::from_bytes(fixture("poi/sample.pptx")).unwrap();
+    let layout = p.add_layout(0, "Numbered").unwrap();
+    let before = p.to_bytes().unwrap();
+    p.layout_mut(&layout).unwrap().add_slide_number(BOX_RECT).unwrap();
+    let after = p.to_bytes().unwrap();
+    let xml = part(&after, &layout.part);
+    assert!(xml.contains(r#"type="sldNum""#), "{xml}");
+    assert_eq!(xml.matches(r#"<a:fld id="{"#).count(), 1, "{xml}");
+    assert!(xml.contains(r#"type="slidenum""#), "{xml}");
+    assert!(xml.contains("<a:t>\u{2039}#\u{203a}</a:t>"), "{xml}");
+    let (old, new) = (raw_entries(&before), raw_entries(&after));
+    for (name, entry) in &old {
+        assert_eq!(entry.0 == new[name].0 && entry.2 == new[name].2, *name != layout.part, "{name}");
+    }
+    assert_eq!(old.len(), new.len());
+    // A second one refuses and changes nothing.
+    let mut p = Presentation::from_bytes(after.clone()).unwrap();
+    let again = p.layouts().unwrap().into_iter().find(|l| l.part == layout.part).unwrap();
+    let mut l = p.layout_mut(&again).unwrap();
+    assert_matches!(l.add_slide_number(BOX_RECT), Err(Error::SlideNumberExists));
+    drop(l);
+    assert_eq!(p.to_bytes().unwrap(), after);
+}

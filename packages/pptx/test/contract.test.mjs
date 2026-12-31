@@ -187,7 +187,7 @@ test("prompt descriptions preserve quotes and keep each entry on one line", asyn
 
 test("single-file bundle fits the budget and works without fetch", async () => {
   const { size } = await stat(bundleUrl);
-  assert.ok(size <= 3_000_000, `Bundle is ${size} bytes`);
+  assert.ok(size <= 1_920_000, `Bundle is ${size} bytes`);
   const standaloneUrl = new URL("./template.bundle.mjs", import.meta.url);
   await copyFile(bundleUrl, standaloneUrl);
   const fetch = globalThis.fetch;

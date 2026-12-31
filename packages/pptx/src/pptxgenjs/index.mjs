@@ -1,4 +1,5 @@
-import { check, options, PptxGenJSCompatError, shapeObject, textObject } from './normalize.mjs';
+import { loadMedia, sniffKind } from './media.mjs';
+import { backgroundProp, check, imageObject, masterDefinition, mediaSources, options, PptxGenJSCompatError, shapeObject, slideNumberProp, tableObject, textObject } from './normalize.mjs';
 import { ShapeType } from './presets.mjs';
 
 export { PptxGenJSCompatError };
@@ -29,12 +30,45 @@ function facade(target, scope) {
   });
 }
 
-// src/slide.ts:135-140,202-204,241-244; src/gen-xml.ts:1579-1582
-function slideModel(record, size) {
+// Upstream serializes the getter object itself at export, so mutating a
+// returned object changes the output there (src/slide.ts:80-154). Here the
+// plan is normalized at assignment, so a mutable getter would split state:
+// reads would change while the recorded plan (and the written deck) would
+// not. Freeze the input-shaped copy deeply instead; mutations throw a
+// TypeError in modules (strict mode) and the plan stays untouched.
+function deepFreeze(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+// src/slide.ts:80-154,202-204,241-244; src/gen-xml.ts:1579-1582
+function slideModel(record, size, layout) {
   const objects = record.objects;
+  // Getters return the assigned options in input shape, as upstream does,
+  // but deeply frozen (see deepFreeze); the normalized plan lives on the
+  // record. `bkgd` stays refused: its string form is a deprecated alias of
+  // `background` (src/slide.ts:86-92) and its object form is silently
+  // ignored upstream, which §5 forbids.
+  let backgroundSrc = null, slideNumberSrc = layout.numberSrc ?? null;
   return facade({
     get hidden() { return record.hidden; },
     set hidden(value) { record.hidden = check(typeof value === 'boolean', 'slide.hidden', undefined, value); },
+    get background() { return backgroundSrc; },
+    set background(value) {
+      // null clears the setting, as upstream (src/slide.ts:108-112).
+      const { plan, src } = value === null ? { plan: null, src: null } : backgroundProp(value);
+      record.background = plan;
+      backgroundSrc = deepFreeze(src);
+    },
+    get slideNumber() { return slideNumberSrc; },
+    set slideNumber(value) {
+      const { plan, src } = value === null ? { plan: null, src: null } : slideNumberProp(value, size);
+      record.slideNumber = plan;
+      slideNumberSrc = deepFreeze(src);
+    },
     addNotes(text) {
       check(typeof text === 'string', 'slide.addNotes', 'text', text);
       record.notes = ((record.notes ?? '') + text).replace(/\r*\n/g, '\r\n');
@@ -44,8 +78,18 @@ function slideModel(record, size) {
       objects.push(shapeObject(name, opts, size, objects.length));
       return this;
     },
+    addTable(rows, opts = {}) {
+      objects.push(tableObject(rows, opts, size, objects.length));
+      return this;
+    },
+
+    // src/gen-objects.ts:385-470. The `Image N` default counts the slide's images (:404).
+    addImage(opts = {}) {
+      objects.push(imageObject(opts, size, objects.filter(object => object.kind === 'picture').length));
+      return this;
+    },
     addText(text, opts = {}) {
-      objects.push(textObject(text, opts, size, objects.length));
+      objects.push(textObject(text, opts, size, objects.length, layout));
       return this;
     },
   }, 'slide');
@@ -102,12 +146,12 @@ function convert(bytes, type) {
   }
 }
 
-function buildError(cause) {
+function buildError(cause, api = 'pres.write') {
   let detail = cause;
   if (typeof cause === 'string') {
     try { detail = JSON.parse(cause); } catch { /* Non-JSON backend failure. */ }
   }
-  const error = new PptxGenJSCompatError('BUILD', 'pres.write');
+  const error = new PptxGenJSCompatError('BUILD', api);
   error.cause = cause;
   error.path = detail?.path;
   error.rustCode = detail?.code;
@@ -115,18 +159,108 @@ function buildError(cause) {
   return error;
 }
 
+// ADR-0037 §4 (load extension, not a PptxGenJS API): copy the bytes so later
+// edits of the caller's buffer cannot change the base the plan fingerprints.
+async function loadBytes(input) {
+  const api = 'PptxGenJS.load';
+  if (typeof Blob !== 'undefined' && input instanceof Blob) return new Uint8Array(await input.arrayBuffer());
+  if (input instanceof ArrayBuffer) return new Uint8Array(input.slice(0));
+  check(ArrayBuffer.isView(input), api, 'bytes', input);
+  return new Uint8Array(input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength));
+}
+
+// ADR-0037 §4, existing layouts only.
+function resolveLayout(info, { masterName, layoutPart }) {
+  const api = 'pres.addSlide';
+  const all = info.masters.flatMap((master, m) => master.layouts.map((layout, l) => ({ master: m, layout: l, info: layout })));
+  let hits, option, value;
+  if (masterName !== undefined && layoutPart !== undefined) check(false, api, 'layoutPart', layoutPart);
+  if (layoutPart !== undefined) {
+    check(typeof layoutPart === 'string', api, 'layoutPart', layoutPart);
+    [option, value, hits] = ['layoutPart', layoutPart, all.filter(l => l.info.part === layoutPart)];
+  } else if (masterName !== undefined) {
+    check(typeof masterName === 'string', api, 'masterName', masterName);
+    [option, value, hits] = ['masterName', masterName, all.filter(l => l.info.name === masterName)];
+  } else {
+    hits = (info.masters[0]?.layouts ?? []).flatMap((layout, l) => (layout.type === 'blank' ? [{ master: 0, layout: l, info: layout }] : []));
+  }
+  if (hits.length === 0) throw new PptxGenJSCompatError('NOT_FOUND', api, option, value);
+  if (hits.length > 1) throw new PptxGenJSCompatError('AMBIGUOUS', api, option, value);
+  const [{ master, layout, info: found }] = hits;
+  return { existing: { master, layout, name: found.name, part: found.part }, info: found };
+}
+
+// PptxGenJS v4.0.1 src/pptxgen.ts:693-710 with §4b refusals. Slides
+// without a section title join the trailing Default-N section when
+// there is one (CASE 1, :701), else start Default-N numbered from the
+// default sections so far (CASE 2, :704-708); with no sections at all
+// the slide stays outside every section. A title takes the first
+// match (:694), refused when unknown (upstream only warns, :695) and
+// when it is not the last section (§4b; upstream pushes into any
+// match, :696, and breaks the concatenation invariant).
+function sectionOf(sections, sectionTitle) {
+  if (sectionTitle === undefined || sectionTitle === '') {
+    if (sections.length === 0) return null;
+    const last = sections.length - 1;
+    if (sections[last].type === 'default') return { new: last };
+    const n = sections.filter(section => section.type === 'default').length + 1;
+    // §4b: a Default-N upstream would create is refused when the deck has that name.
+    const title = 'Default-' + n;
+    check(!sections.some(section => section.type === 'existing' && section.title === title), 'pres.addSlide', 'sectionTitle', title);
+    sections.push({ title, type: 'default' });
+    return { new: last + 1 };
+  }
+  check(typeof sectionTitle === 'string', 'pres.addSlide', 'sectionTitle', sectionTitle);
+  const found = sections.findIndex(section => section.title === sectionTitle);
+  if (found < 0) throw new PptxGenJSCompatError('NOT_FOUND', 'pres.addSlide', 'sectionTitle', sectionTitle);
+  if (found !== sections.length - 1) {
+    throw new PptxGenJSCompatError('SECTION_ORDER', 'pres.addSlide', 'sectionTitle', sectionTitle);
+  }
+  return { new: found };
+}
+
 export function createPptxGenJS(backend, clock = () => new Date()) {
+  // Set by `load` for the synchronous `new` that follows it.
+  let loading = null;
   return class PptxGenJS {
+    // ADR-0037 §4: a deck made by `load` keeps its slides untouched and appends
+    // new ones; it carries no constructor defaults (M4). Not a PptxGenJS API.
+    static async load(input) {
+      const base = await loadBytes(input);
+      let info;
+      try {
+        info = JSON.parse(backend.inspect(base));
+      } catch (cause) {
+        throw buildError(cause, 'PptxGenJS.load');
+      }
+      loading = { base, info };
+      try {
+        return new this();
+      } finally {
+        loading = null;
+      }
+    }
+
     constructor() {
+      const loaded = loading;
+      loading = null;
+      const deck = loaded ? loaded.info : backend.blankDeckInfo;
       const layouts = new Map(Object.entries(sizes));
-      let layout, slideSize = sizes.LAYOUT_16x9;
-      const slides = [];
-      // src/pptxgen.ts:328-335. Keep constructor defaults separate from slide recording.
-      const props = {
+      let layout, slideSize = loaded ? loaded.info.slideSize : sizes.LAYOUT_16x9;
+      const slides = [], definitions = [];
+      // PptxGenJS v4.0.1 src/pptxgen.ts:644-648,704-708. Entries are the
+      // deck's own sections (`existing`, loaded decks), user sections from
+      // addSection and automatic Default-N sections; only the new ones cross
+      // into the plan, in this order.
+      const sections = deck.sections.map(({ name }) => ({ title: name, type: 'existing' }));
+      const existing = sections.length;
+      // src/pptxgen.ts:328-335. Keep constructor defaults separate from slide
+      // recording. A loaded deck has none: only assigned properties enter the plan.
+      const props = loaded ? {} : {
         author: 'PptxGenJS', company: 'PptxGenJS', revision: '1',
         title: 'PptxGenJS Presentation', subject: 'PptxGenJS Presentation',
       };
-      for (const key of Object.keys(props)) {
+      for (const key of ['author', 'company', 'revision', 'title', 'subject']) {
         Object.defineProperty(this, key, {
           get: () => props[key],
           set(value) { props[key] = check(typeof value === 'string', 'pres.' + key, undefined, value); },
@@ -136,8 +270,12 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
       Object.defineProperty(this, 'layout', {
         get: () => layout,
         set(value) {
-          layout = check(layouts.has(value), 'pres.layout', undefined, value);
-          slideSize = layouts.get(layout);
+          check(layouts.has(value), 'pres.layout', undefined, value);
+          const size = layouts.get(value);
+          // §4: a loaded deck keeps its size; the same size is accepted and changes nothing.
+          if (loaded) check(size.cx === deck.slideSize.cx && size.cy === deck.slideSize.cy, 'pres.layout', undefined, value);
+          layout = value;
+          slideSize = size;
         },
       });
       // PptxGenJS v4.0.1 src/pptxgen.ts:219-226,341; src/gen-xml.ts:1780-1784.
@@ -202,6 +340,8 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
       Object.defineProperty(this, 'theme', {
         get: () => theme === undefined ? undefined : themeView(theme),
         set(value) {
+          // §4: the theme is shared with every existing slide, so it is never restyled.
+          check(!loaded, 'pres.theme', undefined, value);
           const faces = options('pres.theme', value, themeKeys);
           for (const key of themeKeys) {
             if (faces[key] !== undefined) check(typeof faces[key] === 'string', 'pres.theme', key, faces[key]);
@@ -216,13 +356,66 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           check(typeof name === 'string' && name.length, 'pres.defineLayout', 'name', name);
           layouts.set(name, { cx: dimension(width, 'width'), cy: dimension(height, 'height') });
         },
+        // PptxGenJS v4.0.1 src/pptxgen.ts:640-652. Upstream only warns
+        // without an argument or a title, then still records (:641-648);
+        // a missing title and a bad order are refused here instead (§5).
+        // Order follows splice (:650): absent or 0 appends, past the end
+        // clamps to the end; a middle position inserts an empty section.
+        addSection(input) {
+          const { title, order } = options('pres.addSection', input);
+          check(typeof title === 'string' && title.length > 0, 'pres.addSection', 'title', title);
+          // §4b: a title equal to an existing section's is refused.
+          check(!sections.some(s => s.type === 'existing' && s.title === title), 'pres.addSection', 'title', title);
+          const entry = { title, type: 'user' };
+          if (order === undefined || order === 0) sections.push(entry);
+          else {
+            check(Number.isInteger(order) && order > 0, 'pres.addSection', 'order', order);
+            // §4b: the section may not go before an existing one.
+            if (order < existing) throw new PptxGenJSCompatError('SECTION_ORDER', 'pres.addSection', 'order', order);
+            // Upstream keeps slides on the section object. Our plan
+            // refers to sections by position, so shift those references.
+            for (const { section } of slides) {
+              if (section && section.new >= order) section.new++;
+            }
+            sections.splice(order, 0, entry);
+          }
+        },
+        defineSlideMaster(input) {
+          if (!deck.masters.length) throw new PptxGenJSCompatError('NOT_FOUND', 'pres.defineSlideMaster', 'master');
+          const taken = name => definitions.some(d => d.plan.name === name)
+            || deck.masters.some(m => m.layouts.some(l => l.name === name));
+          const definition = masterDefinition(input, slideSize, taken);
+          // ADR-0036 §2. Each new layout starts with only master 0's indices
+          // reserved. Title has no idx and the number is allocated last.
+          const used = new Set(deck.masters[0].placeholderIndices);
+          let next = 10;
+          definition.placeholders = definition.plan.placeholders.map(({ name, kind: type }) => {
+            if (type === 'title') return { name, type, idx: null };
+            while (used.has(next)) next++;
+            return { name, type, idx: next++ };
+          });
+          definition.numberSrc = deepFreeze(definition.numberSrc);
+          definitions.push(definition);
+        },
         addSlide(input = {}) {
-          options('pres.addSlide', input);
-          const { name, part } = backend.blankDeckInfo.masters[0].layouts[6];
-          const existing = { master: 0, layout: 6, name, part };
-          const record = { layout: { existing }, hidden: false, notes: null, objects: [] };
+          const { sectionTitle, ...pick } = options('pres.addSlide', input, loaded ? 'pres.addSlide.loaded' : definitions.length ? 'pres.addSlide.defined' : 'pres.addSlide');
+          // Blank decks: the template's Blank layout (ADR-0012 §8). Resolve
+          // before touching the sections so a refusal records nothing.
+          const blank = deck.masters[0].layouts[6];
+          // src/pptxgen.ts:670-679, ADR-0037 §4. Session definitions win.
+          const defined = definitions.findIndex(d => d.plan.name === pick.masterName);
+          if (defined >= 0) check(pick.layoutPart === undefined, 'pres.addSlide', 'layoutPart', pick.layoutPart);
+          if (!loaded && defined < 0 && pick.masterName !== undefined)
+            throw new PptxGenJSCompatError('NOT_FOUND', 'pres.addSlide', 'masterName', pick.masterName);
+          const found = defined >= 0 ? { info: definitions[defined] }
+            : loaded ? resolveLayout(deck, pick)
+            : { existing: { master: 0, layout: 6, name: blank.name, part: blank.part }, info: blank };
+          const record = {
+            layout: defined >= 0 ? { defined } : { existing: found.existing }, hidden: false, background: null, slideNumber: defined >= 0 ? undefined : null, notes: null,
+            section: sectionOf(sections, sectionTitle), objects: [],
+          };
           slides.push(record);
-          return slideModel(record, slideSize);
+          return slideModel(record, slideSize, { defined: defined >= 0, numberSrc: found.info.numberSrc, placeholders: found.info.placeholders, used: new Set() });
         },
         // PptxGenJS v4.0.1 src/pptxgen.ts:552-554,568-578; src/core-interfaces.ts:1686-1693
         async stream(input = {}) {
@@ -262,7 +455,8 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           const { type, compressed } = outputType(input);
           // src/gen-xml.ts:1522-1523
           const created = clock().toISOString().slice(0, 19) + 'Z';
-          const presentation = { slideSize, props };
+          // A loaded deck keeps its size (§4), so only assigned settings enter the plan.
+          const presentation = loaded ? { props } : { slideSize, props };
           if (rtlAssigned) presentation.rtl = rtlMode;
           if (theme?.headFontFace || theme?.bodyFontFace) {
             presentation.themeFonts = {
@@ -270,12 +464,53 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
               ...(theme.bodyFontFace ? { minor: theme.bodyFontFace } : {}),
             };
           }
-          const plan = { version: 1, base: null, created, presentation, slides };
+          // Media are read at write time (src/gen-media.ts:54-102), one entry per
+          // distinct source in plan order; the bytes cross the boundary
+          // concatenated, next to the plan text (ADR-0037 S1b).
+          const entries = [], indexOf = new Map(), found = new Map();
+          const note = object => {
+            const source = mediaSources.get(object);
+            if (!source) return;
+            const key = source.kind + ' ' + (source.path ?? 'data:' + source.data);
+            if (!found.has(key)) found.set(key, entries.push(source) - 1);
+            indexOf.set(object, found.get(key));
+          };
+          for (const slide of [...definitions.map(d => d.plan), ...slides]) {
+            if (slide.background?.image) note(slide.background.image);
+            slide.objects.forEach(note);
+          }
+          const mediaBytes = await Promise.all(entries.map(loadMedia));
+          const kinds = mediaBytes.map((bytes, i) => sniffKind(bytes) ?? entries[i].kind);
+          const blob = new Uint8Array(mediaBytes.reduce((n, bytes) => n + bytes.length, 0));
+          mediaBytes.reduce((at, bytes) => (blob.set(bytes, at), at + bytes.length), 0);
+          // Slides address sections by position in `sections`; the plan counts
+          // only the new ones and names an existing one (§4b).
+          const planSlides = slides.map(slide => {
+            if (!slide.section || slide.section.new >= existing) {
+              return slide.section ? { ...slide, section: { new: slide.section.new - existing } } : slide;
+            }
+            const k = slide.section.new;
+            return { ...slide, section: { existing: k, name: sections[k].title } };
+          });
+          const plan = {
+            version: 1, base: loaded ? { sha256: deck.sha256 } : null, created, presentation,
+            ...(entries.length ? { media: kinds.map((kind, i) => ({ kind, len: mediaBytes[i].length })) } : {}),
+            ...(definitions.length ? { layouts: definitions.map(d => d.plan) } : {}),
+            sections: sections.slice(existing).map(({ title }) => ({ title })), slides: planSlides,
+          };
+          const text = JSON.stringify(plan, (key, value) => {
+            const source = value && typeof value === 'object' ? mediaSources.get(value) : undefined;
+            return source ? { ...value, media: indexOf.get(value) } : value;
+          });
           let bytes;
           try {
-            bytes = await backend.build(null, JSON.stringify(plan), compressed);
+            bytes = await backend.build(loaded ? loaded.base : null, text, compressed, entries.length ? blob : undefined);
           } catch (cause) {
-            throw buildError(cause);
+            const error = buildError(cause);
+            // Name the image behind a `/media/N` path (path, or the data URI's head).
+            const n = /^\/media\/(\d+)/.exec(error.path ?? '')?.[1];
+            if (n !== undefined && entries[n]) error.source = entries[n].path ?? 'data:' + entries[n].data.slice(0, 32);
+            throw error;
           }
           return convert(bytes, type);
         },

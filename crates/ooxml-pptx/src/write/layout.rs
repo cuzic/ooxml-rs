@@ -256,6 +256,13 @@ impl<'a> LayoutMut<'a> {
         let ph_type = kind.ph_type();
         let base = kind.base_name();
         let custom = prompt.is_some();
+        // A slide-number placeholder holds a `slidenum` field, not an empty paragraph.
+        let field = (kind == PlaceholderKind::SlideNumber).then(|| {
+            let EditPart::Package { name, .. } = &self.doc else {
+                unreachable!("layout creation always edits a package part");
+            };
+            (name.clone(), super::slide_number::field_ids(self.doc.root()))
+        });
         insert_sp(
             &mut self.doc,
             &self.refs,
@@ -264,7 +271,8 @@ impl<'a> LayoutMut<'a> {
             SheetId::Layout,
             |shape, id| {
                 let name = name.map_or_else(|| format!("{base} {}", id - 1), str::to_owned);
-                fill_placeholder(shape, id, &name, rect, ph_type, idx, custom)
+                let field = field.as_ref().map(|(part, old)| super::slide_number::field_id(part, id, old));
+                fill_placeholder(shape, id, &name, rect, ph_type, idx, custom, field.as_deref())
             },
             |staged, body_path, id| match prompt {
                 Some(prompt) => TextBodyMut::new(EditPart::Staged(staged), body_path, Guard::unlocked(id))
@@ -272,6 +280,26 @@ impl<'a> LayoutMut<'a> {
                 None => Ok(()),
             },
         )
+    }
+
+    /// Adds this layout's slide-number placeholder at `rect`: `add_placeholder`
+    /// with [`PlaceholderKind::SlideNumber`] (idx, name, `a:xfrm` as there),
+    /// whose paragraph holds one `a:fld type="slidenum"` (cached text `‹#›`)
+    /// so slides show their number and run formatting can be set on it.
+    /// `add_placeholder(SlideNumber, ..)` writes the same field.
+    ///
+    /// Also refuses [`Error::SlideNumberExists`] when the layout already has
+    /// a `sldNum` placeholder. Every refusal leaves the layout unchanged.
+    pub fn add_slide_number(&mut self, rect: Rect) -> Result<ShapeMut<'_>> {
+        let mut exists = false;
+        walk(self.doc.root(), &mut |n| {
+            exists |= n.is(pml::PlaceholderShape::QNAME)
+                && n.attr(pml::PlaceholderShape::ATTR_TYPE) == Some("sldNum");
+        });
+        if exists {
+            return Err(Error::SlideNumberExists);
+        }
+        self.add_placeholder(PlaceholderKind::SlideNumber, rect, None, None)
     }
 
     /// The smallest idx ≥ 10 unused by this layout, its master, and every
@@ -310,6 +338,7 @@ impl<'a> LayoutMut<'a> {
     }
 }
 
+#[expect(clippy::too_many_arguments)]
 fn fill_placeholder(
     shape: &mut LensMut<'_, pml::Shape>,
     id: u32,
@@ -318,6 +347,7 @@ fn fill_placeholder(
     ph_type: &str,
     idx: Option<u32>,
     custom_prompt: bool,
+    field: Option<&str>,
 ) -> Result<Vec<usize>> {
     let mut nonvisual = shape.insert::<pml::NonVisualShapeProperties>()?;
     let mut identity = nonvisual.insert::<pml::NonVisualDrawingProperties>()?;
@@ -346,6 +376,13 @@ fn fill_placeholder(
     let mut body = shape.insert::<pml::TextBody>()?;
     body.insert::<dml::BodyProperties>()?;
     body.insert::<dml::ListStyle>()?;
-    body.insert::<dml::Paragraph>()?;
+    let mut para = body.insert::<dml::Paragraph>()?;
+    if let Some(field) = field {
+        let mut fld = para.insert::<dml::Field>()?;
+        fld.set_attr(dml::Field::ATTR_ID, field)?;
+        fld.set_attr(dml::Field::ATTR_TYPE, "slidenum")?;
+        // PowerPoint's cached text for a layout's number field.
+        fld.insert::<dml::Text>()?.set_text("\u{2039}#\u{203a}")?;
+    }
     Ok(body.path().to_vec())
 }

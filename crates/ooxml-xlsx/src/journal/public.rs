@@ -10,13 +10,13 @@ use std::sync::Arc;
 
 use super::ids::{Axis, StepKind};
 use super::op::{
-    Api, BarrierCall, CellCall, ColCall, DeleteMode, NameCall, NameEdit, OpInput, OpKind, RowCall, SheetCall, TableCall,
+    Api, BarrierCall, CellCall, CfMode, ColCall, DeleteMode, NameCall, NameEdit, OpInput, OpKind, RowCall, SheetCall, TableCall,
 };
 use super::range_writes::write_value;
 use super::{Journal as Inner, JournalError};
 use crate::error::{Error, Result, TruncateRefusal};
 use crate::{
-    Alignment, Border, CellIndex, CellRange, CellWrite, DefinedName, ExcelDateTime, Fill, Font, RangeRead, ReadOptions,
+    Alignment, Border, CellIndex, Protection, CellRange, CellWrite, DefinedName, ExcelDateTime, Fill, Font, RangeRead, ReadOptions,
     ResolvedName, SheetRef, UsedRange,
     Workbook,
 };
@@ -61,7 +61,7 @@ const _: () = {
 };
 
 /// The one conversion of the internal error to the public one.
-fn lift(e: JournalError) -> Error {
+pub fn lift(e: JournalError) -> Error {
     match e {
         JournalError::Op(e) => e,
         JournalError::Unsupported { op, reason } => Error::JournalUnsupported { op, reason },
@@ -430,6 +430,8 @@ impl Journal {
                 // a scope past `usize` is past every sheet: the setter refuses it
                 scope: scope.map(|s| usize::try_from(s).unwrap_or(usize::MAX)),
                 comment: comment.map(Into::into),
+                hidden: None,
+                clear_comment: false,
             })
             .collect();
         self.append(0, OpKind::Names(NameCall::Set { edits }))
@@ -514,6 +516,35 @@ impl Journal {
         self.style_cells(sheet, cells, CellCall::DeclaredFont(font.clone()))
     }
 
+    // ADR-0039 M3 RT: a rich string over declared run fonts.
+
+    /// Writes `cell` as a rich string whose runs declare only the font fields they set
+    /// (`None`: no `rPr`). One content op with the rules of `CellMut::set_rich_string`; a refusal
+    /// leaves the workbook as it was.
+    pub fn set_rich_string_declared(&mut self, sheet: SheetRef<'_>, cell: CellIndex, runs: &[(Option<crate::DeclaredFont>, String)]) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Cell { at: cell, call: CellCall::RichStringDeclared(runs.to_vec()) })
+    }
+
+    /// The rich-text runs of the cells of `range` that have any, in document order, with fonts as
+    /// written ([`crate::DeclaredFont`]); a plain string has none and is left out.
+    pub fn declared_rich_text(&mut self, sheet: SheetRef<'_>, range: CellRange) -> Result<Vec<(CellIndex, DeclaredRuns)>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| {
+            j.with_sheet(sheet, |w| {
+                let mut out = Vec::new();
+                for cell in w.cells_in_range(range) {
+                    let cell = cell?;
+                    let runs = cell.declared_rich_text()?;
+                    if !runs.is_empty() {
+                        out.push((cell.index(), runs));
+                    }
+                }
+                Ok(out)
+            })
+        })
+    }
+
     // ADR-0039 G-W2: merges.
 
     /// As `Worksheet::merge_clearing` (`clearing`) or `Worksheet::merge`.
@@ -593,7 +624,7 @@ impl Journal {
 
     /// Runs `f` (several `append`s) as one call: all of its ops or none stay, and the call's
     /// extent is recorded so that `truncate` cannot cut inside it. For batch helpers.
-    pub(crate) fn multi_op_call(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+    pub fn multi_op_call(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         let entry = self.inner.begin_call();
         if let Err(e) = f(self) {
             if self.current_seq() != entry {
@@ -615,6 +646,12 @@ impl Journal {
         self.style_cells(sheet, cells, CellCall::Alignment(alignment.clone()))
     }
 
+    /// Sets only the protection of each cell, keeping its value and every other style group
+    /// (as `CellMut::set_protection`). All or nothing, as `set_alignment`. ADR-0039 P.
+    pub fn set_protection(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], protection: Protection) -> Result<()> {
+        self.style_cells(sheet, cells, CellCall::Protection(protection))
+    }
+
     /// Writes a date, time or elapsed time with `format_code` as its number
     /// format and no other style change (`StyleRequest::NumFormatOnly`; unlike
     /// `CellWrite::DateTime` it does not pick a default format).
@@ -633,7 +670,7 @@ impl Journal {
         self.append(sheet, OpKind::Structural { axis, kind, at, count })
     }
 
-    fn append(&mut self, sheet: usize, kind: OpKind) -> Result<()> {
+    pub fn append(&mut self, sheet: usize, kind: OpKind) -> Result<()> {
         let api = self.api;
         self.run(|j| j.append(api, OpInput { sheet, kind }).map(drop))
     }
@@ -679,415 +716,426 @@ impl Journal {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::journal::ids::{HandleId, SheetId};
+// ADR-0039 M2 L
+impl Journal {
+    /// As `Worksheet::page_setup`.
+    pub fn page_setup(&mut self, sheet: SheetRef<'_>) -> Result<crate::PageSetup> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.page_setup()))
+    }
 
-    #[test]
-    fn lift_maps_every_journal_error() {
-        let k = |e: JournalError| lift(e).kind();
-        assert_eq!(k(JournalError::Op(Error::NoStylesPart)), "NoStylesPart");
-        assert_eq!(k(JournalError::Unsupported { op: "o", reason: "r" }), "JournalUnsupported");
-        assert_eq!(k(JournalError::Internal { seq: 3, source: Error::NoStylesPart }), "JournalInternal");
-        assert_eq!(k(JournalError::StaleHandle { id: HandleId::Sheet(SheetId::Base(1)) }), "StaleHandle");
-        assert_eq!(k(JournalError::Broken { at: 2 }), "JournalBroken");
-        for e in [
-            JournalError::TruncateBeforeCommit { seq: 1, committed: 2 },
-            JournalError::TruncateInsideCall { seq: 1, call_end: 2 },
-            JournalError::TruncatePastEnd { seq: 3, last: 2 },
-        ] {
-            assert_eq!(k(e), "TruncateRefused");
+    /// As `Worksheet::set_page_setup`: only the `Some` fields are written (`scale` outside 10-400 is refused).
+    pub fn set_page_setup(&mut self, sheet: SheetRef<'_>, setup: &crate::PageSetup) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::PageSetup(setup.clone()) })
+    }
+}
+
+// ADR-0039 A-write
+impl Journal {
+    /// As `CellMut::set_array_formula(text, range, false)` at `at`, which must be the first
+    /// cell of `range`: logged on the anchor with the range's extent relative to it (ADR-0024,
+    /// "Three ops for ADR-0039 M2" (c)). A refusal leaves the bytes and the log as they were.
+    pub fn set_array_formula(&mut self, sheet: SheetRef<'_>, at: CellIndex, range: CellRange, text: &str) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        if range.first != at || !range.contains(at) {
+            // the extent below is relative to the anchor: refuse here with the sequential call's
+            // own error and order (editable, references, then the anchor check)
+            self.enter()?;
+            self.run(|j| j.with_workbook(|w| w.plan_array_formula(sheet, at, text, range, None).map(drop)))?;
+            return Err(Error::invalid_argument(Some(at.to_string()), "array formula must start at its anchor".into()));
         }
-        let Error::JournalInternal { seq, source } = lift(JournalError::Internal { seq: 3, source: Error::NoStylesPart })
-        else {
-            panic!("Internal")
+        let call = CellCall::ArrayFormula {
+            text: text.to_owned(),
+            rows: range.last.row - at.row,
+            cols: range.last.col - at.col,
         };
-        assert_eq!((seq, source.kind()), (3, "NoStylesPart"));
-        assert!(matches!(
-            lift(JournalError::TruncatePastEnd { seq: 3, last: 2 }),
-            Error::TruncateRefused { seq: 3, reason: TruncateRefusal::PastEnd { last: 2 } }
-        ));
-        assert!(matches!(lift(JournalError::Broken { at: 2 }), Error::JournalBroken { at: 2 }));
+        self.append(sheet, OpKind::Cell { at, call })
+    }
+}
+
+// ADR-0039 N
+impl Journal {
+    /// As `Workbook::add_named_style`, logged as a workbook-scoped barrier op. A refusal leaves
+    /// the Journal and the saved bytes unchanged.
+    pub fn add_named_style(&mut self, spec: &crate::NamedStyleSpec) -> Result<()> {
+        self.enter()?;
+        self.append(0, OpKind::Barrier { range: None, call: BarrierCall::AddNamedStyle(spec.clone()) })
     }
 
-    #[test]
-    fn api_python_marks_later_ops() {
-        use crate::journal::op::Origin;
-        let mut j = Journal::new().unwrap();
-        j.write_cells(SheetRef::Index(0), &[(CellIndex { row: 0, col: 0 }, CellWrite::Number(1.0))]).unwrap();
-        j.set_api_python();
-        j.write_cells(SheetRef::Index(0), &[(CellIndex { row: 1, col: 0 }, CellWrite::Number(2.0))]).unwrap();
-        let apis: Vec<Api> = j
-            .inner
-            .log()
-            .iter()
-            .map(|o| {
-                let Origin::Session { api, .. } = o.origin;
-                api
-            })
-            .collect();
-        assert_eq!(apis, [Api::Native, Api::Python]);
+    /// As `CellMut::set_named_style` on every cell of `cells`: a refusal leaves nothing applied.
+    pub fn set_named_style(&mut self, sheet: SheetRef<'_>, cells: &[CellIndex], name: &str) -> Result<()> {
+        self.style_cells(sheet, cells, CellCall::NamedStyle(name.to_owned()))
     }
 
-    /// Round 1 M3: the two range writes record the Journal's api.
-    #[test]
-    fn api_python_marks_range_writes() {
-        use crate::journal::op::Origin;
-        let mut j = Journal::new().unwrap();
-        j.set_api_python();
-        let at = |row, col| CellIndex { row, col };
-        j.write_changed_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
-        let r = CellRange { first: at(0, 0), last: at(1, 1) };
-        assert_eq!(j.clear_range(SheetRef::Index(0), r).unwrap(), 1);
-        let apis: Vec<Api> = j
-            .inner
-            .log()
-            .iter()
-            .map(|o| {
-                let Origin::Session { api, .. } = o.origin;
-                api
-            })
-            .collect();
-        assert_eq!(apis, [Api::Python, Api::Python]);
+    /// The name of the cell style the cell is under (`None` when no `cellStyle` names its `xfId`).
+    /// No `xf` index is exposed.
+    pub fn cell_style_name(&mut self, sheet: SheetRef<'_>, at: CellIndex) -> Result<Option<String>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.cell_style_name(at.row, at.col)))
     }
 
-    #[cfg(feature = "fault-injection")]
-    fn panicked() -> Journal {
-        use crate::workbook::ApplyStep;
-        use std::panic::{AssertUnwindSafe, catch_unwind};
-        let mut j = Journal::new().unwrap();
-        j.add_sheet("Extra", 1).unwrap();
-        j.inner.shadow_mut().inject_apply_panic(ApplyStep::Target);
-        let at = CellIndex { row: 0, col: 0 };
-        let r = catch_unwind(AssertUnwindSafe(|| j.write_cells(SheetRef::Index(0), &[(at, CellWrite::Number(1.0))])));
-        assert!(r.is_err(), "the injected panic got out");
-        assert!(j.inner.stale.is_some(), "the panicked call left its mark");
-        j
+    /// The names in `cellStyles`, in table order.
+    pub fn named_style_names(&mut self) -> Result<Vec<String>> {
+        self.enter()?;
+        self.run(|j| j.with_workbook(|w| w.named_style_names()))
+    }
+}
+
+// ADR-0039 M2 S-R
+impl Journal {
+    /// The style of `cellXfs[0]` per group, as `cell_styles` reads a cell: what a
+    /// cell with no stored element reads as.
+    pub fn default_cell_style(&mut self, sheet: SheetRef<'_>) -> Result<crate::CellStyleRead> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.default_cell_style(sheet))
+    }
+}
+
+// ADR-0039 D
+impl Journal {
+    /// As `Worksheet::set_row_style` (`row` 0-based). A refusal changes nothing.
+    pub fn set_row_style(&mut self, sheet: SheetRef<'_>, row: u32, style: &crate::LineStyle) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Row { row, call: RowCall::Style(Box::new(style.clone())) })
     }
 
-    /// PR #746 m1: a panic in the middle of a multi-op call undoes the whole call, not only
-    /// the op that panicked.
-    #[test]
-    #[cfg(feature = "fault-injection")]
-    fn a_panic_in_a_multi_op_call_undoes_the_whole_call() {
-        use crate::workbook::ApplyStep;
-        use std::panic::{AssertUnwindSafe, catch_unwind};
-        let at = |row, col| CellIndex { row, col };
-        // one Base for both: `Workbook::new` stamps docProps/core.xml with the wall clock (#822)
-        let base = Workbook::new().unwrap().to_bytes().unwrap();
-        let mut j = Journal::from_bytes(base.clone()).unwrap();
-        j.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
-        let seq = j.current_seq();
-        let mut twin = Journal::from_bytes(base).unwrap();
-        twin.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
-        let before = twin.to_bytes().unwrap();
-        let r = catch_unwind(AssertUnwindSafe(|| {
-            j.multi_op_call(|j| {
-                for k in 0..3 {
-                    if k == 2 {
-                        j.inner.shadow_mut().inject_apply_panic(ApplyStep::Target);
-                    }
-                    j.append(0, OpKind::Cell { at: at(k, 1), call: CellCall::NumFormat("0.0".into()) })?;
+    /// As `Worksheet::set_column_style` (columns `first..=last`, 0-based).
+    pub fn set_column_style(&mut self, sheet: SheetRef<'_>, first: u32, last: u32, style: &crate::LineStyle) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Cols { first, last, call: ColCall::Style(Box::new(style.clone())) })
+    }
+
+    /// The row's default format per group, as `cell_styles` reads a cell; `None` when the row has
+    /// no `customFormat` style. Never the index.
+    pub fn row_style(&mut self, sheet: SheetRef<'_>, row: u32) -> Result<Option<crate::CellStyleRead>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.row_style(sheet, row))
+    }
+
+    /// The column's default format per group; `None` when the column has no `style`.
+    pub fn column_style(&mut self, sheet: SheetRef<'_>, col: u32) -> Result<Option<crate::CellStyleRead>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.column_style(sheet, col))
+    }
+}
+
+// ADR-0039 M3 H
+impl Journal {
+    /// Sets the hyperlink of one cell, replacing a link whose `ref` is exactly that cell, as one
+    /// call. A link whose `ref` covers more cells is [`Error::HyperlinkOverlap`]; a non-anchor
+    /// cell of a merge is [`Error::MergedCell`]. An empty cell gets the link's target or location
+    /// as its text in the same call (as openpyxl): `fill`, else the link's own text; a cell with a
+    /// formula is not empty. A refusal changes nothing.
+    pub fn set_hyperlink(
+        &mut self, sheet: SheetRef<'_>, cell: CellIndex, link: &crate::Link, display: Option<&str>, tooltip: Option<&str>,
+        fill: Option<&str>,
+    ) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        let empty = self.run(|j| {
+            j.with_sheet(sheet, |w| {
+                use ooxml_core::ElementSpec as _;
+                // a cell with any `<f>` (shared, array anchor, data table) is not empty
+                match w.cell(cell.row, cell.col)? {
+                    None => Ok(true),
+                    Some(c) => Ok(matches!(c.value()?, crate::CellValue::Empty)
+                        && !c.raw().elements().any(|e| e.is(ooxml_schema::sml::CellFormula::QNAME))),
                 }
-                Ok(())
             })
-        }));
-        assert!(r.is_err(), "the injected panic got out");
-        // `to_bytes` settles the interrupted call first
-        assert_eq!(j.to_bytes().unwrap(), before, "the saved output is the one before the batch");
-        assert_eq!(j.current_seq(), seq, "none of the batch remains");
-        assert!(j.inner.calls.is_empty() && j.inner.open_call.is_none());
+        })?;
+        let text = empty.then(|| {
+            fill.map_or_else(|| match link {
+                crate::Link::Url(t) | crate::Link::File(t) | crate::Link::Location(t) => t.clone(),
+            }, str::to_owned)
+        });
+        let had = self.exact_link(sheet, cell)?;
+        let opts = crate::LinkOptions { display: display.map(str::to_owned), tooltip: tooltip.map(str::to_owned), text };
+        let range = Some(cell.to_string());
+        self.multi_op_call(|j| {
+            if had {
+                j.append(sheet, OpKind::Barrier { range: range.clone(), call: BarrierCall::RemoveHyperlink })?;
+            }
+            j.append(sheet, OpKind::Barrier { range, call: BarrierCall::SetHyperlink(link.clone(), opts) })
+        })
     }
 
-    /// Round 1 M4: `sheet_names` settles first and reports the state after
-    /// the panicked call is undone.
-    #[test]
-    #[cfg(feature = "fault-injection")]
-    fn sheet_names_settles_a_panicked_call() {
-        let mut j = panicked();
-        assert_eq!(j.sheet_names().unwrap(), ["Sheet1", "Extra"]);
-        assert!(j.inner.stale.is_none(), "settled");
-        assert_eq!(j.current_seq(), 1, "the panicked write took no seq");
-    }
-
-    /// Round 1 M4: `edit_refusal` does not report the poisoned shadow of a
-    /// call the next call would undo.
-    #[test]
-    #[cfg(feature = "fault-injection")]
-    fn edit_refusal_settles_a_panicked_call() {
-        let mut j = panicked();
-        assert!(j.inner.shadow().edit_refusal().is_some(), "the shadow is poisoned before the settle");
-        assert!(j.edit_refusal().is_none());
-        assert!(j.inner.stale.is_none());
-    }
-
-    /// A Journal whose replay failed (m1): the failing call reports it as
-    /// broken.
-    #[cfg(feature = "fault-injection")]
-    fn broken() -> (Journal, Error) {
-        use crate::workbook::ApplyStep;
-        let mut j = Journal::new().unwrap();
-        let at = |row, col| CellIndex { row, col };
-        j.write_cells(SheetRef::Index(0), &[(at(0, 0), CellWrite::Number(1.0))]).unwrap();
-        j.write_cells(SheetRef::Index(0), &[(at(1, 0), CellWrite::Number(2.0))]).unwrap();
-        j.inner.replay_fault = Some((ApplyStep::Target, false));
-        j.inner.shadow_mut().inject_apply_failure(ApplyStep::Target);
-        let e = j.write_cells(SheetRef::Index(0), &[(at(2, 0), CellWrite::Number(3.0))]).unwrap_err();
-        (j, e)
-    }
-
-    /// U8b-2: the public fault hook arms the shadow: the next edit fails
-    /// undone (`Err` leaves the commit bytes as they were), a second arm
-    /// reports the first, and an unarmed Journal is unaffected.
-    #[test]
-    #[cfg(feature = "fault-injection")]
-    fn inject_fault_fails_the_next_edit_and_undoes_it() {
-        use crate::workbook::ApplyStep;
-        let mut j = Journal::new().unwrap();
-        let before = j.to_bytes().unwrap();
-        let at = CellIndex { row: 0, col: 0 };
-        assert!(!j.inject_fault(ApplyStep::Registries, false));
-        assert!(j.inject_fault(ApplyStep::Target, false), "the first arm is reported");
-        let e = j.write_cells(SheetRef::Index(0), &[(at, CellWrite::Number(1.0))]).unwrap_err();
-        assert!(matches!(e, Error::JournalInternal { .. }), "{e:?}");
-        assert_eq!(j.to_bytes().unwrap(), before);
-        // the fault was consumed: the same edit now goes through
-        j.write_cells(SheetRef::Index(0), &[(at, CellWrite::Number(1.0))]).unwrap();
-        assert_ne!(j.to_bytes().unwrap(), before);
-    }
-
-    /// Round 1 m1: a failed replay is `JournalBroken`, not `JournalInternal`.
-    #[test]
-    #[cfg(feature = "fault-injection")]
-    fn a_failed_replay_is_reported_as_broken() {
-        let (j, e) = broken();
-        assert!(matches!(e, Error::JournalBroken { at: 0 }), "{e:?}");
-        assert!(j.inner.broken);
-    }
-
-    /// Round 1 m3: every public method of a broken Journal refuses with
-    /// `JournalBroken`; only `truncate` to the commit mark gets through.
-    #[test]
-    #[cfg(feature = "fault-injection")]
-    fn a_broken_journal_refuses_every_method() {
-        let (mut j, _) = broken();
-        let at = |row, col| CellIndex { row, col };
-        let r = CellRange { first: at(0, 0), last: at(1, 1) };
-        let s = SheetRef::Index(0);
-        let w = [(at(5, 5), CellWrite::Number(1.0))];
-        let ro = ReadOptions::default();
-        let is_broken = |e: &Error| matches!(e, Error::JournalBroken { .. });
-        assert!(is_broken(&j.sheet_names().unwrap_err()));
-        assert!(is_broken(&j.date1904().unwrap_err()));
-        assert!(is_broken(&j.used_range(s, UsedRange::Values).unwrap_err()));
-        assert!(is_broken(&j.first_free_row(s, None, UsedRange::Values).unwrap_err()));
-        assert!(is_broken(&j.read_range(s, r, &ro).unwrap_err()));
-        assert!(is_broken(&j.defined_names().unwrap_err()));
-        assert!(is_broken(&j.resolve_defined_name("n", None).unwrap_err()));
-        assert!(j.edit_refusal().is_some_and(|e| is_broken(&e)));
-        assert!(is_broken(&j.write_cells(s, &w).unwrap_err()));
-        assert!(is_broken(&j.write_changed_cells(s, &w).unwrap_err()));
-        assert!(is_broken(&j.clear_range(s, r).unwrap_err()));
-        assert!(is_broken(&j.add_sheet("B", 0).unwrap_err()));
-        assert!(is_broken(&j.rename_sheet("Sheet1", "C").unwrap_err()));
-        assert!(is_broken(&j.delete_sheet("Sheet1").unwrap_err()));
-        assert!(is_broken(&j.move_sheet(0, 0).unwrap_err()));
-        assert!(is_broken(&j.insert_rows(s, 0, 1).unwrap_err()));
-        assert!(is_broken(&j.delete_rows(s, 0, 1).unwrap_err()));
-        assert!(is_broken(&j.insert_cols(s, 0, 1).unwrap_err()));
-        assert!(is_broken(&j.delete_cols(s, 0, 1).unwrap_err()));
-        assert!(is_broken(&j.to_bytes().unwrap_err()));
-        let path = std::env::temp_dir().join(format!("ooxml-u8a-broken-{}.xlsx", std::process::id()));
-        assert!(is_broken(&j.save(&path).unwrap_err()));
-        assert!(!path.exists(), "a refused save writes nothing");
-        j.truncate(0).unwrap();
-        assert_eq!(j.sheet_names().unwrap(), ["Sheet1"]);
-        assert_eq!(j.current_seq(), 0);
-    }
-
-    // ADR-0039 G-R2..G-R4
-    fn sheet_read_journal() -> Journal {
-        use crate::journal::op::{BarrierCall, ColCall, OpInput, OpKind, RowCall};
-        let mut j = Journal::from_bytes(crate::journal::tests::fixtures::oracle_workbook("A1:C5")).unwrap();
-        let ops = [
-            OpKind::Row { row: 1, call: RowCall::Height(30.0) },
-            OpKind::Cols { first: 3, last: 3, call: ColCall::Width(20.0) },
-            OpKind::Barrier { range: Some("F1:G2".into()), call: BarrierCall::Merge },
-            OpKind::Barrier { range: None, call: BarrierCall::FreezePanes(1, 2) },
-        ];
-        for kind in ops {
-            j.inner.append(Api::Native, OpInput { sheet: 0, kind }).unwrap();
+    /// Removes the link whose `ref` is exactly `cell`; a no-op without one. A multi-cell link that
+    /// contains the cell is [`Error::HyperlinkOverlap`] (nothing changes).
+    pub fn remove_hyperlink(&mut self, sheet: SheetRef<'_>, cell: CellIndex) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        let links = self.run(|j| j.with_sheet(sheet, |w| w.hyperlinks()))?;
+        for l in &links {
+            if let Ok(r) = CellRange::parse(&l.range)
+                && r.first != r.last
+                && (r.first.row..=r.last.row).contains(&cell.row)
+                && (r.first.col..=r.last.col).contains(&cell.col)
+            {
+                return Err(Error::HyperlinkOverlap { range: cell.to_string(), existing: l.range.clone() });
+            }
         }
-        j
-    }
-
-    #[test]
-    fn sheet_reads_see_the_session_and_change_nothing() {
-        let mut j = sheet_read_journal();
-        let before = j.to_bytes().unwrap();
-        let s = SheetRef::Index(0);
-        let r = |a| CellRange::parse(a).unwrap();
-        assert_eq!(j.merged_ranges(s).unwrap(), [r("B4:C4"), r("F1:G2")]);
-        let cols = j.column_ranges(s).unwrap();
-        assert_eq!(cols.len(), 2);
-        assert_eq!((cols[0].first, cols[0].last, cols[0].width, cols[0].custom_width), (1, 1, Some(10.0), true));
-        assert_eq!((cols[1].first, cols[1].width, cols[1].hidden), (3, Some(20.0), false));
-        let rows = j.row_dimensions(s).unwrap();
-        assert_eq!(rows, [crate::RowDimension { row: 1, height: Some(30.0), hidden: false }]);
-        let pane = j.pane(s).unwrap().unwrap();
-        assert_eq!((pane.frozen_rows, pane.frozen_cols, pane.state), (1, 2, crate::PaneState::Frozen));
-        assert_eq!(pane.top_left_cell, Some(CellIndex { row: 1, col: 2 }));
-        assert_eq!(j.pane(SheetRef::Index(1)).unwrap(), None);
-        assert_eq!(j.to_bytes().unwrap(), before, "reads change nothing");
-    }
-
-    #[test]
-    fn sheet_reads_refuse_an_unknown_sheet_unchanged() {
-        let mut j = sheet_read_journal();
-        let before = j.to_bytes().unwrap();
-        let bad = SheetRef::Name("Nope");
-        assert!(j.merged_ranges(bad).is_err());
-        assert!(j.column_ranges(bad).is_err());
-        assert!(j.row_dimensions(SheetRef::Index(9)).is_err());
-        assert!(j.pane(bad).is_err());
-        assert_eq!(j.to_bytes().unwrap(), before);
-    }
-
-    /// Round 1 m1, n1: a pane without `state` is `Split`, `frozenSplit` is read, and the
-    /// first `sheetView` is the one read whatever its `workbookViewId`.
-    #[test]
-    fn pane_states_are_read_from_the_first_view() {
-        use crate::journal::tests::fixtures::{custom_styles, package};
-        let read = |view: &str| {
-            let sheet = format!(r#"<sheetViews><sheetView workbookViewId="3">{view}</sheetView></sheetViews><sheetData/>"#);
-            let bytes = package(&[("Sheet1", sheet)], &[], None, &custom_styles(false));
-            Journal::from_bytes(bytes).unwrap().pane(SheetRef::Index(0)).unwrap().unwrap()
-        };
-        let c5 = Some(CellIndex { row: 4, col: 2 });
-        let split = read(r#"<pane xSplit="2400" ySplit="1200" topLeftCell="C5"/>"#);
-        assert_eq!((split.state, split.frozen_rows, split.frozen_cols, split.top_left_cell), (crate::PaneState::Split, 0, 0, c5));
-        let explicit = read(r#"<pane xSplit="2400" topLeftCell="C5" state="split"/>"#);
-        assert_eq!(explicit.state, crate::PaneState::Split);
-        let fs = read(r#"<pane xSplit="2" ySplit="4" topLeftCell="C5" state="frozenSplit"/>"#);
-        assert_eq!((fs.state, fs.frozen_rows, fs.frozen_cols, fs.top_left_cell), (crate::PaneState::FrozenSplit, 4, 2, c5));
-    }
-
-    // ADR-0039 C3
-    #[test]
-    fn sheet_view_ids_are_listed_in_file_order() {
-        use crate::journal::tests::fixtures::{custom_styles, package};
-        let ids = |views: &str| {
-            let sheet = format!("{views}<sheetData/>");
-            let bytes = package(&[("Sheet1", sheet)], &[], None, &custom_styles(false));
-            Journal::from_bytes(bytes).unwrap().sheet_view_ids(SheetRef::Index(0)).unwrap()
-        };
-        assert!(ids("").is_empty());
-        assert_eq!(ids(r#"<sheetViews><sheetView workbookViewId="3"/><sheetView workbookViewId="0"/><sheetView/></sheetViews>"#), [Some(3), Some(0), None]);
-    }
-
-    // ADR-0039 G-R6 / G-W7
-    fn three_sheets() -> Journal {
-        let mut j = Journal::new().unwrap();
-        j.add_sheet("B", 1).unwrap();
-        j.add_sheet("C", 2).unwrap();
-        j
-    }
-
-    #[test]
-    fn active_sheet_reads_and_writes_activetab_and_tabselected() {
-        let mut j = three_sheets();
-        assert_eq!(j.active_sheet().unwrap(), 0);
-        j.set_active_sheet(SheetRef::Name("C")).unwrap();
-        assert_eq!(j.active_sheet().unwrap(), 2);
-        j.set_active_sheet(SheetRef::Index(1)).unwrap();
-        assert_eq!(j.active_sheet().unwrap(), 1);
-        let bytes = j.to_bytes().unwrap();
-        let mut again = Journal::from_bytes(bytes.clone()).unwrap();
-        assert_eq!(again.active_sheet().unwrap(), 1, "a file whose activeTab is not the first sheet");
-        let selected: Vec<bool> = (1..=3)
-            .map(|i| String::from_utf8(crate::journal::tests::allowed::part(&bytes, &format!("xl/worksheets/sheet{i}.xml"))).unwrap().contains("tabSelected=\"1\""))
-            .collect();
-        assert_eq!(selected, [false, true, false], "only the active sheet is tabSelected");
-        // undo (before any save) returns to the first sheet
-        let mut u = three_sheets();
-        u.set_active_sheet(SheetRef::Name("C")).unwrap();
-        u.set_active_sheet(SheetRef::Index(1)).unwrap();
-        u.truncate(u.current_seq() - 1).unwrap();
-        assert_eq!(u.active_sheet().unwrap(), 2);
-    }
-
-    #[test]
-    fn active_sheet_follows_sheet_ops_of_the_session() {
-        let mut j = three_sheets();
-        j.set_active_sheet(SheetRef::Name("C")).unwrap();
-        j.delete_sheet("Sheet1").unwrap();
-        assert_eq!(j.active_sheet().unwrap(), 1, "C is now at 1");
-        j.move_sheet(1, 0).unwrap();
-        assert_eq!(j.active_sheet().unwrap(), 0, "C moved to 0");
-        j.add_sheet("D", 0).unwrap();
-        assert_eq!(j.active_sheet().unwrap(), 1, "C is still the active sheet");
-    }
-
-    #[test]
-    fn set_active_sheet_refusals_change_nothing() {
-        let mut j = three_sheets();
-        let before = j.to_bytes().unwrap();
-        assert!(j.set_active_sheet(SheetRef::Name("Nope")).is_err());
-        assert!(j.set_active_sheet(SheetRef::Index(9)).is_err());
-        assert_eq!(j.to_bytes().unwrap(), before);
-        let hide = OpInput { sheet: 1, kind: OpKind::Barrier { range: None, call: BarrierCall::SetSheetState(crate::SheetState::Hidden) } };
-        j.inner.append(Api::Native, hide).unwrap();
-        let before = j.to_bytes().unwrap();
-        assert!(matches!(j.set_active_sheet(SheetRef::Name("B")), Err(Error::InvalidSetting { .. })));
-        assert_eq!(j.to_bytes().unwrap(), before);
-    }
-
-    /// A workbook of `three_sheets` saved with `workbook.xml`'s `<bookViews>` replaced by `views`.
-    fn with_book_views(views: &str) -> Vec<u8> {
-        use std::io::Write;
-        use crate::journal::tests::allowed::entries;
-        let bytes = three_sheets().to_bytes().unwrap();
-        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        for (n, body) in entries(&bytes) {
-            let body = if n == "xl/workbook.xml" {
-                let t = String::from_utf8(body).unwrap();
-                let (a, b) = (t.find("<bookViews>").unwrap(), t.find("</bookViews>").unwrap() + "</bookViews>".len());
-                format!("{}{views}{}", &t[..a], &t[b..]).into_bytes()
-            } else {
-                body
-            };
-            out.start_file(n, zip::write::SimpleFileOptions::default()).unwrap();
-            out.write_all(&body).unwrap();
+        if self.exact_link(sheet, cell)? {
+            self.append(sheet, OpKind::Barrier { range: Some(cell.to_string()), call: BarrierCall::RemoveHyperlink })?;
         }
-        out.finish().unwrap().into_inner()
+        Ok(())
     }
 
-    /// Round 1 M1: view 0 is the one read and written, whatever a later view says.
-    #[test]
-    fn active_sheet_reads_and_writes_the_first_view() {
-        let bytes = with_book_views(r#"<bookViews><workbookView/><workbookView activeTab="2"/></bookViews>"#);
-        let mut j = Journal::from_bytes(bytes).unwrap();
-        assert_eq!(j.active_sheet().unwrap(), 0, "view 0 has no activeTab");
-        j.set_active_sheet(SheetRef::Index(2)).unwrap();
-        assert_eq!(j.active_sheet().unwrap(), 2);
-        let out = j.to_bytes().unwrap();
-        let wb = String::from_utf8(crate::journal::tests::allowed::part(&out, "xl/workbook.xml")).unwrap();
-        assert!(wb.contains(r#"<workbookView activeTab="2"/><workbookView activeTab="2"/>"#), "{wb}");
-        // a first view with activeTab="1" wins over a later "2"
-        let bytes = with_book_views(r#"<bookViews><workbookView activeTab="1"/><workbookView activeTab="2"/></bookViews>"#);
-        assert_eq!(Journal::from_bytes(bytes).unwrap().active_sheet().unwrap(), 1);
+    /// The sheet's hyperlinks, as of the logged ops.
+    pub fn hyperlinks(&mut self, sheet: SheetRef<'_>) -> Result<Vec<crate::HyperlinkInfo>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.hyperlinks()))
     }
 
-    /// Round 1 m2: `mc:AlternateContent` in `bookViews` is refused, nothing changes.
-    #[test]
-    fn set_active_sheet_refuses_alternate_content_in_book_views() {
-        let ac = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="x15"><workbookView/></mc:Choice></mc:AlternateContent>"#;
-        let bytes = with_book_views(&format!("<bookViews>{ac}</bookViews>"));
-        let mut j = Journal::from_bytes(bytes).unwrap();
-        let before = j.to_bytes().unwrap();
-        assert!(j.set_active_sheet(SheetRef::Index(2)).is_err());
-        assert_eq!(j.to_bytes().unwrap(), before);
-        assert_eq!(j.current_seq(), 0, "nothing logged");
+    fn exact_link(&mut self, sheet: usize, cell: CellIndex) -> Result<bool> {
+        let links = self.run(|j| j.with_sheet(sheet, |w| w.hyperlinks()))?;
+        Ok(links.iter().any(|l| CellRange::parse(&l.range).is_ok_and(|r| r.first == cell && r.last == cell)))
+    }
+}
+
+
+// ADR-0039 M3 RT
+/// The runs of one rich-text cell, each with its font as written.
+type DeclaredRuns = Vec<(String, Option<crate::DeclaredFont>)>;
+// ADR-0039 M3 CM
+/// `(author, text, box size in px)` of a note.
+type StoredComment = (String, String, Option<(u32, u32)>);
+
+impl Journal {
+    /// Sets the legacy note of `at` to `text` by `author`, replacing any note there (upstream's
+    /// `cell.comment = Comment(...)`), with a box of `width` by `height` pixels. One call: the
+    /// removal and the addition stay together or neither does. Refused, with the Journal and the
+    /// bytes unchanged: a non-anchor cell of a merged range ([`Error::MergedCell`]), a cell with a
+    /// threaded comment ([`Error::ThreadedComment`]), a size outside 1..=100000.
+    pub fn set_comment(
+        &mut self, sheet: SheetRef<'_>, at: CellIndex, text: &str, author: &str, width: u32, height: u32,
+    ) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        let (merge, had) = self.run(|j| {
+            j.with_sheet(sheet, |w| {
+                let merge = w.merged_ranges().into_iter().find(|m| m.contains(at) && m.first != at);
+                Ok((merge, w.stored_note(at)?.is_some()))
+            })
+        })?;
+        if let Some(m) = merge {
+            return Err(Error::MergedCell { cell: at.to_string(), range: m.to_string() });
+        }
+        let note = crate::Note::new(text).author(author).size(width, height);
+        let range = Some(at.to_string());
+        self.multi_op_call(|j| {
+            if had {
+                j.append(sheet, OpKind::Barrier { range: range.clone(), call: BarrierCall::RemoveNote })?;
+            }
+            j.append(sheet, OpKind::Barrier { range, call: BarrierCall::AddNote(note) })
+        })
+    }
+
+    /// Removes the legacy note of `at`; a no-op without one (upstream's `cell.comment = None`).
+    /// A threaded comment ([`Error::ThreadedComment`]) and a note on a non-anchor cell of a merged
+    /// range ([`Error::MergedCell`]) are refused.
+    pub fn remove_comment(&mut self, sheet: SheetRef<'_>, at: CellIndex) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        let (merge, had) = self.run(|j| {
+            j.with_sheet(sheet, |w| {
+                let merge = w.merged_ranges().into_iter().find(|m| m.contains(at) && m.first != at);
+                Ok((merge, w.stored_note(at)?.is_some()))
+            })
+        })?;
+        if had {
+            // a note on a non-anchor cell (it came from a file) is refused like every write there
+            if let Some(m) = merge {
+                return Err(Error::MergedCell { cell: at.to_string(), range: m.to_string() });
+            }
+            self.append(sheet, OpKind::Barrier { range: Some(at.to_string()), call: BarrierCall::RemoveNote })?;
+        }
+        Ok(())
+    }
+
+    /// The note of `at` as `(author, text, size)`, a threaded comment's fallback note included
+    /// (upstream loads it as a comment); `size` is the box in pixels its VML shape declares.
+    pub fn comment(&mut self, sheet: SheetRef<'_>, at: CellIndex) -> Result<Option<StoredComment>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| {
+            j.with_sheet(sheet, |w| {
+                let Some((author, text)) = w.stored_note(at)? else { return Ok(None) };
+                Ok(Some((author, text, w.note_size(at)?)))
+            })
+        })
+    }
+}
+
+// ADR-0039 M3 DN
+impl Journal {
+    /// Removes the name `name` of the scope `sheet` (0-based sheet, `None`: workbook-wide), in one op.
+    /// A name that is not there is not an error and logs nothing. A name that formulas use is
+    /// removed as `set_defined_names` with an empty formula does (the formulas that need it are
+    /// stripped, ADR-0031 §3).
+    pub fn remove_defined_name(&mut self, name: &str, sheet: Option<u32>) -> Result<()> {
+        self.set_defined_names([(name, "", sheet, None)])
+    }
+
+    /// Makes the name `name` of the scope `sheet` exactly `formula` with `comment` and `hidden`
+    /// (`false` writes no `hidden` attribute), as one op, in place: the comment and `hidden` it had
+    /// are replaced (removed when not given), attributes and position the native cannot express stay. An equal name logs nothing.
+    /// A name that differs from an existing one of the same scope only in case, and an empty
+    /// `formula`, are refused (nothing changes).
+    pub fn replace_defined_name(
+        &mut self, name: &str, formula: &str, sheet: Option<u32>, comment: Option<&str>, hidden: bool,
+    ) -> Result<()> {
+        if formula.is_empty() {
+            return Err(Error::invalid_argument(None, "a defined name needs a formula".into()));
+        }
+        let old = self.defined_names()?.into_iter().find(|d| {
+            d.name.eq_ignore_ascii_case(name)
+                && match &d.scope {
+                    crate::NameScope::Workbook => sheet.is_none(),
+                    crate::NameScope::Sheet(i) => sheet == Some(*i),
+                    crate::NameScope::Invalid(t) => sheet == t.trim().parse().ok(),
+                }
+        });
+        if let Some(old) = &old {
+            if old.name != name {
+                return Err(Error::invalid_argument(None, "defined name differs from an existing one only in case".into()));
+            }
+            if old.formula == formula && old.comment.as_deref() == comment && old.hidden == hidden {
+                return Ok(());
+            }
+        }
+        // always in place: attributes and position the native cannot express survive (M1 of PR #881)
+        let edit = NameEdit {
+            name: name.into(),
+            formula: formula.into(),
+            scope: sheet.map(|s| usize::try_from(s).unwrap_or(usize::MAX)),
+            comment: comment.map(Into::into),
+            hidden: old.is_some().then_some(hidden).or(hidden.then_some(true)),
+            clear_comment: comment.is_none(),
+        };
+        let edits = vec![edit];
+        self.append(0, OpKind::Names(NameCall::Set { edits }))
+    }
+}
+
+// ADR-0039 M3 IM
+impl Journal {
+    /// Reads the format and pixel size of a picture's header (no workbook needed): `(format, width,
+    /// height)`, the pixels as declared whatever the picture's DPI. `None` for the size of a
+    /// format that has none (BMP, EMF, WMF, SVG); an unreadable header is an error.
+    pub fn image_pixel_size(bytes: &[u8]) -> Result<(&'static str, Option<(u32, u32)>)> {
+        let image = crate::Image::from_bytes(bytes)?;
+        Ok((image.format_name(), image.pixel_size()))
+    }
+
+    /// Inserts the picture `bytes` (stored as given) at `at` as a one-cell anchor of `width` by
+    /// `height` EMU; a caller with pixel sizes passes `px * 9525` (upstream's `ws.add_image`
+    /// conversion). Refused with the Journal and the bytes unchanged: an unreadable picture, a size
+    /// of 0 or past the EMU limit.
+    pub fn insert_image(
+        &mut self, sheet: SheetRef<'_>, at: CellIndex, bytes: &[u8], width: u64, height: u64,
+    ) -> Result<()> {
+        let image = crate::Image::from_bytes(bytes)?;
+        let size = crate::Size::Emu { width, height };
+        let anchor = crate::Anchor::one_cell(crate::Marker::from(at), size);
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::InsertImage(anchor, image) })
+    }
+}
+
+// ADR-0039 M3 DV
+impl Journal {
+    /// Replaces the validation whose `sqref` is exactly `old_sqref` (a validation that is not there,
+    /// or `None`, is skipped) by `validation` on `new_sqref`, as one call; an empty `new_sqref`
+    /// only removes. The new rule goes to the end of the sheet's list. Refused, with the Journal
+    /// and the bytes unchanged, whatever `Worksheet::add_validation` refuses (overlap with another
+    /// validation, a list over 255 characters, a formula on another sheet, ...); the removal is
+    /// then undone too. Upstream writes overlapping validations; this does not.
+    pub fn replace_validation(
+        &mut self, sheet: SheetRef<'_>, old_sqref: Option<&str>, new_sqref: &str, validation: &crate::Validation,
+    ) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        let parse = |text: &str| text.split_ascii_whitespace().map(CellRange::parse).collect::<Result<Vec<_>>>();
+        let stored = match old_sqref {
+            None => None,
+            Some(old) => {
+                let want = parse(old)?;
+                self.run(|j| {
+                    j.with_sheet(sheet, |w| {
+                        Ok(w.validation_rules()?.into_iter().find(|r| parse(&r.reference).is_ok_and(|have| have == want)).map(|r| r.reference))
+                    })
+                })?
+            }
+        };
+        let add = !new_sqref.trim().is_empty();
+        if stored.is_none() && !add {
+            return Ok(());
+        }
+        self.multi_op_call(|j| {
+            if let Some(reference) = stored {
+                j.append(sheet, OpKind::Barrier { range: Some(reference), call: BarrierCall::RemoveValidation })?;
+            }
+            if add {
+                j.append(sheet, OpKind::Barrier { range: Some(new_sqref.into()), call: BarrierCall::AddValidation(validation.clone()) })?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The sheet's validations as typed values, file order (see [`crate::ValidationRead`]).
+    pub fn validations(&mut self, sheet: SheetRef<'_>) -> Result<Vec<crate::ValidationRead>> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.validations()))
+    }
+}
+
+// ADR-0039 M3 CF
+impl Journal {
+    /// Adds the rule `rule` on `range` (A1 refs separated by spaces) with the lowest priority the rule
+    /// carries (`Rule::with_priority`), formatted by `dxf` when given. One call: the differential format
+    /// (`dxfs` only ever grows, so an equal one is reused and its index is the saved one) and the rule
+    /// stay together or neither does. No `dxfs` index is exposed. Refused with the Journal and the bytes
+    /// unchanged: what `Worksheet::add_conditional_format` refuses (a formula that does not lex, another
+    /// sheet in a formula, a taken priority, a pivot block) and what `add_differential_format` refuses.
+    pub fn add_conditional_format(
+        &mut self, sheet: SheetRef<'_>, range: &str, rule: &crate::Rule, dxf: Option<crate::DxfFormat>,
+    ) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        let index = match &dxf {
+            Some(d) => Some(self.run(|j| j.with_workbook(|w| w.planned_dxf_index(d)))?),
+            None => None,
+        };
+        let rule = match index {
+            Some(i) => rule.clone().with_dxf(i),
+            None => rule.clone(),
+        };
+        self.multi_op_call(|j| {
+            if let Some(d) = dxf {
+                j.append(sheet, OpKind::Barrier { range: None, call: BarrierCall::AddDxf(d) })?;
+            }
+            j.append(sheet, OpKind::Barrier { range: Some(range.to_owned()), call: BarrierCall::AddConditionalFormat(rule, CfMode::Add) })
+        })
+    }
+
+    /// The sheet's standard conditional formats, typed (see [`crate::CfRead`]).
+    pub fn conditional_formats(&mut self, sheet: SheetRef<'_>) -> Result<crate::CfRead> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.conditional_formats()))
+    }
+
+    /// The priorities in use (x14 included) and the number of standard rules of the sheet, read without
+    /// resolving any rule or format (what an `add` needs to number its rule).
+    pub fn conditional_format_priorities(&mut self, sheet: SheetRef<'_>) -> Result<(Vec<u32>, usize)> {
+        let sheet = self.resolve(sheet)?;
+        self.run(|j| j.with_sheet(sheet, |w| w.conditional_format_priorities()))
+    }
+}
+
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Journal {
+    #[doc(hidden)]
+    pub fn ts_inner(&self) -> &Inner {
+        &self.inner
+    }
+    #[doc(hidden)]
+    pub fn ts_inner_mut(&mut self) -> &mut Inner {
+        &mut self.inner
     }
 }

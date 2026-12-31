@@ -65,6 +65,7 @@ pub struct Note {
     pub(super) author: String,
     pub(super) visible: bool,
     pub(super) box_settings: Option<NoteBox>,
+    pub(super) size: Option<(u32, u32)>,
 }
 
 impl Note {
@@ -76,6 +77,7 @@ impl Note {
             author: String::new(),
             visible: false,
             box_settings: None,
+            size: None,
         }
     }
 
@@ -87,6 +89,13 @@ impl Note {
     /// Applies explicit VML box options when the note is created.
     pub fn box_settings(mut self, settings: NoteBox) -> Self {
         self.box_settings = Some(settings);
+        self
+    }
+
+    /// Sets the note box's size in pixels: written into the VML shape's `width`/`height` and the
+    /// end of its `x:Anchor` (ADR-0039 M3 CM). Without it the box is the fixed default.
+    pub fn size(mut self, width: u32, height: u32) -> Self {
+        self.size = Some((width, height));
         self
     }
 
@@ -410,7 +419,7 @@ fn formatted_text(runs: &[crate::RichTextRun]) -> Result<String> {
         if let Some(font) = font {
             crate::Format::with_font(font.clone()).validate()?;
         }
-        build_run(&mut text, &RichRun { font: font.clone(), escaped: escape::encode(value).into_owned() })?;
+        build_run(&mut text, &RichRun { font: font.clone(), escaped: escape::encode(value).into_owned(), fields: u8::MAX })?;
     }
     Ok(doc.serialize())
 }

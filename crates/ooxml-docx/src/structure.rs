@@ -6,6 +6,7 @@
 //! relationships, then `Package::apply`, then the tree edits, which cannot
 //! fail after the dry run.
 
+use ooxml_core::name::MC_ALTERNATE_CONTENT;
 use ooxml_core::{ChildOf, Detached, ElementSpec, LensMut, NsDecl, QName, RawNode, RegistryPlan, Target, XmlDocument};
 use ooxml_schema::wml::{
     self, Body, Comment, Comments, Endnote, Endnotes, Footer, FooterReference, Footnote, Footnotes, Header,
@@ -116,11 +117,36 @@ impl ParagraphPlan<'_> {
                 apply_ppr(&mut props, op)?;
             }
         }
+        // The first run is a full insert; each next one follows it by item index (no rescan).
+        let mut next = None;
         for run in &self.runs {
-            run.write(p.insert::<R>()?)?;
+            let lens = match next {
+                None => p.insert::<R>()?,
+                Some(index) => p.insert_at::<R>(index)?,
+            };
+            next = lens.path().last().map(|i| i + 1);
+            run.write(lens)?;
         }
         Ok(())
     }
+}
+
+/// The step of one item that [`Document::append_paragraphs_at`] refused (the calls of the
+/// one-by-one sequence: append, set style, format, insert runs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BatchStep {
+    Append,
+    Style,
+    Format,
+    Runs,
+}
+
+/// A refusal of [`Document::append_paragraphs_at`]: the item and the step that refuse.
+#[derive(Debug)]
+pub struct BatchError {
+    pub index: usize,
+    pub step: BatchStep,
+    pub error: Error,
 }
 
 impl Document {
@@ -188,6 +214,114 @@ impl Document {
         self.insert_paragraph_inner(place, "", &spec, Some(p))
     }
 
+    /// True when [`Self::append_paragraphs_at`] can place a batch: the main story has a body,
+    /// no `mc:AlternateContent` child of the body (the batch places by item index, which an
+    /// alternate-content sibling can make ambiguous) and does not end in a section break
+    /// (each append would move it). Otherwise append one paragraph at a time (quadratic).
+    pub fn can_append_paragraphs(&self) -> bool {
+        let index = &self.stories[0].index;
+        let root = self.story_root_node(StoryIndex::MAIN);
+        index.body.and_then(|b| root.children()[b].as_element()).is_some_and(|body| !body.elements().any(|e| e.is(MC_ALTERNATE_CONTENT)))
+            && !ends_with_section_break(root, index)
+    }
+
+    /// [`Self::append_paragraphs_at`] without the position of a refusal.
+    pub fn append_paragraphs(&mut self, items: &[NewParagraph]) -> Result<usize> {
+        self.append_paragraphs_at(items).map_err(|e| e.error)
+    }
+
+    /// Appends the paragraphs at the end of the main story with one re-index for the whole
+    /// batch, so N paragraphs cost O(N) (a loop of [`Self::append_paragraph`],
+    /// [`Self::set_paragraph_style`], [`Self::format_paragraph`] and [`Self::insert_runs`] is
+    /// O(N^2): each call re-walks the story). Returns the index of the first new paragraph.
+    ///
+    /// Every refusal is decided before the first write (nothing is written on `Err`), and names
+    /// the item and the step of the one-by-one sequence that refuses: [`BatchStep::Append`]
+    /// (the Append gate, [`Error::NoBody`], [`Error::InsideField`], [`Error::SectionBreakAtEnd`],
+    /// and for a body with `mc:AlternateContent` [`ooxml_core::Error::UnresolvedSibling`]; see
+    /// [`Self::can_append_paragraphs`]), [`BatchStep::Style`] (the style gate and lookup),
+    /// [`BatchStep::Format`] (the Format gate and the paragraph format) and [`BatchStep::Runs`]
+    /// (the Text gate, or the Structure gate for a page or column break, and the runs). The gate
+    /// of a step is looked at only when an item needs it.
+    pub fn append_paragraphs_at(&mut self, items: &[NewParagraph]) -> std::result::Result<usize, Box<BatchError>> {
+        let first = self.stories[0].index.paragraphs.len();
+        if items.is_empty() {
+            return Ok(first);
+        }
+        let fail = |index, step, error: Error| Box::new(BatchError { index, step, error });
+        self.write_gate_for(Operation::Append).map_err(|e| fail(0, BatchStep::Append, e))?;
+        let index = &self.stories[0].index;
+        let b = index.body.ok_or_else(|| fail(0, BatchStep::Append, Error::NoBody))?;
+        if index.open_fields_at_end > 0 {
+            return Err(fail(0, BatchStep::Append, Error::InsideField));
+        }
+        if ends_with_section_break(self.story_root_node(StoryIndex::MAIN), index) {
+            return Err(fail(0, BatchStep::Append, Error::SectionBreakAtEnd));
+        }
+        if !self.can_append_paragraphs() {
+            return Err(fail(0, BatchStep::Append, Error::Core(ooxml_core::Error::UnresolvedSibling(Body::QNAME))));
+        }
+        let limit = self.pkg.parse_options().max_depth;
+        let mut plans = Vec::with_capacity(items.len());
+        for (i, item) in items.iter().enumerate() {
+            if let Some(id) = &item.style {
+                let style = || -> Result<()> {
+                    self.write_gate()?;
+                    if self.styles_ambiguous {
+                        return Err(Error::AmbiguousStylesPart);
+                    }
+                    self.resolve_style(id, StyleKind::Paragraph)?;
+                    if !crate::format::wml_prefix_in_scope(self.story_root_node(StoryIndex::MAIN), &[b]) {
+                        return Err(Error::Core(ooxml_core::Error::NamespaceNotInScope(NS_W.into())));
+                    }
+                    if [b].len() + 4 > limit {
+                        return Err(Error::Core(ooxml_core::Error::TooDeep { limit, position: 0 }));
+                    }
+                    Ok(())
+                };
+                style().map_err(|e| fail(i, BatchStep::Style, e))?;
+            }
+            self.write_gate_for(Operation::Format).map_err(|e| fail(i, BatchStep::Format, e))?;
+            let inherited = |el, attr| self.inherited_ppr_attr(item.style.as_deref(), el, attr);
+            let format = plan_paragraph(None, &item.format, &inherited).map_err(|e| fail(i, BatchStep::Format, e))?;
+            let runs_step = if item.runs.is_empty() { BatchStep::Format } else { BatchStep::Runs };
+            if !item.runs.is_empty() {
+                let structural = item.runs.iter().flat_map(|r| &r.pieces).any(|piece| matches!(piece, RunPiece::Break(BreakKind::Page | BreakKind::Column)));
+                self.write_gate_for(if structural { Operation::Structure } else { Operation::Text }).map_err(|e| fail(i, BatchStep::Runs, e))?;
+            }
+            let runs = self.plan_new_runs(&item.runs).map_err(|e| fail(i, runs_step, e))?;
+            self.check_new_content(StoryIndex::MAIN, &[b], &runs, Some(&format)).map_err(|e| fail(i, runs_step, e))?;
+            let spec = item.style.clone().map_or(ParagraphSpec::Plain, ParagraphSpec::Style);
+            plans.push((spec, ParagraphPlan { format, runs }));
+        }
+        let part = self.main_part_name().to_owned();
+        let mut write = || -> Result<()> {
+            let mut body = self.pkg.xml_part_mut(&part)?.lens_mut::<wml::Document>()?.into_child_at::<Body>(b).ok_or(Error::NoBody)?;
+            // The first paragraph is a full insert (it validates the body), each next one
+            // follows it by item index. No alternate content and the neighbours of the first
+            // insert are the neighbours of every next one, so only the first can refuse.
+            let mut next = None;
+            for (spec, plan) in &plans {
+                let mut p = match next {
+                    None => body.insert::<P>()?,
+                    Some(index) => body.insert_at::<P>(index)?,
+                };
+                next = p.path().last().map(|i| i + 1);
+                write_paragraph_properties(&mut p, spec, None)?;
+                plan.write(&mut p)?;
+            }
+            Ok(())
+        };
+        write().map_err(|e| fail(0, BatchStep::Append, e))?;
+        self.reindex_counted(StoryIndex::MAIN);
+        let n = self.stories[0].index.paragraphs.len();
+        self.generations[0].resize(n, 0);
+        for i in first..n {
+            self.bump(ParaRef::new(StoryIndex::MAIN, i));
+        }
+        Ok(first)
+    }
+
     /// Inserts a nonempty sequence of runs and returns the first new run.
     /// Page and column breaks require the structure gate, other runs the
     /// text gate. Empty pieces or text return [Error::InvalidValue].
@@ -205,8 +339,17 @@ impl Document {
         let id = &self.stories[para.story.0].id;
         let mut p = para_lens(self.pkg.xml_part_mut(&id.part)?, id.kind, &path)?;
         p.check_insert_by::<R>(before_slot_child(slot))?;
-        for (offset, plan) in plans.iter().enumerate() {
-            plan.write(p.insert_by::<R>(before_slot_child(slot.map(|k| k + offset)))?)?;
+        // The first run goes through insert_by (it validates the whole paragraph); each next run
+        // follows the previous one by item index, which checks only its neighbours, not every
+        // child again. The place is the same: right before the slot child, or at the end.
+        let mut next = None;
+        for plan in &plans {
+            let run = match next {
+                None => p.insert_by::<R>(before_slot_child(slot))?,
+                Some(index) => p.insert_at::<R>(index)?,
+            };
+            next = run.path().last().map(|i| i + 1);
+            plan.write(run)?;
         }
         self.reindex(para.story);
         self.bump(para);
@@ -1252,6 +1395,73 @@ impl<'a> Section<'a> {
     pub fn raw(&self) -> &'a RawNode {
         self.raw
     }
+
+    /// The section's direct properties as [SectionFormat] (the inverse of
+    /// [Document::format_section]). Read-only. An absent attribute or element
+    /// is `Prop::Keep`; so is a value that cannot be read (non-numeric, an
+    /// unknown enum word, or a group that lacks a required field, such as a
+    /// `w:pgMar` without all seven margins). Never panics, never `Prop::Clear`.
+    pub fn format(&self) -> SectionFormat {
+        let child = |n: &'static str| self.raw.elements().find(|e| e.is(w(n)));
+        let num = |e: &RawNode, a: &'static str| e.attr(w(a)).and_then(|v| v.trim().parse::<i64>().ok());
+        let page_size = child("pgSz").and_then(|e| {
+            Some(PageSize {
+                width: num(e, "w")?.try_into().ok()?,
+                height: num(e, "h")?.try_into().ok()?,
+                orientation: match e.attr(w("orient")) {
+                    Some("portrait") => Some(Orientation::Portrait),
+                    Some("landscape") => Some(Orientation::Landscape),
+                    _ => None,
+                },
+            })
+        });
+        let margins = child("pgMar").and_then(|e| {
+            Some(PageMargins {
+                top: num(e, "top")?.try_into().ok()?,
+                right: num(e, "right")?.try_into().ok()?,
+                bottom: num(e, "bottom")?.try_into().ok()?,
+                left: num(e, "left")?.try_into().ok()?,
+                header: num(e, "header")?.try_into().ok()?,
+                footer: num(e, "footer")?.try_into().ok()?,
+                gutter: num(e, "gutter")?.try_into().ok()?,
+            })
+        });
+        let kind = child("type").and_then(|e| match e.attr(w("val"))? {
+            "nextPage" => Some(SectionBreak::NextPage),
+            "continuous" => Some(SectionBreak::Continuous),
+            "evenPage" => Some(SectionBreak::EvenPage),
+            "oddPage" => Some(SectionBreak::OddPage),
+            _ => None,
+        });
+        let columns = child("cols").and_then(|e| {
+            let flag = |a: &'static str, default: bool| e.attr(w(a)).map_or(Some(default), ooxml_core::value::parse_on_off);
+            let widths = e.elements().filter(|c| c.is(w("col"))).map(|c| {
+                Some(Column { width: num(c, "w")?.try_into().ok()?, space: num(c, "space").and_then(|s| s.try_into().ok()) })
+            }).collect::<Option<Vec<_>>>()?;
+            Some(Columns {
+                count: if e.attr(w("num")).is_none() { 1 } else { num(e, "num")?.try_into().ok()? },
+                space: num(e, "space").and_then(|s| s.try_into().ok()),
+                separator: flag("sep", false)?,
+                equal_width: flag("equalWidth", true)?,
+                widths,
+            })
+        });
+        let numbering = child("pgNumType");
+        fn prop<T>(v: Option<T>) -> Prop<T> {
+            v.map_or(Prop::Keep, Prop::Set)
+        }
+        SectionFormat {
+            page_size: prop(page_size),
+            margins: prop(margins),
+            kind: prop(kind),
+            title_page: prop(child("titlePg").and_then(|e| e.attr(w("val")).map_or(Some(true), ooxml_core::value::parse_on_off))),
+            columns: prop(columns),
+            page_numbering: PageNumbering {
+                start: prop(numbering.and_then(|e| num(e, "start")?.try_into().ok())),
+                format: prop(numbering.and_then(|e| crate::NumberFormat::parse(e.attr(w("fmt"))?))),
+            },
+        }
+    }
 }
 
 // i64 covers both signed margins and the full unsigned twips range.
@@ -1585,4 +1795,24 @@ fn conflicting_story_id() {
     let root = doc.story_root_node(StoryIndex::MAIN);
     std::assert_matches!(check_story_id(root, "rId1"), Err(Error::RelIdReferenced { .. }));
     assert_eq!(doc.to_bytes().unwrap(), input);
+}
+
+/// #859: a batch walks the story once, whatever its size (a per-paragraph or per-run walk would
+/// be N walks, the cause of the quadratic build). Counted, not timed, so a loaded CI cannot flake.
+#[test]
+fn bulk_insert_walks_the_story_a_constant_number_of_times() {
+    use crate::document::REINDEXES;
+    let text = |i: usize| NewRun { pieces: vec![RunPiece::Text(format!("t{i}"))], style: None, format: Default::default() };
+    let walks = |n: usize| {
+        let mut doc = Document::from_bytes(crate::test_package::docx("<w:p/>", None)).unwrap();
+        let items: Vec<NewParagraph> = (0..n).map(|i| NewParagraph { runs: vec![text(i)], ..Default::default() }).collect();
+        let before = REINDEXES.with(|c| c.get());
+        doc.append_paragraphs_at(&items).unwrap();
+        let after_paragraphs = REINDEXES.with(|c| c.get());
+        let runs: Vec<NewRun> = (0..n).map(text).collect();
+        doc.insert_runs(RunPosition::EndOf(ParaRef::new(StoryIndex::MAIN, 0)), &runs).unwrap();
+        (after_paragraphs - before, REINDEXES.with(|c| c.get()) - after_paragraphs)
+    };
+    assert_eq!(walks(10), (1, 1));
+    assert_eq!(walks(1000), (1, 1));
 }

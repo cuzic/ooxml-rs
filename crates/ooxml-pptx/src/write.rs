@@ -162,6 +162,7 @@ macro_rules! with_body {
 
 mod formatting;
 pub(crate) mod table_style;
+mod master_text;
 mod theme;
 pub use formatting::{AutoFitMode, AutofitSpec, BulletSize, BulletSpec, ColorSpec, ColorTransform, FontRef, FormatChange, Insets, LineEnd, LineSpec, PresetColor, RunFill, RunFormat, SchemeColor, Script, SystemColor, TabStop, ThemeFont, UnderlineFill, UnderlineLine, WriteColor};
 

@@ -114,7 +114,7 @@ def test_values_validate_and_are_immutable():
     assert Side(border_style="thin").style == "thin"
     assert Alignment(wrap_text=True).wrapText is True and Alignment().indent == 0
     for v in (p, Side(), Border(), Alignment()):
-        with pytest.raises(AttributeError):
+        with pytest.raises(UnsupportedFeatureError):  # M2 V: values are mutable, but only in their own fields
             v.foo = 1
 
 

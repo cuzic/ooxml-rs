@@ -35,7 +35,7 @@ fn read_current_styles(shadow: &mut Workbook, candidates: &mut [StyleSeedCandida
 
 /// The inputs of R3's `finish_calc` (§7.1), read off the tracked cells.
 #[derive(Debug, Default)]
-pub(crate) struct CalcInputs {
+pub struct CalcInputs {
     /// The content-changed cells (as P compares content).
     pub(crate) seeds: Vec<(usize, CellIndex)>,
     /// Sensitive-at-append style writes of cells still style-changed.
@@ -60,7 +60,7 @@ pub(crate) struct CalcInputs {
 
 impl CalcInputs {
     /// The workbook layer's view of these inputs.
-    pub(crate) fn as_edit(&self) -> crate::edit::CalcInputs<'_> {
+    pub fn as_edit(&self) -> crate::edit::CalcInputs<'_> {
         crate::edit::CalcInputs::new(&self.seeds, &self.style_seeds, &self.written, &self.cached)
             .with_structural(&self.structural, self.structural_full_calc, self.structural_chain)
     }
@@ -72,16 +72,16 @@ impl CalcInputs {
 }
 
 /// The deleted sheet ids before the rebase (the `StaleRemovedSheetIds` mutant).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 type StaleSheetIds = Vec<u32>;
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 type StaleSheetIds = ();
 
 /// Where a test makes a save fail or panic (after the step's work, before
 /// the next).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SaveStep {
+pub enum SaveStep {
     FinishCalc,
     Compact,
     Dimension,
@@ -93,20 +93,20 @@ pub(crate) enum SaveStep {
     Swap,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Compare the text the deferred style refresh reads of each re-rendered part (its rebased
     /// source) with the part serialized when the output's memo was taken (panics on a difference).
-    pub(crate) static VERIFY_SERIALIZE_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_SERIALIZE_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// Off: the style refresh runs before the serialization under `Rebase` too (the order before
     /// "the save serializes an edited sheet once"), to compare with.
-    pub(crate) static SERIALIZE_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static SERIALIZE_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// Saves whose style refresh ran on the rebased shadow, on this thread.
-    pub(crate) static DEFERRED_REFRESHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static DEFERRED_REFRESHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The output of the last declined save on this thread (ADR-0029 §6 R2, round 2 m1: for the
     /// cross-check of a declined save's error; set on a decline only, so an accepted save's
     /// output is not held, PR #629 n2).
-    pub(crate) static SERIALIZED: std::cell::RefCell<Option<Arc<[u8]>>> = const { std::cell::RefCell::new(None) };
+    pub static SERIALIZED: std::cell::RefCell<Option<Arc<[u8]>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// What the save takes of the output before it serializes (ADR-0032 §3; ADR-0024, "the save
@@ -118,7 +118,7 @@ thread_local! {
 struct DeferredRefresh {
     output: Vec<(String, TextScan)>,
     /// Each re-rendered tree, serialized when `output` was taken (`VERIFY_SERIALIZE_ONCE`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     texts: Vec<(String, String)>,
 }
 
@@ -126,7 +126,7 @@ impl DeferredRefresh {
     fn take(shadow: &Workbook) -> Self {
         DeferredRefresh {
             output: crate::registry::styles::output_scans(shadow),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             texts: if VERIFY_SERIALIZE_ONCE.get() {
                 shadow
                     .rerendered_parts()
@@ -145,9 +145,9 @@ impl DeferredRefresh {
 }
 
 /// A deliberately wrong save, one per piece of J1a's code (oracle 9).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SaveMutant {
+pub enum SaveMutant {
     /// No `finish_calc` (R3 removed).
     NoR3,
     /// No registry compaction (R4 removed).
@@ -156,6 +156,8 @@ pub(crate) enum SaveMutant {
     NoC7,
     /// `dimension` grown by every tracked cell, restored ones included.
     DimensionByTracked,
+    /// ADR-0039 A-write: `dimension` ignores an array write's result range.
+    DimensionIgnoresArrayRange,
     /// The stale mark is set after step 2 instead of before it.
     StaleAfterStep2,
     /// An empty-log save keeps the shadow a fast truncate restored (PR #535 M2).
@@ -285,12 +287,13 @@ pub(crate) enum SaveMutant {
     DropRecordsAtCompaction,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 crate::mutant_env::named_mutant!(SaveMutant, "commit.rs", [
     NoR3,
     NoR4,
     NoC7,
     DimensionByTracked,
+    DimensionIgnoresArrayRange,
     StaleAfterStep2,
     EmptyLogKeepsRestoredShadow,
     DeclineKeepsShadow,
@@ -359,9 +362,9 @@ impl Journal {
         use ooxml_core::RebaseDeclineReason as Why;
         debug_assert!(declined.reason != Why::DeferredNodes, "the Journal never parses with `defer`: {declined}");
         let options = self.shadow.pkg.parse_options();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let skip = self.is_mutant(SaveMutant::DeclineWithoutMetadataOpen);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let skip = false;
         if !skip && let Err(e) = ooxml_core::Package::from_bytes_with(output.clone(), options) {
             return e.into();
@@ -390,7 +393,7 @@ impl Journal {
         defer: bool,
     ) -> Result<(BaseStyleCounts, Option<BaseSstCounts>)> {
         let full = plan.full;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let hooks = RebaseHooks {
             skip_first_rerendered: self.is_mutant(SaveMutant::RebaseSkipsPart),
             stale_census_entry: self.is_mutant(SaveMutant::RebaseStaleCensusEntry),
@@ -410,12 +413,12 @@ impl Journal {
             keep_object_state: self.is_mutant(SaveMutant::RebaseKeepsObjectState),
             full_as_vouched: self.is_mutant(SaveMutant::FullAsVouched),
         };
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let hooks = RebaseHooks::default();
         let t0 = crate::workbook::tick();
         let rebased = self.shadow.rebase_after_save(plan, &hooks);
         crate::workbook::prof("rebase_after_save", t0);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let rebased = rebased.inspect_err(|_| super::rebase::note_reason(super::rebase::Reason::RebaseErr));
         rebased?;
         Journal::configure_shadow(&mut self.shadow);
@@ -424,20 +427,20 @@ impl Journal {
         if full {
             // ADR-0029 §1: the counts as `Journal::open` reads them, from the moved memo
             return self.shadow.base_counts().inspect_err(|_| {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 super::rebase::note_reason(super::rebase::Reason::StyleCounts);
             });
         }
         // `save_inner` makes a plan whose `sst` counts R4 cannot give `full` (ADR-0029 R1)
         let sst = sst.ok_or_else(|| {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             super::rebase::note_reason(super::rebase::Reason::SstCounts);
             crate::error::Error::Malformed("the new shared-string counts are unknown on a vouched rebase".into())
         })?;
         // the deferred style refresh, before the counts read the registry; an error fails the
         // save, as a reopen's activation of the same text would
         // (the mutant that skips the core rebase is killed by its own checks)
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         for (name, text) in refresh.texts.iter().filter(|_| defer && !self.is_mutant(SaveMutant::RebaseKeepsOldPackage)) {
             let source = self.shadow.pkg.parsed_part(name).map(ooxml_core::XmlDocument::source);
             assert!(source == Some(text.as_str()), "{name}: the rebased source is not the serialized tree");
@@ -445,18 +448,18 @@ impl Journal {
         if defer {
             let t0 = crate::workbook::tick();
             self.shadow.refresh_styles_registry(true).inspect_err(|_| {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 super::rebase::note_reason(super::rebase::Reason::StyleCounts);
             })?;
             crate::workbook::prof("refresh_styles_registry", t0);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             DEFERRED_REFRESHES.set(DEFERRED_REFRESHES.get() + 1);
         }
         let counts = self.shadow.base_style_counts().inspect_err(|_| {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             super::rebase::note_reason(super::rebase::Reason::StyleCounts);
         })?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let sst = if self.is_mutant(SaveMutant::RebaseStaleSstCount) {
             sst.map(|mut c| {
                 c.refs += 1;
@@ -469,12 +472,12 @@ impl Journal {
     }
 
     /// The last `seq` the Base includes (0 before the first save).
-    pub(crate) fn commit_mark(&self) -> u64 {
+    pub fn commit_mark(&self) -> u64 {
         self.commit_mark
     }
 
     /// A cell key in today's indices; `None` for a dead id (J2).
-    pub(super) fn cell_index(&self, k: &CellKey) -> Option<(usize, CellIndex)> {
+    pub fn cell_index(&self, k: &CellKey) -> Option<(usize, CellIndex)> {
         let sheet = self.sheet_index_of(k.sheet)?;
         let row = self.rows.get(&k.sheet)?.index_of(k.row)?;
         let col = self.cols.get(&k.sheet)?.index_of(k.col)?;
@@ -486,7 +489,7 @@ impl Journal {
     /// differ, except under a carried mark: there the restore keeps the
     /// sensitive style writes, and the seed is the resolved style compared
     /// with the Base's `s` here (#582).
-    pub(crate) fn calc_inputs(&mut self) -> Result<CalcInputs> {
+    pub fn calc_inputs(&mut self) -> Result<CalcInputs> {
         self.calc_inputs_before(None)
     }
 
@@ -553,7 +556,7 @@ impl Journal {
                     current: None,
                 });
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if self.is_mutant(SaveMutant::R3SubtractChanged) && differs && content_seq.is_none() {
                 // B1 (revision 8): the whole changed set is subtracted from the
                 // strip set, a style-only changed cell too; it is excluded as a
@@ -567,17 +570,17 @@ impl Journal {
         self.style_comparison.append_changed_seeds(&self.shadow, style_candidates, &mut out.style_seeds);
         // a dead id's formula change is still a formula-set change
         // (`adr_dead_mark_drops_fx`)
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let drop_dead = self.is_mutant(SaveMutant::DeadMarkDropsFx);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let drop_dead = false;
         if !drop_dead {
             out.formula_set_changed |= self.dead_fx_changed;
         }
         self.structural_inputs(&mut out, before);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let mutated = self.is_mutant(SaveMutant::R3SubtractChanged);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let mutated = false;
         debug_assert!(
             out.cached.is_empty() || mutated,
@@ -594,13 +597,13 @@ impl Journal {
             if before.is_some_and(|end| seq >= end) {
                 return;
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let skip_chain = self.is_mutant(SaveMutant::ChainKept);
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let skip_chain = false;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let skip_strips = self.is_mutant(SaveMutant::StructuralStripsDropped);
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let skip_strips = false;
             out.structural_chain |= c.removes_calc_chain && !skip_chain;
             out.structural_full_calc |= c.needs_full_calc;
@@ -644,7 +647,7 @@ impl Journal {
     /// R4's cross-check (§7.1): over a log that writes no cell, the `t="s"`
     /// cells of the shadow are the Base's minus what the structural records
     /// say they deleted. (C4a counts directly; this only tests the record.)
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn check_sst_removed(&mut self, inputs: &CalcInputs) -> Result<()> {
         use super::op::{Op, SpliceStep};
         let writes = self.log.iter().any(|l| match &l.op {
@@ -668,8 +671,35 @@ impl Journal {
         Ok(())
     }
 
+    /// ADR-0039 A-write: C5's cells: the changed set plus the far corner of
+    /// the `result_range()` of each anchor this session's array write changed
+    /// (not a Base array anchor with a style-only change), as the sequential
+    /// call extends `dimension` to `range.last`.
+    pub(super) fn dimension_cells(&self, all_tracked: bool) -> BTreeMap<usize, Vec<CellIndex>> {
+        use super::op::{CellCall, Op};
+        let mut by = self.changed_by_sheet(all_tracked);
+        for l in &self.log {
+            let Op::Cell { sheet, row, col, call: CellCall::ArrayFormula { .. } } = &l.op else { continue };
+            let key = CellKey { sheet: *sheet, row: *row, col: *col };
+            // (an epoch's close moves a changed cell to `carried`)
+            if !self.tracked.get(&key).is_some_and(|t| t.differs) && !self.carried.contains_key(&key) {
+                continue;
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            if self.is_mutant(SaveMutant::DimensionIgnoresArrayRange) {
+                continue;
+            }
+            if let Some((s, at)) = self.cell_index(&key)
+                && let Some(last) = self.shadow.census.at(s, at).and_then(|f| self.shadow.census.get(f)).and_then(|c| c.result_range())
+            {
+                by.entry(s).or_default().push(last.last);
+            }
+        }
+        by
+    }
+
     /// The changed cells (§4.4: `differs`) per sheet index.
-    pub(super) fn changed_by_sheet(&self, all_tracked: bool) -> BTreeMap<usize, Vec<CellIndex>> {
+    pub fn changed_by_sheet(&self, all_tracked: bool) -> BTreeMap<usize, Vec<CellIndex>> {
         let mut by: BTreeMap<usize, Vec<CellIndex>> = BTreeMap::new();
         for (k, t) in &self.tracked {
             if (t.differs || all_tracked)
@@ -689,7 +719,7 @@ impl Journal {
                 by.entry(sheet).or_default().push(at);
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.is_mutant(SaveMutant::SkipGrowsDimension) {
             for &(sheet, at) in &self.skipped {
                 by.entry(sheet).or_default().push(at);
@@ -699,9 +729,9 @@ impl Journal {
     }
 
     fn is_mutant_ignoring_structural(&self) -> bool {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         return self.is_mutant(SaveMutant::NothingWrittenIgnoresStructural);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         false
     }
 
@@ -711,7 +741,7 @@ impl Journal {
     fn c7_cells(&self) -> BTreeMap<usize, Vec<CellIndex>> {
         #[cfg_attr(not(test), allow(unused_mut))]
         let mut by = self.changed_by_sheet(false);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.is_mutant(SaveMutant::C7SkipsCarried) {
             for k in self.carried.keys() {
                 if !self.tracked.get(k).is_some_and(|t| t.differs)
@@ -792,12 +822,12 @@ impl Journal {
         Ok(out)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn is_mutant(&self, m: SaveMutant) -> bool {
         self.mutant() == Some(m)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn save_fault_point(&mut self, step: SaveStep) -> Result<()> {
         #[cfg(feature = "fault-injection")]
         if let Some((at, panic)) = self.save_fault
@@ -816,7 +846,7 @@ impl Journal {
     /// Commit (§7.2). `Ok` is the output, which is the new Base; `Err`
     /// leaves the Base and the log as they were (the shadow is rebuilt by
     /// replay). A panic leaves the stale mark, and the next call rebuilds.
-    pub(crate) fn save(&mut self) -> std::result::Result<Vec<u8>, JournalError> {
+    pub fn save(&mut self) -> std::result::Result<Vec<u8>, JournalError> {
         if self.broken {
             return Err(JournalError::Broken { at: self.commit_mark });
         }
@@ -826,9 +856,9 @@ impl Journal {
         if self.log.is_empty() {
             // the shadow is the Base's: after a fast truncate it is not, so
             // it is replayed (an empty log is a fresh open of the Base)
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let keep = self.is_mutant(SaveMutant::EmptyLogKeepsRestoredShadow);
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let keep = false;
             if self.shadow_restored && !keep {
                 self.rebuild()?;
@@ -840,9 +870,9 @@ impl Journal {
             next_seq: self.next_seq,
         };
         // 2. mark the shadow stale before anything changes it
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let late_mark = self.is_mutant(SaveMutant::StaleAfterStep2);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let late_mark = false;
         if !late_mark {
             self.stale = Some(mark);
@@ -871,11 +901,11 @@ impl Journal {
         // R3 (step 2)
         let inputs = self.calc_inputs()?;
         // before the strips below lower the shadow's `t="s"` cells: the record counts deletes only
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.check_sst_removed(&inputs)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let skip_r3 = self.is_mutant(SaveMutant::NoR3);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let skip_r3 = false;
         // No seed, no style seed and no formula-set change: nothing was
         // written, so nothing is stripped and no flag is set. (`finish_calc`
@@ -891,18 +921,18 @@ impl Journal {
             self.shadow
                 .finish_calc_with(&inputs.as_edit(), inputs.formula_set_changed)?;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.save_fault_point(SaveStep::FinishCalc)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.is_mutant(SaveMutant::StaleAfterStep2) {
             self.stale = Some(mark);
         }
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let _ = mark;
         // R4 (step 3): `sst` first, then the style tables
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let skip_r4 = self.is_mutant(SaveMutant::NoR4);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let skip_r4 = false;
         let t0 = crate::workbook::tick();
         if !skip_r4 {
@@ -919,9 +949,9 @@ impl Journal {
         // the style refresh runs on the rebased shadow (`DeferredRefresh`)
         let refresh = !skip_r4 && self.shadow.registries.styles.is_some();
         let defer = refresh;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let defer = defer && SERIALIZE_ONCE.get();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let mut early = (defer && self.is_mutant(SaveMutant::OutputMemoBeforeC7)).then(|| DeferredRefresh::take(&self.shadow));
         // the new Base's `sst` counts, from what R4 just left (not re-read from
         // every sheet of the output, decision 1)
@@ -929,24 +959,24 @@ impl Journal {
             Some(before) => self.shadow.sst_counts_after_compaction(&before).ok().map(Some),
             None => Some(None),
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let sst_after = if self.is_mutant(SaveMutant::SstCountsFail) || self.is_mutant(SaveMutant::NoSstFullUpgrade) { None } else { sst_after };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.save_fault_point(SaveStep::Compact)?;
         // C5 (step 4): `dimension` grows by the changed set only
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let all_tracked = self.is_mutant(SaveMutant::DimensionByTracked);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let all_tracked = false;
-        for (sheet, cells) in self.changed_by_sheet(all_tracked) {
+        for (sheet, cells) in self.dimension_cells(all_tracked) {
             self.shadow.grow_dimension(sheet, cells)?;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.save_fault_point(SaveStep::Dimension)?;
         // C7 (step 5)
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let skip_c7 = self.is_mutant(SaveMutant::NoC7);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let skip_c7 = false;
         if !skip_c7 {
             let bases = self.c7_bases();
@@ -966,15 +996,15 @@ impl Journal {
         if refresh && !defer {
             self.shadow.refresh_styles_registry(true)?;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let deferred = early.take().unwrap_or_else(|| DeferredRefresh::take(&self.shadow));
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let deferred = DeferredRefresh::take(&self.shadow);
         crate::workbook::prof("refresh_styles_registry", t0);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.save_fault_point(SaveStep::Canonical)?;
         // step 6: serialize once
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.is_mutant(SaveMutant::PublishEarly) {
             self.log.clear();
         }
@@ -985,22 +1015,22 @@ impl Journal {
         let t0 = crate::workbook::tick();
         let (new_base, plan) = self.shadow.to_bytes_rebasable_against(Some(&self.base.0))?;
         crate::workbook::prof("serialize", t0);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.save_fault_point(SaveStep::Serialize)?;
         // step 7: the shadow is rebased in place (C6), vouched or with the full
         // rebuild (ADR-0029 §1). A decline or an error while rebuilding fails the
         // save; `save` then replays the log from the old Base (the half-rebased
         // shadow is never kept).
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let stale = self.shadow.removed_sheet_ids.clone();
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let stale = ();
         let mut plan = match plan {
             Ok(plan) => plan,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Err(_) if self.is_mutant(SaveMutant::DeclineKeepsShadow) => return self.publish(new_base, None, stale),
             Err(declined) => {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     super::rebase::note_reason(super::rebase::Reason::CoreDeclined);
                     SERIALIZED.set(Some(new_base.clone()));
@@ -1011,25 +1041,25 @@ impl Journal {
         // ADR-0029 R1 (round 2 m3, round 3 n3): new `sst` counts R4 cannot give make the
         // plan `full`, whose counts are read as `open` reads them; the serialization does
         // not depend on `full`, so marking the plan it returned is the upgrade "before" it
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let upgrade = !self.is_mutant(SaveMutant::NoSstFullUpgrade);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let upgrade = true;
         if sst_after.is_none() && upgrade {
             plan.full = true;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let full = plan.full;
         let archive = plan.archive_id();
         let (counts, sst) = self.try_rebase(plan, sst_after, deferred, defer)?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             super::rebase::note_outcome();
             if full {
                 super::rebase::note_full();
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.save_fault_point(SaveStep::Rebase)?;
         self.publish(new_base, Some((archive, counts, sst)), stale)
     }
@@ -1044,7 +1074,7 @@ impl Journal {
         rebased: Option<(ooxml_core::ArchiveId, BaseStyleCounts, Option<BaseSstCounts>)>,
         stale: StaleSheetIds,
     ) -> Result<Vec<u8>> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.save_fault_point(SaveStep::Swap)?;
         // §10.1, the minimal part: nothing below can fail. The Base is the
         // output, the log is empty, the commit mark is the last seq, the
@@ -1054,10 +1084,10 @@ impl Journal {
         self.base = (new_base, rebased.as_ref().map_or_else(ooxml_core::ArchiveId::fresh, |r| r.0));
         // review m1: pruned here, not in `rekey`, so a save that fails after the rebase keeps the Base's entries
         self.shadow.text_memo.prune(self.shadow.pkg.archive_id());
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let () = stale;
         if let Some((_, counts, sst)) = rebased {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 if self.is_mutant(SaveMutant::StaleRemovedSheetIds) {
                     self.shadow.removed_sheet_ids = stale;
@@ -1126,10 +1156,78 @@ impl Journal {
             dead: self.dead.clone(),
             dead_sheets: self.dead_sheets.clone(),
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.skipped.clear();
         self.commit_mark = self.next_seq - 1;
         self.calls.clear();
         Ok(self.base.0.to_vec())
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl CalcInputs {
+    #[doc(hidden)]
+    pub fn ts_cached(&self) -> &Vec<(usize, CellIndex)> {
+        &self.cached
+    }
+    #[doc(hidden)]
+    pub fn ts_cached_mut(&mut self) -> &mut Vec<(usize, CellIndex)> {
+        &mut self.cached
+    }
+
+    #[doc(hidden)]
+    pub fn ts_formula_set_changed(&self) -> bool {
+        self.formula_set_changed
+    }
+    #[doc(hidden)]
+    pub fn ts_formula_set_changed_mut(&mut self) -> &mut bool {
+        &mut self.formula_set_changed
+    }
+
+    #[doc(hidden)]
+    pub fn ts_seeds(&self) -> &Vec<(usize, CellIndex)> {
+        &self.seeds
+    }
+    #[doc(hidden)]
+    pub fn ts_seeds_mut(&mut self) -> &mut Vec<(usize, CellIndex)> {
+        &mut self.seeds
+    }
+
+    #[doc(hidden)]
+    pub fn ts_structural(&self) -> &Vec<(usize, CellIndex, u64)> {
+        &self.structural
+    }
+    #[doc(hidden)]
+    pub fn ts_structural_mut(&mut self) -> &mut Vec<(usize, CellIndex, u64)> {
+        &mut self.structural
+    }
+
+    #[doc(hidden)]
+    pub fn ts_style_seeds(&self) -> &Vec<(usize, CellIndex, u64)> {
+        &self.style_seeds
+    }
+    #[doc(hidden)]
+    pub fn ts_style_seeds_mut(&mut self) -> &mut Vec<(usize, CellIndex, u64)> {
+        &mut self.style_seeds
+    }
+
+    #[doc(hidden)]
+    pub fn ts_written(&self) -> &Vec<(usize, CellIndex, u64)> {
+        &self.written
+    }
+    #[doc(hidden)]
+    pub fn ts_written_mut(&mut self) -> &mut Vec<(usize, CellIndex, u64)> {
+        &mut self.written
+    }
+}
+
+// ADR-0040 D3.3: constructor for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl CalcInputs {
+    #[doc(hidden)]
+    #[expect(clippy::too_many_arguments)]
+    pub fn ts_new(seeds: Vec<(usize, CellIndex)>, style_seeds: Vec<(usize, CellIndex, u64)>, written: Vec<(usize, CellIndex, u64)>, cached: Vec<(usize, CellIndex)>, formula_set_changed: bool, structural: Vec<(usize, CellIndex, u64)>, structural_full_calc: bool, structural_chain: bool, sst_cells_removed: u64) -> Self {
+        Self { seeds, style_seeds, written, cached, formula_set_changed, structural, structural_full_calc, structural_chain, sst_cells_removed }
     }
 }

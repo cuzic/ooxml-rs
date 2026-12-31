@@ -238,15 +238,17 @@ def test_freeze_panes_bad_value_unchanged():
     assert _bytes(wb) == before and ws.freeze_panes == "B2"
 
 
-@pytest.mark.parametrize("value", ["B2", None, "A1"])
 @pytest.mark.parametrize("view_id", [1, 3])
-def test_freeze_first_view_not_zero_refused_unchanged(value, view_id):
+def test_freeze_first_view_not_zero_refused_unchanged(view_id):
     ws = _with_first_view(Workbook(), view_id).active
     wb = ws._wb
     before = _bytes(wb)
     with pytest.raises(UnsupportedFeatureError, match="first sheetView"):
-        ws.freeze_panes = value
+        ws.freeze_panes = "B2"
     assert _bytes(wb) == before
+    for value in (None, "A1"):  # #824: no pane, nothing to unfreeze, nothing written
+        ws.freeze_panes = value
+        assert _bytes(wb) == before
 
 
 def test_freeze_first_view_zero_is_written():

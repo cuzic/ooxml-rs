@@ -1,0 +1,15 @@
+c22 fn args A1:B2->C5|E1|=ABS(A1:B1)
+c22 fn args A1:B2->C5|E2|=IF(A1:B1>0,1,0)
+c22 fn args A1:B2->C5|E3|=A1:B1>0
+c22 fn args A1:B2->C5|E4|=VLOOKUP(1,C5:D6,2,0)
+c22 fn args A1:B2->C5|E5|=SUMPRODUCT(C5:D5)
+c22 fn args A1:B2->C5|E6|=ROWS(C5:D5)
+c22 fn args A1:B2->C5|E7|=-A1:B1
+c22 fn args A1:B2->C5|E8|=ABS(A1:A2)
+c22 fn args A1:B2->C5|E9|=MATCH(1,C5:D5,0)
+c22 fn args A1:B2->C5|E10|=SUM(C5:D5,C5:D5)
+c22|E1 F2|=ABS(@A1:B1)
+c22|E2 F2|=IF(@A1:B1>0,1,0)
+c22|E3 F2|=@A1:B1>0
+c22|E7 F2|=-@A1:B1
+c22|E8 F2|=ABS(@A1:A2)

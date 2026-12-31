@@ -1172,7 +1172,7 @@ impl Worksheet<'_> {
     /// The verified shared groups of this sheet whose master and every member
     /// are among `targets` (one `Shared` entry each): no `ambiguous_group`,
     /// exactly one master that has a `ref`, every member inside it.
-    pub(crate) fn covered_shared_groups(&self, targets: &std::collections::HashSet<CellIndex>) -> Vec<crate::edit::ClearingFormulaGroup> {
+    pub fn covered_shared_groups(&self, targets: &std::collections::HashSet<CellIndex>) -> Vec<crate::edit::ClearingFormulaGroup> {
         use crate::census::FKind;
         struct Group {
             cells: Vec<CellIndex>,
@@ -1418,7 +1418,7 @@ impl Workbook {
     /// Plans one `write_cells` item: validates the coordinate and the value
     /// and reserves its string, without applying. Shared by `write_cells`
     /// and the Journal's plan input.
-    pub(crate) fn plan_write_value(
+    pub fn plan_write_value(
         &mut self,
         at: CellIndex,
         w: CellWrite<'_>,

@@ -1,0 +1,13 @@
+{
+  "name": "@ooxml-rs/docx",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "contracts": "node scripts/gen-contracts.mjs",
+    "contracts:check": "node scripts/gen-contracts.mjs --check"
+  },
+  "files": ["src", "docxjs-option-contracts.mjs"]
+}

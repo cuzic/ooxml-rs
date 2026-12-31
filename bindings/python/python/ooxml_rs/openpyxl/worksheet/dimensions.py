@@ -24,6 +24,35 @@ def _float(v):  # upstream's Float descriptor converts
         raise TypeError("expected " + str(float)) from None
 
 
+# ADR-0039 D: the style groups of a dimension, written as one native style patch and read as a cell's
+_STYLE_NAMES = ("font", "fill", "border", "alignment", "protection", "number_format")
+
+
+def _line_style(dim, name, value):  # ADR-0039 D: the native call args of one group; refuses before any write
+    from ..styles import Alignment, Border, Fill, Font, Protection
+
+    if name == "number_format":
+        if not isinstance(value, str):
+            raise TypeError("expected " + str(str))
+        return (name, value), {}
+    cls = {"font": Font, "fill": Fill, "border": Border, "alignment": Alignment, "protection": Protection}[name]
+    if not isinstance(value, cls):
+        raise unsupported(f"{type(dim).__name__}.{name} of a value that is not styles.{cls.__name__}")
+    return (name,), value._native_fields()
+
+
+def _line_read(dim, name, st):  # ADR-0039 D: the dimension's group; an unstyled one reads as cellXfs[0], as upstream's
+    from ..styles._read import build
+
+    native = dim._ws._wb._native
+    st = st or native.default_cell_style(dim._ws._name)
+    if name == "number_format":
+        if st["number_format"] == "not_expressible":
+            raise unsupported(f"{type(dim).__name__}.number_format of a format without a code")
+        return st["number_format"]
+    return build(name, st)
+
+
 class _Dim:
     __slots__ = ("_ws", "_key")
     _FIELDS = ()
@@ -38,16 +67,31 @@ class _Dim:
         raise unsupported(f"{type(self).__name__}.{name}")
 
     def __setattr__(self, name, value):
-        if name not in self._FIELDS:
+        if name not in self._FIELDS and name not in _STYLE_NAMES:
             raise unsupported(f"{type(self).__name__}.{name} (assignment)")
         ws = self._ws
         with ws._wb._state_lock:
             ws._check()
             ws._writable()
-            self._write(name, value)
+            if name in _STYLE_NAMES:
+                self._write_style(name, value)
+            else:
+                self._write(name, value)
 
     def __repr__(self):
         return f"<{type(self).__name__} {self._key!r} of {self._ws._name!r}>"
+
+    def _style(self, name):  # ADR-0039 D
+        with self._ws._wb._state_lock:
+            self._ws._check()
+            return _line_read(self, name, self._style_dict())
+
+    font = property(lambda s: s._style("font"))
+    fill = property(lambda s: s._style("fill"))
+    border = property(lambda s: s._style("border"))
+    alignment = property(lambda s: s._style("alignment"))
+    protection = property(lambda s: s._style("protection"))
+    number_format = property(lambda s: s._style("number_format"))
 
 
 class ColumnDimension(_Dim):
@@ -70,6 +114,18 @@ class ColumnDimension(_Dim):
     hidden = property(lambda s: s._get("hidden", False))
     min = property(lambda s: s._get("min", None))
     max = property(lambda s: s._get("max", None))
+
+    def _style_dict(self):  # ADR-0039 D
+        return self._ws._wb._native.column_style(self._ws._name, self._key)
+
+    def _write_style(self, name, value):  # ADR-0039 D; the caller holds the lock
+        ws = self._ws
+        d = self._stored()
+        first = last = self._key
+        if d is not None:  # as width: the whole stored range
+            first, last = get_column_letter(d["min"]), get_column_letter(d["max"])
+        head, kw = _line_style(self, name, value)
+        ws._wb._native.set_column_style(ws._name, first, last, *head, **kw)
 
     def _write(self, name, value):
         ws = self._ws
@@ -102,12 +158,21 @@ class RowDimension(_Dim):
     height = property(lambda s: s._get("height", None))
     hidden = property(lambda s: s._get("hidden", False))
 
+    def _style_dict(self):  # ADR-0039 D
+        return self._ws._wb._native.row_style(self._ws._name, self._key)
+
+    def _write_style(self, name, value):  # ADR-0039 D; the caller holds the lock
+        ws = self._ws
+        head, kw = _line_style(self, name, value)
+        ws._wb._native.set_row_style(ws._name, self._key, *head, **kw)
+
     def _write(self, name, value):
         ws = self._ws
         native = ws._wb._native
         if name == "height":
             if value is None:
-                if self._stored() is not None and self._stored()["height"] is not None:
+                d = self._stored()
+                if d is not None and d["height"] is not None:
                     raise unsupported("RowDimension.height = None on a stored height")
                 return
             native.set_row_height(ws._name, self._key, _float(value))

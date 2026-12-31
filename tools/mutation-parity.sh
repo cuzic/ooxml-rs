@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Named-mutant parity: which runtime mutants (`*Mutant` enums, `mutant_hooks::Hook`) does the
-# lib test suite kill in PR mode and in FULL mode? (#753, part 1; the PR/FULL switch is #739
+# Named-mutant parity: which runtime mutants (`*Mutant` enums, `mutant_hooks::Hook`) do the
+# lib test suite and the Journal oracles (crates/ooxml-xlsx-oracles; ADR-0040 D4) kill in PR mode and in FULL mode? (#753, part 1; the PR/FULL switch is #739
 # step 7's OOXML_FULL_ORACLES.)
 #
 #   tools/mutation-parity.sh [--only <Enum::Variant>]... [--out docs/testing/mutation-parity.md]
@@ -14,7 +14,7 @@
 # it writes the report from its own heading on, and this script keeps that part.
 #
 # PR mode = OOXML_FULL_ORACLES unset (the test code takes 1/4 of the OOXML_J*_CASES defaults and skips the
-# generator-stream coverage tests, see `full_run()` in journal/tests/mod.rs). FULL = OOXML_FULL_ORACLES=1.
+# generator-stream coverage tests, see `full_run()` in crates/ooxml-xlsx-oracles/src/journal/mod.rs). FULL = OOXML_FULL_ORACLES=1.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" CARGO_PROFILE_DEV_OPT_LEVEL=1
@@ -31,8 +31,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 # The runner resets proptest-regressions after each mutant; refuse rather than lose uncommitted seeds.
-if [ -n "$(git status --porcelain -- crates/ooxml-xlsx/proptest-regressions)" ]; then
-  echo "crates/ooxml-xlsx/proptest-regressions has uncommitted changes; commit or move them first" >&2; exit 1
+if [ -n "$(git status --porcelain -- crates/ooxml-xlsx/proptest-regressions crates/ooxml-xlsx-oracles/proptest-regressions)" ]; then
+  echo "proptest-regressions has uncommitted changes; commit or move them first" >&2; exit 1
 fi
 mkdir -p "$work"
 tsv="$work/results.tsv"
@@ -44,16 +44,27 @@ fi
 [ -s "$tsv" ] || echo "$stamp" >"$tsv"
 limit="${MP_TIMEOUT:-1200}"   # seconds per run; a run that hangs counts as killed
 
+# Two test binaries (ADR-0040 D4): the library's unit tests and the Journal oracles. MP_BIN is
+# "<lib bin>:<oracles bin>"; a mutant counts as killed if either binary kills it. The list of
+# mutants comes from the library binary (`named_mutant!` lives in the library).
 if [ -z "$one" ]; then
-  cargo_out=$(tools/heavy.sh cargo test -p ooxml-xlsx --all-features --lib --no-run 2>&1 | tee /dev/stderr)
-  bin=$(printf '%s\n' "$cargo_out" | sed -n 's/.*Executable unittests src\/lib.rs (\(.*\))/\1/p' | tail -1)
-  [ -x "$bin" ] || { echo "test binary not found" >&2; exit 1; }
-  export MP_BIN="$bin"
+  cargo_out=$(tools/heavy.sh cargo test -p ooxml-xlsx -p ooxml-xlsx-oracles --all-features --lib --no-run 2>&1 | tee /dev/stderr)
+  lib_bin=$(printf '%s\n' "$cargo_out" | sed -n 's/.*Executable unittests src\/lib.rs (\(.*\))/\1/p' | grep -v oracles | tail -1)
+  orc_bin=$(printf '%s\n' "$cargo_out" | grep 'ooxml_xlsx_oracles' | sed -n 's/.*Executable unittests src\/lib.rs (\(.*\))/\1/p' | tail -1)
+  [ -x "$lib_bin" ] && [ -x "$orc_bin" ] || { echo "test binaries not found ($lib_bin, $orc_bin)" >&2; exit 1; }
+  export MP_BIN="$lib_bin:$orc_bin"
 fi
-bin="${MP_BIN:?}"
-
+IFS=: read -r bin orc_bin <<<"${MP_BIN:?}"
 # Prints "<killed 0|1> <seconds> <load>" for one run (see the helper; it stops at the first kill).
-run() { python3 -I tools/mutation-parity-run.py "$bin" "$1" "${2:-0}" "$limit" "${MP_THREADS:-8}" "$work"; }
+run() {
+  local b k=0 sec=0 load=0 s l
+  for b in "$bin" "$orc_bin"; do
+    read -r k s l < <(python3 -I tools/mutation-parity-run.py "$b" "$1" "${2:-0}" "$limit" "${MP_THREADS:-8}" "$work")
+    sec=$((sec + s)); load=$l
+    [ "$k" = 0 ] || break
+  done
+  echo "$k $sec $load"
+}
 
 # Runs one mutant (the batches below call this under the lock).
 one_mutant() {
@@ -72,8 +83,15 @@ mapfile -t all < <("$bin" --ignored --nocapture print_list 2>/dev/null | grep -o
 echo "${#all[@]} mutants listed"
 [ "${#all[@]}" -gt 0 ] || exit 1
 
-[ -n "${MP_SKIP_BASELINE:-}" ] || base=$(env -u OOXML_MUTANT tools/heavy.sh "$bin" --test-threads="${MP_THREADS:-8}" 2>&1 | tail -3) || { echo "baseline fails: $base" >&2; exit 1; }
-echo "baseline: ${base:-skipped}"
+base=skipped
+if [ -z "${MP_SKIP_BASELINE:-}" ]; then
+  base=""
+  for b in "$bin" "$orc_bin"; do
+    r=$(env -u OOXML_MUTANT tools/heavy.sh "$b" --test-threads="${MP_THREADS:-8}" 2>&1 | tail -3; exit "${PIPESTATUS[0]}") || { echo "baseline fails: $r" >&2; exit 1; }
+    base+="$r"$'\n'
+  done
+fi
+echo "baseline: $base"
 
 
 # The lock is taken per batch of MP_BATCH mutants (default 1: each run on its own, so other

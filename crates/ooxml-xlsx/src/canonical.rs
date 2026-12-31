@@ -511,9 +511,9 @@ impl Workbook {
                         }
                     } else if group.is(sml::SheetData::QNAME) {
                         for (ri, row) in group.indexed_elements().filter(|(_, r)| r.is(sml::Row::QNAME)) {
-                            #[cfg(test)]
+                            #[cfg(any(test, feature = "test-support"))]
                             let keep = crate::mutant_hooks::on(crate::mutant_hooks::Hook::ShiftedRowIsChanged);
-                            #[cfg(not(test))]
+                            #[cfg(not(any(test, feature = "test-support")))]
                             let keep = false;
                             let ignored: &[&str] = if keep { &[] } else { &["r"] };
                             if let Some(tag) = given_tag(&given.rows, row.attr(sml::Row::ATTR_R)) {
@@ -561,9 +561,9 @@ fn plan(doc: &XmlDocument, path: &[usize; 3], base: Option<Option<&str>>) -> Opt
     }
     let base = base.unwrap_or_else(|| base_tag(doc, cell));
     let cur_s = cell.attr(sml::Cell::ATTR_S);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let keeps_s0 = crate::mutant_hooks::on(crate::mutant_hooks::Hook::C7KeepsS0);
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let keeps_s0 = false;
     let s = if is_xf0(cur_s) && !keeps_s0 {
         base.is_some_and(|t| source_s(t).is_some()).then(|| "0".to_owned())

@@ -2,11 +2,11 @@
 
 mod grid;
 mod notes;
-pub(crate) mod threads;
-pub(crate) mod vml;
+pub mod threads;
+pub mod vml;
 mod xml;
 
-pub(crate) use grid::plan_note_grid;
+pub(crate) use grid::{NoteFate, plan_note_grid, plan_note_move, thread_cells};
 
 pub use notes::{Note, NoteBox, NoteEditAs};
 pub use threads::{Comment, Person, PersonId};
@@ -113,6 +113,40 @@ impl Worksheet<'_> {
         Ok(notes.at(at)?.map(read))
     }
 
+    // ADR-0039 M3 CM
+    /// The note stored at `at`, threaded-comment fallback included (as upstream loads it):
+    /// `(author, text)`. `None` without a note.
+    pub fn stored_note(&self, at: CellIndex) -> Result<Option<(String, String)>> {
+        CellIndex::new(at.row, at.col)?;
+        let sheet = self.part_name();
+        let pkg = &self.wb.pkg;
+        let found = match xml::target(pkg, sheet, REL_NOTES)? {
+            None => None,
+            Some(part) => {
+                let doc = xml::read(pkg, &part, notes::ROOT)?;
+                let notes = notes::Notes::new(&doc, &part)?;
+                notes.at(at)?; // refuses a cell with several notes
+                notes.entries(None).find(|e| e.0 == at).map(|(_, author, text)| (author, text))
+            }
+        };
+        if found.is_none()
+            && let Some((part, doc)) = threads::read(pkg, sheet)?
+            && !threads::at(&part, &doc, at)?.is_empty()
+        {
+            return Err(Error::ThreadedComment); // a thread with no note to read
+        }
+        Ok(found)
+    }
+
+    // ADR-0039 M3 CM
+    /// The box size in pixels the note's VML shape declares; `None` without a shape or a size.
+    pub fn note_size(&mut self, at: CellIndex) -> Result<Option<(u32, u32)>> {
+        CellIndex::new(at.row, at.col)?;
+        let sheet = self.part_name().to_owned();
+        let Some((part, doc)) = vml::read(&mut self.wb.pkg, &sheet)? else { return Ok(None) };
+        Ok(vml::note_shape(&part, &doc, at)?.and_then(vml::note_size))
+    }
+
     /// Lists legacy note coordinates without decoding authors or text.
     pub fn note_positions(&self) -> Result<Vec<CellIndex>> {
         self.collect_legacy_notes(|notes| notes.positions().map(|at| (at, at)).collect())
@@ -180,6 +214,11 @@ impl Worksheet<'_> {
         };
         if let Some(settings) = &first.box_settings {
             settings.validate()?;
+        }
+        if let Some((w, h)) = first.size
+            && !((1..=100_000).contains(&w) && (1..=100_000).contains(&h))
+        {
+            return Err(Error::InvalidSetting { what: "note size".into(), reason: "width and height must be 1..=100000 px".into() });
         }
         self.edit_comments(at, Operation::Add(notes))
     }
@@ -278,7 +317,7 @@ impl Worksheet<'_> {
                 }
                 let edits = notes.append_all(at, new_notes, None)?;
                 let note = &new_notes[0];
-                added = Some(vml::append(wb, &sheet, legacy.as_ref(), at, note.visible, note.box_settings.as_ref())?);
+                added = Some(vml::append(wb, &sheet, legacy.as_ref(), at, note.visible, note.box_settings.as_ref(), note.size)?);
                 edits
             }
             Operation::ReplaceLegacy(new_notes) => {
@@ -286,7 +325,7 @@ impl Worksheet<'_> {
                 match (had_notes, new_notes.first()) {
                     (false, None) => return Ok(()),
                     (false, Some(note)) => {
-                        added = Some(vml::append(wb, &sheet, legacy.as_ref(), at, note.visible, note.box_settings.as_ref())?);
+                        added = Some(vml::append(wb, &sheet, legacy.as_ref(), at, note.visible, note.box_settings.as_ref(), note.size)?);
                     }
                     (true, None) => remove_note_shape = true,
                     (true, Some(_)) => {}
@@ -320,7 +359,7 @@ impl Worksheet<'_> {
                     Note::new(format!("{}{text}", threads::FALLBACK, text = comment.text))
                         .author(format!("tc={id}"));
                 let edits = notes.append(at, &fallback, Some(&id))?;
-                added = Some(vml::append(wb, &sheet, legacy.as_ref(), at, false, None)?);
+                added = Some(vml::append(wb, &sheet, legacy.as_ref(), at, false, None, None)?);
                 thread_markup = Some(markup);
                 new_guid = Some(id);
                 edits

@@ -6,7 +6,7 @@ use std::cell::Cell;
 
 /// A deliberately wrong piece of the workbook layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Hook {
+pub enum Hook {
     /// `restore_cell` keeps the dirty flags of the nodes it puts back (C2).
     KeepDirty,
     /// `restore_cell` does not put back the cell's census entry (round 8, M2).
@@ -126,9 +126,13 @@ pub(crate) enum Hook {
     RowStrippedFlagKept,
     /// ADR-0033 §7 `DisturbedOrderKept`: a disturbed slice keeps its session order.
     RowDisturbedOrderKept,
+    /// ADR-0024 A-write (ADR-0039): R3 seeds `Rect::cell` of an array anchor, not its result range.
+    ArraySeedCellOnly,
+    /// #878: R3's `fullCalcOnLoad` counts a strip inside a written array's own result rect as one beyond the written cells.
+    ArrayResultsStripCounts,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 crate::mutant_env::named_mutant!(Hook, "mutant_hooks.rs", [
     KeepDirty,
     NoDerived,
@@ -184,6 +188,8 @@ crate::mutant_env::named_mutant!(Hook, "mutant_hooks.rs", [
     RowDisturbedOrderKept,
     SstDeltaAnyDepth,
     TreeScanIgnoresRowS,
+    ArraySeedCellOnly,
+    ArrayResultsStripCounts,
 ]);
 
 thread_local! {
@@ -196,10 +202,10 @@ pub(crate) fn on(h: Hook) -> bool {
 }
 
 /// Switches `h` on until dropped.
-pub(crate) struct Guard;
+pub struct Guard;
 
 impl Guard {
-    pub(crate) fn set(h: Hook) -> Guard {
+    pub fn set(h: Hook) -> Guard {
         crate::mutant_env::own();
         ON.set(Some(h));
         Guard

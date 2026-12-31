@@ -12,9 +12,9 @@ use crate::{CellIndex, CellRange};
 /// A test switch of `mutant_hooks` (always off outside tests).
 macro_rules! mutant {
     ($h:ident) => {{
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let on = crate::mutant_hooks::on(crate::mutant_hooks::Hook::$h);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let on = false;
         on
     }};
@@ -25,7 +25,7 @@ pub(super) use mutant;
 pub(crate) type MovedSlice = (Vec<FCell>, Vec<(usize, CellIndex)>);
 
 /// What a row op hands to the narrowed rebuild for its edited sheet (`Narrow::rows`).
-pub(crate) struct RowMove {
+pub struct RowMove {
     /// The edited sheet (the sheet list does not change).
     pub(crate) sheet: usize,
     pub(super) band: Band,

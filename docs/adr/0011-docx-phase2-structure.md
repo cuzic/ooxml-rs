@@ -1257,3 +1257,41 @@ generations unchanged. First and even references do not enable titlePg or evenAn
 Section lookup errors, sectPrChange, duplicate matching references, an unknown
 old relationship id, a new id already used in any main-part relationships
 attribute, Layer 2 errors and registry refusals leave the package unchanged.
+
+### ADR-0038 dg13 — read-only readers for `inspect`
+
+Three side-effect-free public readers (no gate, no generation bump, `to_bytes()` unchanged):
+
+- `Section::format() -> SectionFormat` is the inverse of `format_section`. It yields `Prop::Set` or
+  `Prop::Keep` only, never `Clear`. An absent element or attribute, a value that does not parse, an
+  unknown enum word, or a group missing a required field (`w:pgSz` without both sizes, `w:pgMar`
+  without all seven margins) is `Keep`; there is no panic. `w:cols` without `w:num` reads as one
+  column; `w:titlePg` without `w:val` reads as true.
+- `Document::numbering_ids() -> Vec<NumId>`: `w:num/@w:numId` in document order; empty without a
+  numbering part; unparseable values are skipped.
+- `Document::bookmark_names() -> Vec<String>`: `w:bookmarkStart/@w:name` over every story, story by
+  story, including `_GoBack` and `_Toc…`; duplicates repeat.
+
+`ooxml-docx-wasm` `inspect` uses them for `numIds`, `bookmarks` and `section.page`. `page.margin` is
+now an object (`top`…`gutter`) like the plan's `margin`, not the earlier array of pairs.
+
+## Post-acceptance note: `append_paragraphs` (#859)
+
+`Document::append_paragraphs_at(&[NewParagraph]) -> Result<usize, BatchError>` appends paragraphs
+at the end of the main story with one re-index for the batch (`append_paragraphs` is the same
+without the position of a refusal). It writes what `append_paragraph`, `set_paragraph_style`
+(when the item has a style), `format_paragraph` and `insert_runs` (when it has runs) write for
+each item. Every refusal is decided before the first write (`Err` leaves the package
+byte-identical) and carries the item index and the step of that sequence (`BatchStep::Append`,
+`Style`, `Format`, `Runs`), so a caller reports the same path as the one-by-one loop would.
+Gates: Append and Format are always looked at, the style gate (`write_gate`) only by an item with
+a style, the Text gate (the Structure gate for a page or column break) only by an item with runs
+(review of #863, m2).
+`Document::can_append_paragraphs` is false when the body has no `w:body`, has an
+`mc:AlternateContent` child (the batch places by item index, which alternate content can make
+ambiguous; the batch then refuses with `UnresolvedSibling` before writing) or when the story ends
+in a section break (`SectionBreakAtEnd`: each append moves it). For those, append one paragraph at
+a time; that loop is quadratic in the number of paragraphs (each call re-walks the story), the
+batch is linear. `insert_runs` and `insert_paragraph_with` also place the second and later runs by
+item index instead of rescanning the paragraph, which makes N runs in one paragraph linear; the
+output is unchanged.

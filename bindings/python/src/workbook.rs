@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use ooxml_xlsx::{
-    Alignment, Border, CellIndex, CellRange, Color, DateWrite, DECLARED_FONT_NAME, DECLARED_FONT_SIZE, DeclaredFont, Fill, Font, FontSize, Side, Underline, DateRead, Error, FormulaRead, Journal, ReadOptions, ResolvedName, UsedRange,
+    Alignment, Border, CellIndex, CellRange, Color, DateWrite, DECLARED_FONT_NAME, DECLARED_FONT_SIZE, DeclaredFont, Fill, Font, Gradient, FontSize, Side, Tint, Underline, VertAlign, DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DateRead, Error, FormulaRead, Journal, ReadOptions, ResolvedName, UsedRange,
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -593,6 +593,13 @@ impl Workbook {
         Ok(rows.into_any())
     }
 
+    // ADR-0039 M2 S-R: the style dict of `cellXfs[0]` (a cell with no stored element reads as this).
+    fn default_cell_style<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let st = self.on_sheet(py, &sheet, |j| j.default_cell_style(sheet.as_ref()))?;
+        crate::cell_styles::to_py(py, &Some(st))
+    }
+
     // ADR-0039 G-R2: merged ranges as A1 refs.
     fn merged_ranges(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
         let sheet = SheetArg::parse(sheet)?;
@@ -679,6 +686,15 @@ impl Workbook {
         self.on_sheet(py, &sheet, |j| j.set_alignment(sheet.as_ref(), &cells, &alignment))
     }
 
+    // ADR-0039 P
+    /// Sets only the protection of each cell (all or nothing); the other style groups and the value are kept.
+    #[pyo3(signature = (sheet, cells, *, locked=true, hidden=false))]
+    fn set_protection(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cells: &Bound<'_, PyAny>, locked: bool, hidden: bool) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let cells = cells_arg(py, cells)?;
+        self.on_sheet(py, &sheet, |j| j.set_protection(sheet.as_ref(), &cells, ooxml_xlsx::Protection { locked, hidden }))
+    }
+
     // ADR-0039 G-W5
 
     /// As `set_font` for a font with declared fields only: `name` and `size` are optional and an
@@ -686,8 +702,9 @@ impl Workbook {
     #[pyo3(signature = (sheet, cells, **fields))]
     fn set_declared_font(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cells: &Bound<'_, PyAny>, fields: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
         let (sheet, cells) = (SheetArg::parse(sheet)?, cells_arg(py, cells)?);
-        let (mut font, name, size) = font_parts(fields)?;
-        let mut declared = 0;
+        let (mut font, name, size) = font_parts(fields, true)?;
+        // ADR-0039 M2 C: condense/extend are written only with their bit set
+        let mut declared = if font.condense { DECLARED_FONT_CONDENSE } else { 0 } | if font.extend { DECLARED_FONT_EXTEND } else { 0 };
         if let Some(name) = name {
             (font.name, declared) = (name, declared | DECLARED_FONT_NAME);
         }
@@ -725,6 +742,485 @@ impl Workbook {
     fn set_active_sheet(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>) -> PyResult<()> {
         let sheet = SheetArg::parse(sheet)?;
         self.on_sheet(py, &sheet, |j| j.set_active_sheet(sheet.as_ref()))
+    }
+
+    // ADR-0039 M2 L: the page setup as a dict (`None` for an absent attribute); orientation is "portrait"/"landscape".
+    fn page_setup<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let p = self.on_sheet(py, &sheet, |j| j.page_setup(sheet.as_ref()))?;
+        let d = PyDict::new(py);
+        d.set_item("orientation", p.orientation.map(|o| match o {
+            ooxml_xlsx::Orientation::Portrait => "portrait",
+            ooxml_xlsx::Orientation::Landscape => "landscape",
+        }))?;
+        d.set_item("paper_size", p.paper_size)?;
+        d.set_item("scale", p.scale)?;
+        d.set_item("fit_to_width", p.fit_to_width)?;
+        d.set_item("fit_to_height", p.fit_to_height)?;
+        d.set_item("fit_to_page", p.fit_to_page)?;
+        Ok(d)
+    }
+
+    // ADR-0039 M2 L: writes only the given attributes (the others, and an `r:id`, are kept).
+    #[pyo3(signature = (sheet, *, orientation=None, paper_size=None, scale=None, fit_to_width=None, fit_to_height=None, fit_to_page=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn set_page_setup(
+        &self, py: Python<'_>, sheet: &Bound<'_, PyAny>, orientation: Option<String>, paper_size: Option<u32>, scale: Option<u32>,
+        fit_to_width: Option<u32>, fit_to_height: Option<u32>, fit_to_page: Option<bool>,
+    ) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let orientation = match orientation.as_deref() {
+            None => None,
+            Some("portrait") => Some(ooxml_xlsx::Orientation::Portrait),
+            Some("landscape") => Some(ooxml_xlsx::Orientation::Landscape),
+            Some(o) => return Err(PyValueError::new_err(format!("orientation {o:?} is not portrait or landscape"))),
+        };
+        let setup = ooxml_xlsx::PageSetup { orientation, paper_size, scale, fit_to_width, fit_to_height, fit_to_page };
+        self.on_sheet(py, &sheet, |j| j.set_page_setup(sheet.as_ref(), &setup))
+    }
+
+    // ADR-0039 A-write
+    /// Writes a static array formula `text` over `range` ("E2:E11") with `cell` as its
+    /// anchor, which must be the range's first cell (else refused, nothing changed).
+    fn set_array_formula(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cell: &Bound<'_, PyAny>, range: &Bound<'_, PyAny>, text: String) -> PyResult<()> {
+        let (sheet, cell, range) = (SheetArg::parse(sheet)?, cell_arg(py, cell)?, range_arg(py, range)?);
+        self.on_sheet(py, &sheet, |j| j.set_array_formula(sheet.as_ref(), cell, range, &text))
+    }
+
+    // ADR-0039 N
+    /// Adds a named style: `font`, `fill`, `border`, `alignment` and `protection` take the keyword dicts of the
+    /// matching cell setters (`None` = the group is not set); `number_format` a code. A refusal changes nothing.
+    #[pyo3(signature = (name, builtin_id=None, hidden=false, number_format=None, font=None, fill=None, border=None, alignment=None, protection=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn add_named_style(
+        &self, py: Python<'_>, name: String, builtin_id: Option<u32>, hidden: bool, number_format: Option<String>,
+        font: Option<&Bound<'_, PyDict>>, fill: Option<&Bound<'_, PyDict>>, border: Option<&Bound<'_, PyDict>>,
+        alignment: Option<&Bound<'_, PyDict>>, protection: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        let font = match font {
+            None => None,
+            Some(d) => {
+                let (mut f, fname, size) = font_parts(Some(d), true)?;
+                let mut declared = if f.condense { DECLARED_FONT_CONDENSE } else { 0 } | if f.extend { DECLARED_FONT_EXTEND } else { 0 };
+                if let Some(n) = fname {
+                    (f.name, declared) = (n, declared | DECLARED_FONT_NAME);
+                }
+                if let Some(z) = size {
+                    (f.size, declared) = (font_size(z)?, declared | DECLARED_FONT_SIZE);
+                }
+                Some(DeclaredFont { font: f, fields: declared })
+            }
+        };
+        let alignment = alignment
+            .map(|d| -> PyResult<Alignment> {
+                let mut a = Alignment { wrap: false, shrink: false, ..Alignment::default() };
+                for (k, v) in fields_of(Some(d), &["horizontal", "vertical", "wrap_text", "shrink_to_fit", "indent", "text_rotation"])? {
+                    match k.as_str() {
+                        "horizontal" => a.horizontal = v.extract()?,
+                        "vertical" => a.vertical = v.extract()?,
+                        "wrap_text" => a.wrap = v.extract::<Option<bool>>()?.unwrap_or(false),
+                        "shrink_to_fit" => a.shrink = v.extract::<Option<bool>>()?.unwrap_or(false),
+                        "indent" => a.indent = v.extract()?,
+                        _ => a.rotation = v.extract()?,
+                    }
+                }
+                Ok(a)
+            })
+            .transpose()?;
+        let protection = protection
+            .map(|d| -> PyResult<ooxml_xlsx::Protection> {
+                let mut p = ooxml_xlsx::Protection { locked: true, hidden: false };
+                for (k, v) in fields_of(Some(d), &["locked", "hidden"])? {
+                    if k == "locked" { p.locked = v.extract()? } else { p.hidden = v.extract()? }
+                }
+                Ok(p)
+            })
+            .transpose()?;
+        let spec = ooxml_xlsx::NamedStyleSpec {
+            name,
+            builtin_id,
+            hidden,
+            num_format: number_format.map(ooxml_xlsx::NumFormat::Code),
+            font,
+            fill: fill.map(|d| fill_arg(Some(d))).transpose()?,
+            border: border.map(|d| border_arg(Some(d))).transpose()?,
+            alignment,
+            protection,
+        };
+        run(py, &self.handle, None, None, |j| j.add_named_style(&spec))
+    }
+
+    /// Applies the named style `name` to `cells`; an unknown name refuses and changes nothing.
+    fn set_named_style(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cells: &Bound<'_, PyAny>, name: &str) -> PyResult<()> {
+        let (sheet, cells) = (SheetArg::parse(sheet)?, cells_arg(py, cells)?);
+        self.on_sheet(py, &sheet, |j| j.set_named_style(sheet.as_ref(), &cells, name))
+    }
+
+    /// The name of the cell style the cell is under, or `None`.
+    fn cell_style_name(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        self.on_sheet(py, &sheet, |j| j.cell_style_name(sheet.as_ref(), at))
+    }
+
+    /// The names in `cellStyles`, in table order.
+    fn named_style_names(&self, py: Python<'_>) -> PyResult<Vec<String>> {
+        run(py, &self.handle, None, None, |j| j.named_style_names())
+    }
+
+    // ADR-0039 D: row and column default styles from one group; `group` is font, fill, border,
+    // alignment, protection or number_format (its code in `code`). 1-based rows and columns.
+    #[pyo3(signature = (sheet, row, group, code=None, **fields))]
+    fn set_row_style(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, group: &str, code: Option<String>, fields: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+        let (sheet, row, style) = (SheetArg::parse(sheet)?, row_arg(py, row)?, line_style_arg(group, code, fields)?);
+        self.on_sheet(py, &sheet, |j| j.set_row_style(sheet.as_ref(), row, &style))
+    }
+
+    // ADR-0039 D: as `set_row_style` for columns `first..=last`.
+    #[pyo3(signature = (sheet, first, last, group, code=None, **fields))]
+    #[allow(clippy::too_many_arguments)]
+    fn set_column_style(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, first: &Bound<'_, PyAny>, last: &Bound<'_, PyAny>, group: &str, code: Option<String>, fields: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+        let (sheet, first, last) = (SheetArg::parse(sheet)?, column_arg(py, first)?, column_arg(py, last)?);
+        let style = line_style_arg(group, code, fields)?;
+        self.on_sheet(py, &sheet, |j| j.set_column_style(sheet.as_ref(), first, last, &style))
+    }
+
+    // ADR-0039 D: the row's default style as a `cell_styles` dict, or None without one.
+    fn row_style<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>, row: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let (sheet, row) = (SheetArg::parse(sheet)?, row_arg(py, row)?);
+        let st = self.on_sheet(py, &sheet, |j| j.row_style(sheet.as_ref(), row))?;
+        crate::cell_styles::to_py(py, &st)
+    }
+
+    // ADR-0039 D: the column's default style as a `cell_styles` dict, or None without one.
+    fn column_style<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>, column: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let (sheet, col) = (SheetArg::parse(sheet)?, column_arg(py, column)?);
+        let st = self.on_sheet(py, &sheet, |j| j.column_style(sheet.as_ref(), col))?;
+        crate::cell_styles::to_py(py, &st)
+    }
+
+    // ADR-0039 M3 H: sets one cell's link (`kind` is "url", "file" or "location") and replaces its own link.
+    #[pyo3(signature = (sheet, row, column, kind, text, display=None, tooltip=None, fill=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn set_hyperlink(
+        &self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>, kind: &str, text: String,
+        display: Option<String>, tooltip: Option<String>, fill: Option<String>,
+    ) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        let link = match kind {
+            "url" => ooxml_xlsx::Link::Url(text),
+            "file" => ooxml_xlsx::Link::File(text),
+            "location" => ooxml_xlsx::Link::Location(text),
+            _ => return Err(PyValueError::new_err("kind is url, file or location")),
+        };
+        self.on_sheet(py, &sheet, |j| j.set_hyperlink(sheet.as_ref(), at, &link, display.as_deref(), tooltip.as_deref(), fill.as_deref()))
+    }
+
+    // ADR-0039 M3 H: removes the link whose ref is exactly the cell (a no-op without one).
+    fn remove_hyperlink(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        self.on_sheet(py, &sheet, |j| j.remove_hyperlink(sheet.as_ref(), at))
+    }
+
+    // ADR-0039 M3 H: one dict per link (`ref`, `target`, `location`, `display`, `tooltip`).
+    fn hyperlinks<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let links = self.on_sheet(py, &sheet, |j| j.hyperlinks(sheet.as_ref()))?;
+        links
+            .into_iter()
+            .map(|l| {
+                let d = PyDict::new(py);
+                d.set_item("ref", l.range)?;
+                d.set_item("target", l.target)?;
+                d.set_item("location", l.location)?;
+                d.set_item("display", l.display)?;
+                d.set_item("tooltip", l.tooltip)?;
+                Ok(d)
+            })
+            .collect()
+    }
+
+    // ADR-0039 M3 RT
+    /// Writes one cell as rich text: `runs` is a list of `(text, fields | None)`, a run's `fields`
+    /// the keywords of `set_declared_font` (`None`: no run properties). One call, all or nothing.
+    fn set_rich_text(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cell: &Bound<'_, PyAny>, runs: &Bound<'_, PyAny>) -> PyResult<()> {
+        let (sheet, at) = (SheetArg::parse(sheet)?, cell_arg(py, cell)?);
+        let mut parsed = Vec::new();
+        for run in runs.try_iter()? {
+            let run = run?;
+            let (text, fields): (String, Option<Bound<'_, PyDict>>) = run.extract()?;
+            let font = fields.as_ref().map(|f| declared_font_arg(Some(f))).transpose()?;
+            parsed.push((font, text));
+        }
+        self.on_sheet(py, &sheet, |j| j.set_rich_string_declared(sheet.as_ref(), at, &parsed))
+    }
+
+    /// The rich-text cells of `ref`: `{(row, column): [(text, fields | None)]}` (1-based); a plain
+    /// string is not in it. `fields` holds what the run declares (`bold`, `italic`, ... as `True`).
+    fn rich_text<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>, r#ref: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
+        let (sheet, rng) = (SheetArg::parse(sheet)?, RefArg::parse(py, r#ref)?);
+        let found = self.on_sheet(py, &sheet, |j| {
+            let Some(range) = rng.clip(|| j.used_range(sheet.as_ref(), UsedRange::Stored))? else { return Ok(Vec::new()) };
+            j.declared_rich_text(sheet.as_ref(), range)
+        })?;
+        let out = PyDict::new(py);
+        for (at, runs) in found {
+            let list = PyList::empty(py);
+            for (text, font) in runs {
+                let font = font.as_ref().map(|f| crate::cell_styles::declared_font_dict(py, f)).transpose()?;
+                list.append((text, font))?;
+            }
+            out.set_item((at.row + 1, at.col + 1), list)?;
+        }
+        Ok(out)
+    }
+
+    // ADR-0039 M3 CM
+    /// Replaces the cell's note with `text` by `author`, a box of `width` by `height` px; one call.
+    #[expect(clippy::too_many_arguments)]
+    fn set_comment(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>, text: String, author: String, width: u32, height: u32) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        self.on_sheet(py, &sheet, |j| j.set_comment(sheet.as_ref(), at, &text, &author, width, height))
+    }
+
+    // ADR-0039 M3 CM: removes the cell's note; a no-op without one.
+    fn remove_comment(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        self.on_sheet(py, &sheet, |j| j.remove_comment(sheet.as_ref(), at))
+    }
+
+    // ADR-0039 M3 CM: `(author, text, width, height)` of the cell's note (the size `None` when its shape declares none), or None.
+    #[expect(clippy::type_complexity)]
+    fn comment(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>) -> PyResult<Option<(String, String, Option<u32>, Option<u32>)>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        let n = self.on_sheet(py, &sheet, |j| j.comment(sheet.as_ref(), at))?;
+        Ok(n.map(|(a, t, size)| (a, t, size.map(|s| s.0), size.map(|s| s.1))))
+    }
+
+    // ADR-0039 M3 DN: makes the name exactly `formula` with `comment` and `hidden`, as one op
+    // (what the name had before is replaced); an equal name is not logged.
+    #[pyo3(signature = (name, formula, scope=None, comment=None, hidden=false))]
+    fn replace_defined_name(
+        &self, py: Python<'_>, name: String, formula: String, scope: Option<&Bound<'_, PyAny>>, comment: Option<String>, hidden: bool,
+    ) -> PyResult<()> {
+        let scope = scope.map(SheetArg::parse).transpose()?;
+        run(py, &self.handle, None, None, |j| {
+            let scope = match &scope {
+                None => None,
+                Some(s) => Some(u32::try_from(s.index_in(&j.sheet_names()?)?).unwrap_or(u32::MAX)),
+            };
+            j.replace_defined_name(&name, &formula, scope, comment.as_deref(), hidden)
+        })
+    }
+
+    // ADR-0039 M3 DN: removes a name of the scope; a name that is not there is a no-op.
+    #[pyo3(signature = (name, scope=None))]
+    fn remove_defined_name(&self, py: Python<'_>, name: String, scope: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let scope = scope.map(SheetArg::parse).transpose()?;
+        run(py, &self.handle, None, None, |j| {
+            let scope = match &scope {
+                None => None,
+                Some(s) => Some(u32::try_from(s.index_in(&j.sheet_names()?)?).unwrap_or(u32::MAX)),
+            };
+            j.remove_defined_name(&name, scope)
+        })
+    }
+
+    // ADR-0039 M3 IM: `(format, (width, height) in pixels or None)` of a picture's header
+    #[staticmethod]
+    fn image_pixel_size(py: Python<'_>, data: &[u8]) -> PyResult<(&'static str, Option<(u32, u32)>)> {
+        Journal::image_pixel_size(data).map_err(|e| convert(py, e, None, None))
+    }
+
+    // ADR-0039 M3 IM: a one-cell picture at the cell, `width` by `height` EMU; the bytes are stored as given.
+    #[expect(clippy::too_many_arguments)]
+    fn insert_image(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>, data: Vec<u8>, width: u64, height: u64) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let at = CellIndex { row: row_arg(py, row)?, col: column_arg(py, column)? };
+        self.on_sheet(py, &sheet, |j| j.insert_image(sheet.as_ref(), at, &data, width, height))
+    }
+
+    // ADR-0039 M3 DV: removes the validation whose sqref is exactly `old` (if any) and adds `fields` on `new`, one call;
+    // an empty `new` only removes. `fields`: type, operator, formula1, formula2, allow_blank, hide_dropdown, show_input,
+    // show_error, error_style, error_title, error, prompt_title, prompt.
+    #[pyo3(signature = (sheet, old, new, fields))]
+    fn replace_validation(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, old: Option<String>, new: String, fields: &Bound<'_, PyDict>) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let f = ValidationFields::extract(fields)?;
+        self.on_sheet(py, &sheet, |j| {
+            // deleting only (an empty `new`) needs no valid rule
+            let v = if new.trim().is_empty() { ooxml_xlsx::Validation::any() } else { f.build()? };
+            j.replace_validation(sheet.as_ref(), old.as_deref(), &new, &v)
+        })
+    }
+
+    // ADR-0039 M3 DV: the sheet's validations as dicts (the `fields` keys plus sqref and `unsupported`: a reason or None).
+    fn validations<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let rules = self.on_sheet(py, &sheet, |j| j.validations(sheet.as_ref()))?;
+        rules.into_iter().map(|r| {
+            use ooxml_xlsx::{ErrorStyle as E, ValidationOperator as O, ValidationType as T};
+            let d = PyDict::new(py);
+            d.set_item("sqref", r.sqref)?;
+            d.set_item("type", r.kind.map(|k| match k {
+                T::Any => "none", T::Whole => "whole", T::Decimal => "decimal", T::List => "list", T::Date => "date",
+                T::Time => "time", T::TextLength => "textLength", T::Custom => "custom",
+            }))?;
+            d.set_item("operator", r.operator.map(|o| match o {
+                O::Between => "between", O::NotBetween => "notBetween", O::Equal => "equal", O::NotEqual => "notEqual",
+                O::LessThan => "lessThan", O::LessThanOrEqual => "lessThanOrEqual", O::GreaterThan => "greaterThan",
+                O::GreaterThanOrEqual => "greaterThanOrEqual",
+            }))?;
+            d.set_item("formula1", r.formula1)?;
+            d.set_item("formula2", r.formula2)?;
+            d.set_item("allow_blank", r.allow_blank)?;
+            d.set_item("hide_dropdown", r.hide_dropdown)?;
+            d.set_item("show_input", r.show_input)?;
+            d.set_item("show_error", r.show_error)?;
+            d.set_item("error_style", r.error_style.map(|e| match e { E::Stop => "stop", E::Warning => "warning", E::Information => "information" }))?;
+            d.set_item("ime_mode", r.ime_mode)?;
+            d.set_item("error_title", r.error_title)?;
+            d.set_item("error", r.error)?;
+            d.set_item("prompt_title", r.prompt_title)?;
+            d.set_item("prompt", r.prompt)?;
+            d.set_item("unsupported", r.unsupported)?;
+            Ok(d)
+        }).collect()
+    }
+
+    // ADR-0039 M3 CF: one rule (the layer's dict, priority included) on `range` with an optional differential
+    // format `{font, fill, border, num_format}`, in one call. No `dxfs` index crosses.
+    #[pyo3(signature = (sheet, range, rule, dxf=None))]
+    fn add_conditional_format(
+        &self, py: Python<'_>, sheet: &Bound<'_, PyAny>, range: String, rule: &Bound<'_, PyDict>, dxf: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        let sheet = SheetArg::parse(sheet)?;
+        let rule = crate::cf::rule_arg(rule)?;
+        let dxf = dxf.map(crate::cf::dxf_arg).transpose()?;
+        self.on_sheet(py, &sheet, |j| j.add_conditional_format(sheet.as_ref(), &range, &rule, dxf))
+    }
+
+    // ADR-0039 M3 CF: the sheet's standard conditional formats as `{blocks, used_priorities, standalone_x14}`.
+    fn conditional_formats<'py>(&self, py: Python<'py>, sheet: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
+        let sheet = SheetArg::parse(sheet)?;
+        let read = self.on_sheet(py, &sheet, |j| j.conditional_formats(sheet.as_ref()))?;
+        crate::cf::read_dict(py, &read)
+    }
+
+    // ADR-0039 M3 CF: `(used_priorities, rule_count)` of the sheet, without reading any rule or format.
+    fn conditional_format_priorities(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>) -> PyResult<(Vec<u32>, usize)> {
+        let sheet = SheetArg::parse(sheet)?;
+        self.on_sheet(py, &sheet, |j| j.conditional_format_priorities(sheet.as_ref()))
+    }
+}
+
+// ADR-0039 M3 DV: the keyword fields of a data validation, as the layer sends them.
+struct ValidationFields {
+    kind: Option<String>,
+    operator: Option<String>,
+    formula1: Option<String>,
+    formula2: Option<String>,
+    flags: [bool; 4], // allow_blank, hide_dropdown, show_input, show_error
+    error_style: Option<String>,
+    texts: [Option<String>; 4], // error_title, error, prompt_title, prompt
+}
+
+impl ValidationFields {
+    fn extract(d: &Bound<'_, PyDict>) -> PyResult<Self> {
+        fn text(d: &Bound<'_, PyDict>, k: &str) -> PyResult<Option<String>> {
+            match d.get_item(k)? {
+                Some(v) if !v.is_none() => v.extract::<String>().map(Some),
+                _ => Ok(None),
+            }
+        }
+        fn flag(d: &Bound<'_, PyDict>, k: &str) -> PyResult<bool> {
+            match d.get_item(k)? {
+                Some(v) if !v.is_none() => v.extract::<bool>(),
+                _ => Ok(false),
+            }
+        }
+        Ok(ValidationFields {
+            kind: text(d, "type")?,
+            operator: text(d, "operator")?,
+            formula1: text(d, "formula1")?,
+            formula2: text(d, "formula2")?,
+            flags: [flag(d, "allow_blank")?, flag(d, "hide_dropdown")?, flag(d, "show_input")?, flag(d, "show_error")?],
+            error_style: text(d, "error_style")?,
+            texts: [text(d, "error_title")?, text(d, "error")?, text(d, "prompt_title")?, text(d, "prompt")?],
+        })
+    }
+
+    /// The native validation; a combination the native does not write is `InvalidSetting` (nothing changes).
+    fn build(&self) -> Result<ooxml_xlsx::Validation, Error> {
+        use ooxml_xlsx::{ErrorStyle, Validation, ValidationOperator as O, ValidationType as T};
+        let bad = |what: &str, reason: &str| Error::InvalidSetting { what: what.into(), reason: reason.into() };
+        let (f1, f2) = (self.formula1.as_deref(), self.formula2.as_deref());
+        let operator = match self.operator.as_deref() {
+            None => None,
+            Some("between") => Some(O::Between),
+            Some("notBetween") => Some(O::NotBetween),
+            Some("equal") => Some(O::Equal),
+            Some("notEqual") => Some(O::NotEqual),
+            Some("lessThan") => Some(O::LessThan),
+            Some("lessThanOrEqual") => Some(O::LessThanOrEqual),
+            Some("greaterThan") => Some(O::GreaterThan),
+            Some("greaterThanOrEqual") => Some(O::GreaterThanOrEqual),
+            Some(_) => return Err(bad("validation operator", "unknown operator")),
+        };
+        let compared = |kind: T| match f1 {
+            Some(f1) => Ok(Validation::compare(kind, operator.unwrap_or(O::Between), f1, f2)),
+            None => Err(bad("validation formula1", "a comparison validation needs formula1")),
+        };
+        let mut v = match self.kind.as_deref() {
+            None => {
+                if f1.is_some() || f2.is_some() || operator.is_some() {
+                    return Err(bad("validation", "a validation without a type has no operator or formulas"));
+                }
+                Validation::any()
+            }
+            Some("whole") => compared(T::Whole)?,
+            Some("decimal") => compared(T::Decimal)?,
+            Some("date") => compared(T::Date)?,
+            Some("time") => compared(T::Time)?,
+            Some("textLength") => compared(T::TextLength)?,
+            Some(k @ ("list" | "custom")) => {
+                if f2.is_some() || operator.is_some() {
+                    return Err(bad("validation", "list and custom validations have no operator or formula2"));
+                }
+                let Some(f1) = f1 else { return Err(bad("validation formula1", "needs formula1")) };
+                match f1.strip_circumfix('"', '"').filter(|_| k == "list") {
+                    // an inline list `"a,b,c"` (a quote inside an item is doubled)
+                    Some(inner) => {
+                        let items: Vec<String> = inner.replace("\"\"", "\"").split(',').map(str::to_owned).collect();
+                        Validation::list(&items.iter().map(String::as_str).collect::<Vec<_>>())
+                    }
+                    None if k == "list" => Validation::list_from(f1),
+                    None => Validation::custom(f1),
+                }
+            }
+            Some(_) => return Err(bad("validation type", "unknown type")),
+        };
+        let [allow_blank, hide, show_input, show_error] = self.flags;
+        v = v.allow_blank(allow_blank).hide_dropdown(hide);
+        let [error_title, error, prompt_title, prompt] = &self.texts;
+        let style = match self.error_style.as_deref() {
+            None | Some("stop") => ErrorStyle::Stop,
+            Some("warning") => ErrorStyle::Warning,
+            Some("information") => ErrorStyle::Information,
+            Some(_) => return Err(bad("validation errorStyle", "unknown style")),
+        };
+        if error_title.is_some() || error.is_some() || self.error_style.is_some() {
+            v = v.error_message(error_title.as_deref().unwrap_or(""), error.as_deref().unwrap_or(""), style);
+        }
+        if prompt_title.is_some() || prompt.is_some() {
+            v = v.input_message(prompt_title.as_deref().unwrap_or(""), prompt.as_deref().unwrap_or(""));
+        }
+        Ok(v.show_messages(show_input, show_error))
     }
 }
 
@@ -870,9 +1366,27 @@ fn cells_arg(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Vec<CellIndex>>
     Ok((r.first.row..=r.last.row).flat_map(|row| (r.first.col..=r.last.col).map(move |col| CellIndex { row, col })).collect())
 }
 
-/// `"RRGGBB"` (opaque) or `"AARRGGBB"`.
-fn color_arg(obj: &Bound<'_, PyAny>) -> PyResult<Color> {
-    let text = obj.cast::<PyString>().map_err(|_| PyTypeError::new_err("a colour is a \"RRGGBB\" or \"AARRGGBB\" string"))?.to_str()?;
+/// `"RRGGBB"` (opaque) or `"AARRGGBB"`; or (ADR-0039 M2 C) a dict `{"theme": n, "tint": t}`, `{"indexed": n}`
+/// or `{"auto": True}`, the shape `cell_styles` reads.
+pub(crate) fn color_arg(obj: &Bound<'_, PyAny>) -> PyResult<Color> {
+    if let Ok(d) = obj.cast::<PyDict>() {
+        let get = |k: &str| d.get_item(k);
+        let byte = |v: Bound<'_, PyAny>| -> PyResult<u8> {
+            v.extract().map_err(|_| PyValueError::new_err("a colour index must be an integer from 0 to 255"))
+        };
+        return if let Some(i) = get("theme")? {
+            let t = get("tint")?.map_or(Ok(0.0), |t| t.extract::<f64>())?;
+            let tint = Tint::new(t).ok_or_else(|| PyValueError::new_err(format!("tint must be between -1 and 1, got {t}")))?;
+            Ok(Color::Theme { index: byte(i)?, tint })
+        } else if let Some(i) = get("indexed")? {
+            Ok(Color::Indexed(byte(i)?))
+        } else if get("auto")?.is_some() {
+            Ok(Color::Auto)
+        } else {
+            Err(PyValueError::new_err("a colour dict has theme, indexed or auto"))
+        };
+    }
+    let text = obj.cast::<PyString>().map_err(|_| PyTypeError::new_err("a colour is a \"RRGGBB\" or \"AARRGGBB\" string or a theme/indexed/auto dict"))?.to_str()?;
     let hex = |t: &str| u32::from_str_radix(t, 16).ok().filter(|_| t.bytes().all(|b| b.is_ascii_hexdigit()));
     match (text.len(), hex(text)) {
         (6, Some(v)) => Ok(Color::Rgb(0xFF00_0000 | v)),
@@ -899,21 +1413,41 @@ fn opt_color(v: &Bound<'_, PyAny>) -> PyResult<Option<Color>> {
 }
 
 fn font_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Font> {
-    let (mut f, name, size) = font_parts(fields)?;
+    let (mut f, name, size) = font_parts(fields, false)?;
     f.name = name.ok_or_else(|| PyTypeError::new_err("set_font requires name"))?;
     f.size = font_size(size.ok_or_else(|| PyTypeError::new_err("set_font requires size"))?)?;
     Ok(f)
 }
 
-fn font_size(size: f64) -> PyResult<FontSize> {
+pub(crate) fn font_size(size: f64) -> PyResult<FontSize> {
     FontSize::new(size).ok_or_else(|| PyValueError::new_err(format!("size must be between 1 and 409, got {size}")))
 }
 
-fn font_parts(fields: Option<&Bound<'_, PyDict>>) -> PyResult<(Font, Option<String>, Option<f64>)> {
+pub(crate) fn font_parts(fields: Option<&Bound<'_, PyDict>>, declared: bool) -> PyResult<(Font, Option<String>, Option<f64>)> {
     let mut f = Font { color: None, family: None, scheme: None, ..Font::default() };
     let (mut name, mut size) = (None, None);
-    for (k, v) in fields_of(fields, &["name", "size", "bold", "italic", "strike", "underline", "color"])? {
+    // ADR-0039 M2 C: the fields of a font Excel made; condense/extend are for `set_declared_font` only
+    let allowed: &[&str] = if declared {
+        &["name", "size", "bold", "italic", "strike", "underline", "color", "family", "scheme", "charset", "vert_align", "condense", "extend"]
+    } else {
+        &["name", "size", "bold", "italic", "strike", "underline", "color"]
+    };
+    for (k, v) in fields_of(fields, allowed)? {
         match k.as_str() {
+            "family" => f.family = v.extract()?,
+            "scheme" => f.scheme = v.extract()?,
+            "charset" => f.charset = v.extract()?,
+            "condense" => f.condense = v.extract()?,
+            "extend" => f.extend = v.extract()?,
+            "vert_align" => {
+                f.vert_align = match v.extract::<Option<String>>()?.as_deref() {
+                    None => None,
+                    Some("baseline") => Some(VertAlign::Baseline),
+                    Some("superscript") => Some(VertAlign::Superscript),
+                    Some("subscript") => Some(VertAlign::Subscript),
+                    Some(other) => return Err(PyValueError::new_err(format!("unknown vert_align {other:?}"))),
+                }
+            }
             "name" => name = v.extract::<Option<String>>()?,
             "size" => size = v.extract::<Option<f64>>()?,
             "bold" => f.bold = v.extract()?,
@@ -940,10 +1474,24 @@ fn font_parts(fields: Option<&Bound<'_, PyDict>>) -> PyResult<(Font, Option<Stri
     Ok((f, name, size))
 }
 
-fn fill_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Fill> {
+// ADR-0039 M3 RT: the declared font of `set_declared_font`'s keywords.
+fn declared_font_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<DeclaredFont> {
+    let (mut font, name, size) = font_parts(fields, true)?;
+    let mut declared = if font.condense { DECLARED_FONT_CONDENSE } else { 0 } | if font.extend { DECLARED_FONT_EXTEND } else { 0 };
+    if let Some(name) = name {
+        (font.name, declared) = (name, declared | DECLARED_FONT_NAME);
+    }
+    if let Some(size) = size {
+        (font.size, declared) = (font_size(size)?, declared | DECLARED_FONT_SIZE);
+    }
+    Ok(DeclaredFont { font, fields: declared })
+}
+
+pub(crate) fn fill_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Fill> {
     let (mut pattern, mut fg, mut bg) = ("solid".to_owned(), None, None);
-    for (k, v) in fields_of(fields, &["pattern", "fg", "bg"])? {
+    for (k, v) in fields_of(fields, &["pattern", "fg", "bg", "gradient"])? {
         match k.as_str() {
+            "gradient" => return gradient_arg(&v), // ADR-0039 G
             "pattern" => pattern = v.extract()?,
             "fg" => fg = opt_color(&v)?,
             _ => bg = opt_color(&v)?,
@@ -952,7 +1500,7 @@ fn fill_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Fill> {
     Ok(if pattern == "none" { Fill::NoFill } else { Fill::Pattern { pattern, fg, bg } })
 }
 
-fn border_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Border> {
+pub(crate) fn border_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Border> {
     let side = |v: &Bound<'_, PyAny>| -> PyResult<Option<Side>> {
         if v.is_none() {
             return Ok(None);
@@ -960,8 +1508,8 @@ fn border_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Border> {
         if let Ok(style) = v.extract::<String>() {
             return Ok(Some(Side { style, color: None }));
         }
-        let (style, color): (String, Option<String>) = v.extract().map_err(|_| PyTypeError::new_err("a side is a style string or a (style, colour) pair"))?;
-        let color = color.map(|c| color_arg(PyString::new(v.py(), &c).as_any())).transpose()?;
+        let (style, color): (String, Bound<'_, PyAny>) = v.extract().map_err(|_| PyTypeError::new_err("a side is a style string or a (style, colour) pair"))?;
+        let color = opt_color(&color)?;
         Ok(Some(Side { style, color }))
     };
     let mut b = Border::default();
@@ -977,4 +1525,67 @@ fn border_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Border> {
         }
     }
     Ok(b)
+}
+
+// ADR-0039 G: `{degree: int | path: (l, t, r, b), stops: [(position, colour)]}`; the Journal validates the geometry and stops.
+fn gradient_arg(v: &Bound<'_, PyAny>) -> PyResult<Fill> {
+    let d = v.cast::<PyDict>()?;
+    let tint = |x: f64| Tint::new(x).ok_or_else(|| PyValueError::new_err(format!("gradient offset or position must be between -1 and 1, got {x}")));
+    let geometry = if let Some(deg) = d.get_item("degree")? {
+        Gradient::Angle(deg.extract()?)
+    } else {
+        let (l, t, r, b): (f64, f64, f64, f64) = d.get_item("path")?.ok_or_else(|| PyTypeError::new_err("a gradient has degree or path"))?.extract()?;
+        Gradient::Path { left: tint(l)?, top: tint(t)?, right: tint(r)?, bottom: tint(b)? }
+    };
+    let stops = d.get_item("stops")?.ok_or_else(|| PyTypeError::new_err("a gradient has stops"))?
+        .try_iter()?
+        .map(|s| {
+            let (pos, c): (f64, Bound<'_, PyAny>) = s?.extract()?;
+            Ok((tint(pos)?, color_arg(&c)?))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(Fill::Gradient { geometry, stops })
+}
+
+// ADR-0039 D: one style patch for a row or column from its group name and fields.
+fn line_style_arg(group: &str, code: Option<String>, fields: Option<&Bound<'_, PyDict>>) -> PyResult<ooxml_xlsx::LineStyle> {
+    use ooxml_xlsx::LineStyle as L;
+    Ok(match group {
+        "number_format" => L::NumFormat(code.ok_or_else(|| PyTypeError::new_err("number_format needs a code"))?),
+        "font" => {
+            let (mut font, name, size) = font_parts(fields, true)?;
+            let mut declared = if font.condense { DECLARED_FONT_CONDENSE } else { 0 } | if font.extend { DECLARED_FONT_EXTEND } else { 0 };
+            if let Some(name) = name {
+                (font.name, declared) = (name, declared | DECLARED_FONT_NAME);
+            }
+            if let Some(size) = size {
+                (font.size, declared) = (font_size(size)?, declared | DECLARED_FONT_SIZE);
+            }
+            L::DeclaredFont(DeclaredFont { font, fields: declared })
+        }
+        "fill" => L::Fill(fill_arg(fields)?),
+        "border" => L::Border(border_arg(fields)?),
+        "alignment" => {
+            let mut a = Alignment { horizontal: None, vertical: None, rotation: None, wrap: false, indent: None, shrink: false, reading_order: None };
+            for (k, v) in fields_of(fields, &["horizontal", "vertical", "wrap_text", "shrink_to_fit", "indent", "text_rotation"])? {
+                match k.as_str() {
+                    "horizontal" => a.horizontal = v.extract()?,
+                    "vertical" => a.vertical = v.extract()?,
+                    "wrap_text" => a.wrap = v.extract::<Option<bool>>()?.unwrap_or(false),
+                    "shrink_to_fit" => a.shrink = v.extract::<Option<bool>>()?.unwrap_or(false),
+                    "indent" => a.indent = v.extract()?,
+                    _ => a.rotation = v.extract()?,
+                }
+            }
+            L::Alignment(a)
+        }
+        "protection" => {
+            let (mut locked, mut hidden) = (true, false);
+            for (k, v) in fields_of(fields, &["locked", "hidden"])? {
+                if k == "locked" { locked = v.extract()? } else { hidden = v.extract()? }
+            }
+            L::Protection(ooxml_xlsx::Protection { locked, hidden })
+        }
+        g => return Err(PyValueError::new_err(format!("unknown style group {g:?}"))),
+    })
 }

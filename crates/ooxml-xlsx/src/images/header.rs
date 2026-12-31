@@ -1,7 +1,7 @@
 use super::{Error, Format, Result};
 
 const EMU_PER_INCH: f64 = 914_400.0;
-pub(crate) const MAX_EMU: u64 = 27_273_042_316_900;
+pub const MAX_EMU: u64 = 27_273_042_316_900;
 
 pub(super) fn read(bytes: &[u8]) -> Result<(Format, (u64, u64))> {
     let (format, dimensions) = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -88,6 +88,12 @@ fn png(bytes: &[u8]) -> Option<(u64, u64)> {
 }
 
 fn jpeg(bytes: &[u8]) -> Option<(u64, u64)> {
+    let ((width, height), dpi) = jpeg_scan(bytes)?;
+    pixels(width.into(), height.into(), dpi.0, dpi.1)
+}
+
+/// `((width, height) in pixels, (x, y) dpi)` of a JPEG.
+fn jpeg_scan(bytes: &[u8]) -> Option<((u16, u16), (f64, f64))> {
     let mut rest = &bytes[2..];
     let mut dpi = (96.0, 96.0);
     let mut size = None;
@@ -121,8 +127,17 @@ fn jpeg(bytes: &[u8]) -> Option<(u64, u64)> {
             _ => {}
         }
     }
-    let (width, height) = size?;
-    pixels(width.into(), height.into(), dpi.0, dpi.1)
+    Some((size?, dpi))
+}
+
+/// Width and height in pixels of a PNG, JPEG or GIF (ADR-0039 M3 IM); `None` for other formats.
+pub(super) fn pixel_size(bytes: &[u8], format: Format) -> Option<(u32, u32)> {
+    match format {
+        Format::Png => Some((be32(bytes, 16)?, be32(bytes, 20)?)),
+        Format::Jpeg => jpeg_scan(bytes).map(|((w, h), _)| (w.into(), h.into())),
+        Format::Gif => Some((le16(bytes, 6)?.into(), le16(bytes, 8)?.into())),
+        _ => None,
+    }
 }
 
 fn bmp(bytes: &[u8]) -> Option<(u64, u64)> {

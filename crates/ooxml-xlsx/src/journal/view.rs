@@ -19,7 +19,7 @@ use crate::{Border, Fill, Font, Protection};
 
 /// The index of a cell's style as the View may show it (F12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StyleRead {
+pub enum StyleRead {
     /// An `xf` of the Base, in the Base's numbering.
     Base(u32),
     /// An `xf` made in this session: it has no index until a save.
@@ -28,7 +28,7 @@ pub(crate) enum StyleRead {
 
 /// A cell's style resolved to its parts (§6.1): all that an adapter needs.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ResolvedStyle {
+pub struct ResolvedStyle {
     pub(crate) num_fmt: Option<String>,
     pub(crate) font: Option<Font>,
     pub(crate) fill: Option<Fill>,
@@ -39,7 +39,7 @@ pub(crate) struct ResolvedStyle {
 
 /// What an echo returns: the caller's input for that key, as given.
 #[derive(Clone, Debug)]
-pub(crate) enum Echo<'a> {
+pub enum Echo<'a> {
     Cell(&'a CellCall),
     Write(&'a WriteValue),
     Row(&'a RowCall),
@@ -71,8 +71,8 @@ impl From<Echo<'_>> for EchoValue {
         match e {
             Echo::Cell(c) => EchoValue::Cell(Box::new(c.clone())),
             Echo::Write(w) => EchoValue::Write(w.clone()),
-            Echo::Row(r) => EchoValue::Row(*r),
-            Echo::Col(c) => EchoValue::Col(*c),
+            Echo::Row(r) => EchoValue::Row(r.clone()),
+            Echo::Col(c) => EchoValue::Col(c.clone()),
         }
     }
 }
@@ -80,7 +80,7 @@ impl From<Echo<'_>> for EchoValue {
 /// An echo kept across a save (§10.1): `seq` is the op that wrote the key,
 /// at or below the commit mark; the op itself is in the Base now.
 #[derive(Clone, Debug)]
-pub(crate) struct EchoRecord {
+pub struct EchoRecord {
     pub(crate) seq: u64,
     pub(crate) api: Api,
     pub(crate) value: EchoValue,
@@ -92,9 +92,9 @@ impl Journal {
     pub(super) fn seed_keys(&mut self, replay: bool) {
         self.keys.clear();
         self.echo_ends.clear();
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let _ = replay;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if replay && self.is_mutant(super::commit::SaveMutant::ReplayDropsRecords) {
             return;
         }
@@ -107,22 +107,22 @@ impl Journal {
     /// keeps its input (an older record is carried over); an ended echo is
     /// dropped. Reads only: the save installs the result after it cannot fail.
     pub(super) fn compact_records(&self) -> HashMap<Key, EchoRecord> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.is_mutant(super::commit::SaveMutant::FoldOriginsAtCompaction) {
             return HashMap::new();
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let keep_ended = self.is_mutant(super::commit::SaveMutant::SaveKeepsEndedRecord);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let keep_ended = false;
         let mut out = HashMap::new();
         for (key, list) in &self.keys {
             let seq = if keep_ended { list.last().copied() } else { self.live_echo_seq(key) };
             let Some(seq) = seq else { continue };
             let rec = if seq <= self.commit_mark {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 let drop = self.is_mutant(super::commit::SaveMutant::DropRecordsAtCompaction);
-                #[cfg(not(test))]
+                #[cfg(not(any(test, feature = "test-support")))]
                 let drop = false;
                 if drop { None } else { self.records.get(key).filter(|r| r.seq == seq).cloned() }
             } else {
@@ -153,16 +153,16 @@ impl Journal {
         }
         let list = self.keys.entry(key).or_default();
         if let Some(&prev) = list.last() {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let per_cell = self.mutant_echo_per_cell;
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let per_cell = false;
             if !per_cell {
                 self.echo_ends.entry((key, prev)).or_insert(seq);
             }
         }
         list.push(seq);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.mutant_echo_per_cell
             && let Key::Cell { sheet, row, col, .. } = key
         {
@@ -195,8 +195,8 @@ impl Journal {
         by: u64,
     ) {
         use super::ids::Axis;
-        #[cfg(test)]
-        if self.splice_mutant() == Some(super::tests::splice::SpliceMutant::EchoKeptOnDeath) {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.splice_mutant() == Some(super::splice::SpliceMutant::EchoKeptOnDeath) {
             return;
         }
         let killed: Vec<Key> = self
@@ -239,7 +239,7 @@ impl Journal {
         matches!(
             self.echo_settled(key),
             Some(
-                Echo::Cell(CellCall::Formula(_) | CellCall::DynamicFormula(_) | CellCall::FormulaWithFormat(..))
+                Echo::Cell(CellCall::Formula(_) | CellCall::DynamicFormula(_) | CellCall::ArrayFormula { .. } | CellCall::FormulaWithFormat(..))
                     | Echo::Write(WriteValue::Formula(_))
             )
         )
@@ -265,8 +265,8 @@ impl Journal {
     /// §6.1: after a structural op, the echo of a session formula whose text
     /// in the shadow changed ends with op `by`.
     pub(super) fn end_rewritten_echoes(&mut self, before: &[(Key, Option<String>)], by: u64) -> Result<()> {
-        #[cfg(test)]
-        if self.splice_mutant() == Some(super::tests::splice::SpliceMutant::EchoKeptOnRewrite) {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.splice_mutant() == Some(super::splice::SpliceMutant::EchoKeptOnRewrite) {
             return Ok(());
         }
         for (key, was) in before {
@@ -285,7 +285,7 @@ impl Journal {
     /// read (the key index included: an interrupted append may have pushed
     /// keys for a seq it never logged).
     fn enter_read(&mut self) -> std::result::Result<(), JournalError> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.mutant_view_no_settle {
             return Ok(());
         }
@@ -297,12 +297,12 @@ impl Journal {
 
     /// The seq whose input `key` echoes: the newest writer whose echo has
     /// not ended (`None`: read the normalized form).
-    pub(crate) fn echo_seq(&mut self, key: &Key) -> std::result::Result<Option<u64>, JournalError> {
+    pub fn echo_seq(&mut self, key: &Key) -> std::result::Result<Option<u64>, JournalError> {
         self.enter_read()?;
         Ok(self.live_echo_seq(key))
     }
 
-    pub(super) fn live_echo_seq(&self, key: &Key) -> Option<u64> {
+    pub fn live_echo_seq(&self, key: &Key) -> Option<u64> {
         self.keys
             .get(key)?
             .iter()
@@ -313,7 +313,7 @@ impl Journal {
 
     /// The echo of `key`: the caller's input for that key (a `write_cells`
     /// item for its cell), as it gave it. An op R1 skipped echoes too.
-    pub(crate) fn echo(&mut self, key: &Key) -> std::result::Result<Option<Echo<'_>>, JournalError> {
+    pub fn echo(&mut self, key: &Key) -> std::result::Result<Option<Echo<'_>>, JournalError> {
         self.enter_read()?;
         Ok(self.echo_settled(key))
     }
@@ -362,7 +362,7 @@ impl Journal {
 
     /// F12: the cell's `xf` index, only when it names a Base item. `None`
     /// for a missing cell.
-    pub(crate) fn style_index(
+    pub fn style_index(
         &mut self,
         sheet: usize,
         at: CellIndex,
@@ -376,7 +376,7 @@ impl Journal {
         let Some(i) = ws.effective_cell_style_index(at.row, at.col)? else {
             return Ok(None);
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.mutant_expose_session_xf {
             return Ok(Some(StyleRead::Base(i)));
         }
@@ -389,7 +389,7 @@ impl Journal {
 
     /// F12: the cell's style resolved to its parts, with no index. `None`
     /// for a missing cell.
-    pub(crate) fn resolved_style(
+    pub fn resolved_style(
         &mut self,
         sheet: usize,
         at: CellIndex,
@@ -415,7 +415,7 @@ impl Journal {
 
     /// ADR-0039 G-R1: the cells' styles per group, row-major; `None` for a
     /// missing cell. No index is exposed (F12).
-    pub(crate) fn cell_styles(
+    pub fn cell_styles(
         &mut self,
         sheet: usize,
         range: crate::CellRange,
@@ -449,10 +449,43 @@ impl Journal {
         .map_err(JournalError::Op)
     }
 
+    /// ADR-0039 M2 S-R: the style of `cellXfs[0]`, what openpyxl gives a cell that
+    /// is not stored (the index never leaves this function).
+    pub(crate) fn default_cell_style(&mut self, sheet: usize) -> std::result::Result<crate::CellStyleRead, JournalError> {
+        self.enter_read()?;
+        (|| self.shadow.worksheet_by_index(sheet)?.style_read_of(0))().map_err(JournalError::Op)
+    }
+
+    /// ADR-0039 D: the row's default format per group; `None` without `customFormat`.
+    pub(crate) fn row_style(&mut self, sheet: usize, row: u32) -> std::result::Result<Option<crate::CellStyleRead>, JournalError> {
+        self.enter_read()?;
+        (|| {
+            let mut ws = self.shadow.worksheet_by_index(sheet)?;
+            match ws.row_style_index(row)? {
+                Some(i) => ws.style_read_of(i).map(Some),
+                None => Ok(None),
+            }
+        })()
+        .map_err(JournalError::Op)
+    }
+
+    /// ADR-0039 D: the column's default format per group; `None` without a `style`.
+    pub(crate) fn column_style(&mut self, sheet: usize, col: u32) -> std::result::Result<Option<crate::CellStyleRead>, JournalError> {
+        self.enter_read()?;
+        (|| {
+            let mut ws = self.shadow.worksheet_by_index(sheet)?;
+            match ws.column_style_index(col)? {
+                0 => Ok(None),
+                i => ws.style_read_of(i).map(Some),
+            }
+        })()
+        .map_err(JournalError::Op)
+    }
+
     /// §6.1: the `dimension` the next save writes, by C5's own rule (the
     /// shadow's element grown by the changed set; a cell R1 skipped or R2
     /// restored is not in it). `None` for a sheet without `dimension`.
-    pub(crate) fn dimension(
+    pub fn dimension(
         &mut self,
         sheet: usize,
     ) -> std::result::Result<Option<CellRange>, JournalError> {
@@ -462,7 +495,7 @@ impl Journal {
 
     fn dimension_settled(&mut self, sheet: usize) -> Result<Option<CellRange>> {
         self.shadow.worksheet_by_index(sheet)?;
-        let cells = self.changed_by_sheet(self.mutant_dimension_by_tracked()).remove(&sheet).unwrap_or_default();
+        let cells = self.dimension_cells(self.mutant_dimension_by_tracked()).remove(&sheet).unwrap_or_default();
         Ok(self
             .shadow
             .grown_dimension(sheet, cells)?
@@ -470,13 +503,13 @@ impl Journal {
     }
 
     /// The `Key` of a cell field, through the id vectors.
-    pub(crate) fn field_key(&self, sheet: usize, at: CellIndex, field: Field) -> Key {
+    pub fn field_key(&self, sheet: usize, at: CellIndex, field: Field) -> Key {
         let CellKey { sheet, row, col } = self.cell_key(sheet, at);
         Key::Cell { sheet, row, col, field }
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const ALL_FIELDS: [Field; 7] = {
     use super::op::StyleGroup::*;
     [
@@ -493,9 +526,53 @@ const ALL_FIELDS: [Field; 7] = {
 
 impl Journal {
     fn mutant_dimension_by_tracked(&self) -> bool {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         return self.mutant_dimension_by_tracked;
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         false
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl EchoRecord {
+    #[doc(hidden)]
+    pub fn ts_api(&self) -> Api {
+        self.api
+    }
+    #[doc(hidden)]
+    pub fn ts_api_mut(&mut self) -> &mut Api {
+        &mut self.api
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl ResolvedStyle {
+    #[doc(hidden)]
+    pub fn ts_fill(&self) -> &Option<Fill> {
+        &self.fill
+    }
+    #[doc(hidden)]
+    pub fn ts_fill_mut(&mut self) -> &mut Option<Fill> {
+        &mut self.fill
+    }
+
+    #[doc(hidden)]
+    pub fn ts_font(&self) -> &Option<Font> {
+        &self.font
+    }
+    #[doc(hidden)]
+    pub fn ts_font_mut(&mut self) -> &mut Option<Font> {
+        &mut self.font
+    }
+
+    #[doc(hidden)]
+    pub fn ts_num_fmt(&self) -> &Option<String> {
+        &self.num_fmt
+    }
+    #[doc(hidden)]
+    pub fn ts_num_fmt_mut(&mut self) -> &mut Option<String> {
+        &mut self.num_fmt
     }
 }
