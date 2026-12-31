@@ -1689,3 +1689,10 @@ For M2 unit 3, an empty run array counts as one blank line
 (src/gen-tables.ts:56-62,80-94,159-161). In the last column this
 completes the cycle and charges the row height, just like an empty
 string. No plan fields or refusal codes change.
+
+M2 unit 3 keeps the input length check for array `rowH`. Each generated
+page indexes the array from zero. If repeating a split header creates
+an extra row, its height falls back to numeric conversion of the array
+(src/gen-objects.ts:981-982, src/gen-xml.ts:259-268). A single value
+therefore repeats. For multiple values the conversion yields NaN and
+the facade uses its existing zero-height default.

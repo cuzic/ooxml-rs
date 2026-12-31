@@ -105,7 +105,11 @@ export function tablePages(rows, input, size) {
   function finish() {
     const part = page.length ? tableObject(page, {
       ...o, autoPage: false, y: pages.length ? inches(start || 0.5) : o.y,
-      rowH: Array.isArray(o.rowH) ? o.rowH.slice(0, page.length) : o.rowH,
+      // src/gen-objects.ts:981-982, src/gen-xml.ts:259-268. Each page
+      // restarts at index zero. A repeated header can add an extra row.
+      rowH: Array.isArray(o.rowH)
+        ? page.map((_, i) => o.rowH[i] ?? (Number(o.rowH) || 0))
+        : o.rowH,
     }, size) : null;
     bytes += new TextEncoder().encode(JSON.stringify(part)).length;
     check(bytes <= 16 * 1024 * 1024, api, 'autoPage', true);

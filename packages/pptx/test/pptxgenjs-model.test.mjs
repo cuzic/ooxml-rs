@@ -2614,6 +2614,17 @@ const pageRows = slide => slide.objects.at(-1)?.rows.map(row =>
   row.cells[0].paragraphs.flatMap(p => p.runs.map(r => r.text)).join(''));
 const pageOpts = { autoPage: true, h: 1.65, margin: 0, w: 1 };
 
+test('autoPage repeats a split header and extends rowH on the continuation slide', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  const opts = { ...pageOpts, autoPageRepeatHeader: true, rowH: [0.3] };
+  assert.throws(() => slide.addTable([['A'], ['B']], opts), { code: 'INVALID_VALUE', option: 'rowH' });
+  slide.addTable([['A\nB\nC\nD']], opts);
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(pageRows), [['ABC'], ['ABCD', 'D']]);
+  assert.deepEqual(slides.map(s => s.objects[0].rowHeights), [[274320], [274320, 274320]]);
+});
+
 test('autoPage reuses slides and repeats two headers with a new start Y', async () => {
   const { pres, plan } = fixture();
   const slide = pres.addSlide();
