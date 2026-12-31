@@ -415,3 +415,15 @@ test('reused table records count once per occurrence before expansion', () => {
   const repeated = wrap([p, p]);
   refused(() => toPlan(one([repeated, repeated, repeated]), created), 'INVALID_VALUE', 'break');
 });
+
+test('Table bounds reused rows and vertical continuations before copying the oversized row', () => {
+  const width = 4096;
+  const limit = Math.floor(16 * 1024 * 1024 / (width * 23));
+  const repeated = row(...Array(width).fill(cell()));
+  const rows = Array(limit + 1).fill(repeated);
+  const path = 'rows[' + limit + '].children';
+  refused(() => new Table({ rows }), 'INVALID_VALUE', path);
+  rows.fill(row());
+  rows[0] = row(...Array(width).fill(cell({ rowSpan: rows.length })));
+  refused(() => new Table({ rows }), 'INVALID_VALUE', path);
+});

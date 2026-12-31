@@ -819,7 +819,10 @@ be positive. The du1 twips bound applies, and spans are limited to 16384 columns
 Rust reports `InvalidPlan`, `ValueOutOfRange`, `UnsupportedInUnit` or the public API
 error (including `InconsistentGrid` and `InvalidValue`) at the offending field or table.
 Rust refuses a restart without a same-column, same-span continuation in the next row
-with `InvalidPlan` at the restart cell’s `vMerge`. Before resolving widths, JS caches
+with `InvalidPlan` at the restart cell’s `vMerge`. Before copying each row, the JS Table constructor
+charges 23 bytes per explicit or continuation cell (minimum JSON with a separator).
+If the cumulative lower bound exceeds 16 MiB it returns `INVALID_VALUE` at
+`rows[i].children`. Before resolving widths, JS caches
 a lower bound on serialized size per block and charges every occurrence, including
 reused nested tables. A bound above 16 MiB yields `INVALID_VALUE` at
 `sections[0].children`. Rust still enforces the exact serialized byte limit.

@@ -88,6 +88,9 @@ function runProperties(o, api) {
   return rPr;
 }
 
+const MAX_PLAN_BYTES = 16 * 1024 * 1024;
+// Each cell includes at least span and blocks, plus '[' or ',' in the cells array.
+const MIN_CELL_BYTES = '{"span":1,"blocks":[]}'.length + 1;
 const MAX_BREAKS = 100_000;
 // M1: 1 break is >= 31 bytes of plan, so more than 541,187 breaks in one document always exceed the 16 MiB plan limit
 const MAX_TOTAL_BREAKS = 541_187;
@@ -289,7 +292,7 @@ export function countBreaks(blocks) {
       bytes += child.bytes;
       breaks += child.breaks;
       check(breaks <= MAX_TOTAL_BREAKS, 'TextRun', 'break', breaks);
-      check(bytes + 31 * breaks <= 16 * 1024 * 1024, 'Document', 'sections[0].children', bytes);
+      check(bytes + 31 * breaks <= MAX_PLAN_BYTES, 'Document', 'sections[0].children', bytes);
     }
     return { bytes, breaks };
   }
@@ -417,9 +420,13 @@ export function table(input) {
     check(Array.isArray(o.columnWidths), api, 'columnWidths', o.columnWidths);
     t.columnWidths = Array.from(o.columnWidths, (v, i) => twips(v, api, 'columnWidths[' + i + ']'));
   }
+  let minBytes = 0;
   let pending = new Map();
   let count = t.columnWidths?.length;
   for (const [i, { kind, cells, ...props }] of rows.entries()) {
+    // Charge each occurrence before copying the row, including inherited vertical merges.
+    minBytes += (cells.length + pending.size) * MIN_CELL_BYTES;
+    check(minBytes <= MAX_PLAN_BYTES, api, 'rows[' + i + '].children', minBytes);
     const next = new Map();
     const expanded = [];
     let col = 0;
