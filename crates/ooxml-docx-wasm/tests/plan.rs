@@ -409,7 +409,7 @@ fn version_is_checked_before_unknown_fields() {
 #[test]
 fn du4_run_and_paragraph_formats_reach_the_xml() {
     let r_pr = json!({
-        "caps":true,"smallCaps":false,"dstrike":true,"spacing":-20,"kern":16,"szCs":28,"sz":24,"vertAlign":"superscript",
+        "b":true,"bCs":true,"i":false,"iCs":false,"caps":true,"smallCaps":false,"dstrike":true,"spacing":-20,"kern":16,"szCs":28,"sz":24,"vertAlign":"superscript",
         "lang":{"val":"en-US","eastAsia":"ja-JP","bidi":"ar-SA"},
         "bdr":{"val":"single","sz":4,"space":1,"color":"00ff00"},
         "shd":{"val":"pct25","color":"auto","fill":"ffff00"},
@@ -423,6 +423,7 @@ fn du4_run_and_paragraph_formats_reach_the_xml() {
     });
     let xml = body(&make(&with_blocks(json!([para(p_pr, json!([run("x", r_pr)]))]))));
     for needle in [
+        "<w:b/>", "<w:bCs/>", r#"<w:i w:val="0"/>"#, r#"<w:iCs w:val="0"/>"#,
         "<w:caps/>", r#"<w:smallCaps w:val="0"/>"#, "<w:dstrike/>", r#"<w:spacing w:val="-20"/>"#, r#"<w:kern w:val="16"/>"#,
         r#"<w:sz w:val="24"/>"#, r#"<w:szCs w:val="28"/>"#, r#"<w:vertAlign w:val="superscript"/>"#,
         r#"w:val="en-US""#, r#"w:eastAsia="ja-JP""#, r#"w:bidi="ar-SA""#,

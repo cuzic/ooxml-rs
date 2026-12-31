@@ -803,7 +803,7 @@ file says `Promise<Uint8Array>`. `test/imports.mts` and `test/imports-node.mts` 
 Plan v1 gains the G2 `RunFormat` and `ParagraphFormat` fields that upstream's `TextRun` and `Paragraph`
 write. Rust uses only `docx::RunFormat`/`ParagraphFormat` (no ooxml-docx change).
 
-- **Plan fields**: `rPr` `caps` `smallCaps` `dstrike` `spacing` (character spacing, signed twips) `kern`
+- **Plan fields**: `rPr` `bCs` `iCs` `caps` `smallCaps` `dstrike` `spacing` (character spacing, signed twips) `kern`
   (half-points 1..=3276) `szCs` (1..=3276) `vertAlign` (`superscript|subscript`)
   `lang{val,eastAsia,bidi}` `bdr{val,sz,space,color}` `shd{val,color,fill}`; `pPr` `widowControl` `bidi`
   `outlineLvl` (0..=9) `pBdr{top,left,bottom,right,between}` `shd` `tabs[{val,pos,leader}]` (`pos` signed
@@ -824,11 +824,16 @@ write. Rust uses only `docx::RunFormat`/`ParagraphFormat` (no ooxml-docx change)
   border `single`, 6, 1, `auto`, in place of `border.bottom`). Enums `BorderStyle`, `ShadingType`,
   `TabStopType`, `LeaderType` and `TabStopPosition.MAX` (9026) are exported with upstream's values.
 - **Behaviour change**: `size` now also writes `w:szCs` with the same value (run/properties.ts:395-399);
-  `sizeComplexScript: false` or `0` writes none, a value writes that value.
+  `sizeComplexScript: false` or `0` writes none, a value writes that value. Likewise `bold`/`italics` now also
+  write `w:bCs`/`w:iCs` with the same value, `false` included (run/properties.ts:313-323);
+  `boldComplexScript`/`italicsComplexScript` stay outside the contract (`UNSUPPORTED_OPTION`).
 - **Known differences**: a colour given as a ThemeColor object, `superScript` with `subScript` both true (upstream
   writes two `w:vertAlign`), an empty `language: {}` (upstream writes an empty `w:lang`; here no element) and a
   fractional `outlineLevel` (upstream writes it as given) are refused or dropped as stated; the omitted border
   and shading attributes above; the Rust ranges are tighter than upstream's unsigned numbers (`bdr.sz` 96).
+  Also refused (`INVALID_VALUE`, in JS as in Rust): a `kern` that floors to 0 (`0.5`; upstream writes `w:kern 0`) and a
+  `language` tag with other than letters, digits and hyphens (`en_US`). `thematicBreak` together with `border.bottom`
+  checks that `bottom` too, which upstream ignores (safe-side over-rejection).
 - **Open questions** (ooxml-docx has no API; the options are refused with `UNSUPPORTED_OPTION` until it has):
   `Paragraph.contextualSpacing` (`w:contextualSpacing`) and `indent.start`/`indent.end` (`w:ind/@w:start`, `@w:end`;
   `ParagraphFormat` only has `indent_left`/`indent_right`). The `VerticalAlign` enum upstream exports is the

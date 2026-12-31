@@ -115,7 +115,7 @@ test('du4: run and paragraph formats read back through python-docx, the rest thr
           tabStops: [{ type: TabStopType.RIGHT, position: TabStopPosition.MAX, leader: LeaderType.DOT }],
           leftTabStop: 720,
           children: [
-            new TextRun({ text: 'Caps', allCaps: true, size: 24, characterSpacing: 20, kern: 16, language: { value: 'en-US', eastAsia: 'ja-JP' } }),
+            new TextRun({ text: 'Caps', allCaps: true, bold: true, italics: false, size: 24, characterSpacing: 20, kern: 16, language: { value: 'en-US', eastAsia: 'ja-JP' } }),
             new TextRun({ text: 'Small', smallCaps: true, doubleStrike: true, border, shading: { type: ShadingType.PERCENT_25, fill: 'FFFF00' } }),
             new TextRun({ text: 'Sup', superScript: true, sizeComplexScript: 30 }),
             new TextRun({ text: 'Sub', subScript: true, font: { ascii: 'Arial', eastAsia: 'MS Gothic', hAnsi: 'Times New Roman', cs: 'Tahoma' } }),
@@ -137,7 +137,7 @@ test('du4: run and paragraph formats read back through python-docx, the rest thr
     '<w:bidi/>', '<w:jc w:val="right"/>', '<w:widowControl w:val="0"/>', '<w:outlineLvl w:val="2"/>',
     '<w:top w:val="single" w:sz="4" w:space="1" w:color="FF0000"/>', '<w:bottom w:val="single" w:sz="6" w:space="1" w:color="auto"/>',
     '<w:shd w:val="clear" w:color="auto" w:fill="CCCCCC"/>',
-    '<w:spacing w:val="20"/>', '<w:kern w:val="16"/>', '<w:szCs w:val="24"/>', '<w:szCs w:val="30"/>', 'w:eastAsia="ja-JP"', '<w:lang ',
+    '<w:spacing w:val="20"/>', '<w:kern w:val="16"/>', '<w:bCs/>', '<w:iCs w:val="0"/>', '<w:szCs w:val="24"/>', '<w:szCs w:val="30"/>', 'w:eastAsia="ja-JP"', '<w:lang ',
     '<w:bdr w:val="single" w:sz="4" w:space="1" w:color="FF0000"/>', '<w:shd w:val="pct25" w:color="auto" w:fill="FFFF00"/>',
     'w:ascii="Arial"', 'w:hAnsi="Times New Roman"', 'w:eastAsia="MS Gothic"', 'w:cs="Tahoma"',
   ]) assert.ok(first.xml.includes(needle), needle + ' in ' + first.xml);
@@ -151,6 +151,7 @@ test('du4: a Rust refusal of a format value is an Error with code and path, and 
   await assert.rejects(Packer.toBuffer(bad), e => e.code === 'ValueOutOfRange' && e.path === '/sections/0/blocks/0/pPr/outlineLvl');
   const run = new Document({ sections: [{ children: [new Paragraph({ children: [new TextRun({ text: 'x', border: { style: 'single', size: 97 } })] })] }] });
   await assert.rejects(Packer.toBuffer(run), e => e.code === 'ValueOutOfRange' && e.path === '/sections/0/blocks/0/inlines/0/rPr/bdr/sz');
+});
 
 test('TOC links to the selected heading with dirty TOC and PAGEREF fields', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));

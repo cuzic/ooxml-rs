@@ -163,7 +163,7 @@ test('colours: with and without #, auto, invalid (values.ts:373-381)', () => {
 
 test('run formats (run/properties.ts:299-398)', () => {
   const rPr = o => body([new Paragraph({ children: [new TextRun({ text: 'x', ...o })] })])[0].inlines[0].rPr;
-  assert.deepEqual(rPr({ bold: true, italics: false, strike: true }), { b: true, i: false, strike: true });
+  assert.deepEqual(rPr({ bold: true, italics: false, strike: true }), { b: true, bCs: true, i: false, iCs: false, strike: true }); // run/properties.ts:313-323: bCs/iCs follow b/i, false included
   assert.deepEqual(rPr({ size: '12pt' }), { sz: 24, szCs: 24 }); // run/properties.ts:395-399: szCs follows size
   assert.deepEqual(rPr({ size: 24.9 }), { sz: 24, szCs: 24 });
   assert.deepEqual(rPr({ size: '10.25pt' }), { sz: 21, szCs: 21 }); // 20.5 half-points
@@ -187,7 +187,7 @@ test('text, children and break in a run (run.ts:200-249)', () => {
   assert.deepEqual(inl('plain'), [{ kind: 'run', text: 'plain' }]);
   // children wins over text (run.ts:247 `else if`)
   assert.deepEqual(inl({ text: 'ignored', children: ['a', new Tab(), 'b'], bold: true }), [
-    { kind: 'run', text: 'a', rPr: { b: true } }, { kind: 'tab' }, { kind: 'run', text: 'b', rPr: { b: true } },
+    { kind: 'run', text: 'a', rPr: { b: true, bCs: true } }, { kind: 'tab' }, { kind: 'run', text: 'b', rPr: { b: true, bCs: true } },
   ]);
   assert.deepEqual(inl({ text: 'x', break: 2 }), [{ kind: 'break', type: 'line' }, { kind: 'break', type: 'line' }, { kind: 'run', text: 'x' }]);
   assert.deepEqual(inl({ text: '' }), []); // an empty plan run is refused by Rust (du1 known difference)
@@ -202,7 +202,7 @@ test('paragraph: string, text, children (paragraph.ts:126-155)', () => {
   // `text` comes first, then `children`
   const b = body([new Paragraph({ text: 'a', children: [new TextRun('b'), new PageBreak(), new TextRun({ text: 'c', italics: true })] })]);
   assert.deepEqual(b[0].inlines, [
-    { kind: 'run', text: 'a' }, { kind: 'run', text: 'b' }, { kind: 'break', type: 'page' }, { kind: 'run', text: 'c', rPr: { i: true } },
+    { kind: 'run', text: 'a' }, { kind: 'run', text: 'b' }, { kind: 'break', type: 'page' }, { kind: 'run', text: 'c', rPr: { i: true, iCs: true } },
   ]);
   assert.deepEqual(body([new Paragraph({ text: '' })])[0].inlines, []); // `if (options.text)` is truthy-only
   refused(() => new Paragraph({ children: ['loose'] }), 'UNSUPPORTED_OPTION', 'children[0]');
@@ -326,7 +326,7 @@ test('m2: toPlan returns a deep copy', () => {
   const q = plan(d);
   assert.equal(q.sections[0].page.w, 11906);
   assert.equal(q.sections[0].page.margin.top, 1440);
-  assert.deepEqual(q.sections[0].blocks[0].inlines, [{ kind: 'run', text: 'x', rPr: { b: true } }]);
+  assert.deepEqual(q.sections[0].blocks[0].inlines, [{ kind: 'run', text: 'x', rPr: { b: true, bCs: true } }]);
   assert.equal(q.props.creator, 'Un-named');
 });
 
@@ -367,6 +367,8 @@ test('du4 run: characterSpacing and kern are truthy options (properties.ts:379-3
   assert.deepEqual(rPr({ kern: 16 }), { kern: 16 });
   assert.deepEqual(rPr({ kern: '8pt' }), { kern: 16 });
   assert.equal(rPr({ kern: 0 }), undefined);
+  refused(() => new TextRun({ text: 'x', kern: 0.5 }), 'INVALID_VALUE', 'kern'); // floors to 0: the plan range is 1..=3276
+  refused(() => new TextRun({ text: 'x', language: { value: 'en_US' } }), 'INVALID_VALUE', 'language.value');
   refused(() => new TextRun({ text: 'x', kern: -1 }), 'INVALID_VALUE', 'kern');
   refused(() => new TextRun({ text: 'x', kern: '-1pt' }), 'INVALID_VALUE', 'kern');
   refused(() => new TextRun({ text: 'x', characterSpacing: 'wide' }), 'INVALID_VALUE', 'characterSpacing');
@@ -488,6 +490,7 @@ test('du4 enums carry upstream values', () => {
   assert.equal(ShadingType.THIN_VERTICAL_STRIPE, 'thinVertStripe');
   assert.throws(() => { BorderStyle.SINGLE = 'x'; }, TypeError);
 
+});
 test('TOC switches and caches (src/file/table-of-contents/field-instruction.ts:55-103, table-of-contents.ts:75-146)', () => {
   const plan = toc => toPlan(new Document({ sections: [{ children: [toc] }] }), created);
   const block = toc => plan(toc).sections[0].blocks[0];

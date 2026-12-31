@@ -821,6 +821,12 @@
             "null"
           ]
         },
+        "bCs": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "bdr": {
           "anyOf": [
             {
@@ -871,6 +877,12 @@
           ]
         },
         "i": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "iCs": {
           "type": [
             "boolean",
             "null"

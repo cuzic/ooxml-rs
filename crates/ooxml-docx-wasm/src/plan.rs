@@ -318,7 +318,7 @@ impl Toc {
 }
 
 pub enum Block {
-    Paragraph(Paragraph),
+    Paragraph(Box<Paragraph>),
     Toc(Box<Toc>),
 }
 
@@ -456,7 +456,7 @@ impl<'de> Deserialize<'de> for Block {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         let (kind, value) = tagged(Value::deserialize(d)?, &["paragraph", "toc"])?;
         if kind == "toc" { return decode(value).map(Block::Toc); }
-        decode(value).map(Block::Paragraph)
+        decode(value).map(|p| Block::Paragraph(Box::new(p)))
     }
 }
 
@@ -480,7 +480,7 @@ mod schema_of_tagged {
     #[derive(JsonSchema)]
     #[serde(tag = "kind", rename_all = "camelCase")]
     #[allow(dead_code)]
-    enum BlockSchema { Paragraph(Paragraph), Toc(Box<Toc>) }
+    enum BlockSchema { Paragraph(Box<Paragraph>), Toc(Box<Toc>) }
 
     #[derive(JsonSchema)]
     #[serde(tag = "kind", rename_all = "camelCase")]
@@ -523,7 +523,11 @@ pub struct Tab {}
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct RPr {
     pub b: Option<bool>,
+    #[serde(rename = "bCs")]
+    pub b_cs: Option<bool>,
     pub i: Option<bool>,
+    #[serde(rename = "iCs")]
+    pub i_cs: Option<bool>,
     pub strike: Option<bool>,
     pub u: Option<Underline>,
     /// Six hex digits, or `auto`.
@@ -787,6 +791,8 @@ impl RPr {
         Ok(docx::RunFormat {
             bold: prop(self.b),
             italic: prop(self.i),
+            bold_cs: prop(self.b_cs),
+            italic_cs: prop(self.i_cs),
             strike: prop(self.strike),
             underline: prop(self.u.map(Underline::docx)),
             color: prop(self.color.as_deref().map(|c| color(c, &format!("{path}/color"))).transpose()?),
@@ -803,7 +809,6 @@ impl RPr {
             shading: prop(self.shd.as_ref().map(|s| shd(s, &format!("{path}/shd"))).transpose()?),
             size_cs: prop(self.sz_cs.and_then(|n| docx::HalfPoints::new(n.0 as u16))),
             vert_align: prop(self.vert_align.map(VertAlign::docx)),
-            ..Default::default()
         })
     }
 }

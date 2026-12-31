@@ -111,14 +111,20 @@ function runProperties(o, api) {
   if (smallCaps !== undefined) rPr.smallCaps = smallCaps;
   else if (caps !== undefined) rPr.caps = caps;
   if (o.doubleStrike !== undefined) rPr.dstrike = bool(o.doubleStrike, api, 'doubleStrike');
-  if (o.bold !== undefined) rPr.b = bool(o.bold, api, 'bold');
-  if (o.italics !== undefined) rPr.i = bool(o.italics, api, 'italics');
+  // run/properties.ts:313-323: bCs/iCs follow bold/italics (boldComplexScript/italicsComplexScript are not in the contract)
+  if (o.bold !== undefined) rPr.bCs = rPr.b = bool(o.bold, api, 'bold');
+  if (o.italics !== undefined) rPr.iCs = rPr.i = bool(o.italics, api, 'italics');
   if (o.strike !== undefined) rPr.strike = bool(o.strike, api, 'strike');
   if (o.color) rPr.color = hexColor(o.color, api, 'color'); // truthiness: run/properties.ts:365
   // run/properties.ts:379 (characterSpacing, truthy: 0 is not written; signed twips, formatting.ts:35-44)
   if (o.characterSpacing) rPr.spacing = twips(o.characterSpacing, api, 'characterSpacing', true);
   // run/properties.ts:381-387 (kern, truthy; half-points)
-  if (o.kern) rPr.kern = halfPoints(o.kern, api, 'kern');
+  // Known difference: a kern that floors to 0 (0.5) is refused; upstream writes w:kern 0 and the plan range is 1..=3276.
+  if (o.kern) {
+    const kern = halfPoints(o.kern, api, 'kern');
+    check(kern > 0, api, 'kern', o.kern);
+    rPr.kern = kern;
+  }
   if (o.size !== undefined) rPr.sz = halfPoints(o.size, api, 'size');
   // run/properties.ts:395-399: szCs is `size` unless sizeComplexScript is a value, and `false` or 0 writes none (truthy)
   if (o.sizeComplexScript === undefined || o.sizeComplexScript === true) {
@@ -134,7 +140,7 @@ function runProperties(o, api) {
     const l = options(api, o.language, 'TextRun.language', 'language.');
     const lang = {};
     for (const [from, to] of [['value', 'val'], ['eastAsia', 'eastAsia'], ['bidirectional', 'bidi']]) {
-      if (l[from] !== undefined) lang[to] = check(typeof l[from] === 'string', api, 'language.' + from, l[from]);
+      if (l[from] !== undefined) lang[to] = check(typeof l[from] === 'string' && /^[A-Za-z0-9-]+$/.test(l[from]), api, 'language.' + from, l[from]); // the plan takes letters, digits and hyphens only
     }
     // Known difference: upstream writes an empty w:lang; the plan has no such element.
     if (Object.keys(lang).length) rPr.lang = lang;
