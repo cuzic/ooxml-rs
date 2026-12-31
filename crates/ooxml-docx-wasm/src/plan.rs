@@ -1062,7 +1062,7 @@ impl Paragraph {
         let mut items = Vec::with_capacity(self.inlines.len());
         flatten(&self.inlines, path, names, &mut items)?;
         let format = self.p_pr.as_ref().map(|p| p.format(&format!("{path}/pPr"))).transpose()?;
-        let mut paragraph = docx::NewParagraph { style: self.style.clone(), format: format.unwrap_or_default(), runs: Vec::new() };
+        let mut paragraph = docx::NewParagraph { style: self.style.clone(), format: format.unwrap_or_default(), runs: Vec::new(), list: None };
         if items.iter().all(|i| matches!(i, Item::Run(..))) {
             paragraph.runs = items.into_iter().map(|i| match i { Item::Run(r, _) => r, _ => unreachable!() }).collect();
             return Ok((paragraph, None));

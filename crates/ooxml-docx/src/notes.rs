@@ -241,6 +241,11 @@ impl Document {
         input: NoteInput<'_>,
         endnote: bool,
     ) -> Result<NoteId> {
+        if let NoteInput::Blocks(blocks) = &input
+            && blocks.iter().any(|b| b.list.is_some())
+        {
+            return Err(Error::InvalidValue { what: "list", value: "numbering is written only by append_paragraphs".into() });
+        }
         self.write_gate_for(Operation::Structure)?;
         let para = at.para();
         self.check_structure_neighbour(para)?;
