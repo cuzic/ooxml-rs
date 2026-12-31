@@ -544,6 +544,26 @@ mod tests {
         assert!(numbering.contains(r#"w:abstractNumId="1""#) && numbering.contains(r#"<w:numFmt w:val="decimal"/>"#));
     }
 
+    /// m3 of PR #913: only the blank's own list is reused, and only for its reference name and the
+    /// single level-0 override. A different name, or other overrides, get fresh ids.
+    #[test]
+    fn blank_bullet_is_reused_only_for_its_name_and_overrides() {
+        let list_id = |name: &str, overrides: Value| {
+            let text = bullet_plan(name, overrides, json!([numbered("x")]), None);
+            let (a, b) = (build_with(None, &text, true).unwrap(), build_with(None, &text, false).unwrap());
+            assert_eq!(a, b);
+            let xml = part(&a, "word/document.xml");
+            let after = &xml[xml.find("<w:numId w:val=\"").unwrap() + 16..];
+            let id = after[..after.find('"').unwrap()].to_owned();
+            (id, part(&a, "word/numbering.xml").matches("<w:abstractNum ").count())
+        };
+        assert_eq!(list_id("default-bullet-numbering", json!([[0, 1]])), ("1".into(), 1));
+        assert_ne!(list_id("other-name", json!([[0, 1]])).0, "1");
+        assert_eq!(list_id("other-name", json!([[0, 1]])).1, 2);
+        assert_ne!(list_id("default-bullet-numbering", json!([[0, 2]])).0, "1");
+        assert_ne!(list_id("default-bullet-numbering", json!([])).0, "1");
+    }
+
     /// B1 and M1 (PR #863): the batch and the one-by-one path write the same bytes and refuse at
     /// the same path with the same code, for a blank base and for bases the batch cannot place into.
     #[test]
