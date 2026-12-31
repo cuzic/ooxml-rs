@@ -281,7 +281,7 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     if base.is_some() && plan.styles.is_some() {
         return Err(error("UnsupportedInUnit", "/styles", "styles require a blank document"));
     }
-    let prepared = prepare(&plan)?;
+    let mut prepared = prepare(&plan)?;
     let mut doc = at(Document::from_bytes(Arc::<[u8]>::from(base.unwrap_or(BLANK))), "/base")?;
     if let Some(styles) = &plan.styles {
         apply_styles(&mut doc, styles)?;
@@ -305,6 +305,8 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     }
 
     let nums = write_numbering(&mut doc, &plan)?;
+    // Resolved before any paragraph is written; the batch writes each `numPr` with its paragraph.
+    set_lists(&mut prepared, section, &plan, &nums)?;
     let assigned = plan.props.assigned();
     for (key, value) in &assigned {
         at(doc.set_core_text_property(key, value), &format!("/props/{}", key))?;
@@ -325,7 +327,6 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     // names the item and step that refuse, so no replay is needed to find the path. A base the
     // batch cannot place into (alternate content in the body, a section break at its end) takes
     // the one-by-one loop, which is quadratic but never writes twice.
-    let first = doc.paragraph_count();
     if batch && doc.can_append_paragraphs() {
         let items: Vec<_> = prepared.paragraphs.iter().map(|(_, style, p)| docx::NewParagraph { style: style.clone(), ..p.clone() }).collect();
         if let Err(e) = doc.append_paragraphs_at(&items) {
@@ -341,22 +342,6 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
         }
     } else {
         append_one_by_one(&mut doc, &prepared.paragraphs)?;
-    }
-    // `k` counts paragraphs only: a TOC block is not a body paragraph here.
-    let mut k = 0;
-    for (i, block) in section.blocks.iter().enumerate() {
-        let plan::Block::Paragraph(p) = block else { continue };
-        if let Some(n) = p.p_pr.as_ref().and_then(|p| p.numbering.as_ref()) {
-            let path = format!("/sections/0/blocks/{i}/pPr/numbering");
-            let id = nums.get(n.num).ok_or_else(|| error("InvalidPlan", &format!("{path}/num"), "unknown list"))?;
-            let levels = &plan.abstract_nums[plan.nums[n.num].definition].levels;
-            if !levels.iter().any(|l| l.ilvl.0 == n.ilvl.0) {
-                return Err(error("InvalidPlan", &format!("{path}/ilvl"), "undefined level"));
-            }
-            let para = doc.paragraph(first + k).expect("just appended").para_ref();
-            at(doc.apply_list(para, *id, n.ilvl.0 as u8), &path)?;
-        }
-        k += 1;
     }
     // G10 scans the finished body. Keep the next paragraph as the anchor across
     // adjacent TOCs, accounting for any SDT paragraphs added to the index.
@@ -376,6 +361,22 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
         at(doc.insert_table_of_contents(place, &spec), &path)?;
     }
     at(doc.to_bytes(), "")
+}
+
+/// Checks each numbered paragraph against its list and stores `(numId, level)` in its
+/// `NewParagraph`, so both append paths write it (M1 of PR #913: one re-index, not one per paragraph).
+fn set_lists(prepared: &mut Prepared, section: &plan::Section, plan: &Plan, nums: &[docx::NumId]) -> Result<()> {
+    let paragraphs = section.blocks.iter().filter_map(|b| match b { plan::Block::Paragraph(p) => Some(p), plan::Block::Toc(_) => None });
+    for ((path, _, new), p) in prepared.paragraphs.iter_mut().zip(paragraphs) {
+        let Some(n) = p.p_pr.as_ref().and_then(|p| p.numbering.as_ref()) else { continue };
+        let path = format!("{path}/pPr/numbering");
+        let id = nums.get(n.num).ok_or_else(|| error("InvalidPlan", &format!("{path}/num"), "unknown list"))?;
+        if !plan.abstract_nums[plan.nums[n.num].definition].levels.iter().any(|l| l.ilvl.0 == n.ilvl.0) {
+            return Err(error("InvalidPlan", &format!("{path}/ilvl"), "undefined level"));
+        }
+        new.list = Some((*id, n.ilvl.0 as u8));
+    }
+    Ok(())
 }
 
 // The normalized blank already contains this exact list (abstractNumId 1, numId 1).
@@ -445,6 +446,9 @@ fn append_one_by_one(doc: &mut Document, paragraphs: &[(String, Option<String>, 
         at(doc.format_paragraph(p, &paragraph.format), &format!("{path}/pPr"))?;
         if !paragraph.runs.is_empty() {
             at(doc.insert_runs(RunPosition::EndOf(p), &paragraph.runs), &format!("{path}/inlines"))?;
+        }
+        if let Some((num, level)) = paragraph.list {
+            at(doc.apply_list(p, num, level), &format!("{path}/pPr/numbering"))?;
         }
     }
     Ok(())
@@ -536,6 +540,28 @@ mod tests {
             s
         };
         assert_eq!(xml.matches("<w:t>t0</w:t>").count(), 1, "{xml}");
+    }
+
+    /// M1 of PR #913: numbered paragraphs ride the one-re-index batch (dg15). The work is counted,
+    /// not timed: 10 and 1000 numbered paragraphs walk the story the same number of times, and the
+    /// one-by-one reference path (a re-index per `apply_list`) does not.
+    #[test]
+    fn numbered_build_walks_the_story_a_constant_number_of_times() {
+        let numbered = |n: usize| {
+            let mut p: Value = serde_json::from_str(&plan(Value::Array((0..n).map(|_| json!({"kind":"paragraph","pPr":{"numbering":{"num":0,"ilvl":0}},"inlines":[]})).collect()))).unwrap();
+            p["abstractNums"] = json!([{"ref":"a","levels":[{"ilvl":0,"fmt":"decimal","text":"%1.","start":1,"jc":"left"}]}]);
+            p["nums"] = json!([{"abstract":0,"startOverrides":[[0,1]]}]);
+            p.to_string()
+        };
+        let walks = |n: usize, batch: bool| {
+            let text = numbered(n);
+            let before = docx::reindex_count();
+            build_with(None, &text, batch).unwrap();
+            docx::reindex_count() - before
+        };
+        assert_eq!(walks(1000, true), walks(10, true));
+        let slow = walks(1000, false);
+        assert!(slow >= 1000, "the reference path re-indexes per paragraph, got {slow}");
     }
 
     /// #859: 4 times the plan must not take 16 times as long. The best of three runs per size, and a

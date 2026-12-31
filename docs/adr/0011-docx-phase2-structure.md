@@ -1323,4 +1323,4 @@ and a body that ends inside an open revision range (`customXmlInsRangeStart`, `m
 is read once per batch. `insert_paragraph_with`, `add_footnote_blocks` and `add_endnote_blocks` do
 not write `list`: `Some` is refused with `InvalidValue { what: "list" }` before any change.
 The nesting-depth check of the one-by-one path cannot trigger at the body (no API lowers the limit), so the batch has none. `NewParagraph` literals without `..Default::default()` must add
-`list: None`. The wasm crate still calls `apply_list` per paragraph; switching it over is a follow-up.
+`list: None`. The wasm crate writes numbered plan paragraphs through this field (ADR-0038 du6, PR #913).
