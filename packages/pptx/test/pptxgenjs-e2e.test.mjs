@@ -871,3 +871,17 @@ test('M2 autoPage writes the repeated headers and body rows to the expected slid
   assert.deepEqual(slides.map(slide => Array.from(slide.asText().matchAll(/<a:tr\b[^>]*>(.*?)<\/a:tr>/gs),
     ([, row]) => row.match(/<a:t>(.*?)<\/a:t>/s)?.[1])), ['ABC', 'ABDE', 'ABFG', 'ABH'].map(s => [...s]));
 });
+
+test('autoPage validates numeric run links against the completed deck', async () => {
+  const source = new PptxGenJS();
+  source.addSlide();
+  const base = await source.write('uint8array');
+  const copy = Uint8Array.from(base);
+  const deck = await PptxGenJS.load(base);
+  deck.addSlide().addTable([[{ text: [
+    { text: 42, options: { hyperlink: { slide: 99 } } },
+  ] }]], { autoPage: true });
+  await assert.rejects(deck.write(), { code: 'BUILD', rustCode: 'LinkSlideNotFound',
+    path: '/slides/0/objects/0/rows/0/cells/0/paragraphs/0/runs/0/link/slide' });
+  assert.deepEqual(base, copy);
+});

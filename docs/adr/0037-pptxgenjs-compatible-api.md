@@ -1696,3 +1696,9 @@ an extra row, its height falls back to numeric conversion of the array
 (src/gen-objects.ts:981-982, src/gen-xml.ts:259-268). A single value
 therefore repeats. For multiple values the conversion yields NaN and
 the facade uses its existing zero-height default.
+
+M2 unit 3 skips numeric rich-text runs in line estimates
+(src/gen-tables.ts:80). The facade appends their explicit hyperlinks
+as empty runs to the cell's final fragment so completed-deck validation
+can report `LinkSlideNotFound` without changing page breaks.
+No plan fields or refusal codes change.

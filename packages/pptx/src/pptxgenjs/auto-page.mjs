@@ -164,6 +164,17 @@ export function tablePages(rows, input, size) {
       else if (line === undefined && !fragment[i].text.length) fragment[i].text.push({ text: '' });
       if (i === row.length - 1) used += height;
     }
+    // src/gen-tables.ts:80 skips numeric runs when estimating lines.
+    // Keep their links for completed-deck validation only after splitting,
+    // so even an otherwise empty fragment cannot create another page.
+    for (const [i, cell] of row.entries()) {
+      if (!Array.isArray(cell.text)) continue;
+      for (const run of cell.text) {
+        if (typeof run.text === 'number' && run.options?.hyperlink !== undefined) {
+          fragment[i].text.push({ text: '', options: { hyperlink: run.options.hyperlink } });
+        }
+      }
+    }
     page.push(fragment);
   }
 

@@ -2718,3 +2718,19 @@ test('autoPage counts an empty run array in the last column as one line', async 
   pres.addSlide().addTable(rows, { ...pageOpts, colW: [1, 1] });
   assert.deepEqual((await plan()).slides.map(pageRows), [['A', 'B', 'C'], ['D', 'E', 'F'], ['G']]);
 });
+
+test('autoPage preserves numeric run links without charging extra lines', async () => {
+  const { pres, plan } = fixture();
+  const rows = [...'ABCDEFG'].map(label => [{ text: [
+    { text: label }, { text: 42, options: { hyperlink: { slide: 3 } } },
+  ] }]);
+  pres.addSlide().addTable(rows, pageOpts);
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(pageRows), [['A', 'B', 'C'], ['D', 'E', 'F'], ['G']]);
+  for (const slide of slides) {
+    for (const row of slide.objects[0].rows) {
+      const runs = row.cells[0].paragraphs.flatMap(p => p.runs);
+      assert.deepEqual(runs.map(r => r.link?.slide), [undefined, 3]);
+    }
+  }
+});
