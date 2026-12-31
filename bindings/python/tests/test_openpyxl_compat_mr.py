@@ -357,3 +357,20 @@ def test_delete_cols_leaves_no_stale_rows():
         ws["B3"] = 1
         got.append(ws.dimensions)
     assert got[0] == got[1]
+
+
+def test_touch_scans_only_rectangles_below_the_current_row(monkeypatch):  # #914: cost per touch is independent of the rectangles above
+    from ooxml_rs.openpyxl import _core
+
+    seen = []
+    real = _core._new_cells_last_row
+    monkeypatch.setattr(_core, "_new_cells_last_row", lambda touched, *a: (seen.append(len(touched)), real(touched, *a))[1])
+    ws = Workbook().active
+    ws["A1"] = 1
+    ws.move_range("A1", rows=500)
+    for r in range(1, 400):
+        for c in range(1, 4):
+            ws.cell(r, c).value
+    assert len(ws._touched) > 1000 and seen
+    assert max(seen) <= 2, max(seen)
+    assert len(ws._high) <= 2

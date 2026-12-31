@@ -496,7 +496,7 @@ def _new_cells_last_row(touched, r1, c1, r2, c2):
 @_guarded
 class Worksheet:
     __slots__ = (
-        "_wb", "_name", "_dead", "_sgen", "_touched", "_tx", "_current_row", "_cache", "_rich", "__weakref__",
+        "_wb", "_name", "_dead", "_sgen", "_touched", "_tx", "_high", "_current_row", "_cache", "_rich", "__weakref__",
     )
 
     def __init__(self, wb, name):
@@ -507,6 +507,7 @@ class Worksheet:
         s(self, "_sgen", 0)  # structure generation (StaleCell)
         s(self, "_touched", [])  # (r1, c1, r2, c2) rectangles handed out as Cells (upstream creates them)
         s(self, "_tx", None)  # their bounding extent, kept incrementally
+        s(self, "_high", [])  # the rectangles of _touched below _current_row (all that a touch must scan; may hold stale ones)
         s(self, "_cache", {})
         s(self, "_rich", {})  # ADR-0039 M3 RT: (row, col) -> the CellRichText the script assigned
         # upstream's loader sets _current_row to the last stored row
@@ -533,11 +534,16 @@ class Worksheet:
         if t and t[-1] == (r1, c1, r2, c2):
             return
         s = object.__setattr__
-        if r2 > self._current_row:
+        cr, hi = self._current_row, self._high
+        if hi:
+            hi[:] = [h for h in hi if h[2] > cr]
+        if r2 > cr:
             # a cell a move put below the current row exists already: touching it creates nothing (as upstream)
-            top = _new_cells_last_row(t, r1, c1, r2, c2) if x and x[2] > self._current_row else r2
-            s(self, "_current_row", max(self._current_row, top))
+            top = _new_cells_last_row(hi, max(r1, cr + 1), c1, r2, c2) if x and x[2] > cr else r2
+            s(self, "_current_row", max(cr, top))
         t.append((r1, c1, r2, c2))
+        if r2 > self._current_row:
+            hi.append((r1, c1, r2, c2))
         s(self, "_tx", (r1, c1, r2, c2) if x is None else (min(x[0], r1), min(x[1], c1), max(x[2], r2), max(x[3], c2)))
 
     def _extent(self):
@@ -873,6 +879,7 @@ class Worksheet:
             if axis == 0:  # upstream: _current_row = max_row (1 when empty) after insert; 0 after delete of all cells
                 ext = self._extent()
                 s(self, "_current_row", ext[2] if ext else (1 if ins else 0))
+            s(self, "_high", [t for t in self._touched if t[2] > self._current_row])
 
     def insert_rows(self, idx, amount=1):
         self._structural("insert_rows", idx, amount, 0)
@@ -921,6 +928,7 @@ class Worksheet:
             new.append((r1 + rows, c1 + cols, r2 + rows, c2 + cols))
             self._touched[:] = new
             s(self, "_tx", (min(t[0] for t in new), min(t[1] for t in new), max(t[2] for t in new), max(t[3] for t in new)))
+            s(self, "_high", [t for t in new if t[2] > self._current_row])
 
     # ADR-0039 M2 L: page setup (upstream's constants, as strings)
     PAPERSIZE_LETTER = '1'
