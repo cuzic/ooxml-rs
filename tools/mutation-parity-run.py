@@ -10,7 +10,10 @@ import os, signal, subprocess, sys, time
 binp, mutant, pr, limit, threads, work = sys.argv[1:7]
 skiplog = os.path.join(work, "skips.log")
 open(skiplog, "w").close()
-env = dict(os.environ, OOXML_MUTANT=mutant, OOXML_MUTANT_SKIPLOG=skiplog)
+# as tools/mutation-parity-src.sh: a fixed PROPTEST_RNG_SEED, and the crate directory as the cwd (as `cargo test`
+# does), so the committed proptest-regressions replay and the mutant draws the baseline's cases
+env = dict(os.environ, OOXML_MUTANT=mutant, OOXML_MUTANT_SKIPLOG=skiplog, PROPTEST_RNG_SEED=os.environ.get("MP_PROPTEST_SEED", "1"))
+crate = "crates/ooxml-xlsx-oracles" if os.path.basename(binp).startswith("ooxml_xlsx_oracles") else "crates/ooxml-xlsx"
 # #739 step 7: the test code decides what PR mode is. OOXML_FULL_ORACLES unset = PR (1/4 case counts, the
 # generator-stream tests skip themselves); =1 = FULL (default counts, nothing skips). Inherited limits are dropped.
 for k in ("OOXML_J0_CASES", "OOXML_J1_CASES", "OOXML_J2_CASES", "OOXML_J2B_CASES", "OOXML_J3_CASES", "OOXML_J3C_CASES", "OOXML_FULL_ORACLES"):
@@ -18,7 +21,7 @@ for k in ("OOXML_J0_CASES", "OOXML_J1_CASES", "OOXML_J2_CASES", "OOXML_J2B_CASES
 if pr != "1":
     env["OOXML_FULL_ORACLES"] = "1"
 t0 = time.time()
-p = subprocess.Popen(["tools/heavy.sh", binp, f"--test-threads={threads}"], env=env, stdout=subprocess.PIPE,
+p = subprocess.Popen([os.path.abspath("tools/heavy.sh"), os.path.abspath(binp), f"--test-threads={threads}"], cwd=crate, env=env, stdout=subprocess.PIPE,
                      stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
 killed = 0
 failed_any = False

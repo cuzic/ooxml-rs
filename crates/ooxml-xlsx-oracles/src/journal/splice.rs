@@ -139,6 +139,7 @@ fn a_splice_is_one_logged_op_of_up_to_three_steps() {
         panic!("a splice is one logged op");
     };
     assert_eq!(steps.len(), 3);
+    assert_eq!(super::barrier::barrier_seqs(&j), vec![1], "the two steps key `Key::Barrier(seq)` once");
     assert!(matches!(&steps[0], SpliceStep::Structural { step, .. } if step.ts_kind() == StepKind::Delete && step.ts_count() == 1));
     assert!(matches!(&steps[1], SpliceStep::Structural { step, .. } if step.ts_kind() == StepKind::Insert && step.ts_count() == 2));
     assert!(matches!(&steps[2], SpliceStep::Write { cells, applied: true } if cells.len() == 3));

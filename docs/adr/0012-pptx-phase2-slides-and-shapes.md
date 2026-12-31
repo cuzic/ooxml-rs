@@ -184,7 +184,10 @@
   `SlideMut::add_picture_with_options(rect, bytes, PictureOptions)`
   accepts an optional SVG, a `PictureCrop` in thousandths of a percent
   and `PictureGeometry::{Rect, RoundRect, Ellipse}`. Rect is the default.
-  PptxGenJS 4.0.1 uses Ellipse for rounding. Crop edges are unsigned.
+  PptxGenJS 4.0.1 uses Ellipse for rounding. As of ADR-0037 M1 unit 18,
+  all four public `PictureCrop` fields change from `u32` to `i32`
+  (the integer range of ST_Percentage). Negative values extend the
+  corresponding edge. The sum includes the signs of both edges.
   Each opposing pair must sum to less than 100000 or the operation
   returns `ValueOutOfRange`.
   Invalid UTF-8/XML, a non-SVG root, DTDs, stylesheet processing
