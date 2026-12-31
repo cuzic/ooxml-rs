@@ -126,7 +126,8 @@ pub const MAX_MEDIA_BYTES: i64 = 64 * 1024 * 1024;
 #[serde(deny_unknown_fields)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct MediaRef {
-    pub len: Number<1, MAX_MEDIA_BYTES>,
+    /// Above `MAX_MEDIA_BYTES` is `PlanTooLarge` (`split_media`), not a field error.
+    pub len: Number<1, { u32::MAX as i64 }>,
 }
 
 /// OOXML ST_PositiveCoordinate upper bound (what `insert_image` accepts).

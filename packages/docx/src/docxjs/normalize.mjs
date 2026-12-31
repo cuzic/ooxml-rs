@@ -342,10 +342,14 @@ function mediaOf(blocks) {
 }
 const imagePlan = ({ data, ...image }, media) => ({ ...image, media: media.get(data) });
 
+const MAX_MEDIA_TOTAL = 64 * 1024 * 1024; // plan.rs MAX_MEDIA_BYTES
+
 // The media bytes `toPlan` lists, back to back (one buffer crosses into Wasm).
 export function toMedia(doc) {
   const { section } = recordOf(doc, 'Document');
   const parts = [...mediaOf(section.blocks).media.keys()];
+  // Over the limit, copy nothing: Rust refuses the listed lengths first (PlanTooLarge).
+  if (parts.reduce((n, p) => n + p.length, 0) > MAX_MEDIA_TOTAL) return new Uint8Array(0);
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   parts.reduce((at, p) => (out.set(p, at), at + p.length), 0);
   return out;

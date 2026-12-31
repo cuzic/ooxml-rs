@@ -419,7 +419,8 @@
       "type": "object",
       "properties": {
         "len": {
-          "$ref": "#/$defs/Number_1_67108864"
+          "description": "Above `MAX_MEDIA_BYTES` is `PlanTooLarge` (`split_media`), not a field error.",
+          "$ref": "#/$defs/Number_1_4294967295"
         }
       },
       "additionalProperties": false,
@@ -452,9 +453,9 @@
       "maximum": 3276,
       "minimum": 1
     },
-    "Number_1_67108864": {
+    "Number_1_4294967295": {
       "type": "integer",
-      "maximum": 67108864,
+      "maximum": 4294967295,
       "minimum": 1
     },
     "Number_m2147483648_2147483647": {

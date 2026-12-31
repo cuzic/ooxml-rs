@@ -473,7 +473,7 @@ fn image_refusals() {
     refused_media(&with_media(json!([image(json!({"type":"jpg"}))]), &[PNG.len()]), PNG, "MediaKindMismatch", &format!("{at}/type"));
     refused_media(&with_media(json!([image(json!({"media":1}))]), &[PNG.len()]), PNG, "DanglingReference", &format!("{at}/media"));
     refused_media(&ok, &PNG[1..], "InvalidPlan", "/media");
-    refused_media(&with_media(json!([image(json!({}))]), &[64 * 1024 * 1024 + 1]), PNG, "ValueOutOfRange", "/media/0/len");
+    refused_media(&with_media(json!([image(json!({}))]), &[64 * 1024 * 1024 + 1]), PNG, "PlanTooLarge", "/media");
     refused_media(&with_media(json!([image(json!({}))]), &[40 << 20, 40 << 20]), PNG, "PlanTooLarge", "/media");
     refused_media(&with_media(json!([image(json!({"cx":0}))]), &[PNG.len()]), PNG, "ValueOutOfRange", &format!("{at}/cx"));
     refused_media(&with_media(json!([image(json!({"floating":{}}))]), &[PNG.len()]), PNG, "UnsupportedInUnit", &format!("{at}/floating"));

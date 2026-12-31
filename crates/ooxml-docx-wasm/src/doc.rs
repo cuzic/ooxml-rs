@@ -178,7 +178,7 @@ enum Step<'a> {
 /// The plan's media, cut out of the buffer that follows the plan.
 fn split_media<'a>(plan: &Plan, media: &'a [u8]) -> Result<Vec<&'a [u8]>> {
     let total: i64 = plan.media.iter().map(|m| m.len.0).sum();
-    if total > plan::MAX_MEDIA_BYTES {
+    if total > plan::MAX_MEDIA_BYTES || plan.media.iter().any(|m| m.len.0 > plan::MAX_MEDIA_BYTES) {
         return Err(error("PlanTooLarge", "/media", "media exceed 64 MiB"));
     }
     if usize::try_from(total).ok() != Some(media.len()) {
