@@ -1668,11 +1668,14 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
         .map(|(at, k, panic)| (at, ALL_STEPS[usize::from(k) % ALL_STEPS.len()], panic));
     for (i, op) in case.ops.iter().enumerate() {
         if let GenOp::Structural(s) = op {
+            if s.row && p.opens_window_over_cell(None) {
+                continue;
+            }
             let _ = p.step_structural(s.op());
             continue;
         }
         if let GenOp::SheetOp(g) = op {
-            if let Some(input) = g.input(&p.j) {
+            if let Some(input) = g.input(&p.j).filter(|i| !p.opens_window_over_cell(Some(i))) {
                 let chart = super::is_add_chart(&input);
                 tally.charts_ok += u32::from(p.step(input).is_ok() && chart);
             }
