@@ -314,3 +314,36 @@ fn svg_role_excludes_backgrounds() {
         refuse(p, &blob, "UnsupportedImage", "/slides/0/background/image/media");
     }
 }
+
+// PR #903 M1: pictures and backgrounds on a defined layout take the same SVG paths.
+fn layout_plan(media: &[(&str, &[u8])], layout: Value) -> (Value, Vec<u8>) {
+    let (mut p, blob) = plan(media, json!({"objects":[]}));
+    p["layouts"] = json!([layout]);
+    p["slides"][0]["layout"] = json!({"defined":0});
+    (p, blob)
+}
+
+#[test]
+fn layout_svg_picture_is_written_and_refused() {
+    let png = png();
+    let mut pic = svg_picture(0, 1);
+    pic["crop"] = json!({"l":1000,"t":0,"r":0,"b":0});
+    pic["rounding"] = json!(true);
+    let layout = json!({"name":"L","placeholders":[],"objects":[pic]});
+    let (p, blob) = layout_plan(&[("svg", SVG), ("png", &png)], layout.clone());
+    let out = build_with_media(None, &p.to_string(), None, &blob).unwrap();
+    let part = json!(inspect(&out).unwrap())["masters"][0]["layouts"][11]["part"].as_str().unwrap().to_owned();
+    let xml = xml(out, part.trim_start_matches('/'));
+    for token in ["<a:srcRect l=\"1000\"", "<asvg:svgBlip", "prst=\"ellipse\""] {
+        assert!(xml.contains(token), "{token}: {xml}");
+    }
+    let bad: &[u8] = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>1</script></svg>";
+    let (p, blob) = layout_plan(&[("svg", bad), ("png", &png)], layout);
+    refuse(p, &blob, "UnsupportedImage", "/layouts/0/objects/0/svg");
+}
+
+#[test]
+fn layout_svg_background_is_refused() {
+    let (p, blob) = layout_plan(&[("svg", SVG)], json!({"name":"L","placeholders":[],"objects":[],"background":{"image":{"media":0}}}));
+    refuse(p, &blob, "UnsupportedImage", "/layouts/0/background/image/media");
+}

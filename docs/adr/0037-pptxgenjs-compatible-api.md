@@ -1594,6 +1594,16 @@ Unit 10 refused these; this unit supports them (owner decision 2026-12-30: SVG f
   Matching ratios need no padding and remain supported.
   (2) A DOM shim in Node rasterizes like a browser.
   (3) Upstream's `rounding` and `sizing` on a placeholder image are out of scope (`placeholder` stays refused).
+- **Layouts** (PR #903 review M1): `LayoutMut::add_picture_with_options(rect, bytes, PictureOptions)` is new public API in ooxml-pptx
+  (same options and refusals as `SlideMut::add_picture_with_options`; `PictureOptions`, `PictureCrop`, `PictureGeometry` are the ADR-0012 §4 types).
+  The wasm builder uses it for pictures in `layouts[i].objects` (svg, crop, rounding as on slides; a refused SVG is `UnsupportedImage` at
+  `/layouts/i/objects/j/svg`). A layout background SVG is refused: `UnsupportedImage` at `/layouts/i/background/image/media`
+  (as slide backgrounds). Both have `Err => no output, base unchanged` tests.
+- **More known differences** (PR #903 review): (4) m1: for a path-sourced SVG upstream leaves the SVG bytes in the `.png` part
+  (`src/gen-media.ts:139` only applies to `data`); ours always writes a PNG fallback (IMG_BROKEN or rasterized). (5) n1: the rasterization
+  refuses a zero width or a zero height; upstream refuses only when `width + height === 0` (`src/gen-media.ts:166`).
+  (6) m2: when rounded opposite crop edges total 100000 or more, `addImage` throws `INVALID_VALUE` at `sizing` at call time (upstream writes the invalid `srcRect`).
+  Crop percentages use upstream's order of operations, `Math.round(1e5 * (l / w))` (M2).
 - **SVG reference policy** (review round fix): Rust refuses an `href`/`src` that starts with `data:` (`UnsupportedImage` at `…/svg`)
   before calling ooxml-pptx, which alone accepts it (§2). ooxml-pptx still refuses a same-document `#fragment` href and `url(#id)`,
   which §2 permits: a known difference that is stricter than §2 (fail closed). Unit 12 retains the public ooxml-pptx validator’s stricter behavior.

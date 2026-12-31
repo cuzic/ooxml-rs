@@ -2083,8 +2083,17 @@ test('addImage sizing and rounding', async () => {
   fail('INVALID_VALUE', 'sizing.x', { sizing: { type: 'crop', x: -1, w: 1, h: 1 } });
   fail('UNSUPPORTED_OPTION', 'sizing.z', { sizing: { type: 'cover', z: 1 } });
   fail('INVALID_VALUE', 'sizing', { sizing: [] });
+  // Opposite edges reaching 100000 are refused at call time (a 1 x 1 inch image in a 1 EMU box).
+  fail('INVALID_VALUE', 'sizing', { w: 1, h: 1, sizing: { type: 'cover', w: 1e-6, h: 1 } });
   fail('INVALID_VALUE', 'rounding', { rounding: 'yes' });
   assert.equal(JSON.stringify((await last()).plan), before);
+});
+
+// PR #903 M2: Math.round(1e5 * (l / w)), not Math.round(1e5 * l / w).
+test('addImage crop rounds like upstream', async () => {
+  const { pres, last } = mediaFixture();
+  pres.addSlide().addImage({ data: png, w: 3.2, h: 1, sizing: { type: 'crop', x: 0.23, y: 0, w: 1, h: 1 } });
+  assert.equal((await last()).plan.slides[0].objects[0].crop.l, 7187);
 });
 
 // src/gen-objects.ts:419-433,462-486; src/gen-media.ts:136-190; src/core-enums.ts:767.

@@ -693,6 +693,21 @@ test('defineSlideMaster creates a layout on blank and loaded decks', async () =>
   }
 });
 
+// PR #903 M1: SVG, crop and rounding on a layout image; an SVG Rust refuses leaves no output.
+test('defineSlideMaster image accepts svg, sizing and rounding', async () => {
+  const svg = 'image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>').toString('base64');
+  const deck = new PptxGenJS();
+  deck.defineSlideMaster({ title: 'Vec', objects: [{ image: { data: svg, x: 1, y: 1, w: 2, h: 1, rounding: true, sizing: { type: 'cover', w: 1, h: 1 } } }] });
+  deck.addSlide({ masterName: 'Vec' });
+  const layout = zipParts(await deck.write('uint8array')).get('ppt/slideLayouts/slideLayout12.xml').toString();
+  for (const token of ['<asvg:svgBlip', 'prst="ellipse"', '<a:srcRect l="25000" t="0" r="25000" b="0"']) assert.ok(layout.includes(token), token);
+  const bad = new PptxGenJS();
+  const evil = 'image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>').toString('base64');
+  bad.defineSlideMaster({ title: 'Bad', objects: [{ image: { data: evil } }] });
+  bad.addSlide({ masterName: 'Bad' });
+  await assert.rejects(bad.write('uint8array'), e => e instanceof PptxGenJSCompatError && e.rustCode === 'UnsupportedImage');
+});
+
 test('defineSlideMaster inherits, overrides and clears slide numbers independently', async () => {
   const pres = new PptxGenJS();
   pres.defineSlideMaster({ title: 'Numbered', slideNumber: { color: '123456' } });

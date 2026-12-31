@@ -287,7 +287,7 @@ function sizing(input, rect, size) {
   const box = { cx: part(s.w, size.cx, 'w') ?? rect.cx, cy: part(s.h, size.cy, 'h') ?? rect.cy };
   const [boxX, boxY] = [part(s.x, size.cx, 'x') ?? 0, part(s.y, size.cy, 'y') ?? 0];
   const img = { w: rect.cx, h: rect.cy }, dim = { w: box.cx, h: box.cy, x: boxX, y: boxY };
-  const pct = (a, b) => Math.round(1e5 * a / b);
+  const pct = (a, b) => Math.round(1e5 * (a / b)); // gen-xml.ts:72-75 order of operations
   let l, t, r, b;
   if (s.type === 'crop') {
     l = pct(dim.x, img.w); r = pct(img.w - (dim.x + dim.w), img.w);
@@ -304,6 +304,8 @@ function sizing(input, rect, size) {
   }
   check([l, t, r, b].every(Number.isFinite), imageApi, 'sizing', input);
   if ([l, t, r, b].some(n => n < 0)) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', imageApi, 'sizing', input);
+  // Opposite edges that reach 100000 leave nothing to show; Rust refuses them, so refuse at call time.
+  check(l + r < 1e5 && t + b < 1e5, imageApi, 'sizing', input);
   return { box, srcRect: { l, t, r, b } };
 }
 
