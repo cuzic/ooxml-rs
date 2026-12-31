@@ -36,11 +36,19 @@ fn a_row_kept_for_an_attribute_or_child_stays() {
         r#"<row r="1" hidden="1"><c r="A1"/></row>"#,
         r#"<row r="1" foo="x"><c r="A1"/></row>"#,
         r#"<row r="1"><c r="A1"/><extLst/></row>"#,
+        r#"<row r="1"><c r="A1"/><!--keep--></row>"#,
+        r#"<row r="1"><c r="A1"/><?pi keep?></row>"#,
+        r#"<row r="1"><c r="A1"/>keep</row>"#,
     ] {
         let out = sheet_data(row);
         assert!(out.starts_with("<row r=\"1\""), "{row} -> {out}");
         assert!(!out.contains("<c "), "{row} -> {out}");
     }
+}
+
+#[test]
+fn whitespace_between_the_cells_does_not_keep_the_row() {
+    assert_eq!(sheet_data("<row r=\"1\">\n <c r=\"A1\"/>\n</row>"), "");
 }
 
 #[test]

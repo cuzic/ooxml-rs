@@ -659,6 +659,11 @@ thread_local! {
 fn emptied_plain_row(row: &RawNode, dropped: usize) -> bool {
     const AC: &str = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac";
     row.children().iter().filter(|i| i.as_element().is_some()).count() == dropped
+        && row.children().iter().all(|i| match i {
+            RawItem::Element(_) => true,
+            RawItem::Text(t) => t.is_whitespace(),
+            RawItem::Markup(_) => false, // a comment or PI is content to keep
+        })
         && row.attrs().iter().all(|a| {
             let n = a.name();
             n.is_namespace_declaration() || (n.ns().is_empty() && matches!(n.local(), "r" | "spans")) || (n.ns() == AC && n.local() == "dyDescent")
