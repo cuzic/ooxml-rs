@@ -173,6 +173,12 @@ impl<'a> LayoutMut<'a> {
     /// Adds a picture at the front of this layout's z-order, as
     /// [`SlideMut::add_picture`].
     pub fn add_picture(&mut self, rect: Rect, bytes: &[u8]) -> Result<ShapeMut<'_>> {
+        self.add_picture_with_options(rect, bytes, Default::default())
+    }
+
+    /// Adds a picture with clipping, cropping and an SVG source, as
+    /// [`SlideMut::add_picture_with_options`].
+    pub fn add_picture_with_options(&mut self, rect: Rect, bytes: &[u8], options: crate::PictureOptions<'_>) -> Result<ShapeMut<'_>> {
         insert_picture(
             &mut self.doc,
             &self.refs,
@@ -180,7 +186,7 @@ impl<'a> LayoutMut<'a> {
             &mut *self.tables,
             SheetId::Layout,
             rect,
-            (bytes, Default::default()),
+            (bytes, options),
         )
     }
 

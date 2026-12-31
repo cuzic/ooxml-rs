@@ -575,6 +575,55 @@ test('addImage writes the kind of the bytes, links pictures', async () => {
   await assert.rejects(unsafe.write({ outputType: 'uint8array' }), e => e.code === 'BUILD' && e.rustCode === 'UnsafeLinkScheme');
 });
 
+// ADR-0037 M1 unit 12. The plan check, the Rust SVG checks and python-pptx's crop_* all see the same file.
+test('addImage sizing, rounding and svg read back through python-pptx', async () => {
+  const png = 'image/png;base64,' + IMAGES.png.toString('base64');
+  const svg = 'image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>').toString('base64');
+  const deck = new PptxGenJS();
+  const slide = deck.addSlide();
+  // The image is 2 x 1 inch; cover into 1 x 1 inch crops 25% from each side.
+  slide.addImage({ data: png, objectName: 'cover', x: 1, y: 1, w: 2, h: 1, sizing: { type: 'cover', w: 1, h: 1 } });
+  slide.addImage({ data: png, objectName: 'crop', x: 1, y: 1, w: 2, h: 1, sizing: { type: 'crop', x: 0.5, y: 0.25, w: 1, h: 0.5 }, rounding: true });
+  slide.addImage({ data: svg, objectName: 'vector', x: 4, y: 1, w: 2, h: 1, rounding: true });
+  const parts = zipParts(await deck.write({ outputType: 'uint8array' }));
+  const xml = parts.get('ppt/slides/slide1.xml').toString();
+  assert.match(xml, /<a:srcRect l="25000" t="0" r="25000" b="0"\/>/, xml);
+  assert.match(xml, /<asvg:svgBlip [^>]*r:embed="rId\d+"/, xml);
+  // Node keeps upstream's fixed fallback PNG (IMG_BROKEN, 100 x 119) behind the svg.
+  const fallbacks = [...parts].filter(([name]) => name.startsWith('ppt/media/') && name.endsWith('.png'));
+  assert.ok(fallbacks.some(([, bytes]) => bytes.readUInt32BE(16) === 100 && bytes.readUInt32BE(20) === 119));
+  assert.equal([...parts.keys()].filter(name => name.endsWith('.svg')).length, 1);
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-'));
+  try {
+    const file = join(dir, 'pictures.pptx');
+    await writeFile(file, await deck.write({ outputType: 'uint8array' }));
+    const read = JSON.parse(execFileSync('python3', ['-I', reader, file, '--pictures', ...await pythonArgs()]));
+    const pic = (name) => read[0].find(p => p.name === name);
+    assert.deepEqual([pic('cover').crop, pic('cover').prst, pic('cover').size], [[0.25, 0, 0.25, 0], 'rect', [914400, 914400]]);
+    assert.deepEqual([pic('crop').crop, pic('crop').prst, pic('crop').size], [[0.25, 0.25, 0.25, 0.25], 'ellipse', [914400, 457200]]);
+    assert.deepEqual([pic('vector').prst, pic('vector').svg, pic('vector').image], ['ellipse', 1, 'image/png']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('addImage svg refused by Rust leaves no output', async () => {
+  for (const svg of [
+    '<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg">&x;</svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.test/a.png"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+    // ADR-0037 §2: data: references are refused; a local #fragment href and url(#id) are refused too.
+    '<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,AAAA"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><defs><g id="a"/></defs><use href="#a"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:url(#a)"/></svg>',
+  ]) {
+    const deck = new PptxGenJS();
+    deck.addSlide().addImage({ data: 'image/svg+xml;base64,' + Buffer.from(svg).toString('base64') });
+    await assert.rejects(deck.write({ outputType: 'uint8array' }),
+      e => e instanceof PptxGenJSCompatError && e.code === 'BUILD' && e.rustCode === 'UnsupportedImage' && e.path === '/slides/0/objects/0/svg', svg);
+  }
+});
+
 const listed = ['[Content_Types].xml', 'ppt/presentation.xml', 'ppt/_rels/presentation.xml.rels', 'docProps/app.xml'];
 
 for (const [name, open] of [
@@ -644,6 +693,21 @@ test('defineSlideMaster creates a layout on blank and loaded decks', async () =>
   }
 });
 
+// PR #903 M1: SVG, crop and rounding on a layout image; an SVG Rust refuses leaves no output.
+test('defineSlideMaster image accepts svg, sizing and rounding', async () => {
+  const svg = 'image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>').toString('base64');
+  const deck = new PptxGenJS();
+  deck.defineSlideMaster({ title: 'Vec', objects: [{ image: { data: svg, x: 1, y: 1, w: 2, h: 1, rounding: true, sizing: { type: 'cover', w: 1, h: 1 } } }] });
+  deck.addSlide({ masterName: 'Vec' });
+  const layout = zipParts(await deck.write('uint8array')).get('ppt/slideLayouts/slideLayout12.xml').toString();
+  for (const token of ['<asvg:svgBlip', 'prst="ellipse"', '<a:srcRect l="25000" t="0" r="25000" b="0"']) assert.ok(layout.includes(token), token);
+  const bad = new PptxGenJS();
+  const evil = 'image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>').toString('base64');
+  bad.defineSlideMaster({ title: 'Bad', objects: [{ image: { data: evil } }] });
+  bad.addSlide({ masterName: 'Bad' });
+  await assert.rejects(bad.write('uint8array'), e => e instanceof PptxGenJSCompatError && e.rustCode === 'UnsupportedImage');
+});
+
 test('defineSlideMaster inherits, overrides and clears slide numbers independently', async () => {
   const pres = new PptxGenJS();
   pres.defineSlideMaster({ title: 'Numbered', slideNumber: { color: '123456' } });
@@ -697,4 +761,98 @@ test('a rejected non-text placeholder fill leaves the slide writable with or wit
     assert.match(xml, /Accepted/);
     assert.doesNotMatch(xml, /Rejected/);
   }
+});
+
+test('M2 table spans, heights, fills, formatting and links reach the package', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const deck = new PptxGenJS();
+  deck.addSlide().addTable([
+    [{ text: [
+      { text: 'next', options: { hyperlink: { slide: 2 }, bold: true } },
+      { text: 'web', options: { hyperlink: { url: 'https://example.org/' }, italic: true, fontSize: 18 } },
+    ], options: { colspan: 2, rowspan: 2, fill: 'ABCDEF', valign: 'bottom' } }, 'top'],
+    ['last'],
+  ], { w: 6, h: 2, rowH: [0.25, 0.5], fontSize: 14, fontFace: 'Arial', color: '112233',
+    align: 'right', margin: 3, fill: { color: 'accent1' }, valign: 'middle', border: { pt: 2 } });
+  deck.addSlide();
+  const zip = new PizZip(await deck.write({ outputType: 'uint8array' }));
+  const xml = zip.file('ppt/slides/slide1.xml').asText();
+  for (const token of ['cx="5486400"', 'cy="1828800"', 'w="1828800"', 'h="228600"', 'h="457200"',
+    'gridSpan="2"', 'rowSpan="2"', 'hMerge=', 'vMerge=', 'anchor="b"', 'anchor="ctr"', 'ABCDEF', 'accent1',
+    'sz="1400"', 'sz="1800"', 'Arial', '112233', 'algn="r"', 'marL="38100"', 'w="25400"', 'last', 'next', 'web']) {
+    assert.ok(xml.includes(token), token);
+  }
+  assert.equal(xml.match(/<a:hlinkClick\b/g).length, 2);
+  const rels = zip.file('ppt/slides/_rels/slide1.xml.rels').asText();
+  assert.match(rels, /slide2\.xml/);
+  assert.ok(rels.includes('https://example.org/'));
+});
+
+test('M2 table paragraphs and alpha reach slide XML', async () => {
+  const deck = new PptxGenJS();
+  deck.addSlide().addTable([[{ text: [
+    { text: 'first', options: { align: 'center', bullet: true, hyperlink: { slide: 1 }, breakLine: true } },
+    { text: 'second', options: { align: 'right', bullet: { type: 'number' } } },
+  ], options: { fill: { color: 'ABCDEF', transparency: 25 } } }]]);
+  const xml = zipParts(await deck.write('uint8array')).get('ppt/slides/slide1.xml').toString();
+  assert.match(xml, /algn="ctr".*?buChar.*?hlinkClick.*?first.*?algn="r".*?buAutoNum.*?arabicPeriod.*?second/s);
+  assert.match(xml, /ABCDEF".*?<a:alpha val="75000"/s);
+});
+
+test('M2 empty linked cells validate against the loaded deck', async () => {
+  const source = new PptxGenJS();
+  source.addSlide();
+  const base = await source.write('uint8array');
+  const copy = Uint8Array.from(base);
+  for (const text of ['', [], '\n', [{ text: '', options: { hyperlink: { slide: 99 } } }]]) {
+    const deck = await PptxGenJS.load(base);
+    deck.addSlide().addTable([[{ text, options: text.length && Array.isArray(text) ? {} : { hyperlink: { slide: 99 } } }]]);
+    await assert.rejects(deck.write(), { code: 'BUILD', rustCode: 'LinkSlideNotFound',
+      path: '/slides/0/objects/0/rows/0/cells/0/paragraphs/0/runs/0/link/slide' });
+    assert.deepEqual(base, copy);
+  }
+});
+
+test('demo table color constants and dashed horizontal edges reach XML', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const pptx = new PptxGenJS();
+  pptx.addSlide().addTable([['Borders 2!']], {
+    fill: pptx.SchemeColor.background2, color: pptx.colors.TEXT2,
+    border: [{ type: 'dash', color: pptx.colors.ACCENT1, pt: 2 }, null,
+      { type: 'dash', color: pptx.colors.ACCENT6, pt: 5 }, null],
+  });
+  const zip = new PizZip(await pptx.write({ outputType: 'uint8array' }));
+  const xml = zip.file('ppt/slides/slide1.xml').asText();
+  assert.match(xml, /<a:rPr[^>]*><a:solidFill><a:schemeClr val="tx2"/);
+  assert.match(xml, /<a:solidFill><a:schemeClr val="bg2"[^]*?<\/a:tcPr>/);
+  for (const [side, width, color] of [['T', 25400, 'accent1'], ['B', 63500, 'accent6']]) {
+    const line = xml.split('<a:ln' + side)[1].split('</a:ln' + side + '>')[0];
+    assert.ok(line.includes('w="' + width + '"'));
+    assert.ok(line.includes('<a:schemeClr val="' + color + '"'));
+    assert.match(line, /<a:prstDash val="sysDash"/);
+  }
+  assert.match(xml, /<a:lnL><a:noFill\/><\/a:lnL>/);
+  assert.match(xml, /<a:lnR><a:noFill\/><\/a:lnR>/);
+});
+
+test('M2 multiline table run followed by another run writes three XML paragraphs', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const pptx = new PptxGenJS();
+  pptx.addSlide().addTable([[{ text: [{ text: 'A\nB' }, { text: 'C' }] }]]);
+  const zip = new PizZip(await pptx.write('uint8array'));
+  const xml = zip.file('ppt/slides/slide1.xml').asText();
+  const paragraphs = Array.from(xml.matchAll(/<a:p\b[^>]*>(.*?)<\/a:p>/gs),
+    ([, p]) => Array.from(p.matchAll(/<a:t>(.*?)<\/a:t>/gs), m => m[1]));
+  assert.deepEqual(paragraphs, [['A'], ['B'], ['C']]);
+});
+
+test('M2 table cells ending in a newline write without error', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const pptx = new PptxGenJS();
+  pptx.addSlide().addTable([['A\nB\n', { text: [{ text: 'C\nD\n' }] }]]);
+  const zip = new PizZip(await pptx.write('uint8array'));
+  const xml = zip.file('ppt/slides/slide1.xml').asText();
+  const paragraphs = Array.from(xml.matchAll(/<a:p\b[^>]*>(.*?)<\/a:p>/gs),
+    ([, p]) => Array.from(p.matchAll(/<a:t>(.*?)<\/a:t>/gs), m => m[1]));
+  assert.deepEqual(paragraphs, [['A'], ['B'], ['C'], ['D']]);
 });

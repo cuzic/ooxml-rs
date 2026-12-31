@@ -1,10 +1,10 @@
 use crate::plan::*;
 use ooxml_core::{ElementSpec, EnumType, RawNode};
 use ooxml_pptx::{
-    AutofitSpec, Edge, FontRef, FormatChange::Set, Insets, LayoutRef, Line as TableLine, LineEnd,
-    LineSpec, LinkEvent, LinkSpec, LinkTarget, NewOptions, Presentation, Rect, RunFill, RunFormat,
-    ShadowKind, ShadowSpec, ShapeFill, ShapeMut, ShapeRef, Side, SlideBackground, SlideMut, TabStop,
-    TextBodyMut, TextStyleKind, ThemeColor, ThemeColorSlot, LayoutMut, PlaceholderKind,
+    AutofitSpec, Edge, FontRef, FormatChange::Set, Insets, LayoutMut, LayoutRef, Line as TableLine, LineEnd,
+    LineSpec, LinkEvent, LinkSpec, LinkTarget, NewOptions, PictureCrop, PictureGeometry, PictureOptions,
+    PlaceholderKind, Presentation, Rect, RunFill, RunFormat, ShadowKind, ShadowSpec, ShapeFill, ShapeMut,
+    ShapeRef, Side, SlideBackground, SlideMut, TabStop, TextBodyMut, TextStyleKind, ThemeColor, ThemeColorSlot,
 };
 use std::collections::HashMap;
 use ooxml_schema::pml::PlaceholderShape;
@@ -141,6 +141,16 @@ pub fn inspect(bytes: &[u8]) -> Result<DeckInfo> {
     facts(&mut Presentation::from_bytes(bytes.to_vec()).at("/base")?, digest(bytes))
 }
 
+/// True when an `href`/`src` attribute starts with `data:` (ADR-0037 §2). An unparsable
+/// document is left to ooxml-pptx, which refuses it.
+fn has_data_reference(svg: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(svg) else { return false };
+    let Ok(xml) = roxmltree::Document::parse(text) else { return false };
+    xml.descendants().filter(|n| n.is_element()).flat_map(|n| n.attributes()).any(|a| {
+        matches!(a.name(), "href" | "src") && a.value().get(..5).is_some_and(|s| s.eq_ignore_ascii_case("data:"))
+    })
+}
+
 enum Canvas<'a, 'b> {
     Slide(&'a mut SlideMut<'b>),
     Layout(&'a mut LayoutMut<'b>),
@@ -188,7 +198,7 @@ impl Shape {
         Ok(())
     }
 
-    fn validate_picture(&self, media: usize, total: usize, path: &str) -> Result<()> {
+    fn validate_picture(&self, media: &[MediaKind], total: usize, path: &str) -> Result<()> {
         let absent = [
             ("placeholder", self.placeholder.is_some()), ("geometry", self.geometry.is_some()),
             ("textBox", self.text_box.is_some()), ("fill", self.fill.is_some()), ("line", self.line.is_some()),
@@ -205,8 +215,24 @@ impl Shape {
         }
         match self.media {
             None => return Err(invalid(&format!("{path}/media"), "required on a picture")),
-            Some(m) if m >= media => return Err(invalid(&format!("{path}/media"), "media index out of range")),
+            Some(m) if self.svg.is_none() && media.get(m) == Some(&MediaKind::Svg) =>
+                return Err(error("UnsupportedImage", &format!("{path}/media"), "svg requires a PNG fallback and picture.svg")),
+            Some(m) if m >= media.len() => return Err(invalid(&format!("{path}/media"), "media index out of range")),
             _ => {}
+        }
+        if let Some(svg) = self.svg {
+            // The SVG is a second media item; `media` is its PNG fallback (ooxml-pptx add_picture_with_options).
+            if svg >= media.len() || media[svg] != MediaKind::Svg {
+                return Err(invalid(&format!("{path}/svg"), "expected the index of an svg media item"));
+            }
+            if media[self.media.expect("checked above")] != MediaKind::Png {
+                return Err(invalid(&format!("{path}/media"), "the fallback of an svg picture must be png"));
+            }
+        }
+        if let Some(c) = &self.crop
+            && (c.l.0 + c.r.0 >= 100_000 || c.t.0 + c.b.0 >= 100_000)
+        {
+            return Err(error("ValueOutOfRange", &format!("{path}/crop"), "opposite crop edges must total less than 100000"));
         }
         if let Some(link) = &self.link {
             link.check(total, &format!("{path}/link"))?;
@@ -214,14 +240,17 @@ impl Shape {
         self.validate_shadow(path)
     }
 
-    fn validate(&self, placeholders: &[PlaceholderInfo], used: &mut [bool], media: usize, total: usize, path: &str) -> Result<()> {
+    fn validate(&self, placeholders: &[PlaceholderInfo], used: &mut [bool], media: &[MediaKind], total: usize, path: &str) -> Result<()> {
         if self.kind == "picture" {
             return self.validate_picture(media, total, path);
         }
         if self.kind != "shape" {
             return Err(invalid(&format!("{path}/kind"), "expected shape or picture"));
         }
-        for (field, present) in [("media", self.media.is_some()), ("altText", self.alt_text.is_some())] {
+        for (field, present) in [
+            ("media", self.media.is_some()), ("altText", self.alt_text.is_some()), ("svg", self.svg.is_some()),
+            ("crop", self.crop.is_some()), ("rounding", self.rounding.is_some()),
+        ] {
             if present {
                 return Err(invalid(&format!("{path}/{field}"), "only allowed on a picture"));
             }
@@ -301,7 +330,7 @@ impl Shape {
         Ok(())
     }
 
-    fn resolve_targets(&self, pres: &mut Presentation, targets: &mut HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
+    fn resolve_targets(link: Option<&Link>, paragraphs: &[Paragraph], pres: &mut Presentation, targets: &mut HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
         let mut one = |link: Option<&Link>, p: &str| -> Result<()> {
             if let Some(n) = link.and_then(|l| l.slide)
                 && !targets.contains_key(&n) {
@@ -310,8 +339,8 @@ impl Shape {
             }
             Ok(())
         };
-        one(self.link.as_ref(), &format!("{path}/link"))?;
-        for (i, para) in self.paragraphs.iter().enumerate() {
+        one(link, &format!("{path}/link"))?;
+        for (i, para) in paragraphs.iter().enumerate() {
             for (j, run) in para.runs.iter().enumerate() {
                 one(run.link.as_ref(), &format!("{path}/paragraphs/{i}/runs/{j}/link"))?;
             }
@@ -343,7 +372,19 @@ impl Shape {
         let r = self.rect.as_ref().expect("validated rectangle");
         let rect = Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 };
         let bytes = media[self.media.expect("validated media")];
-        let mut pic = match slide { Canvas::Slide(s) => s.add_picture(rect, bytes), Canvas::Layout(l) => l.add_picture(rect, bytes) }.at(&format!("{path}/media"))?;
+        let options = PictureOptions {
+            crop: self.crop.as_ref().map(|c| PictureCrop { left: c.l.0 as u32, top: c.t.0 as u32, right: c.r.0 as u32, bottom: c.b.0 as u32 }),
+            geometry: if self.rounding == Some(true) { PictureGeometry::Ellipse } else { PictureGeometry::Rect },
+            svg: self.svg.map(|i| media[i]),
+        };
+        // ooxml-pptx refuses a DTD, external reference or script in the SVG before anything is written.
+        let at = if self.svg.is_some() { "svg" } else { "media" };
+        // ADR-0037 §2 also refuses `data:` references, which ooxml-pptx accepts.
+        if let Some(svg) = self.svg.map(|i| media[i]) && has_data_reference(svg) {
+            return Err(error("UnsupportedImage", &format!("{path}/svg"), "an svg may not embed data: references"));
+        }
+        let mut pic = match slide { Canvas::Slide(s) => s.add_picture_with_options(rect, bytes, options), Canvas::Layout(l) => l.add_picture_with_options(rect, bytes, options) }
+            .at(&format!("{path}/{at}"))?;
         self.apply_frame(&mut pic, path)?;
         // PptxGenJS v4.0.1 src/gen-xml.ts:559 writes `altText || image` into descr; the
         // JS side supplies that fallback, so Rust writes the plan value as given.
@@ -435,15 +476,14 @@ impl Shape {
     }
 }
 
-/// Two sides of one shared table edge hold the same line: both none, or
-/// the same width and colour. `set_border` couples both sides (ADR-0013
-/// §3) while upstream keeps each cell's edges independent, so a plan whose
-/// shared edges differ is refused rather than resolved by dropping a value.
+/// Preserve the M1 agreement check for adjacent cells within a row.
+/// Independent edge writes allow different top and bottom borders across rows.
 fn same_border(a: &Option<BorderLine>, b: &Option<BorderLine>) -> bool {
     match (a, b) {
         (None, None) => true,
         (Some(x), Some(y)) => {
             x.w.0 == y.w.0
+                && x.dash.is_some() == y.dash.is_some()
                 && match (&x.solid.rgb, &y.solid.rgb, x.solid.scheme, y.solid.scheme) {
                     (Some(r), Some(s), None, None) => r.eq_ignore_ascii_case(s),
                     (None, None, Some(p), Some(q)) => p.0 == q.0,
@@ -550,33 +590,36 @@ fn write_paragraphs(body: &mut TextBodyMut<'_>, paragraphs: &[Paragraph], target
     Ok(())
 }
 
+impl TableCell {
+    fn width(&self) -> usize { self.colspan.as_ref().map_or(1, |n| n.0 as usize) }
+    fn height(&self) -> usize { self.rowspan.as_ref().map_or(1, |n| n.0 as usize) }
+}
+
 impl Table {
     fn validate(&self, total: usize, path: &str) -> Result<()> {
         if self.kind != "table" {
             return Err(invalid(&format!("{path}/kind"), "expected table"));
         }
         if self.rows.is_empty() {
-            return Err(invalid(&format!("{path}/rows"), "expected one row"));
+            return Err(invalid(&format!("{path}/rows"), "expected at least one row"));
         }
-        if self.rows.len() != 1 {
-            return Err(error("UnsupportedInUnit", &format!("{path}/rows"), "multi-row tables arrive in M2"));
+        let cols = self.grid.len();
+        if self.rows[0].cells.is_empty() {
+            return Err(invalid(&format!("{path}/rows/0/cells"), "empty first row"));
         }
-        let cells = &self.rows[0].cells;
-        if cells.is_empty() {
-            return Err(invalid(&format!("{path}/rows/0/cells"), "expected at least one cell"));
+        if !(1..=1000).contains(&cols) || self.rows[0].cells.iter().map(TableCell::width).sum::<usize>() != cols {
+            return Err(invalid(&format!("{path}/grid"), "expected 1..1000 columns matching first row"));
         }
-        if self.grid.len() != cells.len() {
-            return Err(invalid(&format!("{path}/grid"), "grid length differs from cell count"));
+        if self.rows.len() > 1000 || self.rows.len() * cols > 10_000 {
+            return Err(invalid(&format!("{path}/rows"), "table exceeds 1000 rows or 10000 physical cells"));
         }
         if self.row_heights.len() != self.rows.len() {
             return Err(invalid(&format!("{path}/rowHeights"), "rowHeights length differs from row count"));
         }
-        for (c, cell) in cells.iter().enumerate() {
-            let cp = format!("{path}/rows/0/cells/{c}");
-            validate_paragraphs(&cell.paragraphs, total, &cp)?;
-            // Link targets are resolved for shapes only.
-            if cell.paragraphs.iter().flat_map(|p| &p.runs).any(|r| r.link.is_some()) {
-                return Err(error("UnsupportedInUnit", &format!("{cp}/paragraphs"), "links in table cells arrive in M2"));
+        self.visit(path, |_, _, cell, cp| {
+            validate_paragraphs(&cell.paragraphs, total, cp)?;
+            if let Some(fill) = &cell.fill {
+                fill.spec(&format!("{cp}/fill"))?;
             }
             for (side, line) in [("left", &cell.borders.left), ("top", &cell.borders.top),
                 ("right", &cell.borders.right), ("bottom", &cell.borders.bottom)] {
@@ -584,76 +627,85 @@ impl Table {
                     l.line(&format!("{cp}/borders/{side}"))?;
                 }
             }
-        }
-        for c in 0..cells.len().saturating_sub(1) {
-            let next = c + 1;
-            if !same_border(&cells[c].borders.right, &cells[next].borders.left) {
-                return Err(invalid(
-                    &format!("{path}/rows/0/cells/{next}/borders/left"),
-                    "shared edge differs from neighbour cell",
-                ));
+            Ok(())
+        })
+    }
+
+    // Compact rows omit covered cells. Track the first free row per column.
+    fn visit(&self, path: &str, mut f: impl FnMut(usize, usize, &TableCell, &str) -> Result<()>) -> Result<()> {
+        let mut until = vec![0; self.grid.len()];
+        for (r, row) in self.rows.iter().enumerate() {
+            let rp = format!("{path}/rows/{r}/cells");
+            let mut c = 0;
+            for (i, cell) in row.cells.iter().enumerate() {
+                let cp = format!("{rp}/{i}");
+                let start = c;
+                while c < until.len() && until[c] > r { c += 1; }
+                let end = c + cell.width();
+                if end > until.len() || until[c..end].iter().any(|&n| n > r) {
+                    return Err(invalid(&format!("{cp}/colspan"), "overlapping or excess columns"));
+                }
+                if r + cell.height() > self.rows.len() {
+                    return Err(invalid(&format!("{cp}/rowspan"), "span exceeds rows"));
+                }
+                if i > 0 && start == c && !same_border(&row.cells[i - 1].borders.right, &cell.borders.left) {
+                    return Err(invalid(&format!("{cp}/borders/left"), "shared edge differs from neighbour cell"));
+                }
+                until[c..end].fill(r + cell.height());
+                f(r, c, cell, &cp)?;
+                c = end;
+            }
+            if until[c..].iter().any(|&n| n <= r) {
+                return Err(invalid(&rp, "incomplete row"));
             }
         }
         Ok(())
     }
 
-    fn apply(&self, slide: &mut SlideMut<'_>, path: &str) -> Result<()> {
+    fn apply(&self, slide: &mut SlideMut<'_>, targets: &HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
         let r = &self.rect;
         let rect = Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 };
-        let mut shape = slide.add_table(rect, 1, self.rows[0].cells.len()).at(path)?;
+        let mut shape = slide.add_table(rect, self.rows.len(), self.grid.len()).at(path)?;
         {
             let mut table = shape.table_mut().at(path)?;
             for (c, w) in self.grid.iter().enumerate() {
                 table.set_column_width(c, w.0).at(&format!("{path}/grid/{c}"))?;
             }
-            table.set_row_height(0, self.row_heights[0].0).at(&format!("{path}/rowHeights/0"))?;
+            for (r, h) in self.row_heights.iter().enumerate() {
+                table.set_row_height(r, h.0).at(&format!("{path}/rowHeights/{r}"))?;
+            }
         }
-        // The size edits move the frame to the grid total, but the heading
-        // table's frame differs from its grid, so restore the plan frame.
         shape.set_rect(rect).at(&format!("{path}/rect"))?;
-        let ncells = self.rows[0].cells.len();
-        for (c, cell) in self.rows[0].cells.iter().enumerate() {
-            let cp = format!("{path}/rows/0/cells/{c}");
-            write_paragraphs(&mut shape.table_cell_mut(0, c).at(&cp)?, &cell.paragraphs, &HashMap::new(), &cp)?;
-            let mut table = shape.table_mut().at(&cp)?;
+        self.visit(path, |r, c, cell, cp| {
+            if cell.width() > 1 || cell.height() > 1 {
+                shape.table_mut().at(cp)?.merge(r, c, r + cell.height() - 1, c + cell.width() - 1).at(cp)?;
+            }
+            write_paragraphs(&mut shape.table_cell_mut(r, c).at(cp)?, &cell.paragraphs, targets, cp)?;
+            let mut table = shape.table_mut().at(cp)?;
+            if let Some(anchor) = cell.anchor {
+                table.set_anchor(r, c, Some(anchor.0.as_str())).at(&format!("{cp}/anchor"))?;
+            }
+            if let Some(fill) = &cell.fill {
+                let fp = format!("{cp}/fill");
+                table.set_solid_fill(r, c, &fill.spec(&fp)?).at(&fp)?;
+            }
             for (side, value) in [(Side::Left, cell.margins[0].0), (Side::Top, cell.margins[1].0),
                 (Side::Right, cell.margins[2].0), (Side::Bottom, cell.margins[3].0)] {
-                table.set_margin(0, c, side, Some(value)).at(&format!("{cp}/margins"))?;
+                table.set_margin(r, c, side, Some(value)).at(&format!("{cp}/margins"))?;
             }
-            // Top, bottom and the outer vertical edges are unshared in a
-            // one-row table, so they are written per cell. Each shared
-            // vertical edge is written once below: set_border couples both
-            // sides (ADR-0013 §3), so writing it from both cells would write
-            // the same line twice.
-            let mut edges = vec![("top", Edge::Top, &cell.borders.top),
-                ("bottom", Edge::Bottom, &cell.borders.bottom)];
-            if c == 0 {
-                edges.push(("left", Edge::Left, &cell.borders.left));
-            }
-            if c + 1 == ncells {
-                edges.push(("right", Edge::Right, &cell.borders.right));
-            }
-            for (name, edge, line) in edges {
+            for (name, edge, line) in [
+                ("top", Edge::Top, &cell.borders.top), ("bottom", Edge::Bottom, &cell.borders.bottom),
+                ("left", Edge::Left, &cell.borders.left), ("right", Edge::Right, &cell.borders.right),
+            ] {
                 let bp = format!("{cp}/borders/{name}");
                 let line = match line {
                     None => TableLine::None,
                     Some(l) => l.line(&bp)?,
                 };
-                table.set_border(0, c, edge, &line).at(&bp)?;
+                table.set_cell_edge(r, c, edge, &line).at(&bp)?;
             }
-        }
-        // Validation refused differing shared edges, so both sides hold the
-        // same line and one coupled write covers the edge (see the M1 unit 11
-        // note for the missing independent-edge API).
-        for c in 0..ncells.saturating_sub(1) {
-            let bp = format!("{path}/rows/0/cells/{c}/borders/right");
-            let line = match &self.rows[0].cells[c].borders.right {
-                None => TableLine::None,
-                Some(l) => l.line(&bp)?,
-            };
-            shape.table_mut().at(&bp)?.set_border(0, c, Edge::Right, &line).at(&bp)?;
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }
 
@@ -715,7 +767,7 @@ fn rectangle(r: &BoxRect) -> Rect {
     Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 }
 }
 
-fn create_layouts(pres: &mut Presentation, defs: &[Definition], info: &DeckInfo, media: &[&[u8]], total: usize) -> Result<Vec<LayoutInfo>> {
+fn create_layouts(pres: &mut Presentation, defs: &[Definition], info: &DeckInfo, media: &[&[u8]], kinds: &[MediaKind], total: usize) -> Result<Vec<LayoutInfo>> {
     if defs.is_empty() { return Ok(vec![]); }
     let mut names: std::collections::HashSet<_> = info.masters.iter().flat_map(|m| &m.layouts).map(|l| &l.name).collect();
     let mut parts = Vec::new();
@@ -731,6 +783,8 @@ fn create_layouts(pres: &mut Presentation, defs: &[Definition], info: &DeckInfo,
         if let Some(bg) = &def.background {
             let fill = match bg {
                 Background::Solid(c) => SlideBackground::Solid(c.spec(&format!("{b}/solid"))?),
+                Background::Image(m) if kinds.get(m.media) == Some(&MediaKind::Svg) =>
+                    return Err(error("UnsupportedImage", &format!("{b}/image/media"), "svg backgrounds are unsupported")),
                 Background::Image(m) => SlideBackground::Picture(media.get(m.media)
                     .ok_or_else(|| invalid(&format!("{b}/image/media"), "media index out of range"))?.to_vec()),
             };
@@ -739,7 +793,7 @@ fn create_layouts(pres: &mut Presentation, defs: &[Definition], info: &DeckInfo,
         for (j, obj) in def.objects.iter().enumerate() {
             let q = format!("{p}/objects/{j}");
             if obj.placeholder.is_some() { return Err(invalid(&format!("{q}/placeholder"), "fixed object required")); }
-            obj.validate(&[], &mut [], media.len(), total, &q)?;
+            obj.validate(&[], &mut [], kinds, total, &q)?;
             obj.apply(&mut Canvas::Layout(&mut out), media, &HashMap::new(), &q)?;
         }
         let mut slots = std::collections::HashSet::new();
@@ -771,7 +825,7 @@ fn create_layouts(pres: &mut Presentation, defs: &[Definition], info: &DeckInfo,
     parts.iter().map(|p| added.remove(p).ok_or_else(|| invalid("/layouts", "missing new layout"))).collect()
 }
 
-fn resolve<'a>(info: &'a DeckInfo, defined: &'a [LayoutInfo], total: usize, media: usize, slide: &mut Slide, path: &str) -> Result<&'a LayoutRef> {
+fn resolve<'a>(info: &'a DeckInfo, defined: &'a [LayoutInfo], total: usize, media: &[MediaKind], slide: &mut Slide, path: &str) -> Result<&'a LayoutRef> {
     let layout = match &slide.layout {
         Layout::Defined(i) => defined.get(*i).ok_or_else(|| invalid(&format!("{path}/layout/defined"), "layout index out of range"))?,
         Layout::Existing(e) => {
@@ -785,7 +839,9 @@ fn resolve<'a>(info: &'a DeckInfo, defined: &'a [LayoutInfo], total: usize, medi
     };
     match &slide.background {
         Some(Background::Solid(c)) => { c.spec(&format!("{path}/background/solid"))?; }
-        Some(Background::Image(m)) if m.media >= media =>
+        Some(Background::Image(m)) if media.get(m.media) == Some(&MediaKind::Svg) =>
+            return Err(error("UnsupportedImage", &format!("{path}/background/image/media"), "svg backgrounds are unsupported")),
+        Some(Background::Image(m)) if m.media >= media.len() =>
             return Err(invalid(&format!("{path}/background/image/media"), "media index out of range")),
         _ => {}
     }
@@ -934,6 +990,7 @@ fn split_media<'a>(plan: &Plan, blob: &'a [u8]) -> Result<Vec<&'a [u8]>> {
 pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool>, blob: &[u8]) -> Result<Vec<u8>> {
     let mut plan = parse(text)?;
     let media = split_media(&plan, blob)?;
+    let kinds: Vec<MediaKind> = plan.media.iter().map(|m| m.kind).collect();
     let created = timestamp(&plan.created).ok_or_else(|| invalid("/created", "expected UTC timestamp since 1970"))?;
     let slide_size = plan.presentation.slide_size.as_ref().map(|s| (s.cx.0, s.cy.0));
     let hash = base.map(digest);
@@ -992,9 +1049,27 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
             }
         }
     }
-    let defined = create_layouts(&mut pres, &plan.layouts, &info, &media, total)?;
-    let layouts = plan.slides.iter_mut().enumerate().map(|(i, s)| resolve(&info, &defined, total, media.len(), s, &format!("/slides/{i}")))
+    let defined = create_layouts(&mut pres, &plan.layouts, &info, &media, &kinds, total)?;
+    let layouts = plan.slides.iter_mut().enumerate().map(|(i, s)| resolve(&info, &defined, total, &kinds, s, &format!("/slides/{i}")))
         .collect::<Result<Vec<_>>>()?;
+
+    // resolve checked every svg index and restricted it to pictures. Only
+    // apply_picture runs the full SVG checks, so every SVG must reach it.
+    if kinds.contains(&MediaKind::Svg) {
+        let mut referenced = vec![false; kinds.len()];
+        let slide_svgs = plan.slides.iter().flat_map(|s| &s.objects).filter_map(|o| match o.decoded() {
+            TypedObject::Shape(shape) => shape.svg,
+            TypedObject::Table(_) => None,
+        });
+        for index in slide_svgs.chain(plan.layouts.iter().flat_map(|l| &l.objects).filter_map(|o| o.svg)) {
+            referenced[index] = true;
+        }
+        for (i, kind) in kinds.iter().enumerate() {
+            if *kind == MediaKind::Svg && !referenced[i] {
+                return Err(invalid(&format!("/media/{i}"), "unreferenced svg media item"));
+            }
+        }
+    }
 
     let props = plan.presentation.props;
     let mut assigned = false;
@@ -1045,8 +1120,12 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
     let mut targets = HashMap::new();
     for (i, slide) in plan.slides.iter().enumerate() {
         for (j, obj) in slide.objects.iter().enumerate() {
-            if let TypedObject::Shape(shape) = obj.decoded() {
-                shape.resolve_targets(&mut pres, &mut targets, &format!("/slides/{i}/objects/{j}"))?;
+            let path = format!("/slides/{i}/objects/{j}");
+            match obj.decoded() {
+                TypedObject::Shape(shape) => Shape::resolve_targets(shape.link.as_ref(), &shape.paragraphs, &mut pres, &mut targets, &path)?,
+                TypedObject::Table(table) => table.visit(&path, |_, _, cell, cp| {
+                    Shape::resolve_targets(None, &cell.paragraphs, &mut pres, &mut targets, cp)
+                })?,
             }
         }
     }
@@ -1069,7 +1148,7 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
             let op = format!("{p}/objects/{j}");
             match obj.decoded() {
                 TypedObject::Shape(shape) => shape.apply(&mut Canvas::Slide(&mut out), &media, &targets, &op)?,
-                TypedObject::Table(table) => table.apply(&mut out, &op)?,
+                TypedObject::Table(table) => table.apply(&mut out, &targets, &op)?,
             }
         }
         // Upstream writes the slide number after every object (gen-xml.ts:698).

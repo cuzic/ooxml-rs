@@ -201,7 +201,8 @@
       "enum": [
         "png",
         "jpeg",
-        "gif"
+        "gif",
+        "svg"
       ]
     },
     "Number_0_16777216": {
@@ -636,6 +637,33 @@
           ],
           "format": "uint",
           "minimum": 0
+        },
+        "svg": {
+          "description": "Picture only: media index of the SVG source; `media` is then its PNG fallback.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "crop": {
+          "description": "Picture only: `a:srcRect` in thousandths of a percent (ADR-0037 M1 unit 12).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Crop"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rounding": {
+          "description": "Picture only: clip to an ellipse (PptxGenJS `rounding`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "altText": {
           "type": [
@@ -1141,6 +1169,36 @@
       "required": [
         "rgb"
       ]
+    },
+    "Crop": {
+      "description": "Per-edge crop; each edge is below 100000 and opposite edges sum to less (checked in `validate_picture`).",
+      "type": "object",
+      "properties": {
+        "l": {
+          "$ref": "#/$defs/Number_0_99999"
+        },
+        "t": {
+          "$ref": "#/$defs/Number_0_99999"
+        },
+        "r": {
+          "$ref": "#/$defs/Number_0_99999"
+        },
+        "b": {
+          "$ref": "#/$defs/Number_0_99999"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "l",
+        "t",
+        "r",
+        "b"
+      ]
+    },
+    "Number_0_99999": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 99999
     },
     "Body": {
       "type": "object",
@@ -1793,7 +1851,7 @@
       ]
     },
     "Table": {
-      "description": "A table object. The shape is the M2 one restricted to one row: M2 widens\nvalidation (several rows, spans, fills) without changing this format.",
+      "description": "Rows contain only span origins. Covered positions are implicit.",
       "type": "object",
       "properties": {
         "kind": {
@@ -1865,6 +1923,46 @@
         },
         "borders": {
           "$ref": "#/$defs/CellBorders"
+        },
+        "colspan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_1_1000"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rowspan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_1_1000"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "anchor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Token_TextAnchoringTypeValues"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1923,6 +2021,16 @@
     "BorderLine": {
       "type": "object",
       "properties": {
+        "dash": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BorderDash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "w": {
           "$ref": "#/$defs/Number_0_20116800"
         },
@@ -1935,6 +2043,17 @@
         "w",
         "solid"
       ]
+    },
+    "BorderDash": {
+      "type": "string",
+      "enum": [
+        "sysDash"
+      ]
+    },
+    "Number_1_1000": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000
     }
   }
 }
