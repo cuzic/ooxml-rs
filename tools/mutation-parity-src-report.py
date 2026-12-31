@@ -55,6 +55,12 @@ o += [f"- 標本 {len(rows)} 個: ビルドできた {len(viable)}、unviable {l
       + (f"負荷平均 (1 分、各回の開始と終了) は {min(loads):.2f} から {max(loads):.2f}。" if loads else ""), "",
       "## 取りこぼし (FULL は殺すが PR は殺さない)", ""]
 o += [f"- `{r[0]}` (FULL で落ちたテスト: `{r[10]}`): {why.get(r[0], '未調査')}" for r in miss] or ["なし"]
+integ = [r for r in viable if r[11] == "v2" and r[3] == "killed"
+         and not any(t.startswith(("lib::", "oracles::")) for t in r[9].split(","))]
+o += ["", "## 統合テスト (`tests/`) だけが殺した変異 (runner v2、PR モード)", "",
+      "lib のテストは落ちず、`tests/` の統合テストが落ちた変異。v1 (`--lib` だけ) では生き残った側に入る。"
+      "`cargo test` は lib、統合テスト、ooxml-xlsx-oracles の順に回し、最初に落ちたテストバイナリで止まるので、oracles でも殺せたかは見ていない。落ちたテストは最大 3 件まで。", ""]
+o += [f"- `{r[0]}` (`{r[9]}`)" for r in integ] or ["なし"]
 o += ["", "## 両方で生き残った変異 (テストの穴、または等価変異)", ""]
 o += [f"- `{r[0]}`" + (f": {why[r[0]]}" if r[0] in why else "") for r in both] or ["なし"]
 o += ["", "## 変異ごとの結果", "",
