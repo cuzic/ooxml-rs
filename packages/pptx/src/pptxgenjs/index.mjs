@@ -5,6 +5,16 @@ import { ShapeType } from './presets.mjs';
 
 export { PptxGenJSCompatError };
 
+// PptxGenJS v4.0.1 src/core-enums.ts:305-316,710-721
+const SchemeColor = Object.freeze({
+  text1: 'tx1', text2: 'tx2', background1: 'bg1', background2: 'bg2',
+  accent1: 'accent1', accent2: 'accent2', accent3: 'accent3',
+  accent4: 'accent4', accent5: 'accent5', accent6: 'accent6',
+});
+const colors = Object.freeze(Object.fromEntries(
+  Object.entries(SchemeColor).map(([key, value]) => [key.toUpperCase(), value]),
+));
+
 // src/pptxgen.ts:315-335
 const sizes = {
   LAYOUT_16x9: { cx: 9144000, cy: 5143500 },
@@ -351,7 +361,7 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
         },
       });
       Object.assign(this, {
-        ShapeType,
+        ShapeType, SchemeColor, colors,
         defineLayout(input) {
           const { name, width, height } = options('pres.defineLayout', input);
           check(typeof name === 'string' && name.length, 'pres.defineLayout', 'name', name);

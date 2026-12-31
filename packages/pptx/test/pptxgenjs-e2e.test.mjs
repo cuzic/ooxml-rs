@@ -762,3 +762,97 @@ test('a rejected non-text placeholder fill leaves the slide writable with or wit
     assert.doesNotMatch(xml, /Rejected/);
   }
 });
+
+test('M2 table spans, heights, fills, formatting and links reach the package', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const deck = new PptxGenJS();
+  deck.addSlide().addTable([
+    [{ text: [
+      { text: 'next', options: { hyperlink: { slide: 2 }, bold: true } },
+      { text: 'web', options: { hyperlink: { url: 'https://example.org/' }, italic: true, fontSize: 18 } },
+    ], options: { colspan: 2, rowspan: 2, fill: 'ABCDEF', valign: 'bottom' } }, 'top'],
+    ['last'],
+  ], { w: 6, h: 2, rowH: [0.25, 0.5], fontSize: 14, fontFace: 'Arial', color: '112233',
+    align: 'right', margin: 3, fill: { color: 'accent1' }, valign: 'middle', border: { pt: 2 } });
+  deck.addSlide();
+  const zip = new PizZip(await deck.write({ outputType: 'uint8array' }));
+  const xml = zip.file('ppt/slides/slide1.xml').asText();
+  for (const token of ['cx="5486400"', 'cy="1828800"', 'w="1828800"', 'h="228600"', 'h="457200"',
+    'gridSpan="2"', 'rowSpan="2"', 'hMerge=', 'vMerge=', 'anchor="b"', 'anchor="ctr"', 'ABCDEF', 'accent1',
+    'sz="1400"', 'sz="1800"', 'Arial', '112233', 'algn="r"', 'marL="38100"', 'w="25400"', 'last', 'next', 'web']) {
+    assert.ok(xml.includes(token), token);
+  }
+  assert.equal(xml.match(/<a:hlinkClick\b/g).length, 2);
+  const rels = zip.file('ppt/slides/_rels/slide1.xml.rels').asText();
+  assert.match(rels, /slide2\.xml/);
+  assert.ok(rels.includes('https://example.org/'));
+});
+
+test('M2 table paragraphs and alpha reach slide XML', async () => {
+  const deck = new PptxGenJS();
+  deck.addSlide().addTable([[{ text: [
+    { text: 'first', options: { align: 'center', bullet: true, hyperlink: { slide: 1 }, breakLine: true } },
+    { text: 'second', options: { align: 'right', bullet: { type: 'number' } } },
+  ], options: { fill: { color: 'ABCDEF', transparency: 25 } } }]]);
+  const xml = zipParts(await deck.write('uint8array')).get('ppt/slides/slide1.xml').toString();
+  assert.match(xml, /algn="ctr".*?buChar.*?hlinkClick.*?first.*?algn="r".*?buAutoNum.*?arabicPeriod.*?second/s);
+  assert.match(xml, /ABCDEF".*?<a:alpha val="75000"/s);
+});
+
+test('M2 empty linked cells validate against the loaded deck', async () => {
+  const source = new PptxGenJS();
+  source.addSlide();
+  const base = await source.write('uint8array');
+  const copy = Uint8Array.from(base);
+  for (const text of ['', [], '\n', [{ text: '', options: { hyperlink: { slide: 99 } } }]]) {
+    const deck = await PptxGenJS.load(base);
+    deck.addSlide().addTable([[{ text, options: text.length && Array.isArray(text) ? {} : { hyperlink: { slide: 99 } } }]]);
+    await assert.rejects(deck.write(), { code: 'BUILD', rustCode: 'LinkSlideNotFound',
+      path: '/slides/0/objects/0/rows/0/cells/0/paragraphs/0/runs/0/link/slide' });
+    assert.deepEqual(base, copy);
+  }
+});
+
+test('demo table color constants and dashed horizontal edges reach XML', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const pptx = new PptxGenJS();
+  pptx.addSlide().addTable([['Borders 2!']], {
+    fill: pptx.SchemeColor.background2, color: pptx.colors.TEXT2,
+    border: [{ type: 'dash', color: pptx.colors.ACCENT1, pt: 2 }, null,
+      { type: 'dash', color: pptx.colors.ACCENT6, pt: 5 }, null],
+  });
+  const zip = new PizZip(await pptx.write({ outputType: 'uint8array' }));
+  const xml = zip.file('ppt/slides/slide1.xml').asText();
+  assert.match(xml, /<a:rPr[^>]*><a:solidFill><a:schemeClr val="tx2"/);
+  assert.match(xml, /<a:solidFill><a:schemeClr val="bg2"[^]*?<\/a:tcPr>/);
+  for (const [side, width, color] of [['T', 25400, 'accent1'], ['B', 63500, 'accent6']]) {
+    const line = xml.split('<a:ln' + side)[1].split('</a:ln' + side + '>')[0];
+    assert.ok(line.includes('w="' + width + '"'));
+    assert.ok(line.includes('<a:schemeClr val="' + color + '"'));
+    assert.match(line, /<a:prstDash val="sysDash"/);
+  }
+  assert.match(xml, /<a:lnL><a:noFill\/><\/a:lnL>/);
+  assert.match(xml, /<a:lnR><a:noFill\/><\/a:lnR>/);
+});
+
+test('M2 multiline table run followed by another run writes three XML paragraphs', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const pptx = new PptxGenJS();
+  pptx.addSlide().addTable([[{ text: [{ text: 'A\nB' }, { text: 'C' }] }]]);
+  const zip = new PizZip(await pptx.write('uint8array'));
+  const xml = zip.file('ppt/slides/slide1.xml').asText();
+  const paragraphs = Array.from(xml.matchAll(/<a:p\b[^>]*>(.*?)<\/a:p>/gs),
+    ([, p]) => Array.from(p.matchAll(/<a:t>(.*?)<\/a:t>/gs), m => m[1]));
+  assert.deepEqual(paragraphs, [['A'], ['B'], ['C']]);
+});
+
+test('M2 table cells ending in a newline write without error', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const pptx = new PptxGenJS();
+  pptx.addSlide().addTable([['A\nB\n', { text: [{ text: 'C\nD\n' }] }]]);
+  const zip = new PizZip(await pptx.write('uint8array'));
+  const xml = zip.file('ppt/slides/slide1.xml').asText();
+  const paragraphs = Array.from(xml.matchAll(/<a:p\b[^>]*>(.*?)<\/a:p>/gs),
+    ([, p]) => Array.from(p.matchAll(/<a:t>(.*?)<\/a:t>/gs), m => m[1]));
+  assert.deepEqual(paragraphs, [['A'], ['B'], ['C'], ['D']]);
+});

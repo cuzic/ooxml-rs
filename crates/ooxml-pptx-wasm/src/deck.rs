@@ -330,7 +330,7 @@ impl Shape {
         Ok(())
     }
 
-    fn resolve_targets(&self, pres: &mut Presentation, targets: &mut HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
+    fn resolve_targets(link: Option<&Link>, paragraphs: &[Paragraph], pres: &mut Presentation, targets: &mut HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
         let mut one = |link: Option<&Link>, p: &str| -> Result<()> {
             if let Some(n) = link.and_then(|l| l.slide)
                 && !targets.contains_key(&n) {
@@ -339,8 +339,8 @@ impl Shape {
             }
             Ok(())
         };
-        one(self.link.as_ref(), &format!("{path}/link"))?;
-        for (i, para) in self.paragraphs.iter().enumerate() {
+        one(link, &format!("{path}/link"))?;
+        for (i, para) in paragraphs.iter().enumerate() {
             for (j, run) in para.runs.iter().enumerate() {
                 one(run.link.as_ref(), &format!("{path}/paragraphs/{i}/runs/{j}/link"))?;
             }
@@ -476,15 +476,14 @@ impl Shape {
     }
 }
 
-/// Two sides of one shared table edge hold the same line: both none, or
-/// the same width and colour. `set_border` couples both sides (ADR-0013
-/// §3) while upstream keeps each cell's edges independent, so a plan whose
-/// shared edges differ is refused rather than resolved by dropping a value.
+/// Preserve the M1 agreement check for adjacent cells within a row.
+/// Independent edge writes allow different top and bottom borders across rows.
 fn same_border(a: &Option<BorderLine>, b: &Option<BorderLine>) -> bool {
     match (a, b) {
         (None, None) => true,
         (Some(x), Some(y)) => {
             x.w.0 == y.w.0
+                && x.dash.is_some() == y.dash.is_some()
                 && match (&x.solid.rgb, &y.solid.rgb, x.solid.scheme, y.solid.scheme) {
                     (Some(r), Some(s), None, None) => r.eq_ignore_ascii_case(s),
                     (None, None, Some(p), Some(q)) => p.0 == q.0,
@@ -591,33 +590,36 @@ fn write_paragraphs(body: &mut TextBodyMut<'_>, paragraphs: &[Paragraph], target
     Ok(())
 }
 
+impl TableCell {
+    fn width(&self) -> usize { self.colspan.as_ref().map_or(1, |n| n.0 as usize) }
+    fn height(&self) -> usize { self.rowspan.as_ref().map_or(1, |n| n.0 as usize) }
+}
+
 impl Table {
     fn validate(&self, total: usize, path: &str) -> Result<()> {
         if self.kind != "table" {
             return Err(invalid(&format!("{path}/kind"), "expected table"));
         }
         if self.rows.is_empty() {
-            return Err(invalid(&format!("{path}/rows"), "expected one row"));
+            return Err(invalid(&format!("{path}/rows"), "expected at least one row"));
         }
-        if self.rows.len() != 1 {
-            return Err(error("UnsupportedInUnit", &format!("{path}/rows"), "multi-row tables arrive in M2"));
+        let cols = self.grid.len();
+        if self.rows[0].cells.is_empty() {
+            return Err(invalid(&format!("{path}/rows/0/cells"), "empty first row"));
         }
-        let cells = &self.rows[0].cells;
-        if cells.is_empty() {
-            return Err(invalid(&format!("{path}/rows/0/cells"), "expected at least one cell"));
+        if !(1..=1000).contains(&cols) || self.rows[0].cells.iter().map(TableCell::width).sum::<usize>() != cols {
+            return Err(invalid(&format!("{path}/grid"), "expected 1..1000 columns matching first row"));
         }
-        if self.grid.len() != cells.len() {
-            return Err(invalid(&format!("{path}/grid"), "grid length differs from cell count"));
+        if self.rows.len() > 1000 || self.rows.len() * cols > 10_000 {
+            return Err(invalid(&format!("{path}/rows"), "table exceeds 1000 rows or 10000 physical cells"));
         }
         if self.row_heights.len() != self.rows.len() {
             return Err(invalid(&format!("{path}/rowHeights"), "rowHeights length differs from row count"));
         }
-        for (c, cell) in cells.iter().enumerate() {
-            let cp = format!("{path}/rows/0/cells/{c}");
-            validate_paragraphs(&cell.paragraphs, total, &cp)?;
-            // Link targets are resolved for shapes only.
-            if cell.paragraphs.iter().flat_map(|p| &p.runs).any(|r| r.link.is_some()) {
-                return Err(error("UnsupportedInUnit", &format!("{cp}/paragraphs"), "links in table cells arrive in M2"));
+        self.visit(path, |_, _, cell, cp| {
+            validate_paragraphs(&cell.paragraphs, total, cp)?;
+            if let Some(fill) = &cell.fill {
+                fill.spec(&format!("{cp}/fill"))?;
             }
             for (side, line) in [("left", &cell.borders.left), ("top", &cell.borders.top),
                 ("right", &cell.borders.right), ("bottom", &cell.borders.bottom)] {
@@ -625,76 +627,85 @@ impl Table {
                     l.line(&format!("{cp}/borders/{side}"))?;
                 }
             }
-        }
-        for c in 0..cells.len().saturating_sub(1) {
-            let next = c + 1;
-            if !same_border(&cells[c].borders.right, &cells[next].borders.left) {
-                return Err(invalid(
-                    &format!("{path}/rows/0/cells/{next}/borders/left"),
-                    "shared edge differs from neighbour cell",
-                ));
+            Ok(())
+        })
+    }
+
+    // Compact rows omit covered cells. Track the first free row per column.
+    fn visit(&self, path: &str, mut f: impl FnMut(usize, usize, &TableCell, &str) -> Result<()>) -> Result<()> {
+        let mut until = vec![0; self.grid.len()];
+        for (r, row) in self.rows.iter().enumerate() {
+            let rp = format!("{path}/rows/{r}/cells");
+            let mut c = 0;
+            for (i, cell) in row.cells.iter().enumerate() {
+                let cp = format!("{rp}/{i}");
+                let start = c;
+                while c < until.len() && until[c] > r { c += 1; }
+                let end = c + cell.width();
+                if end > until.len() || until[c..end].iter().any(|&n| n > r) {
+                    return Err(invalid(&format!("{cp}/colspan"), "overlapping or excess columns"));
+                }
+                if r + cell.height() > self.rows.len() {
+                    return Err(invalid(&format!("{cp}/rowspan"), "span exceeds rows"));
+                }
+                if i > 0 && start == c && !same_border(&row.cells[i - 1].borders.right, &cell.borders.left) {
+                    return Err(invalid(&format!("{cp}/borders/left"), "shared edge differs from neighbour cell"));
+                }
+                until[c..end].fill(r + cell.height());
+                f(r, c, cell, &cp)?;
+                c = end;
+            }
+            if until[c..].iter().any(|&n| n <= r) {
+                return Err(invalid(&rp, "incomplete row"));
             }
         }
         Ok(())
     }
 
-    fn apply(&self, slide: &mut SlideMut<'_>, path: &str) -> Result<()> {
+    fn apply(&self, slide: &mut SlideMut<'_>, targets: &HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
         let r = &self.rect;
         let rect = Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 };
-        let mut shape = slide.add_table(rect, 1, self.rows[0].cells.len()).at(path)?;
+        let mut shape = slide.add_table(rect, self.rows.len(), self.grid.len()).at(path)?;
         {
             let mut table = shape.table_mut().at(path)?;
             for (c, w) in self.grid.iter().enumerate() {
                 table.set_column_width(c, w.0).at(&format!("{path}/grid/{c}"))?;
             }
-            table.set_row_height(0, self.row_heights[0].0).at(&format!("{path}/rowHeights/0"))?;
+            for (r, h) in self.row_heights.iter().enumerate() {
+                table.set_row_height(r, h.0).at(&format!("{path}/rowHeights/{r}"))?;
+            }
         }
-        // The size edits move the frame to the grid total, but the heading
-        // table's frame differs from its grid, so restore the plan frame.
         shape.set_rect(rect).at(&format!("{path}/rect"))?;
-        let ncells = self.rows[0].cells.len();
-        for (c, cell) in self.rows[0].cells.iter().enumerate() {
-            let cp = format!("{path}/rows/0/cells/{c}");
-            write_paragraphs(&mut shape.table_cell_mut(0, c).at(&cp)?, &cell.paragraphs, &HashMap::new(), &cp)?;
-            let mut table = shape.table_mut().at(&cp)?;
+        self.visit(path, |r, c, cell, cp| {
+            if cell.width() > 1 || cell.height() > 1 {
+                shape.table_mut().at(cp)?.merge(r, c, r + cell.height() - 1, c + cell.width() - 1).at(cp)?;
+            }
+            write_paragraphs(&mut shape.table_cell_mut(r, c).at(cp)?, &cell.paragraphs, targets, cp)?;
+            let mut table = shape.table_mut().at(cp)?;
+            if let Some(anchor) = cell.anchor {
+                table.set_anchor(r, c, Some(anchor.0.as_str())).at(&format!("{cp}/anchor"))?;
+            }
+            if let Some(fill) = &cell.fill {
+                let fp = format!("{cp}/fill");
+                table.set_solid_fill(r, c, &fill.spec(&fp)?).at(&fp)?;
+            }
             for (side, value) in [(Side::Left, cell.margins[0].0), (Side::Top, cell.margins[1].0),
                 (Side::Right, cell.margins[2].0), (Side::Bottom, cell.margins[3].0)] {
-                table.set_margin(0, c, side, Some(value)).at(&format!("{cp}/margins"))?;
+                table.set_margin(r, c, side, Some(value)).at(&format!("{cp}/margins"))?;
             }
-            // Top, bottom and the outer vertical edges are unshared in a
-            // one-row table, so they are written per cell. Each shared
-            // vertical edge is written once below: set_border couples both
-            // sides (ADR-0013 §3), so writing it from both cells would write
-            // the same line twice.
-            let mut edges = vec![("top", Edge::Top, &cell.borders.top),
-                ("bottom", Edge::Bottom, &cell.borders.bottom)];
-            if c == 0 {
-                edges.push(("left", Edge::Left, &cell.borders.left));
-            }
-            if c + 1 == ncells {
-                edges.push(("right", Edge::Right, &cell.borders.right));
-            }
-            for (name, edge, line) in edges {
+            for (name, edge, line) in [
+                ("top", Edge::Top, &cell.borders.top), ("bottom", Edge::Bottom, &cell.borders.bottom),
+                ("left", Edge::Left, &cell.borders.left), ("right", Edge::Right, &cell.borders.right),
+            ] {
                 let bp = format!("{cp}/borders/{name}");
                 let line = match line {
                     None => TableLine::None,
                     Some(l) => l.line(&bp)?,
                 };
-                table.set_border(0, c, edge, &line).at(&bp)?;
+                table.set_cell_edge(r, c, edge, &line).at(&bp)?;
             }
-        }
-        // Validation refused differing shared edges, so both sides hold the
-        // same line and one coupled write covers the edge (see the M1 unit 11
-        // note for the missing independent-edge API).
-        for c in 0..ncells.saturating_sub(1) {
-            let bp = format!("{path}/rows/0/cells/{c}/borders/right");
-            let line = match &self.rows[0].cells[c].borders.right {
-                None => TableLine::None,
-                Some(l) => l.line(&bp)?,
-            };
-            shape.table_mut().at(&bp)?.set_border(0, c, Edge::Right, &line).at(&bp)?;
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }
 
@@ -1109,8 +1120,12 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
     let mut targets = HashMap::new();
     for (i, slide) in plan.slides.iter().enumerate() {
         for (j, obj) in slide.objects.iter().enumerate() {
-            if let TypedObject::Shape(shape) = obj.decoded() {
-                shape.resolve_targets(&mut pres, &mut targets, &format!("/slides/{i}/objects/{j}"))?;
+            let path = format!("/slides/{i}/objects/{j}");
+            match obj.decoded() {
+                TypedObject::Shape(shape) => Shape::resolve_targets(shape.link.as_ref(), &shape.paragraphs, &mut pres, &mut targets, &path)?,
+                TypedObject::Table(table) => table.visit(&path, |_, _, cell, cp| {
+                    Shape::resolve_targets(None, &cell.paragraphs, &mut pres, &mut targets, cp)
+                })?,
             }
         }
     }
@@ -1133,7 +1148,7 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
             let op = format!("{p}/objects/{j}");
             match obj.decoded() {
                 TypedObject::Shape(shape) => shape.apply(&mut Canvas::Slide(&mut out), &media, &targets, &op)?,
-                TypedObject::Table(table) => table.apply(&mut out, &op)?,
+                TypedObject::Table(table) => table.apply(&mut out, &targets, &op)?,
             }
         }
         // Upstream writes the slide number after every object (gen-xml.ts:698).

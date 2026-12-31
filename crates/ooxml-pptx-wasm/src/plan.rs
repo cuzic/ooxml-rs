@@ -686,8 +686,7 @@ pub struct Run {
     pub link: Option<Link>,
 }
 
-/// A table object. The shape is the M2 one restricted to one row: M2 widens
-/// validation (several rows, spans, fills) without changing this format.
+/// Rows contain only span origins. Covered positions are implicit.
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -714,6 +713,10 @@ pub struct TableCell {
     /// Left, top, right, bottom, as `Body.insets`.
     pub margins: [Number<0, 2_147_483_647>; 4],
     pub borders: CellBorders,
+    pub colspan: Option<Number<1, 1000>>,
+    pub rowspan: Option<Number<1, 1000>>,
+    pub anchor: Option<Token<dml::TextAnchoringTypeValues>>,
+    pub fill: Option<Color>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -729,7 +732,16 @@ pub struct CellBorders {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub enum BorderDash {
+    #[serde(rename = "sysDash")]
+    SysDash,
+}
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BorderLine {
+    pub dash: Option<BorderDash>,
     pub w: Number<0, 20_116_800>,
     pub solid: Color,
 }
@@ -739,10 +751,21 @@ impl BorderLine {
     /// writes none), so an alpha is refused rather than dropped.
     pub fn line(&self, path: &str) -> Result<ooxml_pptx::Line> {
         let solid = format!("{path}/solid");
-        if self.solid.alpha.is_some() {
-            return Err(invalid(&solid, "alpha is unsupported in table borders"));
+        let color = self.solid.table_color(&solid)?;
+        let width = self.w.0;
+        Ok(match self.dash {
+            Some(BorderDash::SysDash) => ooxml_pptx::Line::SysDash { width, color },
+            None => ooxml_pptx::Line::Solid { width, color },
+        })
+    }
+}
+
+impl Color {
+    pub fn table_color(&self, solid: &str) -> Result<TableColor> {
+        if self.alpha.is_some() {
+            return Err(invalid(solid, "alpha is unsupported in table colors"));
         }
-        let color = match (&self.solid.rgb, self.solid.scheme) {
+        let color = match (&self.rgb, self.scheme) {
             (Some(s), None) => {
                 if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
                     return Err(invalid(&format!("{solid}/rgb"), "expected six hex digits"));
@@ -751,9 +774,9 @@ impl BorderLine {
                 TableColor::Rgb([r, g, b])
             }
             (None, Some(s)) => TableColor::Scheme(s.0.as_str().into()),
-            _ => return Err(invalid(&solid, "expected exactly one of rgb and scheme")),
+            _ => return Err(invalid(solid, "expected exactly one of rgb and scheme")),
         };
-        Ok(ooxml_pptx::Line::Solid { width: self.w.0, color })
+        Ok(color)
     }
 }
 

@@ -133,23 +133,35 @@ export interface SlideNumberOptions {
   readonly valign?: 'top' | 'middle' | 'bottom';
 }
 export interface TableBorder {
+  type?: 'solid' | 'none' | 'dash';
   pt?: number | string;
   color?: string;
 }
-export interface TableCellOptions {
-  color?: string;
-  margin?: number;
-  align?: 'left' | 'center' | 'right';
-  border?: [TableBorder | null | 0, TableBorder | null | 0, TableBorder | null | 0, TableBorder | null | 0];
+interface TableFont extends Omit<Style, 'align' | 'transparency'> {
+  hyperlink?: HyperlinkOptions;
+}
+interface TableFormat<B = TableBorder> extends TableFont {
+  fill?: string | { color: string; transparency?: number };
+  valign?: 'top' | 'middle' | 'center' | 'bottom' | 'btm' | 'c' | 'm';
+  margin?: number | [number, number, number, number];
+  align?: Style['align'];
+  border?: B | [B | null | 0, B | null | 0, B | null | 0, B | null | 0];
+}
+export interface TableCellOptions extends TableFormat<TableBorder & { type?: 'solid' | 'none' }> {
+  colspan?: number;
+  rowspan?: number;
 }
 export interface TableCell {
-  text: string;
+  text: string | number | { text: string | number; options?: TableFont & { breakLine?: boolean; align?: Style['align']; bullet?: Paragraph['bullet'] } }[];
   options?: TableCellOptions;
 }
-export interface TableOptions {
+export interface TableOptions extends TableFormat {
   x?: Coordinate;
   y?: Coordinate;
-  colW?: number[];
+  w?: Coordinate;
+  h?: Coordinate;
+  colW?: number | number[];
+  rowH?: number | number[];
 }
 export interface Slide {
   hidden: boolean;
@@ -157,7 +169,7 @@ export interface Slide {
   slideNumber: SlideNumberOptions | null;
   addText(text: string | number | TextRun[], options?: TextOptions): this;
   addShape(name: string, options?: ShapeOptions): this;
-  addTable(rows: TableCell[][], options?: TableOptions): this;
+  addTable(rows: (TableCell | string | number)[][], options?: TableOptions): this;
   addImage(options: ImageOptions): this;
   addNotes(text: string): this;
 }
@@ -187,6 +199,12 @@ export default class PptxGenJS {
   company: string;
   subject: string;
   revision: string;
+  readonly SchemeColor: Readonly<{
+    text1: 'tx1'; text2: 'tx2'; background1: 'bg1'; background2: 'bg2';
+    accent1: 'accent1'; accent2: 'accent2'; accent3: 'accent3';
+    accent4: 'accent4'; accent5: 'accent5'; accent6: 'accent6';
+  }>;
+  readonly colors: { readonly [K in keyof PptxGenJS['SchemeColor'] as Uppercase<K>]: PptxGenJS['SchemeColor'][K] };
   readonly ShapeType: Readonly<Record<string, string>>;
   defineSlideMaster(options: {
     title: string;

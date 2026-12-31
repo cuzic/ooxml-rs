@@ -2,6 +2,9 @@ const frame = ['x', 'y', 'w', 'h', 'objectName', 'fill', 'line', 'rectRadius', '
 const style = ['fontSize', 'fontFace', 'bold', 'italic', 'underline', 'color', 'transparency', 'align'];
 const paragraph = ['bullet', 'paraSpaceBefore', 'paraSpaceAfter', 'lineSpacing', 'lineSpacingMultiple', 'tabStops', 'indentLevel'];
 
+const tableStyle = ['fontSize', 'fontFace', 'bold', 'italic', 'underline', 'color', 'hyperlink'];
+const cellStyle = [...tableStyle, 'margin', 'align', 'border', 'fill', 'valign'];
+
 export const contracts = {
   'pres.defineLayout': ['name', 'width', 'height'],
   'pres.defineSlideMaster': ['title', 'objects', 'background', 'slideNumber'],
@@ -19,10 +22,12 @@ export const contracts = {
   sizing: ['type', 'w', 'h', 'x', 'y'],
   'slide.slideNumber': ['x', 'y', 'w', 'h', 'align', 'bold', 'color', 'fontFace', 'fontSize', 'margin', 'valign'],
   'slide.addShape': frame,
-  'slide.addTable': ['x', 'y', 'colW'],
+  'slide.addTable': ['x', 'y', 'w', 'h', 'colW', 'rowH', ...cellStyle],
   tableCell: ['text', 'options'],
-  tableCellOptions: ['color', 'margin', 'align', 'border'],
-  tableBorder: ['pt', 'color'],
+  tableCellOptions: [...cellStyle, 'colspan', 'rowspan'],
+  tableRun: [...tableStyle, 'breakLine', 'align', 'bullet'],
+  tableFill: ['color', 'transparency'],
+  tableBorder: ['pt', 'color', 'type'],
   'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap', 'placeholder', ...paragraph],
   run: ['text', 'options'],
   runOptions: [...style, 'breakLine', ...paragraph, 'hyperlink'],
