@@ -148,8 +148,8 @@ test('link refusals from Rust: unknown anchor, duplicate bookmark, no scheme, fi
   const para = children => new Document({ sections: [{ children: [new Paragraph({ children })] }] });
   const bm = id => new Bookmark({ id, children: [new TextRun('x')] });
   const rejects = (doc, code, path) => assert.rejects(Packer.toBuffer(doc), e => e.code === code && e.path === path);
-  await rejects(para([new InternalHyperlink({ anchor: 'nope', children: [new TextRun('x')] })]), 'UnknownBookmark', '/sections/0/blocks/0/inlines/0');
-  await rejects(para([bm('a'), bm('A')]), 'BookmarkExists', '/sections/0/blocks/0/inlines/1/name');
+  await rejects(para([new InternalHyperlink({ anchor: 'nope', children: [new TextRun('x')] })]), 'UNKNOWN_BOOKMARK', '/sections/0/blocks/0/inlines/0');
+  await rejects(para([bm('a'), bm('A')]), 'BOOKMARK_EXISTS', '/sections/0/blocks/0/inlines/1/name');
   const two = new Document({ sections: [{ children: [
     new Paragraph({ children: [new TextRun('see '), new PageReference('later')] }),
     new Paragraph({ children: [bm('later')] }),

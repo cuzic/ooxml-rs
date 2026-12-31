@@ -257,6 +257,12 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     // batch cannot place into (alternate content in the body, a section break at its end) takes
     // the one-by-one loop, which is quadratic but never writes twice.
     // A paragraph with a hyperlink, field or bookmark is built item by item, so the whole plan then takes the loop.
+    if base.is_some() && let Some(path) = prepared.paragraphs.iter().filter_map(|p| p.3.as_ref()).flatten().find_map(|i| match i {
+        Item::Hyperlink { path, .. } => Some(path),
+        _ => None,
+    }) {
+        ensure_hyperlink_style(&mut doc, path)?;
+    }
     let plain = prepared.paragraphs.iter().all(|p| p.3.is_none());
     if batch && plain && doc.can_append_paragraphs() {
         let items: Vec<_> = prepared.paragraphs.iter().map(|(_, style, p, _)| docx::NewParagraph { style: style.clone(), ..p.clone() }).collect();
@@ -274,6 +280,29 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
         append_one_by_one(&mut doc, &prepared.paragraphs, base.is_none())?;
     }
     at(doc.to_bytes(), "")
+}
+
+/// ADR-0038 §4: a loaded base resolves `Hyperlink` by its built-in name; a missing one is added with
+/// upstream's definition, and an ambiguous or wrong-type match is refused.
+fn ensure_hyperlink_style(doc: &mut Document, path: &str) -> Result<()> {
+    let found: Vec<StyleKind> = doc.styles().filter(|s| s.name.is_some_and(|n| n.eq_ignore_ascii_case("hyperlink"))).map(|s| s.kind).collect();
+    match found.as_slice() {
+        [StyleKind::Character] => Ok(()),
+        [] => {
+            let spec = docx::StyleSpec {
+                kind: StyleKind::Character, name: "Hyperlink", id: None, based_on: None, next: None, link: None,
+                ui_priority: Some(99), semi_hidden: None, unhide_when_used: Some(true), quick_format: None,
+                run: docx::RunFormat {
+                    color: docx::Prop::Set(docx::Color::Rgb(0x05, 0x63, 0xC1)),
+                    underline: docx::Prop::Set(docx::Underline::Single),
+                    ..Default::default()
+                },
+                paragraph: Default::default(),
+            };
+            at(doc.add_builtin_style(&spec), path).map(drop)
+        }
+        _ => Err(error("AmbiguousStyle", path, "the base's Hyperlink style is ambiguous or not a character style")),
+    }
 }
 
 /// The reference path of [`build`]: one paragraph at a time, each error at its own path. Hyperlinks to
@@ -333,6 +362,11 @@ fn place_link(doc: &mut Document, pos: RunPosition, path: &str, what: &What, bla
     Ok(())
 }
 
+/// A deferred item is written after the bookmark's end, so one inside a bookmark cannot keep its boundary.
+fn unsupported_in_bookmark(path: &str) -> plan::BuildError {
+    error("UnsupportedInUnit", path, "a field or a link to a later bookmark inside a bookmark is not supported in this unit")
+}
+
 /// One item at a time at the end of the paragraph. A bookmark is added when its content is complete.
 /// A link to a bookmark that is not there yet, and every field, go to `later`.
 fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Item], blank: bool, later: &mut Vec<Later<'a>>) -> Result<()> {
@@ -350,6 +384,9 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Ite
                     _ => true,
                 };
                 let what = What::Link { text, target, format };
+                if !known && !open.is_empty() {
+                    return Err(unsupported_in_bookmark(path));
+                }
                 if known {
                     place_link(doc, RunPosition::EndOf(p), path, &what, blank)?;
                 } else {
@@ -358,6 +395,9 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Ite
                 }
             }
             Item::Field { path, spec } => {
+                if !open.is_empty() {
+                    return Err(unsupported_in_bookmark(path));
+                }
                 let offset = text_len(doc, index);
                 later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), what: What::Field(spec) });
             }
@@ -615,6 +655,8 @@ mod tests {
         let at = |needle: &str| xml.find(needle).unwrap_or_else(|| panic!("{needle} in {xml}"));
         assert!(at("<w:bookmarkEnd") < at("SEQ \"Figure"), "{xml}");
         assert_eq!(code(json!([bm("a", "X"), {"kind":"field","field":"seq","identifier":"Figure"}, text_run("after")])), ("UnsupportedInUnit", "/sections/0/blocks/0/inlines/1".into()));
+        // a deferred item inside a bookmark would land after its end
+        assert_eq!(code(json!([json!({"kind":"bookmark","name":"a","inlines":[text_run("X"), {"kind":"field","field":"seq","identifier":"Figure"}]})])).0, "UnsupportedInUnit");
         assert_eq!(code(json!([{"kind":"hyperlink","url":"x","anchor":"y","inlines":[text_run("x")]}])).0, "InvalidPlan");
         assert_eq!(code(json!([{"kind":"hyperlink","url":"https://a.b","inlines":[text_run("x"), text_run("y")]}])).0, "UnsupportedInUnit");
         assert_eq!(code(json!([{"kind":"hyperlink","url":"no scheme","inlines":[text_run("x")]}])).0, "InvalidValue");

@@ -6,7 +6,8 @@ const MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 // Rust refusals are JSON `{ code, path, message }` strings (ooxml-docx-wasm bindings).
 function buildError(thrown) {
   try {
-    const { code, path, message } = JSON.parse(String(thrown));
+    const { code: raw, path, message } = JSON.parse(String(thrown));
+    const code = { UnknownBookmark: 'UNKNOWN_BOOKMARK', BookmarkExists: 'BOOKMARK_EXISTS' }[raw] ?? raw;
     return Object.assign(new Error(message), { name: 'DocxJSBuildError', code, path });
   } catch {
     return thrown;
