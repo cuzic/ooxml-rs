@@ -848,6 +848,7 @@ class Worksheet:
             self._writable()
             s = object.__setattr__
             s(self, "_sgen", self._sgen + 1)  # advanced even if the call refuses: a refusal changes nothing
+            ext0 = self._extent()  # before the shift: upstream's max_row/max_column (1 when empty)
             try:
                 getattr(wb._native, op)(self._name, at, n)
             finally:
@@ -855,7 +856,12 @@ class Worksheet:
             self._rich.clear()  # ADR-0039 M3 RT: the coordinates moved (a refusal changes nothing, keeps the record)
             if axis == 1 and isinstance(at, str):
                 at = column_index_from_string(at)
-            f = _axis_insert if op.startswith("insert") else _axis_delete
+            ins = op.startswith("insert")
+            f = _axis_insert if ins else _axis_delete
+            # upstream's _move_cells first iterates (creates) every cell from the first moved row/column to the extent
+            lo, mr, mc = (at if ins else at + n), (ext0[2] if ext0 else 1), (ext0[3] if ext0 else 1)
+            if lo <= (mr if axis == 0 else mc):
+                self._touch(*((lo, 1, mr, mc) if axis == 0 else (1, lo, mr, mc)))
             new = []
             for (r1, c1, r2, c2) in self._touched:
                 if axis == 0:
@@ -864,9 +870,9 @@ class Worksheet:
                     new += [(r1, a, r2, b) for a, b in f(c1, c2, at, n)]
             self._touched[:] = new
             s(self, "_tx", (min(t[0] for t in new), min(t[1] for t in new), max(t[2] for t in new), max(t[3] for t in new)) if new else None)
-            if axis == 0:  # upstream: _current_row = max_row after insert/delete rows
+            if axis == 0:  # upstream: _current_row = max_row (1 when empty) after insert; 0 after delete of all cells
                 ext = self._extent()
-                s(self, "_current_row", ext[2] if ext else 0)
+                s(self, "_current_row", ext[2] if ext else (1 if ins else 0))
 
     def insert_rows(self, idx, amount=1):
         self._structural("insert_rows", idx, amount, 0)

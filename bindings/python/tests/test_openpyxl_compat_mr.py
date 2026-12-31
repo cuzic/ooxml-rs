@@ -246,6 +246,18 @@ def test_touched_rectangles_after_a_move_are_taller_than_one_row():  # PR 909 M2
         assert ours == upstream, steps.__name__
 
 
+def _stale_edge_row(ws):
+    """True when the native stored extent ends in a row whose cells a delete removed (the `<row>` stays: see the PR 915 open question)."""
+    native = ws._wb._native
+    rng = native.used_range(ws._name, "stored")
+    if not rng:
+        return False
+    from ooxml_rs.openpyxl.utils import range_boundaries
+
+    _, r1, _, r2 = range_boundaries(rng)
+    return any(all(v is None for v in native.read_range(ws._name, f"A{r}:AZ{r}")[0]) for r in (r1, r2))
+
+
 def test_random_moves_and_appends_match_upstream():  # PR 909 M2, M3: openpyxl 3.1.5 as the oracle (insert_rows has its own differences: n3, and is in the probes above)
     import random
 
@@ -254,10 +266,12 @@ def test_random_moves_and_appends_match_upstream():  # PR 909 M2, M3: openpyxl 3
     import ooxml_rs.openpyxl as compat
 
     rng = random.Random(909)
-    for _ in range(40):
+    for _ in range(400):
+        stale = False
         pair = [m.Workbook().active for m in (compat, openpyxl)]
         for step in range(15):
-            kind = rng.choice(["touch", "set", "slice", "append", "move", "move", "move", "setmove"])
+            kind = rng.choice(["touch", "set", "slice", "append", "move", "move", "move", "setmove", "insrows", "delrows", "inscols", "delcols"])
+            at, amount = rng.randint(1, 9), rng.randint(1, 4)
             r, c = rng.randint(1, 9), rng.randint(1, 6)
             r2, c2 = r + rng.randint(0, 4), c + rng.randint(0, 3)
             dr, dc = rng.randint(-r + 1, 5), rng.randint(-c + 1, 4)
@@ -276,12 +290,70 @@ def test_random_moves_and_appends_match_upstream():  # PR 909 M2, M3: openpyxl 3
                 elif kind == "setmove":
                     ws.cell(r, c).value = step
                     ws.move_range(f"{openpyxl.utils.get_column_letter(c)}{r}:{openpyxl.utils.get_column_letter(c2)}{r2}", rows=dr, cols=dc)
+                elif kind in ("insrows", "delrows", "inscols", "delcols"):  # #915: the cells upstream moves, fills and drops
+                    getattr(ws, {"insrows": "insert_rows", "delrows": "delete_rows", "inscols": "insert_cols", "delcols": "delete_cols"}[kind])(at, amount)
             ours, upstream = pair
-            where = (kind, r, c, r2, c2, dr, dc)
+            if _stale_edge_row(ours):  # a native difference outside this layer; the rest of the trial is not comparable
+                stale = True
+                break
+            where = (kind, r, c, r2, c2, dr, dc, at, amount)
             assert (ours.min_row, ours.max_row, ours.min_column, ours.max_column, ours.dimensions) == (
                 upstream.min_row, upstream.max_row, upstream.min_column, upstream.max_column, upstream.dimensions,
             ), where
+            assert ours._current_row == upstream._current_row, where
+        if stale:
+            continue
         for ws in pair:
             ws.append(["end"])
         rows = [next(i for i, v in enumerate(w.iter_rows(min_col=1, max_col=1, values_only=True), 1) if v[0] == "end") for w in pair]
         assert rows[0] == rows[1]
+
+
+def test_insert_delete_track_touched_cells_like_upstream():  # #915: each reproducer from the issue
+    import openpyxl
+
+    import ooxml_rs.openpyxl as compat
+
+    def one(ws):
+        ws["B9"] = 1
+        ws.insert_rows(1, 2)
+
+    def two(ws):
+        ws["A6:C9"]
+        ws.delete_rows(1, 3)
+
+    def four(ws):
+        ws.insert_rows(3, 2)
+        ws.append(["x"])
+
+    def five(ws):
+        ws["B2"] = 1
+        ws.insert_cols(1, 2)
+        ws.move_range("A1:D4", rows=1)
+
+    for steps in (one, two, four, five):
+        got = []
+        for m in (compat, openpyxl):
+            ws = m.Workbook().active
+            steps(ws)
+            got.append((ws.min_row, ws.max_row, ws.min_column, ws.max_column, ws.dimensions, ws._current_row))
+        assert got[0] == got[1], steps.__name__
+
+
+@pytest.mark.xfail(strict=True, reason="#915: the native stored extent keeps the `<row>` a delete emptied (B3:B8, upstream B3:B3); needs a Rust change")
+def test_delete_cols_leaves_no_stale_rows():
+    import openpyxl
+
+    import ooxml_rs.openpyxl as compat
+
+    got = []
+    for m in (compat, openpyxl):
+        ws = m.Workbook().active
+        ws["A5"] = 1
+        ws.cell(7, 5).value
+        ws.append([1, 1])
+        ws.delete_cols(5, 3)
+        ws.delete_cols(1, 3)
+        ws["B3"] = 1
+        got.append(ws.dimensions)
+    assert got[0] == got[1]
