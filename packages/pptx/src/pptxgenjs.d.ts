@@ -156,6 +156,12 @@ export interface TableCell {
   options?: TableCellOptions;
 }
 export interface TableOptions extends TableFormat {
+  autoPage?: boolean;
+  autoPageRepeatHeader?: boolean;
+  autoPageHeaderRows?: number;
+  autoPageLineWeight?: number;
+  autoPageCharWeight?: number;
+  autoPageSlideStartY?: number;
   x?: Coordinate;
   y?: Coordinate;
   w?: Coordinate;

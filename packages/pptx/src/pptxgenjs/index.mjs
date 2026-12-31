@@ -1,6 +1,7 @@
+import { tablePages } from './auto-page.mjs';
 import { IMG_BROKEN } from './img-broken.mjs';
 import { canRasterize, loadMedia, rasterizeSvg, sniffKind } from './media.mjs';
-import { backgroundProp, check, imageObject, masterDefinition, mediaSources, options, PptxGenJSCompatError, shapeObject, slideNumberProp, tableObject, textObject } from './normalize.mjs';
+import { backgroundProp, check, imageObject, masterDefinition, mediaSources, options, PptxGenJSCompatError, shapeObject, slideNumberProp, textObject } from './normalize.mjs';
 import { ShapeType } from './presets.mjs';
 
 export { PptxGenJSCompatError };
@@ -56,7 +57,7 @@ function deepFreeze(value) {
 }
 
 // src/slide.ts:80-154,202-204,241-244; src/gen-xml.ts:1579-1582
-function slideModel(record, size, layout) {
+function slideModel(record, size, layout, addTables) {
   const objects = record.objects;
   // Getters return the assigned options in input shape, as upstream does,
   // but deeply frozen (see deepFreeze); the normalized plan lives on the
@@ -90,7 +91,7 @@ function slideModel(record, size, layout) {
       return this;
     },
     addTable(rows, opts = {}) {
-      objects.push(tableObject(rows, opts, size, objects.length));
+      addTables(tablePages(rows, opts, size));
       return this;
     },
 
@@ -425,8 +426,24 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
             layout: defined >= 0 ? { defined } : { existing: found.existing }, hidden: false, background: null, slideNumber: defined >= 0 ? undefined : null, notes: null,
             section: sectionOf(sections, sectionTitle), objects: [],
           };
+          const first = slides.length;
           slides.push(record);
-          return slideModel(record, slideSize, { defined: defined >= 0, numberSrc: found.info.numberSrc, placeholders: found.info.placeholders, used: new Set() });
+          // src/gen-objects.ts:965-982. Reuse following slides before adding
+          // slides on the same layout. Resolve the default section before
+          // publishing any table, since sectionOf can refuse a collision.
+          const addTables = pages => {
+            const section = first + pages.length > slides.length ? sectionOf(sections) : null;
+            pages.forEach((table, index) => {
+              if (first + index === slides.length) {
+                slides.push({
+                  layout: record.layout, hidden: false, background: null, notes: null,
+                  slideNumber: defined >= 0 ? undefined : null, section, objects: [],
+                });
+              }
+              if (table) slides[first + index].objects.push(table);
+            });
+          };
+          return slideModel(record, slideSize, { defined: defined >= 0, numberSrc: found.info.numberSrc, placeholders: found.info.placeholders, used: new Set() }, addTables);
         },
         // PptxGenJS v4.0.1 src/pptxgen.ts:552-554,568-578; src/core-interfaces.ts:1686-1693
         async stream(input = {}) {

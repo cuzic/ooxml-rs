@@ -1663,3 +1663,24 @@ The presentation exposes frozen `colors` and `SchemeColor` maps for the ten
 theme tokens. Table-level `type: "dash"` passes through each inherited edge
 as optional `dash: "sysDash"` (src/gen-xml.ts:357). Other plan dash strings
 raise `InvalidPlan`. Omission preserves the solid heading border format.
+
+### M2 unit 3 — autoPage (continuation of M1 unit 11 and M2 unit 1)
+
+The JS facade now accepts `autoPage`, `autoPageRepeatHeader`,
+`autoPageHeaderRows`, `autoPageLineWeight`, `autoPageCharWeight` and
+`autoPageSlideStartY`. It expands a call into ordinary v1 tables and
+slides before recording anything. No plan fields or Rust errors change.
+Following slides are reused in order. Additional slides use the source
+layout and the default section rules. Repeated headers consume no
+estimated height in v4.0.1. A final partial column cycle consumes no
+line height. The fixed examples in the model tests trace these rules
+from src/gen-tables.ts:194-214,319-364,408-503.
+
+Known differences from upstream include refusing nonboolean switches
+(`UNSUPPORTED_OPTION`), nonfinite numeric options, fractional or negative
+header counts, negative or oversized start coordinates, fragments with
+invalid spans and table expansion beyond the 16 MiB plan budget
+(`INVALID_VALUE`). The existing table limits apply to the input and each
+fragment. An empty first page leaves the slide without a table.
+Words in the same estimated line of one run stay together in the plan.
+The facade does not expose references to generated slides.

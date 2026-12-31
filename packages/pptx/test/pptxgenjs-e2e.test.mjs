@@ -167,7 +167,7 @@ test('heading tables read back frame, grid, and cell formatting', async t => {
     { x: 0.5, y: 0.13, colW: [9, 3.33] });
   const path = join(dir, 'table.pptx');
   await writeFile(path, await deck.write({ outputType: 'uint8array' }));
-  const result = JSON.parse(execFileSync('python3', ['-I', reader, path]));
+  const result = JSON.parse(execFileSync('python3', ['-I', reader, path, ...await pythonArgs()]));
   assert.deepEqual(result.slides[0].shapes[0], {
     rect: [457200, 118872, 9144000, 914400],
     table: {
@@ -293,7 +293,7 @@ test('paragraph formatting reads back paragraph by paragraph', async t => {
   }
   const path = join(dir, 'para.pptx');
   await writeFile(path, await deck.write({ outputType: 'uint8array' }));
-  const shapes = JSON.parse(execFileSync('python3', ['-I', reader, path])).slides[0].shapes;
+  const shapes = JSON.parse(execFileSync('python3', ['-I', reader, path, ...await pythonArgs()])).slides[0].shapes;
   assert.deepEqual(shapes.map(shape => shape.text), cases.map(([value]) => value));
   assert.deepEqual(shapes.map(shape => shape.paraProps), [
     [{ bullet: { char: '•' }, marL: 342900, indent: -342900 }],
@@ -855,4 +855,19 @@ test('M2 table cells ending in a newline write without error', async () => {
   const paragraphs = Array.from(xml.matchAll(/<a:p\b[^>]*>(.*?)<\/a:p>/gs),
     ([, p]) => Array.from(p.matchAll(/<a:t>(.*?)<\/a:t>/gs), m => m[1]));
   assert.deepEqual(paragraphs, [['A'], ['B'], ['C'], ['D']]);
+});
+
+test('M2 autoPage writes the repeated headers and body rows to the expected slides', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const deck = new PptxGenJS();
+  // v4.0.1 src/gen-tables.ts:194-214,342-346,421-463. Three lines fit
+  // initially, then two body lines plus the two uncharged header rows.
+  deck.addSlide().addTable([...'ABCDEFGH'].map(value => [value]), {
+    w: 1, h: 1.65, margin: 0, autoPage: true, autoPageRepeatHeader: true,
+    autoPageHeaderRows: 2, autoPageSlideStartY: 0.7,
+  });
+  const zip = new PizZip(await deck.write('uint8array'));
+  const slides = zip.file(/^ppt\/slides\/slide\d+\.xml$/).sort((a, b) => a.name.localeCompare(b.name));
+  assert.deepEqual(slides.map(slide => Array.from(slide.asText().matchAll(/<a:tr\b[^>]*>(.*?)<\/a:tr>/gs),
+    ([, row]) => row.match(/<a:t>(.*?)<\/a:t>/s)?.[1])), ['ABC', 'ABDE', 'ABFG', 'ABH'].map(s => [...s]));
 });

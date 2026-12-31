@@ -2607,3 +2607,95 @@ test('M2 multiline table runs close the last paragraph', async () => {
   assert.deepEqual(t.rows[0].cells[0].paragraphs.map(p => p.runs.map(r => r.text)),
     [['A'], ['B'], ['C', 'D']]);
 });
+
+// Fixed v4.0.1 src/gen-tables.ts:194-214,334-364,408-503 traces.
+// 0.65 inches holds three 0.2004-inch lines. Headers cost zero on repeats.
+const pageRows = slide => slide.objects.at(-1)?.rows.map(row =>
+  row.cells[0].paragraphs.flatMap(p => p.runs.map(r => r.text)).join(''));
+const pageOpts = { autoPage: true, h: 1.65, margin: 0, w: 1 };
+
+test('autoPage reuses slides and repeats two headers with a new start Y', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  pres.addSlide().addText('existing');
+  const rows = [...'ABCDEFGH'].map(c => [c]);
+  assert.equal(slide.addTable(rows, { ...pageOpts, autoPageRepeatHeader: true,
+    autoPageHeaderRows: 2, autoPageSlideStartY: 0.7 }), slide);
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(pageRows), ['ABC', 'ABDE', 'ABFG', 'ABH'].map(s => [...s]));
+  assert.equal(slides[1].objects.length, 2);
+  assert.deepEqual(slides.map(s => s.objects.at(-1).rect.y), [457200, 640080, 640080, 640080]);
+});
+
+test('autoPage v4.0.1 line weight clamp, default margins and third-page capacity', async () => {
+  for (const [opts, pages] of [
+    [{}, ['ABC', 'DEF', 'G']],
+    [{ autoPageRepeatHeader: true }, ['ABC', 'ADEF', 'AG']],
+    [{ margin: undefined }, ['AB', 'CD', 'EFG']],
+    [{ autoPageLineWeight: 4 }, ['AB', 'CD', 'EFG']],
+    [{ autoPageLineWeight: -4 }, ['ABCDEFG']],
+    [{ autoPage: false }, ['ABCDEFG']],
+  ]) {
+    const { pres, plan } = fixture();
+    pres.addSlide().addTable([...'ABCDEFG'].map(c => [c]), { ...pageOpts, ...opts });
+    assert.deepEqual((await plan()).slides.map(pageRows), pages.map(s => [...s]));
+  }
+});
+
+test('autoPage wraps words at cell CPL and continues a partial row', async () => {
+  for (const [weight, pages] of [
+    [0, [['A', 'B', 'abcdefg '], ['hijklmn', 'C']]],
+    [0.25, [['A', 'B', 'abcdefg hijklmn'], ['C']]],
+  ]) {
+    const { pres, plan } = fixture();
+    pres.addSlide().addTable([['A'], ['B'], ['abcdefg hijklmn'], ['C']],
+      { ...pageOpts, autoPageCharWeight: weight });
+    assert.deepEqual((await plan()).slides.map(pageRows), pages);
+  }
+});
+
+test('autoPage refuses invalid options and broken spans before recording any page', async () => {
+  const bytes = Uint8Array.of(1, 2, 3);
+  const { pres, plan, calls } = await loaded(deckInfo(), bytes);
+  const slide = pres.addSlide();
+  const rows = [['A'], ['B'], ['C'], ['D']];
+  for (const [key, value, code] of [
+    ['autoPageHeaderRows', -1], ['autoPageHeaderRows', 1.5], ['autoPageSlideStartY', -1],
+    ['autoPageLineWeight', Infinity], ['autoPageCharWeight', NaN],
+    ['autoPageRepeatHeader', 1, 'UNSUPPORTED_OPTION'], ['newSlideStartY', 1, 'UNSUPPORTED_OPTION'],
+  ]) {
+    assert.throws(() => slide.addTable(rows, { ...pageOpts, [key]: value }),
+      refusal(code ?? 'INVALID_VALUE', 'slide.addTable', key));
+  }
+  assert.throws(() => slide.addTable([['A', 'a'], ['B', 'b'],
+    [{ text: 'C', options: { rowspan: 2 } }, 'c'], ['d']], pageOpts),
+    refusal('INVALID_VALUE', 'slide.addTable', 'rows[2][0].options.rowspan'));
+  assert.equal(calls.length, 0);
+  assert.deepEqual([...bytes], [1, 2, 3]);
+  assert.deepEqual((await plan()).slides.map(s => s.objects), [[]]);
+  assert.deepEqual(calls[0].base, [1, 2, 3]);
+});
+
+test('autoPage bounds repeated header expansion before publishing pages', async () => {
+  const bytes = Uint8Array.of(1, 2, 3);
+  const { pres, calls, plan } = await loaded(deckInfo(), bytes);
+  const slide = pres.addSlide();
+  const rows = [['x'.repeat(256 * 1024)], ...Array.from({ length: 140 }, () => ['body'])];
+  assert.throws(() => slide.addTable(rows, { ...pageOpts, h: 1.25,
+    autoPageSlideStartY: 0.5, autoPageRepeatHeader: true }),
+    refusal('INVALID_VALUE', 'slide.addTable', 'autoPage'));
+  assert.equal(calls.length, 0);
+  assert.deepEqual((await plan()).slides.map(s => s.objects), [[]]);
+  assert.deepEqual(calls[0].base, [1, 2, 3]);
+  assert.deepEqual([...bytes], [1, 2, 3]);
+});
+
+test('autoPage charges a line only at the last column and uses the tallest cell', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([
+    ['first\nsecond', 'a'],
+    ['B', { text: 'b', options: { fontSize: 24 } }],
+    ['C', 'c'],
+  ], { ...pageOpts, colW: [1, 1] });
+  assert.deepEqual((await plan()).slides.map(pageRows), [['firstsecond', 'B'], ['C']]);
+});
