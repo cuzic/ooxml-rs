@@ -408,6 +408,14 @@ test('level.ts:220-232 maps every AlignmentType to a marker alignment', () => {
   }
 });
 
+// m1 (PR #913): upstream always has the built-in definition (numbering.ts:235-356), used or not.
+test('an explicit default-bullet-numbering reference works without any bullet paragraph', () => {
+  const p = plan(one([new Paragraph({ numbering: { reference: 'default-bullet-numbering', level: 3 } })]));
+  assert.equal(p.abstractNums[0].ref, 'default-bullet-numbering');
+  assert.deepEqual(p.sections[0].blocks[0].pPr.numbering, { num: 0, ilvl: 3 });
+  assert.deepEqual(p.nums, [{ abstract: 0, startOverrides: [[0, 1]] }]);
+});
+
 test('level.ts:441-442 drops highlight only from the marker', () => {
   const run = { bold: true, highlight: 'yellow' };
   const config = [{ reference: 'r', levels: [{ level: 0, style: { run } }] }];

@@ -60,8 +60,8 @@ function level(input, path, formats) {
 export function resolveLists(input, blocks, formats) {
   const api = 'Document';
   const abstractNums = [], nums = [], definitions = new Map();
-  // src/file/numbering/numbering.ts:235-356. Only request the built-in when used.
-  if (blocks.some(b => b.list?.bullet)) {
+  // src/file/numbering/numbering.ts:235-356. Only request the built-in when used, by `bullet` or by its reference name.
+  if (blocks.some(b => b.list?.bullet || b.list?.reference === bullet)) {
     const levels = Array.from('●○■●○■●●●', (text, ilvl) => ({
       ilvl, fmt: 'bullet', text, start: 1, jc: 'left', pPr: { ind: { left: 720 * (ilvl + 1), hanging: 360 } },
     }));
