@@ -797,3 +797,44 @@ file says `Promise<Uint8Array>`. `test/imports.mts` and `test/imports-node.mts` 
 - **Not done**: the generated option-contract table has no per-option entry for `Packer`, only
   `packerRefusedArgs` (`['prettify', 'overrides']`); the
   browser entry `docxjs.js` is covered by the same Wasm but is not exercised in a browser here.
+
+### M1 unit du12 (TableOfContents)
+
+- A section block with `kind: "toc"` carries `alias`, `switches` (the 16
+  field-instruction options under their JS names, including `headingStyleRange`
+  as a string and `stylesWithLevels` as ordered `{styleName, level}` pairs),
+  optional `beginDirty` and `tabLeader` (default dot). JS exports
+  `TableOfContents`, `StyleLevel` and `LeaderType`. Custom `contentChildren`
+  are outside M1 (`UNSUPPORTED_OPTION`). Invalid JS values give `INVALID_VALUE`.
+- `fill: "fromHeadings"` on blank runs G10 after the paragraph batch.
+  A loaded plan uses `"empty"` to protect the base's headings. Supplying
+  `cachedEntries` selects `"cached"` in either mode, with title, level and
+  optional page and href. An empty `cachedEntries` array counts as absent, as
+  upstream (`table-of-contents.ts:123`), so it fills from headings. The public
+  load entry follows in du13.
+- Bad ranges, types and inconsistent fill/cache/base combinations give
+  `InvalidPlan`, unknown keys give `UnsupportedInUnit`, and invalid XML gives
+  `InvalidXmlChar`. G10 errors point to the block, including `InvalidValue`
+  for unsafe arguments, levels or bookmark names, `UnknownStyle`,
+  `AmbiguousStyle` and `StaleFieldRisk` for a clean field without opt-in.
+- JS passes the supplied style name verbatim for `\t`. G10 uses that same
+  value as a style id for cached overrides, so a display name differing from
+  its id can fail there. Undefined IndexLink is omitted. A TOC-only section
+  or multiple consecutive TOCs at the end get one extra empty paragraph
+  because G10 requires a body paragraph as anchor and cannot anchor on an SDT.
+
+Known differences from upstream (du12):
+
+- **`_Toc` numbering across several TOCs**: upstream numbers the union of all
+  TOCs' headings in body order (`heading-entries.ts:540-546`). G10 inserts one
+  TOC at a time, so a document with `[TOC {headingStyleRange:'2-2'}, TOC, H1, H2]`
+  gets H2=`_Toc1`, H1=`_Toc2`. Links stay correct (existing bookmarks are
+  reused). Fixing it needs a batch-insert API in ooxml-docx, which is not part of M1.
+- **Refused at construction** (upstream writes them): `beginDirty: false` (a clean
+  field needs `settings.updateFields`, which M1 cannot pass), and any quoted
+  field argument or `StyleLevel.styleName` that is blank or contains `"`, a curly
+  quote, `\` or a control character (G10 cannot quote it).
+- `cachedEntries[].href` is read only when `hyperlink` is on (as upstream); a name
+  outside the ADR-0011 bookmark syntax is refused then. Not rejectable in JS:
+  a `StyleLevel.styleName` that is not a style name or id in the base document
+  (`UnknownStyle`/`AmbiguousStyle` at Packer time).
