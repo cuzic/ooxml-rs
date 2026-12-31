@@ -416,6 +416,13 @@ test('an explicit default-bullet-numbering reference works without any bullet pa
   assert.deepEqual(p.nums, [{ abstract: 0, startOverrides: [[0, 1]] }]);
 });
 
+// m2 (PR #913): shapes upstream accepts that the plan cannot carry are refused as UNSUPPORTED_OPTION.
+test('numbering: false and an inline definition are UNSUPPORTED_OPTION', () => {
+  refused(() => new Paragraph({ numbering: false }), 'UNSUPPORTED_OPTION', 'numbering');
+  refused(() => new Paragraph({ numbering: { reference: { levels: [] }, level: 0 } }), 'UNSUPPORTED_OPTION', 'numbering.reference');
+  refused(() => new Paragraph({ numbering: { reference: 1, level: 0 } }), 'INVALID_VALUE', 'numbering.reference');
+});
+
 test('level.ts:441-442 drops highlight only from the marker', () => {
   const run = { bold: true, highlight: 'yellow' };
   const config = [{ reference: 'r', levels: [{ level: 0, style: { run } }] }];

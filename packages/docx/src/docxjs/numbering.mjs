@@ -9,12 +9,16 @@ const reference = (v, api, path) => check(typeof v === 'string' && v.length, api
 export function listRequest(o) {
   if (o.bullet === undefined && o.numbering === undefined) return;
   const key = o.bullet === undefined ? 'numbering' : 'bullet';
+  // upstream writes numId 0 for `numbering: false` (properties.ts:438-441); no plan field
+  if (o.numbering === false) throw new DocxJSCompatError('UNSUPPORTED_OPTION', 'Paragraph', 'numbering', false);
   const n = options('Paragraph', o[key], 'Paragraph.' + key, key + '.');
   if (!Object.keys(n).length || (o.bullet !== undefined && o.numbering !== undefined)) {
     throw new DocxJSCompatError('UNSUPPORTED_OPTION', 'Paragraph', key, o[key]);
   }
   const level = levelIndex(n.level, 'Paragraph', key + '.level');
   if (key === 'bullet') return { reference: bullet, level, bullet: true };
+  // an inline definition (upstream's paragraph-level reference object) has no plan field
+  if (n.reference && typeof n.reference === 'object') throw new DocxJSCompatError('UNSUPPORTED_OPTION', 'Paragraph', 'numbering.reference', n.reference);
   reference(n.reference, 'Paragraph', 'numbering.reference');
   for (const k of ['restart', 'custom']) {
     if (n[k] !== undefined) check(typeof n[k] === 'boolean', 'Paragraph', 'numbering.' + k, n[k]);
