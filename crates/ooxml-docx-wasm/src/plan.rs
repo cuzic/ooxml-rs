@@ -187,8 +187,109 @@ pub struct Margin {
     pub gutter: Twips,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Toc {
+    alias: String,
+    switches: Switches,
+    fill: Fill,
+    cached_entries: Option<Vec<Entry>>,
+    begin_dirty: Option<bool>,
+    tab_leader: Option<Leader>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+enum Fill { FromHeadings, Empty, Cached }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+enum Leader { None, Dot, Hyphen, MiddleDot, Underscore }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+struct StyleLevel { style_name: String, level: u8 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+struct Entry { title: String, level: u8, page: Option<u32>, href: Option<String> }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+struct Switches {
+    caption_label: Option<String>,
+    entries_from_bookmark: Option<String>,
+    caption_label_including_numbers: Option<String>,
+    sequence_and_page_numbers_separator: Option<String>,
+    tc_field_identifier: Option<String>,
+    hyperlink: Option<bool>,
+    tc_field_level_range: Option<String>,
+    page_numbers_entry_levels_range: Option<String>,
+    heading_style_range: Option<String>,
+    entry_and_page_number_separator: Option<String>,
+    seq_field_identifier_for_prefix: Option<String>,
+    styles_with_levels: Option<Vec<StyleLevel>>,
+    use_applied_paragraph_outline_level: Option<bool>,
+    preserve_tab_in_entries: Option<bool>,
+    preserve_new_line_in_entries: Option<bool>,
+    hide_tab_and_page_numbers_in_web_view: Option<bool>,
+}
+
+impl Toc {
+    pub fn spec(&self, loaded: bool, path: &str) -> Result<docx::TocSpec> {
+        let content = match (&self.fill, &self.cached_entries) {
+            (Fill::Cached, Some(entries)) => docx::TocContent::Cached(entries.iter().map(|e| docx::TocEntry {
+                title: e.title.clone(), level: e.level, page: e.page, href: e.href.clone(),
+            }).collect()),
+            (Fill::Empty, None) if loaded => docx::TocContent::Empty,
+            (Fill::FromHeadings, None) if !loaded => docx::TocContent::FromHeadings,
+            _ => return Err(invalid(&format!("{path}/fill"), "TOC fill disagrees with base or cache")),
+        };
+        let range = |value: &Option<String>, key: &str| value.as_ref().map(|v| match v.as_bytes() {
+            [a @ b'1'..=b'9', b'-', b @ b'1'..=b'9'] if a <= b => Ok((a - b'0', b - b'0')),
+            _ => Err(invalid(&format!("{path}/switches/{key}"), "expected an ascending range within 1-9")),
+        }).transpose();
+        let s = &self.switches;
+        Ok(docx::TocSpec {
+            alias: self.alias.clone(), content, begin_dirty: self.begin_dirty,
+            tab_leader: match self.tab_leader {
+                None | Some(Leader::Dot) => docx::TabLeader::Dot,
+                Some(Leader::None) => docx::TabLeader::None,
+                Some(Leader::Hyphen) => docx::TabLeader::Hyphen,
+                Some(Leader::MiddleDot) => docx::TabLeader::MiddleDot,
+                Some(Leader::Underscore) => docx::TabLeader::Underscore,
+            },
+            switches: docx::TocSwitches {
+                caption_label: s.caption_label.clone(),
+                entries_from_bookmark: s.entries_from_bookmark.clone(),
+                caption_label_including_numbers: s.caption_label_including_numbers.clone(),
+                sequence_and_page_numbers_separator: s.sequence_and_page_numbers_separator.clone(),
+                tc_field_identifier: s.tc_field_identifier.clone(),
+                hyperlink: s.hyperlink.unwrap_or_default(),
+                tc_field_level_range: range(&s.tc_field_level_range, "tcFieldLevelRange")?,
+                page_numbers_entry_levels_range: range(&s.page_numbers_entry_levels_range, "pageNumbersEntryLevelsRange")?,
+                heading_style_range: range(&s.heading_style_range, "headingStyleRange")?,
+                entry_and_page_number_separator: s.entry_and_page_number_separator.clone(),
+                seq_field_identifier_for_prefix: s.seq_field_identifier_for_prefix.clone(),
+                styles_with_levels: s.styles_with_levels.iter().flatten().map(|x| (x.style_name.clone(), x.level)).collect(),
+                use_applied_paragraph_outline_level: s.use_applied_paragraph_outline_level.unwrap_or_default(),
+                preserve_tab_in_entries: s.preserve_tab_in_entries.unwrap_or_default(),
+                preserve_new_line_in_entries: s.preserve_new_line_in_entries.unwrap_or_default(),
+                hide_tab_and_page_numbers_in_web_view: s.hide_tab_and_page_numbers_in_web_view.unwrap_or_default(),
+            },
+        })
+    }
+}
+
 pub enum Block {
     Paragraph(Paragraph),
+    Toc(Box<Toc>),
 }
 
 #[derive(Deserialize)]
@@ -263,7 +364,8 @@ fn decode<T: serde::de::DeserializeOwned, E: Error>(value: Value) -> std::result
 
 impl<'de> Deserialize<'de> for Block {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let (_, value) = tagged(Value::deserialize(d)?, &["paragraph"])?;
+        let (kind, value) = tagged(Value::deserialize(d)?, &["paragraph", "toc"])?;
+        if kind == "toc" { return decode(value).map(Block::Toc); }
         decode(value).map(Block::Paragraph)
     }
 }
@@ -288,7 +390,7 @@ mod schema_of_tagged {
     #[derive(JsonSchema)]
     #[serde(tag = "kind", rename_all = "camelCase")]
     #[allow(dead_code)]
-    enum BlockSchema { Paragraph(Paragraph) }
+    enum BlockSchema { Paragraph(Paragraph), Toc(Box<Toc>) }
 
     #[derive(JsonSchema)]
     #[serde(tag = "kind", rename_all = "camelCase")]
@@ -364,13 +466,13 @@ const LATER_FIELDS: &[&str] = &[
     "settings", "styles", "abstractNums", "nums", "footnotes", "columns", "pageNumbers", "headers",
     "footers", "numbering", "border", "shading", "tabs",
 ];
-const LATER_KINDS: &[&str] = &["table", "toc", "image", "hyperlink", "bookmark", "field", "footnoteRef"];
+const LATER_KINDS: &[&str] = &["table", "image", "hyperlink", "bookmark", "field", "footnoteRef"];
 
 /// Fields whose value must be a JSON string. Derived enum decoders would also
 /// take `{"left": null}`.
-const STRING_FIELDS: &[&str] = &["jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind"];
+const STRING_FIELDS: &[&str] = &["jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind", "fill", "tabLeader"];
 /// The only arrays of the wire format; derived struct decoders would otherwise take positional ones.
-const ARRAY_FIELDS: &[&str] = &["sections", "blocks", "inlines"];
+const ARRAY_FIELDS: &[&str] = &["sections", "blocks", "inlines", "cachedEntries", "stylesWithLevels"];
 
 /// Later-unit fields and kinds anywhere in the plan, before any shape check
 /// (a `nums: []` is unsupported, not a misplaced array).

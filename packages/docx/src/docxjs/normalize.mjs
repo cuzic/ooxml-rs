@@ -233,7 +233,7 @@ export function document(input) {
   check(Array.isArray(s.children), api, 'sections[0].children', s.children);
   const blocks = s.children.map((child, i) => {
     const rec = records.get(child);
-    if (rec?.kind !== 'paragraph') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'sections[0].children[' + i + ']', child);
+    if (rec?.kind !== 'paragraph' && rec?.kind !== 'toc') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'sections[0].children[' + i + ']', child);
     return rec;
   });
   const props = {};
@@ -251,6 +251,7 @@ export function document(input) {
 export function countBreaks(blocks) {
   let total = 0;
   for (const b of blocks) {
+    if (b.kind === 'toc') continue;
     for (const i of b.inlines) {
       if (i.kind !== 'breaks') continue;
       total += i.count;
@@ -261,10 +262,68 @@ export function countBreaks(blocks) {
 }
 
 // The document plan (plan.schema.json). `created` is `YYYY-MM-DDTHH:MM:SSZ`, supplied by the Packer.
-export function toPlan(doc, created) {
+export function toPlan(doc, created, base = null) {
   const { props, section } = recordOf(doc, 'Document');
   // m2: a copy, so changing the returned plan never changes the record behind the next toPlan
   countBreaks(section.blocks);
-  const blocks = section.blocks.map(b => ({ ...b, inlines: b.inlines.flatMap(i => i.kind === 'breaks' ? Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' })) : [i]) }));
-  return structuredClone({ version: 1, base: null, created, props, sections: [{ ...section, blocks }] });
+  const blocks = section.blocks.map(b => {
+    // ADR-0038 §1b: never bookmark headings in an existing document.
+    if (b.kind === 'toc') return base && b.fill === 'fromHeadings' ? { ...b, fill: 'empty' } : b;
+    return { ...b, inlines: b.inlines.flatMap(i => i.kind === 'breaks'
+      ? Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' })) : [i]) };
+  });
+  return structuredClone({ version: 1, base, created, props, sections: [{ ...section, blocks }] });
+}
+
+// src/file/table-of-contents/table-of-contents-properties.ts:20-29
+const tocLevel = (v, api, key) => check(Number.isInteger(v) && v >= 1 && v <= 9, api, key, v);
+export function styleLevel(styleName, level, api = 'StyleLevel', prefix = '') {
+  check(typeof styleName === 'string' && styleName.length && !styleName.includes(','), api, prefix + 'styleName', styleName);
+  return { styleName, level: tocLevel(level, api, prefix + 'level') };
+}
+
+// src/file/table-of-contents/table-of-contents.ts:75-113, 157-176.
+// ADR-0038 §1b treats an explicitly supplied empty cache as authoritative too.
+export function tableOfContents(alias = 'Table of Contents', input = {}) {
+  const api = 'TableOfContents';
+  const { cachedEntries, tabLeader = 'dot', beginDirty, ...switches } = options(api, input);
+  check(typeof alias === 'string', api, 'alias', alias);
+  const block = { kind: 'toc', alias, switches, fill: 'fromHeadings',
+    tabLeader: enumValue('LeaderType', tabLeader, api, 'tabLeader') };
+  if (beginDirty !== undefined) block.beginDirty = check(typeof beginDirty === 'boolean', api, 'beginDirty', beginDirty);
+
+  // src/file/table-of-contents/field-instruction.ts:55-103. Pass styleName verbatim for \t.
+  for (const [key, value] of Object.entries(switches)) {
+    if (key === 'stylesWithLevels') {
+      check(Array.isArray(value), api, key, value);
+      switches[key] = Array.from(value, (item, i) => {
+        const prefix = key + '[' + i + '].';
+        const o = options(api, { ...item }, 'StyleLevel', prefix);
+        return styleLevel(o.styleName, o.level, api, prefix);
+      });
+    } else if (['hyperlink', 'useAppliedParagraphOutlineLevel', 'preserveTabInEntries',
+                'preserveNewLineInEntries', 'hideTabAndPageNumbersInWebView'].includes(key)) {
+      check(typeof value === 'boolean', api, key, value);
+    } else {
+      text(value, api, key);
+      if (!value) delete switches[key];
+      else if (key.endsWith('Range')) check(/^[1-9]-[1-9]$/.test(value) && value[0] <= value[2], api, key, value);
+    }
+  }
+  // src/file/table-of-contents/table-of-contents.ts:115-146, 217-242
+  if (cachedEntries !== undefined) {
+    check(Array.isArray(cachedEntries), api, 'cachedEntries', cachedEntries);
+    block.fill = 'cached';
+    block.cachedEntries = Array.from(cachedEntries, (item, i) => {
+      const prefix = 'cachedEntries[' + i + '].';
+      const entry = options(api, item, 'TableOfContents.cachedEntries', prefix);
+      check(typeof entry.title === 'string', api, prefix + 'title', entry.title);
+      tocLevel(entry.level, api, prefix + 'level');
+      text(entry.href, api, prefix + 'href');
+      const page = entry.page;
+      if (page !== undefined) check(Number.isInteger(page) && page >= 0 && page <= 0xffffffff, api, prefix + 'page', page);
+      return { ...entry };
+    });
+  }
+  return block;
 }

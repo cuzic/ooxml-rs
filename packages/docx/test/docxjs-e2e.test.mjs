@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  AlignmentType, convertInchesToTwip, Document, DocxJSCompatError, HeadingLevel, Packer, PageOrientation, Paragraph, TextRun,
+  AlignmentType, convertInchesToTwip, Document, DocxJSCompatError, HeadingLevel, Packer, PageOrientation, Paragraph, TextRun, TableOfContents, StyleLevel,
 } from '@ooxml-rs/docx/docxjs';
 
 const reader = fileURLToPath(new URL('./docxjs-readback.py', import.meta.url));
@@ -99,4 +99,27 @@ test('Packer refuses prettify and overrides with UNSUPPORTED_OPTION and the argu
     await assert.rejects(Packer[m](doc, undefined, [{ path: 'a', data: 'b' }]), e => e.code === 'UNSUPPORTED_OPTION' && e.option === 'overrides');
   }
   assert.throws(() => Packer.toStream(doc, true), e => e.code === 'UNSUPPORTED_OPTION' && e.option === 'prettify');
+});
+
+test('TOC links to the selected heading with dirty TOC and PAGEREF fields', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true }));
+  const body = async children => (await readback(await Packer.toBuffer(new Document({ sections: [{ children }] })), dir)).body;
+  const heading = new Paragraph({ text: 'First', heading: HeadingLevel.HEADING_1 });
+  const xml = await body([new Paragraph('Before'), new TableOfContents('Contents', {
+    hyperlink: true, headingStyleRange: '1-1', stylesWithLevels: [new StyleLevel('Display Name', 3)],
+  }), heading, new Paragraph({ text: 'Excluded', heading: HeadingLevel.HEADING_2 })]);
+  const sdt = xml.match(/<w:sdt>[\s\S]*?<\/w:sdt>/)[0];
+  assert.ok(xml.indexOf('Before') < xml.indexOf(sdt) && xml.lastIndexOf('First') > xml.indexOf(sdt));
+  assert.ok(sdt.includes('<w:alias w:val="Contents"') && sdt.includes('w:docPartGallery w:val="Table of Contents"'));
+  assert.ok(sdt.includes(String.raw`TOC \h \o "1-1" \t "Display Name,3"`));
+  assert.ok(sdt.includes('First') && !sdt.includes('Excluded'));
+  const names = [...xml.matchAll(/<w:bookmarkStart[^>]*w:name="(_Toc\d+)"/g)].map(m => m[1]);
+  assert.equal(names.length, 1);
+  assert.ok(sdt.includes('w:anchor="' + names[0] + '"') && sdt.includes('PAGEREF ' + names[0]));
+  assert.equal(sdt.match(/<w:fldChar(?=[^>]*w:fldCharType="begin")(?=[^>]*w:dirty="true")/g)?.length, 2);
+  const cached = await body([heading, new TableOfContents('', { hyperlink: true,
+    cachedEntries: [{ title: 'Manual', level: 2, page: 42, href: 'Book' }] })]);
+  assert.ok(cached.includes('Manual') && cached.includes('>42<') && cached.includes('w:anchor="Book"'));
+  assert.ok(!cached.includes('_Toc') && !cached.includes('PAGEREF'));
 });

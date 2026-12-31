@@ -16,6 +16,7 @@ d = docx.Document(path)
 sec = d.sections[0]
 core = d.core_properties
 print(json.dumps({
+    "body": d.element.body.xml,
     "paragraphs": [
         {
             "style": p.style.name,
