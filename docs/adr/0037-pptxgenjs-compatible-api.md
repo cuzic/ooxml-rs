@@ -1597,6 +1597,11 @@ and solid or absent borders for cell-specific overrides. Top and bottom borders 
 rows via `set_cell_edge`. Merged cells use the public writer's canonical
 merge markup. Table-level italic and hyperlink also serve as defaults in
 this facade, extending the inheritance list in src/gen-xml.ts:302-304.
+A cell whose text has internal newlines and also ends with one (`"A\nB\n"`)
+is split into paragraphs at the internal newlines and the trailing newline is
+dropped. Upstream skips the split when the text ends with a newline
+(src/gen-xml.ts:1216) and writes the CRLF raw inside one `a:t`; Rust refuses
+line breaks inside a run, so this is a known difference.
 
 The presentation exposes frozen `colors` and `SchemeColor` maps for the ten
 theme tokens. Table-level `type: "dash"` passes through each inherited edge
