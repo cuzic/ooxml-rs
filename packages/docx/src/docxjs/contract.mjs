@@ -89,3 +89,6 @@ export function enumValue(name, value, api, option) {
   if (!values.includes(value)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, option, value);
   return value;
 }
+
+// Packer methods take only the document; upstream's prettify and overrides arguments are refused (packer.ts:94-190).
+export const PACKER_REFUSED_ARGS = ['prettify', 'overrides'];

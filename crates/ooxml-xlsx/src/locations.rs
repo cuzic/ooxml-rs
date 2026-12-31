@@ -93,7 +93,37 @@ pub(crate) struct Location {
     extension: Option<&'static str>,
 }
 
+/// What `move_range` does at a place (ADR-0041 § 2.2), read from the "move" column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MoveRule {
+    /// R-f, R-a, R-n: references are rewritten by ADR-0041 § 2.1.
+    Rewrite,
+    /// X: refuse when the place would change.
+    Refuse,
+    /// R-attr: a range or cell attribute follows, or refuses.
+    Attr,
+    /// P, C, K, XX, –: not rewritten here.
+    Keep,
+}
+
 impl Location {
+    pub(crate) fn move_rule(&self) -> MoveRule {
+        let label = self.rules.mv;
+        if self.syntax == Syntax::Formula {
+            if label.contains("R-") {
+                MoveRule::Rewrite
+            } else if label.contains('X') {
+                MoveRule::Refuse
+            } else {
+                MoveRule::Keep
+            }
+        } else if label == "R-attr" {
+            MoveRule::Attr
+        } else {
+            MoveRule::Keep
+        }
+    }
+
     pub(crate) fn table_rename_rule(&self) -> Rule {
         match self.rules.table_rename.as_bytes().first() {
             Some(b'R') => Rule::Rewrite,
@@ -210,83 +240,85 @@ struct OperationRules {
     g1: &'static str,
     copy: &'static str,
     table_rename: &'static str,
+    /// ADR-0041 § 2.2: the "move" column.
+    mv: &'static str,
 }
 
 const OPERATION_RULES: [OperationRules; 74] = [
-    OperationRules { g1: "D (row removed)", copy: "copied", table_rename: "–" }, // L1
-    OperationRules { g1: "R (column edits)", copy: "copied", table_rename: "–" }, // L2
-    OperationRules { g1: "D (cell removed)", copy: "copied", table_rename: "–" }, // L3
-    OperationRules { g1: "R (§3.3)", copy: "R (§4.4)", table_rename: "R" }, // L4
-    OperationRules { g1: "R; X when an array is split (§3.3.3)", copy: "copied", table_rename: "–" }, // L5
-    OperationRules { g1: "R; X when deleted", copy: "copied", table_rename: "–" }, // L6
-    OperationRules { g1: "R", copy: "copied", table_rename: "–" }, // L7
-    OperationRules { g1: "R (§3.4)", copy: "copied", table_rename: "–" }, // L8
-    OperationRules { g1: "R, clamped (§3.5)", copy: "copied", table_rename: "–" }, // L9
-    OperationRules { g1: "R (§3.5)", copy: "copied", table_rename: "–" }, // L10
-    OperationRules { g1: "R, clamped", copy: "copied", table_rename: "–" }, // L11
-    OperationRules { g1: "D (§3.5)", copy: "copied", table_rename: "–" }, // L12
-    OperationRules { g1: "D", copy: "copied", table_rename: "–" }, // L13
-    OperationRules { g1: "R; X when its target is deleted (§3.5)", copy: "kept (§4.4)", table_rename: "–" }, // L14
-    OperationRules { g1: "R; X header row or a filtered column deleted (§3.5)", copy: "copied", table_rename: "–" }, // L15
-    OperationRules { g1: "D (rule removed when empty)", copy: "copied", table_rename: "–" }, // L16
-    OperationRules { g1: "R (§3.3.4)", copy: "R", table_rename: "R" }, // L17
-    OperationRules { g1: "D", copy: "copied", table_rename: "–" }, // L18
-    OperationRules { g1: "R (§3.3.4)", copy: "R", table_rename: "R" }, // L19
-    OperationRules { g1: "as L16–L19", copy: "R", table_rename: "R" }, // L20
-    OperationRules { g1: "R; sparkline removed with its host; X when its data range is wholly deleted (§3.5)", copy: "R (retargeted, Q3)", table_rename: "R" }, // L21
-    OperationRules { g1: "D; `@min`/`@max` by the range rule on the other axis, pinned at the edge (§3.2)", copy: "copied", table_rename: "–" }, // L22
-    OperationRules { g1: "D", copy: "copied", table_rename: "–" }, // L23
-    OperationRules { g1: "R; X when it would become empty", copy: "copied", table_rename: "–" }, // L24
-    OperationRules { g1: "as there", copy: "copied", table_rename: "–" }, // L25
-    OperationRules { g1: "D", copy: "copied", table_rename: "–" }, // L26
-    OperationRules { g1: "XX", copy: "XX", table_rename: "–" }, // L27
-    OperationRules { g1: "XX", copy: "XX", table_rename: "–" }, // L28
-    OperationRules { g1: "XX", copy: "XX", table_rename: "–" }, // L29
-    OperationRules { g1: "XX", copy: "XX", table_rename: "–" }, // L30
-    OperationRules { g1: "XX; X inside a registry element", copy: "XX", table_rename: "X inside a registry element" }, // L31
-    OperationRules { g1: "R (§3.3.5)", copy: "R + local names duplicated (§4.4)", table_rename: "R" }, // L32
-    OperationRules { g1: "–", copy: "N (ADR-0009 §4)", table_rename: "–" }, // L33
-    OperationRules { g1: "part removed (ADR-0003 §4.3)", copy: "part removed", table_rename: "–" }, // L34
-    OperationRules { g1: "R / X (§3.6.1)", copy: "N (§4.3)", table_rename: "–" }, // L35
-    OperationRules { g1: "R (§3.6.1)", copy: "copied", table_rename: "column name: R" }, // L36
-    OperationRules { g1: "R", copy: "R", table_rename: "R" }, // L37
-    OperationRules { g1: "–", copy: "N", table_rename: "R" }, // L38
-    OperationRules { g1: "D (note removed with its VML shape and thread)", copy: "copied", table_rename: "–" }, // L39
-    OperationRules { g1: "R with L39", copy: "copied", table_rename: "–" }, // L40
-    OperationRules { g1: "R (§3.6.3)", copy: "copied", table_rename: "–" }, // L41
-    OperationRules { g1: "X", copy: "XX (controls)", table_rename: "X" }, // L42
-    OperationRules { g1: "D with L39", copy: "N (new GUIDs)", table_rename: "–" }, // L43
-    OperationRules { g1: "R / X (§3.6.3)", copy: "copied", table_rename: "–" }, // L44
-    OperationRules { g1: "X when they would change", copy: "XX", table_rename: "–" }, // L45
-    OperationRules { g1: "R", copy: "R", table_rename: "R" }, // L46
-    OperationRules { g1: "R; X when a series range is wholly deleted (§3.6.4)", copy: "R (§4.4)", table_rename: "R" }, // L47
-    OperationRules { g1: "X", copy: "XX", table_rename: "X" }, // L48
-    OperationRules { g1: "K (pivot rules apply to the pivot table)", copy: "XX", table_rename: "–" }, // L49
-    OperationRules { g1: "R when moved; X when expanded or shrunk (§3.6.5)", copy: "–", table_rename: "–" }, // L50
-    OperationRules { g1: "–", copy: "–", table_rename: "R (table rename)" }, // L51
-    OperationRules { g1: "X if the edit crosses or moves it (§3.6.5)", copy: "XX", table_rename: "–" }, // L52
-    OperationRules { g1: "X", copy: "–", table_rename: "–" }, // L53
-    OperationRules { g1: "R; X when deleted", copy: "XX", table_rename: "–" }, // L54
-    OperationRules { g1: "R", copy: "–", table_rename: "R" }, // L55
-    OperationRules { g1: "X", copy: "XX", table_rename: "X" }, // L56
-    OperationRules { g1: "X when its table's `ref` changes", copy: "XX", table_rename: "X (rename)" }, // L57
-    OperationRules { g1: "XX (`SharedWorkbook`)", copy: "XX", table_rename: "XX" }, // L58
-    OperationRules { g1: "XX (`BinaryReferencesPossible`, ADR-0009 §6)", copy: "XX", table_rename: "XX" }, // L59
-    OperationRules { g1: "K", copy: "–", table_rename: "–" }, // L60
-    OperationRules { g1: "– (move with the cell)", copy: "copied", table_rename: "–" }, // L61
-    OperationRules { g1: "R when it names the edited sheet's area *(u: it has no sheet; assumed the first sheet)*; X when its area is changed in any other way", copy: "–", table_rename: "–" }, // L62
-    OperationRules { g1: "X when it names the edited sheet", copy: "X", table_rename: "X" }, // L63
-    OperationRules { g1: "–", copy: "–", table_rename: "X (table rename; review m13)" }, // L64
-    OperationRules { g1: "XX when the edited sheet has any", copy: "XX", table_rename: "–" }, // L65
-    OperationRules { g1: "–", copy: "removed on the copy (§4.2)", table_rename: "–" }, // L66
-    OperationRules { g1: "refuse when locked (Q13)", copy: "refuse on `lockStructure` (Q13)", table_rename: "–" }, // L67
-    OperationRules { g1: "as L24", copy: "copied", table_rename: "–" }, // L68
-    OperationRules { g1: "as L23", copy: "copied", table_rename: "–" }, // L69
-    OperationRules { g1: "X", copy: "XX", table_rename: "X" }, // L70
-    OperationRules { g1: "R through `set_relationship_target` in the operation's `RegistryPlan`; X when the target is wholly deleted (as L14)", copy: "kept", table_rename: "–" }, // L71
-    OperationRules { g1: "– (positions are L50/L53/L28)", copy: "–", table_rename: "–" }, // L72
-    OperationRules { g1: "K", copy: "N (ADR-0009 §11)", table_rename: "–" }, // L73
-    OperationRules { g1: "X while it holds a `ref`", copy: "copied", table_rename: "–" }, // L74
+    OperationRules { g1: "D (row removed)", copy: "copied", table_rename: "–", mv: "C" }, // L1
+    OperationRules { g1: "R (column edits)", copy: "copied", table_rename: "–", mv: "C" }, // L2
+    OperationRules { g1: "D (cell removed)", copy: "copied", table_rename: "–", mv: "C" }, // L3
+    OperationRules { g1: "R (§3.3)", copy: "R (§4.4)", table_rename: "R", mv: "R-f" }, // L4
+    OperationRules { g1: "R; X when an array is split (§3.3.3)", copy: "copied", table_rename: "–", mv: "P (shared `ref` by § 2.4)" }, // L5
+    OperationRules { g1: "R; X when deleted", copy: "copied", table_rename: "–", mv: "R-attr" }, // L6
+    OperationRules { g1: "R", copy: "copied", table_rename: "–", mv: "C" }, // L7
+    OperationRules { g1: "R (§3.4)", copy: "copied", table_rename: "–", mv: "P" }, // L8
+    OperationRules { g1: "R, clamped (§3.5)", copy: "copied", table_rename: "–", mv: "P" }, // L9
+    OperationRules { g1: "R (§3.5)", copy: "copied", table_rename: "–", mv: "P" }, // L10
+    OperationRules { g1: "R, clamped", copy: "copied", table_rename: "–", mv: "P" }, // L11
+    OperationRules { g1: "D (§3.5)", copy: "copied", table_rename: "–", mv: "P" }, // L12
+    OperationRules { g1: "D", copy: "copied", table_rename: "–", mv: "C" }, // L13
+    OperationRules { g1: "R; X when its target is deleted (§3.5)", copy: "kept (§4.4)", table_rename: "–", mv: "P" }, // L14
+    OperationRules { g1: "R; X header row or a filtered column deleted (§3.5)", copy: "copied", table_rename: "–", mv: "P" }, // L15
+    OperationRules { g1: "D (rule removed when empty)", copy: "copied", table_rename: "–", mv: "P" }, // L16
+    OperationRules { g1: "R (§3.3.4)", copy: "R", table_rename: "R", mv: "R-a" }, // L17
+    OperationRules { g1: "D", copy: "copied", table_rename: "–", mv: "P" }, // L18
+    OperationRules { g1: "R (§3.3.4)", copy: "R", table_rename: "R", mv: "R-a" }, // L19
+    OperationRules { g1: "as L16–L19", copy: "R", table_rename: "R", mv: "`xm:sqref` P; `xm:f` R-a" }, // L20
+    OperationRules { g1: "R; sparkline removed with its host; X when its data range is wholly deleted (§3.5)", copy: "R (retargeted, Q3)", table_rename: "R", mv: "`xm:f` (data, date axis) R-f; host `xm:sqref` P" }, // L21
+    OperationRules { g1: "D; `@min`/`@max` by the range rule on the other axis, pinned at the edge (§3.2)", copy: "copied", table_rename: "–", mv: "P" }, // L22
+    OperationRules { g1: "D", copy: "copied", table_rename: "–", mv: "P" }, // L23
+    OperationRules { g1: "R; X when it would become empty", copy: "copied", table_rename: "–", mv: "P" }, // L24
+    OperationRules { g1: "as there", copy: "copied", table_rename: "–", mv: "P" }, // L25
+    OperationRules { g1: "D", copy: "copied", table_rename: "–", mv: "P" }, // L26
+    OperationRules { g1: "XX", copy: "XX", table_rename: "–", mv: "XX" }, // L27
+    OperationRules { g1: "XX", copy: "XX", table_rename: "–", mv: "XX" }, // L28
+    OperationRules { g1: "XX", copy: "XX", table_rename: "–", mv: "XX" }, // L29
+    OperationRules { g1: "XX", copy: "XX", table_rename: "–", mv: "anchors P; `@linkedCell`, `@listFillRange` X" }, // L30
+    OperationRules { g1: "XX; X inside a registry element", copy: "XX", table_rename: "X inside a registry element", mv: "XX" }, // L31
+    OperationRules { g1: "R (§3.3.5)", copy: "R + local names duplicated (§4.4)", table_rename: "R", mv: "R-n" }, // L32
+    OperationRules { g1: "–", copy: "N (ADR-0009 §4)", table_rename: "–", mv: "–" }, // L33
+    OperationRules { g1: "part removed (ADR-0003 §4.3)", copy: "part removed", table_rename: "–", mv: "–" }, // L34
+    OperationRules { g1: "R / X (§3.6.1)", copy: "N (§4.3)", table_rename: "–", mv: "P" }, // L35
+    OperationRules { g1: "R (§3.6.1)", copy: "copied", table_rename: "column name: R", mv: "P" }, // L36
+    OperationRules { g1: "R", copy: "R", table_rename: "R", mv: "R-a" }, // L37
+    OperationRules { g1: "–", copy: "N", table_rename: "R", mv: "–" }, // L38
+    OperationRules { g1: "D (note removed with its VML shape and thread)", copy: "copied", table_rename: "–", mv: "C" }, // L39
+    OperationRules { g1: "R with L39", copy: "copied", table_rename: "–", mv: "C" }, // L40
+    OperationRules { g1: "R (§3.6.3)", copy: "copied", table_rename: "–", mv: "C" }, // L41
+    OperationRules { g1: "X", copy: "XX (controls)", table_rename: "X", mv: "R-f" }, // L42
+    OperationRules { g1: "D with L39", copy: "N (new GUIDs)", table_rename: "–", mv: "P" }, // L43
+    OperationRules { g1: "R / X (§3.6.3)", copy: "copied", table_rename: "–", mv: "P" }, // L44
+    OperationRules { g1: "X when they would change", copy: "XX", table_rename: "–", mv: "P" }, // L45
+    OperationRules { g1: "R", copy: "R", table_rename: "R", mv: "R-f" }, // L46
+    OperationRules { g1: "R; X when a series range is wholly deleted (§3.6.4)", copy: "R (§4.4)", table_rename: "R", mv: "R-f" }, // L47
+    OperationRules { g1: "X", copy: "XX", table_rename: "X", mv: "X" }, // L48
+    OperationRules { g1: "K (pivot rules apply to the pivot table)", copy: "XX", table_rename: "–", mv: "K" }, // L49
+    OperationRules { g1: "R when moved; X when expanded or shrunk (§3.6.5)", copy: "–", table_rename: "–", mv: "R-attr" }, // L50
+    OperationRules { g1: "–", copy: "–", table_rename: "R (table rename)", mv: "–" }, // L51
+    OperationRules { g1: "X if the edit crosses or moves it (§3.6.5)", copy: "XX", table_rename: "–", mv: "P" }, // L52
+    OperationRules { g1: "X", copy: "–", table_rename: "–", mv: "R-attr" }, // L53
+    OperationRules { g1: "R; X when deleted", copy: "XX", table_rename: "–", mv: "P" }, // L54
+    OperationRules { g1: "R", copy: "–", table_rename: "R", mv: "R-f" }, // L55
+    OperationRules { g1: "X", copy: "XX", table_rename: "X", mv: "R-f" }, // L56
+    OperationRules { g1: "X when its table's `ref` changes", copy: "XX", table_rename: "X (rename)", mv: "P" }, // L57
+    OperationRules { g1: "XX (`SharedWorkbook`)", copy: "XX", table_rename: "XX", mv: "XX" }, // L58
+    OperationRules { g1: "XX (`BinaryReferencesPossible`, ADR-0009 §6)", copy: "XX", table_rename: "XX", mv: "XX" }, // L59
+    OperationRules { g1: "K", copy: "–", table_rename: "–", mv: "K" }, // L60
+    OperationRules { g1: "– (move with the cell)", copy: "copied", table_rename: "–", mv: "–" }, // L61
+    OperationRules { g1: "R when it names the edited sheet's area *(u: it has no sheet; assumed the first sheet)*; X when its area is changed in any other way", copy: "–", table_rename: "–", mv: "P" }, // L62
+    OperationRules { g1: "X when it names the edited sheet", copy: "X", table_rename: "X", mv: "X" }, // L63
+    OperationRules { g1: "–", copy: "–", table_rename: "X (table rename; review m13)", mv: "–" }, // L64
+    OperationRules { g1: "XX when the edited sheet has any", copy: "XX", table_rename: "–", mv: "XX" }, // L65
+    OperationRules { g1: "–", copy: "removed on the copy (§4.2)", table_rename: "–", mv: "P" }, // L66
+    OperationRules { g1: "refuse when locked (Q13)", copy: "refuse on `lockStructure` (Q13)", table_rename: "–", mv: "P" }, // L67
+    OperationRules { g1: "as L24", copy: "copied", table_rename: "–", mv: "P" }, // L68
+    OperationRules { g1: "as L23", copy: "copied", table_rename: "–", mv: "P" }, // L69
+    OperationRules { g1: "X", copy: "XX", table_rename: "X", mv: "R-f" }, // L70
+    OperationRules { g1: "R through `set_relationship_target` in the operation's `RegistryPlan`; X when the target is wholly deleted (as L14)", copy: "kept", table_rename: "–", mv: "P" }, // L71
+    OperationRules { g1: "– (positions are L50/L53/L28)", copy: "–", table_rename: "–", mv: "–" }, // L72
+    OperationRules { g1: "K", copy: "N (ADR-0009 §11)", table_rename: "–", mv: "K" }, // L73
+    OperationRules { g1: "X while it holds a `ref`", copy: "copied", table_rename: "–", mv: "P" }, // L74
 ];
 
 pub(crate) const LOCATIONS: &[Location] = &[
@@ -689,6 +721,31 @@ mod tests {
                 row.extension.unwrap_or("").to_ascii_uppercase())
         }).collect();
         assert_eq!(actual, expected);
+    }
+
+    /// ADR-0041 § 2.2: the "move" column equals the ADR's table, row by row.
+    #[test]
+    fn the_move_column_matches_adr_0041() {
+        const MOVE: &str = include_str!("../../../docs/adr/0041-xlsx-move-range.md");
+        let table = MOVE.split_once("| # | Move | Note |").unwrap().1;
+        let mut expected = vec![None; OPERATION_RULES.len()];
+        for line in table.lines().skip(2).take_while(|line| line.starts_with('|')) {
+            let columns: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
+            for key in columns[0].split(',') {
+                let key = key.trim();
+                let (first, last) = match key.split_once('–') {
+                    Some((first, last)) => (first, last),
+                    None => (key, key),
+                };
+                let number = |text: &str| text.trim_start_matches('L').parse::<usize>().unwrap();
+                for id in number(first)..=number(last) {
+                    assert!(expected[id - 1].replace(columns[1]).is_none(), "L{id} twice");
+                }
+            }
+        }
+        for (index, rules) in OPERATION_RULES.iter().enumerate() {
+            assert_eq!(Some(rules.mv), expected[index], "L{}", index + 1);
+        }
     }
 
     #[test]

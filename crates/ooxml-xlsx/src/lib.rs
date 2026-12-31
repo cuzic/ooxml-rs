@@ -124,7 +124,7 @@ mod streaming_manifest;
 mod tables;
 pub use tables::{Col, ColumnTotal, Table, TableStyle, Total};
 
-pub use error::{Error, Result, TruncateRefusal};
+pub use error::{Error, MoveReason, Result, TruncateRefusal};
 pub use journal::public::{DateWrite, Journal};
 #[doc(hidden)]
 pub use error::__surface_kinds;
@@ -136,7 +136,7 @@ pub use reference::{CellIndex, CellRange, SheetRef, MAX_COLS, MAX_ROWS};
 #[doc(hidden)]
 pub use workbook::ApplyStep;
 pub use sheet_ops::{RewrittenLocation, SheetState};
-pub use sheet_ops::grid::{RemovedItem, StructuralEditReport};
+pub use sheet_ops::grid::{MoveReport, RemovedItem, StructuralEditReport};
 pub use registry::dates::ExcelDateTime;
 pub use cell_style_read::{CellStyleRead, DeclaredFlags, GroupRead};
 pub use registry::styles::NamedStyleSpec; // ADR-0039 N

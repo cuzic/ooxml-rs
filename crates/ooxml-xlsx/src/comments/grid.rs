@@ -410,3 +410,155 @@ pub(crate) fn plan_note_grid(
         .flatten()
         .collect())
 }
+
+/// What a move does to the note at a cell (ADR-0041 § 1.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoteFate {
+    Stay,
+    MoveTo(CellIndex),
+    Remove,
+}
+
+/// The cells with a threaded comment on a worksheet part (ADR-0041 § 1.4).
+pub(crate) fn thread_cells(pkg: &Package, sheet: &str) -> Result<HashSet<CellIndex>> {
+    Ok(ThreadIndex::read(pkg, sheet)?.cells)
+}
+
+/// The patches of a move's notes and the VML shape numbers it retires.
+pub(crate) struct NoteMove {
+    pub(crate) patches: Vec<NoteGridPatch>,
+    pub(crate) retired: Vec<u32>,
+}
+
+/// Moves the notes of `sheet` as `fate` says: the comment `ref`, the VML `Row`/`Column` and the
+/// anchor corners follow; a removed note loses its comment and its VML shape.
+pub(crate) fn plan_note_move(
+    pkg: &mut Package,
+    sheet: &str,
+    fate: impl Fn(CellIndex) -> NoteFate,
+) -> Result<NoteMove> {
+    let none = || NoteMove { patches: Vec::new(), retired: Vec::new() };
+    let Ok(Some(notes_part)) = xml::target(pkg, sheet, REL_NOTES) else {
+        return Ok(none());
+    };
+    let Ok(notes_doc) = xml::read(pkg, &notes_part, notes::ROOT) else {
+        return Ok(none());
+    };
+    let Ok(notes) = notes::Notes::new(&notes_doc, &notes_part) else {
+        return Ok(none());
+    };
+    let note_list = xml::child(notes_doc.root(), QName::new(crate::SML_NS, "commentList"))
+        .expect("validated comment list");
+    let mut entries = BTreeMap::<_, Vec<_>>::new();
+    for (at, node) in notes.positions().zip(note_list.elements()) {
+        entries.entry(at).or_default().push(node);
+    }
+    if entries.keys().all(|at| fate(*at) == NoteFate::Stay) {
+        return Ok(none());
+    }
+    let Ok(Some((vml_part, vml_doc))) = vml::read(pkg, sheet) else {
+        return Err(blocked(&notes_part, "missing VML note drawing"));
+    };
+    let direct: HashSet<_> = vml_doc
+        .root()
+        .elements()
+        .filter_map(|node| node.span().map(|span| span.start))
+        .collect();
+    let mut shapes = HashMap::<_, Vec<_>>::new();
+    for shape in
+        crate::images::walk(vml_doc.root()).filter(|node| node.is(QName::new(VML, "shape")))
+    {
+        let is_direct = shape
+            .span()
+            .is_some_and(|span| direct.contains(&span.start));
+        let Some(client) = unique_child(shape, QName::new(EXCEL, "ClientData")) else {
+            continue;
+        };
+        if client.attr(xml::attr("ObjectType")) != Some("Note") {
+            continue;
+        }
+        let (Some(row), Some(col)) = (
+            unique_child(client, QName::new(EXCEL, "Row")),
+            unique_child(client, QName::new(EXCEL, "Column")),
+        ) else {
+            continue;
+        };
+        let at = text_span(&vml_doc, row)
+            .and_then(|row| row.trim().parse().ok())
+            .zip(text_span(&vml_doc, col).and_then(|col| col.trim().parse().ok()))
+            .and_then(|(row, col)| CellIndex::new(row, col).ok());
+        let Some(at) = at else { continue };
+        shapes.entry(at).or_default().push((is_direct, shape, client, row, col));
+    }
+    let mut comment_edits = PartEdits::new(&notes_part, &notes_doc);
+    let mut shape_edits = PartEdits::new(&vml_part, &vml_doc);
+    let mut retired = Vec::new();
+    for (at, comments) in entries {
+        let fate = fate(at);
+        if fate == NoteFate::Stay {
+            continue;
+        }
+        let Some([(true, shape, client, row, col)]) = shapes.get(&at).map(Vec::as_slice) else {
+            return Err(blocked(&vml_part, "missing or ambiguous VML note shape"));
+        };
+        match fate {
+            NoteFate::Stay => unreachable!("skipped above"),
+            NoteFate::Remove => {
+                for comment in comments {
+                    comment_edits.handled.insert(comment.span().expect("parsed node").start);
+                    comment_edits.patches.push(xml::replace(comment, String::new()));
+                }
+                shape_edits.handled.insert(shape.span().expect("parsed node").start);
+                shape_edits.patches.push(xml::replace(shape, String::new()));
+                retired.extend(
+                    [xml::attr("id"), QName::new(crate::images::OFFICE, "spid")]
+                        .into_iter()
+                        .filter_map(|name| shape.attr(name))
+                        .filter_map(crate::images::shape_number),
+                );
+            }
+            NoteFate::MoveTo(to) => {
+                for comment in comments {
+                    let before = comment.attr(xml::attr("ref")).expect("validated comment reference");
+                    comment_edits.replace(comment, "comment@ref", before, to.to_string())?;
+                }
+                let (dr, dc) = (i64::from(to.row) - i64::from(at.row), i64::from(to.col) - i64::from(at.col));
+                for (field, value) in [(row, to.row), (col, to.col)] {
+                    let before = text_span(&vml_doc, field).expect("validated note coordinate").trim();
+                    shape_edits.replace(field, "Row/Column", before, value.to_string())?;
+                }
+                if let Some(anchor) = unique_child(client, QName::new(EXCEL, "Anchor")) {
+                    let source = text_span(&vml_doc, anchor).ok_or_else(|| blocked(&vml_part, "note anchor"))?;
+                    let fields: Vec<_> = source.split(',').collect();
+                    let [_, _, _, _, _, _, _, _] = fields.as_slice() else {
+                        return Err(blocked(&vml_part, "note anchor"));
+                    };
+                    let mut moved = Vec::new();
+                    for (position, delta) in [(0, dc), (2, dr), (4, dc), (6, dr)] {
+                        let old = fields[position].trim().parse::<i64>().map_err(|_| blocked(&vml_part, "note anchor"))?;
+                        let new = u32::try_from(old + delta).map_err(|_| blocked(&vml_part, "note anchor"))?;
+                        moved.push((position, new));
+                    }
+                    let mut text = fields.iter().map(|f| (*f).to_owned()).collect::<Vec<_>>();
+                    for (position, new) in moved {
+                        // keep the field's own padding
+                        let pad = fields[position].len() - fields[position].trim_start().len();
+                        text[position] = format!("{}{new}", &fields[position][..pad]);
+                    }
+                    let span = anchor.span().expect("parsed node");
+                    let close = span.close.map(|(c, _)| c).ok_or_else(|| blocked(&vml_part, "note anchor"))?;
+                    shape_edits.handled.insert(span.start);
+                    shape_edits.patches.push((span.open_end..close, text.join(",")));
+                }
+            }
+        }
+    }
+    if !comment_edits.patches.is_empty() || !shape_edits.patches.is_empty() {
+        xml::require_owner(pkg, &notes_part, sheet)?;
+        xml::require_owner(pkg, &vml_part, sheet)?;
+    }
+    Ok(NoteMove {
+        patches: [comment_edits.finish(), shape_edits.finish()].into_iter().flatten().collect(),
+        retired,
+    })
+}
