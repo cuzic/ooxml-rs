@@ -1323,3 +1323,68 @@ fn append_paragraphs_checks_only_the_gates_it_needs() {
     let e = refused(&mut doc, |d| d.append_paragraphs(&[text, page]));
     assert_matches!(e, Error::StaleFieldRisk { .. });
 }
+
+fn list_doc(body: &str) -> (Document, u32) {
+    let mut doc = open(body);
+    let level = |level| ooxml_docx::LevelSpec { level, format: NumberFormat::Decimal, text: format!("%{}.", level + 1), start: None, alignment: None, suffix: None, is_legal: false, paragraph: Default::default(), run: Default::default() };
+    let abs = doc.add_abstract_numbering(&[level(0), level(1)]).unwrap();
+    let num = doc.add_numbering_instance(abs, &[]).unwrap();
+    (doc, num)
+}
+
+/// dg15: a numbered item writes what append + style + format + runs + apply_list write.
+#[test]
+fn append_paragraphs_with_a_list_matches_one_by_one() {
+    let (mut batch, num) = list_doc("<w:p><w:r><w:t>old</w:t></w:r></w:p>");
+    let mut single = Document::from_bytes(batch.to_bytes().unwrap()).unwrap();
+    let mut items = vec![NewParagraph::default(), rich_paragraph(), rich_paragraph()];
+    items[0].list = Some((num, 0));
+    items[1].list = Some((num, 1));
+    items[2].format.keep_next = Prop::Set(true);
+    items[2].list = Some((num, 0));
+    batch.append_paragraphs(&items).unwrap();
+    for item in &items {
+        let i = single.append_paragraph("").unwrap();
+        let para = single.paragraph(i).unwrap().para_ref();
+        single.format_paragraph(para, &item.format).unwrap();
+        if !item.runs.is_empty() {
+            single.insert_runs(RunPosition::EndOf(para), &item.runs).unwrap();
+        }
+        if let Some((n, l)) = item.list {
+            single.apply_list(para, n, l).unwrap();
+        }
+    }
+    assert_eq!(batch.to_bytes().unwrap(), single.to_bytes().unwrap());
+    assert!(body_of(&batch).contains("<w:numPr>"));
+}
+
+#[test]
+fn append_paragraphs_list_refusals_name_the_item_and_write_nothing() {
+    let (mut doc, num) = list_doc("<w:p/>");
+    let with = |list| NewParagraph { list: Some(list), ..Default::default() };
+    let ok = with((num, 0));
+    for (bad, want) in [(with((num + 99, 0)), "unknown"), (with((num, 9)), "level")] {
+        let e = doc.append_paragraphs_at(&[ok.clone(), bad.clone()]).unwrap_err();
+        assert_eq!((e.index, e.step), (1, BatchStep::List), "{want}");
+        refused(&mut doc, |d| d.append_paragraphs(&[ok.clone(), bad]));
+    }
+    // The Structure gate is looked at only by an item with a list.
+    let seq = r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> SEQ Figure </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
+    let numbering = story_xml("numbering", r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#);
+    let mut doc = Document::from_bytes(package(&document_xml(seq), &[("numbering", "numbering.xml", &numbering)])).unwrap();
+    doc.append_paragraphs(&[NewParagraph::default()]).unwrap();
+    let e = doc.append_paragraphs_at(&[NewParagraph::default(), with((1, 0))]).unwrap_err();
+    assert_matches!(e.error, Error::StaleFieldRisk { .. });
+    assert_eq!((e.index, e.step), (1, BatchStep::List));
+    // `w:` is not bound in the body (a default namespace is no binding).
+    let numbering = story_xml("numbering", r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#);
+    let xml = format!(r#"<document xmlns="{W_NS}"><body><p/></body></document>"#);
+    let mut doc = Document::from_bytes(package(&xml, &[("numbering", "numbering.xml", &numbering)])).unwrap();
+    let e = doc.append_paragraphs_at(&[with((1, 0))]).unwrap_err();
+    assert_matches!(e.error, Error::Core(CoreError::NamespaceNotInScope(_)));
+    assert_eq!(e.step, BatchStep::List);
+    // No numbering part at all.
+    let mut doc = open("<w:p/>");
+    let e = doc.append_paragraphs_at(&[with((1, 0))]).unwrap_err();
+    assert_matches!(e.error, Error::UnknownNumId { .. });
+}

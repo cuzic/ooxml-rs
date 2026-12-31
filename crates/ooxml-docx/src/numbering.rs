@@ -658,20 +658,36 @@ impl Document {
     }
 
     fn write_num(&mut self, para: ParaRef, num: NumId, level: Option<u8>) -> Result<()> {
-        self.with_para(para, |p: &mut LensMut<'_, Paragraph>| {
-            let mut ppr = p.get_or_insert_with_ns::<ParagraphProperties>(W)?;
-            let mut props = ppr.get_or_insert_with_ns::<NumberingProperties>(W)?;
-            if let Some(level) = level {
-                props
-                    .get_or_insert_with_ns::<NumberingLevelReference>(W)?
-                    .set_attr(VAL, level.format_into(&mut NumBuffer::new()))?;
-            }
-            props
-                .get_or_insert_with_ns::<NumberingId>(W)?
-                .set_attr(VAL, num.format_into(&mut NumBuffer::new()))?;
-            Ok(())
-        })
+        self.with_para(para, |p: &mut LensMut<'_, Paragraph>| write_num_props(p, num, level))
     }
+
+    /// The `apply_list` refusals that do not depend on the paragraph (gate, level, numbering
+    /// part, instance), for `append_paragraphs_at`. `known` caches the last instance looked up.
+    pub(crate) fn check_batch_list(&mut self, num: NumId, level: u8, known: &mut Option<NumId>) -> Result<()> {
+        self.write_gate_for(Operation::Structure)?;
+        check_level(level)?;
+        let part = self.numbering_part()?.ok_or(Error::UnknownNumId { id: num })?;
+        if *known != Some(num) {
+            find_num(self.pkg.xml_part(&part)?.root(), num)?;
+            *known = Some(num);
+        }
+        Ok(())
+    }
+}
+
+/// Writes `w:numPr` (`ilvl`, `numId`) into a paragraph, as `apply_list` does.
+pub(crate) fn write_num_props(p: &mut LensMut<'_, Paragraph>, num: NumId, level: Option<u8>) -> Result<()> {
+    let mut ppr = p.get_or_insert_with_ns::<ParagraphProperties>(W)?;
+    let mut props = ppr.get_or_insert_with_ns::<NumberingProperties>(W)?;
+    if let Some(level) = level {
+        props
+            .get_or_insert_with_ns::<NumberingLevelReference>(W)?
+            .set_attr(VAL, level.format_into(&mut NumBuffer::new()))?;
+    }
+    props
+        .get_or_insert_with_ns::<NumberingId>(W)?
+        .set_attr(VAL, num.format_into(&mut NumBuffer::new()))?;
+    Ok(())
 }
 
 fn list_child(parent: &RawNode, q: ooxml_core::QName) -> Result<Option<&RawNode>> {

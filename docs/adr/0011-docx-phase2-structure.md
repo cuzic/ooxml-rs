@@ -1295,3 +1295,20 @@ a time; that loop is quadratic in the number of paragraphs (each call re-walks t
 batch is linear. `insert_runs` and `insert_paragraph_with` also place the second and later runs by
 item index instead of rescanning the paragraph, which makes N runs in one paragraph linear; the
 output is unchanged.
+
+## Post-acceptance note: numbered items in `append_paragraphs` (dg15)
+
+`NewParagraph` has a new field `list: Option<(NumId, u8)>` (existing list instance, zero-based
+level 0 through 8). `append_paragraphs_at` writes what `apply_list` writes for it, after the runs
+(`w:numPr` with `ilvl` and `numId`), so the output is byte-identical to append + style + format +
+runs + `apply_list` one paragraph at a time. The batch still re-indexes once: the loop of
+`apply_list` calls re-walks the story per paragraph (3000 numbered paragraphs on the blank: 9 s,
+plain ones 0.08 s). Chosen over a separate batch `apply_list` because the batch already plans and
+checks every item before the first write, and a second range API would need its own re-index
+and its own gate and rollback story.
+Refusals are decided before the first write (`Err` leaves the package byte-identical) and report
+`BatchStep::List` with the item index: the Structure gate (only looked at by an item with a list),
+level above 8 (`InvalidValue`), no numbering part or unknown `numId` (`UnknownNumId`; an
+ambiguous instance gives `InvalidNumbering`), `w:` not bound in the body (`NamespaceNotInScope`).
+The nesting-depth check of the one-by-one path cannot trigger at the body (no API lowers the limit), so the batch has none. `NewParagraph` literals without `..Default::default()` must add
+`list: None`. The wasm crate still calls `apply_list` per paragraph; switching it over is a follow-up.
