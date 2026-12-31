@@ -301,6 +301,9 @@ def test_random_moves_and_appends_match_upstream():  # PR 909 M2, M3: openpyxl 3
                 upstream.min_row, upstream.max_row, upstream.min_column, upstream.max_column, upstream.dimensions,
             ), where
             assert ours._current_row == upstream._current_row, where
+            cr = ours._current_row  # #914: _high holds every touched rectangle below _current_row (and nothing else)
+            assert sorted(h for h in ours._high if h[2] > cr) == sorted(h for h in ours._touched if h[2] > cr), where
+            assert set(ours._high) <= set(ours._touched), where
         if stale:
             continue
         for ws in pair:
@@ -357,3 +360,39 @@ def test_delete_cols_leaves_no_stale_rows():
         ws["B3"] = 1
         got.append(ws.dimensions)
     assert got[0] == got[1]
+
+
+def test_touch_scans_only_rectangles_below_the_current_row(monkeypatch):  # #914: cost per touch is independent of the rectangles above
+    from ooxml_rs.openpyxl import _core
+
+    seen = []
+    real = _core._new_cells_last_row
+    monkeypatch.setattr(_core, "_new_cells_last_row", lambda touched, *a: (seen.append(len(touched)), real(touched, *a))[1])
+    ws = Workbook().active
+    ws["A1"] = 1
+    ws.move_range("A1", rows=500)
+    for r in range(1, 400):
+        for c in range(1, 4):
+            ws.cell(r, c).value
+    assert len(ws._touched) > 1000 and seen
+    assert max(seen) <= 2, max(seen)
+    assert len(ws._high) <= 2
+
+
+def test_high_is_rebuilt_after_a_structural_op():  # #914 m1: the reviewer's sequence
+    import openpyxl
+
+    import ooxml_rs.openpyxl as compat
+
+    got = []
+    for m in (compat, openpyxl):
+        ws = m.Workbook().active
+        ws.cell(2, 4).value = 1
+        ws.move_range("D2:F4", rows=4, cols=-1)
+        ws.insert_cols(4, 1)
+        ws.delete_cols(4, 2)
+        before = ws._current_row
+        ws.append(["x"])
+        got.append((before, ws._current_row, ws.dimensions))
+    assert got[0] == got[1]
+    assert got[0][0] == 5
