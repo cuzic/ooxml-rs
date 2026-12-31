@@ -58,6 +58,39 @@ function hexColor(val, api, key) {
 
 const bool = (val, api, key) => check(typeof val === 'boolean', api, key, val);
 
+// A color given as a ThemeColor object is not in the contract (theme/theme-color.ts); a string is a hex color.
+function colorOption(val, api, key) {
+  if (val !== null && typeof val === 'object') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, key, val);
+  return hexColor(val, api, key);
+}
+
+// src/util/values.ts:140-146 (unsignedDecimalNumber, floors, refuses negatives); numbers only (a string is not finite).
+function unsigned(val, api, key) {
+  check(typeof val === 'number' && Number.isFinite(val) && Math.floor(val) >= 0, api, key, val);
+  return Math.floor(val);
+}
+
+// src/file/border/border.ts:27-35 (createBorderElement): style, color, size (eighth-points), space (points).
+// Known difference: upstream leaves out an attribute that is not given; the plan writes size 0, space 0 and color auto.
+function borderLine(input, api, contract, prefix) {
+  const b = options(api, input, contract, prefix);
+  const out = { val: enumValue('BorderStyle', check(b.style !== undefined, api, prefix + 'style', b.style) && b.style, api, prefix + 'style') };
+  if (b.color !== undefined) out.color = colorOption(b.color, api, prefix + 'color');
+  if (b.size !== undefined) out.sz = unsigned(b.size, api, prefix + 'size');
+  if (b.space !== undefined) out.space = unsigned(b.space, api, prefix + 'space');
+  return out;
+}
+
+// src/file/shading/shading.ts:11-24 (createShading): `type` defaults to CLEAR, fill and color are optional.
+function shadingOption(input, api, contract, prefix) {
+  const s = options(api, input, contract, prefix);
+  const out = {};
+  if (s.type !== undefined) out.val = enumValue('ShadingType', s.type, api, prefix + 'type');
+  if (s.color !== undefined) out.color = colorOption(s.color, api, prefix + 'color');
+  if (s.fill !== undefined) out.fill = colorOption(s.fill, api, prefix + 'fill');
+  return out;
+}
+
 // src/file/paragraph/run/properties.ts:299-398 (the order and conditions below follow the constructor at 288)
 const PAGE_NUMBER_FIELDS = ['CURRENT', 'TOTAL_PAGES', 'TOTAL_PAGES_IN_SECTION', 'SECTION'];
 
@@ -72,12 +105,52 @@ function runProperties(o, api) {
       if (Object.keys(f).length) rPr.font = { ...f };
     }
   }
-  if (o.bold !== undefined) rPr.b = bool(o.bold, api, 'bold');
-  if (o.italics !== undefined) rPr.i = bool(o.italics, api, 'italics');
+  // run/properties.ts:341-347 (smallCaps, else allCaps: mutually exclusive), 353-355 (dstrike)
+  const caps = o.allCaps !== undefined ? bool(o.allCaps, api, 'allCaps') : undefined;
+  const smallCaps = o.smallCaps !== undefined ? bool(o.smallCaps, api, 'smallCaps') : undefined;
+  if (smallCaps !== undefined) rPr.smallCaps = smallCaps;
+  else if (caps !== undefined) rPr.caps = caps;
+  if (o.doubleStrike !== undefined) rPr.dstrike = bool(o.doubleStrike, api, 'doubleStrike');
+  // run/properties.ts:313-323: bCs/iCs follow bold/italics (boldComplexScript/italicsComplexScript are not in the contract)
+  if (o.bold !== undefined) rPr.bCs = rPr.b = bool(o.bold, api, 'bold');
+  if (o.italics !== undefined) rPr.iCs = rPr.i = bool(o.italics, api, 'italics');
   if (o.strike !== undefined) rPr.strike = bool(o.strike, api, 'strike');
   if (o.color) rPr.color = hexColor(o.color, api, 'color'); // truthiness: run/properties.ts:365
+  // run/properties.ts:379 (characterSpacing, truthy: 0 is not written; signed twips, formatting.ts:35-44)
+  if (o.characterSpacing) rPr.spacing = twips(o.characterSpacing, api, 'characterSpacing', true);
+  // run/properties.ts:381-387 (kern, truthy; half-points)
+  // Known difference: a kern that floors to 0 (0.5) is refused; upstream writes w:kern 0 and the plan range is 1..=3276.
+  if (o.kern) {
+    const kern = halfPoints(o.kern, api, 'kern');
+    check(kern > 0, api, 'kern', o.kern);
+    rPr.kern = kern;
+  }
   if (o.size !== undefined) rPr.sz = halfPoints(o.size, api, 'size');
+  // run/properties.ts:395-399: szCs is `size` unless sizeComplexScript is a value, and `false` or 0 writes none (truthy)
+  if (o.sizeComplexScript === undefined || o.sizeComplexScript === true) {
+    if (rPr.sz) rPr.szCs = rPr.sz;
+  } else if (o.sizeComplexScript) {
+    rPr.szCs = halfPoints(o.sizeComplexScript, api, 'sizeComplexScript');
+  }
   if (o.highlight) rPr.highlight = enumValue('HighlightColor', o.highlight, api, 'highlight');
+  // run/properties.ts:419-425 (border, shading), 431-437 (language: `value`, `eastAsia`, `bidirectional`)
+  if (o.border) rPr.bdr = borderLine(o.border, api, 'TextRun.border', 'border.');
+  if (o.shading) rPr.shd = shadingOption(o.shading, api, 'TextRun.shading', 'shading.');
+  if (o.language) {
+    const l = options(api, o.language, 'TextRun.language', 'language.');
+    const lang = {};
+    for (const [from, to] of [['value', 'val'], ['eastAsia', 'eastAsia'], ['bidirectional', 'bidi']]) {
+      if (l[from] !== undefined) lang[to] = check(typeof l[from] === 'string' && /^[A-Za-z0-9-]+$/.test(l[from]), api, 'language.' + from, l[from]); // the plan takes letters, digits and hyphens only
+    }
+    // Known difference: upstream writes an empty w:lang; the plan has no such element.
+    if (Object.keys(lang).length) rPr.lang = lang;
+  }
+  // run/properties.ts:439-445: both vertAlign elements are written when both are set, which is not valid; refused here
+  const sub = o.subScript !== undefined && bool(o.subScript, api, 'subScript');
+  const sup = o.superScript !== undefined && bool(o.superScript, api, 'superScript');
+  if (sub && sup) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'superScript', o.superScript);
+  if (sub) rPr.vertAlign = 'subscript';
+  if (sup) rPr.vertAlign = 'superscript';
   if (o.underline === true) {
     rPr.u = 'single'; // m4: `true.type` is undefined, so createUnderline (underline.ts:121-124) defaults to SINGLE
   } else if (o.underline) {
@@ -219,20 +292,72 @@ export function sequentialIdentifier(identifier) {
   return { kind: 'runs', inlines: [{ kind: 'field', field: 'seq', identifier }] };
 }
 
-export function paragraph(input) {
-  const api = 'Paragraph';
-  const o = typeof input === 'string' ? { text: input } : options(api, input);
+const RIGHT_TO_LEFT = { left: 'right', right: 'left' };
+const BORDER_SIDES = ['top', 'left', 'bottom', 'right', 'between'];
+
+// src/file/paragraph/properties.ts:395-540 (the order and conditions follow the constructor at 402)
+function paragraphFormat(o, pPr, api) {
+  if (o.widowControl !== undefined) pPr.widowControl = bool(o.widowControl, api, 'widowControl');
+  const bidirectional = o.bidirectional !== undefined && bool(o.bidirectional, api, 'bidirectional');
+  if (o.bidirectional !== undefined) pPr.bidi = bidirectional;
+  // properties.ts:526-528: with `bidirectional`, left and right swap
+  if (bidirectional && pPr.jc in RIGHT_TO_LEFT) pPr.jc = RIGHT_TO_LEFT[pPr.jc];
+  if (o.outlineLevel !== undefined) {
+    check(Number.isInteger(o.outlineLevel), api, 'outlineLevel', o.outlineLevel); // known difference: upstream writes a fraction as given
+    pPr.outlineLvl = o.outlineLevel;
+  }
+  // properties.ts:467-471 (thematicBreak: a bottom border `single`, size 6, space 1, color auto, in place of `border.bottom`)
+  const thematic = o.thematicBreak !== undefined && bool(o.thematicBreak, api, 'thematicBreak');
+  if (o.border !== undefined || thematic) {
+    const b = o.border ? options(api, o.border, 'Paragraph.border', 'border.') : {};
+    const pBdr = {};
+    for (const side of BORDER_SIDES) {
+      if (b[side]) pBdr[side] = borderLine(b[side], api, 'Paragraph.border.' + side, 'border.' + side + '.');
+    }
+    if (thematic) pBdr.bottom = { val: 'single', sz: 6, space: 1, color: 'auto' };
+    if (Object.keys(pBdr).length) pPr.pBdr = pBdr;
+  }
+  if (o.shading) pPr.shd = shadingOption(o.shading, api, 'Paragraph.shading', 'shading.');
+  // properties.ts:487-504: rightTabStop, tabStops, leftTabStop, in that order (src/file/paragraph/formatting/tab-stop.ts:35-47)
+  const stops = [];
+  const stop = (type, position, leader, key, positionKey = key + 'position') => {
+    const out = { val: enumValue('TabStopType', type, api, key + 'type'), pos: twips(position, api, positionKey, true) };
+    if (leader !== undefined) out.leader = enumValue('LeaderType', leader, api, key + 'leader');
+    stops.push(out);
+  };
+  if (o.rightTabStop !== undefined) stop('right', o.rightTabStop, undefined, 'rightTabStop.', 'rightTabStop');
+  if (o.tabStops) {
+    check(Array.isArray(o.tabStops), api, 'tabStops', o.tabStops);
+    for (const [i, t] of o.tabStops.entries()) {
+      const d = options(api, t, 'Paragraph.tabStops', 'tabStops[' + i + '].');
+      check(d.type !== undefined && d.position !== undefined, api, 'tabStops[' + i + ']', t);
+      stop(d.type, d.position, d.leader, 'tabStops[' + i + '].');
+    }
+  }
+  if (o.leftTabStop !== undefined) stop('left', o.leftTabStop, undefined, 'leftTabStop.', 'leftTabStop');
+  if (stops.length) pPr.tabs = stops;
+}
+
+function paragraphProperties(o, api) {
   const pPr = {};
-  // src/file/paragraph/properties.ts:407-414: `style` takes the place of `heading`
-  let style;
-  if (o.style) style = check(typeof o.style === 'string', api, 'style', o.style);
-  else if (o.heading) style = enumValue('HeadingLevel', o.heading, api, 'heading');
   if (o.keepNext !== undefined) pPr.keepNext = bool(o.keepNext, api, 'keepNext');
   if (o.keepLines !== undefined) pPr.keepLines = bool(o.keepLines, api, 'keepLines');
   if (o.pageBreakBefore !== undefined) pPr.pageBreakBefore = bool(o.pageBreakBefore, api, 'pageBreakBefore');
   if (o.spacing) pPr.spacing = spacing(o.spacing, api);
   if (o.indent) pPr.ind = indent(o.indent, api);
   if (o.alignment) pPr.jc = enumValue('AlignmentType', o.alignment, api, 'alignment');
+  paragraphFormat(o, pPr, api);
+  return pPr;
+}
+
+export function paragraph(input) {
+  const api = 'Paragraph';
+  const o = typeof input === 'string' ? { text: input } : options(api, input);
+  const pPr = paragraphProperties(o, api);
+  // src/file/paragraph/properties.ts:407-414: `style` takes the place of `heading`
+  let style;
+  if (o.style) style = check(typeof o.style === 'string', api, 'style', o.style);
+  else if (o.heading) style = enumValue('HeadingLevel', o.heading, api, 'heading');
   const inlines = [];
   // src/file/paragraph/paragraph.ts:126-134 (a string argument), 141-143 (`text`, truthy), 145-155 (`children`)
   if (o.text) {
@@ -308,7 +433,7 @@ export function document(input) {
     if (v !== '') props[k] = v;
   }
   for (const k of ['title', 'subject', 'keywords', 'description']) if (o[k] != null) { const v = text(o[k], api, k); if (v !== '') props[k] = v; }
-  return { props, updateFields, section: { ...sectionProperties(s.properties, api), blocks } };
+  return { props, updateFields, ...(o.styles === undefined ? {} : { styles: normalizeStyles(o.styles) }), section: { ...sectionProperties(s.properties, api), blocks } };
 }
 
 // Sums the break counts (a reused run counts every time) before any break object exists.
@@ -332,7 +457,7 @@ const expand = inlines => inlines.flatMap(i => i.kind === 'breaks' ? Array.from(
 
 // The document plan (plan.schema.json). `created` is `YYYY-MM-DDTHH:MM:SSZ`, supplied by the Packer.
 export function toPlan(doc, created, base = null) {
-  const { props, updateFields, section } = recordOf(doc, 'Document');
+  const { props, updateFields, section, styles } = recordOf(doc, 'Document');
   // m2: a copy, so changing the returned plan never changes the record behind the next toPlan
   countBreaks(section.blocks);
   const blocks = section.blocks.map(b => {
@@ -340,7 +465,135 @@ export function toPlan(doc, created, base = null) {
     if (b.kind === 'toc') return base && b.fill === 'fromHeadings' ? { ...b, fill: 'empty' } : b;
     return { ...b, inlines: expand(b.inlines) };
   });
-  return structuredClone({ version: 1, base, created, props, ...(updateFields ? { settings: { updateFields } } : {}), sections: [{ ...section, blocks }] });
+  return structuredClone({ version: 1, base, created, props, ...(updateFields ? { settings: { updateFields } } : {}), ...(styles && { styles }), sections: [{ ...section, blocks }] });
+}
+
+// src/file/styles/factory.ts:118-231 and style/default-styles.ts:37-478.
+// Defaults are shallow: supplying run or paragraph replaces that entire group.
+function builtins(indent) {
+  const heading = { type: 'paragraph', basedOn: 'Normal', next: 'Normal', quickFormat: true };
+  const character = { type: 'character', basedOn: 'DefaultParagraphFont', uiPriority: 99, unhideWhenUsed: true };
+  const hidden = { uiPriority: 99, semiHidden: true, unhideWhenUsed: true };
+  const blue = '2E74B5', dark = '1F4D78';
+  const styles = {
+    Title: { ...heading, name: 'Title', run: { size: 56 } },
+    Strong: { ...heading, name: 'Strong', run: { bold: true } },
+    ListParagraph: { type: 'paragraph', name: 'List Paragraph', basedOn: 'Normal', quickFormat: true },
+    Caption: { ...heading, ...hidden, name: 'caption', uiPriority: 35, paragraph: { spacing: { after: 200 } },
+      run: { italics: true, color: '44546A', size: 18 } },
+    Bibliography: { type: 'paragraph', name: 'Bibliography', basedOn: 'Normal', next: 'Normal', uiPriority: 37, unhideWhenUsed: true },
+    Hyperlink: { ...character, name: 'Hyperlink', run: { color: '0563C1', underline: true } },
+    LineNumber: { ...character, name: 'line number', semiHidden: true },
+  };
+  [{ color: blue, size: 32 }, { color: blue, size: 26 }, { color: dark, size: 24 },
+    { color: blue, italics: true }, { color: blue }, { color: dark }].forEach((run, i) => {
+    styles['Heading' + (i + 1)] = { ...heading, name: 'heading ' + (i + 1), run };
+  });
+  for (const note of ['Footnote', 'Endnote']) {
+    const id = note + 'Text';
+    styles[note + 'Reference'] = { ...character, ...hidden, name: note.toLowerCase() + ' reference', superscript: true };
+    styles[id] = { ...hidden, type: 'paragraph', basedOn: 'Normal', name: note.toLowerCase() + ' text', link: id + 'Char',
+      paragraph: { spacing: { after: 0, line: 240, lineRule: 'auto' } }, run: { size: 20 } };
+    styles[id + 'Char'] = { ...character, ...hidden, name: note + ' Text Char', link: id, run: { size: 20 } };
+  }
+  for (let n = 1; n <= 9; n++) {
+    styles['TOC' + n] = { ...hidden, type: 'paragraph', basedOn: 'Normal', next: 'Normal', name: 'toc ' + n,
+      uiPriority: 39, paragraph: { spacing: { after: 100 }, ...(n > 1 && { indent: { left: (n - 1) * indent } }) } };
+  }
+  return styles;
+}
+
+function styleFormats(o, path) {
+  const result = {};
+  for (const [key, field, normalize] of [['run', 'rPr', runProperties], ['paragraph', 'pPr', paragraphProperties]]) {
+    if (o[key] === undefined) continue;
+    const prefix = path + '.' + key + '.';
+    const values = options('Document', o[key], 'styles.' + key, prefix);
+    try {
+      result[field] = normalize(values, 'Document');
+    } catch (e) {
+      if (e instanceof DocxJSCompatError) throw new DocxJSCompatError(e.code, 'Document', prefix + e.option, e.value);
+      throw e;
+    }
+  }
+  return result;
+}
+
+function normalizeStyles(input) {
+  const api = 'Document';
+  const o = options(api, input, 'styles', 'styles.');
+  if (!Object.keys(o).length) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'styles', input);
+  const defaults = options(api, o.default === undefined ? {} : o.default, 'styles.default', 'styles.default.');
+  const plan = { replace: [], add: [], remove: [] };
+  if (defaults.document !== undefined) {
+    const path = 'styles.default.document';
+    plan.docDefaults = styleFormats(options(api, defaults.document, path, path + '.'), path);
+  }
+  const indent = (plan.docDefaults?.rPr?.sz ?? 20) * 10;
+  const built = builtins(indent);
+  const names = new Map([['Normal', 'Normal'], ['DefaultParagraphFont', 'Default Paragraph Font'], ['TableNormal', 'Normal Table']]);
+  for (const [id, style] of Object.entries(built)) names.set(id, style.name);
+  const changed = new Map();
+  // src/file/file.ts:297-324, styles/styles.ts:143-204. Last id wins before comparing names.
+  function put(id, style, path) {
+    check(typeof id === 'string' && id.trim(), api, path + '.id', id);
+    const { run, paragraph, ...entry } = style;
+    if (!entry.name) entry.name = id;
+    for (const k of ['name', 'basedOn', 'next', 'link']) text(entry[k], api, path + '.' + k);
+    // src/file/styles/style/style.ts:171-183. Empty overrides clear inherited references.
+    if (!entry.basedOn || entry.basedOn === id) delete entry.basedOn;
+    if (!entry.next) delete entry.next;
+    if (!entry.link) delete entry.link;
+    if (entry.quickFormat !== undefined) bool(entry.quickFormat, api, path + '.quickFormat');
+    changed.delete(id);
+    changed.set(id, { path, value: { ...entry, id, ...styleFormats({ run, paragraph }, path) } });
+  }
+  for (const [id, style] of Object.entries(built)) {
+    const key = id[0].toLowerCase() + id.slice(1);
+    const path = 'styles.default.' + key;
+    if (defaults[key] !== undefined) {
+      const override = options(api, defaults[key], 'styles.default.' + style.type, path + '.');
+      const merged = { ...style, ...override };
+      if (override.run !== undefined) delete merged.superscript;
+      put(id, merged, path);
+    } else if (indent !== 200 && /^TOC[2-9]$/.test(id)) {
+      put(id, style, 'styles.default.document');
+    }
+  }
+  const explicit = new Set();
+  for (const type of ['paragraph', 'character']) {
+    const key = type + 'Styles';
+    if (o[key] === undefined) continue;
+    check(Array.isArray(o[key]), api, 'styles.' + key, o[key]);
+    for (const [i, item] of o[key].entries()) {
+      const path = 'styles.' + key + '[' + i + ']';
+      const style = options(api, item, 'styles.' + key, path + '.');
+      // src/file/styles/style/character-style.ts:67-76
+      put(style.id, { type, ...(type === 'character' && { uiPriority: 99, unhideWhenUsed: true }), ...style }, path);
+      explicit.add(style.id);
+    }
+  }
+  // Only the factory TOCs can be displaced by name. The three default marks
+  // stay on the blank's ids: style constructors expose no default attribute.
+  for (const [id, { value }] of changed) {
+    if (/^TOC[1-9]$/.test(id) && !explicit.has(id)) continue;
+    const match = /^toc ([1-9])$/i.exec(value.name);
+    if (value.type === 'paragraph' && match && !explicit.has('TOC' + match[1])) {
+      const toc = 'TOC' + match[1];
+      if (names.delete(toc)) plan.remove.push(toc);
+      changed.delete(toc);
+    }
+  }
+  const fold = s => Array.from(s, c => c.toLowerCase()).join('');
+  const used = new Set();
+  for (const [id, name] of names) if (!changed.has(id)) used.add(fold(name));
+  for (const [id, { path, value }] of changed) {
+    const name = fold(value.name);
+    if (used.has(name)) throw new DocxJSCompatError('DUPLICATE_STYLE_NAME', api, path + '.name', value.name);
+    used.add(name);
+    plan[names.has(id) ? 'replace' : 'add'].push(value);
+  }
+  return plan;
 }
 
 // src/file/table-of-contents/table-of-contents-properties.ts:20-29
