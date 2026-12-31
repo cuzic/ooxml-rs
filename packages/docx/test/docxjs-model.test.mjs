@@ -427,3 +427,18 @@ test('Table bounds reused rows and vertical continuations before copying the ove
   rows[0] = row(...Array(width).fill(cell({ rowSpan: rows.length })));
   refused(() => new Table({ rows }), 'INVALID_VALUE', path);
 });
+
+test('refusal values do not expose records of an earlier document', () => {
+  const para1 = new Paragraph('keep');
+  const r = row(cell({ children: [para1] }));
+  const d = one([new Table({ rows: [r] })]);
+  const before = JSON.stringify(toPlan(d, created));
+  for (const make of [() => new Table({ rows: [r], columnWidths: [1, 2] }), () => new Table({ rows: [row(cell({ rowSpan: 3 }))] })]) {
+    try { make(); assert.fail('accepted'); } catch (e) {
+      assert.ok(e instanceof DocxJSCompatError);
+      if (Array.isArray(e.value)) e.value.length = 0;
+      if (e.value?.[0]?.blocks) e.value[0].blocks.length = 0;
+    }
+  }
+  assert.equal(JSON.stringify(toPlan(d, created)), before);
+});

@@ -434,7 +434,7 @@ export function table(input) {
     while (j < cells.length || pending.has(col)) {
       const { kind, rowSpan, ...cell } = pending.get(col) ?? cells[j++];
       pending.delete(col);
-      check(rowSpan <= rows.length - i, api, 'rows[' + i + '].children', cells);
+      check(rowSpan <= rows.length - i, api, 'rows[' + i + '].children', rowSpan);
       if (rowSpan > 1) {
         cell.vMerge ??= 'restart';
         const jc = cell.blocks.at(-1)?.pPr?.jc;
@@ -445,7 +445,7 @@ export function table(input) {
       col += cell.span;
     }
     count ??= col;
-    check(!pending.size && col === count && col > 0 && col <= 16384, api, 'rows[' + i + '].children', cells);
+    check(!pending.size && col === count && col > 0 && col <= 16384, api, 'rows[' + i + '].children', col);
     pending = next;
     t.rows.push({ ...props, cells: expanded });
   }
