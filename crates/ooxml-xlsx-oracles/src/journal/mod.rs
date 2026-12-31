@@ -789,9 +789,6 @@ impl Pair {
     pub(crate) fn step(&mut self, input: OpInput) -> Result<(), Error> {
         // `drive` skips such a move before it gets here; a test that steps one directly must know
         assert!(!self.past_model_window(&input), "{input:?}: past the model's row window (the caller must skip it)");
-        if let OpKind::MoveRange { range, rows, .. } = input.ts_kind() {
-            self.past_window_cell |= i64::from(range.last.row) + i64::from(*rows).max(0) >= i64::from(model::ROW_WINDOW);
-        }
         let before = state_of_journal(&self.j);
         let sheet_op = matches!(input.ts_kind(), OpKind::Sheet(_));
         // an op that closes the epoch without being a sheet op: a name op, `set_autofilter`
@@ -829,6 +826,10 @@ impl Pair {
             r
         });
         let (rs, candidates) = self.apply_seq_with_targets(&input);
+        // a cell lands past the window only for an accepted move down that ends beyond it (m1)
+        if let (Ok(()), OpKind::MoveRange { range, rows, .. }) = (&rs, input.ts_kind()) {
+            self.past_window_cell |= *rows > 0 && i64::from(range.last.row) + i64::from(*rows) >= i64::from(model::ROW_WINDOW);
+        }
         if copy {
             let left = std::mem::take(self.seq.ts_guid_source_mut());
             assert!(
