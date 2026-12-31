@@ -1,5 +1,6 @@
 // Types for the M1 contract (docxjs-option-contracts.mjs). Options outside it are refused at run time.
 export const HeadingLevel: Readonly<Record<'HEADING_1' | 'HEADING_2' | 'HEADING_3' | 'HEADING_4' | 'HEADING_5' | 'HEADING_6' | 'TITLE', string>>;
+export const LevelFormat: Readonly<Record<string, string>>;
 export const AlignmentType: Readonly<Record<string, string>>;
 export const UnderlineType: Readonly<Record<string, string>>;
 export const LineRuleType: Readonly<Record<string, string>>;
@@ -12,7 +13,7 @@ export function convertMillimetersToTwip(millimeters: number): number;
 export type Measure = number | `${number}` | `${number}${'mm' | 'cm' | 'in' | 'pt' | 'pc' | 'pi'}`;
 
 export class DocxJSCompatError extends Error {
-  code: 'UNSUPPORTED_OPTION' | 'INVALID_VALUE';
+  code: 'UNSUPPORTED_OPTION' | 'INVALID_VALUE' | 'UNKNOWN_NUMBERING';
   api: string;
   option: string;
   value: unknown;
@@ -38,6 +39,8 @@ export class Tab { private readonly _brandTab: never; constructor(); }
 export class PageBreak { private readonly _brandPageBreak: never; constructor(); }
 
 export interface IParagraphOptions {
+  numbering?: { reference: string; level: number; instance?: number; restart?: boolean; custom?: boolean };
+  bullet?: { level: number };
   text?: string;
   children?: (TextRun | PageBreak)[];
   heading?: string;
@@ -51,7 +54,20 @@ export interface IParagraphOptions {
 }
 export class Paragraph { private readonly _brandParagraph: never; constructor(options: string | IParagraphOptions); }
 
+export interface ILevelOptions {
+  level: number;
+  format?: string;
+  text?: string;
+  start?: number;
+  alignment?: string;
+  style?: {
+    paragraph?: Pick<IParagraphOptions, 'alignment' | 'spacing' | 'indent' | 'keepNext' | 'keepLines' | 'pageBreakBefore'>;
+    run?: Omit<ITextRunOptions, 'text' | 'children' | 'break'>;
+  };
+}
+
 export interface IDocumentOptions {
+  numbering?: { config: readonly { reference: string; levels: readonly ILevelOptions[] }[] };
   sections: {
     properties?: {
       page?: {

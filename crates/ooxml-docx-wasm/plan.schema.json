@@ -3,6 +3,12 @@
   "title": "Plan",
   "type": "object",
   "properties": {
+    "abstractNums": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/AbstractNum"
+      }
+    },
     "base": {
       "description": "`null` for the blank base; the key itself is required.",
       "anyOf": [
@@ -16,6 +22,12 @@
     },
     "created": {
       "type": "string"
+    },
+    "nums": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Num"
+      }
     },
     "props": {
       "$ref": "#/$defs/Props"
@@ -39,6 +51,25 @@
     "sections"
   ],
   "$defs": {
+    "AbstractNum": {
+      "type": "object",
+      "properties": {
+        "levels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Level"
+          }
+        },
+        "ref": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ref",
+        "levels"
+      ]
+    },
     "Base": {
       "type": "object",
       "properties": {
@@ -268,6 +299,121 @@
         "distribute"
       ]
     },
+    "Level": {
+      "type": "object",
+      "properties": {
+        "fmt": {
+          "$ref": "#/$defs/LevelFormat"
+        },
+        "ilvl": {
+          "$ref": "#/$defs/Number_0_8"
+        },
+        "jc": {
+          "$ref": "#/$defs/Jc"
+        },
+        "pPr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PPr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rPr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RPr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "start": {
+          "$ref": "#/$defs/Number_0_2147483647"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ilvl",
+        "fmt",
+        "text",
+        "start",
+        "jc"
+      ]
+    },
+    "LevelFormat": {
+      "type": "string",
+      "enum": [
+        "decimal",
+        "upperRoman",
+        "lowerRoman",
+        "upperLetter",
+        "lowerLetter",
+        "ordinal",
+        "cardinalText",
+        "ordinalText",
+        "hex",
+        "chicago",
+        "ideographDigital",
+        "japaneseCounting",
+        "aiueo",
+        "iroha",
+        "decimalFullWidth",
+        "decimalHalfWidth",
+        "japaneseLegal",
+        "japaneseDigitalTenThousand",
+        "decimalEnclosedCircle",
+        "decimalFullWidth2",
+        "aiueoFullWidth",
+        "irohaFullWidth",
+        "decimalZero",
+        "bullet",
+        "ganada",
+        "chosung",
+        "decimalEnclosedFullstop",
+        "decimalEnclosedParen",
+        "decimalEnclosedCircleChinese",
+        "ideographEnclosedCircle",
+        "ideographTraditional",
+        "ideographZodiac",
+        "ideographZodiacTraditional",
+        "taiwaneseCounting",
+        "ideographLegalTraditional",
+        "taiwaneseCountingThousand",
+        "taiwaneseDigital",
+        "chineseCounting",
+        "chineseLegalSimplified",
+        "chineseCountingThousand",
+        "koreanDigital",
+        "koreanCounting",
+        "koreanLegal",
+        "koreanDigital2",
+        "vietnameseCounting",
+        "russianLower",
+        "russianUpper",
+        "none",
+        "numberInDash",
+        "hebrew1",
+        "hebrew2",
+        "arabicAlpha",
+        "arabicAbjad",
+        "hindiVowels",
+        "hindiConsonants",
+        "hindiNumbers",
+        "hindiCounting",
+        "thaiLetters",
+        "thaiNumbers",
+        "thaiCounting",
+        "bahtText",
+        "dollarText"
+      ]
+    },
     "LineRule": {
       "type": "string",
       "enum": [
@@ -312,9 +458,50 @@
         "gutter"
       ]
     },
+    "Num": {
+      "type": "object",
+      "properties": {
+        "abstract": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "startOverrides": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "$ref": "#/$defs/Number_0_8"
+              },
+              {
+                "$ref": "#/$defs/Number_0_2147483647"
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "abstract",
+        "startOverrides"
+      ]
+    },
+    "Number_0_2147483647": {
+      "type": "integer",
+      "maximum": 2147483647,
+      "minimum": 0
+    },
     "Number_0_31680": {
       "type": "integer",
       "maximum": 31680,
+      "minimum": 0
+    },
+    "Number_0_8": {
+      "type": "integer",
+      "maximum": 8,
       "minimum": 0
     },
     "Number_1_31680": {
@@ -331,6 +518,24 @@
       "type": "integer",
       "maximum": 31680,
       "minimum": -31680
+    },
+    "Numbering": {
+      "type": "object",
+      "properties": {
+        "ilvl": {
+          "$ref": "#/$defs/Number_0_8"
+        },
+        "num": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "num",
+        "ilvl"
+      ]
     },
     "Orient": {
       "type": "string",
@@ -372,6 +577,16 @@
           "type": [
             "boolean",
             "null"
+          ]
+        },
+        "numbering": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Numbering"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "pageBreakBefore": {

@@ -1,3 +1,4 @@
+import { listRequest, resolveLists } from './numbering.mjs';
 import { check, DocxJSCompatError, enumValue, options } from './contract.mjs';
 
 // Normalized records, kept off the public objects. A constructor stores what it normalized;
@@ -161,20 +162,28 @@ function indent(input, api) {
   return out;
 }
 
-export function paragraph(input) {
-  const api = 'Paragraph';
-  const o = typeof input === 'string' ? { text: input } : options(api, input);
+function paragraphProperties(o, api) {
   const pPr = {};
-  // src/file/paragraph/properties.ts:407-414: `style` takes the place of `heading`
-  let style;
-  if (o.style) style = check(typeof o.style === 'string', api, 'style', o.style);
-  else if (o.heading) style = enumValue('HeadingLevel', o.heading, api, 'heading');
   if (o.keepNext !== undefined) pPr.keepNext = bool(o.keepNext, api, 'keepNext');
   if (o.keepLines !== undefined) pPr.keepLines = bool(o.keepLines, api, 'keepLines');
   if (o.pageBreakBefore !== undefined) pPr.pageBreakBefore = bool(o.pageBreakBefore, api, 'pageBreakBefore');
   if (o.spacing) pPr.spacing = spacing(o.spacing, api);
   if (o.indent) pPr.ind = indent(o.indent, api);
   if (o.alignment) pPr.jc = enumValue('AlignmentType', o.alignment, api, 'alignment');
+  return pPr;
+}
+
+export function paragraph(input) {
+  const api = 'Paragraph';
+  const o = typeof input === 'string' ? { text: input } : options(api, input);
+  const pPr = paragraphProperties(o, api);
+  // src/file/paragraph/properties.ts:407-414: `style` takes the place of `heading`
+  let style;
+  if (o.style) style = check(typeof o.style === 'string', api, 'style', o.style);
+  else if (o.heading) style = enumValue('HeadingLevel', o.heading, api, 'heading');
+  const list = listRequest(o);
+  // src/file/paragraph/properties.ts:409-415
+  if (!style && list && !list.custom) style = 'ListParagraph';
   const inlines = [];
   // src/file/paragraph/paragraph.ts:126-134 (a string argument), 141-143 (`text`, truthy), 145-155 (`children`)
   if (o.text) {
@@ -189,7 +198,7 @@ export function paragraph(input) {
       inlines.push(...rec.inlines);
     }
   }
-  return { kind: 'paragraph', ...(style ? { style } : {}), ...(Object.keys(pPr).length ? { pPr } : {}), inlines };
+  return { kind: 'paragraph', ...(list ? { list } : {}), ...(style ? { style } : {}), ...(Object.keys(pPr).length ? { pPr } : {}), inlines };
 }
 
 // src/file/document/body/section-properties/section-properties.ts:161-198 (defaults), 256-285 (constructor)
@@ -244,7 +253,8 @@ export function document(input) {
     if (v !== '') props[k] = v;
   }
   for (const k of ['title', 'subject', 'keywords', 'description']) if (o[k] != null) { const v = text(o[k], api, k); if (v !== '') props[k] = v; }
-  return { props, section: { ...sectionProperties(s.properties, api), blocks } };
+  const lists = resolveLists(o.numbering, blocks, { paragraph: paragraphProperties, run: runProperties });
+  return { props, lists, section: { ...sectionProperties(s.properties, api), blocks } };
 }
 
 // Sums the break counts (a reused run counts every time) before any break object exists.
@@ -262,9 +272,9 @@ export function countBreaks(blocks) {
 
 // The document plan (plan.schema.json). `created` is `YYYY-MM-DDTHH:MM:SSZ`, supplied by the Packer.
 export function toPlan(doc, created) {
-  const { props, section } = recordOf(doc, 'Document');
+  const { props, section, lists } = recordOf(doc, 'Document');
   // m2: a copy, so changing the returned plan never changes the record behind the next toPlan
   countBreaks(section.blocks);
   const blocks = section.blocks.map(b => ({ ...b, inlines: b.inlines.flatMap(i => i.kind === 'breaks' ? Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' })) : [i]) }));
-  return structuredClone({ version: 1, base: null, created, props, sections: [{ ...section, blocks }] });
+  return structuredClone({ version: 1, base: null, created, props, ...lists, sections: [{ ...section, blocks }] });
 }

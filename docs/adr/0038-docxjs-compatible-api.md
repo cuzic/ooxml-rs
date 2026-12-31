@@ -797,3 +797,27 @@ file says `Promise<Uint8Array>`. `test/imports.mts` and `test/imports-node.mts` 
 - **Not done**: the generated option-contract table has no per-option entry for `Packer`, only
   `packerRefusedArgs` (`['prettify', 'overrides']`); the
   browser entry `docxjs.js` is covered by the same Wasm but is not exercised in a browser here.
+
+### M1 unit du6 (numbering)
+
+- Plan v1 accepts `abstractNums[{ref, levels}]`, `nums[{abstract, startOverrides}]` and
+  `pPr.numbering{num, ilvl}`. Each level has `ilvl, fmt, text, start, jc` and optional
+  `pPr, rPr` using the same formats as paragraphs and runs. Indices are zero-based.
+  G6 allocates package ids in plan order. Each override is a pair of level and start.
+- JS resolves references when constructing the document. Explicit instances ignore restart.
+  An implicit restart changes the current list for that reference alone. Every new instance
+  overrides every configured level, including default starts of 1. Explicit style and heading
+  precede implicit ListParagraph, which custom numbering suppresses.
+- `UNKNOWN_NUMBERING` reports a missing reference. Duplicate references or levels, absent
+  levels and out-of-range starts give `INVALID_VALUE`. The built-in reference
+  `default-bullet-numbering` is reserved. Inline definitions, simultaneous bullet and numbering,
+  and LevelFormat.CUSTOM give `UNSUPPORTED_OPTION`. Rust reports `InvalidPlan` for dangling indices
+  or duplicate references, `ValueOutOfRange` for integer bounds, `UnsupportedInUnit` for nested
+  numbering in a level, and forwards G6 validation errors at the levels or overrides array.
+- Known differences. Only a bullet paragraph requests the nine-level default in the plan.
+  The committed blank already has this list with a single level-zero override. Rust reuses it
+  on an exact match. The unused original stays in the blank even without bullets because G6
+  cannot delete definitions. Loaded bases always get fresh ids. For missing format or text,
+  G6 writes decimal or empty text explicitly. Level start/end alignment maps to left/right
+  (LTR). Other alignments outside the paragraph subset are refused. Starts are limited to
+  0 through 2147483647. Applying lists reindexes the story once per numbered paragraph.

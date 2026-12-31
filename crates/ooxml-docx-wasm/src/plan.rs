@@ -81,6 +81,70 @@ mirror!(Highlight => docx::Highlight {
     DarkGreen = "darkGreen", DarkMagenta = "darkMagenta", DarkRed = "darkRed",
     DarkYellow = "darkYellow", DarkGray = "darkGray", LightGray = "lightGray", None = "none",
 });
+mirror!(LevelFormat => docx::NumberFormat {
+    Decimal = "decimal",
+    UpperRoman = "upperRoman",
+    LowerRoman = "lowerRoman",
+    UpperLetter = "upperLetter",
+    LowerLetter = "lowerLetter",
+    Ordinal = "ordinal",
+    CardinalText = "cardinalText",
+    OrdinalText = "ordinalText",
+    Hex = "hex",
+    Chicago = "chicago",
+    IdeographDigital = "ideographDigital",
+    JapaneseCounting = "japaneseCounting",
+    Aiueo = "aiueo",
+    Iroha = "iroha",
+    DecimalFullWidth = "decimalFullWidth",
+    DecimalHalfWidth = "decimalHalfWidth",
+    JapaneseLegal = "japaneseLegal",
+    JapaneseDigitalTenThousand = "japaneseDigitalTenThousand",
+    DecimalEnclosedCircle = "decimalEnclosedCircle",
+    DecimalFullWidth2 = "decimalFullWidth2",
+    AiueoFullWidth = "aiueoFullWidth",
+    IrohaFullWidth = "irohaFullWidth",
+    DecimalZero = "decimalZero",
+    Bullet = "bullet",
+    Ganada = "ganada",
+    Chosung = "chosung",
+    DecimalEnclosedFullstop = "decimalEnclosedFullstop",
+    DecimalEnclosedParen = "decimalEnclosedParen",
+    DecimalEnclosedCircleChinese = "decimalEnclosedCircleChinese",
+    IdeographEnclosedCircle = "ideographEnclosedCircle",
+    IdeographTraditional = "ideographTraditional",
+    IdeographZodiac = "ideographZodiac",
+    IdeographZodiacTraditional = "ideographZodiacTraditional",
+    TaiwaneseCounting = "taiwaneseCounting",
+    IdeographLegalTraditional = "ideographLegalTraditional",
+    TaiwaneseCountingThousand = "taiwaneseCountingThousand",
+    TaiwaneseDigital = "taiwaneseDigital",
+    ChineseCounting = "chineseCounting",
+    ChineseLegalSimplified = "chineseLegalSimplified",
+    ChineseCountingThousand = "chineseCountingThousand",
+    KoreanDigital = "koreanDigital",
+    KoreanCounting = "koreanCounting",
+    KoreanLegal = "koreanLegal",
+    KoreanDigital2 = "koreanDigital2",
+    VietnameseCounting = "vietnameseCounting",
+    RussianLower = "russianLower",
+    RussianUpper = "russianUpper",
+    None = "none",
+    NumberInDash = "numberInDash",
+    Hebrew1 = "hebrew1",
+    Hebrew2 = "hebrew2",
+    ArabicAlpha = "arabicAlpha",
+    ArabicAbjad = "arabicAbjad",
+    HindiVowels = "hindiVowels",
+    HindiConsonants = "hindiConsonants",
+    HindiNumbers = "hindiNumbers",
+    HindiCounting = "hindiCounting",
+    ThaiLetters = "thaiLetters",
+    ThaiNumbers = "thaiNumbers",
+    ThaiCounting = "thaiCounting",
+    BahtText = "bahtText",
+    DollarText = "dollarText",
+});
 mirror!(Jc => docx::Alignment {
     Left = "left", Center = "center", Right = "right", Both = "both", Distribute = "distribute",
 });
@@ -112,6 +176,10 @@ pub struct Plan {
     pub created: String,
     #[serde(default)]
     pub props: Props,
+    #[serde(default, rename = "abstractNums")]
+    pub abstract_nums: Vec<AbstractNum>,
+    #[serde(default)]
+    pub nums: Vec<Num>,
     pub sections: Vec<Section>,
 }
 
@@ -191,6 +259,63 @@ pub enum Block {
     Paragraph(Paragraph),
 }
 
+type LevelIndex = Number<0, 8>;
+type Counter = Number<0, 2147483647>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct AbstractNum {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub levels: Vec<Level>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Level {
+    pub ilvl: LevelIndex,
+    pub fmt: LevelFormat,
+    pub text: String,
+    pub start: Counter,
+    pub jc: Jc,
+    pub p_pr: Option<PPr>,
+    pub r_pr: Option<RPr>,
+}
+
+impl Level {
+    pub fn spec(&self, path: &str) -> Result<docx::LevelSpec> {
+        if self.p_pr.as_ref().is_some_and(|p| p.numbering.is_some()) {
+            return Err(error("UnsupportedInUnit", &format!("{path}/pPr/numbering"), "nested numbering"));
+        }
+        Ok(docx::LevelSpec {
+            level: self.ilvl.0 as u8, format: self.fmt.docx(), text: self.text.clone(),
+            start: Some(self.start.0 as u32), alignment: Some(self.jc.docx()),
+            suffix: None, is_legal: false,
+            paragraph: self.p_pr.as_ref().map(|p| p.format(&format!("{path}/pPr"))).transpose()?.unwrap_or_default(),
+            run: self.r_pr.as_ref().map(|r| r.format(&format!("{path}/rPr"))).transpose()?.unwrap_or_default(),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Num {
+    #[serde(rename = "abstract")]
+    pub definition: usize,
+    pub start_overrides: Vec<(LevelIndex, Counter)>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Numbering {
+    pub num: usize,
+    pub ilvl: LevelIndex,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -204,6 +329,7 @@ pub struct Paragraph {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct PPr {
+    pub numbering: Option<Numbering>,
     pub jc: Option<Jc>,
     pub spacing: Option<Spacing>,
     pub ind: Option<Ind>,
@@ -361,19 +487,19 @@ fn pointer(path: &str, key: &str) -> String {
 /// Fields and kinds the ADR §1 sketch has that a later unit adds (spec: refused
 /// with `UnsupportedInUnit` until then). Any other unknown field or kind is refused the same way.
 const LATER_FIELDS: &[&str] = &[
-    "settings", "styles", "abstractNums", "nums", "footnotes", "columns", "pageNumbers", "headers",
-    "footers", "numbering", "border", "shading", "tabs",
+    "settings", "styles", "footnotes", "columns", "pageNumbers", "headers",
+    "footers", "border", "shading", "tabs",
 ];
 const LATER_KINDS: &[&str] = &["table", "toc", "image", "hyperlink", "bookmark", "field", "footnoteRef"];
 
 /// Fields whose value must be a JSON string. Derived enum decoders would also
 /// take `{"left": null}`.
-const STRING_FIELDS: &[&str] = &["jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind"];
+const STRING_FIELDS: &[&str] = &["fmt", "jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind"];
 /// The only arrays of the wire format; derived struct decoders would otherwise take positional ones.
-const ARRAY_FIELDS: &[&str] = &["sections", "blocks", "inlines"];
+const ARRAY_FIELDS: &[&str] = &["abstractNums", "nums", "levels", "startOverrides", "sections", "blocks", "inlines"];
 
 /// Later-unit fields and kinds anywhere in the plan, before any shape check
-/// (a `nums: []` is unsupported, not a misplaced array).
+/// (a `footnotes: []` is unsupported, not a misplaced array).
 fn check_unsupported(value: &Value, path: &str) -> Result<()> {
     match value {
         Value::Object(map) => {
@@ -404,7 +530,7 @@ fn check_json(value: &Value, path: &str) -> Result<()> {
             }
         }
         Value::Array(items) => {
-            if !ARRAY_FIELDS.contains(&last) {
+            if !ARRAY_FIELDS.contains(&last) && path.rsplit('/').nth(1) != Some("startOverrides") {
                 return Err(invalid(path, "unexpected array"));
             }
             for (i, child) in items.iter().enumerate() {

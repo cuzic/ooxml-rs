@@ -34,7 +34,7 @@ function validate(value, s, path = '') {
     if (s.minimum !== undefined) assert.ok(value >= s.minimum, path + ': minimum');
     if (s.maximum !== undefined) assert.ok(value <= s.maximum, path + ': maximum');
   }
-  if (Array.isArray(value)) value.forEach((v, i) => validate(v, s.items, path + '/' + i));
+  if (Array.isArray(value)) value.forEach((v, i) => validate(v, s.prefixItems?.[i] ?? s.items, path + '/' + i));
   if (kind === 'object') {
     for (const k of s.required ?? []) assert.ok(k in value, path + ': missing ' + k);
     for (const [k, v] of Object.entries(value)) {
@@ -261,8 +261,8 @@ test('options outside the contract are UNSUPPORTED_OPTION and record nothing (AD
 
 test('every contracted option is accepted and every other key refused', () => {
   const ok = {
-    Document: { title: 't', subject: 's', creator: 'c', keywords: 'k', description: 'd', lastModifiedBy: 'l', sections: [{ children: [] }] },
-    Paragraph: { text: 'x', children: [], heading: 'Heading1', style: 's', alignment: 'left', spacing: {}, indent: {}, keepNext: true, keepLines: true, pageBreakBefore: true },
+    Document: { numbering: { config: [] }, title: 't', subject: 's', creator: 'c', keywords: 'k', description: 'd', lastModifiedBy: 'l', sections: [{ children: [] }] },
+    Paragraph: { bullet: undefined, numbering: { reference: 'a', level: 0 }, text: 'x', children: [], heading: 'Heading1', style: 's', alignment: 'left', spacing: {}, indent: {}, keepNext: true, keepLines: true, pageBreakBefore: true },
     TextRun: { text: 'x', children: ['x'], break: 1, bold: true, italics: true, underline: {}, strike: true, color: 'auto', size: 2, font: 'F', highlight: 'red' },
   };
   const classes = { Document, Paragraph, TextRun };
@@ -339,4 +339,59 @@ test('m4: values upstream accepts through JS coercion are accepted', () => {
   assert.deepEqual([page({ orientation: null }).orient, page({ orientation: null }).w], ['portrait', 11906]);
   // still refused (known differences): upstream writes a val-less `w:b` for null
   refused(() => new TextRun({ text: 'x', bold: null }), 'INVALID_VALUE', 'bold');
+});
+
+test('numbering.ts:404-447 and properties.ts:592-617 group instances and restarts per reference', () => {
+  const levels = [{ level: 0, start: 3.8 }, { level: 2, format: ENUMS.LevelFormat.UPPER_ROMAN, text: '%3.' }];
+  const numbering = { config: ['a', 'b'].map(reference => ({ reference, levels })) };
+  const numbered = opts => new Paragraph({ numbering: { reference: 'a', level: 2, ...opts } });
+  const restart = numbered({ restart: true });
+  for (const [children, ids] of [
+    [[numbered(), numbered({ instance: 0 })], [0, 0]],
+    [[numbered(), numbered({ instance: 1, restart: true }), numbered()], [0, 1, 0]],
+    [[numbered({ instance: 1 }), numbered({ instance: 1, restart: true }), numbered()], [0, 0, 1]],
+    [[restart, numbered(), numbered({ instance: 0 }), numbered()], [0, 0, 1, 0]],
+    [[numbered(), restart, numbered({ reference: 'b' }), numbered(), numbered({ restart: true }), restart], [0, 1, 2, 1, 3, 1]],
+  ]) {
+    const p = plan(one(children, { numbering }));
+    assert.deepEqual(p.sections[0].blocks.map(b => b.pPr.numbering.num), ids);
+    assert.equal(p.nums.length, new Set(ids).size);
+    for (const n of p.nums) assert.deepEqual(n.startOverrides, [[0, 3], [2, 1]]);
+    assert.deepEqual(p.abstractNums[0].levels[1], { ilvl: 2, fmt: 'upperRoman', text: '%3.', start: 1, jc: 'left' });
+  }
+});
+
+test('bullet and numbering styles, level formatting, and constructor errors', () => {
+  assert.equal(plan(one([])).nums, undefined);
+  const bullet = new Paragraph({ bullet: { level: 8 } });
+  const n = { reference: 'x', level: 0 };
+  const style = { paragraph: { indent: { left: '1in' } }, run: { bold: true, size: '12pt' } };
+  const config = [{ reference: 'x', levels: [{ level: 0, style, alignment: AlignmentType.END }] }];
+  const p = plan(one([bullet, new Paragraph({ numbering: n }), new Paragraph({ numbering: { ...n, custom: true } }),
+    new Paragraph({ numbering: n, heading: 'Heading1' }), new Paragraph({ bullet: { level: 1 }, style: 'Normal' })], { numbering: { config } }));
+  assert.deepEqual(p.sections[0].blocks.map(b => b.style), ['ListParagraph', 'ListParagraph', undefined, 'Heading1', 'Normal']);
+  assert.deepEqual(p.nums[0], { abstract: 0, startOverrides: [[0, 1]] });
+  assert.equal(p.abstractNums[0].levels.map(l => l.text).join(''), '●○■●○■●●●');
+  assert.deepEqual(p.abstractNums[1].levels[0], { ilvl: 0, start: 1, text: '', fmt: 'decimal', jc: 'right',
+    pPr: { ind: { left: 1440 } }, rPr: { b: true, sz: 24 } });
+  refused(() => one([new Paragraph({ numbering: n })]), 'UNKNOWN_NUMBERING', 'sections[0].children[0].numbering.reference');
+  refused(() => one([], { numbering: { config: config.concat(config) } }), 'INVALID_VALUE', 'numbering.config[1].reference');
+  refused(() => new Paragraph({ bullet: { level: 9 } }), 'INVALID_VALUE', 'bullet.level');
+  refused(() => new Paragraph({ numbering: { ...n, levels: [] } }), 'UNSUPPORTED_OPTION', 'numbering.levels');
+  const withLevel = l => one([], { numbering: { config: [{ reference: 'r', levels: [{ level: 0, ...l }] }] } });
+  refused(() => withLevel({ format: 'custom' }), 'UNSUPPORTED_OPTION', 'numbering.config[0].levels[0].format');
+  refused(() => withLevel({ style: { run: { font: { extra: 1 } } } }), 'UNSUPPORTED_OPTION', 'numbering.config[0].levels[0].style.run.font.extra');
+});
+
+test('numbering config validates levels and keeps an unused definition abstract', () => {
+  const config = levels => one([], { numbering: { config: [{ reference: 'r', levels }] } });
+  assert.deepEqual(plan(config([{ level: 0 }])).nums, []);
+  refused(() => config([{ level: 0 }, { level: 0 }]), 'INVALID_VALUE', 'numbering.config[0].levels[1].level');
+  refused(() => config([{ level: 0, start: -1 }]), 'INVALID_VALUE', 'numbering.config[0].levels[0].start');
+  refused(() => config([]), 'INVALID_VALUE', 'numbering.config[0].levels');
+  for (const option of ['custom', 'restart', 'instance']) {
+    refused(() => new Paragraph({ numbering: { reference: 'x', level: 0, [option]: 'a' } }), 'INVALID_VALUE', 'numbering.' + option);
+  }
+  refused(() => one([new Paragraph({ numbering: { reference: 'r', level: 1 } })],
+    { numbering: { config: [{ reference: 'r', levels: [{ level: 0 }] }] } }), 'INVALID_VALUE', 'sections[0].children[0].numbering.level');
 });

@@ -223,6 +223,7 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
         }
     }
 
+    let nums = write_numbering(&mut doc, &plan)?;
     let assigned = plan.props.assigned();
     for (key, value) in &assigned {
         at(doc.set_core_text_property(key, value), &format!("/props/{}", key))?;
@@ -243,6 +244,7 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     // names the item and step that refuse, so no replay is needed to find the path. A base the
     // batch cannot place into (alternate content in the body, a section break at its end) takes
     // the one-by-one loop, which is quadratic but never writes twice.
+    let first = doc.paragraph_count();
     if batch && doc.can_append_paragraphs() {
         let items: Vec<_> = prepared.paragraphs.iter().map(|(_, style, p)| docx::NewParagraph { style: style.clone(), ..p.clone() }).collect();
         if let Err(e) = doc.append_paragraphs_at(&items) {
@@ -258,7 +260,76 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     } else {
         append_one_by_one(&mut doc, &prepared.paragraphs)?;
     }
+    for (i, block) in section.blocks.iter().enumerate() {
+        let plan::Block::Paragraph(p) = block;
+        if let Some(n) = p.p_pr.as_ref().and_then(|p| p.numbering.as_ref()) {
+            let path = format!("/sections/0/blocks/{i}/pPr/numbering");
+            let id = nums.get(n.num).ok_or_else(|| error("InvalidPlan", &format!("{path}/num"), "unknown list"))?;
+            let levels = &plan.abstract_nums[plan.nums[n.num].definition].levels;
+            if !levels.iter().any(|l| l.ilvl.0 == n.ilvl.0) {
+                return Err(error("InvalidPlan", &format!("{path}/ilvl"), "undefined level"));
+            }
+            let para = doc.paragraph(first + i).expect("just appended").para_ref();
+            at(doc.apply_list(para, *id, n.ilvl.0 as u8), &path)?;
+        }
+    }
     at(doc.to_bytes(), "")
+}
+
+// The normalized blank already contains this exact list (abstractNumId 1, numId 1).
+// Only reuse it on the blank, never infer a loaded list's meaning from its id.
+fn blank_bullets(levels: &[docx::LevelSpec]) -> bool {
+    levels.len() == 9 && levels.iter().zip("●○■●○■●●●".chars()).enumerate().all(|(i, (l, marker))| {
+        l.level as usize == i && l.format == docx::NumberFormat::Bullet && l.text == marker.to_string()
+            && l.start == Some(1) && l.alignment == Some(docx::Alignment::Left)
+            && l.run == docx::RunFormat::default()
+            && l.paragraph == docx::ParagraphFormat {
+                indent_left: docx::Prop::Set(720 * (i as i32 + 1)),
+                first_line: docx::Prop::Set(docx::FirstLine::Hanging(360)),
+                ..Default::default()
+            }
+    })
+}
+
+fn write_numbering(doc: &mut Document, plan: &Plan) -> Result<Vec<docx::NumId>> {
+    let mut refs = std::collections::BTreeSet::new();
+    let mut definitions = Vec::new();
+    let mut builtin = None;
+    for (i, def) in plan.abstract_nums.iter().enumerate() {
+        let path = format!("/abstractNums/{i}");
+        if def.reference.is_empty() || !refs.insert(&def.reference) {
+            return Err(error("InvalidPlan", &format!("{path}/ref"), "empty or duplicate reference"));
+        }
+        let levels = def.levels.iter().enumerate().map(|(j, l)| {
+            l.spec(&format!("{path}/levels/{j}"))
+        }).collect::<Result<Vec<_>>>()?;
+        if plan.base.is_none() && def.reference == "default-bullet-numbering" && blank_bullets(&levels) {
+            builtin = Some(i);
+            definitions.push(1);
+        } else {
+            definitions.push(at(doc.add_abstract_numbering(&levels), &format!("{path}/levels"))?);
+        }
+    }
+    let mut nums = Vec::new();
+    for (i, num) in plan.nums.iter().enumerate() {
+        let path = format!("/nums/{i}");
+        let id = definitions.get(num.definition)
+            .ok_or_else(|| error("InvalidPlan", &format!("{path}/abstract"), "unknown definition"))?;
+        let mut overrides = Vec::new();
+        for (j, (level, start)) in num.start_overrides.iter().enumerate() {
+            if !plan.abstract_nums[num.definition].levels.iter().any(|l| l.ilvl.0 == level.0) {
+                return Err(error("InvalidPlan", &format!("{path}/startOverrides/{j}/0"), "undefined level"));
+            }
+            overrides.push((level.0 as u8, start.0 as u32));
+        }
+        if builtin == Some(num.definition) && overrides == [(0, 1)] {
+            builtin = None;
+            nums.push(1);
+        } else {
+            nums.push(at(doc.add_numbering_instance(*id, &overrides), &format!("{path}/startOverrides"))?);
+        }
+    }
+    Ok(nums)
 }
 
 /// The reference path of [`build`]: one paragraph at a time, each error at its own path.

@@ -2,6 +2,7 @@
 export const contracts = {
   "classes": {
     "Document": [
+      "numbering",
       "sections",
       "title",
       "subject",
@@ -12,6 +13,8 @@ export const contracts = {
     ],
     "PageBreak": [],
     "Paragraph": [
+      "numbering",
+      "bullet",
       "text",
       "children",
       "heading",
@@ -39,6 +42,53 @@ export const contracts = {
     ]
   },
   "nested": {
+    "Document.numbering": [
+      "config"
+    ],
+    "numbering.config[]": [
+      "reference",
+      "levels"
+    ],
+    "numbering.config[].levels[]": [
+      "level",
+      "format",
+      "text",
+      "alignment",
+      "start",
+      "style"
+    ],
+    "numbering.config[].levels[].style": [
+      "paragraph",
+      "run"
+    ],
+    "numbering.config[].levels[].style.paragraph": [
+      "alignment",
+      "spacing",
+      "indent",
+      "keepNext",
+      "keepLines",
+      "pageBreakBefore"
+    ],
+    "numbering.config[].levels[].style.run": [
+      "bold",
+      "italics",
+      "underline",
+      "strike",
+      "color",
+      "size",
+      "font",
+      "highlight"
+    ],
+    "Paragraph.numbering": [
+      "reference",
+      "level",
+      "instance",
+      "restart",
+      "custom"
+    ],
+    "Paragraph.bullet": [
+      "level"
+    ],
     "section": [
       "properties",
       "children"
@@ -72,7 +122,19 @@ export const contracts = {
       "line",
       "lineRule"
     ],
+    "numbering.config[].levels[].style.paragraph.spacing": [
+      "before",
+      "after",
+      "line",
+      "lineRule"
+    ],
     "Paragraph.indent": [
+      "left",
+      "right",
+      "firstLine",
+      "hanging"
+    ],
+    "numbering.config[].levels[].style.paragraph.indent": [
       "left",
       "right",
       "firstLine",
@@ -81,7 +143,16 @@ export const contracts = {
     "TextRun.underline": [
       "type"
     ],
+    "numbering.config[].levels[].style.run.underline": [
+      "type"
+    ],
     "TextRun.font": [
+      "ascii",
+      "hAnsi",
+      "eastAsia",
+      "cs"
+    ],
+    "numbering.config[].levels[].style.run.font": [
       "ascii",
       "hAnsi",
       "eastAsia",
@@ -89,6 +160,71 @@ export const contracts = {
     ]
   },
   "enums": {
+    "LevelFormat": [
+      "decimal",
+      "upperRoman",
+      "lowerRoman",
+      "upperLetter",
+      "lowerLetter",
+      "ordinal",
+      "cardinalText",
+      "ordinalText",
+      "hex",
+      "chicago",
+      "ideographDigital",
+      "japaneseCounting",
+      "aiueo",
+      "iroha",
+      "decimalFullWidth",
+      "decimalHalfWidth",
+      "japaneseLegal",
+      "japaneseDigitalTenThousand",
+      "decimalEnclosedCircle",
+      "decimalFullWidth2",
+      "aiueoFullWidth",
+      "irohaFullWidth",
+      "decimalZero",
+      "bullet",
+      "ganada",
+      "chosung",
+      "decimalEnclosedFullstop",
+      "decimalEnclosedParen",
+      "decimalEnclosedCircleChinese",
+      "ideographEnclosedCircle",
+      "ideographTraditional",
+      "ideographZodiac",
+      "ideographZodiacTraditional",
+      "taiwaneseCounting",
+      "ideographLegalTraditional",
+      "taiwaneseCountingThousand",
+      "taiwaneseDigital",
+      "chineseCounting",
+      "chineseLegalSimplified",
+      "chineseCountingThousand",
+      "koreanDigital",
+      "koreanCounting",
+      "koreanLegal",
+      "koreanDigital2",
+      "vietnameseCounting",
+      "russianLower",
+      "russianUpper",
+      "none",
+      "numberInDash",
+      "hebrew1",
+      "hebrew2",
+      "arabicAlpha",
+      "arabicAbjad",
+      "hindiVowels",
+      "hindiConsonants",
+      "hindiNumbers",
+      "hindiCounting",
+      "thaiLetters",
+      "thaiNumbers",
+      "thaiCounting",
+      "bahtText",
+      "dollarText",
+      "custom"
+    ],
     "HeadingLevel": [
       "Heading1",
       "Heading2",
@@ -171,6 +307,9 @@ export const contracts = {
     ]
   },
   "enumValuesNotInPlan": {
+    "LevelFormat": [
+      "custom"
+    ],
     "AlignmentType": [
       "start",
       "end",
