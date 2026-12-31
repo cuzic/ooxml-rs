@@ -7,7 +7,7 @@ import {
 // paragraph/formatting/tab-stop.ts:TabStopPosition
 export const TabStopPosition = Object.freeze({ MAX: 9026 });
 export { DocxJSCompatError, convertInchesToTwip, convertMillimetersToTwip };
-export const { HeadingLevel, AlignmentType, UnderlineType, LineRuleType, HighlightColor, PageOrientation, SectionType, BorderStyle, ShadingType, TabStopType, LeaderType } = ENUMS;
+export const { LevelFormat, HeadingLevel, AlignmentType, UnderlineType, LineRuleType, HighlightColor, PageOrientation, SectionType, BorderStyle, ShadingType, TabStopType, LeaderType } = ENUMS;
 
 // Constructors only record normalized options (ADR-0038 §1); a refused option records nothing.
 export class TextRun {

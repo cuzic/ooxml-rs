@@ -960,3 +960,37 @@ Known differences from upstream (du12):
   outside the ADR-0011 bookmark syntax is refused then. Not rejectable in JS:
   a `StyleLevel.styleName` that is not a style name or id in the base document
   (`UnknownStyle`/`AmbiguousStyle` at Packer time).
+
+### M1 unit du6 (numbering)
+
+- Plan v1 accepts `abstractNums[{ref, levels}]`, `nums[{abstract, startOverrides}]` and
+  `pPr.numbering{num, ilvl}`. Each level has `ilvl, fmt, text, start, jc` and optional
+  `pPr, rPr` using the same formats as paragraphs and runs. Indices are zero-based.
+  G6 allocates package ids in plan order. Each override is a pair of level and start.
+- JS resolves references when constructing the document. Explicit instances ignore restart.
+  An implicit restart changes the current list for that reference alone. Every new instance
+  overrides every configured level, including default starts of 1. Explicit style and heading
+  precede implicit ListParagraph, which custom numbering suppresses.
+- `UNKNOWN_NUMBERING` reports a missing reference. Duplicate references or levels, absent
+  levels and out-of-range starts give `INVALID_VALUE`. The built-in reference
+  `default-bullet-numbering` is reserved. Inline definitions, simultaneous bullet and numbering,
+  and LevelFormat.CUSTOM give `UNSUPPORTED_OPTION`. Rust reports `InvalidPlan` for dangling indices
+  or duplicate references, `ValueOutOfRange` for integer bounds, `UnsupportedInUnit` for nested
+  numbering in a level, and forwards G6 validation errors at the levels or overrides array.
+- Marker alignment accepts every AlignmentType. CENTER maps to center, END and RIGHT to
+  right, and all others to left. JS ignores marker run highlight while retaining TextRun
+  highlight. Direct plans reject other level jc values with InvalidPlan and marker
+  rPr.highlight with UnsupportedInUnit.
+- Known differences. Only a bullet paragraph requests the nine-level default in the plan.
+  The committed blank already has this list with a single level-zero override. Rust reuses it
+  on an exact match. The unused original stays in the blank even without bullets because G6
+  cannot delete definitions. Loaded bases always get fresh ids. For missing format or text,
+  G6 writes decimal or empty text explicitly. Starts are limited to
+  0 through 2147483647. Levels are 0 through 8 in JS and Rust; upstream throws only above 9,
+  so level 9 (writable upstream, Word's tenth level) is refused (`INVALID_VALUE`).
+  Numbered paragraphs ride the dg15 batch (`NewParagraph.list`): one re-index for any number of
+  them (3000 numbered paragraphs, see the PR for timings). A base the batch cannot place into
+  appends one at a time. `numbering: false` (upstream writes numId 0) and an object as
+  `numbering.reference` give `UNSUPPORTED_OPTION`. `numbering` and `bullet` are not paragraph
+  style options (`UNSUPPORTED_OPTION` under `styles`). An explicit reference to
+  `default-bullet-numbering` works with or without a `bullet` paragraph.

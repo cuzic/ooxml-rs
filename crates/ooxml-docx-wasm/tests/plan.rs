@@ -182,7 +182,7 @@ fn refusals() {
     refused(&json!({"version":1,"base":null,"created":CREATED,"sections":[{"blocks":[]},{"blocks":[]}]}), "UnsupportedInUnit", "/sections/1");
     refused(&with_blocks(json!([{"kind":"table"}])), "UnsupportedInUnit", "/sections/0/blocks/0/kind");
     refused(&with_blocks(json!([{"kind":"nope","inlines":[]}])), "UnsupportedInUnit", "/sections/0/blocks/0/kind");
-    refused(&with_blocks(json!([para(json!({"numbering":{"num":0,"ilvl":0}}), json!([]))])), "UnsupportedInUnit", "/sections/0/blocks/0/pPr/numbering");
+    refused(&with_blocks(json!([para(json!({"numbering":{"num":0,"ilvl":0}}), json!([]))])), "InvalidPlan", "/sections/0/blocks/0/pPr/numbering/num");
     refused(&with_blocks(json!([para(json!({"jc":"middle"}), json!([]))])), "InvalidPlan", "/sections/0/blocks/0/pPr/jc");
     refused(&with_blocks(json!([para(json!({"jc":{"left":null}}), json!([]))])), "InvalidPlan", "/sections/0/blocks/0/pPr/jc");
     refused(&with_blocks(json!([para(json!(null), json!([{"kind":"image"}]))])), "UnsupportedInUnit", "/sections/0/blocks/0/inlines/0/kind");
@@ -283,8 +283,8 @@ fn schema_accepts_null_base_and_requires_the_key() {
 #[test]
 fn later_unit_payloads_are_unsupported_not_malformed() {
     let mut p = empty();
-    p["nums"] = json!([]);
-    refused(&p, "UnsupportedInUnit", "/nums");
+    p["nums"] = json!([{"abstract":0,"startOverrides":[]}]);
+    refused(&p, "InvalidPlan", "/nums/0/abstract");
     let mut p = empty();
     p["footnotes"] = json!([]);
     refused(&p, "UnsupportedInUnit", "/footnotes");
@@ -404,6 +404,43 @@ fn version_is_checked_before_unknown_fields() {
     plan["version"] = json!(2);
     plan["styles"] = json!({});
     refused(&plan, "UnsupportedVersion", "/version");
+}
+
+#[test]
+fn numbering_indices_formats_and_refusals() {
+    let mut p = with_blocks(json!([para(json!({"numbering":{"num":0,"ilvl":2}}), json!([]))]));
+    p["abstractNums"] = json!([{"ref":"a","levels":[
+        {"ilvl":2,"fmt":"upperRoman","text":"%3","start":4,"jc":"right","rPr":{"b":true}}
+    ]}]);
+    p["nums"] = json!([{"abstract":0,"startOverrides":[[2,4]]}]);
+    let bytes = make(&p);
+    assert_eq!(bytes, make(&p));
+    let xml = part(&bytes, "word/numbering.xml");
+    assert!(xml.contains("upperRoman") && xml.contains("startOverride w:val=\"4\""));
+    assert!(body(&bytes).contains("ilvl w:val=\"2\""));
+    for (pointer, value, code) in [
+        ("/abstractNums/0/ref", json!(""), "InvalidPlan"),
+        ("/abstractNums/0/levels/0/fmt", json!("bad"), "InvalidPlan"),
+        ("/abstractNums/0/levels/0/jc", json!("both"), "InvalidPlan"),
+        ("/abstractNums/0/levels/0/jc", json!("distribute"), "InvalidPlan"),
+        ("/abstractNums/0/levels/0/start", json!(-1), "ValueOutOfRange"),
+        ("/abstractNums/0/levels/0/ilvl", json!(9), "ValueOutOfRange"),
+        ("/nums/0/startOverrides/0/0", json!(1), "InvalidPlan"),
+        ("/nums/0/startOverrides/0/1", json!(2147483648_i64), "ValueOutOfRange"),
+        ("/sections/0/blocks/0/pPr/numbering/ilvl", json!(1), "InvalidPlan"),
+    ] {
+        let mut bad = p.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        refused(&bad, code, pointer);
+    }
+    let mut duplicate = p.clone();
+    duplicate["abstractNums"].as_array_mut().unwrap().push(p["abstractNums"][0].clone());
+    refused(&duplicate, "InvalidPlan", "/abstractNums/1/ref");
+    let mut highlighted = p.clone();
+    highlighted["abstractNums"][0]["levels"][0]["rPr"]["highlight"] = json!("yellow");
+    refused(&highlighted, "UnsupportedInUnit", "/abstractNums/0/levels/0/rPr/highlight");
+    p["abstractNums"][0]["levels"][0]["pPr"] = json!({"numbering":{"num":0,"ilvl":2}});
+    refused(&p, "UnsupportedInUnit", "/abstractNums/0/levels/0/pPr/numbering");
 }
 
 #[test]

@@ -290,7 +290,7 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     if base.is_some() && plan.styles.is_some() {
         return Err(error("UnsupportedInUnit", "/styles", "styles require a blank document"));
     }
-    let prepared = prepare(&plan)?;
+    let mut prepared = prepare(&plan)?;
     let mut doc = at(Document::from_bytes(Arc::<[u8]>::from(base.unwrap_or(BLANK))), "/base")?;
     if let Some(styles) = &plan.styles {
         apply_styles(&mut doc, styles)?;
@@ -313,6 +313,9 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
         }
     }
 
+    let nums = write_numbering(&mut doc, &plan)?;
+    // Resolved before any paragraph is written; the batch writes each `numPr` with its paragraph.
+    set_lists(&mut prepared, section, &plan, &nums)?;
     // G11: the setting goes in before any edit, so a base with fields passes the stale-field gate.
     if plan.settings.as_ref().and_then(|s| s.update_fields) == Some(true) {
         at(doc.enable_update_fields_on_open(), "/settings/updateFields")?;
@@ -381,6 +384,78 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     at(doc.to_bytes(), "")
 }
 
+/// Checks each numbered paragraph against its list and stores `(numId, level)` in its
+/// `NewParagraph`, so both append paths write it (M1 of PR #913: one re-index, not one per paragraph).
+fn set_lists(prepared: &mut Prepared, section: &plan::Section, plan: &Plan, nums: &[docx::NumId]) -> Result<()> {
+    let paragraphs = section.blocks.iter().filter_map(|b| match b { plan::Block::Paragraph(p) => Some(p), plan::Block::Toc(_) => None });
+    for ((path, _, new, _), p) in prepared.paragraphs.iter_mut().zip(paragraphs) {
+        let Some(n) = p.p_pr.as_ref().and_then(|p| p.numbering.as_ref()) else { continue };
+        let path = format!("{path}/pPr/numbering");
+        let id = nums.get(n.num).ok_or_else(|| error("InvalidPlan", &format!("{path}/num"), "unknown list"))?;
+        if !plan.abstract_nums[plan.nums[n.num].definition].levels.iter().any(|l| l.ilvl.0 == n.ilvl.0) {
+            return Err(error("InvalidPlan", &format!("{path}/ilvl"), "undefined level"));
+        }
+        new.list = Some((*id, n.ilvl.0 as u8));
+    }
+    Ok(())
+}
+
+// The normalized blank already contains this exact list (abstractNumId 1, numId 1).
+// Only reuse it on the blank, never infer a loaded list's meaning from its id.
+fn blank_bullets(levels: &[docx::LevelSpec]) -> bool {
+    levels.len() == 9 && levels.iter().zip("●○■●○■●●●".chars()).enumerate().all(|(i, (l, marker))| {
+        l.level as usize == i && l.format == docx::NumberFormat::Bullet && l.text == marker.to_string()
+            && l.start == Some(1) && l.alignment == Some(docx::Alignment::Left)
+            && l.run == docx::RunFormat::default()
+            && l.paragraph == docx::ParagraphFormat {
+                indent_left: docx::Prop::Set(720 * (i as i32 + 1)),
+                first_line: docx::Prop::Set(docx::FirstLine::Hanging(360)),
+                ..Default::default()
+            }
+    })
+}
+
+fn write_numbering(doc: &mut Document, plan: &Plan) -> Result<Vec<docx::NumId>> {
+    let mut refs = std::collections::BTreeSet::new();
+    let mut definitions = Vec::new();
+    let mut builtin = None;
+    for (i, def) in plan.abstract_nums.iter().enumerate() {
+        let path = format!("/abstractNums/{i}");
+        if def.reference.is_empty() || !refs.insert(&def.reference) {
+            return Err(error("InvalidPlan", &format!("{path}/ref"), "empty or duplicate reference"));
+        }
+        let levels = def.levels.iter().enumerate().map(|(j, l)| {
+            l.spec(&format!("{path}/levels/{j}"))
+        }).collect::<Result<Vec<_>>>()?;
+        if plan.base.is_none() && def.reference == "default-bullet-numbering" && blank_bullets(&levels) {
+            builtin = Some(i);
+            definitions.push(1);
+        } else {
+            definitions.push(at(doc.add_abstract_numbering(&levels), &format!("{path}/levels"))?);
+        }
+    }
+    let mut nums = Vec::new();
+    for (i, num) in plan.nums.iter().enumerate() {
+        let path = format!("/nums/{i}");
+        let id = definitions.get(num.definition)
+            .ok_or_else(|| error("InvalidPlan", &format!("{path}/abstract"), "unknown definition"))?;
+        let mut overrides = Vec::new();
+        for (j, (level, start)) in num.start_overrides.iter().enumerate() {
+            if !plan.abstract_nums[num.definition].levels.iter().any(|l| l.ilvl.0 == level.0) {
+                return Err(error("InvalidPlan", &format!("{path}/startOverrides/{j}/0"), "undefined level"));
+            }
+            overrides.push((level.0 as u8, start.0 as u32));
+        }
+        if builtin == Some(num.definition) && overrides == [(0, 1)] {
+            builtin = None;
+            nums.push(1);
+        } else {
+            nums.push(at(doc.add_numbering_instance(*id, &overrides), &format!("{path}/startOverrides"))?);
+        }
+    }
+    Ok(nums)
+}
+
 /// ADR-0038 §4: a loaded base resolves `Hyperlink` by its built-in name; a missing one is added with
 /// upstream's definition, and an ambiguous or wrong-type match is refused.
 fn ensure_hyperlink_style(doc: &mut Document, path: &str) -> Result<()> {
@@ -428,6 +503,9 @@ fn append_one_by_one(doc: &mut Document, paragraphs: &[Prepare], base_is_blank: 
         at(doc.format_paragraph(p, &paragraph.format), &format!("{path}/pPr"))?;
         if !paragraph.runs.is_empty() {
             at(doc.insert_runs(RunPosition::EndOf(p), &paragraph.runs), &format!("{path}/inlines"))?;
+        }
+        if let Some((num, level)) = paragraph.list {
+            at(doc.apply_list(p, num, level), &format!("{path}/pPr/numbering"))?;
         }
         if let Some(items) = items {
             apply_items(doc, p, index, items, base_is_blank, &mut later)?;
@@ -647,12 +725,8 @@ mod tests {
         json!({"kind":"run","text":format!("t{i}"),"rPr":{"color":"auto"}})
     }
 
-    /// The blank base with `edit` applied to `word/document.xml`.
-    fn base_with(edit: impl Fn(String) -> String) -> Vec<u8> {
-        base_with_part("word/document.xml", edit)
-    }
-
-    fn base_with_part(part: &str, edit: impl Fn(String) -> String) -> Vec<u8> {
+    /// The blank base with `edit(part name, text)` applied to every XML part.
+    fn base_parts(edit: impl Fn(&str, String) -> String) -> Vec<u8> {
         use std::io::{Read, Write};
         let mut zin = zip::ZipArchive::new(std::io::Cursor::new(BLANK)).unwrap();
         let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -661,13 +735,112 @@ mod tests {
             let name = f.name().unwrap().into_owned();
             let mut data = Vec::new();
             f.read_to_end(&mut data).unwrap();
-            if name == part {
-                data = edit(String::from_utf8(data).unwrap()).into_bytes();
+            if name.ends_with(".xml") {
+                data = edit(&name, String::from_utf8(data).unwrap()).into_bytes();
             }
             out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
             out.write_all(&data).unwrap();
         }
         out.finish().unwrap().into_inner()
+    }
+
+    /// The blank base with `edit` applied to `word/document.xml`.
+    fn base_with_part(part: &str, edit: impl Fn(String) -> String) -> Vec<u8> {
+        base_parts(|name, xml| if name == part { edit(xml) } else { xml })
+    }
+
+    fn base_with(edit: impl Fn(String) -> String) -> Vec<u8> {
+        base_parts(|name, xml| if name == "word/document.xml" { edit(xml) } else { xml })
+    }
+
+    fn part(bytes: &[u8], name: &str) -> String {
+        use std::io::Read;
+        let mut s = String::new();
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap().by_name(name).unwrap().read_to_string(&mut s).unwrap();
+        s
+    }
+
+    /// The default bullet list as the JS side requests it, under reference `name`.
+    fn bullet_plan(name: &str, overrides: Value, blocks: Value, base: Option<&[u8]>) -> String {
+        let levels: Vec<Value> = "●○■●○■●●●".chars().enumerate().map(|(i, c)| json!({
+            "ilvl": i, "fmt": "bullet", "text": c.to_string(), "start": 1, "jc": "left",
+            "pPr": {"ind": {"left": 720 * (i + 1), "hanging": 360}},
+        })).collect();
+        let mut p: Value = serde_json::from_str(&plan(blocks)).unwrap();
+        p["abstractNums"] = json!([{"ref": name, "levels": levels}]);
+        p["nums"] = json!([{"abstract": 0, "startOverrides": overrides}]);
+        if let Some(base) = base {
+            p["base"] = json!({"sha256": digest(base)});
+        }
+        p.to_string()
+    }
+
+    fn numbered(text: &str) -> Value {
+        json!({"kind":"paragraph","pPr":{"numbering":{"num":0,"ilvl":0}},"inlines":[{"kind":"run","text":text}]})
+    }
+
+    /// M2 of PR #913: on a loaded base, whose abstractNum 1 and num 1 are not the bullet, the list gets
+    /// fresh ids, only the appended paragraph is numbered, and the base's paragraphs and lists stay.
+    #[test]
+    fn numbering_on_a_loaded_base_uses_fresh_ids_and_touches_only_new_paragraphs() {
+        let base = base_parts(|name, xml| match name {
+            "word/document.xml" => xml.replacen("<w:body>", "<w:body><w:p><w:r><w:t>b0</w:t></w:r></w:p><w:p><w:r><w:t>b1</w:t></w:r></w:p>", 1),
+            "word/numbering.xml" => xml.replace(r#"<w:numFmt w:val="bullet"/>"#, r#"<w:numFmt w:val="decimal"/>"#),
+            _ => xml,
+        });
+        assert!(part(&base, "word/numbering.xml").contains(r#"<w:numFmt w:val="decimal"/>"#));
+        let text = bullet_plan("default-bullet-numbering", json!([[0, 1]]), json!([numbered("n0")]), Some(&base));
+        let (a, b) = (build_with(Some(&base), &text, true).unwrap(), build_with(Some(&base), &text, false).unwrap());
+        assert_eq!(a, b, "batch and one-by-one write the same bytes");
+        let xml = part(&a, "word/document.xml");
+        let body = &xml[xml.find("<w:body>").unwrap()..];
+        assert_eq!(body.matches("<w:numPr>").count(), 1, "{body}");
+        // only the <w:p> holding the numPr is cut out: it is the appended one, not a base paragraph
+        let at = body.find("<w:numPr>").unwrap();
+        let start = [body[..at].rfind("<w:p>"), body[..at].rfind("<w:p ")].into_iter().flatten().max().unwrap();
+        let p = &body[start..at + body[at..].find("</w:p>").unwrap()];
+        assert!(p.contains("n0") && !p.contains("b0") && !p.contains("b1"), "{p}");
+        assert!(!body.contains(r#"<w:numId w:val="1"/>"#), "the new paragraph must not point at the base's list 1: {body}");
+        let numbering = part(&a, "word/numbering.xml");
+        assert_eq!(numbering.matches("<w:abstractNum ").count(), 2, "{numbering}");
+        assert!(numbering.contains(r#"w:abstractNumId="1""#) && numbering.contains(r#"<w:numFmt w:val="decimal"/>"#));
+    }
+
+    /// A numbered paragraph keeps its numPr when it also holds a hyperlink (the one-by-one path), on both bases.
+    #[test]
+    fn numbered_paragraph_with_a_hyperlink_keeps_its_numbering() {
+        let paragraph = json!({"kind":"paragraph","pPr":{"numbering":{"num":0,"ilvl":0}},"inlines":[text_run("n0"), {"kind":"hyperlink","url":"https://a.b","inlines":[text_run("l")]}]});
+        let blank = build(None, &bullet_plan("default-bullet-numbering", json!([[0, 1]]), json!([paragraph.clone()]), None)).unwrap();
+        let xml = part(&blank, "word/document.xml");
+        assert_eq!(xml.matches("<w:numPr>").count(), 1, "{xml}");
+        assert!(xml.contains("<w:hyperlink "), "{xml}");
+        let base = base_with(|x| x.replacen("<w:body>", "<w:body><w:p><w:r><w:t>b0</w:t></w:r></w:p>", 1));
+        let loaded = build(Some(&base), &bullet_plan("default-bullet-numbering", json!([[0, 1]]), json!([paragraph]), Some(&base))).unwrap();
+        let xml = part(&loaded, "word/document.xml");
+        assert_eq!(xml.matches("<w:numPr>").count(), 1, "{xml}");
+        let at = xml.find("<w:numPr>").unwrap();
+        let end = at + xml[at..].find("</w:p>").unwrap();
+        assert!(xml[at..end].contains("n0") && xml[at..end].contains("<w:hyperlink "), "{xml}");
+    }
+
+    /// m3 of PR #913: only the blank's own list is reused, and only for its reference name and the
+    /// single level-0 override. A different name, or other overrides, get fresh ids.
+    #[test]
+    fn blank_bullet_is_reused_only_for_its_name_and_overrides() {
+        let list_id = |name: &str, overrides: Value| {
+            let text = bullet_plan(name, overrides, json!([numbered("x")]), None);
+            let (a, b) = (build_with(None, &text, true).unwrap(), build_with(None, &text, false).unwrap());
+            assert_eq!(a, b);
+            let xml = part(&a, "word/document.xml");
+            let after = &xml[xml.find("<w:numId w:val=\"").unwrap() + 16..];
+            let id = after[..after.find('"').unwrap()].to_owned();
+            (id, part(&a, "word/numbering.xml").matches("<w:abstractNum ").count())
+        };
+        assert_eq!(list_id("default-bullet-numbering", json!([[0, 1]])), ("1".into(), 1));
+        assert_ne!(list_id("other-name", json!([[0, 1]])).0, "1");
+        assert_eq!(list_id("other-name", json!([[0, 1]])).1, 2);
+        assert_ne!(list_id("default-bullet-numbering", json!([[0, 2]])).0, "1");
+        assert_ne!(list_id("default-bullet-numbering", json!([])).0, "1");
     }
 
     /// B1 and M1 (PR #863): the batch and the one-by-one path write the same bytes and refuse at
@@ -724,13 +897,28 @@ mod tests {
         assert_eq!(xml.matches("<w:t>t0</w:t>").count(), 1, "{xml}");
     }
 
-    fn part(bytes: &[u8], name: &str) -> String {
-        use std::io::Read;
-        let mut text = String::new();
-        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-        zip.by_name(name).unwrap().read_to_string(&mut text).unwrap();
-        text
+    /// M1 of PR #913: numbered paragraphs ride the one-re-index batch (dg15). The work is counted,
+    /// not timed: 10 and 1000 numbered paragraphs walk the story the same number of times, and the
+    /// one-by-one reference path (a re-index per `apply_list`) does not.
+    #[test]
+    fn numbered_build_walks_the_story_a_constant_number_of_times() {
+        let numbered = |n: usize| {
+            let mut p: Value = serde_json::from_str(&plan(Value::Array((0..n).map(|_| json!({"kind":"paragraph","pPr":{"numbering":{"num":0,"ilvl":0}},"inlines":[]})).collect()))).unwrap();
+            p["abstractNums"] = json!([{"ref":"a","levels":[{"ilvl":0,"fmt":"decimal","text":"%1.","start":1,"jc":"left"}]}]);
+            p["nums"] = json!([{"abstract":0,"startOverrides":[[0,1]]}]);
+            p.to_string()
+        };
+        let walks = |n: usize, batch: bool| {
+            let text = numbered(n);
+            let before = docx::reindex_count();
+            build_with(None, &text, batch).unwrap();
+            docx::reindex_count() - before
+        };
+        assert_eq!(walks(1000, true), walks(10, true));
+        let slow = walks(1000, false);
+        assert!(slow >= 1000, "the reference path re-indexes per paragraph, got {slow}");
     }
+
 
     /// Text of a paragraph's XML in order: `<w:t>` texts, `<w:br/>` as `/`, fields as `[SEQ ..]`/`[PAGEREF ..]`.
     fn outline(xml: &str) -> String {

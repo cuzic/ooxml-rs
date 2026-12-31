@@ -31,7 +31,15 @@ export const CONTRACTS = {
   ],
   StyleLevel: ['styleName', 'level'],
   'TableOfContents.cachedEntries': ['title', 'level', 'page', 'href'],
-  Document: ['styles', 'sections', 'features', 'title', 'subject', 'creator', 'keywords', 'description', 'lastModifiedBy'],
+  'Document.numbering': ['config'],
+  'numbering.config[]': ['reference', 'levels'],
+  'numbering.config[].levels[]': ['level', 'format', 'text', 'alignment', 'start', 'style'],
+  'numbering.config[].levels[].style': ['paragraph', 'run'],
+  'numbering.config[].levels[].style.paragraph': ['alignment', 'spacing', 'indent', 'keepNext', 'keepLines', 'pageBreakBefore'],
+  'numbering.config[].levels[].style.run': ['bold', 'italics', 'underline', 'strike', 'color', 'size', 'font', 'highlight'],
+  'Paragraph.numbering': ['reference', 'level', 'instance', 'restart', 'custom'],
+  'Paragraph.bullet': ['level'],
+  Document: ['numbering', 'styles', 'sections', 'features', 'title', 'subject', 'creator', 'keywords', 'description', 'lastModifiedBy'],
   styles: ['default', 'paragraphStyles', 'characterStyles'],
   'styles.default': ['document', 'title', 'heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'heading6',
     'strong', 'listParagraph', 'caption', 'bibliography', 'hyperlink', 'footnoteReference', 'footnoteText',
@@ -43,13 +51,15 @@ export const CONTRACTS = {
   'section.properties.page.size': ['width', 'height', 'orientation'],
   'section.properties.page.margin': margin,
   Paragraph: [
-    'text', 'children', 'heading', 'style', 'alignment', 'spacing', 'indent', 'keepNext', 'keepLines', 'pageBreakBefore',
+    'numbering', 'bullet', 'text', 'children', 'heading', 'style', 'alignment', 'spacing', 'indent', 'keepNext', 'keepLines', 'pageBreakBefore',
     'border', 'shading', 'tabStops', 'leftTabStop', 'rightTabStop', 'outlineLevel', 'widowControl', 'bidirectional', 'thematicBreak',
   ],
   'Paragraph.border': ['top', 'bottom', 'left', 'right', 'between'],
   'Paragraph.tabStops': ['type', 'position', 'leader'],
   'Paragraph.spacing': ['before', 'after', 'line', 'lineRule'],
   'Paragraph.indent': ['left', 'right', 'firstLine', 'hanging'],
+  'numbering.config[].levels[].style.paragraph.spacing': ['before', 'after', 'line', 'lineRule'],
+  'numbering.config[].levels[].style.paragraph.indent': ['left', 'right', 'firstLine', 'hanging'],
   TextRun: [
     'text', 'children', 'break', 'bold', 'italics', 'underline', 'strike', 'color', 'size', 'font', 'highlight',
     'allCaps', 'smallCaps', 'doubleStrike', 'characterSpacing', 'kern', 'language', 'border', 'shading',
@@ -61,7 +71,9 @@ export const CONTRACTS = {
   ...Object.fromEntries(['top', 'bottom', 'left', 'right', 'between'].map(side => ['Paragraph.border.' + side, borderLine])),
   'TextRun.language': ['value', 'eastAsia', 'bidirectional'],
   'TextRun.underline': ['type'],
+  'numbering.config[].levels[].style.run.underline': ['type'],
   'TextRun.font': ['ascii', 'hAnsi', 'eastAsia', 'cs'],
+  'numbering.config[].levels[].style.run.font': ['ascii', 'hAnsi', 'eastAsia', 'cs'],
   Tab: [],
   PageBreak: [],
   // links/hyperlink.ts:33-61 (`tooltip` has no ooxml-docx API: refused)
@@ -78,7 +90,7 @@ CONTRACTS['styles.default.paragraph'] = [...character, 'paragraph'];
 CONTRACTS['styles.characterStyles'] = ['id', ...character];
 CONTRACTS['styles.paragraphStyles'] = ['id', ...character, 'paragraph'];
 CONTRACTS['styles.run'] = CONTRACTS.TextRun.filter(k => !['text', 'children', 'break'].includes(k));
-CONTRACTS['styles.paragraph'] = CONTRACTS.Paragraph.filter(k => !['text', 'children', 'style', 'heading'].includes(k));
+CONTRACTS['styles.paragraph'] = CONTRACTS.Paragraph.filter(k => !['text', 'children', 'style', 'heading', 'numbering', 'bullet'].includes(k));
 for (const k of ['font', 'underline']) CONTRACTS['styles.run.' + k] = CONTRACTS['TextRun.' + k];
 for (const k of ['spacing', 'indent']) CONTRACTS['styles.paragraph.' + k] = CONTRACTS['Paragraph.' + k];
 
@@ -87,6 +99,72 @@ for (const k of ['spacing', 'indent']) CONTRACTS['styles.paragraph.' + k] = CONT
 export const ENUMS = Object.fromEntries(Object.entries({
   // src/file/paragraph/formatting/tab-stop.ts:66-77
   LeaderType: { DOT: 'dot', HYPHEN: 'hyphen', MIDDLE_DOT: 'middleDot', NONE: 'none', UNDERSCORE: 'underscore' },
+  // src/file/numbering/level.ts:41-168
+  LevelFormat: {
+    DECIMAL: 'decimal',
+    UPPER_ROMAN: 'upperRoman',
+    LOWER_ROMAN: 'lowerRoman',
+    UPPER_LETTER: 'upperLetter',
+    LOWER_LETTER: 'lowerLetter',
+    ORDINAL: 'ordinal',
+    CARDINAL_TEXT: 'cardinalText',
+    ORDINAL_TEXT: 'ordinalText',
+    HEX: 'hex',
+    CHICAGO: 'chicago',
+    IDEOGRAPH__DIGITAL: 'ideographDigital',
+    JAPANESE_COUNTING: 'japaneseCounting',
+    AIUEO: 'aiueo',
+    IROHA: 'iroha',
+    DECIMAL_FULL_WIDTH: 'decimalFullWidth',
+    DECIMAL_HALF_WIDTH: 'decimalHalfWidth',
+    JAPANESE_LEGAL: 'japaneseLegal',
+    JAPANESE_DIGITAL_TEN_THOUSAND: 'japaneseDigitalTenThousand',
+    DECIMAL_ENCLOSED_CIRCLE: 'decimalEnclosedCircle',
+    DECIMAL_FULL_WIDTH2: 'decimalFullWidth2',
+    AIUEO_FULL_WIDTH: 'aiueoFullWidth',
+    IROHA_FULL_WIDTH: 'irohaFullWidth',
+    DECIMAL_ZERO: 'decimalZero',
+    BULLET: 'bullet',
+    GANADA: 'ganada',
+    CHOSUNG: 'chosung',
+    DECIMAL_ENCLOSED_FULLSTOP: 'decimalEnclosedFullstop',
+    DECIMAL_ENCLOSED_PARENTHESES: 'decimalEnclosedParen',
+    DECIMAL_ENCLOSED_CIRCLE_CHINESE: 'decimalEnclosedCircleChinese',
+    IDEOGRAPH_ENCLOSED_CIRCLE: 'ideographEnclosedCircle',
+    IDEOGRAPH_TRADITIONAL: 'ideographTraditional',
+    IDEOGRAPH_ZODIAC: 'ideographZodiac',
+    IDEOGRAPH_ZODIAC_TRADITIONAL: 'ideographZodiacTraditional',
+    TAIWANESE_COUNTING: 'taiwaneseCounting',
+    IDEOGRAPH_LEGAL_TRADITIONAL: 'ideographLegalTraditional',
+    TAIWANESE_COUNTING_THOUSAND: 'taiwaneseCountingThousand',
+    TAIWANESE_DIGITAL: 'taiwaneseDigital',
+    CHINESE_COUNTING: 'chineseCounting',
+    CHINESE_LEGAL_SIMPLIFIED: 'chineseLegalSimplified',
+    CHINESE_COUNTING_THOUSAND: 'chineseCountingThousand',
+    KOREAN_DIGITAL: 'koreanDigital',
+    KOREAN_COUNTING: 'koreanCounting',
+    KOREAN_LEGAL: 'koreanLegal',
+    KOREAN_DIGITAL2: 'koreanDigital2',
+    VIETNAMESE_COUNTING: 'vietnameseCounting',
+    RUSSIAN_LOWER: 'russianLower',
+    RUSSIAN_UPPER: 'russianUpper',
+    NONE: 'none',
+    NUMBER_IN_DASH: 'numberInDash',
+    HEBREW1: 'hebrew1',
+    HEBREW2: 'hebrew2',
+    ARABIC_ALPHA: 'arabicAlpha',
+    ARABIC_ABJAD: 'arabicAbjad',
+    HINDI_VOWELS: 'hindiVowels',
+    HINDI_CONSONANTS: 'hindiConsonants',
+    HINDI_NUMBERS: 'hindiNumbers',
+    HINDI_COUNTING: 'hindiCounting',
+    THAI_LETTERS: 'thaiLetters',
+    THAI_NUMBERS: 'thaiNumbers',
+    THAI_COUNTING: 'thaiCounting',
+    BAHT_TEXT: 'bahtText',
+    DOLLAR_TEXT: 'dollarText',
+    CUSTOM: 'custom',
+  },
   HeadingLevel: { HEADING_1: 'Heading1', HEADING_2: 'Heading2', HEADING_3: 'Heading3', HEADING_4: 'Heading4', HEADING_5: 'Heading5', HEADING_6: 'Heading6', TITLE: 'Title' },
   // paragraph/formatting/alignment.ts:45-70
   AlignmentType: {
@@ -139,10 +217,16 @@ export const ENUMS = Object.fromEntries(Object.entries({
 // Values that exist upstream but have no plan field: refused as UNSUPPORTED_OPTION, never dropped (M1).
 // `exactly` is also not a value the schema allows (spacing.ts:23-30).
 export const NOT_IN_PLAN = {
+  LevelFormat: ['custom'],
   AlignmentType: ['start', 'end', 'mediumKashida', 'numTab', 'highKashida', 'lowKashida', 'thaiDistribute'],
   LineRuleType: ['exactly'],
   SectionType: ['nextColumn'],
 };
+
+// src/file/numbering/level.ts:220-232,441-442
+export const levelAlignment = Object.freeze(Object.fromEntries(Object.values(ENUMS.AlignmentType).map(value =>
+  [value, value === 'center' ? 'center' : ['end', 'right'].includes(value) ? 'right' : 'left'])));
+export const ignoredLevelRunOptions = Object.freeze(['highlight']);
 
 // Check an option object against a contract: plain object, and only listed keys.
 export function options(api, input, contract = api, prefix = '') {

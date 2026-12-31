@@ -1,3 +1,4 @@
+import { listRequest, resolveLists } from './numbering.mjs';
 import { check, DocxJSCompatError, enumValue, options } from './contract.mjs';
 
 // Normalized records, kept off the public objects. A constructor stores what it normalized;
@@ -358,6 +359,9 @@ export function paragraph(input) {
   let style;
   if (o.style) style = check(typeof o.style === 'string', api, 'style', o.style);
   else if (o.heading) style = enumValue('HeadingLevel', o.heading, api, 'heading');
+  const list = listRequest(o);
+  // src/file/paragraph/properties.ts:409-415
+  if (!style && list && !list.custom) style = 'ListParagraph';
   const inlines = [];
   // src/file/paragraph/paragraph.ts:126-134 (a string argument), 141-143 (`text`, truthy), 145-155 (`children`)
   if (o.text) {
@@ -372,7 +376,7 @@ export function paragraph(input) {
       inlines.push(...rec.inlines);
     }
   }
-  return { kind: 'paragraph', ...(style ? { style } : {}), ...(Object.keys(pPr).length ? { pPr } : {}), inlines };
+  return { kind: 'paragraph', ...(list ? { list } : {}), ...(style ? { style } : {}), ...(Object.keys(pPr).length ? { pPr } : {}), inlines };
 }
 
 // src/file/document/body/section-properties/section-properties.ts:161-198 (defaults), 256-285 (constructor)
@@ -433,7 +437,8 @@ export function document(input) {
     if (v !== '') props[k] = v;
   }
   for (const k of ['title', 'subject', 'keywords', 'description']) if (o[k] != null) { const v = text(o[k], api, k); if (v !== '') props[k] = v; }
-  return { props, updateFields, ...(o.styles === undefined ? {} : { styles: normalizeStyles(o.styles) }), section: { ...sectionProperties(s.properties, api), blocks } };
+  const lists = resolveLists(o.numbering, blocks, { paragraph: paragraphProperties, run: runProperties });
+  return { props, lists, updateFields, ...(o.styles === undefined ? {} : { styles: normalizeStyles(o.styles) }), section: { ...sectionProperties(s.properties, api), blocks } };
 }
 
 // Sums the break counts (a reused run counts every time) before any break object exists.
@@ -457,7 +462,7 @@ const expand = inlines => inlines.flatMap(i => i.kind === 'breaks' ? Array.from(
 
 // The document plan (plan.schema.json). `created` is `YYYY-MM-DDTHH:MM:SSZ`, supplied by the Packer.
 export function toPlan(doc, created, base = null) {
-  const { props, updateFields, section, styles } = recordOf(doc, 'Document');
+  const { props, updateFields, section, styles, lists } = recordOf(doc, 'Document');
   // m2: a copy, so changing the returned plan never changes the record behind the next toPlan
   countBreaks(section.blocks);
   const blocks = section.blocks.map(b => {
@@ -465,7 +470,7 @@ export function toPlan(doc, created, base = null) {
     if (b.kind === 'toc') return base && b.fill === 'fromHeadings' ? { ...b, fill: 'empty' } : b;
     return { ...b, inlines: expand(b.inlines) };
   });
-  return structuredClone({ version: 1, base, created, props, ...(updateFields ? { settings: { updateFields } } : {}), ...(styles && { styles }), sections: [{ ...section, blocks }] });
+  return structuredClone({ version: 1, base, created, props, ...lists, ...(updateFields ? { settings: { updateFields } } : {}), ...(styles && { styles }), sections: [{ ...section, blocks }] });
 }
 
 // src/file/styles/factory.ts:118-231 and style/default-styles.ts:37-478.

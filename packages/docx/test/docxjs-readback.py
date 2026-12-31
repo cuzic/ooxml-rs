@@ -1,13 +1,18 @@
+import io
 import json
 import sys
 import zipfile
 
 import docx
 
-path = sys.argv[1]
+from docx.oxml.ns import qn
+
+path = io.BytesIO(sys.stdin.buffer.read()) if sys.argv[1] == "-" else sys.argv[1]
 # python-docx parses with lxml, which does not resolve entities by default; refuse a DOCTYPE anyway.
 with zipfile.ZipFile(path) as archive:
-    for name in ("word/document.xml", "docProps/core.xml"):
+    for name in archive.namelist():
+        if not name.endswith((".xml", ".rels")):
+            continue
         head = archive.read(name).upper()
         if b"<!DOCTYPE" in head or b"<!ENTITY" in head:
             raise SystemExit("refusing " + name + " with a doctype")
@@ -35,6 +40,28 @@ def bookmarks(p):
 
 
 d = docx.Document(path)
+root = d.part.numbering_part.element
+definitions = {a.get(qn("w:abstractNumId")): a for a in root.findall(qn("w:abstractNum"))}
+instances = {int(n.get(qn("w:numId"))): n for n in root.findall(qn("w:num"))}
+
+
+def numbering(p):
+    props = p._p.pPr
+    if props is None or props.numPr is None:
+        return {}
+    num, level = props.numPr.numId.val, props.numPr.ilvl.val
+    definition = definitions[instances[num].find(qn("w:abstractNumId")).get(qn("w:val"))]
+    lvl = next(l for l in definition.findall(qn("w:lvl")) if int(l.get(qn("w:ilvl"))) == level)
+    ind = lvl.find(qn("w:pPr") + "/" + qn("w:ind"))
+    bold = lvl.find(qn("w:rPr") + "/" + qn("w:b")) is not None
+    jc = lvl.find(qn("w:lvlJc"))
+    return {"list": [num, level, lvl.find(qn("w:numFmt")).get(qn("w:val"))],
+            "markerAlignment": jc.get(qn("w:val")) if jc is not None else None,
+            "markerHighlight": lvl.find(qn("w:rPr") + "/" + qn("w:highlight")) is not None,
+            "textHighlights": [h.get(qn("w:val")) for h in p._p.iter(qn("w:highlight"))],
+            "marker": [bold, ind.get(qn("w:left")) if ind is not None else None]}
+
+
 sec = d.sections[0]
 core = d.core_properties
 def tab_stop(t):
@@ -57,10 +84,12 @@ extra = [
 ]
 
 print(json.dumps({
+    "lists": [[int(s.get(qn("w:val"))) for s in n.iter(qn("w:startOverride"))] for n in instances.values()],
     "extra": extra,
     "body": d.element.body.xml,
     "paragraphs": [
         {
+            **numbering(p),
             "style": p.style.name,
             "align": None if p.alignment is None else p.alignment.name,
             "text": p.text,

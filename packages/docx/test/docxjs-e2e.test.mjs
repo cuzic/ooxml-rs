@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  AlignmentType, BorderStyle, Bookmark, convertInchesToTwip, Document, DocxJSCompatError, ExternalHyperlink, HeadingLevel, InternalHyperlink, LeaderType, Packer, PageOrientation, PageReference, Paragraph,
+  AlignmentType, BorderStyle, Bookmark, convertInchesToTwip, Document, DocxJSCompatError, ExternalHyperlink, HeadingLevel, InternalHyperlink, LeaderType, LevelFormat, Packer, PageOrientation, PageReference, Paragraph,
   SequentialIdentifier, ShadingType, TabStopPosition, TabStopType, TextRun, TableOfContents, StyleLevel,
 } from '@ooxml-rs/docx/docxjs';
 
@@ -100,6 +100,60 @@ test('Packer refuses prettify and overrides with UNSUPPORTED_OPTION and the argu
     await assert.rejects(Packer[m](doc, undefined, [{ path: 'a', data: 'b' }]), e => e.code === 'UNSUPPORTED_OPTION' && e.option === 'overrides');
   }
   assert.throws(() => Packer.toStream(doc, true), e => e.code === 'UNSUPPORTED_OPTION' && e.option === 'prettify');
+});
+
+test('numbering round trip resolves concrete lists, levels and marker formats', async () => {
+  const reference = 'chapters';
+  const levels = [
+    { level: 0, format: LevelFormat.DECIMAL, text: '%1.', start: 5 },
+    { level: 1, format: LevelFormat.LOWER_ROMAN, text: '%2)', style: { run: { bold: true }, paragraph: { indent: { left: '1in' } } } },
+  ];
+  const item = options => new Paragraph({ text: 'item', numbering: { reference, level: 1, ...options } });
+  const children = [item({ level: 0 }), item({ custom: true }), item({ restart: true }), item({ instance: 0 }),
+    item(), new Paragraph({ text: 'bullet', bullet: { level: 2 } })];
+  const doc = new Document({ numbering: { config: [{ reference, levels }] }, sections: [{ children }] });
+  const bytes = await Packer.toBuffer(doc);
+  const out = JSON.parse(execFileSync('python3', ['-I', reader, '-'], { input: bytes }));
+  assert.deepEqual(out.lists, [[1], [5, 1], [5, 1]]);
+  assert.deepEqual(out.paragraphs.map(p => p.list), [
+    [2, 0, 'decimal'], [2, 1, 'lowerRoman'], [3, 1, 'lowerRoman'], [2, 1, 'lowerRoman'], [3, 1, 'lowerRoman'], [1, 2, 'bullet'],
+  ]);
+  assert.deepEqual(out.paragraphs.map(p => p.style), ['List Paragraph', 'Normal', 'List Paragraph', 'List Paragraph', 'List Paragraph', 'List Paragraph']);
+  assert.deepEqual(out.paragraphs[1].marker, [true, '1440']);
+});
+
+test('each concrete instance restarts every configured level in numbering.xml', async () => {
+  const reference = 'steps';
+  const levels = [{ level: 0, text: '%1.' }, { level: 1, text: '%2.', start: 7 }];
+  for (const [requests, count] of [
+    [[{}, { instance: 0 }], 1],
+    [[{}, { instance: 2, restart: true }, {}, { instance: 2 }], 2],
+    [[{}, { restart: true }, {}, { instance: 0 }, { restart: true }], 3],
+  ]) {
+    const children = requests.map(r => new Paragraph({ numbering: { reference, level: 0, ...r } }));
+    const doc = new Document({ numbering: { config: [{ reference, levels }] }, sections: [{ children }] });
+    const input = await Packer.toBuffer(doc);
+    const out = JSON.parse(execFileSync('python3', ['-I', reader, '-'], { input }));
+    // The normalized blank already carries upstream's level-0 bullet override.
+    assert.deepEqual(out.lists, [[1], ...Array.from({ length: count }, () => [1, 7])]);
+  }
+});
+
+test('numbering XML uses marker alignments and leaves highlighting to text', async () => {
+  const reference = 'markers';
+  const levels = [AlignmentType.JUSTIFIED, AlignmentType.THAI_DISTRIBUTE, AlignmentType.CENTER, AlignmentType.END]
+    .map((alignment, level) => ({ level, alignment, text: '%1', style: { run: { bold: true, highlight: 'yellow' } } }));
+  const children = levels.map(({ level }) => new Paragraph({
+    numbering: { reference, level }, children: [new TextRun({ text: 'item', highlight: 'yellow' })],
+  }));
+  const doc = new Document({ numbering: { config: [{ reference, levels }] }, sections: [{ children }] });
+  const input = await Packer.toBuffer(doc);
+  const { paragraphs } = JSON.parse(execFileSync('python3', ['-I', reader, '-'], { input }));
+  assert.deepEqual(paragraphs.map(p => p.markerAlignment), ['left', 'left', 'center', 'right']);
+  for (const p of paragraphs) {
+    assert.equal(p.markerHighlight, false);
+    assert.deepEqual(p.textHighlights, ['yellow']);
+  }
 });
 
 // ---- du10
