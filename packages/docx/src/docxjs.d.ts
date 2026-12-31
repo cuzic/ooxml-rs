@@ -55,11 +55,24 @@ export class TextRun { private readonly _brandTextRun: never; constructor(option
 export class Tab { private readonly _brandTab: never; constructor(); }
 export class PageBreak { private readonly _brandPageBreak: never; constructor(); }
 
+export interface IExternalHyperlinkOptions { children: TextRun[]; link: string }
+export interface IInternalHyperlinkOptions { children: TextRun[]; anchor: string }
+/** The hyperlink must hold exactly one TextRun with text; `tooltip` is outside the contract. */
+export class ExternalHyperlink { private readonly _brandExternalHyperlink: never; constructor(options: IExternalHyperlinkOptions); }
+export class InternalHyperlink { private readonly _brandInternalHyperlink: never; constructor(options: IInternalHyperlinkOptions); }
+export interface IBookmarkOptions { id: string; children: ParagraphChild[] }
+export class Bookmark { private readonly _brandBookmark: never; constructor(options: IBookmarkOptions); }
+/** Written dirty. `useRelativePosition` is outside the contract. */
+export class PageReference { private readonly _brandPageReference: never; constructor(bookmarkId: string, options?: { hyperlink?: boolean }); }
+/** Written dirty. */
+export class SequentialIdentifier { private readonly _brandSequentialIdentifier: never; constructor(identifier: string); }
+export type ParagraphChild = TextRun | PageBreak | ExternalHyperlink | InternalHyperlink | Bookmark | PageReference | SequentialIdentifier;
+
 export interface IParagraphOptions {
   numbering?: { reference: string; level: number; instance?: number; restart?: boolean; custom?: boolean };
   bullet?: { level: number };
   text?: string;
-  children?: (TextRun | PageBreak)[];
+  children?: ParagraphChild[];
   heading?: string;
   style?: string;
   alignment?: string;
@@ -127,6 +140,7 @@ export interface IDocumentOptions {
     };
     children: (Paragraph | TableOfContents)[];
   }[];
+  features?: { updateFields?: boolean };
   title?: string;
   subject?: string;
   creator?: string;

@@ -38,6 +38,16 @@
         "$ref": "#/$defs/Section"
       }
     },
+    "settings": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Settings"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "styles": {
       "anyOf": [
         {
@@ -485,6 +495,99 @@
           "additionalProperties": false,
           "required": [
             "kind"
+          ]
+        },
+        {
+          "description": "Exactly one of `url` (external) and `anchor` (a bookmark). One run only in this unit:\n`ooxml-docx` writes a hyperlink around the text of a single run.",
+          "type": "object",
+          "properties": {
+            "anchor": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "inlines": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Inline"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "hyperlink"
+            },
+            "url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "inlines"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "inlines": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Inline"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "bookmark"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name",
+            "inlines"
+          ]
+        },
+        {
+          "description": "`field` is `pageRef` (needs `bookmark`, may have `hyperlink`) or `seq` (needs `identifier`).\n`page` and `numPages` belong to the headers/footers unit. Written dirty (ADR-0038 §1b).",
+          "type": "object",
+          "properties": {
+            "bookmark": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "field": {
+              "type": "string"
+            },
+            "hyperlink": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "identifier": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "field"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "field"
           ]
         }
       ]
@@ -1295,6 +1398,19 @@
         "evenPage",
         "oddPage"
       ]
+    },
+    "Settings": {
+      "description": "`settings` of the plan (ADR-0038 §1): `evenAndOddHeaders` and `defaultTabStop` are later units.",
+      "type": "object",
+      "properties": {
+        "updateFields": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "ShadingType": {
       "type": "string",

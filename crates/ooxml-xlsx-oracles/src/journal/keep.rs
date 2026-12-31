@@ -370,6 +370,21 @@ fn an_insert_that_deletes_a_col_drops_the_style_registry() {
     assert!(kept_equals_scan_and_reopen(&inside, |wb| sheet(wb, "Sheet1")?.insert_cols(0, 1).map(drop)), "kept");
 }
 
+/// #923 M2: a column delete drops a row it empties; text the style scan read in that row's
+/// namespace declaration or `x14ac:dyDescent` value goes with it, so the registry is not kept.
+#[test]
+fn a_dropped_row_with_a_scan_name_in_an_attribute_drops_the_style_registry() {
+    let ac = r#"xmlns:x14ac="http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac""#;
+    for row in [
+        format!(r#"<row r="1" {ac} xmlns:q="numFmtId='900'"><c r="A1"><v>1</v></c></row>"#),
+        format!(r#"<row r="1" {ac} x14ac:dyDescent="numFmtId='900'"><c r="A1"><v>1</v></c></row>"#),
+    ] {
+        let s = format!(r#"<dimension ref="A1:B2"/><sheetData>{row}<row r="2"><c r="A2"><v>1</v></c><c r="B2"><v>2</v></c></row></sheetData>"#);
+        let bytes = custom_book(&[("Sheet1", s)]);
+        assert!(!kept_equals_scan_and_reopen(&bytes, |wb| sheet(wb, "Sheet1")?.delete_cols(0, 1).map(drop)), "{row}");
+    }
+}
+
 /// n2 (PR #554 round 1): `rename_table_column` when the header cell already reads the new name
 /// writes no cell: both registries are kept and equal a scan.
 #[test]
