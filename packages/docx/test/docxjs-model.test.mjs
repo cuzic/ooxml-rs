@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   AlignmentType, convertInchesToTwip, convertMillimetersToTwip, Document, DocxJSCompatError, HeadingLevel,
-  PageBreak, Paragraph, Tab, TextRun, toPlan, UnderlineType, PageOrientation, LineRuleType, SectionType,
+  PageBreak, Paragraph, Tab, TextRun, UnderlineType, PageOrientation, LineRuleType, SectionType,
 } from '../src/docxjs/index.mjs';
+import { toPlan } from '../src/docxjs/normalize.mjs';
 import { CONTRACTS, ENUMS } from '../src/docxjs/contract.mjs';
 import { render } from '../scripts/gen-contracts.mjs';
 

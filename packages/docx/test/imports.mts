@@ -1,0 +1,36 @@
+// Type test, checked by tsc under nodenext and bundler (ci-node.sh). Runs nothing.
+import {
+  Document, DocxJSCompatError, Packer, Paragraph, TextRun, Tab, PageBreak, type BuildError,
+} from "@ooxml-rs/docx/docxjs";
+
+const para = new Paragraph({ children: [new TextRun({ text: "x", bold: true }), new PageBreak()] });
+const doc = new Document({ sections: [{ children: [para, new Paragraph("y")] }] });
+
+async function pack() {
+  const bytes: Uint8Array = await Packer.toBuffer(doc);
+  const blob: Blob = await Packer.toBlob(doc);
+  const ab: ArrayBuffer = await Packer.toArrayBuffer(doc, false, []);
+  const b64: string = await Packer.toBase64String(doc, undefined, undefined);
+  const bin: string = await Packer.toString(doc, "");
+  const err: BuildError | DocxJSCompatError | null = null;
+  return { bytes, blob, ab, b64, bin, err };
+}
+void pack;
+void new TextRun({ children: ["a", new Tab()] });
+
+// @ts-expect-error a Paragraph is not a Document
+void Packer.toBuffer(new Paragraph("x"));
+// @ts-expect-error a TextRun is not a Paragraph child slot of Document sections
+void new Document({ sections: [{ children: [new TextRun("x")] }] });
+// @ts-expect-error prettify is outside the contract
+void Packer.toBuffer(doc, true);
+// @ts-expect-error overrides is outside the contract
+void Packer.toBuffer(doc, undefined, [{ path: "a", data: "b" }]);
+// @ts-expect-error the result is not a string
+const wrong: string = Packer.toBuffer(doc);
+void wrong;
+async function notAny() {
+  // @ts-expect-error toBuffer resolves to bytes, not any (review of #871 round 2, m1)
+  (await Packer.toBuffer(doc)).nonexistent();
+}
+void notAny;

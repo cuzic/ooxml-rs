@@ -187,6 +187,10 @@ export const contracts = {
       "nextColumn"
     ]
   },
+  "packerRefusedArgs": [
+    "prettify",
+    "overrides"
+  ],
   "functions": [
     "convertInchesToTwip",
     "convertMillimetersToTwip"
