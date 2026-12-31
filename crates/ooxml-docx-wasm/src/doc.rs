@@ -333,6 +333,7 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
                 docx::BatchStep::Style => format!("{path}/style"),
                 docx::BatchStep::Format => format!("{path}/pPr"),
                 docx::BatchStep::Runs => format!("{path}/inlines"),
+                docx::BatchStep::List => format!("{path}/pPr/numbering"),
             };
             return at(Err(e.error), &path);
         }

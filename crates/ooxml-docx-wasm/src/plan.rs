@@ -959,7 +959,7 @@ impl Paragraph {
             });
         }
         let format = self.p_pr.as_ref().map(|p| p.format(&format!("{path}/pPr"))).transpose()?;
-        Ok(docx::NewParagraph { style: self.style.clone(), format: format.unwrap_or_default(), runs })
+        Ok(docx::NewParagraph { style: self.style.clone(), format: format.unwrap_or_default(), runs, list: None })
     }
 }
 
