@@ -921,15 +921,15 @@ fn m1_two_cells_in_one_empty_container_leave_nothing_dirty() {
     assert!(super::ledger::caught(|| row(Some(TruncMutant::FastRestoresOldestFirst))), "row: survives");
 }
 
-/// M2: a row a snapshot saw (made by an earlier kept op, then emptied by a
-/// kept structural op) stays as an empty element, as after a replay.
+/// M2: a row a snapshot saw (made by an earlier kept op, with no cell left) stays as an empty
+/// element, as after a replay. A column delete no longer leaves such a row (#923 drops it), so
+/// a kept `Hidden(false)` makes the plain empty row and the cut op writes into it.
 #[test]
 fn m2_a_row_a_snapshot_saw_stays() {
-    use crate::lib_journal::ids::{Axis as IAxis, StepKind};
-    let del_a = OpInput::ts_new(0, OpKind::Structural { axis: IAxis::Col, kind: StepKind::Delete, at: 0, count: 1 });
+    use crate::lib_journal::op::RowCall;
     let run = |hook: Option<crate::mutant_hooks::Hook>| {
-        let ops = [num("A8", 1.0), del_a.clone(), num("B8", 2.0)];
-        cut_and_save(&oracle(), &ops, 2, None, hook);
+        let ops = [crate::journal::replay::row(7, RowCall::Hidden(false)), num("B8", 2.0)];
+        cut_and_save(&oracle(), &ops, 1, None, hook);
     };
     run(None);
     assert!(super::ledger::caught(|| run(Some(crate::mutant_hooks::Hook::DropSeenRow))), "the seen row is dropped");
@@ -1626,7 +1626,7 @@ fn caught_with(m: Option<TruncMutant>, hook: Option<crate::mutant_hooks::Hook>, 
 }
 
 /// The cases the deterministic oracle-14 loops (`oracle14_kills_the_m1_and_m2_mutants`, run with
-/// `--all-features`) drew first for M1 and M2, frozen: draw 0 and draw 201 of
+/// `--all-features`) drew first for M1 (and, before #923, M2), frozen: draw 0 of
 /// `ragged_steps_s` on `ragged_keyed_base`. Cells are 0-based in the debug dump: `(2, 1)` is B3.
 fn frozen_m1() -> (Vec<Step>, usize, bool, Option<usize>) {
     (
@@ -1641,24 +1641,12 @@ fn frozen_m1() -> (Vec<Step>, usize, bool, Option<usize>) {
     )
 }
 
+/// M2's draw is hand-built since #923 (a column delete drops the row it empties, so the
+/// generator's old draw 201 no longer reaches `DropSeenRow`): a kept `Hidden(false)` makes the
+/// plain empty row 4, the cut `B4` write saw it.
 fn frozen_m2() -> (Vec<Step>, usize, bool, Option<usize>) {
-    use super::model::{Axis, StructOp};
-    (
-        vec![
-            Step::Structural(StructOp { sheet: 0, axis: Axis::Col, insert: true, at: 1, count: 1 }),
-            input(cell(1, "B4", CellCall::ClearValue)),
-            input(cell(0, "B3", CellCall::ClearValue)),
-            input(cell(1, "A2", CellCall::Number(17.0))),
-            Step::Structural(StructOp { sheet: 1, axis: Axis::Col, insert: false, at: 0, count: 1 }),
-            input(cell(0, "A4", CellCall::Font(bold()))),
-            input(cell(0, "B4", CellCall::Font(bold()))),
-            input(cell(1, "A2", CellCall::Number(12.0))),
-            input(cell(1, "A1", CellCall::Font(bold()))),
-        ],
-        7,
-        true,
-        None,
-    )
+    use crate::lib_journal::op::RowCall;
+    (vec![input(crate::journal::replay::row(3, RowCall::Hidden(false))), input(cell(0, "B4", CellCall::Number(1.0)))], 1, false, None)
 }
 
 /// The mutant rows: unmutated, the frozen draw passes; with the mutant on, oracle 14 fails.
