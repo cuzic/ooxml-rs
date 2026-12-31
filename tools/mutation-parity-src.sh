@@ -112,4 +112,4 @@ PY
 done
 reset_tree
 python3 -I tools/mutation-parity-src-report.py "$tsv" "$out" "$(cargo mutants --version | cut -d' ' -f2)" \
-  "$(python3 -I -c 'import json, sys; print(len(json.load(open(sys.argv[1]))))' "$work/all.json")" "$(uptime)"
+  "$(python3 -I -c 'import json, sys; print(len(json.load(open(sys.argv[1]))))' "$work/all.json")" "$(uptime)" "$pr_limit" "$full_limit"
