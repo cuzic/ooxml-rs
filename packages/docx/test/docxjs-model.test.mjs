@@ -402,3 +402,16 @@ test('unsupported table options refuse at construction', () => {
   refused(() => new Table({ rows: [row(cell())], style: 'x' }), 'UNSUPPORTED_OPTION', 'style');
   refused(() => new Table({ rows: [row(cell({ rowSpan: 2 }))] }), 'INVALID_VALUE', 'rows[0].children');
 });
+
+test('reused table records count once per occurrence before expansion', () => {
+  const wrap = children => new Table({ rows: [row(cell({ children }))] });
+  const leaf = wrap([]);
+  const pair = wrap([leaf, leaf]);
+  assert.equal(body([pair])[0].rows[0].cells[0].blocks.length, 2);
+  let t = leaf;
+  for (let i = 0; i < 20; i++) t = wrap([t, t]);
+  refused(() => toPlan(one([t]), created), 'INVALID_VALUE', 'sections[0].children');
+  const p = new Paragraph({ children: [new TextRun({ break: 100_000 })] });
+  const repeated = wrap([p, p]);
+  refused(() => toPlan(one([repeated, repeated, repeated]), created), 'INVALID_VALUE', 'break');
+});

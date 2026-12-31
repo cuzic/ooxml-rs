@@ -430,3 +430,19 @@ fn table_plan_grid_and_nested_paths() {
     table["rows"][0]["cells"][0]["blocks"][0]["inlines"][0]["rPr"]["color"] = json!("xyz");
     refused(&with_blocks(json!([table])), "InvalidPlan", "/sections/0/blocks/0/rows/0/cells/0/blocks/0/inlines/0/rPr/color");
 }
+
+#[test]
+fn restart_requires_matching_continuation() {
+    let start = json!({"span":1,"vMerge":"restart","blocks":[]});
+    let plain = json!({"span":1,"blocks":[]});
+    let cont = json!({"span":1,"vMerge":"continue","blocks":[]});
+    for below in [None, Some(json!([plain, plain])), Some(json!([plain, cont])),
+                  Some(json!([{"span":2,"vMerge":"continue","blocks":[]}]))] {
+        let mut rows = vec![json!({"header":false,"cantSplit":false,"cells":[start, plain]})];
+        if let Some(cells) = below {
+            rows.push(json!({"header":false,"cantSplit":false,"cells":cells}));
+        }
+        let plan = with_blocks(json!([{"kind":"table","columnWidths":[500,500],"rows":rows}]));
+        refused(&plan, "InvalidPlan", "/sections/0/blocks/0/rows/0/cells/0/vMerge");
+    }
+}

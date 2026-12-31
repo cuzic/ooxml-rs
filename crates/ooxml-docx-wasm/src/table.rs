@@ -148,6 +148,31 @@ fn side(b: &Option<Border>, path: &str, name: &str) -> Result<Option<docx::Borde
 }
 
 impl Table {
+    // Upstream src/file/table/table.ts:155-157 avoids a lone restart.
+    // Walk the next row once by grid column, since cell indices may differ.
+    fn check_restarts(&self, i: usize, path: &str) -> Result<()> {
+        let mut below = self.rows.get(i + 1).into_iter().flat_map(|row| &row.cells);
+        let mut next_col = 0;
+        let mut col = 0;
+        for (j, cell) in self.rows[i].cells.iter().enumerate() {
+            if matches!(cell.v_merge, Some(Merge::Restart)) {
+                let found = below.find(|c| {
+                    let start = next_col;
+                    next_col += c.span.0;
+                    start >= col
+                });
+                if !found.is_some_and(|c| next_col == col + cell.span.0
+                    && c.span.0 == cell.span.0 && matches!(c.v_merge, Some(Merge::Continue)))
+                {
+                    return Err(invalid(&format!("{path}/rows/{i}/cells/{j}/vMerge"),
+                        "restart needs a continuation at the same column and span in the next row"));
+                }
+            }
+            col += cell.span.0;
+        }
+        Ok(())
+    }
+
     pub fn spec(&self, path: &str) -> Result<docx::TableSpec> {
         let mut t = docx::TableSpec::default();
         t.width = self.width.as_ref().map(Width::value);
@@ -165,6 +190,10 @@ impl Table {
             });
         }
         for (i, row) in self.rows.iter().enumerate() {
+            // Leave malformed row widths to G3 (InconsistentGrid).
+            if row.cells.iter().map(|c| c.span.0).sum::<i64>() == self.column_widths.len() as i64 {
+                self.check_restarts(i, path)?;
+            }
             let r = t.rows.push_mut(docx::RowSpec::default());
             r.height = row.height.as_ref().map(|h| (h.value.0 as u32, h.rule.docx()));
             r.header = row.header;

@@ -818,6 +818,11 @@ and spans extending beyond the last row with `INVALID_VALUE`. Normalized columns
 be positive. The du1 twips bound applies, and spans are limited to 16384 columns.
 Rust reports `InvalidPlan`, `ValueOutOfRange`, `UnsupportedInUnit` or the public API
 error (including `InconsistentGrid` and `InvalidValue`) at the offending field or table.
+Rust refuses a restart without a same-column, same-span continuation in the next row
+with `InvalidPlan` at the restart cell’s `vMerge`. Before resolving widths, JS caches
+a lower bound on serialized size per block and charges every occurrence, including
+reused nested tables. A bound above 16 MiB yields `INVALID_VALUE` at
+`sections[0].children`. Rust still enforces the exact serialized byte limit.
 Paragraph-only sections retain the batch path. Mixed sections use individual insertions.
 
 **Known difference (owner decision 2026-12-31).** In a new document containing only

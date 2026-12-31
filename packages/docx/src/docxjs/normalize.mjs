@@ -247,17 +247,53 @@ export function document(input) {
   return { props, section: { ...sectionProperties(s.properties, api), blocks } };
 }
 
-// Sums the break counts (a reused run counts every time) before any break object exists.
+// Lower bound on serialized bytes before resolveBlocks allocates repeated subtrees.
+// Count each record once, but charge its full cost at every reference. JSON lengths
+// in UTF-16 units underestimate UTF-8, and generated widths can only add bytes.
 export function countBreaks(blocks) {
-  let total = 0;
-  for (const b of paragraphs(blocks)) {
-    for (const i of b.inlines) {
-      if (i.kind !== 'breaks') continue;
-      total += i.count;
-      if (total > MAX_TOTAL_BREAKS) throw new DocxJSCompatError('INVALID_VALUE', 'TextRun', 'break', total);
+  const memo = new WeakMap();
+  function cost(block) {
+    if (memo.has(block)) return memo.get(block);
+    let bytes = 0;
+    let breaks = 0;
+    if (block.kind === 'paragraph') {
+      const { inlines, ...props } = block;
+      bytes = JSON.stringify(props).length;
+      for (const inline of inlines) {
+        if (inline.kind === 'breaks') breaks += inline.count;
+        else bytes += JSON.stringify(inline).length;
+      }
+    } else {
+      const { rows, columnWidths, ...props } = block;
+      bytes = JSON.stringify(props).length;
+      // At least one digit and a separator per column, including the opening '['.
+      bytes += 2 * rows[0].cells.reduce((n, cell) => n + cell.span, 0);
+      for (const row of rows) {
+        for (const { blocks, ...cell } of row.cells) {
+          const nested = sum(blocks);
+          bytes += JSON.stringify(cell).length + nested.bytes;
+          breaks += nested.breaks;
+        }
+      }
     }
+    const result = { bytes, breaks };
+    memo.set(block, result);
+    return result;
   }
-  return total;
+
+  function sum(children) {
+    let bytes = 0;
+    let breaks = 0;
+    for (const block of children) {
+      const child = cost(block);
+      bytes += child.bytes;
+      breaks += child.breaks;
+      check(breaks <= MAX_TOTAL_BREAKS, 'TextRun', 'break', breaks);
+      check(bytes + 31 * breaks <= 16 * 1024 * 1024, 'Document', 'sections[0].children', bytes);
+    }
+    return { bytes, breaks };
+  }
+  return sum(blocks).breaks;
 }
 
 // The document plan (plan.schema.json). `created` is `YYYY-MM-DDTHH:MM:SSZ`, supplied by the Packer.
@@ -407,13 +443,6 @@ export function table(input) {
     t.rows.push({ ...props, cells: expanded });
   }
   return t;
-}
-
-function* paragraphs(blocks) {
-  for (const b of blocks) {
-    if (b.kind === 'paragraph') yield b;
-    else for (const row of b.rows) for (const cell of row.cells) yield* paragraphs(cell.blocks);
-  }
 }
 
 // src/file/table/column-widths.ts:30-160. Single columns take precedence over spanning cells.
