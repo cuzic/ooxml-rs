@@ -469,8 +469,8 @@ mod tests {
         json!({"kind":"run","text":format!("t{i}"),"rPr":{"color":"auto"}})
     }
 
-    /// The blank base with `edit` applied to `word/document.xml`.
-    fn base_with(edit: impl Fn(String) -> String) -> Vec<u8> {
+    /// The blank base with `edit(part name, text)` applied to every XML part.
+    fn base_parts(edit: impl Fn(&str, String) -> String) -> Vec<u8> {
         use std::io::{Read, Write};
         let mut zin = zip::ZipArchive::new(std::io::Cursor::new(BLANK)).unwrap();
         let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -479,13 +479,69 @@ mod tests {
             let name = f.name().unwrap().into_owned();
             let mut data = Vec::new();
             f.read_to_end(&mut data).unwrap();
-            if name == "word/document.xml" {
-                data = edit(String::from_utf8(data).unwrap()).into_bytes();
+            if name.ends_with(".xml") {
+                data = edit(&name, String::from_utf8(data).unwrap()).into_bytes();
             }
             out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
             out.write_all(&data).unwrap();
         }
         out.finish().unwrap().into_inner()
+    }
+
+    /// The blank base with `edit` applied to `word/document.xml`.
+    fn base_with(edit: impl Fn(String) -> String) -> Vec<u8> {
+        base_parts(|name, xml| if name == "word/document.xml" { edit(xml) } else { xml })
+    }
+
+    fn part(bytes: &[u8], name: &str) -> String {
+        use std::io::Read;
+        let mut s = String::new();
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap().by_name(name).unwrap().read_to_string(&mut s).unwrap();
+        s
+    }
+
+    /// The default bullet list as the JS side requests it, under reference `name`.
+    fn bullet_plan(name: &str, overrides: Value, blocks: Value, base: Option<&[u8]>) -> String {
+        let levels: Vec<Value> = "●○■●○■●●●".chars().enumerate().map(|(i, c)| json!({
+            "ilvl": i, "fmt": "bullet", "text": c.to_string(), "start": 1, "jc": "left",
+            "pPr": {"ind": {"left": 720 * (i + 1), "hanging": 360}},
+        })).collect();
+        let mut p: Value = serde_json::from_str(&plan(blocks)).unwrap();
+        p["abstractNums"] = json!([{"ref": name, "levels": levels}]);
+        p["nums"] = json!([{"abstract": 0, "startOverrides": overrides}]);
+        if let Some(base) = base {
+            p["base"] = json!({"sha256": digest(base)});
+        }
+        p.to_string()
+    }
+
+    fn numbered(text: &str) -> Value {
+        json!({"kind":"paragraph","pPr":{"numbering":{"num":0,"ilvl":0}},"inlines":[{"kind":"run","text":text}]})
+    }
+
+    /// M2 of PR #913: on a loaded base, whose abstractNum 1 and num 1 are not the bullet, the list gets
+    /// fresh ids, only the appended paragraph is numbered, and the base's paragraphs and lists stay.
+    #[test]
+    fn numbering_on_a_loaded_base_uses_fresh_ids_and_touches_only_new_paragraphs() {
+        let base = base_parts(|name, xml| match name {
+            "word/document.xml" => xml.replacen("<w:body>", "<w:body><w:p><w:r><w:t>b0</w:t></w:r></w:p><w:p><w:r><w:t>b1</w:t></w:r></w:p>", 1),
+            "word/numbering.xml" => xml.replace(r#"<w:numFmt w:val="bullet"/>"#, r#"<w:numFmt w:val="decimal"/>"#),
+            _ => xml,
+        });
+        assert!(part(&base, "word/numbering.xml").contains(r#"<w:numFmt w:val="decimal"/>"#));
+        let text = bullet_plan("default-bullet-numbering", json!([[0, 1]]), json!([numbered("n0")]), Some(&base));
+        let (a, b) = (build_with(Some(&base), &text, true).unwrap(), build_with(Some(&base), &text, false).unwrap());
+        assert_eq!(a, b, "batch and one-by-one write the same bytes");
+        let xml = part(&a, "word/document.xml");
+        let body = &xml[xml.find("<w:body>").unwrap()..];
+        assert_eq!(body.matches("<w:numPr>").count(), 1, "{body}");
+        // the paragraph that carries the numPr is the appended one: numPr is inside the p that holds `n0`
+        let p_start = body[..body.find("<w:numPr>").unwrap()].rfind("<w:p>").or_else(|| body[..body.find("<w:numPr>").unwrap()].rfind("<w:p ")).unwrap();
+        assert!(body[p_start..].contains("n0"), "{body}");
+        assert!(!body.contains(r#"<w:numId w:val="1"/>"#), "the new paragraph must not point at the base's list 1: {body}");
+        let numbering = part(&a, "word/numbering.xml");
+        assert_eq!(numbering.matches("<w:abstractNum ").count(), 2, "{numbering}");
+        assert!(numbering.contains(r#"w:abstractNumId="1""#) && numbering.contains(r#"<w:numFmt w:val="decimal"/>"#));
     }
 
     /// B1 and M1 (PR #863): the batch and the one-by-one path write the same bytes and refuse at
