@@ -2062,3 +2062,13 @@ An anchor starting before the edit is left as is (as before; an insert inside a
 byte-identical): a two-cell `editAs="oneCell"` anchor whose start is in a deleted
 column band (needs column widths; the row case keeps the P7b height rule), wrapped,
 shared and VML anchors. A shift past the grid edge is `ShiftOffSheet`.
+
+### Post-acceptance note — a column delete drops the rows it empties (#923)
+
+`delete_cols` (sequential and Journal, which replays it on its shadow) removes a `<row>`
+whose every `<c>` the delete removed, but only when the row's attributes are a subset of
+`r`, `spans`, `x14ac:dyDescent` (and namespace declarations) and it has no child other than
+`<c>`. A row with any other attribute (`ht`, `s`, `hidden`, unknown ones, ...) or child
+(`extLst`) stays, and a row that had no cell before the op is never touched. The removal is
+reported as `row N` in `StructuralEditReport::removed`. A row kept for its attributes still
+counts in the stored extent (upstream's extent ignores `row_dimensions`).
