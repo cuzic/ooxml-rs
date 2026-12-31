@@ -110,8 +110,8 @@ test('two sections with first, even and default headers and footers', async () =
   const doc = new Document({ evenAndOddHeaderAndFooters: true, sections: [
     { children: [new Paragraph('A')], properties: { titlePage: true, column: { count: 2, separate: true },
       page: { pageNumbers: { start: 5, formatType: NumberFormat.UPPER_ROMAN } } },
-      headers: { default: header('head', 'line'), first: header('intro'), even: header('left') },
-      footers: { default: new Footer({ children: [pages] }), first: footer('start'), even: footer('end') } },
+      headers: { default: header('head', 'line'), first: new Header({ children: [pages, new Paragraph('intro')] }), even: header('left') },
+      footers: { default: new Footer({ children: [pages, new Paragraph('tail')] }), first: footer('start'), even: footer('end') } },
     { children: [new Paragraph('B')], properties: { type: SectionType.ODD_PAGE, page: { size: { orientation: PageOrientation.LANDSCAPE } } },
       headers: { default: header('second') }, footers: { even: footer('other') } },
   ] });
@@ -121,9 +121,24 @@ test('two sections with first, even and default headers and footers', async () =
     assert.equal(result.even, true);
     assert.deepEqual(result.paragraphs.map(p => p.text), ['A', 'B']);
     assert.deepEqual(result.sections, [
-      ['NEW_PAGE', true, 'PORTRAIT', [['head', 'line'], ['intro'], ['left'], ['Page 1/1 in 1'], ['start'], ['end']]],
-      ['ODD_PAGE', false, 'LANDSCAPE', [['second'], ['intro'], ['left'], ['Page 1/1 in 1'], ['start'], ['other']]],
+      ['NEW_PAGE', true, 'PORTRAIT', [['head', 'line'], ['Page 1/1 in 1', 'intro'], ['left'], ['Page 1/1 in 1', 'tail'], ['start'], ['end']]],
+      ['ODD_PAGE', false, 'LANDSCAPE', [['second'], ['Page 1/1 in 1', 'intro'], ['left'], ['Page 1/1 in 1', 'tail'], ['start'], ['other']]],
     ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('page field at a section break before a populated or empty section', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-break-'));
+  try {
+    for (const children of [[new Paragraph('next')], []]) {
+      const page = new Paragraph({ children: [new TextRun({ children: [PageNumber.CURRENT] })] });
+      const doc = new Document({ sections: [{ children: [page] }, { children }] });
+      const result = await readback(await Packer.toBuffer(doc), dir);
+      assert.equal(result.sections.length, 2);
+      assert.deepEqual(result.paragraphs.map(p => p.text), ['1', children.length ? 'next' : '']);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -237,6 +237,9 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
         at(doc.set_even_and_odd_headers(on), "/settings/evenAndOddHeaders")?;
     }
     // Split before formatting: a break copies the trailing section's properties.
+    // Structure edits reject neighbours containing fields. Keep the anchor runs
+    // until every section break and section format is in place.
+    let mut pending = Vec::new();
     let mut ends = Vec::new();
     for (i, section) in plan.sections.iter().enumerate() {
         let path = format!("/sections/{i}");
@@ -244,7 +247,7 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
         if items.is_empty() && plan.sections.len() > 1 {
             at(doc.append_paragraph(""), &path)?;
         } else {
-            append(&mut doc, &items, batch)?;
+            append(&mut doc, items, batch, &mut pending)?;
         }
         if i + 1 < plan.sections.len() {
             ends.push(ParaRef::new(docx::StoryIndex::MAIN, doc.paragraph_count() - 1));
@@ -267,21 +270,29 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
                     let Some(story) = story else { continue };
                     let root = format!("{path}/{name}/{key}");
                     let id = at(if name == "headers" { doc.add_header(i, kind) } else { doc.add_footer(i, kind) }, &root)?;
-                    let mut p = ParaRef::new(id, 0);
-                    for (j, item) in prepare(&story.blocks, &root)?.iter().enumerate() {
-                        if j != 0 {
-                            p = at(doc.insert_paragraph(docx::Place::After(p), "", &docx::ParagraphSpec::Plain), &item.path)?;
-                        }
+                    let items = prepare(&story.blocks, &root)?;
+                    // The new story already has one paragraph. Allocate the rest
+                    // before any field can make its predecessor unusable.
+                    let mut refs = vec![ParaRef::new(id, 0)];
+                    for item in items.iter().skip(1) {
+                        let after = docx::Place::After(*refs.last().unwrap());
+                        refs.push(at(doc.insert_paragraph(after, "", &docx::ParagraphSpec::Plain), &item.path)?);
+                    }
+                    for (p, item) in refs.into_iter().zip(&items) {
                         write_item(&mut doc, p, item)?;
+                        write_fields(&mut doc, p, item)?;
                     }
                 }
             }
         }
     }
+    for (p, item) in pending {
+        write_fields(&mut doc, p, &item)?;
+    }
     at(doc.to_bytes(), "")
 }
 
-fn append(doc: &mut Document, paragraphs: &[Item], batch: bool) -> Result<()> {
+fn append(doc: &mut Document, paragraphs: Vec<Item>, batch: bool, pending: &mut Vec<(ParaRef, Item)>) -> Result<()> {
     // #859: one batch is linear; a loop of single appends re-walks the body each time. The batch
     // names the item and step that refuse, so no replay is needed to find the path. A base the
     // batch cannot place into (alternate content in the body, a section break at its end) takes
@@ -298,13 +309,19 @@ fn append(doc: &mut Document, paragraphs: &[Item], batch: bool) -> Result<()> {
             };
             error(e.error.kind(), &path, e.error.to_string())
         })?;
-        for (i, item) in paragraphs.iter().enumerate() {
-            write_fields(doc, ParaRef::new(docx::StoryIndex::MAIN, first + i), item)?;
+        for (i, item) in paragraphs.into_iter().enumerate() {
+            if !item.fields.is_empty() {
+                pending.push((ParaRef::new(docx::StoryIndex::MAIN, first + i), item));
+            }
         }
     } else {
         for item in paragraphs {
             let index = at(doc.append_paragraph(""), &item.path)?;
-            write_item(doc, ParaRef::new(docx::StoryIndex::MAIN, index), item)?;
+            let p = ParaRef::new(docx::StoryIndex::MAIN, index);
+            write_item(doc, p, &item)?;
+            if !item.fields.is_empty() {
+                pending.push((p, item));
+            }
         }
     }
     Ok(())
@@ -319,7 +336,7 @@ fn write_item(doc: &mut Document, p: ParaRef, item: &Item) -> Result<()> {
     if !paragraph.runs.is_empty() {
         at(doc.insert_runs(RunPosition::EndOf(p), &paragraph.runs), &format!("{path}/inlines"))?;
     }
-    write_fields(doc, p, item)
+    Ok(())
 }
 
 fn write_fields(doc: &mut Document, p: ParaRef, item: &Item) -> Result<()> {
@@ -343,6 +360,16 @@ mod tests {
 
     fn plan(blocks: Value) -> String {
         json!({"version":1,"base":null,"created":"2024-02-29T23:59:59Z","sections":[{"blocks":blocks}]}).to_string()
+    }
+
+    #[test]
+    fn page_at_section_end_matches_single_append() {
+        let mut input: Value = serde_json::from_str(&plan(json!([
+            {"kind":"paragraph","inlines":[{"kind":"field","field":"page"}]}
+        ]))).unwrap();
+        input["sections"].as_array_mut().unwrap().push(json!({"blocks":[]}));
+        let text = input.to_string();
+        assert_eq!(build(None, &text).unwrap(), build_with(None, &text, false).unwrap());
     }
 
     fn run(i: usize) -> Value {

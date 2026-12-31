@@ -819,7 +819,9 @@ body section remain.
   Document option `evenAndOddHeaderAndFooters`, which sets `settings.evenAndOddHeaders`.
 - TextRun children PageNumber.CURRENT, TOTAL_PAGES and TOTAL_PAGES_IN_SECTION produce
   `kind: "field"` with field page, numPages or sectionPages and optional rPr. A formatted empty
-  anchor run precedes each field. G4's companion field API supplies a cached 1 until pagination.
+  anchor run precedes each field. The writer fills body anchors after section breaks and formatting.
+  It allocates all paragraphs in each header or footer before writing their contents because
+  structure edits reject neighbouring paragraphs containing fields. G4's companion field API supplies a cached 1 until pagination.
 - Known differences (owner decisions 2026-12-31) include SectionType.NEXT_COLUMN because
   G4 has no next-column break, and NumberFormat.CUSTOM because G4 only exposes built-in formats.
   Both raise UNSUPPORTED_OPTION, as do lineNumbers, PageNumber.CURRENT_SECTION and unknown JS
