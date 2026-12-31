@@ -455,8 +455,6 @@ class Cell:
             return dt == "d" or (dt == "n" and is_date_format(self.number_format))
 
 
-@_guarded
-
 def _rect_minus(t, d):
     """The rectangle `t` without `d`: up to four pieces (above, below, left, right)."""
     (a1, b1, a2, b2), (r1, c1, r2, c2) = t, d
@@ -495,6 +493,7 @@ def _new_cells_last_row(touched, r1, c1, r2, c2):
     return 0
 
 
+@_guarded
 class Worksheet:
     __slots__ = (
         "_wb", "_name", "_dead", "_sgen", "_touched", "_tx", "_current_row", "_cache", "_rich", "__weakref__",
