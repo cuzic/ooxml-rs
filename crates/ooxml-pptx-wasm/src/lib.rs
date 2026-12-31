@@ -5,7 +5,7 @@ mod plan;
 mod deck;
 
 #[cfg(feature = "pptxgenjs")]
-pub use deck::{build, inspect, DeckInfo};
+pub use deck::{build, build_with_media, inspect, DeckInfo};
 #[cfg(feature = "pptxgenjs")]
 pub use plan::BuildError;
 

@@ -25,7 +25,14 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo xtask codegen --check
 ```
 
-- journal のテスト生成器や reach/coverage テストを変えた PR は、`OOXML_FULL_ORACLES=1` を付けて手元で回す（PR の CI は縮小した oracle で、これらを skip する。全件を回すのは main だけ）。
+- journal のテスト生成器や reach/coverage テストを変えた PR では、変更した操作やモジュールに関係する
+  生成テストと reach/coverage テストだけをテスト名で絞り、手元で `OOXML_FULL_ORACLES=1` を付けて全件回す。
+  例えば、保存後の再編集を検証する `bisim` モジュールを変えた場合は次を実行する。
+  PR の CI は縮小版を使うため、journal 全体の全件実行は main の CI に任せる。
+
+  ```sh
+  OOXML_FULL_ORACLES=1 tools/heavy.sh cargo test -p ooxml-xlsx-oracles journal::bisim::
+  ```
 - PR の **CI** では変更に関係するジョブだけを回し、`cargo test` は変更クレートとその逆依存に絞る。
   共通基盤の変更や影響範囲が不明な場合は workspace 全体をテストし、文書だけなら上記のテストを省略する。
   clippy と codegen のチェックは毎 PR 全範囲で回す。対象のチェックはすべて通すこと。
@@ -60,6 +67,18 @@ cargo xtask codegen --check
 同じマシンで複数のエージェントが同時に作業する。重いコマンドを重ねると全員が遅くなり、計測値も信用できなくなる。
 
 - cargo の並列数は 8 を標準にする: `export CARGO_BUILD_JOBS=8`（CI には設定しない）。
+- worktree 間で依存クレートのビルド結果を再利用したい場合は、任意で sccache を使える。
+  初回は `cargo install --locked sccache` でインストールし、使うシェルで次を設定する。
+  キャッシュは worktree 間で共有し、上限を 4 GiB にする。ユーザーやリポジトリの Cargo 設定は変更しない。
+
+  ```sh
+  export SCCACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/sccache"
+  export SCCACHE_CACHE_SIZE=4G
+  export RUSTC_WRAPPER=sccache
+  ```
+
+  サーバーを初めて起動するときは `tools/heavy.sh` の外で `sccache --start-server` を実行する。
+  ビルド後に `sccache --show-stats` でヒット率を確認できる。インクリメンタルビルドはキャッシュ対象外。
 - workspace 全体のテストと clippy、ADR が求める長時間の oracle（20,000 ケースなど）、性能計測は、
   `tools/heavy.sh <コマンド>` で実行する。同じユーザーの中で 1 本ずつ順番に走る。
   `CARGO_BUILD_JOBS` が未設定なら 8 にする（設定済みの値はそのまま使う）。これはビルドの並列数で、テストのスレッド数は変えない。
@@ -70,6 +89,7 @@ cargo xtask codegen --check
   `heavy.sh` の中で常駐プロセスを起動するときは、その起動に `9>&-` を付けてロックを渡さない。
 - `heavy.sh` が止めるのは `heavy.sh` どうしの重なりだけ。性能計測は負荷が下がるのを待たず、比べる 2 つ（main と PR など）を
   交互に 3 回ずつ測り、各回の開始と終了の負荷平均（`uptime`）を計測値と一緒に報告する（owner 2026-12-27）。
+  性能計測は `-p ooxml-bench` だけで回す。`ooxml-xlsx-oracles` と同じコマンドに並べない（`test-support` の仕掛けが入ったライブラリを測ってしまう。ADR-0040）。
 
 ## 安全規則
 

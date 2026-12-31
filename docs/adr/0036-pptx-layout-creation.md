@@ -229,3 +229,14 @@ without `idx`, others with the smallest free idx ≥ 10.
   an existing layout is refused with `AnimatedParagraphs` /
   `AnimatedCharacters` (byte-identical). `DuplicatePlaceholder` counts
   `p:ph type="ctrTitle"` as a title as well as `type="title"`.
+
+### Post-acceptance: `LayoutMut::add_slide_number` (PR #877 M1)
+
+New public API `LayoutMut::add_slide_number(rect: Rect) -> Result<ShapeMut<'_>>`.
+It is `add_placeholder(PlaceholderKind::SlideNumber, rect, None, None)` plus
+a refusal: `Error::SlideNumberExists` when the layout already has a `sldNum`
+placeholder (`Err` leaves the package byte-identical). Behaviour change:
+the `SlideNumber` placeholder's paragraph now holds one
+`a:fld type="slidenum"` (deterministic `id` as for `SlideMut::add_slide_number`,
+cached text `‹#›`) instead of an empty paragraph, so run formatting
+(`format_range`) applies to it. Only the layout part changes.

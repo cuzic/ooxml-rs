@@ -1599,6 +1599,12 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   of a call stay accepted, `truncate` drops the records past its cut, and a call below the commit
   mark no longer matters. The ledger's "not applicable" item for `TruncateInsideCall` is now a real
   check (`truncate_inside_a_multi_op_call_is_refused`).
+- **One op for ADR-0039 M3 RT: `set_rich_string_declared` (2026-12-30).** Part A
+  `CellMut::set_rich_string_declared(&[(Option<DeclaredFont>, &str)])` writes a rich string whose runs
+  carry only the declared run-font fields (G-W5 `DeclaredFont`); Journal op `CellCall::RichStringDeclared`.
+  It is a content op, unconditional full, with the same rules as `RichString` (§4.1, N1): `fields()` =
+  CONTENT, replay re-runs the Part A method, oracle 1 and POI draw it. Reads use `declared_rich_text`.
+
 - **Three ops for ADR-0039 M2: row/column style, named-style add, static array write (2026-12-29;
   revised after `0024-opus-review-m2ops-round1.md`).**
   ADR-0039 § "M2 scope" units 6 (D), 7 (N) and 9 (A-write) each need an op the Journal does not
@@ -1696,11 +1702,31 @@ moved revision 7's §4.2 `start`, §4.4, §7, §7.1, §7.2 and the Commit-time p
   `Rect::cell` only" fails it. Dynamic arrays (sequential seeds anchor to the sheet's end) have
   the same seed gap today; that is #845, not this op. The Journal supplies no cache
   (J1a (a)), so the `with_result` form stays `Unsupported`; constants already in the result
-  cells stay as the sequential call leaves them (they read as the array's cached results until
-  Excel recalculates; ADR-0039 § 10 lists it).
+  cells stay while neither the array's inputs nor its range change in the session, and read as
+  the array's cached results until Excel recalculates. If an input was written in the session
+  before the array, the save and the normalized read strip them (R3 sees the new anchor in the
+  final census as a dependent of that seed; the sequential call, which wrote the input before the
+  anchor existed, keeps them; writing the input after the array makes the sequential call strip
+  too: history independence). ADR-0039 § 10 lists it.
+  (#878) The result cells of a written array anchor are changed cells for R3's `fullCalcOnLoad`
+  clause too: a dependent or strip that is one of them (an array whose formula reads a cell of its own range) is not
+  "beyond the written cells". The sequential call flags per call, so the Journal flags less there
+  (R3, C3a (b)); mutant `ArrayResultsStripCounts` (`array_write.rs`).
   Order of work: the ADR-0039 M2 units D, N and A-write each land their Part A method, Journal
   op, registry or calc changes above, oracle 1 generator entry, public method and binding in one
   PR; D and N in parallel, A-write after either (they share `op.rs`).
+
+- **Move within a sheet (ADR-0041, owner Q2 (A), 2026-12-30).** P6 is split: a move of a block of
+  cells within one sheet (`move_range`, ADR-0041) leaves Part B; copying cells or rows and cut/paste
+  across sheets stay in Part B. Q3 gets a row **"move within a sheet (ADR-0041)"**: h1 keep, h2 keep,
+  h3 drop for formulas (the cached `<v>` and `t` that ADR-0003 strips for a formula write), keep for
+  constants, h4 keep, h5 notes and hyperlinks move with the cell and DV/CF membership stays with the
+  position, h6 drop (written as own formulas). `cm`/`vm` (h3) do not arise: ADR-0041 refuses a
+  move whose block holds a `vm` cell or a `cm` (array) formula. Q3's reason holds:
+  the source positions outside the destination are emptied, so no hidden data is duplicated into a
+  second identity. §5.6 gets a row **"move within a sheet: as copy + clear at the source positions
+  outside the destination; row and column ids unchanged"**. The op is epoch-closing (ADR-0041 § 3)
+  because it rewrites references anywhere in the workbook (ADR-0041 § 2, owner Q1 (B)).
 
 ## Context
 
@@ -1883,7 +1909,7 @@ API of native callers that want today's behaviour.
 
 | Class | Ops (sequential API on `main` = part A) | Key / ordering |
 |---|---|---|
-| Cell content | `set_number`, `set_string(_inline)`, `set_rich_string`, `set_bool`, `set_error`, `set_datetime`, `set_formula`, `set_dynamic_formula`, `remove_formula`, `write_cells` (one op per cell) | `(SheetId, RowId, ColId, Content)` |
+| Cell content | `set_number`, `set_string(_inline)`, `set_rich_string`, `set_rich_string_declared`, `set_bool`, `set_error`, `set_datetime`, `set_formula`, `set_dynamic_formula`, `remove_formula`, `write_cells` (one op per cell) | `(SheetId, RowId, ColId, Content)` |
 | Cell style patch | `set_format`, `set_num_format`, `set_font`, `set_fill`, `set_border`, `set_style_index`, `set_named_style`; the style half of `*_with_format` and of `set_datetime` (`EnsureDate`) | `(SheetId, RowId, ColId, Style(group))`, one key per style group the patch sets (§4.3) |
 | Row / column property | `set_row_height`, `set_row_hidden`, `set_row_outline`, `set_column_width`, `set_column_hidden`, `set_column_outline` | `(SheetId, RowId \| ColId, Prop)` |
 | **Barrier** (ordered) | merges (`merge`, `merge_clearing`, `unmerge`), hyperlinks, validations, conditional formats, autofilter, sparklines, notes, threaded comments, images, tables, breaks, panes, sheet view/state/protection, workbook protection, `add_differential_format`, `set_calc_policy` | `seq`; ids anchor ranges (§5.4) |
@@ -3454,7 +3480,7 @@ condition; it is tested, not argued (Test oracles 1, 9).
 
 | Kind | Ops | Reads the current content? |
 |---|---|---|
-| unconditional full | `set_number`, `set_string(_inline)`, `set_rich_string`, `set_bool`, `set_error`, `set_formula`, `set_dynamic_formula`, `write_cells` `Number`/`String`/`Formula` | no |
+| unconditional full | `set_number`, `set_string(_inline)`, `set_rich_string`, `set_rich_string_declared`, `set_bool`, `set_error`, `set_formula`, `set_dynamic_formula`, `write_cells` `Number`/`String`/`Formula` | no |
 | conditional | `remove_formula`, `write_cells` `RemoveFormula` (a cell without a formula is left alone, `worksheet.rs`); P1 (a missing cell is left alone) | yes (P1: whether the cell exists) |
 | two-half (not folded) | `set_datetime`, `*_with_format`: content and style request in one sequential call | its style half may (`EnsureDate`) |
 
@@ -4901,3 +4927,11 @@ from their elements (`Workbook::xf_resolved`), plus the `reasons`; expressible f
   it was (and still costs one rebuild per generation; making that incremental needs per-key invalidation hooks on every
   shadow mutator and is left open in #745). Test `a_read_after_a_write_rebuilds_no_calc_inputs_unless_a_cache_is_in_range`
   counts rebuilds; mutant `NormMutant::ReadAlwaysInputs` is killed by it.
+
+**Post-acceptance note (ADR-0040 PR B, 2026-12-30): the Journal oracle tests moved.** `crates/ooxml-xlsx/src/journal/tests/`
+and the inline test modules of `journal/{replay,project,read_range,public,state,extent}.rs` that used its fixtures now live in
+the test-only crate `crates/ooxml-xlsx-oracles` (`src/journal/…`, `proptest-regressions/journal/…`). Every test path in this
+ADR that reads `journal/tests/X.rs` is now `crates/ooxml-xlsx-oracles/src/journal/X.rs`, and a test name
+`journal::tests::X::t` is now `journal::X::t` (run with `cargo test -p ooxml-xlsx-oracles journal::X::`). The mutant enums
+the library reads (`BarrierMutant`, `SpliceMutant`, `StructuralMutant`) stay in the library behind `test-support`.
+See [ADR-0040](0040-xlsx-oracle-tests-crate.md).

@@ -748,6 +748,18 @@ value rules, each citing upstream `src/<file>:<line>`) and `index.mjs` (`Documen
   the plan, so core.xml has no element (`properties.ts:182-203` tests truthiness). The exported
   enum objects are frozen.
 
+### Linear build (#859)
+
+`ooxml-docx-wasm::build` was quadratic in plan elements: every single append, format or run insert
+re-walked the whole story, and each run insert rescanned its paragraph. `build` now appends all
+paragraphs with `Document::append_paragraphs_at` (ADR-0011 note). A refusal names the item and the
+step (append, style, pPr, inlines), which `build` maps to the same `path` and code as the
+one-by-one loop; nothing is replayed, so a plan that fails late is rejected in about the time a
+good plan takes (release, 4000 paragraphs: 0.07 s against 0.16 s). A base that the batch cannot
+place into (`Document::can_append_paragraphs` is false: alternate content in the body, or a story
+ending in a section break) takes the one-by-one loop, as before #859: it is quadratic (4000
+paragraphs: 8 s with alternate content, 24 s with a closing section break) but never writes twice.
+
 ### M1 unit du3 (entry, `Packer`, Wasm, e2e)
 
 `@ooxml-rs/docx/docxjs` is now importable: `exports["./docxjs"]` maps `node` to `src/docxjs-node.js`

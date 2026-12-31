@@ -2048,3 +2048,17 @@ after the band, or if the end reaches or passes the bottom of the last row.
 An end inside the last row is valid. Refusal preserves every input byte.
 This rule does not extend to column edits, insertions, native
 `xdr:oneCellAnchor`, wrappers or VML.
+
+### Post-acceptance note — one-cell anchors move (#893)
+
+Supersedes the "one-cell anchors keep the existing refusal policy" sentence of the
+L44 note above. Row and column inserts and deletes now move `xdr:oneCellAnchor` and
+direct `xdr:twoCellAnchor editAs="oneCell"` whose start lies at or after the edit
+(§3.6.3): `from` follows the cell rule and, for the two-cell form, `to` shifts by the
+same amount so the extent is unchanged; `xdr:ext` is untouched. A `oneCellAnchor`
+whose start is in a deleted band moves to the first surviving row/column at offset 0.
+An anchor starting before the edit is left as is (as before; an insert inside a
+`editAs="oneCell"` span does not recompute `to`). Still refused (`StructureBlocked`,
+byte-identical): a two-cell `editAs="oneCell"` anchor whose start is in a deleted
+column band (needs column widths; the row case keeps the P7b height rule), wrapped,
+shared and VML anchors. A shift past the grid edge is `ShiftOffSheet`.

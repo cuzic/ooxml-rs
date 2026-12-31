@@ -19,7 +19,8 @@ tarball=$(npm pack "$package_dir" --quiet)
 printf '{"private":true}\n' > package.json
 npm install --ignore-scripts --no-package-lock "./$tarball" typescript@5.9.3
 # Internal modules are not exported in the tarball.
-node --test "$test_dir/pptxgenjs-model.test.mjs"
+node --test "$test_dir/pptxgenjs-model.test.mjs" "$test_dir/pptxgenjs-generated.test.mjs"
+node "$test_dir/generate-compat-table.mjs" --check
 cp "$test_dir/pptxgenjs-e2e.test.mjs" "$test_dir/pptxgenjs-readback.py" .
 for file in "$test_dir/"*.test.mjs; do
     [[ $(basename "$file") == pptxgenjs-* ]] || cp "$file" .

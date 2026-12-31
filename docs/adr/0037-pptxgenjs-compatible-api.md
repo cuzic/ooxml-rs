@@ -84,8 +84,8 @@ Draft 5 addresses the [round 4 review](0037-opus-review-round4.md):
   same `a:effectLst` form as shapes), each checked against the upstream output, so the
   `demo_image` slides stay in M1's score (still 10 slides).
 - **m3** The `colW` rule is written out: always inches (no 100 threshold); a one-item array means
-  the same width for every column; any other length mismatch is refused (upstream warns and
-  drops `colW`), listed as a known difference.
+  a stored total width `floor(colW[0] × n)` (corrected in the PR #889 round 1 note below); any
+  other length mismatch is refused (upstream warns and drops `colW`), listed as a known difference.
 
 Draft 6 addresses the [round 5 review](0037-opus-review-round5.md), which converged:
 
@@ -158,7 +158,7 @@ References are to the PptxGenJS git tag `v4.0.1` (source files under `src/`, dec
 |---|---|---|
 | `x y w h` | number `< 100` → inches × 914,400; `≥ 100` → already EMU; numeric string → number; `"NN%"` → share of the width/height of the layout **the slide captured at `addSlide`**; anything else → 0 | `src/gen-utils.ts:19-41`; the slide keeps `presLayout` from `addSlide` (`src/pptxgen.ts:679`, `src/slide.ts:63`) and text, shape and image coordinates are resolved at export against `slide._presLayout` (`src/gen-xml.ts:136-139`) |
 | layout-definition objects | same rule against the size current at `defineSlideMaster` (`src/pptxgen.ts:750`); the constructor's `DEFAULT` layout and master keep the constructor's 16:9 (`src/pptxgen.ts:334-347, 369`) | |
-| table `x y w h` | first the rule above (`< 100` inches, at add time against `slide._presLayout`, `src/slide.ts:231`, `src/gen-objects.ts:826-828, 901`); then a **result** `< 20` is treated as inches again. The second step matters for very small values and for the default width, `Math.floor(slideWidthInches − margins)` | `src/gen-objects.ts:899-910` |
+| table `x y w h` | first the rule above (`< 100` inches, at add time against `slide._presLayout`, `src/slide.ts:231`, `src/gen-objects.ts:826-828, 901`); then a **result** `< 20` is treated as inches again; at write time the stored `x`/`y`/`w` go through `getSmartParseNumber` a third time, so a stored value `< 100` is inches once more (`src/gen-xml.ts:136-139`) and a result outside the coordinate range is refused. The second step matters for very small values and for the default width, `Math.floor(slideWidthInches − margins)` | `src/gen-objects.ts:899-910`, `src/gen-xml.ts:136-139` |
 | line widths, shadow sizes, margins (pt) | × 12,700 | `src/gen-utils.ts:87-89` |
 | font size, spacing (pt) | × 100 | `src/gen-xml.ts:866, 878, 965, 985` |
 | rotation (degrees) | × 60,000, one `− 360` correction | `src/gen-utils.ts:97-99` |
@@ -645,7 +645,11 @@ form; anything else in `addTable` is refused at the call with `UNSUPPORTED_OPTIO
 (`src/gen-utils.ts:74-80`, the test at `:77`). The boundary differs from the `≥ 100` of
 `getSmartParseNumber`: `colW: [100]` is 100 inches (91,440,000 EMU),
 `colW: [150]` is 150 EMU, and the table's `x`/`y` rule does not apply to `colW`. A one-item array with several
-columns means that width for every column (`src/gen-objects.ts:891-894`). Any other length that
+columns stores `opt.w = Math.floor(colW[0] × n)` and unsets `colW` (`src/gen-objects.ts:891-894`):
+the frame and grid then follow the omitted-`colW` path (the 20 test on the stored width, the
+write-time smart parse for the frame, `Math.round(w / n)` per column; `src/gen-xml.ts:203-210`).
+PptxGenJS 4.0.1 on `LAYOUT_WIDE` with two cells: `[3.33]` is a 5,486,400 EMU frame with 2,743,200 per
+column, `[30]` is 54,864,000 EMU with 30 EMU per column. Any other length that
 differs from the number of cells in the row is refused with `INVALID_VALUE`; upstream warns and
 drops `colW` (`src/gen-objects.ts:895-898`). This is a known difference in the compatibility
 table.
@@ -1312,6 +1316,7 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
   output. All slides are created before any object is applied, so forward
   references resolve.
   Links are allowed on cloned placeholders.
+- Pictures: resolved in M1 unit 10 (below); `slide.addImage` takes `hyperlink` like `addShape`.
 - Known differences from PptxGenJS 4.0.1: a top-level `addText` hyperlink is a
   shape link only and runs do not inherit it (upstream's scalar form links the
   run too, its array form writes a corrupt `rIdundefined`); a non-object
@@ -1319,3 +1324,243 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
   call (upstream ignores the first and writes a slide-typed relationship for
   the URL in the last case, `src/gen-objects.ts:1221-1226`); an absent tooltip
   writes no `tooltip` attribute (upstream writes `tooltip=""`).
+
+### M1 unit 14 (plan JSON Schema and compat table)
+
+- `crates/ooxml-pptx-wasm/plan.schema.json` is generated from the plan types by `schemars`
+  (a dev-dependency, `#[cfg_attr(test, derive(JsonSchema))]`, same as `ooxml-docx-wasm`; the
+  Wasm build is unchanged). `Number` ranges and `Token` enum values flow from the types;
+  `deny_unknown_fields` becomes `additionalProperties: false`; `base` is required but nullable.
+  The Rust test `schema_file_matches_the_types` is the `--check` (it compares JSON values, not
+  text, because `preserve_order` can reorder keys); `OOXML_UPDATE_SCHEMA=1` rewrites the file.
+- `packages/pptx/test/pptxgenjs-model.test.mjs` validates every plan the normalizer emits
+  against that schema (`plan-schema-validate.mjs`, a small validator for the keywords the schema uses).
+- `node packages/pptx/test/generate-compat-table.mjs [--check]` renders the option-contract
+  table into `packages/pptx/test/pptxgenjs-compat-table.md` (xlsx table shape).
+- The schema checks shape and ranges only; cross-field rules (plan version 1, hex digest,
+  timestamp, link exclusivity) stay in `parse`.
+
+### M1 unit 13 (load extension and existing-deck tests)
+
+- **Entry.** `PptxGenJS.load(bytes)` (static, async; `Uint8Array`, `ArrayBuffer`, views, `Blob`)
+  copies the bytes, calls the new backend function `inspect` (the entries now pass
+  `{ build, inspect, blankDeckInfo }`) and returns an instance carrying the copy as `base`; other
+  input is `INVALID_VALUE`, an `inspect` failure is `BUILD`. The type is in `pptxgenjs.d.ts`.
+- **Plan.** `inspect`'s layout objects gain `type` (`p:sldLayout@type`). A loaded plan has
+  `base: { sha256 }`, `presentation` with only assigned fields (no `slideSize`, no
+  default props), `sections` holding only the new sections and `section: { existing: i, name }`
+  for a slide that joins the deck's last section (`{ new: i }` counts new sections only).
+- **JS.** A loaded instance starts with no props (getters read `undefined` until assigned: a known
+  difference, upstream returns its constructor defaults). `pres.layout` takes a layout of the deck's
+  size (no-op) and refuses another size (`INVALID_VALUE`, §4); `pres.theme = …` is
+  `INVALID_VALUE`. `addSlide` accepts `masterName` and `layoutPart` on a loaded deck only (a blank
+  deck keeps `UNSUPPORTED_OPTION`; contract `pres.addSlide.loaded`): `masterName` is looked up among
+  the deck's `p:cSld@name`s (`NOT_FOUND`, `AMBIGUOUS`; both options together are `INVALID_VALUE`);
+  without either, the first master's `type="blank"` layout (`NOT_FOUND`/`AMBIGUOUS`). Session-defined
+  layouts come first once `defineSlideMaster` (ADR-0036) exists in this entry; it does not yet, so
+  that step is empty. `addText({ placeholder })` takes a shape name or `{ type, idx }`; zero matches
+  `NOT_FOUND`, several `AMBIGUOUS`, `dt`/`ftr`/`sldNum` `UNSUPPORTED_OPTION`, a placeholder used twice on a
+  slide `INVALID_VALUE`. With a placeholder, `x`/`y`/`w`/`h`/`fill`/`line`/`shape` are
+  `UNSUPPORTED_OPTION`; only assigned body options and run colours are written, so the layout's
+  values are inherited (no black default; `transparency` without a colour is `INVALID_VALUE`).
+  Sections (§4b): existing sections count in `order` (`SECTION_ORDER` before an existing one);
+  a title equal to an existing section's, or a `Default-N` that the deck already has, is
+  `INVALID_VALUE`; `sectionTitle` of an existing non-last section is `SECTION_ORDER`.
+- **Rust.** `SectionsOnLoad` is gone. New refusals, all `InvalidPlan` unless noted:
+  `{ existing, name }` that is not the deck's last section or has another name (`SectionMismatch`
+  at `/existing` or `/name`; also on a deck without sections); a null section on a deck that has
+  sections; `existing` after a `new` slide; a new section title equal to an existing one
+  (`/sections/k/title`). Application: slides joining the last section are moved into it with
+  `move_slide_to_section` (add_slide would follow the previous slide's section, wrong when the last
+  section is empty); the first new section's boundary counts the deck's slides. A plan that adds
+  nothing returns the base bytes, now including one with no new sections.
+- **Tests.** `crates/ooxml-pptx-wasm/tests/load.rs` runs (a)–(d) on `poi/sample.pptx`,
+  `project/powerpoint-mixed-deck-resaved.pptx`, `open-xml-sdk/animation.pptx` and the section
+  rules on `libreoffice/slide-sections.pptx` (3 masters) and `poi/bug65551.pptx` (empty last
+  section); `pptxgenjs-e2e.test.mjs` runs the same through the Wasm on two fixtures. The fixture
+  made in PowerPoint with two masters and sections is owner-inbox 4:
+  `powerpoint_two_masters` in `load.rs` names `project/powerpoint-two-masters-sections.pptx` and
+  is `#[ignore]` until it exists. (b), the dump comparison with the demos, needs the demo
+  harness and is not part of this unit.
+- Mutations, each shown to fail a test: the empty-plan shortcut condition (sections), the
+  `move_slide_to_section` call, the existing-name collision, the last-section and name comparisons,
+  the `existing`-after-`new` guard, the null-on-sectioned guard, the boundary offset; in JS the
+  `order < existing` guard, the `AMBIGUOUS` threshold, the loaded size check, the theme refusal,
+  the no-defaults props, the blank-type filter, the `Default-N` collision, the inherited colour,
+  the used-placeholder check, the `dt`/`ftr`/`sldNum` check and the existing-section index offset.
+- **`section: null` on a sectioned base (review m2 of #803).** Settled by §4b: the JS layer never
+  sends `null` for a slide on a deck with sections (an untitled slide starts a new `Default-N`, as
+  upstream's CASE 2 does), and the backend refuses `null` there with `InvalidPlan` at
+  `/slides/N/section` rather than letting `add_slide` put the slide in the last section. Tests:
+  the loaded-deck `Default-N` case in `pptxgenjs-model.test.mjs` and `existing_section_refusals`
+  in `load.rs`.
+- **Review round 1 of #861.** M1: on a sectioned base every new slide (joining or in a new section)
+  is moved to the last existing section before `add_section` splits it, so new sections always follow
+  all existing ones, also when the last existing section is empty (`new_sections_follow_an_empty_last_section`).
+  m1 (known over-refusal): duplicate existing names resolve to the first match as upstream (`:694`);
+  when that is not the last section the call is refused (`SECTION_ORDER`), e.g. `A, B, A` with `sectionTitle: 'A'`.
+  m2: `placeholder: name` is converted to `{ type, idx }`; when that selector matches several layout
+  placeholders the call is refused (`AMBIGUOUS`) instead of failing at write time (§5).
+
+### M1 unit 10 (addImage and image backgrounds)
+
+- **Plan v1** gains a top-level `media: [{ kind: "png" | "jpeg" | "gif", len }]`, a picture object
+  `{ kind: "picture", name, rect, rot, flipH, flipV, shadow, media, altText }` and slide
+  `background: { image: { media } }` (`media` indexes the list). Per the S1b result the plan stays JSON
+  text; the media bytes cross the boundary as one buffer, the items concatenated in plan order
+  (`build(base, plan, compressed, media)`; native `build_with_media`). The `media` plan key is omitted
+  when there is none.
+- **Rust checks** (before anything is applied): the lengths sum to the buffer length (`InvalidPlan`
+  at `/media`), each `len` is at most 16 MiB (`ValueOutOfRange`, provisional until §8 fixes the limit),
+  each item's magic number matches its declared kind (`MediaKindMismatch` at `/media/N/kind`), an
+  object's `media` and a background's `image/media` are in range (`InvalidPlan`), and a picture carries
+  no shape-only field: `placeholder`, `geometry`, `textBox`, `fill`, `line`, `paragraphs` and a non-empty
+  `body` are `InvalidPlan` (`link` is allowed, below). The media length sum uses `checked_add`; an overflow
+  (wasm32) is the same `InvalidPlan` at `/media` as a length mismatch. Undecodable images fail at apply time with `UnsupportedImage` at
+  `/slides/N/objects/M/media`. Pictures use `add_picture`, `set_name`, `set_rotation`/flips,
+  `set_alt_text` and `set_shadow`; backgrounds use `SlideBackground::Picture`.
+- **JS** (`slide.addImage`, `slide.background`): rules cite `src/gen-objects.ts:385-470`,
+  `src/gen-xml.ts:556-628`, `src/gen-media.ts:54-102`. `data` needs a base64 header and a valid base64
+  payload (MIME subtype in any case; no MIME means png, as upstream); the kind is the MIME type or, for `path`, the extension (`jpg` is `jpeg`). Defaults: `x`/`y`
+  0, `w`/`h` 1 inch when falsy (`undefined`, `null`, `false`, `0`, `""`, `NaN`), `objectName` `Image N` with N the images already on the slide, `descr`
+  `altText || path || 'preencoded.png'`. Rotation, flips and shadow follow the addText/addShape rules
+  (angle rounded first, as upstream does for pictures). Sources are read at `write()`: Node `fs`, Node
+  `https` (200 only, size-capped), browser `fetch`; a failed read rejects the write with `MEDIA_LOAD`.
+  A source used twice is one media item.
+- **Picture links (round 1 M2):** `addImage({ hyperlink: { url | slide, tooltip } })` becomes the picture's
+  `link` with the same JS rules as `addShape` (src/gen-objects.ts:1211-1228; src/gen-xml.ts:575-580 writes
+  `a:hlinkClick` in `p:cNvPr`). Rust validates and writes it through the shape path (slide range check
+  `LinkSlideNotFound`, `set_action`, so `UnsafeLinkScheme` and `InvalidLinkUrl` are the same refusals).
+- **Kind from the bytes (round 1 m2):** upstream writes the bytes whatever the extension or MIME says, so
+  at `write()` the kind is taken from the magic number of the loaded bytes (PNG, JPEG, GIF); a `.jpg` that
+  holds a PNG is written as PNG. Bytes of no known type keep the declared kind and Rust refuses them
+  (`MediaKindMismatch`); the error carries `source` (the `path`, or the head of the data) for the image.
+- **Refused:** `sizing`, `rounding`, `placeholder` and SVG
+  (`UNSUPPORTED_OPTION`; SVG, `sizing` and `rounding` are m1u12); a nonzero `transparency`
+  (`UNSUPPORTED_OPTION`: `ooxml-pptx` has no picture `alphaModFix` API); `data` and `path` together,
+  neither, a missing base64 header, a bad payload, an unknown type, `http:` paths, and data over 16 MiB
+  (`INVALID_VALUE`). A background image together with `color` or `transparency` is `INVALID_VALUE`
+  (upstream drops the colour silently, `src/gen-xml.ts:90-93`).
+- **Known differences:** upstream drops an image with a missing source or header after a console
+  error (ours refuses); it checks no HTTP status on https and substitutes a placeholder image on a
+  failed read (ours rejects the write); `http://` paths go through `https.get` upstream and fail
+  there (ours refuses them in the call).
+
+### M2 unit 2 — defineSlideMaster (continuation of M1 unit 3)
+
+- Plan v1 accepts optional `layouts[]` as in §1 and `layout: { defined: i }`.
+  Existing references still use the pre-build snapshot. A defined layout may
+  use a slide object selector `placeholder: { name }`. Rust resolves it to
+  the actual type and idx before cloning because ADR-0036 allocates indices
+  against master 0 and ADR-0012 regenerates slide shape names.
+- Empty or duplicate layout and placeholder names, bad kinds, mixed name
+  selectors and invalid references fail with `InvalidPlan` at the offending
+  field. Missing named slots return `PlaceholderNotFound`. JS rejects
+  collisions with `INVALID_VALUE` and unsupported keys with `UNSUPPORTED_OPTION`.
+  For compatibility with the earlier entry an empty options object still
+  raises `UNSUPPORTED_API` and blank decks enable masterName after the first
+  definition.
+- Fixed text, rect, line and image objects reuse slide normalization at
+  definition time. Layout links and placeholder styling are outside this
+  subset. Placeholders take name, type (default body), x/y/w/h and prompt
+  text. Known difference: upstream writes no `p:ph@type` when `type` is
+  omitted (an `obj` placeholder); `PlaceholderKind` has no such kind, so
+  we write `body`. The layout's slide-number placeholder holds an
+  `a:fld type="slidenum"` with the requested size, bold, colour and font
+  (`LayoutMut::add_slide_number`, PR #877 M1, resolved). Fixed objects precede placeholders in the layout. The layout has
+  a slide-number placeholder and slides get the formatted number field
+  unless overridden. The master receives no number copy. Only the first
+  master and its relationships register new layouts.
+- For a defined layout, omitted slide `slideNumber` inherits the definition,
+  explicit `null` suppresses the slide field and an object overrides it.
+  The getter starts with the frozen definition options. Inspection exposes
+  `masters[].placeholderIndices` so synchronous selectors can mirror ADR-0036
+  before writing (title has no idx, other slots take free indices from 10).
+  Rust still checks selectors against the created layout.
+- `addText` rejects `pic`, `chart`, `tbl` and `media` placeholders with
+  `UNSUPPORTED_OPTION` before recording, whether selected by name, type
+  or index. A layout prompt does not enable text editing.
+
+### M1 unit 11 (heading table)
+
+- An omitted cell `border` leaves all four edges empty. An explicit
+  `border: null` raises `UNSUPPORTED_OPTION`. Only individual entries
+  in the four-edge array may be `null`.
+
+- `slide.addTable` accepts the one-row heading-table form only: exactly one
+  row of `{ text: string, options }` cells with `color`/`margin`/`align`/
+  `border` cell options and `x`/`y`/`colW` table options. Anything else is
+  refused at the call with nothing recorded: unknown option keys with
+  `UNSUPPORTED_OPTION`; non-heading shapes (several rows, plain-string cells,
+  run-array or numeric text, scalar `colW`, `justify`, margin arrays,
+  non-4-item or object-form borders, border items with `type`) with
+  `UNSUPPORTED_OPTION` or `UNSUPPORTED_API`; malformed values (empty rows,
+  `colW` length mismatch, bad colors, negative `pt`, out-of-range numbers,
+  differing shared vertical borders) with `INVALID_VALUE`. Omitted `x` and
+  `y` default to 457,200 EMU. With a `colW` array the frame is 75 % of the captured width by 914,400 EMU (9,144,000 ×
+  914,400 on `LAYOUT_WIDE`); the grid is `inch2Emu(colW[i])` per column
+  (8,229,600 + 3,044,952 for the demos' `[9, 3.33]`). A one-item `colW`
+  follows `floor(colW[0] × n)` through the omitted-`colW` path (corrected
+  by the PR #889 round 1 note: `[30]` is a 54,864,000 EMU frame with 30 EMU
+  per column). Cell text line breaks (`\n`,
+  `\r\n`, lone `\r`) split paragraphs, so no recorded run contains a line
+  break.
+- To satisfy Rust `add_table`, the facade rejects more than 1,000 columns
+  or a resolved frame width below one EMU per column with `INVALID_VALUE`
+  before recording. A one-inch layout with omitted `colW` yields zero width.
+- M1 unit 11 follow-up for criterion 2. Omitting `colW` selects the
+  inch-floored slide width after two half-inch margins. The stored width
+  goes through the 20 test before division across columns, with each
+  column rounded separately (`src/gen-objects.ts:859,903,909`,
+  `src/gen-xml.ts:138,203-210`). On LAYOUT_WIDE two cells get 5,486,400
+  EMU each in a 10,972,800 EMU frame. Explicit `colW: undefined` remains
+  `INVALID_VALUE`. This uses the existing plan fields.
+- Plan: slide objects are buffered as raw JSON (top-level duplicate keys
+  refused while buffering, nested ones by derived decoding with the
+  enclosing path and the key named in the message) and dispatched on `kind`
+  (`shape`, `table`) with the object's path,
+  so table errors keep absolute JSON Pointers. A `table` object carries `rect`, `grid`
+  (EMU per column), `rowHeights`, and `rows` of cells with `paragraphs` (the
+  shape run shape), `margins` (left, top, right, bottom) and `borders` (per
+  side, null or `{ w, solid }`). M2 widens validation (several rows, spans,
+  fills) without changing this format. Rust refuses `rows` of length ≠ 1
+  with `UnsupportedInUnit`, structural mismatches (grid/cell counts, empty
+  rows, differing shared edges) with `InvalidPlan`, and out-of-range
+  widths/heights with `ValueOutOfRange`; table border colors take no alpha.
+  Application goes
+  through `add_table`, `table_mut` (`set_column_width`, `set_row_height`,
+  `set_margin`, `set_border`), `table_cell_mut` and `set_rect` (the frame is
+  restored after the size edits move it to the grid total). New refusal
+  tests assert no bytes are produced and the loaded base is unchanged.
+
+| Option | Known differences and exceptions for PptxGenJS 4.0.1 |
+| --- | --- |
+| Cell border `pt` | Under the §5 exception, any non-number (including a numeric string) becomes 1 pt (`src/gen-objects.ts:810`). Numeric values retain their point size. |
+| Other `colW` length mismatch | M1 raises `INVALID_VALUE`. Upstream warns and discards the array. |
+| Explicit `colW: undefined` | M1 raises `INVALID_VALUE`. Omit the key for automatic sizing. |
+| Different borders on a shared edge | M1 raises `INVALID_VALUE` because the Rust writer sets both sides together. Rust returns `InvalidPlan` at the later cell’s `borders/left`. Upstream writes them independently (`src/gen-xml.ts:344-362`). |
+
+- Owner decision (2026-12-30, M1 unit 11): keep the shared-edge refusal
+  above as a known difference. Compare the two lines after normalizing
+  border widths and colors. A later unit will add independent edge writes
+  to the public Rust API (see ADR-0013 §3 for `set_border`).
+
+### PR #889 round 1 (M1 unit 11 corrections)
+
+- M1: a one-item `colW` with several cells matches PptxGenJS 4.0.1.
+  Upstream stores `opt.w = Math.floor(colW[0] * n)` and unsets `colW`
+  (`src/gen-objects.ts:891-894`), so the frame and grid come from the
+  stored width exactly as with an omitted `colW` (`src/gen-xml.ts:203-210`).
+  This replaces the m3 text "that width for every column" and the known
+  difference row for it. A width that floors to zero is refused with
+  `INVALID_VALUE` (`w`), as for a zero default frame.
+- M2: table `x`/`y` get the write-time `getSmartParseNumber`
+  (`src/gen-xml.ts:136-137`) after the add-time 100 rule and the 20 test:
+  a stored value below 100 is inches again (`x: 0.00003` writes 24,688,800
+  EMU) and a result outside the valid coordinate range is refused with
+  `INVALID_VALUE` before anything is recorded (`x: -1`).
+- m1: the plan schema (`plan.schema.json`) now covers the table types, and
+  `Object` has a hand-written `JsonSchema` (`anyOf` shape or table).
+- Table cells accept the paragraph fields of shapes, but run links in cells
+  are refused with `UnsupportedInUnit` until M2 (targets are resolved for
+  shapes only).

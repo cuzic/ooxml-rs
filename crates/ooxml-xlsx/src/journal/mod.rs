@@ -21,23 +21,55 @@ mod tables;
 mod tab_color;
 pub(crate) mod ids;
 pub(crate) mod op;
-mod normalized;
+pub(crate) mod normalized;
 pub(crate) mod public;
-mod range_writes;
+pub(crate) mod range_writes;
 mod read_range;
 pub(crate) mod rebase;
-mod replay;
-mod truncate;
+pub(crate) mod replay;
+pub(crate) mod truncate;
 pub(crate) mod state;
-mod sheets;
-mod splice;
-mod structural;
-mod view;
+pub(crate) mod sheets;
+pub(crate) mod splice;
+pub(crate) mod structural;
+pub(crate) mod view;
 
-#[cfg(test)]
-mod project;
-#[cfg(test)]
-mod tests;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod project;
+
+/// A hand mutant of the barrier ops, switched on a `Journal` (`barrier_mutant`).
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarrierMutant {
+    /// No cell is a target of a barrier op.
+    NoTargets,
+    /// The first hidden cell of a `merge_clearing` is not a target.
+    DropFirstHidden,
+    /// A hyperlink's text target is the range's last cell, not its anchor.
+    LinkTargetLast,
+    /// A barrier op pushes no key.
+    NoKey,
+    /// Replay writes ranges from their ids, not from the text as given.
+    ReplayCanonical,
+    /// `add_table` has no target (J1c2).
+    TableNoTargets,
+    /// Constructing the ordinary input prefix for add_table fails.
+    TableProjectionFails,
+    /// A salted-by-the-OS password protection is accepted (J1c2).
+    AllowUnsalted,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+crate::mutant_env::named_mutant!(BarrierMutant, "mod.rs", [
+    NoTargets,
+    DropFirstHidden,
+    LinkTargetLast,
+    NoKey,
+    ReplayCanonical,
+    TableNoTargets,
+    TableProjectionFails,
+    AllowUnsalted,
+]);
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -62,7 +94,7 @@ use crate::tables::StagedTables;
 use crate::workbook::Workbook;
 
 #[derive(Debug)]
-pub(crate) enum JournalError {
+pub enum JournalError {
     /// The sequential call refused the op (nothing changed).
     Op(Error),
     /// A call the Journal does not take (J1c2, [`op::UNSUPPORTED`]): nothing
@@ -94,7 +126,7 @@ pub(crate) enum JournalError {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct CellKey {
+pub struct CellKey {
     pub(crate) sheet: SheetId,
     pub(crate) row: RowId,
     pub(crate) col: ColId,
@@ -102,7 +134,7 @@ pub(crate) struct CellKey {
 
 /// A cell the Journal has opened a snapshot for (§4.4): the first touch of
 /// the session, kept until a commit (J1).
-struct Tracked {
+pub struct Tracked {
     /// The seq of the op that took the snapshot (`truncate_fast` re-applies
     /// the cell's ops from this one, §10.3).
     since: u64,
@@ -126,7 +158,7 @@ struct Tracked {
 /// snapshot. Sticky until the cell's id dies or a save clears every mark; a
 /// restore (R2) in a later epoch does not touch it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Carry {
+pub struct Carry {
     /// The seq of the last content write while the content differed from the
     /// snapshot's as P compares it: the carried *content* mark (R3's seed).
     pub(crate) content_seq: Option<u64>,
@@ -143,7 +175,7 @@ pub(crate) struct Carry {
 
 /// The id maps as of the commit mark: what a replay starts from (§3.2).
 #[derive(Clone, Debug)]
-struct MapMark {
+pub struct MapMark {
     sheets: Vec<SheetId>,
     rows: HashMap<SheetId, AxisVec<RowId>>,
     cols: HashMap<SheetId, AxisVec<ColId>>,
@@ -151,7 +183,7 @@ struct MapMark {
     dead_sheets: Vec<SheetId>,
 }
 
-pub(crate) struct Journal {
+pub struct Journal {
     /// The Base's bytes and the `ArchiveId` every shadow of it is opened under (ADR-0032 §3):
     /// one value, so the id never names other bytes; replaced only by `publish`.
     base: (Arc<[u8]>, ooxml_core::ArchiveId),
@@ -240,57 +272,57 @@ pub(crate) struct Journal {
     /// The GUIDs of the copy op being replayed (ADR-0031 §6.3), set by the replay for that
     /// op and taken by `accept_sheet`; `None` live.
     replay_guids: Option<Vec<String>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     stats: RestoreStats,
     /// Test hooks (`replay.rs`).
-    #[cfg(all(test, feature = "fault-injection"))]
+    #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
     replay_fault: Option<(crate::workbook::ApplyStep, bool)>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     /// `Some(panic)`: the next restore fails (or panics).
     fail_restore_once: Option<bool>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     drop_fresh_once: bool,
     /// Hand mutants of the barrier ops (`tests/barrier.rs`).
-    #[cfg(test)]
-    barrier_mutant: Option<tests::barrier::BarrierMutant>,
+    #[cfg(any(test, feature = "test-support"))]
+    barrier_mutant: Option<BarrierMutant>,
     /// Test hooks (`commit.rs`).
-    #[cfg(all(test, feature = "fault-injection"))]
+    #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
     save_fault: Option<(commit::SaveStep, bool)>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     mutant: Option<commit::SaveMutant>,
     /// Cells R1 skipped (read only by the `SkipGrowsDimension` mutant).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     skipped: Vec<(usize, CellIndex)>,
     /// View mutants (view.rs tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     mutant_echo_per_cell: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     mutant_expose_session_xf: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     mutant_dimension_by_tracked: bool,
     /// How many times `refresh_inputs` rebuilt the calc inputs (#745).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     calc_inputs_built: u64,
     /// A View read that skips `enter_read` (no broken check, no settle).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     mutant_view_no_settle: bool,
     /// A barrier op that ends no echo of the cells it changed.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     mutant_barrier_keeps_echo: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     norm_mutant: Option<normalized::NormMutant>,
     /// Hand mutants of the structural ops (`tests/structural.rs`).
-    #[cfg(test)]
-    structural_mutant: Option<tests::structural::StructuralMutant>,
+    #[cfg(any(test, feature = "test-support"))]
+    structural_mutant: Option<structural::StructuralMutant>,
     /// Hand mutants of the sheet ops (`tests/sheets.rs`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     sheet_mutant: Option<sheets::SheetMutant>,
     /// Hand mutants of splice and echo ends (`tests/splice.rs`).
-    #[cfg(test)]
-    splice_mutant: Option<tests::splice::SpliceMutant>,
+    #[cfg(any(test, feature = "test-support"))]
+    splice_mutant: Option<splice::SpliceMutant>,
     /// Test hook: arm this fault on the shadow right after a splice's first
     /// structural step succeeded (so it fires in the second step).
-    #[cfg(all(test, feature = "fault-injection"))]
+    #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
     splice_fault_after_first: Option<(crate::workbook::ApplyStep, bool)>,
     /// A fast truncate put the shadow back by cell restores, which is not a
     /// fresh open (a restore rewrites `sst/@count`, the string cache keeps the
@@ -299,22 +331,22 @@ pub(crate) struct Journal {
     /// round 1 M2).
     shadow_restored: bool,
     /// Hand mutants of `truncate` (`tests/truncate.rs`).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     trunc_mutant: Option<truncate::TruncMutant>,
     /// `truncate` always replays (the reference side of oracle 14).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fast_off: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fast_stats: truncate::FastStats,
     /// Test hook: fail (or panic in) a step of `truncate_fast`.
-    #[cfg(all(test, feature = "fault-injection"))]
+    #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
     fast_fault: Option<(truncate::FastStep, bool)>,
 }
 
 /// R2's restores by kind of the snapshot's content (test coverage only).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Default, Clone)]
-pub(crate) struct RestoreStats {
+pub struct RestoreStats {
     pub(crate) full: HashMap<&'static str, u32>,
     pub(crate) content: u32,
 }
@@ -347,9 +379,9 @@ impl Staged {
 }
 
 /// The mutants in force: the one a test set on this journal, else `OOXML_MUTANT`'s (`mutant_env`).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Journal {
-    fn barrier_mutant(&self) -> Option<tests::barrier::BarrierMutant> {
+    fn barrier_mutant(&self) -> Option<BarrierMutant> {
         self.barrier_mutant.or_else(crate::mutant_env::default)
     }
     fn mutant(&self) -> Option<commit::SaveMutant> {
@@ -358,13 +390,13 @@ impl Journal {
     fn norm_mutant(&self) -> Option<normalized::NormMutant> {
         self.norm_mutant.or_else(crate::mutant_env::default)
     }
-    fn structural_mutant(&self) -> Option<tests::structural::StructuralMutant> {
+    fn structural_mutant(&self) -> Option<structural::StructuralMutant> {
         self.structural_mutant.or_else(crate::mutant_env::default)
     }
-    fn sheet_mutant(&self) -> Option<sheets::SheetMutant> {
+    pub fn sheet_mutant(&self) -> Option<sheets::SheetMutant> {
         self.sheet_mutant.or_else(crate::mutant_env::default)
     }
-    fn splice_mutant(&self) -> Option<tests::splice::SpliceMutant> {
+    fn splice_mutant(&self) -> Option<splice::SpliceMutant> {
         self.splice_mutant.or_else(crate::mutant_env::default)
     }
     fn trunc_mutant(&self) -> Option<truncate::TruncMutant> {
@@ -373,7 +405,7 @@ impl Journal {
 }
 
 impl Journal {
-    pub(crate) fn open(base: impl Into<Arc<[u8]>>) -> Result<Journal> {
+    pub fn open(base: impl Into<Arc<[u8]>>) -> Result<Journal> {
         let base: (Arc<[u8]>, ooxml_core::ArchiveId) = (base.into(), ooxml_core::ArchiveId::fresh());
         let t0 = crate::workbook::tick();
         let mut shadow = Journal::open_shadow(&base.0, base.1)?;
@@ -440,84 +472,84 @@ impl Journal {
             stale: None,
             quiet_keys: false,
             replay_guids: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             stats: RestoreStats::default(),
-            #[cfg(all(test, feature = "fault-injection"))]
+            #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
             replay_fault: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             fail_restore_once: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             drop_fresh_once: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             barrier_mutant: None,
-            #[cfg(all(test, feature = "fault-injection"))]
+            #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
             save_fault: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             mutant: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             skipped: Vec::new(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             mutant_echo_per_cell: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             mutant_expose_session_xf: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             mutant_dimension_by_tracked: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             calc_inputs_built: 0,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             mutant_view_no_settle: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             mutant_barrier_keeps_echo: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             norm_mutant: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             structural_mutant: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             sheet_mutant: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             splice_mutant: None,
-            #[cfg(all(test, feature = "fault-injection"))]
+            #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
             splice_fault_after_first: None,
             shadow_restored: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             trunc_mutant: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             fast_off: false,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             fast_stats: truncate::FastStats::default(),
-            #[cfg(all(test, feature = "fault-injection"))]
+            #[cfg(all(any(test, feature = "test-support"), feature = "fault-injection"))]
             fast_fault: None,
         })
     }
 
-    pub(crate) fn shadow(&self) -> &Workbook {
+    pub fn shadow(&self) -> &Workbook {
         &self.shadow
     }
 
-    pub(crate) fn base(&self) -> &Arc<[u8]> {
+    pub fn base(&self) -> &Arc<[u8]> {
         &self.base.0
     }
 
-    pub(crate) fn log(&self) -> &[LoggedOp] {
+    pub fn log(&self) -> &[LoggedOp] {
         &self.log
     }
 
     /// The seqs that wrote `key`, newest last.
-    pub(crate) fn key_seqs(&self, key: &Key) -> &[u64] {
+    pub fn key_seqs(&self, key: &Key) -> &[u64] {
         self.keys.get(key).map_or(&[], Vec::as_slice)
     }
 
     /// The shadow sheet index of an id.
-    pub(crate) fn sheet_index_of(&self, id: SheetId) -> Option<usize> {
+    pub fn sheet_index_of(&self, id: SheetId) -> Option<usize> {
         self.sheets.iter().position(|s| *s == id)
     }
 
-    pub(crate) fn sheet_id(&self, sheet: usize) -> SheetId {
+    pub fn sheet_id(&self, sheet: usize) -> SheetId {
         self.sheets[sheet]
     }
 
     /// The cell's key, through the id vectors.
-    pub(crate) fn cell_key(&self, sheet: usize, at: CellIndex) -> CellKey {
+    pub fn cell_key(&self, sheet: usize, at: CellIndex) -> CellKey {
         let sid = self.sheets[sheet];
         let row = self.rows[&sid].id_at(at.row);
         let col = self.cols[&sid].id_at(at.col);
@@ -539,7 +571,7 @@ impl Journal {
     /// A sheet call the sequential API takes as a no-op (`move_sheet(i, i)`, a
     /// rename to the same name) is validated and leaves no trace: it is not
     /// logged and `Ok` carries the **previous** op's seq (0 if none).
-    pub(crate) fn append(
+    pub fn append(
         &mut self,
         api: Api,
         input: OpInput,
@@ -565,7 +597,7 @@ impl Journal {
 
     /// Undoes a call that panicked, or left the shadow poisoned, by replay.
     /// `Err` if the replay failed (the Journal is then broken).
-    pub(crate) fn settle(&mut self) -> std::result::Result<(), JournalError> {
+    pub fn settle(&mut self) -> std::result::Result<(), JournalError> {
         if self.stale.is_some() || self.shadow.check_poisoned().is_err() {
             // an open multi-op call is undone whole, from where it began
             let open = self.open_call.take();
@@ -722,9 +754,9 @@ impl Journal {
         seq: u64,
         fresh: Option<&[Run]>,
     ) -> std::result::Result<Accepted, JournalError> {
-        #[cfg(test)]
-        let allow_unsalted = self.barrier_mutant() == Some(tests::barrier::BarrierMutant::AllowUnsalted);
-        #[cfg(not(test))]
+        #[cfg(any(test, feature = "test-support"))]
+        let allow_unsalted = self.barrier_mutant() == Some(BarrierMutant::AllowUnsalted);
+        #[cfg(not(any(test, feature = "test-support")))]
         let allow_unsalted = false;
         if let OpKind::Barrier { call, .. } = &input.kind
             && let Some(op) = call.unsupported()
@@ -782,6 +814,22 @@ impl Journal {
                 at,
                 call: CellCall::DynamicFormula(text),
             } => self.accept_dynamic(input, *at, text, seq),
+            // ADR-0039 A-write: planned by the shared array fn (it needs the sheet)
+            OpKind::Cell {
+                at,
+                call: CellCall::ArrayFormula { text, rows, cols },
+            } => {
+                let was_active = self.shadow.registries.strings.is_some();
+                if let Err(e) = CellIndex::new(at.row, at.col) {
+                    return Err(JournalError::Op(e));
+                }
+                let range = op::array_range(*at, *rows, *cols);
+                let (op, extra) = match self.shadow.plan_array_formula(input.sheet, *at, text, range, None) {
+                    Ok(p) => p,
+                    Err(e) => return Err(self.plan_err(was_active, e)),
+                };
+                self.accept_headers(input, vec![(input.sheet, *at, op, extra)], &[], was_active, seq)
+            }
             OpKind::Cell { at, call } => {
                 let was_active = self.shadow.registries.strings.is_some();
                 let (op, extra) = match plan_call(&mut self.shadow, *at, call) {
@@ -821,7 +869,7 @@ impl Journal {
     }
 
     /// Forgets a fresh string activation (a skipped or refused op leaves none).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn forget_fresh_activation(&mut self, was_active: bool) {
         self.forget_activation(was_active);
     }
@@ -857,7 +905,7 @@ impl Journal {
         let (staged, plan) = match self.shadow.plan_with_headers_clearing(prepared, clearing) {
             Ok(p) => p,
             Err(e) => {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 if self.is_mutant(commit::SaveMutant::R1BeforeValidation)
                     && matches!(e, Error::MergedCell { .. } | Error::ArrayResultCell { .. })
                 {
@@ -921,7 +969,7 @@ impl Journal {
             .report(&mut self.shadow)
             .map_err(|source| JournalError::Internal { seq, source })?;
         // the hand mutants of R1's conjuncts (J1g, oracle 9)
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let (m_missing, m_group, m_any, m_no_r1) = {
             use commit::SaveMutant as M;
             (
@@ -931,7 +979,7 @@ impl Journal {
                 self.is_mutant(M::NoR1),
             )
         };
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let (m_missing, m_group, m_any, m_no_r1) = (false, false, false, false);
         let skippable = |t: &crate::edit::TargetReport| {
             (t.exists || m_missing)
@@ -949,7 +997,7 @@ impl Journal {
             // branch inlined: the plan and the report only read, so the
             // shadow cannot have poisoned here and its guard is vacuous.
             self.forget_activation(was_active);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             self.skipped.extend(report.iter().map(|t| (t.sheet, t.at)));
             let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
             for key in self.keys_of(&op) {
@@ -965,9 +1013,9 @@ impl Journal {
                 style_sensitive: false,
             });
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let own_only = self.is_mutant(commit::SaveMutant::OwnCellSnapshots);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let own_only = false;
         // (the `OwnCellSnapshots` mutant keeps only the cells the op names, not a hand-off's new master)
         let targets: Vec<Target> = report
@@ -1021,6 +1069,9 @@ impl Journal {
         // staged header rename or metadata work, no shared-group or array cell
         // (a hand-off would make a second target)
         let one_cell_call = match &input.kind {
+            // ADR-0039 A-write: an array write never takes the fast cut (the range's result cells
+            // are not targets), truncation replays it
+            OpKind::Cell { call: CellCall::ArrayFormula { .. }, .. } => false,
             OpKind::Cell { .. } => true,
             OpKind::WriteCells { cells, groups: false } => cells.len() == 1,
             _ => false,
@@ -1074,7 +1125,7 @@ impl Journal {
                 return Err(JournalError::Internal { seq, source });
             }
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if std::mem::take(&mut self.drop_fresh_once) {
             fresh.clear();
         }
@@ -1085,11 +1136,11 @@ impl Journal {
             .then(|| self.shadow.cached_style_growth_mark())
             .flatten();
         let grew_styles = has_style_plan && (styles_before.is_none() || styles_after != styles_before);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let (Some(before), Some(after)) = (styles_before, styles_after) {
             assert_eq!(grew_styles, before != after);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let grew_styles = (grew_styles && self.trunc_mutant() != Some(truncate::TruncMutant::FastNoGrowthMark))
             || (self.quiet_keys && self.trunc_mutant() == Some(truncate::TruncMutant::ForceKeptStyleGrowth));
         self.tracked.extend(fresh);
@@ -1139,7 +1190,7 @@ impl Journal {
     /// The keys an accepted op writes (§4.2, §4.3), in the order of its
     /// targets: one per named cell and field, one per row property, one per
     /// column of a range and property. `append` and replay both use it.
-    fn keys_of(&self, op: &Op) -> Vec<Key> {
+    pub fn keys_of(&self, op: &Op) -> Vec<Key> {
         let mut out = Vec::new();
         match op {
             Op::Cell {
@@ -1265,9 +1316,9 @@ impl Journal {
                 last: corner(r.last)?,
             });
         }
-        #[cfg(test)]
-        let keep_text = self.barrier_mutant() != Some(tests::barrier::BarrierMutant::ReplayCanonical);
-        #[cfg(not(test))]
+        #[cfg(any(test, feature = "test-support"))]
+        let keep_text = self.barrier_mutant() != Some(BarrierMutant::ReplayCanonical);
+        #[cfg(not(any(test, feature = "test-support")))]
         let keep_text = true;
         if keep_text && parse_ranges(&spec.text).as_deref() == Some(now.as_slice()) {
             return Ok(spec.text.clone());
@@ -1287,8 +1338,8 @@ impl Journal {
         let parsed = || range.and_then(|t| crate::CellRange::parse(t).ok());
         let listed: Result<Vec<CellIndex>> = match call {
             BarrierCall::SetHyperlink(_, opts) if opts.text.is_some() => {
-                #[cfg(test)]
-                if self.barrier_mutant() == Some(tests::barrier::BarrierMutant::LinkTargetLast) {
+                #[cfg(any(test, feature = "test-support"))]
+                if self.barrier_mutant() == Some(BarrierMutant::LinkTargetLast) {
                     return Ok(parsed().map(|r| r.last).into_iter().collect());
                 }
                 Ok(parsed().map(|r| r.first).into_iter().collect())
@@ -1305,8 +1356,8 @@ impl Journal {
             // the cells `add_table` writes (§4.4 "targets"); a superset, see
             // `Table::write_candidates`
             BarrierCall::AddTable(t) => {
-                #[cfg(test)]
-                if self.barrier_mutant() == Some(tests::barrier::BarrierMutant::TableNoTargets) {
+                #[cfg(any(test, feature = "test-support"))]
+                if self.barrier_mutant() == Some(BarrierMutant::TableNoTargets) {
                     return Ok(Vec::new());
                 }
                 Ok(t.write_candidates())
@@ -1325,7 +1376,7 @@ impl Journal {
         // oracle 11's 20,000-case run: a hyperlink's text over a hand-off
         // master rewrote a node outside the changed set).
         let mut cells = listed?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.is_mutant(commit::SaveMutant::NoHandOffTargets) {
             return Ok(cells);
         }
@@ -1359,7 +1410,7 @@ impl Journal {
 
     /// The ordinary workbook at the table call's input boundary. Use the
     /// raw inputs in their historical coordinates, including R1 skips.
-    fn table_validation_prefix(
+    pub fn table_validation_prefix(
         base: &Arc<[u8]>,
         raw_input: &BTreeMap<u64, OpInput>,
         before: u64,
@@ -1392,7 +1443,7 @@ impl Journal {
     /// its one sequential call runs; nothing is skipped (R1 never judges a
     /// barrier op) and nothing but the cells it writes is restored (§4.1). A
     /// refusal leaves the Journal as it was.
-    fn accept_barrier(
+    pub fn accept_barrier(
         &mut self,
         input: &OpInput,
         range: Option<&str>,
@@ -1403,12 +1454,12 @@ impl Journal {
         let targets_read = cells.is_ok();
         #[allow(unused_mut)]
         let mut cells = cells.unwrap_or_default();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         match self.barrier_mutant() {
             // no target at all: nothing is snapshotted, tracked or restored
-            Some(tests::barrier::BarrierMutant::NoTargets) => cells.clear(),
+            Some(BarrierMutant::NoTargets) => cells.clear(),
             // a merge_clearing that forgets the first hidden cell
-            Some(tests::barrier::BarrierMutant::DropFirstHidden) if !cells.is_empty() => {
+            Some(BarrierMutant::DropFirstHidden) if !cells.is_empty() => {
                 cells.remove(0);
             }
             _ => {}
@@ -1438,8 +1489,8 @@ impl Journal {
                 let mut cache_mask = |at| {
                     let result = (|| {
                         if prefix.is_none() {
-                            #[cfg(test)]
-                            if self.barrier_mutant.or_else(crate::mutant_env::default) == Some(tests::barrier::BarrierMutant::TableProjectionFails) {
+                            #[cfg(any(test, feature = "test-support"))]
+                            if self.barrier_mutant.or_else(crate::mutant_env::default) == Some(BarrierMutant::TableProjectionFails) {
                                 return Err(Error::Malformed("injected table projection failure".into()));
                             }
                             prefix = Some(Self::table_validation_prefix(
@@ -1493,9 +1544,9 @@ impl Journal {
         // it redefines `_xlnm._FilterDatabase`, which a formula can read: epoch-closing like a
         // name op (ADR-0031 §3 "Interactions", Q5); it has no targets for R2 to restore. A call
         // that staged nothing changed no value: it keeps the epoch, as a name no-op (§2.5)
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let filter_epoch = self.sheet_mutant() != Some(sheets::SheetMutant::AutofilterNoEpoch);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let filter_epoch = true;
         if filter_epoch && filter_staged {
             debug_assert!(cells.is_empty() && fresh.is_empty(), "set_autofilter targets no cell");
@@ -1503,15 +1554,15 @@ impl Journal {
             self.epoch = Epoch(self.epoch.0 + 1);
         }
         self.tracked.extend(fresh);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let echoed = if self.mutant_barrier_keeps_echo { Vec::new() } else { echoed };
         self.end_changed_echoes(input.sheet, echoed, seq);
         let op = self.op_of(input).map_err(|source| JournalError::Internal { seq, source })?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let op = self.tab_color_mutant(input, op);
-        #[cfg(test)]
-        let keyed = self.barrier_mutant() != Some(tests::barrier::BarrierMutant::NoKey);
-        #[cfg(not(test))]
+        #[cfg(any(test, feature = "test-support"))]
+        let keyed = self.barrier_mutant() != Some(BarrierMutant::NoKey);
+        #[cfg(not(any(test, feature = "test-support")))]
         let keyed = true;
         if keyed {
             self.keys.entry(Key::Barrier(seq)).or_default().push(seq);
@@ -1600,7 +1651,7 @@ impl Journal {
 
     /// The serialized sheet part (`None` if it cannot be read), to tell
     /// whether an op changed it.
-    fn sheet_part_text(&mut self, sheet: usize) -> Option<String> {
+    pub fn sheet_part_text(&mut self, sheet: usize) -> Option<String> {
         let part = self.shadow.sheets.get(sheet)?.part.clone()?;
         self.shadow.pkg.xml_part(&part).ok().map(|d| d.serialize())
     }
@@ -1627,9 +1678,9 @@ impl Journal {
         let cur = cur?;
         // R3's content seed (§7.1): content compared as P compares it
         let cur_p = content_written.then(|| p_content(&self.shadow, sheet, at, &cur));
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let no_r2 = self.is_mutant(commit::SaveMutant::NoR2);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let no_r2 = false;
         let t = self.tracked.get_mut(&key).expect("a target is tracked");
         let r = if no_r2 {
@@ -1646,8 +1697,8 @@ impl Journal {
         } else if cur == t.state {
             // a restore ends the current difference only: a carried mark
             // stays (§4.4, review round 8 M3)
-            #[cfg(test)]
-            if self.structural_mutant.or_else(crate::mutant_env::default) == Some(tests::structural::StructuralMutant::RestoreClearsCarried) {
+            #[cfg(any(test, feature = "test-support"))]
+            if self.structural_mutant.or_else(crate::mutant_env::default) == Some(structural::StructuralMutant::RestoreClearsCarried) {
                 self.carried.remove(&key);
             }
             t.differs = false;
@@ -1663,7 +1714,7 @@ impl Journal {
                 t.style_seqs.clear();
             }
             if cur.present || t.state.present {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     *self
                         .stats
@@ -1673,7 +1724,7 @@ impl Journal {
                 }
                 restore(
                     &mut self.shadow,
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     &mut self.fail_restore_once,
                     sheet,
                     at,
@@ -1690,13 +1741,13 @@ impl Journal {
                 t.style_seqs.push(seq);
             }
             if content_written {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     self.stats.content += 1;
                 }
                 restore(
                     &mut self.shadow,
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     &mut self.fail_restore_once,
                     sheet,
                     at,
@@ -1711,7 +1762,7 @@ impl Journal {
             }
         } else {
             t.differs = true;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if self.mutant.or_else(crate::mutant_env::default) == Some(commit::SaveMutant::R3MissingIsContent)
                 && !content_written
                 && !t.state.present
@@ -1723,13 +1774,13 @@ impl Journal {
             if let Some(p) = &cur_p {
                 // a hand-off's new master is written without being named:
                 // it keeps the seq of its own last content write
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 let seeded_by_mutant = {
                     use commit::SaveMutant as M;
                     *p == t.base_p
                         && ((self.mutant.or_else(crate::mutant_env::default) == Some(M::R3HandoffSeeded) && !named) || (self.mutant.or_else(crate::mutant_env::default) == Some(M::R3SeedRaw) && named))
                 };
-                #[cfg(not(test))]
+                #[cfg(not(any(test, feature = "test-support")))]
                 let seeded_by_mutant = false;
                 t.content_seq = if seeded_by_mutant {
                     Some(seq)
@@ -1824,19 +1875,19 @@ impl Journal {
 
 /// `before` and `after` are the same, readable text. `None` on either side
 /// (a part that cannot be read) counts as changed (PR 159 round 3, m1).
-fn part_unchanged(before: &Option<String>, after: &Option<String>) -> bool {
+pub fn part_unchanged(before: &Option<String>, after: &Option<String>) -> bool {
     matches!((before, after), (Some(a), Some(b)) if a == b)
 }
 
 fn restore(
     wb: &mut Workbook,
-    #[cfg(test)] fail_once: &mut Option<bool>,
+    #[cfg(any(test, feature = "test-support"))] fail_once: &mut Option<bool>,
     sheet: usize,
     at: CellIndex,
     snap: &CellSnapshot,
     style: RestoreStyle,
 ) -> Result<()> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(panic) = fail_once.take() {
         assert!(!panic, "injected panic in a restore");
         return Err(Error::Malformed("injected restore failure".into()));
@@ -1847,7 +1898,7 @@ fn restore(
 /// What `truncate_fast` needs to know about a call (§10.3), judged when the
 /// call was appended and kept with its logged op.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Fast {
+pub struct Fast {
     /// A cut or re-applied call of this kind is undone by its cell restore:
     /// one cell of a plain keyed call (not a shared-group or array cell, no
     /// staged header rename, no metadata work, a snapshot taken), or a call R1
@@ -1869,7 +1920,7 @@ pub(crate) struct Fast {
 
 /// What `accept` hands on: the logged form, the targets, whether a
 /// snapshot failed (R2 then skips the untracked cells), and R1's verdict.
-struct Accepted {
+pub struct Accepted {
     fast: Fast,
     op: Op,
     targets: Vec<Target>,
@@ -1909,7 +1960,7 @@ fn sheet_ids(wb: &mut Workbook) -> Result<Vec<SheetId>> {
     Ok(ids)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn content_kind(c: &state::Content) -> &'static str {
     use state::Content;
     match c {
@@ -1921,13 +1972,13 @@ fn content_kind(c: &state::Content) -> &'static str {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Journal {
-    pub(crate) fn stats(&self) -> &RestoreStats {
+    pub fn stats(&self) -> &RestoreStats {
         &self.stats
     }
 
-    pub(crate) fn changed_cells(&self) -> Vec<CellKey> {
+    pub fn changed_cells(&self) -> Vec<CellKey> {
         // the changed set (§4.4): a current difference or a carried mark
         let mut out: Vec<CellKey> = self
             .tracked
@@ -1943,31 +1994,738 @@ impl Journal {
         out
     }
 
-    pub(crate) fn open_snapshots(&self) -> usize {
+    pub fn open_snapshots(&self) -> usize {
         self.tracked.len()
     }
 
-    pub(crate) fn next_seq(&self) -> u64 {
+    pub fn next_seq(&self) -> u64 {
         self.next_seq
     }
 
-    pub(crate) fn records(&self) -> &HashMap<Key, view::EchoRecord> {
+    pub fn records(&self) -> &HashMap<Key, view::EchoRecord> {
         &self.records
     }
 
-    pub(crate) fn keys(&self) -> &HashMap<Key, Vec<u64>> {
+    pub fn keys(&self) -> &HashMap<Key, Vec<u64>> {
         &self.keys
     }
 
-    pub(crate) fn tracked_differs(&self) -> Vec<(CellKey, bool)> {
+    pub fn tracked_differs(&self) -> Vec<(CellKey, bool)> {
         self.tracked.iter().map(|(k, t)| (*k, t.differs)).collect()
     }
 
-    pub(crate) fn snapshot_node(&self, k: &CellKey) -> Option<Option<&ooxml_core::RawNode>> {
+    pub fn snapshot_node(&self, k: &CellKey) -> Option<Option<&ooxml_core::RawNode>> {
         self.tracked.get(k).map(|t| t.snap.node())
     }
 
-    pub(crate) fn shadow_mut(&mut self) -> &mut Workbook {
+    pub fn shadow_mut(&mut self) -> &mut Workbook {
         &mut self.shadow
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Journal {
+    /// The shadow and the calc cache at once (two `&mut` borrows of disjoint fields).
+    #[doc(hidden)]
+    pub fn ts_shadow_and_calc_cache_mut(&mut self) -> (&mut Workbook, &mut Option<normalized::CalcCache>) {
+        (&mut self.shadow, &mut self.calc_cache)
+    }
+
+    #[doc(hidden)]
+    pub fn ts_barrier_mutant(&self) -> Option<BarrierMutant> {
+        self.barrier_mutant
+    }
+    #[doc(hidden)]
+    pub fn ts_barrier_mutant_mut(&mut self) -> &mut Option<BarrierMutant> {
+        &mut self.barrier_mutant
+    }
+
+    #[doc(hidden)]
+    pub fn ts_base(&self) -> &(Arc<[u8]>, ooxml_core::ArchiveId) {
+        &self.base
+    }
+    #[doc(hidden)]
+    pub fn ts_base_mut(&mut self) -> &mut (Arc<[u8]>, ooxml_core::ArchiveId) {
+        &mut self.base
+    }
+
+    #[doc(hidden)]
+    pub fn ts_base_counts(&self) -> BaseStyleCounts {
+        self.base_counts
+    }
+    #[doc(hidden)]
+    pub fn ts_base_counts_mut(&mut self) -> &mut BaseStyleCounts {
+        &mut self.base_counts
+    }
+
+    #[doc(hidden)]
+    pub fn ts_base_sst(&self) -> Option<BaseSstCounts> {
+        self.base_sst
+    }
+    #[doc(hidden)]
+    pub fn ts_base_sst_mut(&mut self) -> &mut Option<BaseSstCounts> {
+        &mut self.base_sst
+    }
+
+    #[doc(hidden)]
+    pub fn ts_broken(&self) -> bool {
+        self.broken
+    }
+    #[doc(hidden)]
+    pub fn ts_broken_mut(&mut self) -> &mut bool {
+        &mut self.broken
+    }
+
+    #[doc(hidden)]
+    pub fn ts_calc_cache(&self) -> &Option<normalized::CalcCache> {
+        &self.calc_cache
+    }
+    #[doc(hidden)]
+    pub fn ts_calc_cache_mut(&mut self) -> &mut Option<normalized::CalcCache> {
+        &mut self.calc_cache
+    }
+
+    #[doc(hidden)]
+    pub fn ts_calc_inputs_built(&self) -> u64 {
+        self.calc_inputs_built
+    }
+    #[doc(hidden)]
+    pub fn ts_calc_inputs_built_mut(&mut self) -> &mut u64 {
+        &mut self.calc_inputs_built
+    }
+
+    #[doc(hidden)]
+    pub fn ts_calcs(&self) -> &BTreeMap<u64, sheets::LoggedCalc> {
+        &self.calcs
+    }
+    #[doc(hidden)]
+    pub fn ts_calcs_mut(&mut self) -> &mut BTreeMap<u64, sheets::LoggedCalc> {
+        &mut self.calcs
+    }
+
+    #[doc(hidden)]
+    pub fn ts_carried(&self) -> &BTreeMap<CellKey, Carry> {
+        &self.carried
+    }
+    #[doc(hidden)]
+    pub fn ts_carried_mut(&mut self) -> &mut BTreeMap<CellKey, Carry> {
+        &mut self.carried
+    }
+
+    #[doc(hidden)]
+    pub fn ts_cols(&self) -> &HashMap<SheetId, AxisVec<ColId>> {
+        &self.cols
+    }
+    #[doc(hidden)]
+    pub fn ts_cols_mut(&mut self) -> &mut HashMap<SheetId, AxisVec<ColId>> {
+        &mut self.cols
+    }
+
+    #[doc(hidden)]
+    pub fn ts_commit_mark(&self) -> u64 {
+        self.commit_mark
+    }
+    #[doc(hidden)]
+    pub fn ts_commit_mark_mut(&mut self) -> &mut u64 {
+        &mut self.commit_mark
+    }
+
+    #[doc(hidden)]
+    pub fn ts_dead(&self) -> &Vec<(SheetId, Axis, Run)> {
+        &self.dead
+    }
+    #[doc(hidden)]
+    pub fn ts_dead_mut(&mut self) -> &mut Vec<(SheetId, Axis, Run)> {
+        &mut self.dead
+    }
+
+    #[doc(hidden)]
+    pub fn ts_dead_fx_changed(&self) -> bool {
+        self.dead_fx_changed
+    }
+    #[doc(hidden)]
+    pub fn ts_dead_fx_changed_mut(&mut self) -> &mut bool {
+        &mut self.dead_fx_changed
+    }
+
+    #[doc(hidden)]
+    pub fn ts_dead_sheets(&self) -> &Vec<SheetId> {
+        &self.dead_sheets
+    }
+    #[doc(hidden)]
+    pub fn ts_dead_sheets_mut(&mut self) -> &mut Vec<SheetId> {
+        &mut self.dead_sheets
+    }
+
+    #[doc(hidden)]
+    pub fn ts_deflate_level(&self) -> u8 {
+        self.deflate_level
+    }
+    #[doc(hidden)]
+    pub fn ts_deflate_level_mut(&mut self) -> &mut u8 {
+        &mut self.deflate_level
+    }
+
+    #[doc(hidden)]
+    pub fn ts_drop_fresh_once(&self) -> bool {
+        self.drop_fresh_once
+    }
+    #[doc(hidden)]
+    pub fn ts_drop_fresh_once_mut(&mut self) -> &mut bool {
+        &mut self.drop_fresh_once
+    }
+
+    #[doc(hidden)]
+    pub fn ts_echo_ends(&self) -> &HashMap<(Key, u64), u64> {
+        &self.echo_ends
+    }
+    #[doc(hidden)]
+    pub fn ts_echo_ends_mut(&mut self) -> &mut HashMap<(Key, u64), u64> {
+        &mut self.echo_ends
+    }
+
+    #[doc(hidden)]
+    pub fn ts_epoch(&self) -> Epoch {
+        self.epoch
+    }
+    #[doc(hidden)]
+    pub fn ts_epoch_mut(&mut self) -> &mut Epoch {
+        &mut self.epoch
+    }
+
+    #[doc(hidden)]
+    pub fn ts_fail_restore_once(&self) -> Option<bool> {
+        self.fail_restore_once
+    }
+    #[doc(hidden)]
+    pub fn ts_fail_restore_once_mut(&mut self) -> &mut Option<bool> {
+        &mut self.fail_restore_once
+    }
+
+    #[doc(hidden)]
+    pub fn ts_fast_off(&self) -> bool {
+        self.fast_off
+    }
+    #[doc(hidden)]
+    pub fn ts_fast_off_mut(&mut self) -> &mut bool {
+        &mut self.fast_off
+    }
+
+    #[doc(hidden)]
+    pub fn ts_fast_stats(&self) -> &truncate::FastStats {
+        &self.fast_stats
+    }
+    #[doc(hidden)]
+    pub fn ts_fast_stats_mut(&mut self) -> &mut truncate::FastStats {
+        &mut self.fast_stats
+    }
+
+    #[doc(hidden)]
+    pub fn ts_generation(&self) -> u64 {
+        self.generation
+    }
+    #[doc(hidden)]
+    pub fn ts_generation_mut(&mut self) -> &mut u64 {
+        &mut self.generation
+    }
+
+    #[doc(hidden)]
+    pub fn ts_ids(&self) -> &IdCounter {
+        &self.ids
+    }
+    #[doc(hidden)]
+    pub fn ts_ids_mut(&mut self) -> &mut IdCounter {
+        &mut self.ids
+    }
+
+    #[doc(hidden)]
+    pub fn ts_keys(&self) -> &HashMap<Key, Vec<u64>> {
+        &self.keys
+    }
+    #[doc(hidden)]
+    pub fn ts_keys_mut(&mut self) -> &mut HashMap<Key, Vec<u64>> {
+        &mut self.keys
+    }
+
+    #[doc(hidden)]
+    pub fn ts_log(&self) -> &Vec<LoggedOp> {
+        &self.log
+    }
+    #[doc(hidden)]
+    pub fn ts_log_mut(&mut self) -> &mut Vec<LoggedOp> {
+        &mut self.log
+    }
+
+    #[doc(hidden)]
+    pub fn ts_mark_maps(&self) -> &MapMark {
+        &self.mark_maps
+    }
+    #[doc(hidden)]
+    pub fn ts_mark_maps_mut(&mut self) -> &mut MapMark {
+        &mut self.mark_maps
+    }
+
+    #[doc(hidden)]
+    pub fn ts_mutant(&self) -> &Option<commit::SaveMutant> {
+        &self.mutant
+    }
+    #[doc(hidden)]
+    pub fn ts_mutant_mut(&mut self) -> &mut Option<commit::SaveMutant> {
+        &mut self.mutant
+    }
+
+    #[doc(hidden)]
+    pub fn ts_mutant_barrier_keeps_echo(&self) -> bool {
+        self.mutant_barrier_keeps_echo
+    }
+    #[doc(hidden)]
+    pub fn ts_mutant_barrier_keeps_echo_mut(&mut self) -> &mut bool {
+        &mut self.mutant_barrier_keeps_echo
+    }
+
+    #[doc(hidden)]
+    pub fn ts_mutant_dimension_by_tracked(&self) -> bool {
+        self.mutant_dimension_by_tracked
+    }
+    #[doc(hidden)]
+    pub fn ts_mutant_dimension_by_tracked_mut(&mut self) -> &mut bool {
+        &mut self.mutant_dimension_by_tracked
+    }
+
+    #[doc(hidden)]
+    pub fn ts_mutant_echo_per_cell(&self) -> bool {
+        self.mutant_echo_per_cell
+    }
+    #[doc(hidden)]
+    pub fn ts_mutant_echo_per_cell_mut(&mut self) -> &mut bool {
+        &mut self.mutant_echo_per_cell
+    }
+
+    #[doc(hidden)]
+    pub fn ts_mutant_expose_session_xf(&self) -> bool {
+        self.mutant_expose_session_xf
+    }
+    #[doc(hidden)]
+    pub fn ts_mutant_expose_session_xf_mut(&mut self) -> &mut bool {
+        &mut self.mutant_expose_session_xf
+    }
+
+    #[doc(hidden)]
+    pub fn ts_next_seq(&self) -> u64 {
+        self.next_seq
+    }
+    #[doc(hidden)]
+    pub fn ts_next_seq_mut(&mut self) -> &mut u64 {
+        &mut self.next_seq
+    }
+
+    #[doc(hidden)]
+    pub fn ts_norm_mutant(&self) -> &Option<normalized::NormMutant> {
+        &self.norm_mutant
+    }
+    #[doc(hidden)]
+    pub fn ts_norm_mutant_mut(&mut self) -> &mut Option<normalized::NormMutant> {
+        &mut self.norm_mutant
+    }
+
+    #[doc(hidden)]
+    pub fn ts_raw_input(&self) -> &BTreeMap<u64, OpInput> {
+        &self.raw_input
+    }
+    #[doc(hidden)]
+    pub fn ts_raw_input_mut(&mut self) -> &mut BTreeMap<u64, OpInput> {
+        &mut self.raw_input
+    }
+
+    #[doc(hidden)]
+    pub fn ts_records(&self) -> &HashMap<Key, view::EchoRecord> {
+        &self.records
+    }
+    #[doc(hidden)]
+    pub fn ts_records_mut(&mut self) -> &mut HashMap<Key, view::EchoRecord> {
+        &mut self.records
+    }
+
+    #[doc(hidden)]
+    pub fn ts_replay_guids(&self) -> &Option<Vec<String>> {
+        &self.replay_guids
+    }
+    #[doc(hidden)]
+    pub fn ts_replay_guids_mut(&mut self) -> &mut Option<Vec<String>> {
+        &mut self.replay_guids
+    }
+
+    #[doc(hidden)]
+    pub fn ts_rows(&self) -> &HashMap<SheetId, AxisVec<RowId>> {
+        &self.rows
+    }
+    #[doc(hidden)]
+    pub fn ts_rows_mut(&mut self) -> &mut HashMap<SheetId, AxisVec<RowId>> {
+        &mut self.rows
+    }
+
+    #[doc(hidden)]
+    pub fn ts_shadow(&self) -> &Workbook {
+        &self.shadow
+    }
+    #[doc(hidden)]
+    pub fn ts_shadow_mut(&mut self) -> &mut Workbook {
+        &mut self.shadow
+    }
+
+    #[doc(hidden)]
+    pub fn ts_sheet_mutant(&self) -> &Option<sheets::SheetMutant> {
+        &self.sheet_mutant
+    }
+    #[doc(hidden)]
+    pub fn ts_sheet_mutant_mut(&mut self) -> &mut Option<sheets::SheetMutant> {
+        &mut self.sheet_mutant
+    }
+
+    #[doc(hidden)]
+    pub fn ts_sheets(&self) -> &Vec<SheetId> {
+        &self.sheets
+    }
+    #[doc(hidden)]
+    pub fn ts_sheets_mut(&mut self) -> &mut Vec<SheetId> {
+        &mut self.sheets
+    }
+
+    #[doc(hidden)]
+    pub fn ts_skipped(&self) -> &Vec<(usize, CellIndex)> {
+        &self.skipped
+    }
+    #[doc(hidden)]
+    pub fn ts_skipped_mut(&mut self) -> &mut Vec<(usize, CellIndex)> {
+        &mut self.skipped
+    }
+
+    #[doc(hidden)]
+    pub fn ts_splice_mutant(&self) -> &Option<splice::SpliceMutant> {
+        &self.splice_mutant
+    }
+    #[doc(hidden)]
+    pub fn ts_splice_mutant_mut(&mut self) -> &mut Option<splice::SpliceMutant> {
+        &mut self.splice_mutant
+    }
+
+    #[doc(hidden)]
+    pub fn ts_stale(&self) -> Option<Mark> {
+        self.stale
+    }
+    #[doc(hidden)]
+    pub fn ts_stale_mut(&mut self) -> &mut Option<Mark> {
+        &mut self.stale
+    }
+
+    #[doc(hidden)]
+    pub fn ts_structural_mutant(&self) -> &Option<structural::StructuralMutant> {
+        &self.structural_mutant
+    }
+    #[doc(hidden)]
+    pub fn ts_structural_mutant_mut(&mut self) -> &mut Option<structural::StructuralMutant> {
+        &mut self.structural_mutant
+    }
+
+    #[doc(hidden)]
+    pub fn ts_style_comparison(&self) -> &StyleComparison {
+        &self.style_comparison
+    }
+    #[doc(hidden)]
+    pub fn ts_style_comparison_mut(&mut self) -> &mut StyleComparison {
+        &mut self.style_comparison
+    }
+
+    #[doc(hidden)]
+    pub fn ts_tracked(&self) -> &BTreeMap<CellKey, Tracked> {
+        &self.tracked
+    }
+    #[doc(hidden)]
+    pub fn ts_tracked_mut(&mut self) -> &mut BTreeMap<CellKey, Tracked> {
+        &mut self.tracked
+    }
+
+    #[doc(hidden)]
+    pub fn ts_trunc_mutant(&self) -> &Option<truncate::TruncMutant> {
+        &self.trunc_mutant
+    }
+    #[doc(hidden)]
+    pub fn ts_trunc_mutant_mut(&mut self) -> &mut Option<truncate::TruncMutant> {
+        &mut self.trunc_mutant
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl CellKey {
+    #[doc(hidden)]
+    pub fn ts_col(&self) -> ColId {
+        self.col
+    }
+    #[doc(hidden)]
+    pub fn ts_col_mut(&mut self) -> &mut ColId {
+        &mut self.col
+    }
+
+    #[doc(hidden)]
+    pub fn ts_row(&self) -> RowId {
+        self.row
+    }
+    #[doc(hidden)]
+    pub fn ts_row_mut(&mut self) -> &mut RowId {
+        &mut self.row
+    }
+
+    #[doc(hidden)]
+    pub fn ts_sheet(&self) -> SheetId {
+        self.sheet
+    }
+    #[doc(hidden)]
+    pub fn ts_sheet_mut(&mut self) -> &mut SheetId {
+        &mut self.sheet
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl RestoreStats {
+    #[doc(hidden)]
+    pub fn ts_content(&self) -> u32 {
+        self.content
+    }
+    #[doc(hidden)]
+    pub fn ts_content_mut(&mut self) -> &mut u32 {
+        &mut self.content
+    }
+
+    #[doc(hidden)]
+    pub fn ts_full(&self) -> &HashMap<&'static str, u32> {
+        &self.full
+    }
+    #[doc(hidden)]
+    pub fn ts_full_mut(&mut self) -> &mut HashMap<&'static str, u32> {
+        &mut self.full
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Carry {
+    #[doc(hidden)]
+    pub fn ts_base_formula(&self) -> bool {
+        self.base_formula
+    }
+    #[doc(hidden)]
+    pub fn ts_base_formula_mut(&mut self) -> &mut bool {
+        &mut self.base_formula
+    }
+
+    #[doc(hidden)]
+    pub fn ts_base_s(&self) -> Option<u32> {
+        self.base_s
+    }
+    #[doc(hidden)]
+    pub fn ts_base_s_mut(&mut self) -> &mut Option<u32> {
+        &mut self.base_s
+    }
+
+    #[doc(hidden)]
+    pub fn ts_content_seq(&self) -> Option<u64> {
+        self.content_seq
+    }
+    #[doc(hidden)]
+    pub fn ts_content_seq_mut(&mut self) -> &mut Option<u64> {
+        &mut self.content_seq
+    }
+
+    #[doc(hidden)]
+    pub fn ts_style_seq(&self) -> Option<u64> {
+        self.style_seq
+    }
+    #[doc(hidden)]
+    pub fn ts_style_seq_mut(&mut self) -> &mut Option<u64> {
+        &mut self.style_seq
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Fast {
+    #[doc(hidden)]
+    pub fn ts_grew_styles(&self) -> bool {
+        self.grew_styles
+    }
+    #[doc(hidden)]
+    pub fn ts_grew_styles_mut(&mut self) -> &mut bool {
+        &mut self.grew_styles
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Tracked {
+    #[doc(hidden)]
+    pub fn ts_differs(&self) -> bool {
+        self.differs
+    }
+    #[doc(hidden)]
+    pub fn ts_differs_mut(&mut self) -> &mut bool {
+        &mut self.differs
+    }
+
+    #[doc(hidden)]
+    pub fn ts_snap(&self) -> &CellSnapshot {
+        &self.snap
+    }
+    #[doc(hidden)]
+    pub fn ts_snap_mut(&mut self) -> &mut CellSnapshot {
+        &mut self.snap
+    }
+
+    #[doc(hidden)]
+    pub fn ts_state(&self) -> &CellState {
+        &self.state
+    }
+    #[doc(hidden)]
+    pub fn ts_state_mut(&mut self) -> &mut CellState {
+        &mut self.state
+    }
+
+    #[doc(hidden)]
+    pub fn ts_style_seqs(&self) -> &Vec<u64> {
+        &self.style_seqs
+    }
+    #[doc(hidden)]
+    pub fn ts_style_seqs_mut(&mut self) -> &mut Vec<u64> {
+        &mut self.style_seqs
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl MapMark {
+    #[doc(hidden)]
+    pub fn ts_dead_sheets(&self) -> &Vec<SheetId> {
+        &self.dead_sheets
+    }
+    #[doc(hidden)]
+    pub fn ts_dead_sheets_mut(&mut self) -> &mut Vec<SheetId> {
+        &mut self.dead_sheets
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Tracked {
+    #[doc(hidden)]
+    pub fn ts_content_seq(&self) -> Option<u64> {
+        self.content_seq
+    }
+    #[doc(hidden)]
+    pub fn ts_content_seq_mut(&mut self) -> &mut Option<u64> {
+        &mut self.content_seq
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Tracked {
+    #[doc(hidden)]
+    pub fn ts_base_p(&self) -> &PContent {
+        &self.base_p
+    }
+    #[doc(hidden)]
+    pub fn ts_base_p_mut(&mut self) -> &mut PContent {
+        &mut self.base_p
+    }
+
+    #[doc(hidden)]
+    pub fn ts_since(&self) -> &u64 {
+        &self.since
+    }
+    #[doc(hidden)]
+    pub fn ts_since_mut(&mut self) -> &mut u64 {
+        &mut self.since
+    }
+}
+
+// ADR-0040 D3.3: constructor for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl CellKey {
+    #[doc(hidden)]
+    pub fn ts_new(sheet: SheetId, row: RowId, col: ColId) -> Self {
+        Self { sheet, row, col }
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Journal {
+    #[doc(hidden)]
+    pub fn ts_fast_fault(&self) -> &Option<(truncate::FastStep, bool)> {
+        &self.fast_fault
+    }
+    #[doc(hidden)]
+    pub fn ts_fast_fault_mut(&mut self) -> &mut Option<(truncate::FastStep, bool)> {
+        &mut self.fast_fault
+    }
+
+    #[doc(hidden)]
+    pub fn ts_mutant_view_no_settle(&self) -> &bool {
+        &self.mutant_view_no_settle
+    }
+    #[doc(hidden)]
+    pub fn ts_mutant_view_no_settle_mut(&mut self) -> &mut bool {
+        &mut self.mutant_view_no_settle
+    }
+
+    #[doc(hidden)]
+    pub fn ts_replay_fault(&self) -> &Option<(crate::workbook::ApplyStep, bool)> {
+        &self.replay_fault
+    }
+    #[doc(hidden)]
+    pub fn ts_replay_fault_mut(&mut self) -> &mut Option<(crate::workbook::ApplyStep, bool)> {
+        &mut self.replay_fault
+    }
+
+    #[doc(hidden)]
+    pub fn ts_save_fault(&self) -> &Option<(commit::SaveStep, bool)> {
+        &self.save_fault
+    }
+    #[doc(hidden)]
+    pub fn ts_save_fault_mut(&mut self) -> &mut Option<(commit::SaveStep, bool)> {
+        &mut self.save_fault
+    }
+
+    #[doc(hidden)]
+    pub fn ts_splice_fault_after_first(&self) -> &Option<(crate::workbook::ApplyStep, bool)> {
+        &self.splice_fault_after_first
+    }
+    #[doc(hidden)]
+    pub fn ts_splice_fault_after_first_mut(&mut self) -> &mut Option<(crate::workbook::ApplyStep, bool)> {
+        &mut self.splice_fault_after_first
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Journal {
+    #[doc(hidden)]
+    pub fn ts_calls(&self) -> &std::collections::BTreeMap<u64, u64> {
+        &self.calls
+    }
+    #[doc(hidden)]
+    pub fn ts_calls_mut(&mut self) -> &mut std::collections::BTreeMap<u64, u64> {
+        &mut self.calls
+    }
+
+    #[doc(hidden)]
+    pub fn ts_open_call(&self) -> &Option<Mark> {
+        &self.open_call
+    }
+    #[doc(hidden)]
+    pub fn ts_open_call_mut(&mut self) -> &mut Option<Mark> {
+        &mut self.open_call
     }
 }

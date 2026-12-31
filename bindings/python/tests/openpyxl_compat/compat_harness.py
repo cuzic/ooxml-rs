@@ -55,3 +55,40 @@ def norm(v):
 def record(label, value):
     with open(os.environ["RECORD"], "a", encoding="utf-8") as f:
         f.write(json.dumps([label, norm(value)]) + "\n")
+
+
+# ADR-0039 M3 IM: tiny valid pictures for the image cases (no Pillow on the compat side)
+def make_png(w, h, ppm=None):
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    raw = b"".join(b"\x00" + b"\x80\x40\x20" * w for _ in range(h))
+    phys = chunk(b"pHYs", struct.pack(">IIB", ppm, ppm, 1)) if ppm else b""
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + phys
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def make_jpeg(w, h):  # headers only (JFIF 72 dpi, one baseline component): enough to open and to store
+    import struct
+
+    return (b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x01\x00\x48\x00\x48\x00\x00"
+            + b"\xff\xc0\x00\x0b\x08" + struct.pack(">HH", h, w) + b"\x01\x01\x11\x00"
+            + b"\xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00\x00\xff\xd9")
+
+
+def make_gif(w, h):
+    import struct
+
+    return (b"GIF89a" + struct.pack("<HH", w, h) + b"\x00\x00\x00" + b"\x2c\x00\x00\x00\x00" + struct.pack("<HH", w, h)
+            + b"\x00\x02\x02\x44\x01\x00\x3b")
+
+
+def make_bmp(w, h):
+    import struct
+
+    row = (b"\x10\x20\x30" * w).ljust((w * 3 + 3) // 4 * 4, b"\x00")
+    pix = row * h
+    return (b"BM" + struct.pack("<IHHI", 54 + len(pix), 0, 0, 54) + struct.pack("<IiiHHIIiiII", 40, w, h, 1, 24, 0, len(pix), 2835, 2835, 0, 0) + pix)

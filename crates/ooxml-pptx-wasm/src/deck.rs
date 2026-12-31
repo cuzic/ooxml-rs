@@ -1,10 +1,10 @@
 use crate::plan::*;
-use ooxml_core::EnumType;
+use ooxml_core::{ElementSpec, EnumType, RawNode};
 use ooxml_pptx::{
-    AutofitSpec, FontRef, FormatChange::Set, Insets, LayoutRef, LineEnd, LineSpec, LinkEvent,
-    LinkSpec, LinkTarget, NewOptions, Presentation, Rect, RunFill, RunFormat, ShadowKind, ShadowSpec,
-    ShapeFill, ShapeRef, SlideBackground, SlideMut, TabStop, TextStyleKind, ThemeColor,
-    ThemeColorSlot,
+    AutofitSpec, Edge, FontRef, FormatChange::Set, Insets, LayoutRef, Line as TableLine, LineEnd,
+    LineSpec, LinkEvent, LinkSpec, LinkTarget, NewOptions, Presentation, Rect, RunFill, RunFormat,
+    ShadowKind, ShadowSpec, ShapeFill, ShapeMut, ShapeRef, Side, SlideBackground, SlideMut, TabStop,
+    TextBodyMut, TextStyleKind, ThemeColor, ThemeColorSlot, LayoutMut, PlaceholderKind,
 };
 use std::collections::HashMap;
 use ooxml_schema::pml::PlaceholderShape;
@@ -31,12 +31,16 @@ pub struct Dimensions {
 pub struct Master {
     pub part: String,
     pub layouts: Vec<LayoutInfo>,
+    #[serde(rename = "placeholderIndices")]
+    pub placeholder_indices: Vec<u32>,
 }
 
 #[derive(Serialize)]
 pub struct LayoutInfo {
     pub part: String,
     pub name: String,
+    /// `p:sldLayout@type`; absent when the layout has none.
+    pub r#type: Option<String>,
     pub placeholders: Vec<PlaceholderInfo>,
     #[serde(skip)]
     layout: LayoutRef,
@@ -89,12 +93,28 @@ fn part(name: &str) -> String {
     format!("/{}", name.trim_start_matches('/'))
 }
 
+// Match ADR-0036 even for placeholders outside the direct shape list.
+fn master_indices(root: &RawNode) -> Vec<u32> {
+    let mut indices = Vec::new();
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if node.is(PlaceholderShape::QNAME)
+            && let Some(idx) = node.attr(PlaceholderShape::ATTR_IDX).and_then(|v| v.parse().ok())
+        {
+            indices.push(idx);
+        }
+        pending.extend(node.elements());
+    }
+    indices
+}
+
 fn facts(pres: &mut Presentation, sha256: String) -> Result<DeckInfo> {
     let layouts = pres.layouts().at("/base")?;
     let deck = pres.deck().at("/base")?;
     let (cx, cy) = deck.slide_size().ok_or_else(|| error("UnsupportedContent", "/base", "missing slide size"))?;
     let mut masters: Vec<_> = deck.masters().iter().map(|m| Master {
         part: part(m.part().part_name()), layouts: vec![],
+        placeholder_indices: master_indices(m.part().root()),
     }).collect();
     let sheets = deck.layouts();
     for layout in layouts {
@@ -106,7 +126,8 @@ fn facts(pres: &mut Presentation, sha256: String) -> Result<DeckInfo> {
         let placeholders = sheet.shapes().iter().filter_map(|s| placeholder(s).transpose())
             .collect::<ooxml_pptx::Result<_>>().at("/base")?;
         master.layouts.push(LayoutInfo {
-            part: part(&layout.part), name: layout.name.clone().unwrap_or_default(), placeholders, layout,
+            part: part(&layout.part), name: layout.name.clone().unwrap_or_default(),
+            r#type: layout.layout_type.clone(), placeholders, layout,
         });
     }
     let sections = deck.sections().into_iter().flat_map(|s| s.sections).map(|s| Section {
@@ -118,6 +139,11 @@ fn facts(pres: &mut Presentation, sha256: String) -> Result<DeckInfo> {
 /// Read the deck facts against which a version 1 plan is resolved.
 pub fn inspect(bytes: &[u8]) -> Result<DeckInfo> {
     facts(&mut Presentation::from_bytes(bytes.to_vec()).at("/base")?, digest(bytes))
+}
+
+enum Canvas<'a, 'b> {
+    Slide(&'a mut SlideMut<'b>),
+    Layout(&'a mut LayoutMut<'b>),
 }
 
 impl Placeholder {
@@ -151,9 +177,54 @@ impl Link {
 }
 
 impl Shape {
-    fn validate(&self, layout: &LayoutInfo, used: &mut [bool], total: usize, path: &str) -> Result<()> {
+    fn validate_shadow(&self, path: &str) -> Result<()> {
+        if let Some(shadow) = &self.shadow {
+            let (kind, body) = match shadow {
+                Shadow::Outer(body) => ("outer", body),
+                Shadow::Inner(body) => ("inner", body),
+            };
+            body.color.spec(&format!("{path}/shadow/{kind}/color"))?;
+        }
+        Ok(())
+    }
+
+    fn validate_picture(&self, media: usize, total: usize, path: &str) -> Result<()> {
+        let absent = [
+            ("placeholder", self.placeholder.is_some()), ("geometry", self.geometry.is_some()),
+            ("textBox", self.text_box.is_some()), ("fill", self.fill.is_some()), ("line", self.line.is_some()),
+            ("paragraphs", !self.paragraphs.is_empty()),
+            ("body", self.body.anchor.is_some() || self.body.insets.is_some() || self.body.wrap.is_some() || self.body.autofit.is_some()),
+        ];
+        for (field, present) in absent {
+            if present {
+                return Err(invalid(&format!("{path}/{field}"), "not allowed on a picture"));
+            }
+        }
+        if self.rect.is_none() {
+            return Err(invalid(&format!("{path}/rect"), "required on a picture"));
+        }
+        match self.media {
+            None => return Err(invalid(&format!("{path}/media"), "required on a picture")),
+            Some(m) if m >= media => return Err(invalid(&format!("{path}/media"), "media index out of range")),
+            _ => {}
+        }
+        if let Some(link) = &self.link {
+            link.check(total, &format!("{path}/link"))?;
+        }
+        self.validate_shadow(path)
+    }
+
+    fn validate(&self, placeholders: &[PlaceholderInfo], used: &mut [bool], media: usize, total: usize, path: &str) -> Result<()> {
+        if self.kind == "picture" {
+            return self.validate_picture(media, total, path);
+        }
         if self.kind != "shape" {
-            return Err(invalid(&format!("{path}/kind"), "expected shape"));
+            return Err(invalid(&format!("{path}/kind"), "expected shape or picture"));
+        }
+        for (field, present) in [("media", self.media.is_some()), ("altText", self.alt_text.is_some())] {
+            if present {
+                return Err(invalid(&format!("{path}/{field}"), "only allowed on a picture"));
+            }
         }
         let fields = [
             ("rect", self.rect.is_some()), ("geometry", self.geometry.is_some()),
@@ -171,7 +242,7 @@ impl Shape {
             if ph.r#type.is_none() && ph.idx.is_none() {
                 return Err(invalid(&p, "expected type or idx"));
             }
-            let mut matches = layout.placeholders.iter().enumerate().filter(|(_, info)| ph.matches(info));
+            let mut matches = placeholders.iter().enumerate().filter(|(_, info)| ph.matches(info));
             let Some((index, info)) = matches.next() else {
                 return Err(error("PlaceholderNotFound", &p, "no matching layout placeholder"));
             };
@@ -210,42 +281,22 @@ impl Shape {
                 }
             }
         }
-        if let Some(shadow) = &self.shadow {
-            let (kind, body) = match shadow {
-                Shadow::Outer(body) => ("outer", body),
-                Shadow::Inner(body) => ("inner", body),
-            };
-            body.color.spec(&format!("{path}/shadow/{kind}/color"))?;
+        self.validate_shadow(path)?;
+        validate_paragraphs(&self.paragraphs, total, path)
+    }
+
+    fn apply_frame(&self, shape: &mut ShapeMut<'_>, path: &str) -> Result<()> {
+        if let Some(name) = &self.name {
+            shape.set_name(name).at(&format!("{path}/name"))?;
         }
-        for (i, para) in self.paragraphs.iter().enumerate() {
-            let p = format!("{path}/paragraphs/{i}");
-            if let Some(b) = &para.bullet {
-                b.spec(&format!("{p}/bullet"))?;
-            }
-            if let Some(s) = &para.line_spacing {
-                s.spacing(&format!("{p}/lineSpacing"))?;
-            }
-            if let Some(s) = &para.space_before {
-                s.spacing(&format!("{p}/spaceBefore"))?;
-            }
-            if let Some(s) = &para.space_after {
-                s.spacing(&format!("{p}/spaceAfter"))?;
-            }
-            if let Some(stops) = &para.tab_stops
-                && stops.len() > 32 {
-                return Err(error("ValueOutOfRange", &format!("{p}/tabStops"), "at most 32 tab stops"));
-            }
-            for (j, run) in para.runs.iter().enumerate() {
-                if run.text.contains(['\r', '\n']) {
-                    return Err(invalid(&format!("{p}/runs/{j}/text"), "line break in run"));
-                }
-                if let Some(c) = &run.color {
-                    c.spec(&format!("{p}/runs/{j}/color"))?;
-                }
-                if let Some(link) = &run.link {
-                    link.check(total, &format!("{path}/paragraphs/{i}/runs/{j}/link"))?;
-                }
-            }
+        if let Some(rot) = self.rot {
+            shape.set_rotation(rot.0 as i32).at(&format!("{path}/rot"))?;
+        }
+        if let Some(flip) = self.flip_h {
+            shape.set_flip_h(flip).at(&format!("{path}/flipH"))?;
+        }
+        if let Some(flip) = self.flip_v {
+            shape.set_flip_v(flip).at(&format!("{path}/flipV"))?;
         }
         Ok(())
     }
@@ -268,9 +319,51 @@ impl Shape {
         Ok(())
     }
 
-    fn apply(&self, slide: &mut SlideMut<'_>, targets: &HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
+    fn apply_shadow(&self, shape: &mut ShapeMut<'_>, path: &str) -> Result<()> {
+        if let Some(shadow) = &self.shadow {
+            let (kind, body) = match shadow {
+                Shadow::Outer(body) => (ShadowKind::Outer, body),
+                Shadow::Inner(body) => (ShadowKind::Inner, body),
+            };
+            let name = match kind {
+                ShadowKind::Outer => "outer",
+                ShadowKind::Inner => "inner",
+            };
+            shape.set_shadow(Some(&ShadowSpec {
+                kind, blur: body.blur.0, distance: body.distance.0,
+                direction: body.direction.0 as i32,
+                color: body.color.spec(&format!("{path}/shadow/{name}/color"))?,
+                alpha: Some(body.alpha.0 as i32),
+            })).at(&format!("{path}/shadow/{name}"))?;
+        }
+        Ok(())
+    }
+
+    fn apply_picture(&self, slide: &mut Canvas<'_, '_>, media: &[&[u8]], targets: &HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
+        let r = self.rect.as_ref().expect("validated rectangle");
+        let rect = Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 };
+        let bytes = media[self.media.expect("validated media")];
+        let mut pic = match slide { Canvas::Slide(s) => s.add_picture(rect, bytes), Canvas::Layout(l) => l.add_picture(rect, bytes) }.at(&format!("{path}/media"))?;
+        self.apply_frame(&mut pic, path)?;
+        // PptxGenJS v4.0.1 src/gen-xml.ts:559 writes `altText || image` into descr; the
+        // JS side supplies that fallback, so Rust writes the plan value as given.
+        if let Some(text) = &self.alt_text {
+            pic.set_alt_text(Some(text)).at(&format!("{path}/altText"))?;
+        }
+        if let Some(link) = &self.link {
+            let p = format!("{path}/link");
+            pic.set_action(LinkEvent::Click, Some(&link.spec(targets, &p, false)?)).at(&p)?;
+        }
+        self.apply_shadow(&mut pic, path)
+    }
+
+    fn apply(&self, slide: &mut Canvas<'_, '_>, media: &[&[u8]], targets: &HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
+        if self.kind == "picture" {
+            return self.apply_picture(slide, media, targets, path);
+        }
         let mut shape = if let Some(ph) = &self.placeholder {
             let p = format!("{path}/placeholder");
+            let Canvas::Slide(slide) = slide else { return Err(invalid(&p, "layout object cannot target a placeholder")) };
             let mut found = None;
             for s in slide.as_slide().placeholders() {
                 if placeholder(&s).at(&p)?.is_some_and(|info| ph.matches(&info)) {
@@ -285,25 +378,14 @@ impl Shape {
             let rect = Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 };
             let preset = self.geometry.as_ref().expect("validated geometry").preset.0;
             if self.text_box == Some(true) {
-                let mut shape = slide.add_text_box(rect, "").at(path)?;
+                let mut shape = match slide { Canvas::Slide(s) => s.add_text_box(rect, ""), Canvas::Layout(l) => l.add_text_box(rect, "") }.at(path)?;
                 shape.set_preset(preset).at(&format!("{path}/geometry"))?;
                 shape
             } else {
-                slide.add_shape(rect, preset).at(path)?
+                match slide { Canvas::Slide(s) => s.add_shape(rect, preset), Canvas::Layout(l) => l.add_shape(rect, preset) }.at(path)?
             }
         };
-        if let Some(name) = &self.name {
-            shape.set_name(name).at(&format!("{path}/name"))?;
-        }
-        if let Some(rot) = self.rot {
-            shape.set_rotation(rot.0 as i32).at(&format!("{path}/rot"))?;
-        }
-        if let Some(flip) = self.flip_h {
-            shape.set_flip_h(flip).at(&format!("{path}/flipH"))?;
-        }
-        if let Some(flip) = self.flip_v {
-            shape.set_flip_v(flip).at(&format!("{path}/flipV"))?;
-        }
+        self.apply_frame(&mut shape, path)?;
         if let Some(adj) = self.geometry.as_ref().and_then(|g| g.adj.as_ref()) {
             for (i, (name, value)) in adj.iter().enumerate() {
                 shape.set_adjustment(name, *value).at(&format!("{path}/geometry/adj/{i}"))?;
@@ -330,22 +412,7 @@ impl Shape {
             let spec = link.spec(targets, &p, false)?;
             shape.set_action(LinkEvent::Click, Some(&spec)).at(&p)?;
         }
-        if let Some(shadow) = &self.shadow {
-            let (kind, body) = match shadow {
-                Shadow::Outer(body) => (ShadowKind::Outer, body),
-                Shadow::Inner(body) => (ShadowKind::Inner, body),
-            };
-            let name = match kind {
-                ShadowKind::Outer => "outer",
-                ShadowKind::Inner => "inner",
-            };
-            shape.set_shadow(Some(&ShadowSpec {
-                kind, blur: body.blur.0, distance: body.distance.0,
-                direction: body.direction.0 as i32,
-                color: body.color.spec(&format!("{path}/shadow/{name}/color"))?,
-                alpha: Some(body.alpha.0 as i32),
-            })).at(&format!("{path}/shadow/{name}"))?;
-        }
+        self.apply_shadow(&mut shape, path)?;
         let mut body = shape.text_body_mut().at(path)?;
         if let Some(anchor) = self.body.anchor {
             body.set_anchor(Some(anchor.0)).at(&format!("{path}/body/anchor"))?;
@@ -364,72 +431,257 @@ impl Shape {
                 Fit::Shape => AutofitSpec::Shape,
             })).at(&format!("{path}/body/autofit"))?;
         }
-        for (i, para) in self.paragraphs.iter().enumerate() {
-            let p = format!("{path}/paragraphs/{i}");
-            let mut out = if i == 0 { body.paragraph_mut(0) } else { body.add_paragraph("") }.at(&p)?;
-            while out.run_count().at(&p)? > 0 {
-                out.remove_run(0).at(&p)?;
+        write_paragraphs(&mut body, &self.paragraphs, targets, path)
+    }
+}
+
+/// Two sides of one shared table edge hold the same line: both none, or
+/// the same width and colour. `set_border` couples both sides (ADR-0013
+/// §3) while upstream keeps each cell's edges independent, so a plan whose
+/// shared edges differ is refused rather than resolved by dropping a value.
+fn same_border(a: &Option<BorderLine>, b: &Option<BorderLine>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => {
+            x.w.0 == y.w.0
+                && match (&x.solid.rgb, &y.solid.rgb, x.solid.scheme, y.solid.scheme) {
+                    (Some(r), Some(s), None, None) => r.eq_ignore_ascii_case(s),
+                    (None, None, Some(p), Some(q)) => p.0 == q.0,
+                    _ => false,
+                }
+                && x.solid.alpha.is_none()
+                && y.solid.alpha.is_none()
+        }
+        _ => false,
+    }
+}
+
+/// Paragraph and run checks shared by shapes and table cells.
+fn validate_paragraphs(paragraphs: &[Paragraph], total: usize, path: &str) -> Result<()> {
+    for (i, para) in paragraphs.iter().enumerate() {
+        let p = format!("{path}/paragraphs/{i}");
+        if let Some(b) = &para.bullet {
+            b.spec(&format!("{p}/bullet"))?;
+        }
+        if let Some(s) = &para.line_spacing {
+            s.spacing(&format!("{p}/lineSpacing"))?;
+        }
+        if let Some(s) = &para.space_before {
+            s.spacing(&format!("{p}/spaceBefore"))?;
+        }
+        if let Some(s) = &para.space_after {
+            s.spacing(&format!("{p}/spaceAfter"))?;
+        }
+        if let Some(stops) = &para.tab_stops
+            && stops.len() > 32 {
+            return Err(error("ValueOutOfRange", &format!("{p}/tabStops"), "at most 32 tab stops"));
+        }
+        for (j, run) in para.runs.iter().enumerate() {
+            if run.text.contains(['\r', '\n']) {
+                return Err(invalid(&format!("{p}/runs/{j}/text"), "line break in run"));
             }
-            if let Some(a) = para.align {
-                out.align(a.0).at(&format!("{p}/align"))?;
+            if let Some(c) = &run.color {
+                c.spec(&format!("{p}/runs/{j}/color"))?;
             }
-            if let Some(l) = para.level {
-                out.level(l.0 as i32).at(&format!("{p}/level"))?;
+            if let Some(link) = &run.link {
+                link.check(total, &format!("{p}/runs/{j}/link"))?;
             }
-            if let Some(s) = &para.line_spacing {
-                out.line_spacing(s.spacing(&format!("{p}/lineSpacing"))?).at(&format!("{p}/lineSpacing"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Paragraph and run writes shared by shapes and table cells.
+fn write_paragraphs(body: &mut TextBodyMut<'_>, paragraphs: &[Paragraph], targets: &HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
+    for (i, para) in paragraphs.iter().enumerate() {
+        let p = format!("{path}/paragraphs/{i}");
+        let mut out = if i == 0 { body.paragraph_mut(0) } else { body.add_paragraph("") }.at(&p)?;
+        while out.run_count().at(&p)? > 0 {
+            out.remove_run(0).at(&p)?;
+        }
+        if let Some(a) = para.align {
+            out.align(a.0).at(&format!("{p}/align"))?;
+        }
+        if let Some(l) = para.level {
+            out.level(l.0 as i32).at(&format!("{p}/level"))?;
+        }
+        if let Some(s) = &para.line_spacing {
+            out.line_spacing(s.spacing(&format!("{p}/lineSpacing"))?).at(&format!("{p}/lineSpacing"))?;
+        }
+        if let Some(s) = &para.space_before {
+            out.space_before(s.spacing(&format!("{p}/spaceBefore"))?).at(&format!("{p}/spaceBefore"))?;
+        }
+        if let Some(s) = &para.space_after {
+            out.space_after(s.spacing(&format!("{p}/spaceAfter"))?).at(&format!("{p}/spaceAfter"))?;
+        }
+        if let Some(stops) = &para.tab_stops {
+            let stops: Vec<TabStop> = stops.iter()
+                .map(|s| TabStop { position: s.pos.0 as i32, alignment: s.algn.0 })
+                .collect();
+            out.tab_stops(&stops).at(&format!("{p}/tabStops"))?;
+        }
+        if let Some(b) = &para.bullet {
+            out.bullet(b.spec(&format!("{p}/bullet"))?).at(&format!("{p}/bullet"))?;
+        }
+        if let Some(m) = para.mar_l {
+            out.margin_left(m.0 as i32).at(&format!("{p}/marL"))?;
+        }
+        if let Some(v) = para.indent {
+            out.indent(v.0 as i32).at(&format!("{p}/indent"))?;
+        }
+        for (j, run) in para.runs.iter().enumerate() {
+            let r = format!("{p}/runs/{j}");
+            out.add_run(&run.text).at(&format!("{r}/text"))?;
+            let color = run.color.as_ref().map(|c| c.spec(&r)).transpose()?;
+            out.run_mut(j).at(&r)?.format(&RunFormat {
+                size: run.sz.map(|v| Set(v.0 as i32)),
+                bold: run.b.map(Set), italic: run.i.map(Set), underline: run.u.map(|v| Set(v.0)),
+                latin: run.font.clone().map(|s| Set(FontRef::Typeface(s))),
+                fill: color.map(|c| Set(RunFill::Solid(c))),
+                ..RunFormat::default()
+            }).at(&r)?;
+            if let Some(link) = &run.link {
+                let p = format!("{r}/link");
+                let spec = link.spec(targets, &p, true)?;
+                out.run_mut(j).at(&r)?.set_link(LinkEvent::Click, Some(&spec)).at(&p)?;
             }
-            if let Some(s) = &para.space_before {
-                out.space_before(s.spacing(&format!("{p}/spaceBefore"))?).at(&format!("{p}/spaceBefore"))?;
+        }
+    }
+    Ok(())
+}
+
+impl Table {
+    fn validate(&self, total: usize, path: &str) -> Result<()> {
+        if self.kind != "table" {
+            return Err(invalid(&format!("{path}/kind"), "expected table"));
+        }
+        if self.rows.is_empty() {
+            return Err(invalid(&format!("{path}/rows"), "expected one row"));
+        }
+        if self.rows.len() != 1 {
+            return Err(error("UnsupportedInUnit", &format!("{path}/rows"), "multi-row tables arrive in M2"));
+        }
+        let cells = &self.rows[0].cells;
+        if cells.is_empty() {
+            return Err(invalid(&format!("{path}/rows/0/cells"), "expected at least one cell"));
+        }
+        if self.grid.len() != cells.len() {
+            return Err(invalid(&format!("{path}/grid"), "grid length differs from cell count"));
+        }
+        if self.row_heights.len() != self.rows.len() {
+            return Err(invalid(&format!("{path}/rowHeights"), "rowHeights length differs from row count"));
+        }
+        for (c, cell) in cells.iter().enumerate() {
+            let cp = format!("{path}/rows/0/cells/{c}");
+            validate_paragraphs(&cell.paragraphs, total, &cp)?;
+            // Link targets are resolved for shapes only.
+            if cell.paragraphs.iter().flat_map(|p| &p.runs).any(|r| r.link.is_some()) {
+                return Err(error("UnsupportedInUnit", &format!("{cp}/paragraphs"), "links in table cells arrive in M2"));
             }
-            if let Some(s) = &para.space_after {
-                out.space_after(s.spacing(&format!("{p}/spaceAfter"))?).at(&format!("{p}/spaceAfter"))?;
-            }
-            if let Some(stops) = &para.tab_stops {
-                let stops: Vec<TabStop> = stops.iter()
-                    .map(|s| TabStop { position: s.pos.0 as i32, alignment: s.algn.0 })
-                    .collect();
-                out.tab_stops(&stops).at(&format!("{p}/tabStops"))?;
-            }
-            if let Some(b) = &para.bullet {
-                out.bullet(b.spec(&format!("{p}/bullet"))?).at(&format!("{p}/bullet"))?;
-            }
-            if let Some(m) = para.mar_l {
-                out.margin_left(m.0 as i32).at(&format!("{p}/marL"))?;
-            }
-            if let Some(v) = para.indent {
-                out.indent(v.0 as i32).at(&format!("{p}/indent"))?;
-            }
-            for (j, run) in para.runs.iter().enumerate() {
-                let r = format!("{p}/runs/{j}");
-                out.add_run(&run.text).at(&format!("{r}/text"))?;
-                let color = run.color.as_ref().map(|c| c.spec(&r)).transpose()?;
-                out.run_mut(j).at(&r)?.format(&RunFormat {
-                    size: run.sz.map(|v| Set(v.0 as i32)),
-                    bold: run.b.map(Set), italic: run.i.map(Set), underline: run.u.map(|v| Set(v.0)),
-                    latin: run.font.clone().map(|s| Set(FontRef::Typeface(s))),
-                    fill: color.map(|c| Set(RunFill::Solid(c))),
-                    ..RunFormat::default()
-                }).at(&r)?;
-                if let Some(link) = &run.link {
-                    let p = format!("{r}/link");
-                    let spec = link.spec(targets, &p, true)?;
-                    out.run_mut(j).at(&r)?.set_link(LinkEvent::Click, Some(&spec)).at(&p)?;
+            for (side, line) in [("left", &cell.borders.left), ("top", &cell.borders.top),
+                ("right", &cell.borders.right), ("bottom", &cell.borders.bottom)] {
+                if let Some(l) = line {
+                    l.line(&format!("{cp}/borders/{side}"))?;
                 }
             }
+        }
+        for c in 0..cells.len().saturating_sub(1) {
+            let next = c + 1;
+            if !same_border(&cells[c].borders.right, &cells[next].borders.left) {
+                return Err(invalid(
+                    &format!("{path}/rows/0/cells/{next}/borders/left"),
+                    "shared edge differs from neighbour cell",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn apply(&self, slide: &mut SlideMut<'_>, path: &str) -> Result<()> {
+        let r = &self.rect;
+        let rect = Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 };
+        let mut shape = slide.add_table(rect, 1, self.rows[0].cells.len()).at(path)?;
+        {
+            let mut table = shape.table_mut().at(path)?;
+            for (c, w) in self.grid.iter().enumerate() {
+                table.set_column_width(c, w.0).at(&format!("{path}/grid/{c}"))?;
+            }
+            table.set_row_height(0, self.row_heights[0].0).at(&format!("{path}/rowHeights/0"))?;
+        }
+        // The size edits move the frame to the grid total, but the heading
+        // table's frame differs from its grid, so restore the plan frame.
+        shape.set_rect(rect).at(&format!("{path}/rect"))?;
+        let ncells = self.rows[0].cells.len();
+        for (c, cell) in self.rows[0].cells.iter().enumerate() {
+            let cp = format!("{path}/rows/0/cells/{c}");
+            write_paragraphs(&mut shape.table_cell_mut(0, c).at(&cp)?, &cell.paragraphs, &HashMap::new(), &cp)?;
+            let mut table = shape.table_mut().at(&cp)?;
+            for (side, value) in [(Side::Left, cell.margins[0].0), (Side::Top, cell.margins[1].0),
+                (Side::Right, cell.margins[2].0), (Side::Bottom, cell.margins[3].0)] {
+                table.set_margin(0, c, side, Some(value)).at(&format!("{cp}/margins"))?;
+            }
+            // Top, bottom and the outer vertical edges are unshared in a
+            // one-row table, so they are written per cell. Each shared
+            // vertical edge is written once below: set_border couples both
+            // sides (ADR-0013 §3), so writing it from both cells would write
+            // the same line twice.
+            let mut edges = vec![("top", Edge::Top, &cell.borders.top),
+                ("bottom", Edge::Bottom, &cell.borders.bottom)];
+            if c == 0 {
+                edges.push(("left", Edge::Left, &cell.borders.left));
+            }
+            if c + 1 == ncells {
+                edges.push(("right", Edge::Right, &cell.borders.right));
+            }
+            for (name, edge, line) in edges {
+                let bp = format!("{cp}/borders/{name}");
+                let line = match line {
+                    None => TableLine::None,
+                    Some(l) => l.line(&bp)?,
+                };
+                table.set_border(0, c, edge, &line).at(&bp)?;
+            }
+        }
+        // Validation refused differing shared edges, so both sides hold the
+        // same line and one coupled write covers the edge (see the M1 unit 11
+        // note for the missing independent-edge API).
+        for c in 0..ncells.saturating_sub(1) {
+            let bp = format!("{path}/rows/0/cells/{c}/borders/right");
+            let line = match &self.rows[0].cells[c].borders.right {
+                None => TableLine::None,
+                Some(l) => l.line(&bp)?,
+            };
+            shape.table_mut().at(&bp)?.set_border(0, c, Edge::Right, &line).at(&bp)?;
         }
         Ok(())
     }
 }
 
-/// The plan index of the new section a slide joins (`None`: outside
-/// every section). ADR-0037 §4b keeps ADR-0012 §5's invariant on blank
-/// decks: slides outside sections form a leading run (they land in the
-/// implicit `Default Section` once sections exist), and sectioned slides
-/// address non-decreasing plan indices, so no slide is ever reordered.
-fn section_of(plan: &Plan, slide: &Slide, index: usize) -> Result<Option<usize>> {
+/// Where a slide goes among sections (ADR-0037 §4b).
+enum Join {
+    /// Outside every section.
+    Outside,
+    /// The deck's last existing section (loaded decks only).
+    Last,
+    /// The plan's new section with this index.
+    New(usize),
+}
+
+/// ADR-0037 §4b keeps ADR-0012 §5's invariant: slides outside sections form
+/// a leading run (they land in the implicit `Default Section` once sections
+/// exist), slides joining the last existing section come next, and
+/// sectioned new slides address non-decreasing plan indices, so no slide is
+/// ever reordered. `existing` is the deck's section list (empty on a blank
+/// deck).
+fn section_of(plan: &Plan, existing: &[Section], slide: &Slide, index: usize) -> Result<Join> {
     let path = format!("/slides/{index}/section");
-    let Some(sel) = &slide.section else { return Ok(None) };
+    let Some(sel) = &slide.section else {
+        // add_slide would silently append to the last existing section.
+        if !existing.is_empty() {
+            return Err(invalid(&path, "slide must join a section on a deck with sections"));
+        }
+        return Ok(Join::Outside);
+    };
     match (sel.new_index, sel.existing) {
         (Some(n), None) => {
             if sel.name.is_some() {
@@ -438,36 +690,132 @@ fn section_of(plan: &Plan, slide: &Slide, index: usize) -> Result<Option<usize>>
             if n >= plan.sections.len() {
                 return Err(invalid(&format!("{path}/new"), "new section index out of range"));
             }
-            Ok(Some(n))
+            Ok(Join::New(n))
         }
-        (None, Some(_)) => {
-            if sel.name.is_none() {
+        (None, Some(k)) => {
+            let Some(name) = &sel.name else {
                 return Err(invalid(&path, "existing section needs a name"));
+            };
+            let Some(last) = existing.len().checked_sub(1) else {
+                return Err(error("SectionMismatch", &format!("{path}/existing"), "deck has no existing sections"));
+            };
+            if k != last {
+                return Err(error("SectionMismatch", &format!("{path}/existing"), "only the last existing section can take new slides"));
             }
-            Err(error("SectionMismatch", &format!("{path}/existing"), "blank deck has no existing sections"))
+            if existing[k].name != *name {
+                return Err(error("SectionMismatch", &format!("{path}/name"), "section name differs from deck"));
+            }
+            Ok(Join::Last)
         }
         _ => Err(invalid(&path, "expected exactly one of new and existing")),
     }
 }
 
-fn resolve<'a>(info: &'a DeckInfo, total: usize, slide: &Slide, path: &str) -> Result<&'a LayoutRef> {
-    let e = &slide.layout.existing;
-    let mismatch = |field: &str| error("LayoutMismatch", &format!("{path}/layout/existing/{field}"), "layout reference differs from deck");
-    let master = info.masters.get(e.master).ok_or_else(|| mismatch("master"))?;
-    let layout = master.layouts.get(e.layout).ok_or_else(|| mismatch("layout"))?;
-    if layout.name != e.name { return Err(mismatch("name")); }
-    if layout.part != e.part { return Err(mismatch("part")); }
-    if let Some(Background::Solid(c)) = &slide.background {
-        c.spec(&format!("{path}/background/solid"))?;
+fn rectangle(r: &BoxRect) -> Rect {
+    Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 }
+}
+
+fn create_layouts(pres: &mut Presentation, defs: &[Definition], info: &DeckInfo, media: &[&[u8]], total: usize) -> Result<Vec<LayoutInfo>> {
+    if defs.is_empty() { return Ok(vec![]); }
+    let mut names: std::collections::HashSet<_> = info.masters.iter().flat_map(|m| &m.layouts).map(|l| &l.name).collect();
+    let mut parts = Vec::new();
+    for (i, def) in defs.iter().enumerate() {
+        let p = format!("/layouts/{i}");
+        if def.name.is_empty() || !names.insert(&def.name) {
+            return Err(invalid(&format!("{p}/name"), "expected unique non-empty layout name"));
+        }
+        let layout = pres.add_layout(0, &def.name).at(&format!("{p}/name"))?;
+        parts.push(part(&layout.part));
+        let mut out = pres.layout_mut(&layout).at(&p)?;
+        let b = format!("{p}/background");
+        if let Some(bg) = &def.background {
+            let fill = match bg {
+                Background::Solid(c) => SlideBackground::Solid(c.spec(&format!("{b}/solid"))?),
+                Background::Image(m) => SlideBackground::Picture(media.get(m.media)
+                    .ok_or_else(|| invalid(&format!("{b}/image/media"), "media index out of range"))?.to_vec()),
+            };
+            out.set_background(Some(fill)).at(&b)?;
+        }
+        for (j, obj) in def.objects.iter().enumerate() {
+            let q = format!("{p}/objects/{j}");
+            if obj.placeholder.is_some() { return Err(invalid(&format!("{q}/placeholder"), "fixed object required")); }
+            obj.validate(&[], &mut [], media.len(), total, &q)?;
+            obj.apply(&mut Canvas::Layout(&mut out), media, &HashMap::new(), &q)?;
+        }
+        let mut slots = std::collections::HashSet::new();
+        for (j, slot) in def.placeholders.iter().enumerate() {
+            let q = format!("{p}/placeholders/{j}");
+            if slot.name.is_empty() || !slots.insert(&slot.name) {
+                return Err(invalid(&format!("{q}/name"), "expected unique non-empty placeholder name"));
+            }
+            let kind = match slot.kind.as_str() {
+                "title" => PlaceholderKind::Title,
+                "body" => PlaceholderKind::Body,
+                "pic" => PlaceholderKind::Picture,
+                "chart" => PlaceholderKind::Chart,
+                "tbl" => PlaceholderKind::Table,
+                "media" => PlaceholderKind::Media,
+                _ => return Err(invalid(&format!("{q}/kind"), "unknown placeholder kind")),
+            };
+            out.add_placeholder(kind, rectangle(&slot.rect), Some(&slot.name), slot.prompt.as_deref()).at(&q)?;
+        }
+        if let Some(sn) = &def.slide_number {
+            let q = format!("{p}/slideNumber");
+            let shape = out.add_slide_number(rectangle(&sn.rect)).at(&q)?;
+            format_number(shape, sn, &q)?;
+        }
     }
-    if let Some(sn) = &slide.slide_number
+    // Read actual indices allocated against master 0, keeping existing indices frozen.
+    let mut added: HashMap<_, _> = facts(pres, String::new())?.masters.into_iter().take(1)
+        .flat_map(|m| m.layouts).map(|l| (l.part.clone(), l)).collect();
+    parts.iter().map(|p| added.remove(p).ok_or_else(|| invalid("/layouts", "missing new layout"))).collect()
+}
+
+fn resolve<'a>(info: &'a DeckInfo, defined: &'a [LayoutInfo], total: usize, media: usize, slide: &mut Slide, path: &str) -> Result<&'a LayoutRef> {
+    let layout = match &slide.layout {
+        Layout::Defined(i) => defined.get(*i).ok_or_else(|| invalid(&format!("{path}/layout/defined"), "layout index out of range"))?,
+        Layout::Existing(e) => {
+            let mismatch = |field: &str| error("LayoutMismatch", &format!("{path}/layout/existing/{field}"), "layout reference differs from deck");
+            let master = info.masters.get(e.master).ok_or_else(|| mismatch("master"))?;
+            let layout = master.layouts.get(e.layout).ok_or_else(|| mismatch("layout"))?;
+            if layout.name != e.name { return Err(mismatch("name")); }
+            if layout.part != e.part { return Err(mismatch("part")); }
+            layout
+        }
+    };
+    match &slide.background {
+        Some(Background::Solid(c)) => { c.spec(&format!("{path}/background/solid"))?; }
+        Some(Background::Image(m)) if m.media >= media =>
+            return Err(invalid(&format!("{path}/background/image/media"), "media index out of range")),
+        _ => {}
+    }
+    if let Some(Some(sn)) = &slide.slide_number
         && let Some(c) = &sn.run.color {
         c.spec(&format!("{path}/slideNumber/run/color"))?;
     }
     // Different selectors can identify the same layout placeholder.
     let mut used = vec![false; layout.placeholders.len()];
-    for (i, obj) in slide.objects.iter().enumerate() {
-        obj.validate(layout, &mut used, total, &format!("{path}/objects/{i}"))?;
+    for (i, obj) in slide.objects.iter_mut().enumerate() {
+        let op = format!("{path}/objects/{i}");
+        match obj.typed_mut(&op)? {
+            TypedObject::Shape(shape) => {
+                // add_slide regenerates shape names. Bind session names to the
+                // actual type/idx allocated by add_placeholder before cloning.
+                if let Some(ph) = &mut shape.placeholder
+                    && let Some(name) = ph.name.take() {
+                    let p = format!("{op}/placeholder/name");
+                    if !matches!(slide.layout, Layout::Defined(_)) || ph.r#type.is_some() || ph.idx.is_some() {
+                        return Err(invalid(&p, "name alone requires a defined layout"));
+                    }
+                    let slot = layout.placeholders.iter().find(|s| s.name == name && s.r#type != "sldNum")
+                        .ok_or_else(|| error("PlaceholderNotFound", &p, "unknown placeholder name"))?;
+                    ph.r#type = ooxml_schema::pml::PlaceholderValues::parse(&slot.r#type).map(Token);
+                    ph.idx = slot.idx;
+                }
+                shape.validate(&layout.placeholders, &mut used, media, total, &op)?;
+            }
+            TypedObject::Table(table) => table.validate(total, &op)?,
+        }
     }
     Ok(&layout.layout)
 }
@@ -475,7 +823,10 @@ fn resolve<'a>(info: &'a DeckInfo, total: usize, slide: &Slide, path: &str) -> R
 fn apply_slide_number(slide: &mut SlideMut<'_>, sn: &SlideNumber, path: &str) -> Result<()> {
     let r = &sn.rect;
     let rect = Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 };
-    let mut shape = slide.add_slide_number(Some(rect)).at(path)?;
+    format_number(slide.add_slide_number(Some(rect)).at(path)?, sn, path)
+}
+
+fn format_number(mut shape: ShapeMut<'_>, sn: &SlideNumber, path: &str) -> Result<()> {
     let mut body = shape.text_body_mut().at(path)?;
     if let Some(anchor) = sn.body.anchor {
         body.set_anchor(Some(anchor.0)).at(&format!("{path}/body/anchor"))?;
@@ -552,7 +903,37 @@ fn blank_defaults(pres: &mut Presentation) -> Result<()> {
 /// `compressed` selects the ZIP method for parts the build writes (`None`
 /// keeps `to_bytes()`); see ADR-0037 M1 unit 4.
 pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Result<Vec<u8>> {
-    let plan = parse(text)?;
+    build_with_media(base, text, compressed, &[])
+}
+
+/// The sum of the media lengths; `None` on overflow (wasm32 wraps at 4 GiB).
+fn checked_total(mut lens: impl Iterator<Item = usize>) -> Option<usize> {
+    lens.try_fold(0usize, usize::checked_add)
+}
+
+/// Splits the concatenated media buffer by the plan's `media` lengths and
+/// checks each item's magic number against its declared kind (ADR-0037 §2).
+fn split_media<'a>(plan: &Plan, blob: &'a [u8]) -> Result<Vec<&'a [u8]>> {
+    if checked_total(plan.media.iter().map(|m| m.len.0 as usize)) != Some(blob.len()) {
+        return Err(invalid("/media", "media lengths do not match the byte buffer"));
+    }
+    let mut rest = blob;
+    let mut items = Vec::with_capacity(plan.media.len());
+    for (i, m) in plan.media.iter().enumerate() {
+        let (item, tail) = rest.split_at(m.len.0 as usize);
+        if !m.kind.matches(item) {
+            return Err(error("MediaKindMismatch", &format!("/media/{i}/kind"), "bytes do not match the declared kind"));
+        }
+        items.push(item);
+        rest = tail;
+    }
+    Ok(items)
+}
+
+/// [`build`] with the plan's media: the items concatenated in plan order.
+pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool>, blob: &[u8]) -> Result<Vec<u8>> {
+    let mut plan = parse(text)?;
+    let media = split_media(&plan, blob)?;
     let created = timestamp(&plan.created).ok_or_else(|| invalid("/created", "expected UTC timestamp since 1970"))?;
     let slide_size = plan.presentation.slide_size.as_ref().map(|s| (s.cx.0, s.cy.0));
     let hash = base.map(digest);
@@ -584,33 +965,35 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
             }
         }
     }
-    // Sections on a loaded deck need the load unit (m1u13): name
-    // collisions, the last-existing-section rule and Default-N joins.
-    if base.is_some() {
-        if !plan.sections.is_empty() {
-            return Err(error("SectionsOnLoad", "/sections", "sections on a loaded deck are not supported yet"));
-        }
-        for (i, slide) in plan.slides.iter().enumerate() {
-            if slide.section.is_some() {
-                return Err(error("SectionsOnLoad", &format!("/slides/{i}/section"), "sections on a loaded deck are not supported yet"));
-            }
+    // A new section may not reuse an existing name (§4b); duplicates among
+    // new sections stay allowed, as on a blank deck.
+    for (k, section) in plan.sections.iter().enumerate() {
+        if info.sections.iter().any(|existing| existing.name == section.title) {
+            return Err(invalid(&format!("/sections/{k}/title"), "title equals an existing section name"));
         }
     }
-    let mut joined = false;
-    let mut floor = 0;
+    let (mut joined, mut floor, mut new_seen) = (false, 0, false);
+    let mut joins_last = vec![];
     for (i, slide) in plan.slides.iter().enumerate() {
-        match section_of(&plan, slide, i)? {
-            None if joined => return Err(invalid(&format!("/slides/{i}/section"), "slide after sectioned slides must join a section")),
-            None => {}
-            Some(n) => {
+        let join = section_of(&plan, &info.sections, slide, i)?;
+        // §4b: on a sectioned base every new slide starts in the last existing
+        // section; `add_section` then splits it, so new sections land at the end.
+        joins_last.push(!info.sections.is_empty() && !matches!(join, Join::Outside));
+        match join {
+            Join::Outside if joined => return Err(invalid(&format!("/slides/{i}/section"), "slide after sectioned slides must join a section")),
+            Join::Outside => {}
+            Join::Last if new_seen => return Err(invalid(&format!("/slides/{i}/section/existing"), "section order would reorder slides")),
+            Join::Last => joined = true,
+            Join::New(n) => {
                 if n < floor {
                     return Err(invalid(&format!("/slides/{i}/section/new"), "section order would reorder slides"));
                 }
-                (joined, floor) = (true, n);
+                (joined, floor, new_seen) = (true, n, true);
             }
         }
     }
-    let layouts = plan.slides.iter().enumerate().map(|(i, s)| resolve(&info, total, s, &format!("/slides/{i}")))
+    let defined = create_layouts(&mut pres, &plan.layouts, &info, &media, total)?;
+    let layouts = plan.slides.iter_mut().enumerate().map(|(i, s)| resolve(&info, &defined, total, media.len(), s, &format!("/slides/{i}")))
         .collect::<Result<Vec<_>>>()?;
 
     let props = plan.presentation.props;
@@ -643,7 +1026,7 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
     if let Some(bytes) = base {
         if assigned {
             pres.set_core_text_property("modified", &plan.created).at("/created")?;
-        } else if plan.slides.is_empty() && plan.presentation.rtl.is_none() {
+        } else if plan.layouts.is_empty() && plan.slides.is_empty() && plan.sections.is_empty() && plan.presentation.rtl.is_none() {
             return Ok(bytes.to_vec());
         }
     }
@@ -651,12 +1034,20 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
     // including forward references, resolve against the final deck.
     for (i, (slide, layout)) in plan.slides.iter().zip(layouts).enumerate() {
         let p = format!("/slides/{i}");
+        let index = pres.slide_count();
         pres.add_slide(layout, None).at(&p)?.set_hidden(slide.hidden).at(&format!("{p}/hidden"))?;
+        // add_slide follows the previous slide's section, which is not the
+        // last section when that one is empty (no-op when it already is).
+        if joins_last[i] {
+            pres.move_slide_to_section(index, info.sections.len() - 1).at(&format!("{p}/section"))?;
+        }
     }
     let mut targets = HashMap::new();
     for (i, slide) in plan.slides.iter().enumerate() {
         for (j, obj) in slide.objects.iter().enumerate() {
-            obj.resolve_targets(&mut pres, &mut targets, &format!("/slides/{i}/objects/{j}"))?;
+            if let TypedObject::Shape(shape) = obj.decoded() {
+                shape.resolve_targets(&mut pres, &mut targets, &format!("/slides/{i}/objects/{j}"))?;
+            }
         }
     }
     for (i, slide) in plan.slides.iter().enumerate() {
@@ -667,15 +1058,26 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
             pres.notes_mut_or_create(index).at(&n)?.body_mut().at(&n)?.set_text(notes).at(&n)?;
         }
         let mut out = pres.slide_mut(index).at(&p)?;
-        if let Some(Background::Solid(c)) = &slide.background {
-            let b = format!("{p}/background");
-            out.set_background(Some(SlideBackground::Solid(c.spec(&b)?))).at(&b)?;
+        let b = format!("{p}/background");
+        match &slide.background {
+            Some(Background::Solid(c)) => out.set_background(Some(SlideBackground::Solid(c.spec(&b)?))).at(&b)?,
+            Some(Background::Image(m)) => out.set_background(Some(SlideBackground::Picture(media[m.media].to_vec())))
+                .at(&format!("{b}/image/media"))?,
+            None => {}
         }
         for (j, obj) in slide.objects.iter().enumerate() {
-            obj.apply(&mut out, &targets, &format!("{p}/objects/{j}"))?;
+            let op = format!("{p}/objects/{j}");
+            match obj.decoded() {
+                TypedObject::Shape(shape) => shape.apply(&mut Canvas::Slide(&mut out), &media, &targets, &op)?,
+                TypedObject::Table(table) => table.apply(&mut out, &op)?,
+            }
         }
         // Upstream writes the slide number after every object (gen-xml.ts:698).
-        if let Some(sn) = &slide.slide_number {
+        let inherited = match slide.layout {
+            Layout::Defined(k) => plan.layouts[k].slide_number.as_ref(),
+            Layout::Existing(_) => None,
+        };
+        if let Some(sn) = slide.slide_number.as_ref().map_or(inherited, Option::as_ref) {
             apply_slide_number(&mut out, sn, &format!("{p}/slideNumber"))?;
         }
     }
@@ -683,7 +1085,10 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
     // first slide; empty sections (equal boundaries) stay empty. The
     // first call also gathers leading unsectioned slides into the
     // implicit `Default Section`, as `add_section` does.
-    let mut boundary = plan.slides.iter().filter(|s| s.section.is_none()).count();
+    // On a loaded deck the new slides start after the existing ones, and
+    // slides joining the last existing section precede the new sections.
+    let mut boundary = info.slide_count
+        + plan.slides.iter().filter(|s| !matches!(&s.section, Some(sel) if sel.new_index.is_some())).count();
     for (k, section) in plan.sections.iter().enumerate() {
         pres.add_section(&section.title, boundary).at(&format!("/sections/{k}"))?;
         boundary += plan.slides.iter()
@@ -692,5 +1097,14 @@ pub fn build(base: Option<&[u8]>, text: &str, compressed: Option<bool>) -> Resul
     match compressed {
         None => pres.to_bytes().at(""),
         Some(c) => pres.to_bytes_with_compression(c).at(""),
+    }
+}
+
+#[cfg(test)]
+mod media_total_tests {
+    #[test]
+    fn overflow_is_none() {
+        assert_eq!(super::checked_total([usize::MAX, 1].into_iter()), None);
+        assert_eq!(super::checked_total([1, 2].into_iter()), Some(3));
     }
 }

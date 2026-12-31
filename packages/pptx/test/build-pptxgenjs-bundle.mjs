@@ -21,7 +21,7 @@ await build({
       const blankDeckInfo = JSON.parse(inspect(build(null, JSON.stringify({
         version: 1, base: null, created: '2000-01-01T00:00:00Z', presentation: {}, slides: [],
       }))));
-      export default createPptxGenJS({ build, blankDeckInfo });
+      export default createPptxGenJS({ build, inspect, blankDeckInfo });
     `,
   },
   bundle: true,

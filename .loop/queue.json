@@ -1750,6 +1750,39 @@
       "state": "todo",
       "attempts": 0,
       "history": []
+    },
+    {
+      "id": "m1u18",
+      "spec": "docs/tasks/m1u18.md",
+      "depends_on": [
+        "m1u12"
+      ],
+      "targets": [
+        "muse",
+        "codex",
+        "sonnet"
+      ],
+      "verify": "cargo test -p ooxml-pptx-wasm -p ooxml-pptx --all-features && cargo clippy -p ooxml-pptx-wasm -p ooxml-pptx --all-targets --all-features -- -D warnings && cargo xtask codegen --check && node --test packages/pptx/test/pptxgenjs-*.test.mjs",
+      "protect": [
+        ".github/**",
+        "tools/**",
+        "packages/*/test/ci-*.sh",
+        "packages/pptx/test/browser-entry.test.mjs",
+        "packages/pptx/test/contract.test.mjs",
+        "packages/pptx/test/make-fixture.py"
+      ],
+      "allowed_paths": [
+        "crates/ooxml-pptx/src/**",
+        "crates/ooxml-pptx-wasm/**",
+        "packages/pptx/src/**",
+        "packages/pptx/test/**",
+        "docs/adr/0037-pptxgenjs-compatible-api.md",
+        "docs/adr/0012-*.md"
+      ],
+      "review": "codex",
+      "state": "todo",
+      "attempts": 0,
+      "history": []
     }
   ]
 }

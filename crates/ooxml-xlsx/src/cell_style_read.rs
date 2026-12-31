@@ -89,7 +89,7 @@ fn group<T>(value: Option<T>) -> GroupRead<T> {
     value.map_or(GroupRead::NotExpressible, GroupRead::Value)
 }
 
-fn alignment_from_node(node: &RawNode) -> Option<Alignment> {
+pub(crate) fn alignment_from_node(node: &RawNode) -> Option<Alignment> {
     if node.elements().next().is_some() {
         return None;
     }
@@ -134,7 +134,7 @@ fn protection_from_node(node: &RawNode) -> Option<Protection> {
 }
 
 /// A boolean child element of a font: absent `None`, without `val` true.
-fn font_flag(font: &RawNode, local: &str) -> Option<bool> {
+pub(crate) fn font_flag(font: &RawNode, local: &str) -> Option<bool> {
     // the last repeat wins, as `read_font_with` and openpyxl
     let e = font.elements().filter(|e| e.name().local() == local).last()?;
     Some(e.attr(QName::new("", "val")).and_then(|v| ooxml_core::value::parse_bool(v.trim())).unwrap_or(true))
@@ -226,5 +226,44 @@ impl Worksheet<'_> {
             protection: group(protection),
             flags,
         })
+    }
+}
+
+// ADR-0039 N
+impl Worksheet<'_> {
+    /// The name of the `cellStyle` whose `xfId` is the `xfId` of the cell's `cellXfs` entry (the first
+    /// such name); a cell with no stored element reads `cellXfs[0]`. `None` when no `cellStyle` names it.
+    /// No index leaves this function.
+    pub fn cell_style_name(&mut self, row: u32, col: u32) -> Result<Option<String>> {
+        let index = self.effective_cell_style_index(row, col)?.unwrap_or(0);
+        let wb = &mut *self.wb;
+        let Some(part) = crate::registry::styles::styles_part(wb)? else { return Ok(None) };
+        let root = wb.pkg.xml_part(&part)?.root();
+        let table = |q: QName| root.elements().find(|n| n.is(q));
+        let Some(xf) = table(sml::CellFormats::QNAME).and_then(|t| t.elements().nth(index as usize)) else { return Ok(None) };
+        let xf_id = xf.attr(QName::new("", "xfId")).map_or(Some(0), |v| v.trim().parse::<u32>().ok());
+        Ok(xf_id.and_then(|want| {
+            table(sml::CellStyles::QNAME)?
+                .elements()
+                .filter(|e| e.is(sml::CellStyle::QNAME))
+                .find(|e| e.attr(QName::new("", "xfId")).and_then(|v| v.trim().parse::<u32>().ok()) == Some(want))
+                .and_then(|e| e.attr(QName::new("", "name")).map(str::to_owned))
+        }))
+    }
+}
+
+impl crate::Workbook {
+    /// The names in `cellStyles`, in table order.
+    pub fn named_style_names(&mut self) -> Result<Vec<String>> {
+        let wb = self;
+        let Some(part) = crate::registry::styles::styles_part(wb)? else { return Ok(Vec::new()) };
+        let root = wb.pkg.xml_part(&part)?.root();
+        Ok(root
+            .elements()
+            .find(|n| n.is(sml::CellStyles::QNAME))
+            .into_iter()
+            .flat_map(|t| t.elements().filter(|e| e.is(sml::CellStyle::QNAME)))
+            .filter_map(|e| e.attr(QName::new("", "name")).map(str::to_owned))
+            .collect())
     }
 }

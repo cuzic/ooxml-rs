@@ -10,6 +10,7 @@ use std::assert_matches;
 use common::*;
 use ooxml_core::Error as CoreError;
 use ooxml_docx::{
+    BatchStep,
     Document, Error, HyperlinkTarget, Operation, ParaRef, ParagraphSpec, Place, ReplaceOptions, RunPosition, RunRef,
     SectionBreak, StoryIndex,
 };
@@ -1225,4 +1226,100 @@ fn section_format_column_limits_and_number_content() {
     let xml = body_of(&doc);
     assert!(xml.contains(r#"w:num="65535""#));
     assert!(!xml.contains("<w:col "));
+}
+
+/// #859: the batch writes what append_paragraph + set_paragraph_style + format_paragraph +
+/// insert_runs write, one paragraph at a time.
+#[test]
+fn append_paragraphs_matches_one_by_one() {
+    let styles = story_xml("styles", r#"<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/></w:style>"#);
+    let pkg = package(&document_xml("<w:p><w:r><w:t>old</w:t></w:r></w:p>"), &[("styles", "styles.xml", &styles)]);
+    let mut items = vec![NewParagraph::default(), rich_paragraph(), rich_paragraph()];
+    items[1].style = Some("Quote".into());
+    items[2].format.keep_next = Prop::Set(true);
+    let mut batch = Document::from_bytes(pkg.clone()).unwrap();
+    assert_eq!(batch.append_paragraphs(&items).unwrap(), 1);
+    let mut single = Document::from_bytes(pkg).unwrap();
+    for item in &items {
+        let i = single.append_paragraph("").unwrap();
+        let para = single.paragraph(i).unwrap().para_ref();
+        single.set_paragraph_style(para, item.style.as_deref()).unwrap();
+        single.format_paragraph(para, &item.format).unwrap();
+        if !item.runs.is_empty() {
+            single.insert_runs(RunPosition::EndOf(para), &item.runs).unwrap();
+        }
+    }
+    assert_eq!(body_of(&batch), body_of(&single));
+    assert_eq!(batch.paragraph_count(), 4);
+}
+
+#[test]
+fn append_paragraphs_refusal_is_byte_identical() {
+    let mut doc = open("<w:p><w:r><w:t>old</w:t></w:r></w:p>");
+    let bad = NewParagraph { style: Some("NoSuchStyle".into()), ..Default::default() };
+    assert_matches!(refused(&mut doc, |d| d.append_paragraphs(&[NewParagraph::default(), bad])), Error::UnknownStyle { .. });
+    let empty_run = NewParagraph { runs: vec![NewRun::default()], ..Default::default() };
+    assert_matches!(refused(&mut doc, |d| d.append_paragraphs(&[NewParagraph::default(), empty_run])), Error::InvalidValue { .. });
+}
+
+const AC_BODY: &str = r#"<w:p/><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="w"><w:p/></mc:Choice><mc:Fallback><w:p/></mc:Fallback></mc:AlternateContent>"#;
+
+/// B1 (PR #863): a body with alternate content cannot be batched. The refusal comes before
+/// the first write (it used to write one paragraph, then fail), and one at a time still works.
+#[test]
+fn append_paragraphs_in_a_body_with_alternate_content_writes_nothing() {
+    let mut doc = open(AC_BODY);
+    assert!(!doc.can_append_paragraphs());
+    let items = [NewParagraph::default(), NewParagraph::default(), NewParagraph::default()];
+    assert_matches!(refused(&mut doc, |d| d.append_paragraphs(&items)), Error::Core(CoreError::UnresolvedSibling(_)));
+    let e = doc.append_paragraphs_at(&items).unwrap_err();
+    assert_eq!((e.index, e.step), (0, BatchStep::Append));
+    for _ in &items {
+        doc.append_paragraph("").unwrap();
+    }
+}
+
+/// m1 (PR #863): the structural refusals of the batch leave the package as it was.
+#[test]
+fn append_paragraphs_refuses_deep_bodies_and_a_closing_section_break() {
+    // check_new_content: a page break needs `w:` bound in the body, a default namespace is no binding.
+    let xml = format!(r#"<document xmlns="{W_NS}"><body><p/></body></document>"#);
+    let mut doc = Document::from_bytes(package(&xml, &[])).unwrap();
+    let br = NewRun { pieces: vec![RunPiece::Break(BreakKind::Page)], ..Default::default() };
+    let item = NewParagraph { runs: vec![br], ..Default::default() };
+    assert_matches!(refused(&mut doc, |d| d.append_paragraphs(&[NewParagraph::default(), item])), Error::Core(CoreError::NamespaceNotInScope(_)));
+    let mut doc = open("<w:p><w:pPr><w:sectPr/></w:pPr></w:p>");
+    assert!(!doc.can_append_paragraphs());
+    assert_matches!(refused(&mut doc, |d| d.append_paragraphs(&[NewParagraph::default()])), Error::SectionBreakAtEnd);
+}
+
+/// The step and item of a refusal are those of the one-by-one sequence.
+#[test]
+fn append_paragraphs_at_names_the_item_and_the_step() {
+    let mut doc = open("<w:p/>");
+    let ok = NewParagraph::default();
+    let styled = NewParagraph { style: Some("NoSuchStyle".into()), ..Default::default() };
+    let empty_run = NewParagraph { runs: vec![NewRun::default()], ..Default::default() };
+    let e = doc.append_paragraphs_at(&[ok.clone(), ok.clone(), styled]).unwrap_err();
+    assert_eq!((e.index, e.step), (2, BatchStep::Style));
+    let e = doc.append_paragraphs_at(&[ok.clone(), empty_run]).unwrap_err();
+    assert_eq!((e.index, e.step), (1, BatchStep::Runs));
+    let mut bad_format = ok.clone();
+    bad_format.format.tabs = Prop::Set(vec![]);
+    let e = doc.append_paragraphs_at(&[ok.clone(), ok, bad_format]).unwrap_err();
+    assert_eq!((e.index, e.step), (2, BatchStep::Format));
+}
+
+/// m2 (PR #863): a gate is looked at only by an item that needs it. A SEQ field makes a
+/// structural edit stale-prone but not an append, a format or a text run.
+#[test]
+fn append_paragraphs_checks_only_the_gates_it_needs() {
+    let seq = r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> SEQ Figure </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
+    let mut doc = open(seq);
+    let text = NewParagraph { runs: vec![NewRun { pieces: vec![RunPiece::Text("a".into())], ..Default::default() }], ..Default::default() };
+    let page = NewParagraph { runs: vec![NewRun { pieces: vec![RunPiece::Break(BreakKind::Page)], ..Default::default() }], ..Default::default() };
+    assert_matches!(doc.write_gate_for(Operation::Structure), Err(Error::StaleFieldRisk { .. }));
+    assert_eq!(doc.append_paragraphs(&[NewParagraph::default(), text.clone()]).unwrap(), 1);
+    let e = refused(&mut doc, |d| d.append_paragraphs(&[text, page]));
+    assert_matches!(e, Error::StaleFieldRisk { .. });
 }

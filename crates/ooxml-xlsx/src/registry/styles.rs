@@ -32,19 +32,19 @@ use crate::workbook::Workbook;
 
 const REL_STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static ACTIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Compare every activation that used a scan memo with a whole scan (panics on a difference).
-    pub(crate) static VERIFY_SCAN_MEMO: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static VERIFY_SCAN_MEMO: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// Parts whose scan was taken from a memo, on this thread.
-    pub(crate) static SCAN_MEMO_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static SCAN_MEMO_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Edited census sheets whose largest `s` was taken from the memo and the edits, on this thread.
-    pub(crate) static SCAN_DELTA_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static SCAN_DELTA_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
-pub(crate) fn activation_count() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn activation_count() -> usize {
     ACTIVATIONS.get()
 }
 
@@ -122,7 +122,7 @@ impl XfInfo {
 
 /// The registry state.
 #[derive(Clone, Debug)]
-pub(crate) struct Styles {
+pub struct Styles {
     pub(crate) part: String,
     root_prefix: Option<String>,
     tables: HashMap<Which, Table>,
@@ -130,6 +130,8 @@ pub(crate) struct Styles {
     exists: HashSet<Which>,
     count_attr: HashSet<Which>,
     csx: Table,
+    /// ADR-0039 N: the `cellStyles` table (its entries are in `named`).
+    cell_styles: Table,
     next_numfmt: u32,
     // The large members are `Arc`s: `plan` clones the registry for every
     // write, and only a plan that appends copies them (`Arc::make_mut`;
@@ -154,11 +156,11 @@ pub(crate) struct Styles {
     max_ref: HashMap<Which, u32>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Styles {
     /// The whole registry, every map sorted: a rebased shadow's registry must
     /// equal a fresh activation (ADR-0024 C6c).
-    pub(crate) fn dump(&self) -> String {
+    pub fn dump(&self) -> String {
         fn sorted<K: std::fmt::Debug, V: std::fmt::Debug>(m: &HashMap<K, V>) -> Vec<String> {
             let mut v: Vec<String> = m.iter().map(|e| format!("{e:?}")).collect();
             v.sort();
@@ -179,7 +181,7 @@ impl Styles {
         format!(
             "{:?}",
             (
-                (&self.part, &self.root_prefix, tables, sorted(&self.prefixes), table(&self.csx), exists, counts),
+                (&self.part, &self.root_prefix, tables, sorted(&self.prefixes), table(&self.csx), table(&self.cell_styles), exists, counts),
                 (self.next_numfmt, sorted(&self.custom_codes), sorted(&self.dxf_codes), redefined, sorted(&self.codes), self.custom_count),
                 (&self.default, self.default_unreadable, &self.xfs, &self.csx_infos, &self.named, sorted(&self.max_ref)),
             )
@@ -192,13 +194,13 @@ impl Styles {
     /// `dxf` took): two marks differ exactly when a write appended to any of
     /// them. `truncate_fast` replays a cut that grew a table (PR #302 round 1,
     /// owner decision 2026-12-03).
-    pub(crate) fn growth_mark(&self) -> [u32; 7] {
+    pub(crate) fn growth_mark(&self) -> [u32; 9] {
         let n = |w: Which| self.tables.get(&w).map_or(0, |t| t.count);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::mutant_hooks::on(crate::mutant_hooks::Hook::OnlyCellXfsMark) {
-            return [0, 0, 0, 0, n(Which::CellXfs), 0, 0];
+            return [0, 0, 0, 0, n(Which::CellXfs), 0, 0, 0, 0];
         }
-        [n(Which::NumFmts), n(Which::Fonts), n(Which::Fills), n(Which::Borders), n(Which::CellXfs), n(Which::Dxfs), self.dxf_codes.len() as u32]
+        [n(Which::NumFmts), n(Which::Fonts), n(Which::Fills), n(Which::Borders), n(Which::CellXfs), n(Which::Dxfs), self.dxf_codes.len() as u32, self.csx.count, self.cell_styles.count]
     }
 }
 
@@ -249,11 +251,15 @@ pub(crate) enum StyleRequest {
 /// them are the file's own (never renumbered), entries at or above them were
 /// appended by this session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct BaseStyleCounts {
+pub struct BaseStyleCounts {
     pub(crate) fonts: u32,
     pub(crate) fills: u32,
     pub(crate) borders: u32,
     pub(crate) cell_xfs: u32,
+    /// ADR-0039 N: entries in `cellStyleXfs` and `cellStyles` at open. Session entries
+    /// (added by `add_named_style`) sit at or above them and are never compacted.
+    pub(crate) cell_style_xfs: u32,
+    pub(crate) cell_styles: u32,
     /// The first `numFmtId` a session may create.
     pub(crate) first_session_numfmt: u32,
     /// Entries in `numFmts` at open (0 when the table is absent).
@@ -280,14 +286,14 @@ fn base_bit(w: Which) -> u8 {
 /// A font, fill or border of an `xf`: the file's own entry by index, or a
 /// session entry by value.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Part<T> {
+pub enum Part<T> {
     Base(u32),
     Session(T),
 }
 
 /// The number format of an `xf`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum NumFmtRef {
+pub enum NumFmtRef {
     /// A built-in id, or a custom id the file already had.
     Id(u32),
     /// A custom code appended by this session.
@@ -297,7 +303,7 @@ pub(crate) enum NumFmtRef {
 /// A `cellXfs` entry by content: stable across sessions that append
 /// different entries before it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct XfContent {
+pub struct XfContent {
     /// Every `xf` attribute except `numFmtId`, `fontId`, `fillId` and
     /// `borderId`, verbatim, sorted by name.
     pub(crate) attrs: Vec<(String, String)>,
@@ -396,7 +402,7 @@ fn scan_ids(wb: &Workbook, styles_part: &str) -> Result<IdScan> {
         if !is_xml_part(wb, &name) {
             continue;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::read_counts::note(crate::read_counts::Read::StylePart);
         let (numfmt, dxf) = part_ids(&name, &wb.pkg.read_part(&name)?, styles_part)?;
         out.numfmt = out.numfmt.max(numfmt);
@@ -430,7 +436,7 @@ fn part_ids(name: &str, bytes: &[u8], styles_part: &str) -> Result<(u32, Option<
 /// `dxfId`/`DxfId` (an XML part, `scan_ids`) and the largest `s`/`style` (a census sheet,
 /// `scan_sheet`); `None` where the part was not read for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct PartScan {
+pub struct PartScan {
     ids: Option<(u32, Option<u32>)>,
     max_s: Option<Option<u32>>,
 }
@@ -458,7 +464,7 @@ fn style_value(node: &RawNode) -> Option<u32> {
 /// `shared_elsewhere`), and the largest [`style_value`] of every element at any depth. With
 /// `VERIFY_TREE_COUNT` (on in tests) it is compared with a scan of the part's current text
 /// (`read_part`), and a difference panics.
-#[cfg_attr(not(test), expect(unused_variables))]
+#[cfg_attr(not(any(test, feature = "test-support")), expect(unused_variables))]
 fn scan_tree(pkg: &ooxml_core::Package, part: &str, doc: &XmlDocument) -> super::SheetScan {
     let (t, sml) = (QName::new("", "t"), |local| QName::new(crate::SML_NS, local));
     let mut out = super::SheetScan::default();
@@ -469,7 +475,7 @@ fn scan_tree(pkg: &ooxml_core::Package, part: &str, doc: &XmlDocument) -> super:
             *(if level == Some(3) { &mut out.shared } else { &mut out.shared_elsewhere }) += 1;
         }
         let s = style_value(node);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let s = s.filter(|_| !(node.is(sml("row")) && crate::mutant_hooks::on(crate::mutant_hooks::Hook::TreeScanIgnoresRowS)));
         out.max_s = out.max_s.max(s);
         stack.extend(node.elements().map(|e| {
@@ -482,7 +488,7 @@ fn scan_tree(pkg: &ooxml_core::Package, part: &str, doc: &XmlDocument) -> super:
             (e, level.filter(|_| !next.is_empty() && e.is(sml(next))).map(|l| l + 1))
         }));
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if super::VERIFY_TREE_COUNT.get() {
         let text = super::scan_sheet(&pkg.read_part(part).expect("a parsed part reads")).ok().map(|s| (s.shared, s.shared_elsewhere, s.max_s));
         assert_eq!(Some((out.shared, out.shared_elsewhere, out.max_s)), text, "#656 U2: the tree scan of {part} is the scan of its current text");
@@ -502,12 +508,12 @@ fn scan_tree(pkg: &ooxml_core::Package, part: &str, doc: &XmlDocument) -> super:
 pub(crate) fn edited_max_s(doc: &XmlDocument, memo_max: Option<u32>) -> Option<Option<u32>> {
     let mut d = StyleDelta::default();
     d.walk(doc.source(), doc.root());
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let (at_max, below, strict) = {
         use crate::mutant_hooks::{Hook, on};
         (on(Hook::StyleDeltaRemovedAtMax), on(Hook::StyleDeltaAddedBelowMax), on(Hook::StyleDeltaAddedAboveMax))
     };
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let (at_max, below, strict) = (false, false, false);
     let survives = d.removed.is_none_or(|r| memo_max.is_some_and(|m| r < m || at_max && r == m));
     let reaches = if strict { d.added > memo_max } else { d.added >= memo_max.map(|m| m.saturating_sub(u32::from(below))) };
@@ -544,9 +550,9 @@ impl StyleDelta {
             // a changed namespace declaration could re-bind the names of verbatim descendants
             self.opaque |= node.attrs().iter().any(|a| a.name().is_namespace_declaration());
             self.added = self.added.max(style_value(node));
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let ignore_tag = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleDeltaIgnoresOldTag);
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let ignore_tag = false;
             if let Some(s) = span.filter(|_| !ignore_tag) {
                 let tag = &src[s.start..s.open_end];
@@ -560,9 +566,9 @@ impl StyleDelta {
             // the content is written as its source
             return;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let ignore_gaps = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleDeltaIgnoresGaps);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let ignore_gaps = false;
         // the source of the content that no child writes any more: the gaps between the spans
         // the children keep, in source order (a child out of that order, as a move makes, or
@@ -665,9 +671,9 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&TextMemo>) -> Resu
     let mut shared = SharedCounts::new();
     let mut sheet_errors: HashMap<String, Error> = HashMap::new();
     let names: Vec<String> = wb.pkg.part_names().map(str::to_owned).collect();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let reuse_edited = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleScanReusesEdited);
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let reuse_edited = false;
     for name in names {
         if !is_xml_part(wb, &name) {
@@ -681,12 +687,12 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&TextMemo>) -> Resu
         let tree = if is_census { crate::workbook::census_tree(&wb.pkg, &name) } else { None };
         let entry = match kept {
             Some(e) => {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 SCAN_MEMO_HITS.set(SCAN_MEMO_HITS.get() + 1);
                 PartScan { ids: e.ids, max_s: e.max_s.filter(|_| is_census) }
             }
             None => {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 crate::read_counts::note(crate::read_counts::Read::StylePart);
                 let t0 = crate::workbook::tick();
                 let read;
@@ -697,7 +703,7 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&TextMemo>) -> Resu
                         // source was read under it, and since ADR-0029 R2 the core declines a save
                         // that writes a part above it, so a rebased tree's is too (PR #629 m3)
                         let source = d.source().as_bytes();
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         if VERIFY_SCAN_MEMO.get() {
                             assert!(wb.pkg.read_part(&name)? == source, "{name}: a clean tree's source is not its stored bytes");
                         }
@@ -723,7 +729,7 @@ fn scan_parts(wb: &Workbook, styles_part: &str, memo: Option<&TextMemo>) -> Resu
                             .filter(|_| is_census)
                             .and_then(|m| m.source(&wb.pkg, &name)?.max_s)
                             .and_then(|m| edited_max_s(wb.pkg.parsed_part(&name)?, m));
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         if d.is_some() {
                             SCAN_DELTA_HITS.set(SCAN_DELTA_HITS.get() + 1);
                         }
@@ -793,15 +799,15 @@ pub(crate) type SharedCounts = HashMap<String, u64>;
 /// (the output is that text), and for an edited census sheet whose tree's source has one, its
 /// largest `s` from the edits ([`edited_max_s`]) with no `t="s"` count and no ids (the refresh of the rebased package reads them from the output's text). Valid only while
 /// nothing changes the package before it serializes.
-pub(crate) fn output_scans(wb: &Workbook) -> Vec<(String, TextScan)> {
+pub fn output_scans(wb: &Workbook) -> Vec<(String, TextScan)> {
     let census = super::census_sheet_parts(wb);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let (keeps_ids, drops_kept, base_entry) = {
         use crate::mutant_hooks::{Hook, on};
         // `StyleScanReusesEdited` takes the source's entry for an edited tree here too
         (on(Hook::OutputMemoKeepsIds), on(Hook::TextMemoDropsKept), on(Hook::OutputTakesBaseEntry) || on(Hook::StyleScanReusesEdited))
     };
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let (keeps_ids, drops_kept, base_entry) = (false, false, false);
     let memo = &wb.text_memo;
     let mut out = Vec::new();
@@ -818,7 +824,7 @@ pub(crate) fn output_scans(wb: &Workbook) -> Vec<(String, TextScan)> {
             }
             let max_s = e.max_s.and_then(|m| edited_max_s(doc, m));
             if max_s.is_some() {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 SCAN_DELTA_HITS.set(SCAN_DELTA_HITS.get() + 1);
                 // the ids are read from the output's text (the re-rendered source). No `t="s"`
                 // count: its delta walk costs about as much as the next session's `scan_sheet`
@@ -885,7 +891,7 @@ impl StyleUses {
 
     /// Text that goes away or is replaced: every `numFmtId`/`dxfId`/`DxfId` value in it.
     pub(crate) fn add_text(&mut self, text: &str) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreText) {
             return;
         }
@@ -969,7 +975,7 @@ impl StyleUses {
         if before == (None, None) {
             return;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreText) {
             return;
         }
@@ -989,11 +995,11 @@ impl StyleUses {
     /// `s` of a removed `c` or `row`, `style` of a removed `col`.
     fn add_style_attr(&mut self, node: &RawNode) {
         let ignore_style = {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreRowCol) && matches!(node.name().local(), "row" | "col")
             }
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             {
                 false
             }
@@ -1046,9 +1052,9 @@ impl StyleUses {
     /// the text and the attributes of everything in it.
     pub(crate) fn add_node(&mut self, node: &RawNode) {
         self.add_style_attr(node);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let ignore_text = crate::mutant_hooks::on(crate::mutant_hooks::Hook::StyleUsesIgnoreText);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let ignore_text = false;
         for a in node.attrs().iter().filter(|_| !ignore_text) {
             self.add_text(a.value());
@@ -1212,7 +1218,7 @@ impl Styles {
     /// Activates the registry. [`Error::NoStylesPart`] without a styles
     /// part; [`Error::UnsupportedStylesPart`] when its root is not a
     /// SpreadsheetML `styleSheet`.
-    pub(crate) fn activate(wb: &mut Workbook) -> Result<Styles> {
+    pub fn activate(wb: &mut Workbook) -> Result<Styles> {
         Ok(Self::activate_with(wb, false)?.0)
     }
 
@@ -1220,17 +1226,17 @@ impl Styles {
     /// [`TextMemo`] is taken for the parts whose text it describes (ADR-0032 §5), and what was read
     /// of a text with a source id is recorded in it. In tests (`VERIFY_SCAN_MEMO`, on by default) a
     /// result that used a non-empty memo is compared with an activation that reads every part.
-    pub(crate) fn activate_with(wb: &mut Workbook, memo: bool) -> Result<(Styles, ScanMemo)> {
+    pub fn activate_with(wb: &mut Workbook, memo: bool) -> Result<(Styles, ScanMemo)> {
         let (st, scanned, _) = Self::activate_counting(wb, memo)?;
         Ok((st, scanned))
     }
 
     /// [`Self::activate_with`], also returning the `t="s"` counts of the census sheets it read.
     pub(crate) fn activate_counting(wb: &mut Workbook, memo: bool) -> Result<(Styles, ScanMemo, SharedCounts)> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         ACTIVATIONS.set(ACTIVATIONS.get() + 1);
         let mut m = memo.then(|| std::mem::take(&mut wb.text_memo));
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let verify = m.as_ref().is_some_and(|m| !m.is_empty()) && VERIFY_SCAN_MEMO.get();
         let out = Self::activate_inner(wb, m.as_ref());
         if let Some(m) = m.as_mut()
@@ -1244,7 +1250,7 @@ impl Styles {
             wb.text_memo = m;
         }
         let out = out?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if verify {
             let (full, full_scan, _) = Self::activate_inner(wb, None)?;
             assert_eq!(out.0.dump(), full.dump(), "the style registry from the scan memo differs from a whole scan");
@@ -1274,6 +1280,7 @@ impl Styles {
             exists: HashSet::new(),
             count_attr: HashSet::new(),
             csx: Table::default(),
+            cell_styles: Table::default(),
             next_numfmt: max_id.max(163) + 1,
             custom_codes: Arc::default(),
             dxf_codes: Arc::default(),
@@ -1373,6 +1380,10 @@ impl Styles {
         st.xfs = Arc::new(xfs("cellXfs"));
         st.csx_infos = Arc::new(xfs("cellStyleXfs"));
         st.csx = Table::read(&doc, table_node(root, "cellStyleXfs"), sml::CellFormat::QNAME);
+        // ADR-0039 N: the reuse maps of these two tables are never read (a named style is looked up by name)
+        st.csx.reuse = Arc::default();
+        st.cell_styles = Table::read(&doc, table_node(root, "cellStyles"), sml::CellStyle::QNAME);
+        st.cell_styles.reuse = Arc::default();
         if st.csx.count > 0 {
             st.default = if st.csx.stable { st.csx_infos.first().cloned().flatten() } else { None };
             st.default_unreadable = st.default.is_none();
@@ -1530,9 +1541,15 @@ impl Styles {
                 }
             }
         };
-        // Only a table this plan grows is checked: a file already past a
-        // limit can still apply, reuse and derive from existing entries.
-        let n = &p.next;
+        self.check_limits(&p.next)?;
+        Ok(StylePlan { s, staged: p.staged, next: p.next })
+    }
+}
+
+impl Styles {
+    /// Only a table this plan grows is checked: a file already past a
+    /// limit can still apply, reuse and derive from existing entries.
+    fn check_limits(&self, n: &Styles) -> Result<()> {
         let check = |table: &'static str, before: u32, after: u32| -> Result<()> {
             if after > before && after > limit(table) { Err(Error::StyleTableFull { table: table.into(), limit: limit(table) }) } else { Ok(()) }
         };
@@ -1541,7 +1558,7 @@ impl Styles {
         check("fills", self.table(Which::Fills).count, n.table(Which::Fills).count)?;
         check("borders", self.table(Which::Borders).count, n.table(Which::Borders).count)?;
         check("custom numFmts", self.custom_count, n.custom_count)?;
-        Ok(StylePlan { s, staged: p.staged, next: p.next })
+        Ok(())
     }
 }
 
@@ -1568,6 +1585,32 @@ impl Styles {
         let mut p = Planner { next: self.clone(), staged: None };
         let s = p.dxf(wb, d)?;
         Ok(StylePlan { s, staged: p.staged, next: p.next })
+    }
+}
+
+// ADR-0039 N
+/// A named cell style to add (`cellStyleXfs` entry plus `cellStyles` entry): the groups of a
+/// cell patch, each applied to the style when set (`apply*="1"`), and the `cellStyle` attributes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NamedStyleSpec {
+    pub name: String,
+    pub builtin_id: Option<u32>,
+    pub hidden: bool,
+    pub num_format: Option<NumFormat>,
+    pub font: Option<crate::DeclaredFont>,
+    pub fill: Option<Fill>,
+    pub border: Option<Border>,
+    pub alignment: Option<Alignment>,
+    pub protection: Option<Protection>,
+}
+
+impl Styles {
+    /// ADR-0039 N: plans one named style (appended to `cellStyleXfs` and `cellStyles`).
+    pub(crate) fn plan_named_style(&self, wb: &mut Workbook, spec: &NamedStyleSpec) -> Result<StylePlan> {
+        let mut p = Planner { next: self.clone(), staged: None };
+        p.add_named_style(wb, spec)?;
+        self.check_limits(&p.next)?;
+        Ok(StylePlan { s: p.next.csx.count - 1, staged: p.staged, next: p.next })
     }
 }
 
@@ -1922,6 +1965,138 @@ impl Planner {
             .ok_or_else(|| Error::NotExpressible(format!("cellXfs[{current}] is an mc:AlternateContent entry")))
     }
 
+    // ADR-0039 N
+    fn add_named_style(&mut self, wb: &mut Workbook, spec: &NamedStyleSpec) -> Result<()> {
+        let fold = crate::formula::precedents::fold;
+        if spec.name.is_empty() {
+            return Err(Error::invalid_argument(None, "a named style needs a name".into()));
+        }
+        if let Some(c) = ooxml_core::value::first_invalid_xml_char(&spec.name) {
+            return Err(Error::invalid_argument(None, format!("named style name has an invalid character {c:?}")));
+        }
+        if self.next.named.iter().any(|(n, _)| fold(n) == fold(&spec.name)) {
+            return Err(Error::invalid_argument(None, format!("Style {} exists already", spec.name)));
+        }
+        // a first entry would become index 0, the parent of every `xf` with `xfId` 0 or none
+        for (what, t) in [("cellStyleXfs", &self.next.csx), ("cellStyles", &self.next.cell_styles)] {
+            if t.count == 0 {
+                return Err(Error::NotExpressible(format!("the workbook has no {what} entry; a named style cannot be added")));
+            }
+            if t.has_ac || !t.stable {
+                return Err(Error::NotExpressible(format!("{what} has content the registry cannot append to")));
+            }
+        }
+        let index = self.next.csx.count;
+        // an existing `xfId` at or past the end would start meaning the new entry
+        if let Some(m) = self.next.xfs.iter().flatten().filter_map(|x| x.get("xfId")).filter_map(|v| v.trim().parse::<u32>().ok()).max()
+            && m >= index
+        {
+            return Err(Error::DanglingReference { table: "cellStyleXfs".into(), index: m });
+        }
+        if let Some(m) = self.next.named.iter().map(|(_, x)| *x).max()
+            && m >= index
+        {
+            return Err(Error::DanglingReference { table: "cellStyleXfs".into(), index: m });
+        }
+        Format {
+            font: spec.font.as_ref().map(probe_font),
+            fill: spec.fill.clone(),
+            border: spec.border.clone(),
+            alignment: spec.alignment.clone(),
+            protection: spec.protection,
+            ..Format::default()
+        }
+        .validate()?;
+        if self.next.default_unreadable {
+            return Err(Error::NotExpressible("the Normal style (cellStyleXfs[0]) is inside mc:AlternateContent".into()));
+        }
+        let num = match &spec.num_format {
+            Some(nf) => self.num_fmt_id(wb, nf)?.to_string(),
+            None => self.default_attr("numFmtId"),
+        };
+        let font = match &spec.font {
+            Some(f) => self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font_with(p, &f.font, f.fields))?.to_string(),
+            None => {
+                self.ensure_reserved(wb, Which::Fonts)?;
+                self.default_attr("fontId")
+            }
+        };
+        let fill = match &spec.fill {
+            Some(f) => {
+                self.ensure_reserved(wb, Which::Fills)?;
+                self.entry::<sml::Fills>(wb, Which::Fills, &|p| build_fill(p, f))?.to_string()
+            }
+            None => {
+                self.ensure_reserved(wb, Which::Fills)?;
+                self.default_attr("fillId")
+            }
+        };
+        let border = match &spec.border {
+            Some(b) => self.entry::<sml::Borders>(wb, Which::Borders, &|p| build_border(p, b))?.to_string(),
+            None => {
+                self.ensure_reserved(wb, Which::Borders)?;
+                self.default_attr("borderId")
+            }
+        };
+        let mut xf = XfInfo::default();
+        for (k, v) in [("numFmtId", &num), ("fontId", &font), ("fillId", &fill), ("borderId", &border)] {
+            xf.set(k, v);
+        }
+        for (set, k) in [
+            (spec.num_format.is_some(), "applyNumberFormat"),
+            (spec.font.is_some(), "applyFont"),
+            (spec.fill.is_some(), "applyFill"),
+            (spec.border.is_some(), "applyBorder"),
+            (spec.alignment.is_some(), "applyAlignment"),
+            (spec.protection.is_some(), "applyProtection"),
+        ] {
+            if set {
+                xf.set(k, "1");
+            }
+        }
+        let default = self.next.default.clone();
+        xf.alignment = match &spec.alignment {
+            Some(a) => Some(a.attrs().into_iter().map(|(k, v)| (k.to_owned(), v)).collect::<Vec<_>>()).filter(|v| !v.is_empty()),
+            None => default.as_ref().and_then(|d| d.alignment.clone()),
+        };
+        xf.protection = match &spec.protection {
+            Some(pr) => {
+                let mut v = Vec::new();
+                if !pr.locked {
+                    v.push(("locked".to_owned(), "0".to_owned()));
+                }
+                if pr.hidden {
+                    v.push(("hidden".to_owned(), "1".to_owned()));
+                }
+                Some(v).filter(|v| !v.is_empty())
+            }
+            None => default.as_ref().and_then(|d| d.protection.clone()),
+        };
+        // `@count` is kept as accurate as the Base had it: written only where the table has one
+        let want_count = |doc: &XmlDocument, local: &str, n: u32| table_node(doc.root(), local).is_some_and(|t| t.attr(QName::new("", "count")).is_some()).then_some(n);
+        let (csx_count, cs_count) = (self.next.csx.count + 1, self.next.cell_styles.count + 1);
+        let doc = self.stage(wb)?;
+        let (set_csx, set_cs) = (want_count(doc, "cellStyleXfs", csx_count), want_count(doc, "cellStyles", cs_count));
+        append_to::<sml::CellStyleFormats>(doc, set_csx, |p| build_xf(p, &xf))?;
+        append_to::<sml::CellStyles>(doc, set_cs, |p| {
+            let mut e = p.insert::<sml::CellStyle>()?;
+            e.set_attr(sml::CellStyle::ATTR_NAME, &spec.name)?;
+            e.set_attr(sml::CellStyle::ATTR_XF_ID, &index.to_string())?;
+            if let Some(b) = spec.builtin_id {
+                e.set_attr(sml::CellStyle::ATTR_BUILTIN_ID, &b.to_string())?;
+            }
+            if spec.hidden {
+                e.set_attr(sml::CellStyle::ATTR_HIDDEN, "1")?;
+            }
+            Ok(())
+        })?;
+        self.next.csx.count += 1;
+        Arc::make_mut(&mut self.next.csx_infos).push(Some(xf));
+        self.next.cell_styles.count += 1;
+        Arc::make_mut(&mut self.next.named).push((spec.name.clone(), index));
+        Ok(())
+    }
+
     fn named(&mut self, wb: &mut Workbook, name: &str, current: u32) -> Result<u32> {
         let fold = crate::formula::precedents::fold;
         let hits: Vec<u32> = self.next.named.iter().filter(|(n, _)| fold(n) == fold(name)).map(|(_, x)| *x).collect();
@@ -2099,6 +2274,14 @@ impl Planner {
         if let Some((k, _)) = c.attrs.iter().find(|(k, _)| known(XF_ATTRS, k).is_none() || XF_ID_ATTRS.contains(&k.as_str())) {
             return Err(Error::Malformed(format!("xf attribute {k}")));
         }
+        // ADR-0039 N: an `xfId` at or above the Base's `cellStyleXfs` names a session entry, which must exist now
+        if let Some(x) = c.attrs.iter().find(|(k, _)| k == "xfId").and_then(|(_, v)| v.trim().parse::<u32>().ok())
+            && self.next.csx.count > base.cell_style_xfs // some session entry exists (a file's own dangling `xfId` stays as it is)
+            && x >= base.cell_style_xfs
+            && x >= self.next.csx.count
+        {
+            return Err(Error::DanglingReference { table: "cellStyleXfs".into(), index: x });
+        }
         let ordered = |v: &Vec<(String, String)>, set: &'static [&'static str]| {
             let mut v = v.clone();
             v.sort_by_key(|(k, _)| set.iter().position(|n| n == k).unwrap_or(usize::MAX));
@@ -2126,8 +2309,8 @@ impl Workbook {
     /// entries that survive a save become Base entries of the new file, and a
     /// stale count would read them back as `Session` values. The Journal keeps
     /// the counts together with its Base.
-    pub(crate) fn base_style_counts(&mut self) -> Result<BaseStyleCounts> {
-        let (fonts, fills, borders, cell_xfs, numfmts, dxfs, first_session_numfmt, exists_set, count_set, part) = {
+    pub fn base_style_counts(&mut self) -> Result<BaseStyleCounts> {
+        let (fonts, fills, borders, cell_xfs, numfmts, dxfs, first_session_numfmt, exists_set, count_set, part, csx_count, cell_styles_count) = {
             let st = self.styles()?;
             (
                 st.table(Which::Fonts).count,
@@ -2140,6 +2323,8 @@ impl Workbook {
                 st.exists.clone(),
                 st.count_attr.clone(),
                 st.part.clone(),
+                st.csx.count,
+                st.cell_styles.count,
             )
         };
         // The `@count` values the file has now (an unparsable one counts as
@@ -2180,6 +2365,8 @@ impl Workbook {
             fills,
             borders,
             cell_xfs,
+            cell_style_xfs: csx_count,
+            cell_styles: cell_styles_count,
             first_session_numfmt,
             numfmts,
             dxfs,
@@ -2359,6 +2546,12 @@ fn table_entries(doc: &XmlDocument, w: Which) -> Option<(usize, Vec<usize>)> {
     None
 }
 
+/// ADR-0039 N: as `table_entries` for `cellStyleXfs`.
+fn csx_entries(doc: &XmlDocument) -> Option<(usize, Vec<usize>)> {
+    let (ti, t) = doc.root().indexed_elements().find(|(_, t)| t.name().ns() == crate::SML_NS && t.name().local() == "cellStyleXfs")?;
+    Some((ti, t.indexed_elements().filter(|(_, e)| e.is(sml::CellFormat::QNAME)).map(|(i, _)| i).collect()))
+}
+
 fn parse_id(v: Option<&str>) -> u32 {
     v.and_then(ooxml_core::value::parse_u32).unwrap_or(0)
 }
@@ -2392,7 +2585,8 @@ impl Workbook {
     /// cannot fail: paths and indices come from the live tree in this call,
     /// and attribute values are writer-produced digits.
     // The Journal's Commit (J1) is the first caller.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the library's own unit tests call it"))]
     pub(crate) fn compact_styles(&mut self, base: &BaseStyleCounts) -> Result<()> {
         self.compact_styles_deferred(base)?;
         self.refresh_styles_registry(false)
@@ -2568,8 +2762,16 @@ impl Workbook {
         let mut fill_seen: HashSet<u32> = HashSet::new();
         let mut border_seen: HashSet<u32> = HashSet::new();
         let mut numfmt_seen: HashSet<u32> = HashSet::new();
-        for &xf in &order {
-            let (num, font, fill, border) = xf_of(reg, xf);
+        // ADR-0039 N (ii): every session `cellStyleXfs` entry is a root, walked first in table
+        // order, so its font, fill, border and `numFmt` come before the sheets' references.
+        let csx_roots: Vec<u32> = (base.cell_style_xfs..reg.csx.count).collect();
+        let csx_ids = |reg: &Styles, i: u32| -> (u32, u32, u32, u32) {
+            reg.csx_infos.get(i as usize).cloned().flatten().map_or((0, 0, 0, 0), |x| {
+                (parse_id(x.get("numFmtId")), parse_id(x.get("fontId")), parse_id(x.get("fillId")), parse_id(x.get("borderId")))
+            })
+        };
+        let roots = csx_roots.iter().map(|&i| csx_ids(reg, i)).chain(order.iter().map(|&xf| xf_of(reg, xf)));
+        for (num, font, fill, border) in roots.collect::<Vec<_>>() {
             if font >= base.fonts && font < cur(reg, Which::Fonts) && font_seen.insert(font) {
                 font_order.push(font);
             }
@@ -2588,7 +2790,7 @@ impl Workbook {
         // head even when no surviving `xf` names them (a later `main` write
         // from this output would create them again) — and even when one was
         // referenced after another survivor.
-        if !order.is_empty() {
+        if !order.is_empty() || !csx_roots.is_empty() {
             if base.fonts == 0 && cur(reg, Which::Fonts) > 0 {
                 font_order.retain(|&x| x != 0);
                 font_order.insert(0, 0);
@@ -2612,7 +2814,8 @@ impl Workbook {
         // `@count` on an appended table re-renders repaired instead, as
         // `main`'s append did. Nothing above mutates, so a refusal here
         // changes nothing.
-        let no_session_dxf = cur(reg, Which::Dxfs) == base.dxfs;
+        // ADR-0039 N (iii): a session `cellStyleXfs` or `cellStyles` entry vetoes it too
+        let no_session_dxf = cur(reg, Which::Dxfs) == base.dxfs && csx_roots.is_empty() && reg.cell_styles.count == base.cell_styles;
         let stale_appended = BASE_TABLES.iter().any(|&w| {
             let (base_count, bit) = match w {
                 Which::NumFmts => (base.numfmts, base_bit(w)),
@@ -2900,6 +3103,31 @@ impl Workbook {
                     .ok_or_else(|| Error::Malformed(format!("{part}: `cellXfs` survivor {pos} is gone")))?;
                 let doc = self.pkg.xml_part_mut(&part)?;
                 let mut xf = doc.lens_mut_at::<sml::CellFormat>(&[table_pos, at])?;
+                for (k, o, n) in want {
+                    if o != n {
+                        xf.set_attr(QName::new("", k), n.format_into(&mut core::fmt::NumBuffer::new()))?;
+                    }
+                }
+            }
+        }
+        // ADR-0039 N (ii): the session `cellStyleXfs` entries take the same new ids (the entries
+        // themselves are never compacted or reordered).
+        if !csx_roots.is_empty() {
+            let (table_pos, items) = csx_entries(self.pkg.xml_part(&part)?)
+                .ok_or_else(|| Error::Malformed(format!("{part}: `cellStyleXfs` is gone")))?;
+            for &i in &csx_roots {
+                let (num, font, fill, border) = csx_ids(reg, i);
+                let want = [
+                    ("numFmtId", num, new_numfmt.get(&num).copied().unwrap_or(num)),
+                    ("fontId", font, new_font.get(&font).copied().unwrap_or(font)),
+                    ("fillId", fill, new_fill.get(&fill).copied().unwrap_or(fill)),
+                    ("borderId", border, new_border.get(&border).copied().unwrap_or(border)),
+                ];
+                if want.iter().all(|(_, o, n)| o == n) {
+                    continue;
+                }
+                let at = items.get(i as usize).copied().ok_or_else(|| Error::Malformed(format!("{part}: `cellStyleXfs[{i}]` is gone")))?;
+                let mut xf = self.pkg.xml_part_mut(&part)?.lens_mut_at::<sml::CellFormat>(&[table_pos, at])?;
                 for (k, o, n) in want {
                     if o != n {
                         xf.set_attr(QName::new("", k), n.format_into(&mut core::fmt::NumBuffer::new()))?;
@@ -3331,7 +3559,11 @@ pub(crate) fn build_numfmt(p: &mut LensMut<'_, sml::NumberingFormats>, id: u32, 
     Ok(())
 }
 
-pub(crate) fn build_xf(p: &mut LensMut<'_, sml::CellFormats>, x: &XfInfo) -> Result<()> {
+pub(crate) fn build_xf<T>(p: &mut LensMut<'_, T>, x: &XfInfo) -> Result<()>
+where
+    T: ElementSpec,
+    sml::CellFormat: ChildOf<T>,
+{
     let mut n = p.insert::<sml::CellFormat>()?;
     for (k, v) in &x.attrs {
         n.set_attr(QName::new("", known(XF_ATTRS, k).ok_or_else(|| Error::Malformed(format!("xf attribute {k}")))?), v)?;
@@ -5103,5 +5335,49 @@ mod style_delta_tests {
         let row = doc.root().children()[0].as_element().unwrap().children()[1].as_element().unwrap().clone();
         assert!(doc.insert_element_at(&[0], 2, row));
         assert_eq!(edited_max_s(&doc, Some(3)), None);
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl BaseStyleCounts {
+    #[doc(hidden)]
+    pub fn ts_cell_style_xfs(&self) -> u32 {
+        self.cell_style_xfs
+    }
+    #[doc(hidden)]
+    pub fn ts_cell_style_xfs_mut(&mut self) -> &mut u32 {
+        &mut self.cell_style_xfs
+    }
+
+    #[doc(hidden)]
+    pub fn ts_cell_styles(&self) -> u32 {
+        self.cell_styles
+    }
+    #[doc(hidden)]
+    pub fn ts_cell_styles_mut(&mut self) -> &mut u32 {
+        &mut self.cell_styles
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl BaseStyleCounts {
+    #[doc(hidden)]
+    pub fn ts_cell_xfs(&self) -> u32 {
+        self.cell_xfs
+    }
+    #[doc(hidden)]
+    pub fn ts_cell_xfs_mut(&mut self) -> &mut u32 {
+        &mut self.cell_xfs
+    }
+}
+
+// ADR-0040 D3.3: constructor for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl XfContent {
+    #[doc(hidden)]
+    pub fn ts_new(attrs: Vec<(String, String)>, num_fmt: NumFmtRef, font: Part<crate::DeclaredFont>, fill: Part<Fill>, border: Part<Border>, alignment: Option<Vec<(String, String)>>, protection: Option<Vec<(String, String)>>) -> Self {
+        Self { attrs, num_fmt, font, fill, border, alignment, protection }
     }
 }

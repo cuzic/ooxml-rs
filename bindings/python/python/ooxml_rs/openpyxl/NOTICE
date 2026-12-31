@@ -3,6 +3,7 @@ openpyxl (vendored modules)
 
 Files vendored from openpyxl 3.1.5 (sdist), with imports changed to this layer:
   formula/__init__.py, formula/tokenizer.py, formula/translate.py, utils/formulas.py
+  utils/units.py (M3 CM), comments/comments.py (M3 CM, `Comment`, docstrings changed)
 
 This software is under the MIT Licence
 ======================================
@@ -27,3 +28,13 @@ IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
 CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+cell/rich_text.py (ADR-0039 M3 RT)
+-----------------------------------
+
+`CellRichText` and `TextBlock` follow openpyxl 3.1.5's `cell/rich_text.py` (MIT, as above), without its XML helpers.
+
+styles/_builtin_data.py (ADR-0039 N)
+------------------------------------
+
+The built-in named styles are data from openpyxl 3.1.5's `styles/builtins.py` (MIT, as above).

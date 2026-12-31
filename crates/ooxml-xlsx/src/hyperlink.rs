@@ -313,7 +313,7 @@ impl Workbook {
     }
 }
 
-fn hyperlink_deletions(
+pub(crate) fn hyperlink_deletions(
     document: &XmlDocument,
     mut matches: impl FnMut(usize, Option<CellRange>) -> Result<bool>,
 ) -> Result<(Vec<usize>, usize)> {
@@ -333,7 +333,7 @@ fn hyperlink_deletions(
 
 /// Check before the caller mutates or stages the worksheet. Deleting the
 /// container is only safe when its remaining contents are formatting space.
-fn check_hyperlink_edit(document: &XmlDocument, remove_group: bool) -> Result<()> {
+pub(crate) fn check_hyperlink_edit(document: &XmlDocument, remove_group: bool) -> Result<()> {
     let group = document.root().elements().find(|node| node.is(sml::Hyperlinks::QNAME))
         .expect("planned hyperlink edit");
     let loses_xml = remove_group
@@ -349,7 +349,7 @@ fn check_hyperlink_edit(document: &XmlDocument, remove_group: bool) -> Result<()
     Ok(())
 }
 
-fn apply_hyperlink_deletions(document: &mut XmlDocument, items: &[usize], total: usize) -> Result<()> {
+pub(crate) fn apply_hyperlink_deletions(document: &mut XmlDocument, items: &[usize], total: usize) -> Result<()> {
     let mut worksheet = document.lens_mut::<sml::Worksheet>()?;
     if items.len() == total {
         worksheet.remove::<sml::Hyperlinks>(); // Excel repairs an empty group

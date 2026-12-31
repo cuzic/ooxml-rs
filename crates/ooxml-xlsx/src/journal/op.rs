@@ -16,7 +16,7 @@ use crate::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Api {
+pub enum Api {
     Native,
     Python,
     SheetJs,
@@ -25,19 +25,19 @@ pub(crate) enum Api {
 
 /// Where an op came from. `Base` is never stored: the absence of an op means Base (§4.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Origin {
+pub enum Origin {
     Session { seq: u64, api: Api },
 }
 
 /// An op as the caller gives it, in the caller's coordinates.
 #[derive(Clone, Debug)]
-pub(crate) struct OpInput {
+pub struct OpInput {
     pub(crate) sheet: usize,
     pub(crate) kind: OpKind,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum OpKind {
+pub enum OpKind {
     Cell {
         at: CellIndex,
         call: CellCall,
@@ -101,7 +101,7 @@ pub(crate) enum OpKind {
 /// A table rename (ADR-0031 §5): `rename_table(old, new)` or
 /// `rename_table_column(table, old, new)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum TableCall {
+pub enum TableCall {
     Rename { old: String, new: String },
     RenameColumn { table: String, old: String, new: String },
 }
@@ -109,16 +109,20 @@ pub(crate) enum TableCall {
 /// One edit of `set_defined_names`: the scope is a sheet position as the
 /// caller gives it (`S = usize`) or a sheet id as logged (`S = SheetId`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct NameEdit<S> {
+pub struct NameEdit<S> {
     pub(crate) name: String,
     pub(crate) formula: String,
     pub(crate) scope: Option<S>,
     pub(crate) comment: Option<String>,
+    /// The `hidden` attribute to set (`None`: leave it, or write none on a new name).
+    pub(crate) hidden: Option<bool>,
+    /// Remove the `comment` attribute of an existing name when `comment` is `None`.
+    pub(crate) clear_comment: bool,
 }
 
 /// A name call as the caller gives it (ADR-0031 §3).
 #[derive(Clone, Debug)]
-pub(crate) enum NameCall {
+pub enum NameCall {
     /// `set_defined_names` (and its one-edit and global forms): one atomic batch.
     Set { edits: Vec<NameEdit<usize>> },
     /// `Worksheet::set_print_references` on `OpInput::sheet`.
@@ -127,7 +131,7 @@ pub(crate) enum NameCall {
 
 /// A name call as logged: sheets by id (ADR-0031 §2.3).
 #[derive(Clone, Debug)]
-pub(crate) enum NameLogged {
+pub enum NameLogged {
     Set { edits: Vec<NameEdit<SheetId>> },
     PrintRefs { sheet: SheetId, titles: bool, formulas: Vec<String> },
 }
@@ -153,7 +157,7 @@ pub(crate) fn splice_cells(axis: Axis, at: u32, values: &[Vec<(u32, WriteValue)>
 /// named as the sequential call names it (`Delete`, `Rename`) or is the
 /// op's `sheet` index (`Move`); the logged form ([`SheetLogged`]) has its id.
 #[derive(Clone, Debug)]
-pub(crate) enum SheetCall {
+pub enum SheetCall {
     /// `add_sheet` / `add_sheet_with_id`.
     Add {
         name: String,
@@ -179,7 +183,7 @@ pub(crate) enum SheetCall {
 
 /// Which `delete_sheet*` call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DeleteMode {
+pub enum DeleteMode {
     /// `delete_sheet`.
     Lenient,
     /// `delete_sheet_strict`.
@@ -191,7 +195,7 @@ pub(crate) enum DeleteMode {
 /// A sheet op as logged: the sheet by id (§5.6). The `New` ids an add drew are
 /// in the op's `fresh` (sheet, rows, columns), which a replay reuses.
 #[derive(Clone, Debug)]
-pub(crate) enum SheetLogged {
+pub enum SheetLogged {
     Add {
         id: SheetId,
         name: String,
@@ -220,7 +224,7 @@ pub(crate) enum SheetLogged {
 
 /// Where a conditional format goes among the sheet's rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CfMode {
+pub enum CfMode {
     /// `add_conditional_format`: a new block, lowest priority.
     Add,
     /// `add_conditional_format_first`: priority 1.
@@ -232,8 +236,7 @@ pub(crate) enum CfMode {
 /// One barrier-op call with its non-range arguments (§4.1 part A, first half
 /// of the barrier class: J1c1).
 #[derive(Clone, Debug)]
-#[expect(clippy::large_enum_variant, reason = "ops are few and short-lived")]
-pub(crate) enum BarrierCall {
+pub enum BarrierCall {
     Merge,
     MergeClearing,
     Unmerge,
@@ -297,6 +300,8 @@ pub(crate) enum BarrierCall {
     UnprotectWorkbook,
     /// ADR-0039 M2 L: `set_page_setup` of the op's sheet.
     PageSetup(crate::PageSetup),
+    /// ADR-0039 N: workbook-scoped; a barrier, ordered and never folded.
+    AddNamedStyle(crate::NamedStyleSpec),
     /// A call the Journal does not take (J1c2): `append` refuses it with
     /// [`super::JournalError::Unsupported`] before anything is touched. It is
     /// never logged. The name is one of [`UNSUPPORTED`].
@@ -305,7 +310,7 @@ pub(crate) enum BarrierCall {
 
 /// The calls the Journal refuses, with the reason (ADR-0024 §4.1 part B and
 /// J1 owner decisions).
-pub(crate) const UNSUPPORTED: &[(&str, &str)] = &[
+pub const UNSUPPORTED: &[(&str, &str)] = &[
     ("set_calc_policy", "the shadow's calc policy is the Journal's (R3); the Base's calcPr decides at the save"),
     ("add_comment", "draws a random comment id and a clock timestamp: a replay would not rebuild the same bytes"),
     ("reply", "draws a random comment id and a clock timestamp: a replay would not rebuild the same bytes"),
@@ -332,10 +337,10 @@ pub(crate) fn unsupported_reason(op: &str) -> &'static str {
 
 impl BarrierCall {
     /// Does the call take no sheet (workbook scope)?
-    pub(crate) fn workbook_scoped(&self) -> bool {
+    pub fn workbook_scoped(&self) -> bool {
         matches!(
             self,
-            BarrierCall::AddDxf(_) | BarrierCall::ProtectWorkbook(_) | BarrierCall::UnprotectWorkbook
+            BarrierCall::AddDxf(_) | BarrierCall::ProtectWorkbook(_) | BarrierCall::UnprotectWorkbook | BarrierCall::AddNamedStyle(_)
         )
     }
 
@@ -383,7 +388,7 @@ pub(crate) struct IdRange {
 /// (a call such as `remove_validation` compares text and may accept it); the
 /// text is then all replay has.
 #[derive(Clone, Debug)]
-pub(crate) struct RangeSpec {
+pub struct RangeSpec {
     pub(crate) text: String,
     pub(crate) ranges: Option<Vec<IdRange>>,
 }
@@ -400,7 +405,7 @@ pub(crate) fn parse_ranges(text: &str) -> Option<Vec<CellRange>> {
 
 /// One row-property setter with its argument.
 #[derive(Clone, Debug)]
-pub(crate) enum RowCall {
+pub enum RowCall {
     Height(f64),
     Hidden(bool),
     Outline(u8),
@@ -410,7 +415,7 @@ pub(crate) enum RowCall {
 
 /// One column-property setter with its argument.
 #[derive(Clone, Debug)]
-pub(crate) enum ColCall {
+pub enum ColCall {
     Width(f64),
     Hidden(bool),
     Outline(u8),
@@ -419,7 +424,7 @@ pub(crate) enum ColCall {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum RowProp {
+pub enum RowProp {
     Height,
     Hidden,
     Outline,
@@ -427,7 +432,7 @@ pub(crate) enum RowProp {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum ColProp {
+pub enum ColProp {
     Width,
     Hidden,
     Outline,
@@ -467,11 +472,13 @@ fn line_group(l: &crate::LineStyle) -> StyleGroup {
 
 /// One `CellMut` setter with its arguments.
 #[derive(Clone, Debug)]
-pub(crate) enum CellCall {
+pub enum CellCall {
     Number(f64),
     String(String),
     StringInline(String),
     RichString(Vec<(Font, String)>),
+    /// `CellMut::set_rich_string_declared` (ADR-0039 RT): run fonts declare only some fields.
+    RichStringDeclared(Vec<(Option<crate::DeclaredFont>, String)>),
     Bool(bool),
     Error(String),
     DateTime(ExcelDateTime),
@@ -484,6 +491,10 @@ pub(crate) enum CellCall {
     ClearValue,
     /// `CellMut::set_dynamic_formula`.
     DynamicFormula(String),
+    /// ADR-0039 A-write: `CellMut::set_array_formula` (static). `rows`/`cols`
+    /// are the range's extent past the anchor (last minus first), so a replay
+    /// on the same prefix rebuilds the logged range from the anchor id.
+    ArrayFormula { text: String, rows: u32, cols: u32 },
     NumberWithFormat(f64, Format),
     StringWithFormat(String, Format),
     FormulaWithFormat(String, Format),
@@ -513,7 +524,7 @@ pub(crate) enum CellCall {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum WriteValue {
+pub enum WriteValue {
     Number(f64),
     String(String),
     IsoDate(String),
@@ -529,7 +540,7 @@ pub(crate) enum WriteValue {
 
 /// An op as logged: positions by id.
 #[derive(Clone, Debug)]
-pub(crate) enum Op {
+pub enum Op {
     Cell {
         sheet: SheetId,
         row: RowId,
@@ -592,7 +603,7 @@ pub(crate) enum Op {
 /// coordinates of the epoch each runs in (the insert after the delete); the
 /// write is by id.
 #[derive(Clone, Debug)]
-pub(crate) enum SpliceStep {
+pub enum SpliceStep {
     Structural { step: StepMap, fresh: Run, calc: IdCalc },
     /// The new lines' writes; `applied` is R1's verdict on them.
     Write {
@@ -604,7 +615,7 @@ pub(crate) enum SpliceStep {
 /// A structural op's [`crate::sheet_ops::StructuralCalc`] with its strips
 /// mapped to ids by the vectors from before the op (§4.2 `calc`, J2b).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct IdCalc {
+pub struct IdCalc {
     /// The cells the op's ADR strips, by id.
     pub(crate) strips: Vec<(SheetId, RowId, ColId)>,
     pub(crate) removes_calc_chain: bool,
@@ -614,7 +625,7 @@ pub(crate) struct IdCalc {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct LoggedOp {
+pub struct LoggedOp {
     pub(crate) seq: u64,
     pub(crate) origin: Origin,
     pub(crate) born: Epoch,
@@ -626,7 +637,7 @@ pub(crate) struct LoggedOp {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum StyleGroup {
+pub enum StyleGroup {
     NumFmt,
     Font,
     Fill,
@@ -636,7 +647,7 @@ pub(crate) enum StyleGroup {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Field {
+pub enum Field {
     Content,
     Style(StyleGroup),
 }
@@ -644,7 +655,7 @@ pub(crate) enum Field {
 /// What an op writes. Row and column ops have no fields: they target no
 /// cell, so R2 never restores them; their keys are per property (§4.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Key {
+pub enum Key {
     Cell {
         sheet: SheetId,
         row: RowId,
@@ -696,8 +707,8 @@ const PROTECTION: [Field; 1] = [Field::Style(StyleGroup::Protection)];
 pub(crate) fn fields(call: &CellCall) -> &'static [Field] {
     use CellCall::*;
     match call {
-        Number(_) | String(_) | StringInline(_) | RichString(_) | Bool(_) | Error(_)
-        | IsoDate(_) | Formula(_) | RemoveFormula | ClearValue | DynamicFormula(_) => &CONTENT,
+        Number(_) | String(_) | StringInline(_) | RichString(_) | RichStringDeclared(_) | Bool(_) | Error(_)
+        | IsoDate(_) | Formula(_) | RemoveFormula | ClearValue | DynamicFormula(_) | ArrayFormula { .. } => &CONTENT,
         DateTime(_) | DateTimeKind(..) | Duration(_) | DateTimeNumFormat(..) | DurationNumFormat(..) => &DATE,
         NumberWithFormat(..)
         | StringWithFormat(..)
@@ -723,7 +734,7 @@ pub(crate) fn write_fields(w: &WriteValue) -> &'static [Field] {
 }
 
 /// Does a `write_cells` op write a style field (R3 (c))?
-pub(crate) fn writes_style(kind: &OpKind) -> bool {
+pub fn writes_style(kind: &OpKind) -> bool {
     match kind {
         OpKind::Cell { call, .. } => fields(call).iter().any(|f| matches!(f, Field::Style(_))),
         OpKind::WriteCells { cells, .. } => cells.iter().any(|(_, w)| write_fields(w).len() > 1),
@@ -732,14 +743,14 @@ pub(crate) fn writes_style(kind: &OpKind) -> bool {
 }
 
 /// Does the call write the cell's content (a hand-off candidate)?
-pub(crate) fn writes_content(call: &CellCall) -> bool {
+pub fn writes_content(call: &CellCall) -> bool {
     fields(call).contains(&Field::Content)
 }
 
 /// A `write_cells` item as the sequential call: [`WriteValue`] is the
 /// Journal's mirror of [`CellWrite`], translated here (single source for
 /// `apply_seq` and the plan input).
-pub(crate) fn cell_write(v: &WriteValue) -> CellWrite<'_> {
+pub fn cell_write(v: &WriteValue) -> CellWrite<'_> {
     match v {
         WriteValue::Number(v) => CellWrite::Number(*v),
         WriteValue::String(s) => CellWrite::String(s),
@@ -770,7 +781,7 @@ fn temporal_write(call: &CellCall) -> Option<CellWrite<'_>> {
 /// path plans separately). String reservation may activate the registry;
 /// the caller forgets a fresh activation on `Err` and on an R1 skip, as
 /// the sequential setters do.
-pub(crate) fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Result<(CellOp, Extra)> {
+pub fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Result<(CellOp, Extra)> {
     use CellCall::*;
     // `cell_mut`'s range check first, as sequentially
     CellIndex::new(at.row, at.col)?;
@@ -795,6 +806,10 @@ pub(crate) fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Re
             let rs: Vec<(&crate::Font, &str)> = runs.iter().map(|(f, t)| (f, t.as_str())).collect();
             wb.plan_rich_write(at, &rs)?
         }
+        RichStringDeclared(runs) => {
+            let rs: Vec<(Option<&crate::DeclaredFont>, &str)> = runs.iter().map(|(f, t)| (f.as_ref(), t.as_str())).collect();
+            wb.plan_declared_rich_write(at, &rs)?
+        }
         Bool(b) => (CellOp::Bool(*b), Extra::default()),
         Error(e) => (CellOp::Error(error_value(at, e)?), Extra::default()),
         DateTime(d) => {
@@ -813,7 +828,7 @@ pub(crate) fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Re
         ),
         RemoveFormula => (CellOp::RemoveFormula, Extra::default()),
         ClearValue => (CellOp::ClearValue, Extra::default()),
-        DynamicFormula(_) => unreachable!("the dynamic path plans separately"),
+        DynamicFormula(_) | ArrayFormula { .. } => unreachable!("the dynamic and array paths plan separately"),
         NumberWithFormat(v, f) => {
             if !v.is_finite() {
                 return Err(crate::error::Error::InvalidNumber(*v));
@@ -868,7 +883,7 @@ pub(crate) fn plan_call(wb: &mut Workbook, at: CellIndex, call: &CellCall) -> Re
 
 /// Applies `input` by its one sequential API call: the shadow's engine and
 /// the sequential reference of oracle 1.
-pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
+pub fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
     match &input.kind {
         OpKind::WriteCells { cells, groups } => {
             let writes: Vec<(CellIndex, CellWrite<'_>)> =
@@ -953,9 +968,11 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
             }
             wb.worksheet_by_index(input.sheet)?.write_cells(&writes)
         }
-        OpKind::Names(NameCall::Set { edits }) => wb.set_defined_names(
-            edits.iter().map(|e| (e.name.as_str(), e.formula.as_str(), e.scope.map(|s| u32::try_from(s).unwrap_or(u32::MAX)), e.comment.as_deref())),
-        ),
+        OpKind::Names(NameCall::Set { edits }) => wb
+            .set_defined_names_staged(edits.iter().map(|e| {
+                (e.name.as_str(), e.formula.as_str(), e.scope.map(|s| u32::try_from(s).unwrap_or(u32::MAX)), e.comment.as_deref(), e.hidden, e.clear_comment)
+            }))
+            .map(drop),
         OpKind::Names(NameCall::PrintRefs { titles, formulas }) => {
             wb.worksheet_by_index(input.sheet)?.set_print_references(*titles, formulas)
         }
@@ -981,6 +998,10 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                         runs.iter().map(|(f, t)| (f, t.as_str())).collect();
                     c.set_rich_string(&runs)
                 }
+                CellCall::RichStringDeclared(runs) => {
+                    let runs: Vec<(Option<&crate::DeclaredFont>, &str)> = runs.iter().map(|(f, t)| (f.as_ref(), t.as_str())).collect();
+                    c.set_rich_string_declared(&runs)
+                }
                 CellCall::Bool(b) => c.set_bool(*b),
                 CellCall::Error(e) => c.set_error(e),
                 CellCall::DateTime(d) => c.set_datetime(*d),
@@ -991,6 +1012,7 @@ pub(crate) fn apply_seq(wb: &mut Workbook, input: &OpInput) -> Result<()> {
                 CellCall::RemoveFormula => c.remove_formula(),
                 CellCall::ClearValue => c.clear_value(),
                 CellCall::DynamicFormula(t) => c.set_dynamic_formula(t),
+                CellCall::ArrayFormula { text, rows, cols } => c.set_array_formula(text, array_range(*at, *rows, *cols), false),
                 CellCall::NumberWithFormat(v, f) => c.set_number_with_format(*v, f),
                 CellCall::StringWithFormat(s, f) => c.set_string_with_format(s, f),
                 CellCall::FormulaWithFormat(t, f) => c.set_formula_with_format(t, f),
@@ -1028,6 +1050,7 @@ fn apply_barrier(
 ) -> Result<()> {
     match call {
         BarrierCall::AddDxf(d) => return wb.add_differential_format(d).map(drop),
+        BarrierCall::AddNamedStyle(spec) => return wb.add_named_style(spec), // ADR-0039 N
         BarrierCall::ProtectWorkbook(p) => return wb.protect_workbook(p),
         BarrierCall::UnprotectWorkbook => return wb.unprotect_workbook().map(drop),
         BarrierCall::SetSheetState(state) => {
@@ -1104,6 +1127,145 @@ fn apply_barrier(
         }
         BarrierCall::SetAutofilter => ws.set_autofilter(r),
         _ => unreachable!("handled above"),
+    }
+}
+
+// ADR-0039 A-write
+/// The range of a logged [`CellCall::ArrayFormula`]: the anchor plus the extent.
+/// Saturating, so an extent past the grid reaches `CellIndex::new`'s refusal.
+pub fn array_range(at: CellIndex, rows: u32, cols: u32) -> crate::CellRange {
+    crate::CellRange {
+        first: at,
+        last: CellIndex { row: at.row.saturating_add(rows), col: at.col.saturating_add(cols) },
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl OpInput {
+    #[doc(hidden)]
+    pub fn ts_kind(&self) -> &OpKind {
+        &self.kind
+    }
+    #[doc(hidden)]
+    pub fn ts_kind_mut(&mut self) -> &mut OpKind {
+        &mut self.kind
+    }
+
+    #[doc(hidden)]
+    pub fn ts_sheet(&self) -> usize {
+        self.sheet
+    }
+    #[doc(hidden)]
+    pub fn ts_sheet_mut(&mut self) -> &mut usize {
+        &mut self.sheet
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl LoggedOp {
+    #[doc(hidden)]
+    pub fn ts_applied(&self) -> bool {
+        self.applied
+    }
+    #[doc(hidden)]
+    pub fn ts_applied_mut(&mut self) -> &mut bool {
+        &mut self.applied
+    }
+
+    #[doc(hidden)]
+    pub fn ts_born(&self) -> Epoch {
+        self.born
+    }
+    #[doc(hidden)]
+    pub fn ts_born_mut(&mut self) -> &mut Epoch {
+        &mut self.born
+    }
+
+    #[doc(hidden)]
+    pub fn ts_fast(&self) -> &super::Fast {
+        &self.fast
+    }
+    #[doc(hidden)]
+    pub fn ts_fast_mut(&mut self) -> &mut super::Fast {
+        &mut self.fast
+    }
+
+    #[doc(hidden)]
+    pub fn ts_op(&self) -> &Op {
+        &self.op
+    }
+    #[doc(hidden)]
+    pub fn ts_op_mut(&mut self) -> &mut Op {
+        &mut self.op
+    }
+
+    #[doc(hidden)]
+    pub fn ts_origin(&self) -> Origin {
+        self.origin
+    }
+    #[doc(hidden)]
+    pub fn ts_origin_mut(&mut self) -> &mut Origin {
+        &mut self.origin
+    }
+
+    #[doc(hidden)]
+    pub fn ts_seq(&self) -> u64 {
+        self.seq
+    }
+    #[doc(hidden)]
+    pub fn ts_seq_mut(&mut self) -> &mut u64 {
+        &mut self.seq
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl IdCalc {
+    #[doc(hidden)]
+    pub fn ts_needs_full_calc(&self) -> bool {
+        self.needs_full_calc
+    }
+    #[doc(hidden)]
+    pub fn ts_needs_full_calc_mut(&mut self) -> &mut bool {
+        &mut self.needs_full_calc
+    }
+
+    #[doc(hidden)]
+    pub fn ts_removes_calc_chain(&self) -> bool {
+        self.removes_calc_chain
+    }
+    #[doc(hidden)]
+    pub fn ts_removes_calc_chain_mut(&mut self) -> &mut bool {
+        &mut self.removes_calc_chain
+    }
+
+    #[doc(hidden)]
+    pub fn ts_strips(&self) -> &Vec<(SheetId, RowId, ColId)> {
+        &self.strips
+    }
+    #[doc(hidden)]
+    pub fn ts_strips_mut(&mut self) -> &mut Vec<(SheetId, RowId, ColId)> {
+        &mut self.strips
+    }
+}
+
+// ADR-0040 D3.3: constructor for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl OpInput {
+    #[doc(hidden)]
+    pub fn ts_new(sheet: usize, kind: OpKind) -> Self {
+        Self { sheet, kind }
+    }
+}
+
+// ADR-0040 D3.3: constructor for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl<S> NameEdit<S> {
+    #[doc(hidden)]
+    pub fn ts_new(name: String, formula: String, scope: Option<S>, comment: Option<String>, hidden: Option<bool>, clear_comment: bool) -> Self {
+        Self { name, formula, scope, comment, hidden, clear_comment }
     }
 }
 

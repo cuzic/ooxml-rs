@@ -16,7 +16,11 @@ import * as entry from "@ooxml-rs/pptx/pptxgenjs";
 // with ~14% headroom, the same thinking as ./bundle (3,000,000 over 2,633,466).
 // Re-measured locally on this PR's merge with main (unit 9 hyperlinks): main alone is 6,421,573 bytes
 // (budget 6,450,000), this PR 6,609,306; the budget moves to 6,900,000 (~4% headroom).
-const BUDGET = 6_900_000;
+// #853: build.sh strips the Wasm name and producers sections (-1.78 MB raw); the bundle is 4,250,506 bytes,
+// so the budget moves down to 4,850,000 (~14% headroom).
+// ADR-0037 M1 unit 11 (#889): CI measured 4,850,972 bytes after the table unit merged with main;
+// the budget moves to 5,500,000 (~13% headroom).
+const BUDGET = 5_500_000;
 
 async function packageRoot() {
   try {

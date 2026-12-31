@@ -32,6 +32,9 @@ pub enum Error {
     /// A structural edit has an empty or out-of-bounds band.
     #[error("invalid structural edit band at {at} with count {count}")]
     InvalidStructuralBand { at: u32, count: u32 },
+    /// `move_range` refused (ADR-0041 §5); nothing was changed.
+    #[error("move_range refused: {reason}")]
+    MoveRefused { reason: MoveReason },
     /// An insertion would push existing content or a reference off the sheet.
     #[error("structural edit would shift {what} off the sheet")]
     ShiftOffSheet { what: String },
@@ -830,6 +833,65 @@ pub enum Error {
     Random(String),
 }
 
+/// Why `move_range` refused (ADR-0041 §5). Each carries the first offending range or place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MoveReason {
+    /// The destination block is not inside the sheet.
+    OutOfSheet(String),
+    /// `S ∪ D` meets a merged range.
+    Merge(String),
+    /// `S ∪ D` meets an array formula, data table or spill range.
+    Array(String),
+    /// `S ∪ D` meets a table.
+    Table(String),
+    /// `S ∪ D` meets a pivot table.
+    Pivot(String),
+    /// A cell of `S ∪ D` has `vm`.
+    RichValue(String),
+    /// A cell of `S ∪ D` has a threaded comment.
+    ThreadedComment(String),
+    /// A multi-cell hyperlink meets `S ∪ D`.
+    MultiCellHyperlink(String),
+    /// A shared-formula group meets `S ∪ D` and cannot be handed off.
+    SharedFormula(String),
+    /// A reference is partial with an edge inside (rule E): row, part, reference.
+    PartialReference(String),
+    /// A reference is under implicit intersection (rule I): row, part, reference.
+    ImplicitIntersection(String),
+    /// A range or cell attribute would become `#REF!` or is partly moved: row, part, reference.
+    AttributeRef(String),
+    /// A translated reference leaves the sheet.
+    OffSheet(String),
+    /// A rewritten formula cannot be read.
+    Lex(String),
+    /// The translator met a reference that is also a defined name.
+    NameCollision(String),
+}
+
+impl std::fmt::Display for MoveReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (name, place) = match self {
+            Self::OutOfSheet(p) => ("OutOfSheet", p),
+            Self::Merge(p) => ("Merge", p),
+            Self::Array(p) => ("Array", p),
+            Self::Table(p) => ("Table", p),
+            Self::Pivot(p) => ("Pivot", p),
+            Self::RichValue(p) => ("RichValue", p),
+            Self::ThreadedComment(p) => ("ThreadedComment", p),
+            Self::MultiCellHyperlink(p) => ("MultiCellHyperlink", p),
+            Self::SharedFormula(p) => ("SharedFormula", p),
+            Self::PartialReference(p) => ("PartialReference", p),
+            Self::ImplicitIntersection(p) => ("ImplicitIntersection", p),
+            Self::AttributeRef(p) => ("AttributeRef", p),
+            Self::OffSheet(p) => ("OffSheet", p),
+            Self::Lex(p) => ("Lex", p),
+            Self::NameCollision(p) => ("NameCollision", p),
+        };
+        write!(f, "{name} at {place}")
+    }
+}
+
 /// `Result` with [`Error`].
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -851,6 +913,7 @@ impl Error {
     pub fn kind(&self) -> &'static str {
         match self {
             Error::InvalidStructuralBand { .. } => "InvalidStructuralBand",
+            Error::MoveRefused { .. } => "MoveRefused",
             Error::ShiftOffSheet { .. } => "ShiftOffSheet",
             Error::StructureBlocked { .. } => "StructureBlocked",
             Error::ObjectInDeletedRange { .. } => "ObjectInDeletedRange",
@@ -980,6 +1043,7 @@ impl Error {
     pub fn cell(&self) -> Option<&str> {
         match self {
             Error::InvalidStructuralBand { .. } => None,
+            Error::MoveRefused { .. } => None,
             Error::ShiftOffSheet { .. } => None,
             Error::StructureBlocked { .. } => None,
             Error::ObjectInDeletedRange { .. } => None,
@@ -1113,6 +1177,7 @@ impl Error {
 pub fn __error_samples() -> Vec<(Error, Option<&'static str>)> {
     vec![
         (Error::InvalidStructuralBand { at: 0, count: 0 }, None),
+        (Error::MoveRefused { reason: MoveReason::OutOfSheet(String::from("x")) }, None),
         (Error::ShiftOffSheet { what: String::from("x") }, None),
         (Error::StructureBlocked { part: String::from("x"), place: String::from("x") }, None),
         (Error::ObjectInDeletedRange { part: String::from("x"), what: String::from("twoCellAnchor") }, None),

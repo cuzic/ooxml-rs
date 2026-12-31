@@ -39,6 +39,23 @@ export interface ShapeOptions {
   flipV?: boolean;
   shadow?: ShadowOptions;
 }
+// PNG, JPEG and GIF. `transparency` accepts 0 only (no picture transparency API yet).
+export interface ImageOptions {
+  x?: Coordinate;
+  y?: Coordinate;
+  w?: Coordinate;
+  h?: Coordinate;
+  data?: string;
+  path?: string;
+  altText?: string;
+  objectName?: string;
+  rotate?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+  transparency?: 0;
+  shadow?: ShadowOptions;
+  hyperlink?: HyperlinkOptions;
+}
 interface Style {
   fontSize?: number | `${number}`;
   fontFace?: string;
@@ -76,6 +93,8 @@ export interface TextOptions extends ShapeOptions, Style, Paragraph {
   margin?: number | number[];
   fit?: 'none' | 'shrink' | 'resize';
   wrap?: boolean;
+  /** Extension (decks made by `load`): a layout placeholder by name or by `{ type, idx }`. */
+  placeholder?: string | { type?: string; idx?: number };
 }
 export interface TextRun {
   text: string | number;
@@ -85,10 +104,11 @@ export interface TextRun {
 // mutable objects (upstream serializes the getter object itself; this API
 // normalizes at assignment, so a mutable getter would split read state from
 // the written deck). Object literals still assign to readonly members.
-export interface SlideBackground {
-  readonly color: string;
-  readonly transparency?: number;
-}
+export type SlideBackground =
+  | { readonly color: string; readonly transparency?: number }
+  // `data` is a base64 data URI; `path` a file (Node), https URL or browser URL, read at write time.
+  | { readonly data: string; readonly path?: undefined }
+  | { readonly path: string; readonly data?: undefined };
 export interface SlideNumberOptions {
   readonly x?: Coordinate;
   readonly y?: Coordinate;
@@ -102,12 +122,33 @@ export interface SlideNumberOptions {
   readonly margin?: number | readonly number[];
   readonly valign?: 'top' | 'middle' | 'bottom';
 }
+export interface TableBorder {
+  pt?: number | string;
+  color?: string;
+}
+export interface TableCellOptions {
+  color?: string;
+  margin?: number;
+  align?: 'left' | 'center' | 'right';
+  border?: [TableBorder | null | 0, TableBorder | null | 0, TableBorder | null | 0, TableBorder | null | 0];
+}
+export interface TableCell {
+  text: string;
+  options?: TableCellOptions;
+}
+export interface TableOptions {
+  x?: Coordinate;
+  y?: Coordinate;
+  colW?: number[];
+}
 export interface Slide {
   hidden: boolean;
   background: SlideBackground | null;
   slideNumber: SlideNumberOptions | null;
   addText(text: string | number | TextRun[], options?: TextOptions): this;
   addShape(name: string, options?: ShapeOptions): this;
+  addTable(rows: TableCell[][], options?: TableOptions): this;
+  addImage(options: ImageOptions): this;
   addNotes(text: string): this;
 }
 
@@ -126,17 +167,34 @@ interface Outputs {
   base64: string;
 }
 export default class PptxGenJS {
+  /** Extension, not PptxGenJS: open an existing deck and append slides to it (ADR-0037 §4). */
+  static load(input: Uint8Array | ArrayBuffer | Blob): Promise<PptxGenJS>;
   get layout(): string | undefined;
   set layout(name: string);
+  // On a deck made by `load` these read undefined until assigned.
   author: string;
   title: string;
   company: string;
   subject: string;
   revision: string;
   readonly ShapeType: Readonly<Record<string, string>>;
+  defineSlideMaster(options: {
+    title: string;
+    background?: SlideBackground;
+    slideNumber?: SlideNumberOptions;
+    objects?: Array<
+      | { rect: Omit<ShapeOptions, 'hyperlink'> }
+      | { line: Omit<ShapeOptions, 'hyperlink'> }
+      | { image: Omit<ImageOptions, 'hyperlink'> }
+      | { text: { text: string; options?: Omit<TextOptions, 'hyperlink' | 'placeholder'> } }
+      | { placeholder: { text?: string; options: Pick<ShapeOptions, 'x' | 'y' | 'w' | 'h'> & {
+          name: string; type?: 'body' | 'title' | 'pic' | 'chart' | 'tbl' | 'media'
+        } } }
+    >;
+  }): void;
   defineLayout(options: { name: string; width: number; height: number }): void;
   addSection(options: { title: string; order?: number }): void;
-  addSlide(options?: { sectionTitle?: string }): Slide;
+  addSlide(options?: { sectionTitle?: string; masterName?: string; layoutPart?: string }): Slide;
   write<T extends keyof Outputs = 'blob'>(input?: T | { outputType?: T } | null): Promise<Outputs[T]>;
   writeFile(input?: string | { fileName?: string }): Promise<string>;
   stream(): Promise<NodeBuffer>;

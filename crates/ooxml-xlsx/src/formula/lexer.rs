@@ -32,7 +32,7 @@ pub(crate) enum Area {
 
 /// What precedes the `!` of a reference or name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Prefix {
+pub enum Prefix {
     /// No prefix: the formula's own sheet (or, for names, the usual scope).
     None,
     /// `Sheet1!`, `'My Sheet'!` (unescaped name).
@@ -45,7 +45,7 @@ pub(crate) enum Prefix {
 
 /// A reference token.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RefTok {
+pub struct RefTok {
     pub(crate) prefix: Prefix,
     /// Byte offset (in the token) where the area starts; the prefix text is
     /// copied verbatim on translation.
@@ -54,7 +54,7 @@ pub(crate) struct RefTok {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Op {
+pub enum Op {
     Add,
     Sub,
     Mul,
@@ -77,7 +77,7 @@ pub(crate) enum Op {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum TokKind {
+pub enum TokKind {
     Number,
     Str,
     Bool,
@@ -102,7 +102,7 @@ pub(crate) enum TokKind {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Token {
+pub struct Token {
     pub(crate) kind: TokKind,
     pub(crate) start: usize,
     pub(crate) end: usize,
@@ -110,7 +110,7 @@ pub(crate) struct Token {
 
 /// Why lexing failed (for messages only).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LexError {
+pub struct LexError {
     pub(crate) at: usize,
     pub(crate) message: &'static str,
 }
@@ -208,7 +208,7 @@ pub(crate) fn area_at(s: &str) -> Option<(Area, usize)> {
 }
 
 /// Lexes a formula (without a leading `=`).
-pub(crate) fn lex(text: &str) -> Result<Vec<Token>, LexError> {
+pub fn lex(text: &str) -> Result<Vec<Token>, LexError> {
     let mut out = Vec::new();
     let b = text.as_bytes();
     let mut i = 0;
@@ -551,6 +551,32 @@ pub(crate) fn render_area(a: &Area) -> String {
         Area::Cols { c1, c2 } => format!("{}:{}", col_name(c1), col_name(c2)),
         Area::Rows { r1, r2 } => format!("{}:{}", row_name(r1), row_name(r2)),
         Area::RefError => "#REF!".into(),
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl Token {
+    #[doc(hidden)]
+    pub fn ts_kind(&self) -> &TokKind {
+        &self.kind
+    }
+    #[doc(hidden)]
+    pub fn ts_kind_mut(&mut self) -> &mut TokKind {
+        &mut self.kind
+    }
+}
+
+// ADR-0040 D3.3: accessors for ooxml-xlsx-oracles (fields stay private).
+#[cfg(feature = "test-support")]
+impl RefTok {
+    #[doc(hidden)]
+    pub fn ts_prefix(&self) -> &Prefix {
+        &self.prefix
+    }
+    #[doc(hidden)]
+    pub fn ts_prefix_mut(&mut self) -> &mut Prefix {
+        &mut self.prefix
     }
 }
 

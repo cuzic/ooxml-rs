@@ -1,9 +1,10 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ooxml_core::{EnumType, value::{DmlPercent, first_invalid_xml_char, is_xml_char}};
-use ooxml_pptx::{BulletSize, BulletSpec, ColorSpec, ColorTransform, SchemeColor, Spacing, WriteColor};
+use ooxml_pptx::{BulletSize, BulletSpec, ColorSpec, ColorTransform, SchemeColor, Spacing, TableColor, WriteColor};
 use ooxml_schema::{dml, pml};
-use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use serde::{Deserialize, Deserializer, Serialize, de::{Error, MapAccess, Visitor}};
+use serde_json::{Value, value::RawValue};
 use serde_path_to_error::Segment;
 
 #[derive(Debug, Serialize)]
@@ -46,30 +47,99 @@ impl<'de, const MIN: i64, const MAX: i64> Deserialize<'de> for Number<MIN, MAX> 
     }
 }
 
+#[cfg(test)]
+impl<T: EnumType> schemars::JsonSchema for Token<T> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        format!("Token_{}", std::any::type_name::<T>().rsplit("::").next().unwrap()).into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "string", "enum": T::VALUES })
+    }
+}
+
+#[cfg(test)]
+impl<const MIN: i64, const MAX: i64> schemars::JsonSchema for Number<MIN, MAX> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        format!("Number_{MIN}_{MAX}").replace('-', "m").into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "integer", "minimum": MIN, "maximum": MAX })
+    }
+}
+
 type Coordinate = Number<{-27_273_042_329_600}, 27_273_042_316_900>;
 type Extent = Number<0, 27_273_042_316_900>;
 type SlideSize = Number<914_400, 51_206_400>;
 type Rotation = Number<{-2_147_483_648}, 2_147_483_647>;
 type FixedAngle = Number<0, 21_599_999>;
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
     pub version: i64,
+    // `parse` rejects a missing key, so the schema requires it (null is allowed).
+    #[cfg_attr(test, schemars(required, schema_with = "nullable_base"))]
     pub base: Option<Base>,
     pub created: String,
     pub presentation: Settings,
     #[serde(default)]
+    pub media: Vec<MediaEntry>,
+    #[serde(default)]
     pub sections: Vec<NewSection>,
+    #[serde(default)]
+    pub layouts: Vec<Definition>,
     pub slides: Vec<Slide>,
 }
 
+// shortcut: provisional per-item limit, ADR-0037 §8 sets the final one.
+pub const MAX_MEDIA: i64 = 16 * 1024 * 1024;
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaKind { Png, Jpeg, Gif }
+
+impl MediaKind {
+    /// Magic number of the declared kind (ADR-0037 §2).
+    pub fn matches(self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            Self::Jpeg => bytes.starts_with(b"\xff\xd8\xff"),
+            Self::Gif => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        }
+    }
+}
+
+/// One media item: its declared kind and its length in the concatenated byte buffer.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaEntry {
+    pub kind: MediaKind,
+    pub len: Number<0, MAX_MEDIA>,
+}
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaRef {
+    pub media: usize,
+}
+
+#[cfg(test)]
+fn nullable_base(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({ "anyOf": [g.subschema_for::<Base>(), { "type": "null" }] })
+}
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Base {
     pub sha256: String,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Settings {
@@ -80,6 +150,7 @@ pub struct Settings {
     pub theme_fonts: Option<ThemeFonts>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThemeFonts {
@@ -87,6 +158,7 @@ pub struct ThemeFonts {
     pub minor: Option<String>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Size {
@@ -94,6 +166,7 @@ pub struct Size {
     pub cy: SlideSize,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Props {
@@ -104,30 +177,148 @@ pub struct Props {
     pub revision: Option<String>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewSection {
     pub title: String,
 }
 
+fn number_override<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Option<SlideNumber>>, D::Error> {
+    Option::deserialize(d).map(Some)
+}
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Slide {
     pub layout: Layout,
     pub hidden: bool,
     pub background: Option<Background>,
-    pub slide_number: Option<SlideNumber>,
+    // Missing inherits the layout, explicit null clears it.
+    #[serde(default, deserialize_with = "number_override")]
+    #[cfg_attr(test, schemars(with = "Option<SlideNumber>"))]
+    pub slide_number: Option<Option<SlideNumber>>,
     pub notes: Option<String>,
     pub section: Option<SlideSection>,
-    pub objects: Vec<Shape>,
+    pub objects: Vec<Object>,
 }
 
+/// A slide object captured before its `kind` is known. Decoding stays in two
+/// steps so every object error keeps the absolute plan path: top-level
+/// duplicate keys are refused while buffering (as derived decoding would),
+/// then [`Object::typed`] decodes the buffered raw JSON against the schema
+/// for the object's `kind`, so nested duplicate keys are refused with the
+/// enclosing path instead of collapsing last-wins in a `Value`.
+pub struct Object {
+    raw: String,
+    kind: Value,
+    typed: Option<TypedObject>,
+}
+
+#[cfg(test)]
+impl schemars::JsonSchema for Object {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Object".into()
+    }
+
+    // Decoding is by `kind`: a shape or picture is a `Shape`, a table is a `Table`.
+    fn json_schema(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "anyOf": [g.subschema_for::<Shape>(), g.subschema_for::<Table>()] })
+    }
+}
+
+impl<'de> Deserialize<'de> for Object {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct ObjectVisitor;
+        impl<'de> Visitor<'de> for ObjectVisitor {
+            type Value = Object;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a slide object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Object, A::Error> {
+                let mut raw = String::from("{");
+                let mut seen = std::collections::HashSet::new();
+                let mut kind = Value::Null;
+                let mut first = true;
+                while let Some(key) = map.next_key::<String>()? {
+                    if !seen.insert(key.clone()) {
+                        return Err(A::Error::custom(format!("duplicate field `{key}`")));
+                    }
+                    let value: Box<RawValue> = map.next_value()?;
+                    if !first {
+                        raw.push(',');
+                    }
+                    first = false;
+                    raw.push_str(&serde_json::to_string(&key).map_err(A::Error::custom)?);
+                    raw.push(':');
+                    raw.push_str(value.get());
+                    if key == "kind" {
+                        kind = serde_json::from_str(value.get()).map_err(A::Error::custom)?;
+                    }
+                }
+                raw.push('}');
+                Ok(Object { raw, kind, typed: None })
+            }
+        }
+        d.deserialize_map(ObjectVisitor)
+    }
+}
+
+/// A slide object decoded against its own schema.
+pub enum TypedObject {
+    Shape(Box<Shape>),
+    Table(Table),
+}
+
+fn decode_raw<T: serde::de::DeserializeOwned>(raw: &str, path: &str) -> Result<T> {
+    let mut de = serde_json::Deserializer::from_str(raw);
+    serde_path_to_error::deserialize(&mut de).map_err(|e| decode_error(path, &e))
+}
+
+fn decode_error<E: std::fmt::Display>(path: &str, e: &serde_path_to_error::Error<E>) -> BuildError {
+    let mut rel = String::new();
+    for segment in e.path() {
+        match segment {
+            Segment::Seq { index } => rel.push_str(&format!("/{index}")),
+            Segment::Map { key } => rel = pointer(&rel, key),
+            Segment::Enum { variant } => rel = pointer(&rel, variant),
+            Segment::Unknown => {}
+        }
+    }
+    let msg = e.inner().to_string();
+    let code = if msg.starts_with("out of range:") { "ValueOutOfRange" } else { "InvalidPlan" };
+    error(code, &format!("{path}{rel}"), msg)
+}
+
+impl Object {
+    /// Decode once against the schema for `kind` and keep the result.
+    pub fn typed_mut(&mut self, path: &str) -> Result<&mut TypedObject> {
+        if self.typed.is_none() {
+            self.typed = Some(match self.kind.as_str() {
+                Some("shape" | "picture") => decode_raw(&self.raw, path).map(|s| TypedObject::Shape(Box::new(s)))?,
+                Some("table") => decode_raw(&self.raw, path).map(TypedObject::Table)?,
+                _ => return Err(invalid(&format!("{path}/kind"), "expected shape, picture or table")),
+            });
+        }
+        Ok(self.typed.as_mut().expect("decoded above"))
+    }
+
+    /// The object after validation decoded it.
+    pub fn decoded(&self) -> &TypedObject {
+        self.typed.as_ref().expect("validated object")
+    }
+}
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "lowercase")]
 pub enum Background {
     Solid(Color),
+    Image(MediaRef),
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SlideNumber {
@@ -139,6 +330,7 @@ pub struct SlideNumber {
     pub run: SlideNumberRun,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SlideNumberBody {
@@ -146,6 +338,7 @@ pub struct SlideNumberBody {
     pub insets: Option<[Number<0, 2_147_483_647>; 4]>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SlideNumberRun {
@@ -155,6 +348,7 @@ pub struct SlideNumberRun {
     pub font: Option<String>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SlideSection {
@@ -164,12 +358,38 @@ pub struct SlideSection {
     pub name: Option<String>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Layout {
-    pub existing: Existing,
+pub enum Layout {
+    #[serde(rename = "existing")]
+    Existing(Existing),
+    #[serde(rename = "defined")]
+    Defined(usize),
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Definition {
+    pub name: String,
+    pub background: Option<Background>,
+    pub slide_number: Option<SlideNumber>,
+    pub objects: Vec<Shape>,
+    pub placeholders: Vec<Slot>,
+}
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Slot {
+    pub name: String,
+    pub kind: String,
+    pub rect: BoxRect,
+    pub prompt: Option<String>,
+}
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Existing {
@@ -179,6 +399,7 @@ pub struct Existing {
     pub part: String,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Shape {
@@ -195,11 +416,15 @@ pub struct Shape {
     pub line: Option<Line>,
     pub link: Option<Link>,
     pub shadow: Option<Shadow>,
+    pub media: Option<usize>,
+    pub alt_text: Option<String>,
     #[serde(default)]
     pub body: Body,
+    #[serde(default)]
     pub paragraphs: Vec<Paragraph>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoxRect {
@@ -209,6 +434,7 @@ pub struct BoxRect {
     pub cy: Extent,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Geometry {
@@ -216,13 +442,16 @@ pub struct Geometry {
     pub adj: Option<Vec<(String, i64)>>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Placeholder {
+    pub name: Option<String>,
     pub r#type: Option<Token<pml::PlaceholderValues>>,
     pub idx: Option<u32>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "lowercase")]
 pub enum Fill {
@@ -230,6 +459,7 @@ pub enum Fill {
     Solid(Color),
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Line {
@@ -240,6 +470,7 @@ pub struct Line {
     pub tail: Option<Token<dml::LineEndValues>>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Shadow {
@@ -247,6 +478,7 @@ pub enum Shadow {
     Inner(ShadowBody),
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShadowBody {
@@ -257,6 +489,7 @@ pub struct ShadowBody {
     pub alpha: Number<0, 100_000>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShadowColor {
@@ -277,6 +510,7 @@ fn hex_color(path: &str, s: &str) -> Result<WriteColor> {
     Ok(WriteColor::Rgb([r, g, b]))
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Link {
@@ -285,6 +519,7 @@ pub struct Link {
     pub tooltip: Option<String>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Color {
@@ -305,6 +540,7 @@ impl Color {
     }
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Body {
@@ -314,14 +550,17 @@ pub struct Body {
     pub autofit: Option<Fit>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "lowercase")]
 pub enum Wrap { Square, None }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "lowercase")]
 pub enum Fit { None, Normal, Shape }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Paragraph {
@@ -337,6 +576,7 @@ pub struct Paragraph {
     pub runs: Vec<Run>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub enum Bullet {
@@ -345,6 +585,7 @@ pub enum Bullet {
     AutoNum(AutoNum),
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CharBullet {
@@ -352,6 +593,7 @@ pub struct CharBullet {
     pub size_pct: Option<Number<25_000, 400_000>>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AutoNum {
@@ -385,6 +627,7 @@ impl Bullet {
     }
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ParaSpacing {
@@ -402,6 +645,7 @@ impl ParaSpacing {
     }
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TabStopValue {
@@ -409,6 +653,7 @@ pub struct TabStopValue {
     pub algn: Token<dml::TextTabAlignmentValues>,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Run {
@@ -420,6 +665,77 @@ pub struct Run {
     pub color: Option<Color>,
     pub font: Option<String>,
     pub link: Option<Link>,
+}
+
+/// A table object. The shape is the M2 one restricted to one row: M2 widens
+/// validation (several rows, spans, fills) without changing this format.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Table {
+    pub kind: String,
+    pub rect: BoxRect,
+    pub grid: Vec<Number<0, 2_147_483_647>>,
+    pub row_heights: Vec<Number<0, 2_147_483_647>>,
+    pub rows: Vec<TableRow>,
+}
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableRow {
+    pub cells: Vec<TableCell>,
+}
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableCell {
+    pub paragraphs: Vec<Paragraph>,
+    /// Left, top, right, bottom, as `Body.insets`.
+    pub margins: [Number<0, 2_147_483_647>; 4],
+    pub borders: CellBorders,
+}
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CellBorders {
+    pub left: Option<BorderLine>,
+    pub top: Option<BorderLine>,
+    pub right: Option<BorderLine>,
+    pub bottom: Option<BorderLine>,
+}
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BorderLine {
+    pub w: Number<0, 20_116_800>,
+    pub solid: Color,
+}
+
+impl BorderLine {
+    /// The `ooxml-pptx` border line. Table borders carry no alpha (upstream
+    /// writes none), so an alpha is refused rather than dropped.
+    pub fn line(&self, path: &str) -> Result<ooxml_pptx::Line> {
+        let solid = format!("{path}/solid");
+        if self.solid.alpha.is_some() {
+            return Err(invalid(&solid, "alpha is unsupported in table borders"));
+        }
+        let color = match (&self.solid.rgb, self.solid.scheme) {
+            (Some(s), None) => {
+                if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(invalid(&format!("{solid}/rgb"), "expected six hex digits"));
+                }
+                let [_, r, g, b] = u32::from_str_radix(s, 16).unwrap().to_be_bytes();
+                TableColor::Rgb([r, g, b])
+            }
+            (None, Some(s)) => TableColor::Scheme(s.0.as_str().into()),
+            _ => return Err(invalid(&solid, "expected exactly one of rgb and scheme")),
+        };
+        Ok(ooxml_pptx::Line::Solid { width: self.w.0, color })
+    }
 }
 
 fn pointer(path: &str, key: &str) -> String {
@@ -444,7 +760,8 @@ fn check_json(value: &serde_json::Value, path: &str) -> Result<()> {
             let last = parts.next();
             // Geometry adjustments are pairs: [["adj", 16667]].
             let pair = parts.next() == Some("adj") && last.is_some_and(|s| !s.is_empty());
-            if !(pair || matches!(last, Some("slides" | "sections" | "objects" | "paragraphs" | "runs" | "insets" | "adj" | "tabStops"))) {
+            if !(pair || matches!(last, Some("slides" | "layouts" | "placeholders" | "sections" | "objects" | "media" | "paragraphs" | "runs" | "insets" | "adj" | "tabStops"
+                | "rows" | "cells" | "grid" | "rowHeights" | "margins"))) {
                 return Err(invalid(path, "unexpected array"));
             }
             for (i, child) in items.iter().enumerate() {
@@ -470,20 +787,7 @@ pub fn parse(text: &str) -> Result<Plan> {
         check_json(value, "")?;
     }
     let mut de = serde_json::Deserializer::from_str(text);
-    let plan: Plan = serde_path_to_error::deserialize(&mut de).map_err(|e| {
-        let mut path = String::new();
-        for segment in e.path() {
-            match segment {
-                Segment::Seq { index } => path.push_str(&format!("/{index}")),
-                Segment::Map { key } => path = pointer(&path, key),
-                Segment::Enum { variant } => path = pointer(&path, variant),
-                Segment::Unknown => {}
-            }
-        }
-        let msg = e.inner().to_string();
-        let code = if msg.starts_with("out of range:") { "ValueOutOfRange" } else { "InvalidPlan" };
-        error(code, &path, msg)
-    })?;
+    let plan: Plan = serde_path_to_error::deserialize(&mut de).map_err(|e| decode_error("", &e))?;
     let json = json.map_err(|e| invalid("", &e.to_string()))?;
     if json.get("base").is_none() {
         return Err(invalid("/base", "missing base"));
@@ -524,6 +828,22 @@ pub fn timestamp(s: &str) -> Option<SystemTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `OOXML_UPDATE_SCHEMA=1 cargo test -p ooxml-pptx-wasm schema` rewrites the file.
+    #[test]
+    fn schema_file_matches_the_types() {
+        let schema = schemars::schema_for!(Plan);
+        let fresh = serde_json::to_string_pretty(&schema).unwrap() + "\n";
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/plan.schema.json");
+        if std::env::var_os("OOXML_UPDATE_SCHEMA").is_some() {
+            std::fs::write(path, &fresh).unwrap();
+        }
+        let committed = std::fs::read_to_string(path).expect("plan.schema.json is committed");
+        // Compare as JSON values: workspace feature unification can turn on serde_json's
+        // preserve_order, which changes key order but not the schema.
+        let parse = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        assert!(parse(&committed) == parse(&fresh), "plan.schema.json is stale: run with OOXML_UPDATE_SCHEMA=1");
+    }
 
     #[test]
     fn bullet_spec_char() {
