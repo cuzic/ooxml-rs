@@ -798,6 +798,69 @@ file says `Promise<Uint8Array>`. `test/imports.mts` and `test/imports-node.mts` 
   `packerRefusedArgs` (`['prettify', 'overrides']`); the
   browser entry `docxjs.js` is covered by the same Wasm but is not exercised in a browser here.
 
+### M1 unit du4 (run and paragraph formats)
+
+Plan v1 gains the G2 `RunFormat` and `ParagraphFormat` fields that upstream's `TextRun` and `Paragraph`
+write. Rust uses only `docx::RunFormat`/`ParagraphFormat` (no ooxml-docx change).
+
+- **Plan fields**: `rPr` `bCs` `iCs` `caps` `smallCaps` `dstrike` `spacing` (character spacing, signed twips) `kern`
+  (half-points 1..=3276) `szCs` (1..=3276) `vertAlign` (`superscript|subscript`)
+  `lang{val,eastAsia,bidi}` `bdr{val,sz,space,color}` `shd{val,color,fill}`; `pPr` `widowControl` `bidi`
+  `outlineLvl` (0..=9) `pBdr{top,left,bottom,right,between}` `shd` `tabs[{val,pos,leader}]` (`pos` signed
+  twips, at least one stop). `bdr.sz` is 0..=96 (eighth-points), `bdr.space` 0..=31 (points). The plan's
+  `bdr` omitted `sz`, `space`, `color` are written `0`, `0`, `auto`; `shd` omitted `val`, `color`, `fill` are
+  `clear`, `auto`, `auto`.
+- **Refusals**: out-of-range numbers are `ValueOutOfRange` at the field's path (both bounds tested); an
+  empty `tabs`, `pBdr`, `lang`, a bad language tag (letters, digits, hyphen), a bad colour, an unknown
+  enum value and a wrong type are `InvalidPlan`; `pBdr.bar`, `emphasisMark`, `contextualSpacing`, `ind`
+  `start`/`end` are `UnsupportedInUnit`. `tabs` leaves the later-fields list (`border`, `shading` stay: the
+  plan spells them `bdr`, `pBdr`, `shd`).
+- **JS options** (each with an upstream line in `normalize.mjs` and a test): `TextRun` `allCaps` (ignored when
+  `smallCaps` is set, as upstream) `smallCaps` `doubleStrike` `characterSpacing` `kern` (both truthy: 0 is not
+  written) `language{value,eastAsia,bidirectional}` `border` `shading` `superScript` `subScript`
+  `sizeComplexScript`; `Paragraph` `border{top,bottom,left,right,between}` `shading` `tabStops[{type,position,
+  leader}]` `leftTabStop` `rightTabStop` (written right, `tabStops`, left) `outlineLevel` `widowControl`
+  `bidirectional` (with it `alignment` left and right swap, properties.ts:526-528) `thematicBreak` (a `bottom`
+  border `single`, 6, 1, `auto`, in place of `border.bottom`). Enums `BorderStyle`, `ShadingType`,
+  `TabStopType`, `LeaderType` and `TabStopPosition.MAX` (9026) are exported with upstream's values.
+- **Behaviour change**: `size` now also writes `w:szCs` with the same value (run/properties.ts:395-399);
+  `sizeComplexScript: false` or `0` writes none, a value writes that value. Likewise `bold`/`italics` now also
+  write `w:bCs`/`w:iCs` with the same value, `false` included (run/properties.ts:313-323);
+  `boldComplexScript`/`italicsComplexScript` stay outside the contract (`UNSUPPORTED_OPTION`).
+- **Known differences**: a colour given as a ThemeColor object, `superScript` with `subScript` both true (upstream
+  writes two `w:vertAlign`), an empty `language: {}` (upstream writes an empty `w:lang`; here no element) and a
+  fractional `outlineLevel` (upstream writes it as given) are refused or dropped as stated; the omitted border
+  and shading attributes above; the Rust ranges are tighter than upstream's unsigned numbers (`bdr.sz` 96).
+  Also refused (`INVALID_VALUE`, in JS as in Rust): a `kern` that floors to 0 (`0.5`; upstream writes `w:kern 0`) and a
+  `language` tag with other than letters, digits and hyphens (`en_US`). `thematicBreak` together with `border.bottom`
+  checks that `bottom` too, which upstream ignores (safe-side over-rejection).
+- **Open questions** (ooxml-docx has no API; the options are refused with `UNSUPPORTED_OPTION` until it has):
+  `Paragraph.contextualSpacing` (`w:contextualSpacing`) and `indent.start`/`indent.end` (`w:ind/@w:start`, `@w:end`;
+  `ParagraphFormat` only has `indent_left`/`indent_right`). The `VerticalAlign` enum upstream exports is the
+  section/table `w:vAlign`, which has no plan field in M1 yet, so it is not exported.
+
+### M1 unit du5 (blank document styles)
+
+- Plan v1 accepts optional `styles` with `docDefaults {rPr,pPr}`, `replace[]`, `add[]` and
+  `remove[]` (only TOC1–9 displaced by a same-name paragraph). Definitions carry `id`, `type`,
+  `name`, optional `basedOn`, `next`, `link`, `quickFormat`, du1 `rPr` and `pPr`, and factory
+  metadata `uiPriority`, `semiHidden`, `unhideWhenUsed` and `superscript`. G7 reserves ids before
+  resolving references so linked styles can point to one another. Loaded bases refuse styles
+  with `UnsupportedInUnit`. Invalid removals and repeated operations return `InvalidPlan`.
+  Format and G7 errors retain their codes except for duplicate names.
+- JS applies shallow factory overrides from `styles.default`, then paragraph and character
+  definitions in order. After merging, JS omits empty references and self-referential
+  `basedOn`, preserving self-referential `next`. Only final ids participate in name checks. Document size sets the TOC
+  indentation in ten twips per normalized half-point. G7 preserves the blank default flags
+  on Normal, DefaultParagraphFont and TableNormal. The upstream paragraph and character
+  constructors pass only type and styleId as attributes, so a per-style `default` flag is
+  outside the contract, as are table and external styles.
+- Known differences (see `packages/docx/known-differences.json`): `DUPLICATE_STYLE_NAME` for
+  ambiguous display names after TOC displacement. An omitted name uses the id because G7
+  requires a name. Empty `styles: {}` remains unsupported. Factory colours use literal RGB
+  without theme metadata. G7 enforces reference existence and kind and marks custom additions
+  as custom styles. Replacing an id with a different kind is refused.
+
 ### M1 unit du12 (TableOfContents)
 
 - A section block with `kind: "toc"` carries `alias`, `switches` (the 16

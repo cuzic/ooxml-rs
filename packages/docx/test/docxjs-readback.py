@@ -15,7 +15,27 @@ with zipfile.ZipFile(path) as archive:
 d = docx.Document(path)
 sec = d.sections[0]
 core = d.core_properties
+def tab_stop(t):
+    return [t.position.twips, t.alignment.name, t.leader.name]
+
+# du4: run and paragraph formats python-docx can read, and the paragraph XML for what it cannot (borders, shading, outline level, bidi, language).
+extra = [
+    {
+        "tabs": [tab_stop(t) for t in p.paragraph_format.tab_stops],
+        "widow": p.paragraph_format.widow_control,
+        "keep_next": p.paragraph_format.keep_together,
+        "runs": [
+            {"caps": r.font.all_caps, "small_caps": r.font.small_caps, "dstrike": r.font.double_strike,
+             "sup": r.font.superscript, "sub": r.font.subscript, "size": None if r.font.size is None else r.font.size.pt}
+            for r in p.runs
+        ],
+        "xml": p._p.xml,
+    }
+    for p in d.paragraphs
+]
+
 print(json.dumps({
+    "extra": extra,
     "body": d.element.body.xml,
     "paragraphs": [
         {

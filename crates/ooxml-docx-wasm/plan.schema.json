@@ -26,6 +26,16 @@
         "$ref": "#/$defs/Section"
       }
     },
+    "styles": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Styles"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "version": {
       "type": "integer",
       "format": "int64"
@@ -49,6 +59,47 @@
       "additionalProperties": false,
       "required": [
         "sha256"
+      ]
+    },
+    "Bdr": {
+      "description": "One border line (`w:bdr` of a run, a side of `w:pBdr`). The omitted `sz`, `space` and `color` are written as 0, 0 and `auto`.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "space": {
+          "description": "Points.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_31"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sz": {
+          "description": "Eighth-points.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_96"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "val": {
+          "$ref": "#/$defs/BorderStyle"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "val"
       ]
     },
     "Block": {
@@ -141,6 +192,38 @@
         }
       ]
     },
+    "BorderStyle": {
+      "type": "string",
+      "enum": [
+        "single",
+        "dashDotStroked",
+        "dashed",
+        "dashSmallGap",
+        "dotDash",
+        "dotDotDash",
+        "dotted",
+        "double",
+        "doubleWave",
+        "inset",
+        "nil",
+        "none",
+        "outset",
+        "thick",
+        "thickThinLargeGap",
+        "thickThinMediumGap",
+        "thickThinSmallGap",
+        "thinThickLargeGap",
+        "thinThickMediumGap",
+        "thinThickSmallGap",
+        "thinThickThinLargeGap",
+        "thinThickThinMediumGap",
+        "thinThickThinSmallGap",
+        "threeDEmboss",
+        "threeDEngrave",
+        "triple",
+        "wave"
+      ]
+    },
     "BreakType": {
       "type": "string",
       "enum": [
@@ -148,6 +231,32 @@
         "page",
         "column"
       ]
+    },
+    "DocDefaults": {
+      "type": "object",
+      "properties": {
+        "pPr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PPr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rPr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RPr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "Entry": {
       "type": "object",
@@ -359,6 +468,30 @@
         "distribute"
       ]
     },
+    "Lang": {
+      "type": "object",
+      "properties": {
+        "bidi": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "eastAsia": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "val": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "Leader": {
       "type": "string",
       "enum": [
@@ -366,6 +499,16 @@
         "dot",
         "hyphen",
         "middleDot",
+        "underscore"
+      ]
+    },
+    "LeaderType": {
+      "type": "string",
+      "enum": [
+        "dot",
+        "hyphen",
+        "middleDot",
+        "none",
         "underscore"
       ]
     },
@@ -413,9 +556,24 @@
         "gutter"
       ]
     },
+    "Number_0_31": {
+      "type": "integer",
+      "maximum": 31,
+      "minimum": 0
+    },
     "Number_0_31680": {
       "type": "integer",
       "maximum": 31680,
+      "minimum": 0
+    },
+    "Number_0_9": {
+      "type": "integer",
+      "maximum": 9,
+      "minimum": 0
+    },
+    "Number_0_96": {
+      "type": "integer",
+      "maximum": 96,
       "minimum": 0
     },
     "Number_1_31680": {
@@ -440,9 +598,71 @@
         "landscape"
       ]
     },
+    "PBdr": {
+      "type": "object",
+      "properties": {
+        "between": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bdr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bottom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bdr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "left": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bdr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "right": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bdr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "top": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bdr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "PPr": {
       "type": "object",
       "properties": {
+        "bidi": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "ind": {
           "anyOf": [
             {
@@ -475,10 +695,40 @@
             "null"
           ]
         },
+        "outlineLvl": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_9"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pBdr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PBdr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "pageBreakBefore": {
           "type": [
             "boolean",
             "null"
+          ]
+        },
+        "shd": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Shd"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "spacing": {
@@ -489,6 +739,22 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "tabs": {
+          "description": "At least one stop.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/TabStop"
+          }
+        },
+        "widowControl": {
+          "type": [
+            "boolean",
+            "null"
           ]
         }
       },
@@ -591,10 +857,38 @@
             "null"
           ]
         },
+        "bCs": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "bdr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bdr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "caps": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "color": {
           "description": "Six hex digits, or `auto`.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "dstrike": {
+          "type": [
+            "boolean",
             "null"
           ]
         },
@@ -624,6 +918,60 @@
             "null"
           ]
         },
+        "iCs": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "kern": {
+          "description": "Half-points.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_1_3276"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lang": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Lang"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shd": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Shd"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "smallCaps": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "spacing": {
+          "description": "Character spacing, twips.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_m31680_31680"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "strike": {
           "type": [
             "boolean",
@@ -641,10 +989,31 @@
             }
           ]
         },
+        "szCs": {
+          "description": "Half-points.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_1_3276"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "u": {
           "anyOf": [
             {
               "$ref": "#/$defs/Underline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vertAlign": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VertAlign"
             },
             {
               "type": "null"
@@ -704,6 +1073,77 @@
         "oddPage"
       ]
     },
+    "ShadingType": {
+      "type": "string",
+      "enum": [
+        "clear",
+        "diagCross",
+        "diagStripe",
+        "horzCross",
+        "horzStripe",
+        "nil",
+        "pct5",
+        "pct10",
+        "pct12",
+        "pct15",
+        "pct20",
+        "pct25",
+        "pct30",
+        "pct35",
+        "pct37",
+        "pct40",
+        "pct45",
+        "pct50",
+        "pct55",
+        "pct60",
+        "pct62",
+        "pct65",
+        "pct70",
+        "pct75",
+        "pct80",
+        "pct85",
+        "pct87",
+        "pct90",
+        "pct95",
+        "reverseDiagStripe",
+        "solid",
+        "thinDiagCross",
+        "thinDiagStripe",
+        "thinHorzCross",
+        "thinReverseDiagStripe",
+        "thinVertStripe",
+        "vertStripe"
+      ]
+    },
+    "Shd": {
+      "description": "`w:shd`; the omitted `val`, `color` and `fill` are written as `clear`, `auto` and `auto`.",
+      "type": "object",
+      "properties": {
+        "color": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fill": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "val": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShadingType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "Spacing": {
       "type": "object",
       "properties": {
@@ -750,6 +1190,96 @@
       },
       "additionalProperties": false
     },
+    "Style": {
+      "type": "object",
+      "properties": {
+        "basedOn": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "link": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "next": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pPr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PPr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quickFormat": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "rPr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RPr"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "semiHidden": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "superscript": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "type": {
+          "$ref": "#/$defs/StyleType"
+        },
+        "uiPriority": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "unhideWhenUsed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "type"
+      ]
+    },
     "StyleLevel": {
       "type": "object",
       "properties": {
@@ -768,6 +1298,48 @@
         "styleName",
         "level"
       ]
+    },
+    "StyleType": {
+      "type": "string",
+      "enum": [
+        "paragraph",
+        "character"
+      ]
+    },
+    "Styles": {
+      "type": "object",
+      "properties": {
+        "add": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Style"
+          }
+        },
+        "docDefaults": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DocDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remove": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "replace": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Style"
+          }
+        }
+      },
+      "additionalProperties": false
     },
     "Switches": {
       "type": "object",
@@ -874,6 +1446,46 @@
       },
       "additionalProperties": false
     },
+    "TabStop": {
+      "type": "object",
+      "properties": {
+        "leader": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LeaderType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pos": {
+          "$ref": "#/$defs/Number_m31680_31680"
+        },
+        "val": {
+          "$ref": "#/$defs/TabType"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "val",
+        "pos"
+      ]
+    },
+    "TabType": {
+      "type": "string",
+      "enum": [
+        "left",
+        "right",
+        "center",
+        "bar",
+        "clear",
+        "decimal",
+        "end",
+        "num",
+        "start"
+      ]
+    },
     "Underline": {
       "type": "string",
       "enum": [
@@ -895,6 +1507,13 @@
         "wavyHeavy",
         "wavyDouble",
         "none"
+      ]
+    },
+    "VertAlign": {
+      "type": "string",
+      "enum": [
+        "superscript",
+        "subscript"
       ]
     }
   }
