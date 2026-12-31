@@ -84,6 +84,9 @@ baseline_done() { grep -q $'^#baseline\t' "$tsv"; }
 mapfile -t todo <"$sample"
 for m in "" "${todo[@]}"; do
   if [ -z "$m" ]; then baseline_done && continue; else cut -f1 "$tsv" | grep -qxF -- "$m" && continue; fi
+  # stop between mutants when memory is short (an OOM kill mid-mutant leaves a mutated tree); rerun to resume
+  avail=$(awk '/^MemAvailable:/{print int($2 / 1048576)}' /proc/meminfo)
+  [ "$avail" -ge "${MP_MIN_MEM_GB:-10}" ] || { echo "paused: ${avail} GB available"; reset_tree; exit 3; }
   reset_tree
   if [ -n "$m" ]; then
     python3 -I - "$work/all.json" "$m" <<'PY' | git -C "$tree" apply -
