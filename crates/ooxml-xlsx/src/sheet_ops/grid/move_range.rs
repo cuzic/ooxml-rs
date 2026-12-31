@@ -334,6 +334,7 @@ impl Workbook {
         cols: i32,
         translate: bool,
     ) -> Result<MoveReport> {
+        MoveSpec::check_range(range)?;
         self.structural_calc = None;
         if rows == 0 && cols == 0 {
             return Ok(MoveReport::default());
