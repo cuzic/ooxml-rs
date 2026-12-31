@@ -29,3 +29,8 @@ void Packer.toBuffer(doc, undefined, [{ path: "a", data: "b" }]);
 // @ts-expect-error the result is not a string
 const wrong: string = Packer.toBuffer(doc);
 void wrong;
+async function notAny() {
+  // @ts-expect-error toBuffer resolves to bytes, not any (review of #871 round 2, m1)
+  (await Packer.toBuffer(doc)).nonexistent();
+}
+void notAny;
