@@ -234,6 +234,11 @@ impl Model {
         self.axes.insert(key, v);
     }
 
+    /// Does the model track the rows of `sheet` only up to `ROW_WINDOW`, with `row` past it?
+    pub(crate) fn past_row_window(&self, sheet: usize, row: i64) -> bool {
+        self.axes.contains_key(&(self.sheet_id(sheet), false)) && row >= i64::from(ROW_WINDOW)
+    }
+
     fn line(&self, sheet: usize, axis: Axis, pos: u32) -> u32 {
         match self.axes.get(&(sheet, axis == Axis::Col)) {
             Some(v) => *v

@@ -429,3 +429,12 @@ Copies keep the current Q3 row.
 - § 1.1's "`row/@spans` as ADR-0018 §3 renumbering does" is read as the registry row L2's rule, "as a cell write sets it": a move does not touch `spans`.
 - L63 (`webPublishObjects`, X) is not evaluated, as in the G1 row and column edits; only `copy_sheet` checks it.
 - Review round 1: cells arriving in a row with non-`c` children are written before the first of them (CT_Row is `c*, extLst?`).
+
+## Post-acceptance note: Delivery 3 (the Journal op)
+
+- New public API: `Journal::move_range(sheet, range, rows, cols, translate) -> Result<()>` (0-based `range`; the sequential report is not returned), `OpKind::MoveRange`, `Op::MoveRange` (the block's corners by row and column id).
+- A zero offset is validated and leaves no trace (not logged), as the other no-op calls (ADR-0031 §2.5).
+- The changed set marks every position of `S ∪ D` that has a cell before or after, and every cell whose formula the call rewrote (the cell locations of `MoveReport::rewritten`), with a content mark, and a style mark when the workbook is style-sensitive (R3 (c)). A rewritten cell the session never touched gets a carried mark at once (it was a formula at the Base, its `s` is unchanged).
+- The call's record keeps `removes_calc_chain` under every policy (it was `false` under `Deferred`, the Journal's shadow); the removal itself still needs a non-`Deferred` policy.
+- Sequential op, two changes the Journal oracle found: `dimension` also covers the positions of `S ∪ D` that had a cell (§ 1.5 counts them as written; the Journal's `dimension` is grown by the changed set), and rows out of order are refused (`OutOfOrder`) as a cell write refuses them.
+- Review nits of PR #904: n1 (a comment on the `MoveRule::Refuse` branch) and n2 (the chart-ex test).

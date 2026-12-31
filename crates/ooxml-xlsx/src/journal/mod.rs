@@ -32,6 +32,7 @@ pub(crate) mod state;
 pub(crate) mod sheets;
 pub(crate) mod splice;
 pub(crate) mod structural;
+mod move_range;
 pub(crate) mod view;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -682,11 +683,12 @@ impl Journal {
         // the epoch whose coordinates the payload is written in: a structural
         // op's own step is in the epoch before it
         let born = self.epoch;
-        let acc = if let OpKind::Names(_) | OpKind::Table(_) = &input.kind {
-            // a name or table call the sequential API takes as a no-op leaves no trace
+        let acc = if let OpKind::Names(_) | OpKind::Table(_) | OpKind::MoveRange { .. } = &input.kind {
+            // a name, table or move call the sequential API takes as a no-op leaves no trace
             // (ADR-0031 §2.5)
             let acc = match &input.kind {
                 OpKind::Names(_) => self.accept_names(input, seq)?,
+                OpKind::MoveRange { .. } => self.accept_move(input, seq)?,
                 _ => self.accept_table(input, seq)?,
             };
             match acc {
@@ -783,6 +785,10 @@ impl Journal {
             OpKind::Names(_) => self.accept_names(input, seq)?.ok_or_else(|| JournalError::Internal {
                 seq,
                 source: Error::Malformed("a logged name op staged nothing on replay".into()),
+            }),
+            OpKind::MoveRange { .. } => self.accept_move(input, seq)?.ok_or_else(|| JournalError::Internal {
+                seq,
+                source: Error::Malformed("a logged move was a no-op on replay".into()),
             }),
             OpKind::Table(_) => self.accept_table(input, seq)?.ok_or_else(|| JournalError::Internal {
                 seq,
@@ -1233,7 +1239,7 @@ impl Journal {
             }
             // a barrier op's key is its seq, pushed by `accept_barrier`; a
             // structural op's, by `accept_structural`
-            Op::Barrier { .. } | Op::Structural { .. } | Op::Splice { .. } | Op::Sheet { .. } | Op::Names(_) | Op::Table(_) => {}
+            Op::Barrier { .. } | Op::Structural { .. } | Op::Splice { .. } | Op::Sheet { .. } | Op::Names(_) | Op::Table(_) | Op::MoveRange { .. } => {}
             Op::Row { sheet, id, call } => out.push(Key::Row {
                 sheet: *sheet,
                 id: *id,
@@ -1819,7 +1825,7 @@ impl Journal {
         }
         let sheet = self.sheets[input.sheet];
         Ok(match &input.kind {
-            OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) | OpKind::Table(_) => {
+            OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) | OpKind::Table(_) | OpKind::MoveRange { .. } => {
                 unreachable!("a structural op or splice is logged by its own accept")
             }
             OpKind::Barrier { range, call } => Op::Barrier {

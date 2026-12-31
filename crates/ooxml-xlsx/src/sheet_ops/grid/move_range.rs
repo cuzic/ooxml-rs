@@ -58,6 +58,8 @@ struct SheetScan {
     formulas: bool,
     /// `t="s"` cells of `D \ S`, which the move overwrites.
     overwritten_strings: i64,
+    /// Every cell of `S ∪ D`: the positions § 1.5 counts as written, which `dimension` covers too.
+    present: Vec<CellIndex>,
 }
 
 fn scan_sheet(doc: &XmlDocument, part: &str, spec: &MoveSpec) -> Result<SheetScan> {
@@ -98,6 +100,7 @@ fn scan_sheet(doc: &XmlDocument, part: &str, spec: &MoveSpec) -> Result<SheetSca
             if !in_s && !in_d {
                 continue;
             }
+            scan.present.push(at);
             if cell.attr(attr("vm")).is_some() {
                 return Err(refuse(MoveReason::RichValue(at.to_string())));
             }
@@ -351,6 +354,8 @@ impl Workbook {
             self.pkg.xml_part(name)?;
             self.ensure_index(*index)?;
         }
+        // rows out of order are refused as a cell write refuses them (the Journal reads the block through the index)
+        self.indexes[&sheet].target_rows(&part)?;
         self.load_context(sheet)?;
 
         // ---- refusals of § 1.4 that need only the sheet and its context ----
@@ -509,8 +514,9 @@ impl Workbook {
             if let Some((text, moved)) = move_cells(&staged, &spec, &part)? {
                 let mut next = XmlDocument::parse_with(text.as_bytes(), &self.pkg.parse_options())?;
                 // `dimension` follows the rule of a cell write: it grows, it does not shrink
+                // (a cleared position and a moved-from one are written cells too, as the Journal's changed set holds them)
                 let corner = |pick: fn(u32, u32) -> u32| {
-                    moved.iter().map(|(_, to)| *to).reduce(|a, b| CellIndex { row: pick(a.row, b.row), col: pick(a.col, b.col) })
+                    moved.iter().map(|(_, to)| *to).chain(scan.present.iter().copied()).reduce(|a, b| CellIndex { row: pick(a.row, b.row), col: pick(a.col, b.col) })
                 };
                 let dimension = next
                     .root()
@@ -534,8 +540,9 @@ impl Workbook {
         }
         change.removed_shared_refs += scan.overwritten_strings;
         let deferred = self.policy == crate::CalcPolicy::Deferred;
-        let chain = scan.formulas && !deferred;
-        let chain_part = self.calc_chain.clone().filter(|_| chain);
+        // the record carries the flag under every policy (the Journal's save applies it, ADR-0024 §4.2)
+        let chain = scan.formulas;
+        let chain_part = self.calc_chain.clone().filter(|_| chain && !deferred);
         self.commit(change, |plan, pkg| {
             if let Some(name) = &chain_part {
                 plan.remove_parts(pkg, &[name.as_str()], &[crate::workbook::REL_CALC_CHAIN])?;
