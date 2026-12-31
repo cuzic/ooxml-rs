@@ -280,14 +280,8 @@ function paragraphFormat(o, pPr, api) {
   if (stops.length) pPr.tabs = stops;
 }
 
-export function paragraph(input) {
-  const api = 'Paragraph';
-  const o = typeof input === 'string' ? { text: input } : options(api, input);
+function paragraphProperties(o, api) {
   const pPr = {};
-  // src/file/paragraph/properties.ts:407-414: `style` takes the place of `heading`
-  let style;
-  if (o.style) style = check(typeof o.style === 'string', api, 'style', o.style);
-  else if (o.heading) style = enumValue('HeadingLevel', o.heading, api, 'heading');
   if (o.keepNext !== undefined) pPr.keepNext = bool(o.keepNext, api, 'keepNext');
   if (o.keepLines !== undefined) pPr.keepLines = bool(o.keepLines, api, 'keepLines');
   if (o.pageBreakBefore !== undefined) pPr.pageBreakBefore = bool(o.pageBreakBefore, api, 'pageBreakBefore');
@@ -295,6 +289,17 @@ export function paragraph(input) {
   if (o.indent) pPr.ind = indent(o.indent, api);
   if (o.alignment) pPr.jc = enumValue('AlignmentType', o.alignment, api, 'alignment');
   paragraphFormat(o, pPr, api);
+  return pPr;
+}
+
+export function paragraph(input) {
+  const api = 'Paragraph';
+  const o = typeof input === 'string' ? { text: input } : options(api, input);
+  const pPr = paragraphProperties(o, api);
+  // src/file/paragraph/properties.ts:407-414: `style` takes the place of `heading`
+  let style;
+  if (o.style) style = check(typeof o.style === 'string', api, 'style', o.style);
+  else if (o.heading) style = enumValue('HeadingLevel', o.heading, api, 'heading');
   const inlines = [];
   // src/file/paragraph/paragraph.ts:126-134 (a string argument), 141-143 (`text`, truthy), 145-155 (`children`)
   if (o.text) {
@@ -364,7 +369,7 @@ export function document(input) {
     if (v !== '') props[k] = v;
   }
   for (const k of ['title', 'subject', 'keywords', 'description']) if (o[k] != null) { const v = text(o[k], api, k); if (v !== '') props[k] = v; }
-  return { props, section: { ...sectionProperties(s.properties, api), blocks } };
+  return { props, ...(o.styles === undefined ? {} : { styles: normalizeStyles(o.styles) }), section: { ...sectionProperties(s.properties, api), blocks } };
 }
 
 // Sums the break counts (a reused run counts every time) before any break object exists.
@@ -383,7 +388,7 @@ export function countBreaks(blocks) {
 
 // The document plan (plan.schema.json). `created` is `YYYY-MM-DDTHH:MM:SSZ`, supplied by the Packer.
 export function toPlan(doc, created, base = null) {
-  const { props, section } = recordOf(doc, 'Document');
+  const { props, section, styles } = recordOf(doc, 'Document');
   // m2: a copy, so changing the returned plan never changes the record behind the next toPlan
   countBreaks(section.blocks);
   const blocks = section.blocks.map(b => {
@@ -392,7 +397,135 @@ export function toPlan(doc, created, base = null) {
     return { ...b, inlines: b.inlines.flatMap(i => i.kind === 'breaks'
       ? Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' })) : [i]) };
   });
-  return structuredClone({ version: 1, base, created, props, sections: [{ ...section, blocks }] });
+  return structuredClone({ version: 1, base, created, props, ...(styles && { styles }), sections: [{ ...section, blocks }] });
+}
+
+// src/file/styles/factory.ts:118-231 and style/default-styles.ts:37-478.
+// Defaults are shallow: supplying run or paragraph replaces that entire group.
+function builtins(indent) {
+  const heading = { type: 'paragraph', basedOn: 'Normal', next: 'Normal', quickFormat: true };
+  const character = { type: 'character', basedOn: 'DefaultParagraphFont', uiPriority: 99, unhideWhenUsed: true };
+  const hidden = { uiPriority: 99, semiHidden: true, unhideWhenUsed: true };
+  const blue = '2E74B5', dark = '1F4D78';
+  const styles = {
+    Title: { ...heading, name: 'Title', run: { size: 56 } },
+    Strong: { ...heading, name: 'Strong', run: { bold: true } },
+    ListParagraph: { type: 'paragraph', name: 'List Paragraph', basedOn: 'Normal', quickFormat: true },
+    Caption: { ...heading, ...hidden, name: 'caption', uiPriority: 35, paragraph: { spacing: { after: 200 } },
+      run: { italics: true, color: '44546A', size: 18 } },
+    Bibliography: { type: 'paragraph', name: 'Bibliography', basedOn: 'Normal', next: 'Normal', uiPriority: 37, unhideWhenUsed: true },
+    Hyperlink: { ...character, name: 'Hyperlink', run: { color: '0563C1', underline: true } },
+    LineNumber: { ...character, name: 'line number', semiHidden: true },
+  };
+  [{ color: blue, size: 32 }, { color: blue, size: 26 }, { color: dark, size: 24 },
+    { color: blue, italics: true }, { color: blue }, { color: dark }].forEach((run, i) => {
+    styles['Heading' + (i + 1)] = { ...heading, name: 'heading ' + (i + 1), run };
+  });
+  for (const note of ['Footnote', 'Endnote']) {
+    const id = note + 'Text';
+    styles[note + 'Reference'] = { ...character, ...hidden, name: note.toLowerCase() + ' reference', superscript: true };
+    styles[id] = { ...hidden, type: 'paragraph', basedOn: 'Normal', name: note.toLowerCase() + ' text', link: id + 'Char',
+      paragraph: { spacing: { after: 0, line: 240, lineRule: 'auto' } }, run: { size: 20 } };
+    styles[id + 'Char'] = { ...character, ...hidden, name: note + ' Text Char', link: id, run: { size: 20 } };
+  }
+  for (let n = 1; n <= 9; n++) {
+    styles['TOC' + n] = { ...hidden, type: 'paragraph', basedOn: 'Normal', next: 'Normal', name: 'toc ' + n,
+      uiPriority: 39, paragraph: { spacing: { after: 100 }, ...(n > 1 && { indent: { left: (n - 1) * indent } }) } };
+  }
+  return styles;
+}
+
+function styleFormats(o, path) {
+  const result = {};
+  for (const [key, field, normalize] of [['run', 'rPr', runProperties], ['paragraph', 'pPr', paragraphProperties]]) {
+    if (o[key] === undefined) continue;
+    const prefix = path + '.' + key + '.';
+    const values = options('Document', o[key], 'styles.' + key, prefix);
+    try {
+      result[field] = normalize(values, 'Document');
+    } catch (e) {
+      if (e instanceof DocxJSCompatError) throw new DocxJSCompatError(e.code, 'Document', prefix + e.option, e.value);
+      throw e;
+    }
+  }
+  return result;
+}
+
+function normalizeStyles(input) {
+  const api = 'Document';
+  const o = options(api, input, 'styles', 'styles.');
+  if (!Object.keys(o).length) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'styles', input);
+  const defaults = options(api, o.default === undefined ? {} : o.default, 'styles.default', 'styles.default.');
+  const plan = { replace: [], add: [], remove: [] };
+  if (defaults.document !== undefined) {
+    const path = 'styles.default.document';
+    plan.docDefaults = styleFormats(options(api, defaults.document, path, path + '.'), path);
+  }
+  const indent = (plan.docDefaults?.rPr?.sz ?? 20) * 10;
+  const built = builtins(indent);
+  const names = new Map([['Normal', 'Normal'], ['DefaultParagraphFont', 'Default Paragraph Font'], ['TableNormal', 'Normal Table']]);
+  for (const [id, style] of Object.entries(built)) names.set(id, style.name);
+  const changed = new Map();
+  // src/file/file.ts:297-324, styles/styles.ts:143-204. Last id wins before comparing names.
+  function put(id, style, path) {
+    check(typeof id === 'string' && id.trim(), api, path + '.id', id);
+    const { run, paragraph, ...entry } = style;
+    if (!entry.name) entry.name = id;
+    for (const k of ['name', 'basedOn', 'next', 'link']) text(entry[k], api, path + '.' + k);
+    // src/file/styles/style/style.ts:171-183. Empty overrides clear inherited references.
+    if (!entry.basedOn || entry.basedOn === id) delete entry.basedOn;
+    if (!entry.next) delete entry.next;
+    if (!entry.link) delete entry.link;
+    if (entry.quickFormat !== undefined) bool(entry.quickFormat, api, path + '.quickFormat');
+    changed.delete(id);
+    changed.set(id, { path, value: { ...entry, id, ...styleFormats({ run, paragraph }, path) } });
+  }
+  for (const [id, style] of Object.entries(built)) {
+    const key = id[0].toLowerCase() + id.slice(1);
+    const path = 'styles.default.' + key;
+    if (defaults[key] !== undefined) {
+      const override = options(api, defaults[key], 'styles.default.' + style.type, path + '.');
+      const merged = { ...style, ...override };
+      if (override.run !== undefined) delete merged.superscript;
+      put(id, merged, path);
+    } else if (indent !== 200 && /^TOC[2-9]$/.test(id)) {
+      put(id, style, 'styles.default.document');
+    }
+  }
+  const explicit = new Set();
+  for (const type of ['paragraph', 'character']) {
+    const key = type + 'Styles';
+    if (o[key] === undefined) continue;
+    check(Array.isArray(o[key]), api, 'styles.' + key, o[key]);
+    for (const [i, item] of o[key].entries()) {
+      const path = 'styles.' + key + '[' + i + ']';
+      const style = options(api, item, 'styles.' + key, path + '.');
+      // src/file/styles/style/character-style.ts:67-76
+      put(style.id, { type, ...(type === 'character' && { uiPriority: 99, unhideWhenUsed: true }), ...style }, path);
+      explicit.add(style.id);
+    }
+  }
+  // Only the factory TOCs can be displaced by name. The three default marks
+  // stay on the blank's ids: style constructors expose no default attribute.
+  for (const [id, { value }] of changed) {
+    if (/^TOC[1-9]$/.test(id) && !explicit.has(id)) continue;
+    const match = /^toc ([1-9])$/i.exec(value.name);
+    if (value.type === 'paragraph' && match && !explicit.has('TOC' + match[1])) {
+      const toc = 'TOC' + match[1];
+      if (names.delete(toc)) plan.remove.push(toc);
+      changed.delete(toc);
+    }
+  }
+  const fold = s => Array.from(s, c => c.toLowerCase()).join('');
+  const used = new Set();
+  for (const [id, name] of names) if (!changed.has(id)) used.add(fold(name));
+  for (const [id, { path, value }] of changed) {
+    const name = fold(value.name);
+    if (used.has(name)) throw new DocxJSCompatError('DUPLICATE_STYLE_NAME', api, path + '.name', value.name);
+    used.add(name);
+    plan[names.has(id) ? 'replace' : 'add'].push(value);
+  }
+  return plan;
 }
 
 // src/file/table-of-contents/table-of-contents-properties.ts:20-29

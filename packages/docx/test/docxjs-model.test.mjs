@@ -262,7 +262,7 @@ test('options outside the contract are UNSUPPORTED_OPTION and record nothing (AD
 
 test('every contracted option is accepted and every other key refused', () => {
   const ok = {
-    Document: { title: 't', subject: 's', creator: 'c', keywords: 'k', description: 'd', lastModifiedBy: 'l', sections: [{ children: [] }] },
+    Document: { styles: { default: {} }, title: 't', subject: 's', creator: 'c', keywords: 'k', description: 'd', lastModifiedBy: 'l', sections: [{ children: [] }] },
     Paragraph: { text: 'x', children: [], heading: 'Heading1', style: 's', alignment: 'left', spacing: {}, indent: {}, keepNext: true, keepLines: true, pageBreakBefore: true,
       border: {}, shading: {}, tabStops: [], leftTabStop: 1, rightTabStop: 2, outlineLevel: 0, widowControl: true, bidirectional: false, thematicBreak: false },
     TextRun: { text: 'x', children: ['x'], break: 1, bold: true, italics: true, underline: {}, strike: true, color: 'auto', size: 2, font: 'F', highlight: 'red',
@@ -491,6 +491,93 @@ test('du4 enums carry upstream values', () => {
   assert.throws(() => { BorderStyle.SINGLE = 'x'; }, TypeError);
 
 });
+
+test('styles resolve factory defaults, shallow overrides and final ids before names', () => {
+  const styles = {
+    default: { heading1: { paragraph: { keepNext: true } }, heading2: { run: { italics: true } },
+      heading3: { run: { size: 30 } }, document: { run: { size: '12pt' } } },
+    paragraphStyles: [{ id: 'Heading3', name: 'Normal' }, { id: 'Heading3', name: 'Final', run: { bold: true } },
+      { id: 'Entry', name: 'toc 2', next: 'Normal', link: 'C', quickFormat: false, paragraph: { indent: { left: '1in' } } }],
+    characterStyles: [{ id: 'C', name: 'Glyph', basedOn: 'DefaultParagraphFont', link: 'Entry', run: { color: '#456789' } }],
+  };
+  const plan = toPlan(one([], { styles }), created);
+  validate(plan, schema);
+  const { replace, remove, add, docDefaults } = plan.styles;
+  assert.deepEqual(docDefaults, { rPr: { sz: 24, szCs: 24 } });
+  const byId = Object.fromEntries(replace.map(s => [s.id, s]));
+  assert.deepEqual(byId.Heading1.rPr, { sz: 32, szCs: 32, color: '2E74B5' });
+  assert.equal(byId.Heading1.pPr.keepNext, true);
+  assert.deepEqual(byId.Heading2.rPr, { i: true, iCs: true });
+  assert.deepEqual(byId.Heading3, { id: 'Heading3', type: 'paragraph', name: 'Final', rPr: { b: true, bCs: true } });
+  assert.equal(byId.TOC3.pPr.ind.left, 480);
+  assert.equal(byId.TOC2, undefined);
+  assert.deepEqual(remove, ['TOC2']);
+  assert.deepEqual(add[0], { type: 'paragraph', id: 'Entry', name: 'toc 2', next: 'Normal', link: 'C',
+    quickFormat: false, pPr: { ind: { left: 1440 } } });
+  assert.equal(add[1].basedOn, 'DefaultParagraphFont');
+  assert.equal(add[1].rPr.color, '456789');
+});
+
+test('rule (a) ignores name case; empty name falls back to the id', () => {
+  // styles.ts:62-65 styleNameOf lower-cases names, so `TOC 2` removes TOC2 and is written as given.
+  const styles = plan(one([], { styles: { paragraphStyles: [{ id: 'Entry', name: 'TOC 2' }] } })).styles;
+  assert.deepEqual(styles.remove, ['TOC2']);
+  assert.equal(styles.add[0].name, 'TOC 2');
+  const add = plan(one([], { styles: { paragraphStyles: [{ id: 'Blank', name: '' }] } })).styles.add;
+  assert.equal(add[0].name, 'Blank');
+});
+
+test('default ids stay replacements, TOC exceptions are paragraph-only and invalid options have paths', () => {
+  const styles = { paragraphStyles: [{ id: 'Normal' }], characterStyles: [{ id: 'DefaultParagraphFont' }] };
+  const plan = toPlan(one([], { styles }), created).styles;
+  assert.deepEqual(plan.replace.map(s => s.id), ['Normal', 'DefaultParagraphFont']);
+  assert.deepEqual(plan.remove, []);
+  refused(() => one([], { styles: { characterStyles: [{ id: 'X', name: 'toc 1' }] } }),
+    'DUPLICATE_STYLE_NAME', 'styles.characterStyles[0].name');
+  refused(() => one([], { styles: { paragraphStyles: [{ id: 'X', name: 'a' }, { id: 'Y', name: 'A' }] } }),
+    'DUPLICATE_STYLE_NAME', 'styles.paragraphStyles[1].name');
+  refused(() => one([], { styles: { default: { heading1: { run: { font: { hint: 'x' } } } } } }),
+    'UNSUPPORTED_OPTION', 'styles.default.heading1.run.font.hint');
+  refused(() => one([], { styles: { paragraphStyles: [{ id: 'X', default: true }] } }),
+    'UNSUPPORTED_OPTION', 'styles.paragraphStyles[0].default');
+});
+
+test('every contracted factory default produces its blank definition with style metadata', () => {
+  const defaults = Object.fromEntries(CONTRACTS['styles.default'].map(key => [key, {}]));
+  const plan = toPlan(one([], { styles: { default: defaults } }), created);
+  validate(plan, schema);
+  const byId = Object.fromEntries(plan.styles.replace.map(s => [s.id, s]));
+  for (const key of Object.keys(defaults)) {
+    if (key !== 'document') assert.ok(byId[key[0].toUpperCase() + key.slice(1)], key);
+  }
+  assert.deepEqual(byId.Title.rPr, { sz: 56, szCs: 56 });
+  assert.deepEqual(byId.Strong.rPr, { b: true, bCs: true });
+  assert.deepEqual(byId.Hyperlink.rPr, { color: '0563C1', u: 'single' });
+  assert.equal(byId.Caption.pPr.spacing.after, 200);
+  assert.equal(byId.Bibliography.uiPriority, 37);
+  assert.equal(byId.LineNumber.semiHidden, true);
+  for (const note of ['Footnote', 'Endnote']) {
+    assert.equal(byId[note + 'TextChar'].link, note + 'Text');
+    assert.equal(byId[note + 'Text'].link, note + 'TextChar');
+    assert.equal(byId[note + 'Reference'].superscript, true);
+  }
+});
+
+test('style references omit empty overrides and self basedOn but keep self next', () => {
+  const styles = {
+    default: { heading1: { basedOn: '', next: '', link: '' } },
+    paragraphStyles: ['Normal', 'Custom'].map(id => ({ id, basedOn: id, next: id, link: '' })),
+  };
+  const { replace, add } = toPlan(one([], { styles }), created).styles;
+  const heading = replace.find(s => s.id === 'Heading1');
+  for (const key of ['basedOn', 'next', 'link']) assert.ok(!Object.hasOwn(heading, key));
+  for (const style of [replace.find(s => s.id === 'Normal'), add[0]]) {
+    assert.ok(!Object.hasOwn(style, 'basedOn'));
+    assert.ok(!Object.hasOwn(style, 'link'));
+    assert.equal(style.next, style.id);
+  }
+});
+
 test('TOC switches and caches (src/file/table-of-contents/field-instruction.ts:55-103, table-of-contents.ts:75-146)', () => {
   const plan = toc => toPlan(new Document({ sections: [{ children: [toc] }] }), created);
   const block = toc => plan(toc).sections[0].blocks[0];

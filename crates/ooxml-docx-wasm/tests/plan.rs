@@ -407,6 +407,56 @@ fn version_is_checked_before_unknown_fields() {
 }
 
 #[test]
+fn style_plan_resolves_forward_links_and_preserves_default_marks() {
+    let mut p = empty();
+    p["styles"] = json!({
+        "docDefaults":{"rPr":{"sz":30},"pPr":{"keepNext":true}},
+        "replace":[{"id":"Normal","type":"paragraph","name":"Body"},
+                   {"id":"DefaultParagraphFont","type":"character","name":"Base font"}],
+        "remove":["TOC1"],
+        "add":[{"id":"Entry","type":"paragraph","name":"TOC 1","link":"Char","basedOn":"Normal"},
+               {"id":"Char","type":"character","name":"Glyph","link":"Entry"}]
+    });
+    let bytes = make(&p);
+    assert_eq!(bytes, make(&p));
+    let xml = part(&bytes, "word/styles.xml");
+    assert!(xml.contains("w:sz w:val=\"30\""));
+    assert!(xml.contains("w:keepNext"));
+    assert!(!xml.contains("w:styleId=\"TOC1\""));
+    for id in ["Entry", "Char"] {
+        assert!(xml.contains(&format!("w:link w:val=\"{id}\"")));
+    }
+    for id in ["Normal", "DefaultParagraphFont", "TableNormal"] {
+        let tag = xml.split("<w:style ").find(|s| s.starts_with("w:type") && s.split('>').next().unwrap().contains(id)).unwrap();
+        assert!(tag.split('>').next().unwrap().contains("w:default="));
+    }
+}
+
+#[test]
+fn invalid_style_operations_return_no_bytes_and_load_is_gated() {
+    let base = make(&empty());
+    let before = base.clone();
+    for (styles, code, path) in [
+        (json!({"remove":["Normal"]}), "InvalidPlan", "/styles/remove/0"),
+        (json!({"remove":["TOC1"]}), "InvalidPlan", "/styles/remove/0"),
+        (json!({"remove":["TOC1","TOC1"],"add":[{"id":"E","name":"toc 1","type":"paragraph"}]}), "InvalidPlan", "/styles/remove/1"),
+        (json!({"add":[{"id":"A","name":"normal","type":"paragraph"}]}), "DUPLICATE_STYLE_NAME", "/styles/add/0/name"),
+        (json!({"add":[{"id":"A","name":"A","type":"paragraph","basedOn":"Missing"}]}), "UnknownStyle", "/styles/add/0"),
+        (json!({"docDefaults":{"rPr":{"color":"xxx"}}}), "InvalidPlan", "/styles/docDefaults/rPr/color"),
+        (json!({"add":[{"id":"A","name":"A","type":"paragraph"},{"id":"A","name":"B","type":"paragraph"}]}), "InvalidPlan", "/styles/add/1/id"),
+    ] {
+        let mut p = empty();
+        p["styles"] = styles;
+        let e = build(None, &p.to_string()).expect_err("blank refusal");
+        assert_eq!((e.code, e.path.as_str()), (code, path));
+        p["base"] = json!({"sha256": inspect(&base).unwrap().sha256});
+        let e = build(Some(&base), &p.to_string()).expect_err("loaded refusal");
+        assert_eq!((e.code, e.path.as_str()), ("UnsupportedInUnit", "/styles"));
+        assert_eq!(before, base);
+    }
+}
+
+#[test]
 fn du4_run_and_paragraph_formats_reach_the_xml() {
     let r_pr = json!({
         "b":true,"bCs":true,"i":false,"iCs":false,"caps":true,"smallCaps":false,"dstrike":true,"spacing":-20,"kern":16,"szCs":28,"sz":24,"vertAlign":"superscript",
@@ -569,4 +619,19 @@ fn adjacent_trailing_tocs_keep_plan_order() {
     let xml = body(&bytes);
     assert!(xml.find("Alpha").unwrap() < xml.find("Beta").unwrap());
     assert_eq!(xml.matches("PAGEREF").count(), 2);
+}
+
+/// m4: entry style falls back to the id `TOC{level}` (docx `entryStyleOf`) when no style is named `toc N`.
+#[test]
+fn toc_entry_style_follows_replaced_toc_styles() {
+    let heading = json!({"kind":"paragraph","style":"Heading2","inlines":[run("Sub", json!({}))]});
+    let toc = json!({"kind":"toc","alias":"","switches":{},"fill":"fromHeadings"});
+    let mut p = with_blocks(json!([heading, toc]));
+    // TOC2 loses its `toc 2` name, so the id fallback applies.
+    p["styles"] = json!({"replace":[{"id":"TOC2","type":"paragraph","name":"TOC2","rPr":{"b":true}}]});
+    assert!(body(&make(&p)).contains("<w:pStyle w:val=\"TOC2\"/>"));
+    // TOC2 replaced by another id named `TOC 2`: the name wins.
+    p["styles"] = json!({"remove":["TOC2"],"add":[{"id":"Entry2","type":"paragraph","name":"TOC 2"}]});
+    let xml = body(&make(&p));
+    assert!(xml.contains("<w:pStyle w:val=\"Entry2\"/>") && !xml.contains("w:val=\"TOC2\""));
 }

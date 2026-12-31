@@ -142,7 +142,74 @@ pub struct Plan {
     pub created: String,
     #[serde(default)]
     pub props: Props,
+    pub styles: Option<Styles>,
     pub sections: Vec<Section>,
+}
+
+mirror!(StyleType => docx::StyleKind { Paragraph = "paragraph", Character = "character" });
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Styles {
+    pub doc_defaults: Option<DocDefaults>,
+    #[serde(default)]
+    pub replace: Vec<Style>,
+    #[serde(default)]
+    pub add: Vec<Style>,
+    #[serde(default)]
+    pub remove: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct DocDefaults {
+    pub r_pr: Option<RPr>,
+    pub p_pr: Option<PPr>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Style {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: StyleType,
+    pub based_on: Option<String>,
+    pub next: Option<String>,
+    pub link: Option<String>,
+    pub quick_format: Option<bool>,
+    pub ui_priority: Option<u32>,
+    pub semi_hidden: Option<bool>,
+    pub unhide_when_used: Option<bool>,
+    pub superscript: Option<bool>,
+    pub r_pr: Option<RPr>,
+    pub p_pr: Option<PPr>,
+}
+
+pub fn formats(run: Option<&RPr>, para: Option<&PPr>, path: &str) -> Result<(docx::RunFormat, docx::ParagraphFormat)> {
+    Ok((
+        run.map(|r| r.format(&format!("{path}/rPr"))).transpose()?.unwrap_or_default(),
+        para.map(|p| p.format(&format!("{path}/pPr"))).transpose()?.unwrap_or_default(),
+    ))
+}
+
+impl Style {
+    pub fn spec(&self, path: &str) -> Result<docx::StyleSpec<'_>> {
+        let (mut run, paragraph) = formats(self.r_pr.as_ref(), self.p_pr.as_ref(), path)?;
+        if self.superscript == Some(true) {
+            run.vert_align = prop(Some(docx::VertAlign::Superscript));
+        }
+        Ok(docx::StyleSpec {
+            kind: self.kind.docx(), name: &self.name, id: Some(&self.id),
+            based_on: self.based_on.as_deref(), next: self.next.as_deref(), link: self.link.as_deref(),
+            quick_format: self.quick_format, ui_priority: self.ui_priority,
+            semi_hidden: self.semi_hidden, unhide_when_used: self.unhide_when_used,
+            run, paragraph,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -573,7 +640,7 @@ fn pointer(path: &str, key: &str) -> String {
 /// Fields and kinds the ADR §1 sketch has that a later unit adds (spec: refused
 /// with `UnsupportedInUnit` until then). Any other unknown field or kind is refused the same way.
 const LATER_FIELDS: &[&str] = &[
-    "settings", "styles", "abstractNums", "nums", "footnotes", "columns", "pageNumbers", "headers",
+    "settings", "abstractNums", "nums", "footnotes", "columns", "pageNumbers", "headers",
     "footers", "numbering", "border", "shading",
 ];
 const LATER_KINDS: &[&str] = &["table", "image", "hyperlink", "bookmark", "field", "footnoteRef"];
@@ -584,7 +651,7 @@ const STRING_FIELDS: &[&str] = &[
     "jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind", "val", "leader", "vertAlign", "fill", "tabLeader",
 ];
 /// The only arrays of the wire format; derived struct decoders would otherwise take positional ones.
-const ARRAY_FIELDS: &[&str] = &["sections", "blocks", "inlines", "tabs", "cachedEntries", "stylesWithLevels"];
+const ARRAY_FIELDS: &[&str] = &["sections", "blocks", "inlines", "tabs", "add", "replace", "remove", "cachedEntries", "stylesWithLevels"];
 
 /// Later-unit fields and kinds anywhere in the plan, before any shape check
 /// (a `nums: []` is unsupported, not a misplaced array).

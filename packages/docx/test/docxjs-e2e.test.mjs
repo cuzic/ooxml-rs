@@ -153,6 +153,46 @@ test('du4: a Rust refusal of a format value is an Error with code and path, and 
   await assert.rejects(Packer.toBuffer(run), e => e.code === 'ValueOutOfRange' && e.path === '/sections/0/blocks/0/inlines/0/rPr/bdr/sz');
 });
 
+test('style precedence, displaced TOC and retained defaults survive packing', async () => {
+  const doc = new Document({
+    sections: [{ children: [new Paragraph({ text: 'Item', style: 'Entry' })] }],
+    styles: {
+      default: { document: { run: { size: 24 } }, heading2: { run: { bold: true } }, heading3: { run: { size: 42 } } },
+      paragraphStyles: [{ id: 'Normal', name: 'Body', basedOn: 'Normal', next: 'Normal', link: '' },
+        { id: 'Custom', name: 'Custom', basedOn: 'Custom', next: 'Custom', link: '' },
+        { id: 'Heading3', name: 'Old' },
+        { id: 'Heading3', name: 'Final', run: { italics: true } },
+        { id: 'Entry', name: 'toc 2', basedOn: 'Normal', next: 'Normal', link: 'Glyph', quickFormat: true }],
+      characterStyles: [{ id: 'DefaultParagraphFont', name: 'Base font' },
+        { id: 'Glyph', name: 'Glyph', link: 'Entry', run: { bold: true } }],
+    },
+  });
+  execFileSync('python3', ['-I', '-c', `
+import io, sys, zipfile, docx
+from docx.oxml.ns import qn
+data = io.BytesIO(sys.stdin.buffer.read())
+with zipfile.ZipFile(data) as z:
+    xml = z.read("word/styles.xml").upper()
+    if b"<!DOCTYPE" in xml or b"<!ENTITY" in xml:
+        raise ValueError("unsafe styles")
+d = docx.Document(data)
+styles = {s.style_id: s for s in d.styles}
+for key in ('Normal', 'Custom'):
+    element = styles[key].element
+    assert element.find(qn('w:basedOn')) is None and element.find(qn('w:link')) is None
+    assert element.find(qn('w:next')).get(qn('w:val')) == key
+assert styles["Heading1"].font.size.pt == 16
+assert styles["Heading2"].font.bold and styles["Heading2"].font.size is None
+assert styles["Heading3"].name == "Final" and styles["Heading3"].font.italic and styles["Heading3"].font.size is None
+assert "TOC2" not in styles and d.paragraphs[0].style.style_id == "Entry"
+assert styles["TOC3"].paragraph_format.left_indent.twips == 480
+assert styles["Entry"].base_style.name == "Body" and styles["Entry"].next_paragraph_style.name == "Body"
+assert styles["Entry"].quick_style and styles["Glyph"].font.bold
+assert styles["Entry"].element.find(qn("w:link")).get(qn("w:val")) == "Glyph"
+assert {k for k,s in styles.items() if s.element.get(qn("w:default")) in ("true","1")} == {"Normal","DefaultParagraphFont","TableNormal"}
+`], { input: await Packer.toBuffer(doc) });
+});
+
 test('TOC links to the selected heading with dirty TOC and PAGEREF fields', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
   t.after(() => rm(dir, { recursive: true }));

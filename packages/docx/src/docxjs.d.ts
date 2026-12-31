@@ -77,7 +77,29 @@ export interface IParagraphOptions {
 }
 export class Paragraph { private readonly _brandParagraph: never; constructor(options: string | IParagraphOptions); }
 
+type StyleRun = Omit<ITextRunOptions, 'text' | 'children' | 'break'>;
+type StyleParagraph = Omit<IParagraphOptions, 'text' | 'children' | 'heading' | 'style'>;
+interface CharacterStyle {
+  name?: string;
+  basedOn?: string;
+  next?: string;
+  link?: string;
+  quickFormat?: boolean;
+  run?: StyleRun;
+}
+interface ParagraphStyle extends CharacterStyle { paragraph?: StyleParagraph }
+export interface IStylesOptions {
+  default?: { document?: { run?: StyleRun; paragraph?: StyleParagraph } }
+    & Partial<Record<'title' | 'heading1' | 'heading2' | 'heading3' | 'heading4' | 'heading5' | 'heading6'
+      | 'strong' | 'listParagraph' | 'caption' | 'bibliography' | 'footnoteText' | 'endnoteText', ParagraphStyle>>
+    & Partial<Record<'hyperlink' | 'footnoteReference' | 'endnoteReference' | 'footnoteTextChar'
+      | 'endnoteTextChar' | 'lineNumber', CharacterStyle>>;
+  paragraphStyles?: (ParagraphStyle & { id: string })[];
+  characterStyles?: (CharacterStyle & { id: string })[];
+}
+
 export interface IDocumentOptions {
+  styles?: IStylesOptions;
   sections: {
     properties?: {
       page?: {
