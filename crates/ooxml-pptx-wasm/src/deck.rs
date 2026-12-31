@@ -373,7 +373,7 @@ impl Shape {
         let rect = Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 };
         let bytes = media[self.media.expect("validated media")];
         let options = PictureOptions {
-            crop: self.crop.as_ref().map(|c| PictureCrop { left: c.l.0 as u32, top: c.t.0 as u32, right: c.r.0 as u32, bottom: c.b.0 as u32 }),
+            crop: self.crop.as_ref().map(|c| PictureCrop { left: c.l.0 as i32, top: c.t.0 as i32, right: c.r.0 as i32, bottom: c.b.0 as i32 }),
             geometry: if self.rounding == Some(true) { PictureGeometry::Ellipse } else { PictureGeometry::Rect },
             svg: self.svg.map(|i| media[i]),
         };

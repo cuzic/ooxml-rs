@@ -40,7 +40,7 @@ export interface ShapeOptions {
   shadow?: ShadowOptions;
 }
 // PNG, JPEG, GIF and SVG. `transparency` accepts 0 only (no picture transparency API yet).
-// `sizing` is refused when its srcRect would be negative (always for `contain` unless the ratios match).
+// Signed srcRect edges allow padding when the sizing box extends beyond the image.
 export interface ImageSizing {
   type: 'contain' | 'cover' | 'crop';
   w?: Coordinate;

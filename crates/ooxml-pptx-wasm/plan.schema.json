@@ -1171,20 +1171,20 @@
       ]
     },
     "Crop": {
-      "description": "Per-edge crop; each edge is below 100000 and opposite edges sum to less (checked in `validate_picture`).",
+      "description": "Signed crop edges in thousandths of a percent. Opposite edges must total less than 100000 (checked in `validate_picture`).",
       "type": "object",
       "properties": {
         "l": {
-          "$ref": "#/$defs/Number_0_99999"
+          "$ref": "#/$defs/Number_m2147483648_2147483647"
         },
         "t": {
-          "$ref": "#/$defs/Number_0_99999"
+          "$ref": "#/$defs/Number_m2147483648_2147483647"
         },
         "r": {
-          "$ref": "#/$defs/Number_0_99999"
+          "$ref": "#/$defs/Number_m2147483648_2147483647"
         },
         "b": {
-          "$ref": "#/$defs/Number_0_99999"
+          "$ref": "#/$defs/Number_m2147483648_2147483647"
         }
       },
       "additionalProperties": false,
@@ -1194,11 +1194,6 @@
         "r",
         "b"
       ]
-    },
-    "Number_0_99999": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 99999
     },
     "Body": {
       "type": "object",
