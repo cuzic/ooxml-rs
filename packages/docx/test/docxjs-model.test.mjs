@@ -363,12 +363,28 @@ test('du11: notes and references reach the plan, keys in for...in order (file.ts
   assert.equal(b.footnotes[0].blocks[0].inlines.filter(i => i.kind === 'break').length, 2);
 });
 
-test('du11: UNKNOWN_FOOTNOTE / UNKNOWN_ENDNOTE for a reference with no note (upstream writes a dangling id)', () => {
+test('du11: UNKNOWN_FOOTNOTE for a reference with no note (upstream writes a dangling id)', () => {
   refused(() => one([para(new FootnoteReferenceRun(3))]), 'UNKNOWN_FOOTNOTE', 'sections[0].children[0]');
-  refused(() => one([para(new EndnoteReferenceRun(3))]), 'UNKNOWN_ENDNOTE', 'sections[0].children[0]');
+  refused(() => one([para(new EndnoteReferenceRun(3))]), 'UNKNOWN_FOOTNOTE', 'sections[0].children[0]');
   // the two kinds have their own ids
-  refused(() => one([para(new EndnoteReferenceRun(1))], { footnotes: { 1: { children: [new Paragraph('x')] } } }), 'UNKNOWN_ENDNOTE');
+  refused(() => one([para(new EndnoteReferenceRun(1))], { footnotes: { 1: { children: [new Paragraph('x')] } } }), 'UNKNOWN_FOOTNOTE');
   assert.throws(() => one([para(new FootnoteReferenceRun(3))]), e => e.value === 3);
+});
+
+test('du11: unreferenced notes expose only the original input and preserve shared paragraphs', () => {
+  const shared = new Paragraph('original');
+  const doc = one([shared]);
+  const before = structuredClone(plan(doc));
+  for (const name of ['footnotes', 'endnotes']) {
+    const note = { children: [shared] };
+    assert.throws(() => one([], { [name]: { '01': note } }), e => {
+      if (e.value.blocks) e.value.blocks[0].inlines[0].text = 'changed';
+      assert.deepEqual(plan(doc), before);
+      assert.equal(e.option, name + '.01');
+      assert.equal(e.value, note);
+      return e.code === 'UNSUPPORTED_OPTION';
+    });
+  }
 });
 
 test('du11: what ooxml-docx cannot write is refused, never dropped', () => {

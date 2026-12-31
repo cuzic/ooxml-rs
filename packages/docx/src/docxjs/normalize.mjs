@@ -236,27 +236,27 @@ export const noteReferenceRun = (id, endnote) => {
   return { kind: 'runs', inlines: [{ kind: endnote ? 'endnoteRef' : 'footnoteRef', key: String(noteId(id, api, 'id')) }] };
 };
 
-const NOTE_REFS = { footnoteRef: ['footnotes', 'UNKNOWN_FOOTNOTE'], endnoteRef: ['endnotes', 'UNKNOWN_ENDNOTE'] };
+const NOTE_REFS = { footnoteRef: 'footnotes', endnoteRef: 'endnotes' };
 
 // src/file/file.ts:340-352: `for (const key in options.footnotes)` makes a note of `parseFloat(key)` with the
 // supplied children (src/file/footnotes/footnotes.ts:135-141). The mark precedes the first paragraph’s text
 // (src/file/footnotes/footnote/note-paragraph.ts:34-37,51-56).
 // Written in key order (the order of for...in), whether referenced or not.
 function notes(input, api, name) {
-  if (input === undefined) return [];
+  const out = new Map();
+  if (input === undefined) return out;
   const o = input;
   check(o && typeof o === 'object' && !Array.isArray(o), api, name, input);
   const proto = Object.getPrototypeOf(o);
   check(proto === Object.prototype || proto === null, api, name, input);
-  const seen = new Set();
-  const out = [];
   for (const key of Object.keys(o)) {
     const at = name + '.' + key;
     const id = parseFloat(key);
     check(Number.isInteger(id) && id >= 1 && id <= MAX_NOTE_ID, api, at, key);
-    check(!seen.has(id), api, at, key); // "1" and "01" are the same w:id
-    seen.add(id);
-    const content = options(api, o[key], 'Document.' + name, at + '.');
+    const normalized = String(id);
+    check(!out.has(normalized), api, at, key); // "1" and "01" are the same w:id
+    const value = o[key];
+    const content = options(api, value, 'Document.' + name, at + '.');
     check(Array.isArray(content.children), api, at + '.children', content.children);
     // An empty note has no paragraph to hold the number; ooxml-docx refuses it too.
     if (content.children.length === 0) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, at + '.children', content.children);
@@ -267,7 +267,7 @@ function notes(input, api, name) {
       if (rec.inlines.some(n => n.kind in NOTE_REFS)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, at + '.children[' + i + ']', child);
       return rec;
     });
-    out.push({ key: String(id), blocks });
+    out.set(normalized, { at, value, blocks });
   }
   return out;
 }
@@ -278,20 +278,21 @@ function checkReferences(blocks, noteLists, api) {
   const used = { footnotes: new Set(), endnotes: new Set() };
   blocks.forEach((b, i) => {
     for (const n of b.inlines) {
-      const ref = NOTE_REFS[n.kind];
-      if (!ref) continue;
-      const [name, code] = ref;
+      const name = NOTE_REFS[n.kind];
+      if (!name) continue;
       const option = 'sections[0].children[' + i + ']';
-      if (!noteLists[name].some(x => x.key === n.key)) throw new DocxJSCompatError(code, api, option, Number(n.key));
+      if (!noteLists[name].has(n.key)) throw new DocxJSCompatError('UNKNOWN_FOOTNOTE', api, option, Number(n.key));
       if (used[name].has(n.key)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, option, Number(n.key));
       used[name].add(n.key);
     }
   });
-  for (const name of ['footnotes', 'endnotes']) {
-    for (const note of noteLists[name]) {
-      if (!used[name].has(note.key)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, name + '.' + note.key, note);
-    }
+  function checkedNotes(name) {
+    return Array.from(noteLists[name], ([key, { at, value, blocks }]) => {
+      if (!used[name].has(key)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, at, value);
+      return { key, blocks };
+    });
   }
+  return { footnotes: checkedNotes('footnotes'), endnotes: checkedNotes('endnotes') };
 }
 
 const text = (val, api, key) => (val === undefined ? undefined : check(typeof val === 'string', api, key, val));
@@ -318,8 +319,8 @@ export function document(input) {
   }
   for (const k of ['title', 'subject', 'keywords', 'description']) if (o[k] != null) { const v = text(o[k], api, k); if (v !== '') props[k] = v; }
   const noteLists = { footnotes: notes(o.footnotes, api, 'footnotes'), endnotes: notes(o.endnotes, api, 'endnotes') };
-  checkReferences(blocks, noteLists, api);
-  return { props, section: { ...sectionProperties(s.properties, api), blocks }, ...noteLists };
+  const checked = checkReferences(blocks, noteLists, api);
+  return { props, section: { ...sectionProperties(s.properties, api), blocks }, ...checked };
 }
 
 // Sums the break counts (a reused run counts every time) before any break object exists.

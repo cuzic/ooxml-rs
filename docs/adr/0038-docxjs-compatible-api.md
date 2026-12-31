@@ -809,11 +809,11 @@ file says `Promise<Uint8Array>`. `test/imports.mts` and `test/imports-node.mts` 
   `add_footnote_blocks` / `add_endnote_blocks` (G9) at the end of the paragraph as built so far, then the runs after
   the reference, so the order inside the paragraph is the plan's. The batch append (#859) still builds the runs up
   to the first reference; the rest follow per paragraph, and a test checks that both paths write the same bytes.
-- **Refusals**: JS `UNKNOWN_FOOTNOTE` / `UNKNOWN_ENDNOTE` (option `sections[0].children[i]`) for a reference
-  with no note; `INVALID_VALUE` for an id that is not an integer in `1..=2147483647` (0 and -1 are the separators)
+- **Refusals**: JS `UNKNOWN_FOOTNOTE` (option `sections[0].children[i]`) for a missing
+  footnote or endnote; `INVALID_VALUE` for an id that is not an integer in `1..=2147483647` (0 and -1 are the separators)
   and for two keys with one id (`"1"`, `"01"`); `UNSUPPORTED_OPTION` for a note object in place of the id
   (`FootnoteReferenceRun({ children })`), an empty note, a missing or non-paragraph child, a note reference inside a note,
-  an unreferenced note and a note referenced twice. Rust: `UnknownFootnote` / `UnknownEndnote` (at the reference),
+  an unreferenced note (reported with its original input path and value) and a note referenced twice. Rust: `UnknownFootnote` / `UnknownEndnote` (at the reference),
   `UnsupportedInUnit` (the cases above), `InvalidPlan` (duplicate key), and ooxml-docx's own kinds at
   `/footnotes/N/blocks` (for example `UnknownStyle`).
 - **Known differences**: ooxml-docx allocates note ids in reference order (high water + 1), so the `w:id`s are 1, 2, …

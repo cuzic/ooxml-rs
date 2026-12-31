@@ -12,7 +12,7 @@ export function convertMillimetersToTwip(millimeters: number): number;
 export type Measure = number | `${number}` | `${number}${'mm' | 'cm' | 'in' | 'pt' | 'pc' | 'pi'}`;
 
 export class DocxJSCompatError extends Error {
-  code: 'UNSUPPORTED_OPTION' | 'INVALID_VALUE' | 'UNKNOWN_FOOTNOTE' | 'UNKNOWN_ENDNOTE';
+  code: 'UNSUPPORTED_OPTION' | 'INVALID_VALUE' | 'UNKNOWN_FOOTNOTE';
   api: string;
   option: string;
   value: unknown;
