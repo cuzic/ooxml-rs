@@ -1,4 +1,4 @@
-import { check, DocxJSCompatError, enumValue, options } from './contract.mjs';
+import { levelAlignment, ignoredLevelRunOptions, check, DocxJSCompatError, enumValue, options } from './contract.mjs';
 
 const bullet = 'default-bullet-numbering'; // src/file/numbering/list-key.ts
 const levelKey = 'numbering.config[].levels[]';
@@ -32,8 +32,12 @@ function level(input, path, formats) {
   const text = o.text === undefined ? '' : check(typeof o.text === 'string', api, path + 'text', o.text);
   const start = o.start === undefined ? 1 : Math.floor(check(Number.isFinite(o.start), api, path + 'start', o.start));
   check(start >= 0 && start <= 2147483647, api, path + 'start', start);
-  const jc = o.alignment === undefined || o.alignment === 'start' ? 'left'
-    : o.alignment === 'end' ? 'right' : enumValue('AlignmentType', o.alignment, api, path + 'alignment');
+  const alignment = o.alignment === undefined ? 'left'
+    : check(typeof o.alignment === 'string', api, path + 'alignment', o.alignment);
+  if (!Object.hasOwn(levelAlignment, alignment)) {
+    throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, path + 'alignment', alignment);
+  }
+  const jc = levelAlignment[alignment];
   const result = { ilvl, fmt, text, start, jc };
   if (o.style !== undefined) {
     const style = options(api, o.style, levelKey + '.style', path + 'style.');
@@ -41,6 +45,7 @@ function level(input, path, formats) {
       if (style[k] === undefined) continue;
       const prefix = path + 'style.' + k + '.';
       const props = options(api, style[k], levelKey + '.style.' + k, prefix);
+      if (k === 'run') for (const key of ignoredLevelRunOptions) delete props[key];
       try {
         result[k === 'paragraph' ? 'pPr' : 'rPr'] = formats[k](props, api);
       } catch (e) {

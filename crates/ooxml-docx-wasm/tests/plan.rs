@@ -421,6 +421,8 @@ fn numbering_indices_formats_and_refusals() {
     for (pointer, value, code) in [
         ("/abstractNums/0/ref", json!(""), "InvalidPlan"),
         ("/abstractNums/0/levels/0/fmt", json!("bad"), "InvalidPlan"),
+        ("/abstractNums/0/levels/0/jc", json!("both"), "InvalidPlan"),
+        ("/abstractNums/0/levels/0/jc", json!("distribute"), "InvalidPlan"),
         ("/abstractNums/0/levels/0/start", json!(-1), "ValueOutOfRange"),
         ("/abstractNums/0/levels/0/ilvl", json!(9), "ValueOutOfRange"),
         ("/nums/0/startOverrides/0/0", json!(1), "InvalidPlan"),
@@ -434,6 +436,9 @@ fn numbering_indices_formats_and_refusals() {
     let mut duplicate = p.clone();
     duplicate["abstractNums"].as_array_mut().unwrap().push(p["abstractNums"][0].clone());
     refused(&duplicate, "InvalidPlan", "/abstractNums/1/ref");
+    let mut highlighted = p.clone();
+    highlighted["abstractNums"][0]["levels"][0]["rPr"]["highlight"] = json!("yellow");
+    refused(&highlighted, "UnsupportedInUnit", "/abstractNums/0/levels/0/rPr/highlight");
     p["abstractNums"][0]["levels"][0]["pPr"] = json!({"numbering":{"num":0,"ilvl":2}});
     refused(&p, "UnsupportedInUnit", "/abstractNums/0/levels/0/pPr/numbering");
 }

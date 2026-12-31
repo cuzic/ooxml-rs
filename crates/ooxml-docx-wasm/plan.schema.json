@@ -309,7 +309,7 @@
           "$ref": "#/$defs/Number_0_8"
         },
         "jc": {
-          "$ref": "#/$defs/Jc"
+          "$ref": "#/$defs/LevelJc"
         },
         "pPr": {
           "anyOf": [
@@ -412,6 +412,14 @@
         "thaiCounting",
         "bahtText",
         "dollarText"
+      ]
+    },
+    "LevelJc": {
+      "type": "string",
+      "enum": [
+        "left",
+        "center",
+        "right"
       ]
     },
     "LineRule": {

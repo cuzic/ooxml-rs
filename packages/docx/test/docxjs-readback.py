@@ -32,7 +32,11 @@ def numbering(p):
     lvl = next(l for l in definition.findall(qn("w:lvl")) if int(l.get(qn("w:ilvl"))) == level)
     ind = lvl.find(qn("w:pPr") + "/" + qn("w:ind"))
     bold = lvl.find(qn("w:rPr") + "/" + qn("w:b")) is not None
+    jc = lvl.find(qn("w:lvlJc"))
     return {"list": [num, level, lvl.find(qn("w:numFmt")).get(qn("w:val"))],
+            "markerAlignment": jc.get(qn("w:val")) if jc is not None else None,
+            "markerHighlight": lvl.find(qn("w:rPr") + "/" + qn("w:highlight")) is not None,
+            "textHighlights": [h.get(qn("w:val")) for h in p._p.iter(qn("w:highlight"))],
             "marker": [bold, ind.get(qn("w:left")) if ind is not None else None]}
 
 

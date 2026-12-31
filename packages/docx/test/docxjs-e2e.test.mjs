@@ -137,3 +137,20 @@ test('each concrete instance restarts every configured level in numbering.xml', 
     assert.deepEqual(out.lists, [[1], ...Array.from({ length: count }, () => [1, 7])]);
   }
 });
+
+test('numbering XML uses marker alignments and leaves highlighting to text', async () => {
+  const reference = 'markers';
+  const levels = [AlignmentType.JUSTIFIED, AlignmentType.THAI_DISTRIBUTE, AlignmentType.CENTER, AlignmentType.END]
+    .map((alignment, level) => ({ level, alignment, text: '%1', style: { run: { bold: true, highlight: 'yellow' } } }));
+  const children = levels.map(({ level }) => new Paragraph({
+    numbering: { reference, level }, children: [new TextRun({ text: 'item', highlight: 'yellow' })],
+  }));
+  const doc = new Document({ numbering: { config: [{ reference, levels }] }, sections: [{ children }] });
+  const input = await Packer.toBuffer(doc);
+  const { paragraphs } = JSON.parse(execFileSync('python3', ['-I', reader, '-'], { input }));
+  assert.deepEqual(paragraphs.map(p => p.markerAlignment), ['left', 'left', 'center', 'right']);
+  for (const p of paragraphs) {
+    assert.equal(p.markerHighlight, false);
+    assert.deepEqual(p.textHighlights, ['yellow']);
+  }
+});

@@ -395,3 +395,19 @@ test('numbering config validates levels and keeps an unused definition abstract'
   refused(() => one([new Paragraph({ numbering: { reference: 'r', level: 1 } })],
     { numbering: { config: [{ reference: 'r', levels: [{ level: 0 }] }] } }), 'INVALID_VALUE', 'sections[0].children[0].numbering.level');
 });
+
+test('level.ts:220-232 maps every AlignmentType to a marker alignment', () => {
+  for (const [name, alignment] of Object.entries(AlignmentType)) {
+    const config = [{ reference: 'r', levels: [{ level: 0, alignment }] }];
+    const expected = name === 'CENTER' ? 'center' : ['END', 'RIGHT'].includes(name) ? 'right' : 'left';
+    assert.equal(plan(one([], { numbering: { config } })).abstractNums[0].levels[0].jc, expected, name);
+  }
+});
+
+test('level.ts:441-442 drops highlight only from the marker', () => {
+  const run = { bold: true, highlight: 'yellow' };
+  const config = [{ reference: 'r', levels: [{ level: 0, style: { run } }] }];
+  const p = plan(one([new Paragraph({ children: [new TextRun({ ...run, text: 'x' })] })], { numbering: { config } }));
+  assert.deepEqual(p.abstractNums[0].levels[0].rPr, { b: true });
+  assert.equal(p.sections[0].blocks[0].inlines[0].rPr.highlight, 'yellow');
+});

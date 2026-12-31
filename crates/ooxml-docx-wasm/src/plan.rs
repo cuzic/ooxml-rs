@@ -145,6 +145,7 @@ mirror!(LevelFormat => docx::NumberFormat {
     BahtText = "bahtText",
     DollarText = "dollarText",
 });
+mirror!(LevelJc => docx::Alignment { Left = "left", Center = "center", Right = "right" });
 mirror!(Jc => docx::Alignment {
     Left = "left", Center = "center", Right = "right", Both = "both", Distribute = "distribute",
 });
@@ -279,7 +280,7 @@ pub struct Level {
     pub fmt: LevelFormat,
     pub text: String,
     pub start: Counter,
-    pub jc: Jc,
+    pub jc: LevelJc,
     pub p_pr: Option<PPr>,
     pub r_pr: Option<RPr>,
 }
@@ -288,6 +289,9 @@ impl Level {
     pub fn spec(&self, path: &str) -> Result<docx::LevelSpec> {
         if self.p_pr.as_ref().is_some_and(|p| p.numbering.is_some()) {
             return Err(error("UnsupportedInUnit", &format!("{path}/pPr/numbering"), "nested numbering"));
+        }
+        if self.r_pr.as_ref().is_some_and(|r| r.highlight.is_some()) {
+            return Err(error("UnsupportedInUnit", &format!("{path}/rPr/highlight"), "highlight on numbering marker"));
         }
         Ok(docx::LevelSpec {
             level: self.ilvl.0 as u8, format: self.fmt.docx(), text: self.text.clone(),

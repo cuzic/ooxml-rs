@@ -147,6 +147,11 @@ export const NOT_IN_PLAN = {
   SectionType: ['nextColumn'],
 };
 
+// src/file/numbering/level.ts:220-232,441-442
+export const levelAlignment = Object.freeze(Object.fromEntries(Object.values(ENUMS.AlignmentType).map(value =>
+  [value, value === 'center' ? 'center' : ['end', 'right'].includes(value) ? 'right' : 'left'])));
+export const ignoredLevelRunOptions = Object.freeze(['highlight']);
+
 // Check an option object against a contract: plain object, and only listed keys.
 export function options(api, input, contract = api, prefix = '') {
   check(input && typeof input === 'object' && !Array.isArray(input), api, prefix.replace(/\.$/, '') || 'options', input);

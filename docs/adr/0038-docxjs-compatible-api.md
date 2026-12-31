@@ -814,10 +814,13 @@ file says `Promise<Uint8Array>`. `test/imports.mts` and `test/imports-node.mts` 
   and LevelFormat.CUSTOM give `UNSUPPORTED_OPTION`. Rust reports `InvalidPlan` for dangling indices
   or duplicate references, `ValueOutOfRange` for integer bounds, `UnsupportedInUnit` for nested
   numbering in a level, and forwards G6 validation errors at the levels or overrides array.
+- Marker alignment accepts every AlignmentType. CENTER maps to center, END and RIGHT to
+  right, and all others to left. JS ignores marker run highlight while retaining TextRun
+  highlight. Direct plans reject other level jc values with InvalidPlan and marker
+  rPr.highlight with UnsupportedInUnit.
 - Known differences. Only a bullet paragraph requests the nine-level default in the plan.
   The committed blank already has this list with a single level-zero override. Rust reuses it
   on an exact match. The unused original stays in the blank even without bullets because G6
   cannot delete definitions. Loaded bases always get fresh ids. For missing format or text,
-  G6 writes decimal or empty text explicitly. Level start/end alignment maps to left/right
-  (LTR). Other alignments outside the paragraph subset are refused. Starts are limited to
+  G6 writes decimal or empty text explicitly. Starts are limited to
   0 through 2147483647. Applying lists reindexes the story once per numbered paragraph.

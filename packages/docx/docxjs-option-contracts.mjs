@@ -306,6 +306,23 @@ export const contracts = {
       "oddPage"
     ]
   },
+  "levelAlignment": {
+    "start": "left",
+    "center": "center",
+    "end": "right",
+    "both": "left",
+    "mediumKashida": "left",
+    "distribute": "left",
+    "numTab": "left",
+    "highKashida": "left",
+    "lowKashida": "left",
+    "thaiDistribute": "left",
+    "left": "left",
+    "right": "right"
+  },
+  "ignoredLevelRunOptions": [
+    "highlight"
+  ],
   "enumValuesNotInPlan": {
     "LevelFormat": [
       "custom"
