@@ -144,7 +144,7 @@ test('links, bookmarks, PAGEREF and SEQ read back through python-docx; fields ar
   assert.deepEqual(on.updateFields, ['true']);
 });
 
-test('link refusals from Rust: unknown anchor, duplicate bookmark, reference in an earlier paragraph than its bookmark, no scheme, field before the first text', async () => {
+test('link refusals from Rust: unknown anchor, duplicate bookmark, no scheme, field before the first text', async () => {
   const para = children => new Document({ sections: [{ children: [new Paragraph({ children })] }] });
   const bm = id => new Bookmark({ id, children: [new TextRun('x')] });
   const rejects = (doc, code, path) => assert.rejects(Packer.toBuffer(doc), e => e.code === code && e.path === path);
@@ -154,7 +154,7 @@ test('link refusals from Rust: unknown anchor, duplicate bookmark, reference in 
     new Paragraph({ children: [new TextRun('see '), new PageReference('later')] }),
     new Paragraph({ children: [bm('later')] }),
   ] }] });
-  await rejects(two, 'UnknownBookmark', '/sections/0/blocks/0/inlines/1');
+  await Packer.toBuffer(two); // references resolve against the whole plan
   await rejects(para([new PageReference('x'), new TextRun('t'), bm('x')]), 'UnsupportedInUnit', '/sections/0/blocks/0/inlines/0');
   await Packer.toBuffer(para([new TextRun('t'), new PageReference('x'), bm('x')])); // same paragraph: the field is added last
   await rejects(para([new ExternalHyperlink({ link: 'example.com', children: [new TextRun('x')] })]), 'InvalidValue', '/sections/0/blocks/0/inlines/0');

@@ -276,8 +276,11 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     at(doc.to_bytes(), "")
 }
 
-/// The reference path of [`build`]: one paragraph at a time, each error at its own path.
+/// The reference path of [`build`]: one paragraph at a time, each error at its own path. Hyperlinks to
+/// a bookmark not yet written and every field wait until the whole plan is in, so they resolve
+/// against the complete plan and base.
 fn append_one_by_one(doc: &mut Document, paragraphs: &[Prepare], base_is_blank: bool) -> Result<()> {
+    let mut later = Vec::new();
     for (path, style, paragraph, items) in paragraphs {
         let index = at(doc.append_paragraph(""), path)?;
         let p: ParaRef = doc.paragraph(index).expect("just appended").para_ref();
@@ -289,10 +292,10 @@ fn append_one_by_one(doc: &mut Document, paragraphs: &[Prepare], base_is_blank: 
             at(doc.insert_runs(RunPosition::EndOf(p), &paragraph.runs), &format!("{path}/inlines"))?;
         }
         if let Some(items) = items {
-            apply_items(doc, p, index, items, base_is_blank)?;
+            apply_items(doc, p, index, items, base_is_blank, &mut later)?;
         }
     }
-    Ok(())
+    apply_later(doc, &later, base_is_blank)
 }
 
 /// Bytes of the paragraph's text so far (what a `Match` range counts).
@@ -300,37 +303,73 @@ fn text_len(doc: &Document, index: usize) -> usize {
     doc.paragraph(index).expect("appended").text().len()
 }
 
-/// One item at a time at the end of the paragraph. A bookmark is added when its content is complete,
-/// so a later hyperlink or `PAGEREF` can name it; a reference to a bookmark further down is an
-/// `UnknownBookmark` (known difference: upstream writes it).
-fn apply_items(doc: &mut Document, p: ParaRef, index: usize, items: &[Item], blank: bool) -> Result<()> {
+enum What<'a> {
+    Link { text: &'a str, target: &'a docx::HyperlinkTarget, format: &'a Option<docx::RunFormat> },
+    Field(&'a docx::FieldSpec),
+}
+
+/// A link or field waiting for the end of the build, at a text offset of its paragraph.
+struct Later<'a> {
+    p: ParaRef,
+    path: &'a str,
+    offset: usize,
+    /// The paragraph's text length once its other items were in.
+    len: usize,
+    /// A bookmark marker sits at `offset` before this item in the plan.
+    after_marker: bool,
+    what: What<'a>,
+}
+
+fn place_link(doc: &mut Document, pos: RunPosition, path: &str, what: &What, blank: bool) -> Result<()> {
+    let What::Link { text, target, format } = what else { unreachable!("links only") };
+    let run = at(doc.insert_hyperlink(pos, text, target), path)?;
+    // ADR-0038 §4: only a blank base keeps upstream's unstyled link; ooxml-docx styles it otherwise.
+    if blank {
+        at(doc.set_run_style(run, None), path)?;
+    }
+    if let Some(format) = format {
+        at(doc.format_run(run, format), &format!("{path}/inlines/0/rPr"))?;
+    }
+    Ok(())
+}
+
+/// One item at a time at the end of the paragraph. A bookmark is added when its content is complete.
+/// A link to a bookmark that is not there yet, and every field, go to `later`.
+fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Item], blank: bool, later: &mut Vec<Later<'a>>) -> Result<()> {
     let mut open: Vec<(&str, &str, usize)> = Vec::new();
-    // ooxml-docx refuses to add a run or hyperlink to a paragraph that already holds a field, so a
-    // field is added after everything else, after the run that ends at its text offset (right to
-    // left, so the offsets of the ones still to come hold). Fields alone can follow each other.
-    let fields_only = items.iter().all(|i| matches!(i, Item::Field { .. }));
-    let mut fields: Vec<(usize, &str, &docx::FieldSpec)> = Vec::new();
+    let mut markers: Vec<usize> = Vec::new();
+    let first = later.len();
     for item in items {
         match item {
             Item::Run(run, path) => {
                 at(doc.insert_runs(RunPosition::EndOf(p), std::slice::from_ref(run)), path)?;
             }
             Item::Hyperlink { path, text, target, format } => {
-                let run = at(doc.insert_hyperlink(RunPosition::EndOf(p), text, target), path)?;
-                // ADR-0038 §4: only a blank base keeps upstream's unstyled link; ooxml-docx styles it otherwise.
-                if blank {
-                    at(doc.set_run_style(run, None), path)?;
-                }
-                if let Some(format) = format {
-                    at(doc.format_run(run, format), &format!("{path}/inlines/0/rPr"))?;
+                let known = match target {
+                    docx::HyperlinkTarget::Bookmark(name) => doc.bookmark_names().iter().any(|n| n.to_lowercase() == name.to_lowercase()),
+                    _ => true,
+                };
+                let what = What::Link { text, target, format };
+                if known {
+                    place_link(doc, RunPosition::EndOf(p), path, &what, blank)?;
+                } else {
+                    let offset = text_len(doc, index);
+                    later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), what });
                 }
             }
-            Item::Field { path, spec } if fields_only => at(doc.insert_dirty_field(RunPosition::EndOf(p), spec.clone()), path)?,
-            Item::Field { path, spec } => fields.push((text_len(doc, index), path, spec)),
-            Item::Open { path, name } => open.push((path, name, text_len(doc, index))),
+            Item::Field { path, spec } => {
+                let offset = text_len(doc, index);
+                later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), what: What::Field(spec) });
+            }
+            Item::Open { path, name } => {
+                let offset = text_len(doc, index);
+                markers.push(offset);
+                open.push((path, name, offset));
+            }
             Item::Close => {
                 let (path, name, start) = open.pop().expect("Open comes before Close");
                 let end = text_len(doc, index);
+                markers.push(end);
                 if start == end {
                     return Err(error("InvalidPlan", &format!("{path}/inlines"), "a bookmark must cover text"));
                 }
@@ -340,22 +379,71 @@ fn apply_items(doc: &mut Document, p: ParaRef, index: usize, items: &[Item], bla
             }
         }
     }
-    for (offset, path, spec) in fields.into_iter().rev() {
-        let mut end = 0;
-        let mut anchor = None;
-        for run in doc.paragraph(index).expect("appended").runs() {
-            let len = run.text().len();
-            end += len;
-            if len > 0 && end == offset {
-                anchor = Some(run.run_ref());
-            }
-        }
-        let Some(anchor) = anchor else {
-            return Err(error("UnsupportedInUnit", path, "a field cannot come before the first text of its paragraph in this unit"));
-        };
-        at(doc.insert_dirty_field(RunPosition::After(anchor), spec.clone()), path)?;
+    let len = text_len(doc, index);
+    for l in &mut later[first..] {
+        l.len = len;
     }
     Ok(())
+}
+
+/// ooxml-docx refuses to add a run or hyperlink to a paragraph that already holds a field, so per
+/// paragraph the links go in first, then the fields; each goes after the run that ends at its text
+/// offset, right to left so the offsets still to come hold. An item at the end of the text goes at
+/// the end of the paragraph, in plan order, so it lands after any bookmark end there. Elsewhere a
+/// marker at the offset would end up on the wrong side of the item, so that is refused.
+fn apply_later(doc: &mut Document, later: &[Later], blank: bool) -> Result<()> {
+    for group in later.chunk_by(|a, b| a.p == b.p) {
+        let is_link = |l: &Later| matches!(l.what, What::Link { .. });
+        for l in group {
+            if l.offset < l.len && l.after_marker {
+                return Err(error("UnsupportedInUnit", l.path, "a link or field right after a bookmark marker and before more text is not supported in this unit"));
+            }
+        }
+        let tail_field = group.iter().position(|l| !is_link(l) && l.offset == l.len);
+        if let Some(f) = tail_field && let Some(l) = group[f..].iter().find(|l| is_link(l) && l.offset == l.len) {
+            return Err(error("UnsupportedInUnit", l.path, "a hyperlink cannot follow a field in this unit"));
+        }
+        for fields in [false, true] {
+            let mut done = 0;
+            let mine: Vec<(usize, &Later)> = group.iter().enumerate().filter(|(_, l)| is_link(l) != fields).collect();
+            // tail items first, in plan order; the rest right to left
+            for &(_, l) in mine.iter().filter(|(_, l)| l.offset == l.len) {
+                place(doc, l, RunPosition::EndOf(l.p), blank)?;
+                done += 1;
+            }
+            for &(i, l) in mine.iter().rev().filter(|(_, l)| l.offset != l.len) {
+                let shift: usize = if fields {
+                    group[..i].iter().map(|k| if let What::Link { text, .. } = k.what { text.len() } else { 0 }).sum()
+                } else {
+                    0
+                };
+                let offset = l.offset + shift;
+                let mut end = 0;
+                let mut anchor = None;
+                for run in doc.paragraph(l.p.index()).expect("appended").runs() {
+                    let len = run.text().len();
+                    end += len;
+                    if len > 0 && end == offset {
+                        anchor = Some(run.run_ref());
+                    }
+                }
+                let Some(anchor) = anchor else {
+                    return Err(error("UnsupportedInUnit", l.path, "a link or field cannot come before the first text of its paragraph in this unit"));
+                };
+                place(doc, l, RunPosition::After(anchor), blank)?;
+                done += 1;
+            }
+            debug_assert_eq!(done, mine.len());
+        }
+    }
+    Ok(())
+}
+
+fn place(doc: &mut Document, l: &Later, pos: RunPosition, blank: bool) -> Result<()> {
+    match &l.what {
+        What::Field(spec) => at(doc.insert_dirty_field(pos, (*spec).clone()), l.path),
+        link => place_link(doc, pos, l.path, link, blank),
+    }
 }
 
 
@@ -513,21 +601,27 @@ mod tests {
         };
         assert_eq!(code(json!([bm("a", "x"), bm("A", "y")])), ("BookmarkExists", "/sections/0/blocks/0/inlines/1/name".into()));
         assert_eq!(code(json!([{"kind":"hyperlink","anchor":"nope","inlines":[text_run("x")]}])), ("UnknownBookmark", "/sections/0/blocks/0/inlines/0".into()));
-        // a reference in an earlier paragraph than its bookmark is unknown (known difference)
+        // references resolve against the whole plan: a link or PAGEREF may come before its bookmark
         let forward = plan(json!([
-            {"kind":"paragraph","inlines":[text_run("t"), {"kind":"hyperlink","anchor":"later","inlines":[text_run("x")]}]},
+            {"kind":"paragraph","inlines":[text_run("t"), {"kind":"hyperlink","anchor":"later","inlines":[text_run("x")]}, text_run("u"), {"kind":"field","field":"pageRef","bookmark":"later"}]},
             {"kind":"paragraph","inlines":[bm("later", "x")]},
         ]));
-        assert_eq!(build(None, &forward).unwrap_err().code, "UnknownBookmark");
-        // within one paragraph a field is added last, so it can name a bookmark further on
+        let xml = part(&build(None, &forward).unwrap(), "word/document.xml");
+        assert!(xml.contains(r#"w:anchor="later""#) && xml.contains(r#"PAGEREF "later""#), "{xml}");
         build(None, &links_plan(json!([text_run("t"), {"kind":"field","field":"pageRef","bookmark":"later"}, bm("later", "x")]))).unwrap();
+        build(None, &links_plan(json!([text_run("t"), {"kind":"hyperlink","anchor":"later","inlines":[text_run("l")]}, text_run("m"), bm("later", "x")]))).unwrap();
+        // marker order is kept: a field after a bookmark follows its end; one that cannot is refused
+        let xml = part(&build(None, &links_plan(json!([bm("a", "X"), {"kind":"field","field":"seq","identifier":"Figure"}]))).unwrap(), "word/document.xml");
+        let at = |needle: &str| xml.find(needle).unwrap_or_else(|| panic!("{needle} in {xml}"));
+        assert!(at("<w:bookmarkEnd") < at("SEQ \"Figure"), "{xml}");
+        assert_eq!(code(json!([bm("a", "X"), {"kind":"field","field":"seq","identifier":"Figure"}, text_run("after")])), ("UnsupportedInUnit", "/sections/0/blocks/0/inlines/1".into()));
         assert_eq!(code(json!([{"kind":"hyperlink","url":"x","anchor":"y","inlines":[text_run("x")]}])).0, "InvalidPlan");
         assert_eq!(code(json!([{"kind":"hyperlink","url":"https://a.b","inlines":[text_run("x"), text_run("y")]}])).0, "UnsupportedInUnit");
         assert_eq!(code(json!([{"kind":"hyperlink","url":"no scheme","inlines":[text_run("x")]}])).0, "InvalidValue");
         assert_eq!(code(json!([{"kind":"field","field":"page"}])).0, "UnsupportedInUnit");
         // ooxml-docx cannot add runs after a field, nor a field right after a hyperlink or before the first text
         assert_eq!(code(json!([{"kind":"field","field":"seq","identifier":"F"}, text_run("x")])), ("UnsupportedInUnit", "/sections/0/blocks/0/inlines/0".into()));
-        assert_eq!(code(json!([bm("h", "x"), {"kind":"hyperlink","url":"https://a.b","inlines":[text_run("y")]}, {"kind":"field","field":"pageRef","bookmark":"h"}])).0, "UnsupportedContext");
+        assert_eq!(code(json!([bm("h", "x"), {"kind":"hyperlink","url":"https://a.b","inlines":[text_run("y")]}, {"kind":"field","field":"pageRef","bookmark":"h"}, text_run("z")])).0, "UnsupportedContext");
         assert_eq!(code(json!([{"kind":"field","field":"toc"}])).0, "InvalidPlan");
         assert_eq!(code(json!([{"kind":"field","field":"seq"}])).0, "InvalidPlan");
         assert_eq!(code(json!([{"kind":"field","field":"seq","identifier":"1bad"}])).0, "InvalidValue");
