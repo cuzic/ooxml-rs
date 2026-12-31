@@ -289,8 +289,12 @@ fn ensure_hyperlink_style(doc: &mut Document, path: &str) -> Result<()> {
     match found.as_slice() {
         [StyleKind::Character] => Ok(()),
         [] => {
+            // §4: based on Default Paragraph Font, resolved by name, when the base has it.
+            let dpf: Option<String> = doc.styles()
+                .find(|s| s.kind == StyleKind::Character && s.name.is_some_and(|n| n.eq_ignore_ascii_case("default paragraph font")))
+                .map(|s| s.id.to_owned());
             let spec = docx::StyleSpec {
-                kind: StyleKind::Character, name: "Hyperlink", id: None, based_on: None, next: None, link: None,
+                kind: StyleKind::Character, name: "Hyperlink", id: None, based_on: dpf.as_deref(), next: None, link: None,
                 ui_priority: Some(99), semi_hidden: None, unhide_when_used: Some(true), quick_format: None,
                 run: docx::RunFormat {
                     color: docx::Prop::Set(docx::Color::Rgb(0x05, 0x63, 0xC1)),
@@ -432,6 +436,13 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Ite
 /// the end of the paragraph, in plan order, so it lands after any bookmark end there. Elsewhere a
 /// marker at the offset would end up on the wrong side of the item, so that is refused.
 fn apply_later(doc: &mut Document, later: &[Later], blank: bool) -> Result<()> {
+    // An unknown target is reported before any positional refusal.
+    let names: Vec<String> = doc.bookmark_names().iter().map(|n| n.to_lowercase()).collect();
+    for l in later {
+        if let What::Link { target: docx::HyperlinkTarget::Bookmark(name), .. } = &l.what && !names.contains(&name.to_lowercase()) {
+            return Err(error("UnknownBookmark", l.path, format!("no bookmark named {name}")));
+        }
+    }
     for group in later.chunk_by(|a, b| a.p == b.p) {
         let is_link = |l: &Later| matches!(l.what, What::Link { .. });
         for l in group {
@@ -641,6 +652,8 @@ mod tests {
         };
         assert_eq!(code(json!([bm("a", "x"), bm("A", "y")])), ("BookmarkExists", "/sections/0/blocks/0/inlines/1/name".into()));
         assert_eq!(code(json!([{"kind":"hyperlink","anchor":"nope","inlines":[text_run("x")]}])), ("UnknownBookmark", "/sections/0/blocks/0/inlines/0".into()));
+        // an unknown target wins over a positional refusal
+        assert_eq!(code(json!([{"kind":"hyperlink","anchor":"missing","inlines":[text_run("x")]}, text_run(" suffix")])), ("UnknownBookmark", "/sections/0/blocks/0/inlines/0".into()));
         // references resolve against the whole plan: a link or PAGEREF may come before its bookmark
         let forward = plan(json!([
             {"kind":"paragraph","inlines":[text_run("t"), {"kind":"hyperlink","anchor":"later","inlines":[text_run("x")]}, text_run("u"), {"kind":"field","field":"pageRef","bookmark":"later"}]},
