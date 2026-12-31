@@ -92,6 +92,9 @@ mod styles;
 mod tables;
 mod text;
 
+#[cfg(feature = "work-counter")]
+#[doc(hidden)]
+pub use document::reindex_count;
 pub use bookmarks::{BookmarkId, BookmarkRange};
 pub use revisions::{Author, Revision, RevisionKind, TrackedChanges};
 pub use controls::{

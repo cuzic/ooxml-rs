@@ -6,7 +6,11 @@ const MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 // Rust refusals are JSON `{ code, path, message }` strings (ooxml-docx-wasm bindings).
 function buildError(thrown) {
   try {
-    const { code, path, message } = JSON.parse(String(thrown));
+    const { code: raw, path, message } = JSON.parse(String(thrown));
+    // Codes first raised by du10 are upper snake case. Shared ones (UnsupportedInUnit, InvalidValue, UnknownStyle, ...)
+    // keep their Rust names for existing callers; renaming them is a du-wide decision.
+    const code = { UnknownBookmark: 'UNKNOWN_BOOKMARK', BookmarkExists: 'BOOKMARK_EXISTS', AmbiguousStyle: 'STYLE_AMBIGUOUS',
+      UnsupportedContext: 'UNSUPPORTED_CONTEXT' }[raw] ?? raw;
     return Object.assign(new Error(message), { name: 'DocxJSBuildError', code, path });
   } catch {
     return thrown;

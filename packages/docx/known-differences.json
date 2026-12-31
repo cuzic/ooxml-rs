@@ -1,0 +1,7 @@
+[
+  {
+    "code": "DUPLICATE_STYLE_NAME",
+    "option": "styles",
+    "reason": "docx 9.21.0 keeps different ids with the same display name. G7 rejects ambiguous names so Word style lookup stays unique. A paragraph named toc N displaces the factory TOCN before this check (ADR-0038 §3)."
+  }
+]

@@ -184,7 +184,10 @@
   `SlideMut::add_picture_with_options(rect, bytes, PictureOptions)`
   accepts an optional SVG, a `PictureCrop` in thousandths of a percent
   and `PictureGeometry::{Rect, RoundRect, Ellipse}`. Rect is the default.
-  PptxGenJS 4.0.1 uses Ellipse for rounding. Crop edges are unsigned.
+  PptxGenJS 4.0.1 uses Ellipse for rounding. As of ADR-0037 M1 unit 18,
+  all four public `PictureCrop` fields change from `u32` to `i32`
+  (the integer range of ST_Percentage). Negative values extend the
+  corresponding edge. The sum includes the signs of both edges.
   Each opposing pair must sum to less than 100000 or the operation
   returns `ValueOutOfRange`.
   Invalid UTF-8/XML, a non-SVG root, DTDs, stylesheet processing
@@ -940,3 +943,10 @@ used unless the owner decides otherwise.
   `dml-main.xsd` `ST_DrawingElementId` (`unsignedInt`, the type of
   `cNvPr@id`); ECMA-376 Part 2 (OPC: part names, content types,
   relationships).
+
+### Post-acceptance note — ADR-0037 M2 unit 1
+
+The table writer (ADR-0013 §3) adds `Line::SysDash { width, color }` for
+table borders. It applies the same width and color checks as `Line::Solid`
+and writes `a:prstDash val="sysDash"` after the fill. Exhaustive matches on
+the public enum must handle the new variant.

@@ -1,6 +1,6 @@
 // Writes docxjs-option-contracts.mjs from src/docxjs (the code), or with --check fails if the file is stale.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { CONTRACTS, ENUMS, NOT_IN_PLAN, PACKER_REFUSED_ARGS } from '../src/docxjs/contract.mjs';
+import { levelAlignment, ignoredLevelRunOptions, CONTRACTS, ENUMS, NOT_IN_PLAN, PACKER_REFUSED_ARGS } from '../src/docxjs/contract.mjs';
 import * as api from '../src/docxjs/index.mjs';
 
 const target = new URL('../docxjs-option-contracts.mjs', import.meta.url);
@@ -12,6 +12,7 @@ export function render() {
     classes: Object.fromEntries(classes.map(k => [k, CONTRACTS[k] ?? []])),
     nested: Object.fromEntries(Object.entries(CONTRACTS).filter(([k]) => !classes.includes(k))),
     enums: Object.fromEntries(Object.entries(ENUMS).map(([k, v]) => [k, Object.keys(api).includes(k) ? Object.values(v) : null])),
+    levelAlignment, ignoredLevelRunOptions,
     enumValuesNotInPlan: NOT_IN_PLAN,
     packerRefusedArgs: PACKER_REFUSED_ARGS,
     functions: Object.keys(api).filter(k => /^convert/.test(k)).sort(),

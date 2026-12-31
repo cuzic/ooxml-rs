@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { Document, DocxJSCompatError, ImageRun, Packer, Paragraph, TextRun } from '@ooxml-rs/docx/docxjs';
+import { Document, DocxJSCompatError, ExternalHyperlink, ImageRun, Packer, Paragraph, TableOfContents, TextRun } from '@ooxml-rs/docx/docxjs';
 import { toMedia, toPlan } from '../src/docxjs/normalize.mjs';
 
 const reader = fileURLToPath(new URL('./docxjs-readback.py', import.meta.url));
@@ -59,9 +59,60 @@ test('rotation and flip reach a:xfrm; altText reaches wp:docPr; the id is Rust\'
   const result = await readback(await Packer.toBuffer(doc(r, plain)), dir);
   assert.deepEqual(result.xfrm[0], { rot: '2730000', flipH: '1' });
   assert.deepEqual(result.xfrm[1], {});
-  assert.deepEqual(result.docpr[0], { id: '1', name: 'Picture 1', descr: 'a logo' });
-  assert.deepEqual(Object.keys(result.docpr[1]).sort(), ['id', 'name']);
+  // upstream's name is empty unless given (doc-properties.ts); m4 of PR #941
+  assert.deepEqual(result.docpr[0], { id: '1', name: '', descr: 'a logo' });
+  assert.deepEqual(result.docpr[1], { id: '2', name: '' });
   assert.equal(result.docpr[1].id, '2');
+});
+
+test('altText.name and altText.title reach wp:docPr (M1 of PR #941)', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-img-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const r = new ImageRun(image(PNG, { altText: { name: 'logo.png', description: 'd', title: 'the title' } }));
+  const result = await readback(await Packer.toBuffer(doc(r)), dir);
+  assert.deepEqual(result.docpr[0], { id: '1', name: 'logo.png', descr: 'd', title: 'the title' });
+});
+
+test('a vertical flip alone reaches a:xfrm (m1 of PR #941)', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-img-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const r = new ImageRun(image(PNG, { transformation: { width: 10, height: 10, flip: { vertical: true } } }));
+  const result = await readback(await Packer.toBuffer(doc(r)), dir);
+  assert.deepEqual(result.xfrm[0], { flipV: '1' });
+});
+
+test('rotation is rounded to 60,000ths, not truncated (n2 of PR #941)', () => {
+  const rot = deg => toPlan(doc(new ImageRun(image(PNG, { transformation: { width: 1, height: 1, rotation: deg } }))), created)
+    .sections[0].blocks[0].inlines[0].rotation;
+  assert.equal(rot(0.0000125), 1); // 0.75 rounds up
+  assert.equal(rot(45.5), 2730000);
+});
+
+test('an image after a TOC, a link beside an image, and an image in a numbered paragraph keep their places (M2 of PR #941)', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-img-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const link = new ExternalHyperlink({ link: 'https://a.b', children: [new TextRun('l')] });
+  const d = new Document({
+    numbering: { config: [{ reference: 'n', levels: [{ level: 0, format: 'decimal', text: '%1' }] }] },
+    sections: [{ children: [
+      new Paragraph('a'),
+      new TableOfContents('Contents', { cachedEntries: [] }),
+      new Paragraph({ children: [new TextRun('x'), link, new ImageRun(image(PNG)), new TextRun('y')] }),
+      new Paragraph({ numbering: { reference: 'n', level: 0 }, children: [new ImageRun(image(PNG))] }),
+    ] }],
+  });
+  const result = await readback(await Packer.toBuffer(d), dir);
+  assert.equal(result.shapes.length, 2);
+  assert.ok(result.paragraphs.some(p => p.text.includes('x') && p.text.includes('y')), JSON.stringify(result.paragraphs));
+});
+
+test('media over 64 MiB in total is refused with PlanTooLarge at /media (m3 of PR #941)', async () => {
+  const big = new Uint8Array(33 * 1024 * 1024);
+  big.set(PNG);
+  const a = new ImageRun(image(big)), b = new ImageRun(image(Uint8Array.from(big).fill(7, PNG.length)));
+  const d = doc(a, b);
+  assert.equal(toMedia(d).length, 0);
+  await assert.rejects(Packer.toBuffer(d), e => e.code === 'PlanTooLarge' && e.path === '/media');
 });
 
 test('plan: image inline and media by index; one ImageRun used twice is one media entry', () => {
