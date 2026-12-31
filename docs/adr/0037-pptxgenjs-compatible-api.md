@@ -1564,3 +1564,55 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
 - Table cells accept the paragraph fields of shapes, but run links in cells
   are refused with `UnsupportedInUnit` until M2 (targets are resolved for
   shapes only).
+
+### M2 unit 1 — addTable (continuation of M1 unit 11)
+
+The v1 plan retains the heading form. Each row lists the cells starting in
+it, skipping positions covered by earlier spans. Optional cell fields are
+`colspan` and `rowspan` (1–1000, default 1), `anchor` (DrawingML vertical
+alignment), and `fill` (RGB or scheme color with optional alpha).
+Cell fills map transparency to alpha via src/gen-utils.ts:197-200.
+`TableMut::set_solid_fill` validates a `ColorSpec` and writes its color
+transforms using the same guarded cell edit as `set_fill`.
+Borders still reject alpha. Runs can set paragraph alignment and bullets
+including numbering. Empty linked runs survive normalization even for an
+empty array or newline-only cell, so slide targets are checked. Paragraphs use
+the existing run font and link fields. JS resolves table, cell and run
+defaults in that order. The default font size remains 12 pt. Without
+`rowH`, an explicit height is divided across rows, otherwise row heights
+are zero. Frame dimensions remain independent of grid and row totals.
+
+JS rejects unknown keys (including autoPage) and unsupported border types with `UNSUPPORTED_OPTION`. It requires one height per
+row for array rowH, a complete rectangular grid, and at most 1000 rows
+and columns. Both sides limit each expanded table to 10,000 physical
+cells before creating the grid, including positions covered by spans.
+Invalid sizes, overlaps and gaps raise `INVALID_VALUE`.
+Rust checks the compact grid independently and reports `InvalidPlan`,
+`ValueOutOfRange` or `LinkSlideNotFound` with the original cell index.
+Slide links use the completed deck, including forward targets.
+
+Known differences include strict array lengths and span bounds, the M1
+shared-edge check between adjacent entries in the same row (including dash pattern),
+and solid or absent borders for cell-specific overrides. Top and bottom borders are independent across
+rows via `set_cell_edge`. Merged cells use the public writer's canonical
+merge markup. Table-level italic and hyperlink also serve as defaults in
+this facade, extending the inheritance list in src/gen-xml.ts:302-304.
+A cell whose text has internal newlines and also ends with one (`"A\nB\n"`)
+is split into paragraphs at the internal newlines and the trailing newline is
+dropped. Upstream skips the split when the text ends with a newline
+(src/gen-xml.ts:1216) and writes the CRLF raw inside one `a:t`; Rust refuses
+line breaks inside a run, so this is a known difference.
+
+Table run lists split into paragraphs by the raw run `align` as addText does
+(an item without options takes the cell's align), and `{text: 0}` as an object
+cell or run is empty as upstream (a plain `0` cell stays "0"). `valign` also
+accepts `C`, `M`, `t`, `b` and `ctr` as upstream maps. Known differences
+(PR #905 review m1, m3): a linked run inherits the cell or table `color`
+(upstream does not; shared follow-up with addText, src/gen-xml.ts:1292);
+`h: 0` is refused (upstream writes a 914400 frame); a one-row table with
+`rowH: [0]` and `h` divides `h` (upstream gives the row height 0).
+
+The presentation exposes frozen `colors` and `SchemeColor` maps for the ten
+theme tokens. Table-level `type: "dash"` passes through each inherited edge
+as optional `dash: "sysDash"` (src/gen-xml.ts:357). Other plan dash strings
+raise `InvalidPlan`. Omission preserves the solid heading border format.

@@ -386,7 +386,8 @@ export function slideNumberProp(input, size) {
 }
 
 const api = 'slide.addText';
-function choice(map, value, key) {
+const alignments = { left: 'l', center: 'ctr', right: 'r', justify: 'just' };
+function choice(map, value, key, api = 'slide.addText') {
   check(typeof value === 'string' && Object.hasOwn(map, value), api, key, value);
   return map[value];
 }
@@ -406,30 +407,30 @@ function body(o, inherit = false) {
 }
 
 // src/gen-objects.ts:1083; src/gen-xml.ts:970-974
-function underline(value, key) {
+function underline(value, key, apiName = api) {
   if (typeof value === 'boolean') return value ? 'sng' : undefined;
-  const { style } = options(api, value, 'underline', key + '.');
+  const { style } = options(apiName, value, 'underline', key + '.');
   const styles = 'none words sng dbl heavy dotted dottedHeavy dash dashHeavy dashLong dashLongHeavy dotDash dotDashHeavy dotDotDash dotDotDashHeavy wavy wavyHeavy wavyDbl';
-  return check(styles.split(' ').includes(style), api, key + '.style', style);
+  return check(styles.split(' ').includes(style), apiName, key + '.style', style);
 }
 
 // src/gen-objects.ts:1013; src/gen-xml.ts:846-857,965-998,1292-1305.
 // Upstream inherits falsy run options, including false flags and zero transparency.
-function style(o, prefix, defaults = {}, inherit = false) {
+function style(o, prefix, defaults = {}, inherit = false, apiName = api) {
   for (const key of ['bold', 'italic', 'breakLine']) {
-    if (o[key] !== undefined) check(typeof o[key] === 'boolean', api, prefix + key, o[key]);
+    if (o[key] !== undefined) check(typeof o[key] === 'boolean', apiName, prefix + key, o[key]);
   }
-  if (o.fontFace !== undefined) check(typeof o.fontFace === 'string', api, prefix + 'fontFace', o.fontFace);
+  if (o.fontFace !== undefined) check(typeof o.fontFace === 'string', apiName, prefix + 'fontFace', o.fontFace);
   // A placeholder run without a colour inherits the layout's (no black default).
-  const ink = o.color === undefined ? defaults.color || (inherit ? undefined : { rgb: '000000' }) : color(o.color, api, prefix);
-  const opacity = o.transparency === undefined ? undefined : alpha(o.transparency, api, prefix + 'transparency');
-  if (ink === undefined) check(opacity === undefined, api, prefix + 'transparency', o.transparency);
+  const ink = o.color === undefined ? defaults.color || (inherit ? undefined : { rgb: '000000' }) : color(o.color, apiName, prefix);
+  const opacity = o.transparency === undefined ? undefined : alpha(o.transparency, apiName, prefix + 'transparency');
+  if (ink === undefined) check(opacity === undefined, apiName, prefix + 'transparency', o.transparency);
   return {
     color: ink && { ...ink, alpha: opacity ?? defaults.color?.alpha },
-    sz: o.fontSize === undefined || o.fontSize === 0 ? defaults.sz : fontSize(o.fontSize, api, prefix + 'fontSize'),
+    sz: o.fontSize === undefined || o.fontSize === 0 ? defaults.sz : fontSize(o.fontSize, apiName, prefix + 'fontSize'),
     font: o.fontFace || defaults.font,
     b: o.bold || defaults.b, i: o.italic || defaults.i,
-    u: o.underline === undefined ? defaults.u : underline(o.underline, prefix + 'underline') || defaults.u,
+    u: o.underline === undefined ? defaults.u : underline(o.underline, prefix + 'underline', apiName) || defaults.u,
   };
 }
 
@@ -450,11 +451,15 @@ function inch2Emu(n, key) {
 // getSmartParseNumber: a stored value below 100 is inches once more). The
 // last pass is `coordinate` on the stored number, so a result outside the
 // valid coordinate range is refused. Omitted coordinates default to EMU / 2.
-function tableCoordinate(value, axis, key) {
-  if (value === undefined) return 457200;
+function storedCoordinate(value, axis, key) {
   let emu = coordinate(value, axis, tableApi, key);
   if (emu && emu < 20) emu = Math.round(emu * 914400);
-  return coordinate(emu, axis, tableApi, key);
+  return emu;
+}
+
+function tableCoordinate(value, axis, key) {
+  if (value === undefined) return 457200;
+  return coordinate(storedCoordinate(value, axis, key), axis, tableApi, key);
 }
 
 // src/gen-objects.ts:906-909 (STEP 4: a truthy width below 20 is inches),
@@ -475,12 +480,20 @@ function storedWidth(stored, ncols, slideWidth) {
 function tableGrid(opts, ncols, slideWidth) {
   // src/core-enums.ts:30, src/gen-objects.ts:859,903,909. Without
   // colW, subtract two half-inch slide margins before flooring.
-  if (!Object.hasOwn(opts, 'colW')) return storedWidth(Math.floor(slideWidth / 914400 - 1), ncols, slideWidth);
+  if (!Object.hasOwn(opts, 'colW')) {
+    const w = opts.w === undefined ? Math.floor(slideWidth / 914400 - 1) : coordinate(opts.w, slideWidth, tableApi, 'w');
+    return storedWidth(w, ncols, slideWidth);
+  }
   const { colW } = opts;
   if (colW === undefined || colW === null) {
     throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, 'colW', colW);
   }
-  if (typeof colW === 'string' || typeof colW === 'number') {
+  // src/gen-objects.ts:887-890
+  if (typeof colW === 'number') {
+    check(Number.isFinite(colW) && colW > 0, tableApi, 'colW', colW);
+    return storedWidth(Math.floor(colW * ncols), ncols, slideWidth);
+  }
+  if (typeof colW === 'string') {
     throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, 'colW', colW);
   }
   check(Array.isArray(colW), tableApi, 'colW', colW);
@@ -495,7 +508,11 @@ function tableGrid(opts, ncols, slideWidth) {
   if (colW.length === ncols) {
     const grid = [];
     for (let i = 0; i < colW.length; i++) grid.push(inch2Emu(colW[i], `colW[${i}]`));
-    return { frameCx: undefined, grid };
+    // src/gen-objects.ts:877-909 skips the first smart parse with colW.
+    const w = opts.w;
+    const frameCx = w === undefined ? undefined : coordinate(
+      typeof w === 'number' && w < 20 ? inch2Emu(w, 'w') : w, slideWidth, tableApi, 'w');
+    return { frameCx, grid };
   }
   if (colW.length === 1 && ncols > 1) {
     // src/gen-objects.ts:891-894: `opt.w = Math.floor(colW * n)` and colW is
@@ -508,16 +525,17 @@ function tableGrid(opts, ncols, slideWidth) {
   throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, 'colW', colW);
 }
 
-// src/gen-xml.ts:320-329: a number means all four sides; 1 or more is
-// points, less is inches. Plan order is left, top, right, bottom.
+// src/gen-xml.ts:320-335. The top margin determines units for all sides.
+// src/core-enums.ts:19 defaults to [0.05, 0.1, 0.05, 0.1] inches, top first.
 function cellMargins(margin, prefix) {
-  // src/core-enums.ts:19: [0.05, 0.1, 0.05, 0.1] inches, top first.
   if (margin === undefined) return [91440, 45720, 91440, 45720];
-  if (Array.isArray(margin)) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, prefix + 'margin', margin);
-  check(typeof margin === 'number' && Number.isFinite(margin) && margin >= 0, tableApi, prefix + 'margin', margin);
-  const emu = Math.round(margin * (margin >= 1 ? 12700 : 914400));
-  check(emu <= 2147483647, tableApi, prefix + 'margin', margin);
-  return [emu, emu, emu, emu];
+  const sides = Array.isArray(margin) ? margin : Array(4).fill(margin);
+  const key = prefix + 'margin';
+  check(sides.length === 4, tableApi, key, margin);
+  for (const n of sides) check(Number.isFinite(n) && n >= 0, tableApi, key, n);
+  return [3, 0, 1, 2].map(i => sides[0] >= 1
+    ? points(sides[i], tableApi, key, 2147483647)
+    : inch2Emu(sides[i], key));
 }
 
 // src/gen-objects.ts:793-802: falsy items become { type: 'none' }; :806-813
@@ -527,6 +545,7 @@ function cellBorder(border, prefix) {
   const key = prefix + 'border';
   const none = () => ({ left: null, top: null, right: null, bottom: null });
   if (border === undefined) return none();
+  if (border && typeof border === 'object' && !Array.isArray(border)) border = Array(4).fill(border);
   if (!Array.isArray(border)) {
     if (typeof border === 'object' || !border) {
       throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, key, border);
@@ -542,7 +561,11 @@ function cellBorder(border, prefix) {
     if (typeof item !== 'object' || item === null || Array.isArray(item)) {
       throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, path, item);
     }
-    const { pt, color: ink } = options(tableApi, item, 'tableBorder', path + '.');
+    const { pt, color: ink, type } = options(tableApi, item, 'tableBorder', path + '.');
+    if (type === 'none') continue;
+    // src/gen-xml.ts:349-358. Only the table default accepts dash in M2.
+    const dashed = prefix === '' && type === 'dash';
+    if (!dashed && type !== undefined && type !== 'solid') throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, path + '.type', type);
     // src/gen-objects.ts:810. The §5 exception: a pt that is not a number
     // (the demos pass "1") becomes the 1 pt default whatever its value.
     let w = 12700;
@@ -552,105 +575,169 @@ function cellBorder(border, prefix) {
       check(w <= 20116800, tableApi, path + '.pt', pt);
     }
     out[side] = { w, solid: color(ink === undefined ? '666666' : ink, tableApi, path + '.') };
+    if (dashed) out[side].dash = 'sysDash';
   }
   return out;
 }
 
-// src/gen-objects.ts:774-790 (STEP 2 A-B): M1 cells are { text, options }
-// objects with string text; plain strings and run arrays stay M2, as do
-// colspan/rowspan (read from cell options upstream).
-function tableCell(cell, i) {
-  const base = `rows[0][${i}]`;
-  if (typeof cell === 'string' || typeof cell === 'number') {
-    throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, base, cell);
+// src/gen-xml.ts:302-335,846-857. Normalize each level separately so
+// an override cannot hide an unsupported or invalid table default.
+function cellDefaults(o, prefix, parent = {}) {
+  const result = { ...parent, format: style(o, prefix, parent.format ?? { sz: 1200 }, true, tableApi) };
+  for (const [key, field, tokens] of [
+    ['align', 'align', alignments],
+    // src/gen-xml.ts:307 maps these and writes 't'/'b'/'ctr' through unchanged.
+    ['valign', 'anchor', { top: 't', middle: 'ctr', center: 'ctr', bottom: 'b', btm: 'b', c: 'ctr', m: 'ctr', C: 'ctr', M: 'ctr', t: 't', b: 'b', ctr: 'ctr' }],
+  ]) {
+    if (o[key] === undefined) continue;
+    check(typeof o[key] === 'string' && Object.hasOwn(tokens, o[key]), tableApi, prefix + key, o[key]);
+    result[field] = tokens[o[key]];
+    // Raw align, for upstream's paragraph-split comparison (src/gen-xml.ts:1229-1235).
+    if (key === 'align') result.rawAlign = o.align;
   }
-  check(cell !== null && typeof cell === 'object' && !Array.isArray(cell), tableApi, base, cell);
-  const { text, options: opts = {} } = options(tableApi, cell, 'tableCell', base + '.');
-  if (typeof text !== 'string') {
-    if (typeof text === 'number' || (text !== null && typeof text === 'object')) {
-      throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, base + '.text', text);
-    }
-    check(false, tableApi, base + '.text', text);
+  if (o.fill !== undefined) {
+    // src/gen-utils.ts:197-200
+    const f = typeof o.fill === 'string' ? { color: o.fill } : options(tableApi, o.fill, 'tableFill', prefix + 'fill.');
+    result.fill = color(f.color, tableApi, prefix + 'fill.');
+    if (f.transparency !== undefined) result.fill.alpha = alpha(f.transparency, tableApi, prefix + 'fill.transparency');
   }
-  const prefix = base + '.options.';
-  const o = options(tableApi, opts, 'tableCellOptions', prefix);
-  // src/gen-objects.ts:830-834 with src/gen-xml.ts:300-303: with no
-  // hyperlinks (no links in M1) the table color defaults to black and the
-  // cell inherits it.
-  const ink = color(o.color === undefined ? '000000' : o.color, tableApi, prefix);
-  // src/gen-xml.ts:846-857. justify stays M2.
-  let align;
-  if (o.align !== undefined) {
-    if (o.align === 'justify') throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, prefix + 'align', o.align);
-    const aligns = { left: 'l', center: 'ctr', right: 'r' };
-    check(typeof o.align === 'string' && Object.hasOwn(aligns, o.align), tableApi, prefix + 'align', o.align);
-    align = aligns[o.align];
-  }
-  // Table font 12 pt: DEF_FONT_SIZE (src/core-enums.ts:23) through the table
-  // default (src/gen-objects.ts:829). Newlines split paragraphs, as for text.
-  // A lone CR splits too: it would survive /\r*\n/ normalization and stay in
-  // the run text, but plan runs must not contain line breaks (Rust
-  // validate_paragraphs), so recording it would fail only at write time.
-  const paragraphs = text.replace(/\r*\n/g, '\n').replace(/\r/g, '\n').split('\n')
-    .map(line => ({ align, runs: line ? [{ text: line, sz: 1200, color: ink }] : [] }));
-  return { paragraphs, margins: cellMargins(o.margin, prefix), borders: cellBorder(o.border, prefix) };
+  if (o.hyperlink !== undefined) result.target = link(o.hyperlink, tableApi, prefix + 'hyperlink');
+  if (o.margin !== undefined || !parent.margins) result.margins = cellMargins(o.margin, prefix);
+  if (o.border !== undefined || !parent.borders) result.borders = cellBorder(o.border, prefix);
+  return result;
 }
 
-// Upstream writes each cell's edges independently
-// (src/gen-xml.ts:344-362), but ooxml-pptx `set_border` couples both sides
-// of a shared edge (ADR-0013 §3). M1 rejects differing normalized lines
-// before recording the table (ADR-0037 unit 11, owner decision 2026-12-30).
+// src/gen-objects.ts:774-790,829-835,1211-1228; src/gen-xml.ts:965-998,1237-1305.
+function tableCell(input, base, defaults) {
+  // A plain number is stringified up front (so 0 stays "0"); an object cell's 0 is falsy upstream
+  // (src/gen-objects.ts:782, gen-xml.ts:1202) and becomes empty below.
+  if (typeof input === 'number') check(Number.isFinite(input), tableApi, base, input);
+  const cell = typeof input === 'string' || typeof input === 'number' ? { text: String(input) } : input;
+  check(cell && typeof cell === 'object' && !Array.isArray(cell), tableApi, base, cell);
+  const { text, options: opts = {} } = options(tableApi, cell, 'tableCell', base + '.');
+  const prefix = base + '.options.';
+  const o = options(tableApi, opts, 'tableCellOptions', prefix);
+  const { format, target, align, rawAlign: cellAlign, anchor, fill, margins, borders } = cellDefaults(o, prefix, defaults);
+  for (const key of ['colspan', 'rowspan']) {
+    const n = o[key];
+    if (n !== undefined) check(Number.isInteger(n) && n >= 1 && n <= 1000, tableApi, prefix + key, n);
+  }
+  const paragraphs = [];
+  const indents = new Map();
+  let paragraph;
+  let previous;
+  const items = Array.isArray(text) ? (text.length ? text : [{ text: '' }]) : [{ text }];
+  for (const [i, item] of items.entries()) {
+    const path = base + '.text' + (Array.isArray(text) ? '[' + i + ']' : '');
+    const { text: raw, options: props = {} } = options(tableApi, item, 'run', path + '.');
+    check(typeof raw === 'string' || Number.isFinite(raw), tableApi, path, raw);
+    const key = path + '.options.';
+    const r = options(tableApi, props, 'tableRun', key);
+    const run = style(r, key, format, true, tableApi);
+    run.link = r.hyperlink === undefined ? target : link(r.hyperlink, tableApi, key + 'hyperlink');
+    if (run.link) run.u ??= 'sng';
+    // src/gen-xml.ts:1237,1280-1284. Start a paragraph on bullet or alignment change.
+    const token = r.align === undefined ? align : choice(alignments, r.align, key + 'align', tableApi);
+    const own = { bullet: bullet(r.bullet, key, tableApi) };
+    // Like addText: compare the raw align with the previous item's; an item without options takes the cell's.
+    const rawAlign = item.options === undefined ? cellAlign : r.align;
+    if ((rawAlign || cellAlign) && previous !== rawAlign) paragraph = undefined;
+    previous = rawAlign;
+    if (own.bullet && !own.bullet.value.none) paragraph = undefined;
+    // src/gen-xml.ts:1214-1222: a trailing newline is neither split nor given breakLine; drop it
+    // (Rust refuses line breaks inside a run).
+    // Internal newlines still become paragraphs (upstream would emit them raw; Rust refuses that).
+    const lines = String(raw || '').replace(/\r*\n$/, '').split(/\r*\n|\r/);
+    for (const [j, line] of lines.entries()) {
+      if (j || !paragraph) {
+        paragraph = { align: token, runs: [] };
+        paragraphs.push(paragraph);
+      }
+      adoptParagraph(paragraph, {}, own, r, key, indents, tableApi);
+      // Keep empty links for completed-deck validation, as in addText.
+      if (line || run.link !== undefined) paragraph.runs.push({ ...run, text: line });
+    }
+    // src/gen-xml.ts:1214-1222,1246-1253. Every split line gets breakLine, including the last.
+    if (r.breakLine || lines.length > 1) paragraph = undefined;
+  }
+  for (const p of paragraphs) if (p.bullet) p.bullet = p.bullet.value;
+  return { paragraphs, margins, borders, anchor, fill, colspan: o.colspan, rowspan: o.rowspan };
+}
+
 function sameBorder(a, b) {
   if (a === null || b === null) return a === b;
-  if (a.w !== b.w) return false;
+  if (a.w !== b.w || a.dash !== b.dash) return false;
   const [x, y] = [a.solid, b.solid];
   if (x.rgb !== undefined || y.rgb !== undefined) return x.rgb === y.rgb;
   return x.scheme === y.scheme;
 }
 
 // src/slide.ts:231-234; src/gen-objects.ts:731-770 (addTableDefinition).
-// M1 accepts only the one-row heading-table form; anything else is refused
-// without recording anything.
-export function tableObject(rows, input, size, index) {
-  // src/gen-objects.ts:748-762 (STEP 1): null, empty and non-array rows.
-  // Without an array there are no row paths to report, as for the facade.
+export function tableObject(rows, input, size) {
   if (!Array.isArray(rows)) throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, undefined, rows);
-  if (rows.length !== 1) {
-    if (rows.length === 0) check(false, tableApi, 'rows', rows);
-    throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, 'rows', rows);
-  }
-  const cells = rows[0];
-  if (!Array.isArray(cells)) throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, 'rows[0]', cells);
-  // ooxml-pptx table_add.rs:79-86 caps columns before allocating the grid.
-  check(cells.length > 0 && cells.length <= 1000, tableApi, 'rows[0]', cells);
+  check(rows.length > 0 && rows.length <= 1000, tableApi, 'rows', rows);
   const o = options(tableApi, input);
-  // Cells before coordinates and widths, as upstream runs STEP 2 first.
-  // Holes read as undefined at every index, but map skips them and would
-  // record nulls, so each index is visited explicitly.
+  if (o.w !== undefined) coordinate(o.w, size.cx, tableApi, 'w');
+  const defaults = cellDefaults(o, '');
   const normalized = [];
-  for (let i = 0; i < cells.length; i++) normalized.push(tableCell(cells[i], i));
-  for (let c = 0; c + 1 < normalized.length; c++) {
-    const next = c + 1;
-    if (!sameBorder(normalized[c].borders.right, normalized[next].borders.left)) {
-      const original = cells[next]?.options?.border?.[3] ?? normalized[next].borders.left;
-      throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, `rows[0][${next}].options.border[3]`, original);
+  const until = [];
+  let linked = false;
+  // src/gen-xml.ts:180-195,216-258. Skip slots covered by earlier rowspans.
+  for (const [r, row] of rows.entries()) {
+    const path = 'rows[' + r + ']';
+    if (!Array.isArray(row)) throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, path, row);
+    check((r > 0 || row.length > 0) && row.length <= 1000, tableApi, path, row);
+    const cells = [];
+    let c = 0;
+    for (const [i, item] of row.entries()) {
+      const base = path + '[' + i + ']';
+      const cell = tableCell(item, base, defaults);
+      const start = c;
+      while (until[c] > r) c++;
+      const end = c + (cell.colspan ?? 1);
+      const bottom = r + (cell.rowspan ?? 1);
+      check(bottom <= rows.length, tableApi, base + '.options.rowspan', bottom);
+      check(end <= (r ? until.length : 1000) && !until.slice(c, end).some(n => n > r),
+        tableApi, base + '.options.colspan', end);
+      check(end * rows.length <= 10000, tableApi, 'rows', rows);
+      if (i && c === start && !sameBorder(cells.at(-1).borders.right, cell.borders.left)) {
+        throw new PptxGenJSCompatError('INVALID_VALUE', tableApi, base + '.options.border[3]', cell.borders.left);
+      }
+      while (c < end) until[c++] = bottom;
+      cells.push(cell);
+      linked ||= cell.paragraphs.some(p => p.runs.some(run => run.link));
+    }
+    check(until.every(n => n > r), tableApi, path, row);
+    normalized.push({ cells });
+  }
+  // src/gen-objects.ts:832-835 suppresses default black on linked tables.
+  if (!linked) {
+    for (const { cells } of normalized) for (const { paragraphs } of cells) {
+      for (const { runs } of paragraphs) for (const run of runs) run.color ??= { rgb: '000000' };
     }
   }
-  // src/gen-xml.ts:109,180: with colW the frame defaults to 75% of the
-  // captured width. Without h the height is always 914400 EMU.
-  const { frameCx: cx = Math.round(0.75 * size.cx), grid } = tableGrid(o, cells.length, size.cx);
-  // add_table divides the frame equally before applying the explicit grid.
-  check(cx >= cells.length, tableApi, 'w', cx);
+  const { frameCx: cx = Math.round(0.75 * size.cx), grid } = tableGrid(o, until.length, size.cx);
+  check(cx >= grid.length, tableApi, 'w', cx);
+  // src/gen-objects.ts:828,910; src/gen-xml.ts:139,259-268.
+  const h = o.h === undefined ? undefined : storedCoordinate(o.h, size.cy, 'h');
+  const cy = h === undefined ? 914400 : coordinate(h, size.cy, tableApi, 'h');
+  check(cy >= rows.length, tableApi, 'h', cy);
+  const heights = Array.isArray(o.rowH) ? o.rowH : Array(rows.length).fill(o.rowH);
+  check(heights.length === rows.length, tableApi, 'rowH', o.rowH);
+  const rowHeights = Array.from(heights, (height, i) => {
+    if (o.rowH === undefined || height === 0) {
+      if (h === undefined) return 0;
+      const share = Math.round((h > 100 ? h : h * 914400) / rows.length);
+      return check(share <= 2147483647, tableApi, 'h', share);
+    }
+    return inch2Emu(height, Array.isArray(o.rowH) ? 'rowH[' + i + ']' : 'rowH');
+  });
   return {
     kind: 'table',
-    rect: {
-      x: tableCoordinate(o.x, size.cx, 'x'), y: tableCoordinate(o.y, size.cy, 'y'),
-      cx, cy: 914400,
-    },
-    grid, rowHeights: [0], rows: [{ cells: normalized }],
+    rect: { x: tableCoordinate(o.x, size.cx, 'x'), y: tableCoordinate(o.y, size.cy, 'y'), cx, cy },
+    grid, rowHeights, rows: normalized,
   };
 }
-
 
 // ST_TextAutonumberScheme (dml-main.xsd). src/gen-xml.ts:894 writes `style`
 // raw, so only schema-valid names reach the plan; anything else is refused.
@@ -712,7 +799,7 @@ function tabStops(value, prefix) {
 // src/gen-xml.ts:887-935; src/core-enums.ts:16,760; src/gen-utils.ts:87-90.
 // Returns the assembly form { value, indentEmu, rawIndent }; textObject
 // strips it to the plan `value` after deriving marL/indent.
-function bullet(value, prefix) {
+function bullet(value, prefix, api = 'slide.addText') {
   if (value === undefined) return undefined;
   const key = prefix + 'bullet';
   if (value === false) return { value: { none: true }, indentEmu: 0, rawIndent: undefined };
@@ -780,7 +867,7 @@ function paragraphEqual(a, b) {
   return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
 }
 
-function adoptParagraph(paragraph, defaults, own, raw, prefix, indents) {
+function adoptParagraph(paragraph, defaults, own, raw, prefix, indents, api = 'slide.addText') {
   const keys = [
     ['bullet', 'bullet'], ['level', 'indentLevel'],
     ['spaceBefore', 'paraSpaceBefore'], ['spaceAfter', 'paraSpaceAfter'], ['tabStops', 'tabStops'],
@@ -893,7 +980,6 @@ export function textObject(text, input, size, index, layout) {
   }
   const defaults = style(o, '', {}, inherit);
   const paraDefaults = paragraphOpts(o, '');
-  const alignments = { left: 'l', center: 'ctr', right: 'r', justify: 'just' };
   if (o.align !== undefined) choice(alignments, o.align, 'align');
   // src/slide.ts:242, src/gen-xml.ts:1202-1211,1065: numeric zero becomes empty.
   const scalar = typeof text === 'string' || typeof text === 'number';
