@@ -416,6 +416,14 @@ test('an explicit default-bullet-numbering reference works without any bullet pa
   assert.deepEqual(p.nums, [{ abstract: 0, startOverrides: [[0, 1]] }]);
 });
 
+// n1 (PR #913): a `bullet` paragraph always takes the built-in instance 0 (properties.ts:438-451), even after
+// an explicit reference to the built-in list restarted.
+test('bullet ignores a restarted instance of the built-in reference', () => {
+  const ref = { reference: 'default-bullet-numbering', level: 0 };
+  const p = plan(one([new Paragraph({ numbering: { ...ref, restart: true } }), new Paragraph({ bullet: { level: 0 } })]));
+  assert.deepEqual(p.sections[0].blocks.map(b => b.pPr.numbering.num), [1, 0]);
+});
+
 // m2 (PR #913): shapes upstream accepts that the plan cannot carry are refused as UNSUPPORTED_OPTION.
 test('numbering: false and an inline definition are UNSUPPORTED_OPTION', () => {
   refused(() => new Paragraph({ numbering: false }), 'UNSUPPORTED_OPTION', 'numbering');
