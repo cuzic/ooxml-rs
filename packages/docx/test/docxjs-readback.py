@@ -15,7 +15,24 @@ with zipfile.ZipFile(path) as archive:
 d = docx.Document(path)
 sec = d.sections[0]
 core = d.core_properties
+
+
+def table_info(table):
+    from docx.oxml.ns import qn
+    width = table._tbl.tblPr.find(qn("w:tblW"))
+    return {
+        "width": [width.get(qn("w:type")), width.get(qn("w:w"))] if width is not None else None,
+        "grid": [c.width.twips for c in table.columns],
+        "cells": [[cell.text for cell in row.cells] for row in table.rows],
+        "spans": [[tc.grid_span for tc in row._tr.tc_lst] for row in table.rows],
+        "nested": [table_info(inner) for row in table.rows for cell in row.cells for inner in cell.tables],
+        "bold": [run.text for row in table.rows for cell in row.cells
+                 for paragraph in cell.paragraphs for run in paragraph.runs if run.bold],
+    }
+
+
 print(json.dumps({
+    "tables": [table_info(table) for table in d.tables],
     "paragraphs": [
         {
             "style": p.style.name,

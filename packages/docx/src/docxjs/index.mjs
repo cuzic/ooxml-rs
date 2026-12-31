@@ -1,7 +1,8 @@
 import { DocxJSCompatError, ENUMS } from './contract.mjs';
-import { convertInchesToTwip, convertMillimetersToTwip, document, paragraph, record, textRun } from './normalize.mjs';
+import { convertInchesToTwip, convertMillimetersToTwip, document, paragraph, record, table, tableCell, tableRow, textRun } from './normalize.mjs';
 
 export { DocxJSCompatError, convertInchesToTwip, convertMillimetersToTwip };
+export const { WidthType, TableLayoutType, HeightRule, VerticalAlignTable, VerticalAlign, BorderStyle, ShadingType } = ENUMS;
 export const { HeadingLevel, AlignmentType, UnderlineType, LineRuleType, HighlightColor, PageOrientation, SectionType } = ENUMS;
 
 // Constructors only record normalized options (ADR-0038 §1); a refused option records nothing.
@@ -25,4 +26,16 @@ export class Paragraph {
 
 export class Document {
   constructor(input) { record(this, document(input)); }
+}
+
+export class TableCell {
+  constructor(input) { record(this, tableCell(input)); }
+}
+
+export class TableRow {
+  constructor(input) { record(this, tableRow(input)); }
+}
+
+export class Table {
+  constructor(input) { record(this, table(input)); }
 }

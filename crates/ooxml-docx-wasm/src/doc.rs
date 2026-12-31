@@ -180,7 +180,11 @@ fn prepare(plan: &Plan) -> Result<Prepared> {
     let format = section.format("/sections/0")?;
     let mut paragraphs = Vec::with_capacity(section.blocks.len());
     for (i, block) in section.blocks.iter().enumerate() {
-        let plan::Block::Paragraph(p) = block;
+        let plan::Block::Paragraph(p) = block else {
+            // Mixed blocks go through write_blocks, including their paragraphs.
+            paragraphs.clear();
+            break;
+        };
         let path = format!("/sections/0/blocks/{i}");
         let mut new = p.new_paragraph(&path)?;
         // The style goes through set_paragraph_style so a bad id names `/style`.
@@ -243,7 +247,9 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     // names the item and step that refuse, so no replay is needed to find the path. A base the
     // batch cannot place into (alternate content in the body, a section break at its end) takes
     // the one-by-one loop, which is quadratic but never writes twice.
-    if batch && doc.can_append_paragraphs() {
+    if prepared.paragraphs.is_empty() && !section.blocks.is_empty() {
+        write_blocks(&mut doc, &section.blocks, "/sections/0/blocks", None)?;
+    } else if batch && doc.can_append_paragraphs() {
         let items: Vec<_> = prepared.paragraphs.iter().map(|(_, style, p)| docx::NewParagraph { style: style.clone(), ..p.clone() }).collect();
         if let Err(e) = doc.append_paragraphs_at(&items) {
             let path = &prepared.paragraphs[e.index].0;
@@ -266,12 +272,51 @@ fn append_one_by_one(doc: &mut Document, paragraphs: &[(String, Option<String>, 
     for (path, style, paragraph) in paragraphs {
         let index = at(doc.append_paragraph(""), path)?;
         let p: ParaRef = doc.paragraph(index).expect("just appended").para_ref();
-        if style.is_some() {
-            at(doc.set_paragraph_style(p, style.as_deref()), &format!("{path}/style"))?;
-        }
-        at(doc.format_paragraph(p, &paragraph.format), &format!("{path}/pPr"))?;
-        if !paragraph.runs.is_empty() {
-            at(doc.insert_runs(RunPosition::EndOf(p), &paragraph.runs), &format!("{path}/inlines"))?;
+        fill(doc, p, path, style.as_deref(), paragraph)?;
+    }
+    Ok(())
+}
+
+fn fill(doc: &mut Document, p: ParaRef, path: &str, style: Option<&str>, paragraph: &docx::NewParagraph) -> Result<()> {
+    if style.is_some() {
+        at(doc.set_paragraph_style(p, style), &format!("{path}/style"))?;
+    }
+    at(doc.format_paragraph(p, &paragraph.format), &format!("{path}/pPr"))?;
+    if !paragraph.runs.is_empty() {
+        at(doc.insert_runs(RunPosition::EndOf(p), &paragraph.runs), &format!("{path}/inlines"))?;
+    }
+    Ok(())
+}
+
+// Keep one empty paragraph as the next insertion point. A paragraph consumes it,
+// while a table shifts it right by the number of paragraphs added to the story.
+fn write_blocks(doc: &mut Document, blocks: &[plan::Block], root: &str, mut anchor: Option<ParaRef>) -> Result<()> {
+    let mut previous = None;
+    for (i, block) in blocks.iter().enumerate() {
+        let path = &format!("{root}/{i}");
+        let p = if let Some(p) = anchor {
+            p
+        } else if let Some(prev) = previous {
+            at(doc.insert_paragraph_with(docx::Place::After(prev), &docx::NewParagraph::default()), path)?
+        } else {
+            ParaRef::new(docx::StoryIndex::MAIN, at(doc.append_paragraph(""), path)?)
+        };
+        match block {
+            plan::Block::Paragraph(para) => {
+                let new = para.new_paragraph(path)?;
+                fill(doc, p, path, new.style.as_deref(), &new)?;
+                previous = Some(p);
+                anchor = None;
+            }
+            plan::Block::Table(table) => {
+                let before = doc.paragraph_count();
+                let inserted = at(doc.insert_table(docx::Place::Before(p), &table.spec(path)?), path)?;
+                // Later cell inserts cannot invalidate earlier cells' paragraph indices.
+                for (r, c, children) in table.cells().rev() {
+                    write_blocks(doc, children, &format!("{path}/rows/{r}/cells/{c}/blocks"), Some(inserted.cells[r][c]))?;
+                }
+                anchor = Some(ParaRef::new(p.story(), p.index() + (doc.paragraph_count() - before)));
+            }
         }
     }
     Ok(())

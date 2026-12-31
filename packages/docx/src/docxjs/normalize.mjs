@@ -1,4 +1,4 @@
-import { check, DocxJSCompatError, enumValue, options } from './contract.mjs';
+import { CONTRACTS, check, DocxJSCompatError, enumValue, options } from './contract.mjs';
 
 // Normalized records, kept off the public objects. A constructor stores what it normalized;
 // `toPlan` only assembles them (ADR-0038 §1).
@@ -231,9 +231,9 @@ export function document(input) {
   if (o.sections.length !== 1) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'sections', o.sections);
   const s = options(api, o.sections[0], 'section', 'sections[0].');
   check(Array.isArray(s.children), api, 'sections[0].children', s.children);
-  const blocks = s.children.map((child, i) => {
+  const blocks = Array.from(s.children, (child, i) => {
     const rec = records.get(child);
-    if (rec?.kind !== 'paragraph') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'sections[0].children[' + i + ']', child);
+    if (rec?.kind !== 'paragraph' && rec?.kind !== 'table') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'sections[0].children[' + i + ']', child);
     return rec;
   });
   const props = {};
@@ -250,7 +250,7 @@ export function document(input) {
 // Sums the break counts (a reused run counts every time) before any break object exists.
 export function countBreaks(blocks) {
   let total = 0;
-  for (const b of blocks) {
+  for (const b of paragraphs(blocks)) {
     for (const i of b.inlines) {
       if (i.kind !== 'breaks') continue;
       total += i.count;
@@ -265,6 +265,210 @@ export function toPlan(doc, created) {
   const { props, section } = recordOf(doc, 'Document');
   // m2: a copy, so changing the returned plan never changes the record behind the next toPlan
   countBreaks(section.blocks);
-  const blocks = section.blocks.map(b => ({ ...b, inlines: b.inlines.flatMap(i => i.kind === 'breaks' ? Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' })) : [i]) }));
+  const { w, margin } = section.page;
+  const blocks = resolveBlocks(section.blocks, w - margin.left - margin.right - margin.gutter);
   return structuredClone({ version: 1, base: null, created, props, sections: [{ ...section, blocks }] });
+}
+
+// src/file/table/table-width.ts:70-90. G3 stores pct in fiftieths, auto/nil as zero.
+function width(input, api, key) {
+  const o = options(api, input, 'Table.width', key + '.');
+  const type = enumValue('WidthType', o.type ?? 'auto', api, key + '.type');
+  if (type === 'pct') {
+    const n = typeof o.size === 'string' ? o.size.replace(/%$/, '') : o.size;
+    check(typeof n === 'number' || (typeof n === 'string' && NUMBER.test(n)), api, key + '.size', o.size);
+    check(n >= 0 && Number.isFinite(Number(n)), api, key + '.size', o.size);
+    return { type, size: Math.round(n * 50) };
+  }
+  const size = twips(o.size, api, key + '.size');
+  return type === 'dxa' ? { type, size } : { type };
+}
+
+// src/file/table/table-properties/table-cell-margin.ts:92-107, table-borders.ts:41-45,94-111;
+// src/file/table/table-cell/table-cell-components.ts:82-108, src/file/border/border.ts:43-75
+function tableColor(value, api, key) {
+  if (value && typeof value === 'object') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, key, value);
+  return hexColor(value ?? 'auto', api, key);
+}
+
+function box(o, api) {
+  const result = {};
+  if (o.width !== undefined) result.width = width(o.width, api, 'width');
+  if (o.margins !== undefined) {
+    const m = options(api, o.margins, 'Table.margins', 'margins.');
+    const type = enumValue('WidthType', m.marginUnitType ?? 'dxa', api, 'margins.marginUnitType');
+    result.margins = {};
+    for (const side of ['top', 'bottom', 'left', 'right']) {
+      if (m[side] !== undefined) result.margins[side] = width({ type, size: m[side] }, api, 'margins.' + side);
+    }
+  }
+  if (api === 'Table' || o.borders !== undefined) {
+    const contract = api + '.borders';
+    const borders = options(api, o.borders ?? {}, contract, 'borders.');
+    result.borders = {};
+    for (const side of CONTRACTS[contract]) {
+      if (!Object.hasOwn(borders, side) && api !== 'Table') continue;
+      const key = 'borders.' + side + '.';
+      const b = options(api, borders[side] ?? { style: 'single' }, 'Table.border', key);
+      result.borders[side] = {
+        style: enumValue('BorderStyle', b.style, api, key + 'style'),
+        color: tableColor(b.color, api, key + 'color'),
+        size: twips(b.size ?? 4, api, key + 'size'), space: twips(b.space ?? 0, api, key + 'space'),
+      };
+    }
+  }
+  return result;
+}
+
+function children(api, list, key, kinds) {
+  check(Array.isArray(list), api, key, list);
+  return Array.from(list, (child, i) => {
+    const rec = records.get(child);
+    if (!kinds.includes(rec?.kind)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, key + '[' + i + ']', child);
+    return rec;
+  });
+}
+
+// src/file/table/table-cell/table-cell-properties.ts:159-201, src/file/shading/shading.ts:37-79
+export function tableCell(input) {
+  const api = 'TableCell';
+  const o = options(api, input);
+  const blocks = children(api, o.children, 'children', ['paragraph', 'table']);
+  const span = o.columnSpan ?? 1;
+  const rowSpan = o.rowSpan ?? 1;
+  check(Number.isSafeInteger(span) && span > 0 && span <= 16384, api, 'columnSpan', span);
+  check(Number.isSafeInteger(rowSpan) && rowSpan > 0, api, 'rowSpan', rowSpan);
+  const cell = { kind: 'cell', ...box(o, api), blocks, span, rowSpan };
+  if (o.verticalAlign !== undefined) cell.vAlign = enumValue('VerticalAlignTable', o.verticalAlign, api, 'verticalAlign');
+  if (o.shading !== undefined) {
+    const s = options(api, o.shading, 'TableCell.shading', 'shading.');
+    cell.shading = {
+      type: enumValue('ShadingType', s.type ?? 'clear', api, 'shading.type'),
+      color: tableColor(s.color, api, 'shading.color'),
+      fill: tableColor(s.fill, api, 'shading.fill'),
+    };
+  }
+  return cell;
+}
+
+// src/file/table/table-row/table-row-properties.ts:118-128
+export function tableRow(input) {
+  const api = 'TableRow';
+  const o = options(api, input);
+  const row = { kind: 'row', cells: children(api, o.children, 'children', ['cell']),
+    header: bool(o.tableHeader ?? false, api, 'tableHeader'), cantSplit: bool(o.cantSplit ?? false, api, 'cantSplit') };
+  if (o.height !== undefined) {
+    const h = options(api, o.height, 'TableRow.height', 'height.');
+    row.height = { value: twips(h.value, api, 'height.value'), rule: enumValue('HeightRule', h.rule, api, 'height.rule') };
+  }
+  return row;
+}
+
+// src/file/table/table.ts:141-204. Expand at grid positions, without mutating reusable row records.
+export function table(input) {
+  const api = 'Table';
+  const o = options(api, input);
+  const rows = children(api, o.rows, 'rows', ['row']);
+  check(rows.length > 0, api, 'rows', o.rows);
+  const t = { kind: 'table', width: { type: 'auto' }, ...box(o, api), rows: [] };
+  if (o.layout !== undefined) t.layout = enumValue('TableLayoutType', o.layout, api, 'layout');
+  if (o.indent !== undefined) t.indent = width(o.indent, api, 'indent');
+  if (o.alignment !== undefined) {
+    if (!['left', 'center', 'right'].includes(o.alignment)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'alignment', o.alignment);
+    t.alignment = o.alignment;
+  }
+  if (o.columnWidths !== undefined) {
+    check(Array.isArray(o.columnWidths), api, 'columnWidths', o.columnWidths);
+    t.columnWidths = Array.from(o.columnWidths, (v, i) => twips(v, api, 'columnWidths[' + i + ']'));
+  }
+  let pending = new Map();
+  let count = t.columnWidths?.length;
+  for (const [i, { kind, cells, ...props }] of rows.entries()) {
+    const next = new Map();
+    const expanded = [];
+    let col = 0;
+    let j = 0;
+    while (j < cells.length || pending.has(col)) {
+      const { kind, rowSpan, ...cell } = pending.get(col) ?? cells[j++];
+      pending.delete(col);
+      check(rowSpan <= rows.length - i, api, 'rows[' + i + '].children', cells);
+      if (rowSpan > 1) {
+        cell.vMerge ??= 'restart';
+        const jc = cell.blocks.at(-1)?.pPr?.jc;
+        const blocks = jc ? [{ kind: 'paragraph', pPr: { jc }, inlines: [] }] : [];
+        next.set(col, { ...cell, rowSpan: rowSpan - 1, vMerge: 'continue', blocks });
+      }
+      expanded.push(cell);
+      col += cell.span;
+    }
+    count ??= col;
+    check(!pending.size && col === count && col > 0 && col <= 16384, api, 'rows[' + i + '].children', cells);
+    pending = next;
+    t.rows.push({ ...props, cells: expanded });
+  }
+  return t;
+}
+
+function* paragraphs(blocks) {
+  for (const b of blocks) {
+    if (b.kind === 'paragraph') yield b;
+    else for (const row of b.rows) for (const cell of row.cells) yield* paragraphs(cell.blocks);
+  }
+}
+
+// src/file/table/column-widths.ts:30-160. Single columns take precedence over spanning cells.
+function preferred(w, available) {
+  return w?.type === 'pct' ? available * w.size / 5000 : w?.type === 'dxa' ? w.size : 0;
+}
+
+function grid(rows, total) {
+  const n = rows[0].cells.reduce((sum, c) => sum + c.span, 0);
+  const widths = Array(n).fill(undefined);
+  const spans = [];
+  for (const row of rows) {
+    let col = 0;
+    for (const c of row.cells) {
+      const size = preferred(c.width, total);
+      if (size && c.span === 1) widths[col] ??= size;
+      else if (size) spans.push([col, c.span, size]);
+      col += c.span;
+    }
+  }
+  for (const [start, span, size] of [...spans, [0, n, total]]) {
+    const part = widths.slice(start, start + span);
+    const remaining = size - part.reduce((sum, v) => sum + (v ?? 0), 0);
+    if (remaining <= 0) continue;
+    const missing = part.filter(v => v === undefined).length;
+    if (!missing) continue;
+    const share = remaining / missing;
+    for (let j = start; j < start + span; j++) widths[j] ??= share;
+  }
+  return widths.map(w => Math.round(w ?? total / n));
+}
+
+// src/file/table/table.ts:234-260,273-291,300-325. Nested tables use the unscaled grid.
+function resolveBlocks(blocks, available) {
+  return blocks.map(b => {
+    if (b.kind === 'paragraph') {
+      const inlines = b.inlines.flatMap(i => i.kind === 'breaks'
+        ? Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' })) : [i]);
+      return { ...b, inlines };
+    }
+    const target = preferred(b.width, available);
+    const columnWidths = b.columnWidths ?? grid(b.rows, target || available);
+    const total = columnWidths.reduce((sum, v) => sum + v, 0);
+    const scale = total > 0 && target > total ? target / total : 1;
+    const rows = b.rows.map(row => {
+      let col = 0;
+      const cells = row.cells.map(c => {
+        const size = columnWidths.slice(col, col + c.span).reduce((sum, v) => sum + v, 0);
+        col += c.span;
+        const cell = { ...c, blocks: resolveBlocks(c.blocks, size) };
+        if (b.columnWidths && size > 0) cell.width ??= { type: 'dxa', size: Math.round(size * scale) };
+        return cell;
+      });
+      return { ...row, cells };
+    });
+    return { ...b, columnWidths, rows };
+  });
 }

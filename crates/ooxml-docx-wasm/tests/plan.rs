@@ -180,7 +180,7 @@ fn refusals() {
     refused(&p, "InvalidPlan", "/created");
     refused(&json!({"version":1,"base":null,"created":CREATED,"sections":[]}), "InvalidPlan", "/sections");
     refused(&json!({"version":1,"base":null,"created":CREATED,"sections":[{"blocks":[]},{"blocks":[]}]}), "UnsupportedInUnit", "/sections/1");
-    refused(&with_blocks(json!([{"kind":"table"}])), "UnsupportedInUnit", "/sections/0/blocks/0/kind");
+    refused(&with_blocks(json!([{"kind":"toc"}])), "UnsupportedInUnit", "/sections/0/blocks/0/kind");
     refused(&with_blocks(json!([{"kind":"nope","inlines":[]}])), "UnsupportedInUnit", "/sections/0/blocks/0/kind");
     refused(&with_blocks(json!([para(json!({"numbering":{"num":0,"ilvl":0}}), json!([]))])), "UnsupportedInUnit", "/sections/0/blocks/0/pPr/numbering");
     refused(&with_blocks(json!([para(json!({"jc":"middle"}), json!([]))])), "InvalidPlan", "/sections/0/blocks/0/pPr/jc");
@@ -289,7 +289,7 @@ fn later_unit_payloads_are_unsupported_not_malformed() {
     p["footnotes"] = json!([]);
     refused(&p, "UnsupportedInUnit", "/footnotes");
     refused(
-        &with_blocks(json!([{"kind":"table","rows":[{"cells":[]}]}])),
+        &with_blocks(json!([{"kind":"toc","rows":[{"cells":[]}]}])),
         "UnsupportedInUnit",
         "/sections/0/blocks/0/kind",
     );
@@ -404,4 +404,29 @@ fn version_is_checked_before_unknown_fields() {
     plan["version"] = json!(2);
     plan["styles"] = json!({});
     refused(&plan, "UnsupportedVersion", "/version");
+}
+
+#[test]
+fn table_plan_grid_and_nested_paths() {
+    let mut table = json!({"kind":"table","columnWidths":[1200,800],"rows":[
+        {"header":true,"cantSplit":true,"cells":[{"span":2,"vMerge":"restart","blocks":[
+            para(json!({}), json!([run("hello", json!({"b":true}))]))
+        ]}]},
+        {"header":false,"cantSplit":false,"cells":[{"span":2,"vMerge":"continue","blocks":[]}]}
+    ]});
+    let plan = with_blocks(json!([table]));
+    let bytes = make(&plan);
+    assert_eq!(bytes, make(&plan));
+    let xml = part(&bytes, "word/document.xml");
+    for token in ["w:tblHeader", "w:cantSplit", "w:gridSpan", "w:vMerge", "hello", "<w:b"] {
+        assert!(xml.contains(token), "{token}: {xml}");
+    }
+    let cell = &mut table["rows"][0]["cells"][0];
+    cell["span"] = json!(0);
+    refused(&with_blocks(json!([table])), "ValueOutOfRange", "/sections/0/blocks/0/rows/0/cells/0/span");
+    table["rows"][0]["cells"][0]["span"] = json!(1);
+    refused(&with_blocks(json!([table])), "InconsistentGrid", "/sections/0/blocks/0");
+    table["rows"][0]["cells"][0]["span"] = json!(2);
+    table["rows"][0]["cells"][0]["blocks"][0]["inlines"][0]["rPr"]["color"] = json!("xyz");
+    refused(&with_blocks(json!([table])), "InvalidPlan", "/sections/0/blocks/0/rows/0/cells/0/blocks/0/inlines/0/rPr/color");
 }

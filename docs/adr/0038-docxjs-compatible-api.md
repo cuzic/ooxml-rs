@@ -797,3 +797,25 @@ file says `Promise<Uint8Array>`. `test/imports.mts` and `test/imports-node.mts` 
 - **Not done**: the generated option-contract table has no per-option entry for `Packer`, only
   `packerRefusedArgs` (`['prettify', 'overrides']`); the
   browser entry `docxjs.js` is covered by the same Wasm but is not exercised in a browser here.
+
+### M1 unit du7 (tables)
+
+A `table` block carries `columnWidths` in twips, `width`, `indent`, `layout`, `alignment`,
+`margins`, `borders` and `rows`. Each row has `height {value, rule}`, `header`, `cantSplit`
+and physical `cells`. Cells have `width`, `span`, `vMerge`, `shading`, `vAlign`, `margins`,
+`borders` and recursive `blocks`. JS expands rowSpan in grid order, copying formatting
+and the last paragraph's alignment (docx 9.21.0 src/file/table/table.ts:147-178).
+JS resolves grids against the section or parent cell before packing. G3 writes each table
+through `insert_table` and `TableSpec`. Each cell's initial paragraph is reused. A table
+at the end of a cell or appended section leaves one empty paragraph (§4).
+
+Widths use `{type, size}` for dxa and pct (integer fiftieths, including percentage strings).
+G3 writes zero for auto and nil, so these carry only `type`. Explicit border defaults are
+single, size 4, space 0 and auto color. Only physical sides and RGB/auto colors are supported.
+The contract excludes logical start/end borders, theme colors and table styles.
+JS refuses unsupported options with `UNSUPPORTED_OPTION`, malformed or incomplete grids
+and spans extending beyond the last row with `INVALID_VALUE`. Normalized columns must
+be positive. The du1 twips bound applies, and spans are limited to 16384 columns.
+Rust reports `InvalidPlan`, `ValueOutOfRange`, `UnsupportedInUnit` or the public API
+error (including `InconsistentGrid` and `InvalidValue`) at the offending field or table.
+Paragraph-only sections retain the batch path. Mixed sections use individual insertions.

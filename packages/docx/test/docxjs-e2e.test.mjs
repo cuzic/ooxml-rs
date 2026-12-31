@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  AlignmentType, convertInchesToTwip, Document, DocxJSCompatError, HeadingLevel, Packer, PageOrientation, Paragraph, TextRun,
+  Table, TableCell, TableRow, AlignmentType, convertInchesToTwip, Document, DocxJSCompatError, HeadingLevel, Packer, PageOrientation, Paragraph, TextRun,
 } from '@ooxml-rs/docx/docxjs';
 
 const reader = fileURLToPath(new URL('./docxjs-readback.py', import.meta.url));
@@ -99,4 +99,37 @@ test('Packer refuses prettify and overrides with UNSUPPORTED_OPTION and the argu
     await assert.rejects(Packer[m](doc, undefined, [{ path: 'a', data: 'b' }]), e => e.code === 'UNSUPPORTED_OPTION' && e.option === 'overrides');
   }
   assert.throws(() => Packer.toStream(doc, true), e => e.code === 'UNSUPPORTED_OPTION' && e.option === 'prettify');
+});
+
+test('python-docx reads table widths, mixed spans, nested blocks and trailing paragraphs', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const row = (...children) => new TableRow({ children, height: { value: 300, rule: 'atLeast' }, tableHeader: true });
+  const cell = (text, options = {}) => new TableCell({ children: [new Paragraph(text)], ...options });
+  const nested = new Table({ rows: [row(cell('inside'))] });
+  const children = ['auto', 'nil', 'dxa', 'pct'].map(type => new Table({
+    width: { type, size: type === 'pct' ? 50 : 6000 }, columnWidths: [1000, 2000, 3000], layout: 'fixed',
+    margins: { left: 30 }, alignment: 'center', indent: { type: 'dxa', size: 20 },
+    rows: [
+      row(cell('A', { columnSpan: 2, rowSpan: 2, shading: { fill: 'aabbcc' }, verticalAlign: 'bottom',
+        borders: { top: { style: 'dashed' } }, margins: { right: 80 } }), cell('B', { rowSpan: 2 })),
+      row(),
+      row(cell('C', { columnSpan: 2 }), new TableCell({ children: [
+        new Paragraph({ children: [new TextRun({ text: 'D', bold: true })] }), nested,
+      ] })),
+    ],
+  }));
+  children.splice(1, 0, new Paragraph('between'));
+  const result = await readback(await Packer.toBuffer(new Document({ sections: [{ children }] })), dir);
+  assert.deepEqual(result.paragraphs.map(p => p.text), ['between', '']);
+  assert.deepEqual(result.tables.map(t => t.width), [['auto', '0'], ['nil', '0'], ['dxa', '6000'], ['pct', '2500']]);
+  for (const table of result.tables) {
+    assert.deepEqual(table.grid, [1000, 2000, 3000]);
+    assert.deepEqual(table.cells, [['A', 'A', 'B'], ['A', 'A', 'B'], ['C', 'C', 'D\n']]);
+    assert.deepEqual(table.spans, [[2, 1], [2, 1], [2, 1]]);
+    assert.deepEqual(table.bold, ['D']);
+    assert.equal(table.nested.length, 1);
+    assert.deepEqual(table.nested[0].cells, [['inside']]);
+    assert.deepEqual(table.nested[0].grid, [3000]);
+  }
 });

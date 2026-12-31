@@ -24,6 +24,32 @@ export const contracts = {
       "pageBreakBefore"
     ],
     "Tab": [],
+    "Table": [
+      "rows",
+      "width",
+      "columnWidths",
+      "layout",
+      "alignment",
+      "indent",
+      "margins",
+      "borders"
+    ],
+    "TableCell": [
+      "children",
+      "width",
+      "columnSpan",
+      "rowSpan",
+      "shading",
+      "verticalAlign",
+      "margins",
+      "borders"
+    ],
+    "TableRow": [
+      "children",
+      "height",
+      "tableHeader",
+      "cantSplit"
+    ],
     "TextRun": [
       "text",
       "children",
@@ -39,6 +65,48 @@ export const contracts = {
     ]
   },
   "nested": {
+    "Table.width": [
+      "type",
+      "size"
+    ],
+    "Table.margins": [
+      "marginUnitType",
+      "top",
+      "bottom",
+      "left",
+      "right"
+    ],
+    "Table.borders": [
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "insideHorizontal",
+      "insideVertical"
+    ],
+    "TableCell.borders": [
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "diagonalDown",
+      "diagonalUp"
+    ],
+    "Table.border": [
+      "style",
+      "color",
+      "size",
+      "space"
+    ],
+    "TableRow.height": [
+      "value",
+      "rule"
+    ],
+    "TableCell.shading": [
+      "type",
+      "color",
+      "fill"
+    ],
     "section": [
       "properties",
       "children"
@@ -89,6 +157,100 @@ export const contracts = {
     ]
   },
   "enums": {
+    "WidthType": [
+      "auto",
+      "dxa",
+      "nil",
+      "pct"
+    ],
+    "TableLayoutType": [
+      "autofit",
+      "fixed"
+    ],
+    "HeightRule": [
+      "auto",
+      "atLeast",
+      "exact"
+    ],
+    "VerticalAlignTable": [
+      "top",
+      "center",
+      "bottom"
+    ],
+    "VerticalAlign": [
+      "top",
+      "center",
+      "bottom",
+      "both"
+    ],
+    "BorderStyle": [
+      "single",
+      "dashDotStroked",
+      "dashed",
+      "dashSmallGap",
+      "dotDash",
+      "dotDotDash",
+      "dotted",
+      "double",
+      "doubleWave",
+      "inset",
+      "nil",
+      "none",
+      "outset",
+      "thick",
+      "thickThinLargeGap",
+      "thickThinMediumGap",
+      "thickThinSmallGap",
+      "thinThickLargeGap",
+      "thinThickMediumGap",
+      "thinThickSmallGap",
+      "thinThickThinLargeGap",
+      "thinThickThinMediumGap",
+      "thinThickThinSmallGap",
+      "threeDEmboss",
+      "threeDEngrave",
+      "triple",
+      "wave"
+    ],
+    "ShadingType": [
+      "clear",
+      "diagCross",
+      "diagStripe",
+      "horzCross",
+      "horzStripe",
+      "nil",
+      "pct5",
+      "pct10",
+      "pct12",
+      "pct15",
+      "pct20",
+      "pct25",
+      "pct30",
+      "pct35",
+      "pct37",
+      "pct40",
+      "pct45",
+      "pct50",
+      "pct55",
+      "pct60",
+      "pct62",
+      "pct65",
+      "pct70",
+      "pct75",
+      "pct80",
+      "pct85",
+      "pct87",
+      "pct90",
+      "pct95",
+      "reverseDiagStripe",
+      "solid",
+      "thinDiagCross",
+      "thinDiagStripe",
+      "thinHorzCross",
+      "thinReverseDiagStripe",
+      "thinVertStripe",
+      "vertStripe"
+    ],
     "HeadingLevel": [
       "Heading1",
       "Heading2",

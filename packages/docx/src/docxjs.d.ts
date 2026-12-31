@@ -61,7 +61,7 @@ export interface IDocumentOptions {
       type?: string;
       titlePage?: boolean;
     };
-    children: Paragraph[];
+    children: (Paragraph | Table)[];
   }[];
   title?: string;
   subject?: string;
@@ -86,3 +86,44 @@ export const Packer: {
   /** A binary string, one character per byte, as upstream's JSZip `string` output. */
   toString(doc: Document, prettify?: Prettify, overrides?: Overrides): Promise<string>;
 };
+
+export const WidthType: Readonly<{ AUTO: 'auto'; DXA: 'dxa'; PERCENTAGE: 'pct'; NIL: 'nil' }>;
+export const TableLayoutType: Readonly<{ AUTOFIT: 'autofit'; FIXED: 'fixed' }>;
+export const HeightRule: Readonly<{ AUTO: 'auto'; ATLEAST: 'atLeast'; EXACT: 'exact' }>;
+export const VerticalAlignTable: Readonly<{ TOP: 'top'; CENTER: 'center'; BOTTOM: 'bottom' }>;
+export const VerticalAlign: typeof VerticalAlignTable & Readonly<{ BOTH: 'both' }>;
+export const BorderStyle: Readonly<Record<string, string>>;
+export const ShadingType: Readonly<Record<string, string>>;
+export interface ITableWidthProperties { type?: string; size: Measure | `${number}%` }
+export interface IBorderOptions { style: string; size?: number; space?: number; color?: string }
+type Sides<K extends string, V> = Partial<Record<'top' | 'bottom' | 'left' | 'right' | K, V>>;
+export type ITableCellMarginOptions = Sides<never, Measure> & { marginUnitType?: string };
+export interface ITableCellOptions {
+  children: (Paragraph | Table)[];
+  width?: ITableWidthProperties;
+  columnSpan?: number;
+  rowSpan?: number;
+  verticalAlign?: string;
+  shading?: { type?: string; fill?: string; color?: string };
+  margins?: ITableCellMarginOptions;
+  borders?: Sides<'diagonalDown' | 'diagonalUp', IBorderOptions>;
+}
+export interface ITableRowOptions {
+  children: TableCell[];
+  tableHeader?: boolean;
+  cantSplit?: boolean;
+  height?: { value: Measure; rule: string };
+}
+export interface ITableOptions {
+  rows: TableRow[];
+  width?: ITableWidthProperties;
+  columnWidths?: Measure[];
+  layout?: string;
+  alignment?: string;
+  indent?: ITableWidthProperties;
+  margins?: ITableCellMarginOptions;
+  borders?: Sides<'insideHorizontal' | 'insideVertical', IBorderOptions>;
+}
+export class TableCell { private readonly _brandCell: never; constructor(options: ITableCellOptions); }
+export class TableRow { private readonly _brandRow: never; constructor(options: ITableRowOptions); }
+export class Table { private readonly _brandTable: never; constructor(options: ITableOptions); }

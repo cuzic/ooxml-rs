@@ -187,7 +187,12 @@ pub struct Margin {
     pub gutter: Twips,
 }
 
+#[path = "table.rs"]
+mod table;
+use table::Table;
+
 pub enum Block {
+    Table(Box<Table>),
     Paragraph(Paragraph),
 }
 
@@ -263,7 +268,10 @@ fn decode<T: serde::de::DeserializeOwned, E: Error>(value: Value) -> std::result
 
 impl<'de> Deserialize<'de> for Block {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let (_, value) = tagged(Value::deserialize(d)?, &["paragraph"])?;
+        let (kind, value) = tagged(Value::deserialize(d)?, &["paragraph", "table"])?;
+        if kind == "table" {
+            return decode(value).map(Block::Table);
+        }
         decode(value).map(Block::Paragraph)
     }
 }
@@ -288,7 +296,7 @@ mod schema_of_tagged {
     #[derive(JsonSchema)]
     #[serde(tag = "kind", rename_all = "camelCase")]
     #[allow(dead_code)]
-    enum BlockSchema { Paragraph(Paragraph) }
+    enum BlockSchema { Paragraph(Paragraph), Table(Box<Table>) }
 
     #[derive(JsonSchema)]
     #[serde(tag = "kind", rename_all = "camelCase")]
@@ -362,15 +370,15 @@ fn pointer(path: &str, key: &str) -> String {
 /// with `UnsupportedInUnit` until then). Any other unknown field or kind is refused the same way.
 const LATER_FIELDS: &[&str] = &[
     "settings", "styles", "abstractNums", "nums", "footnotes", "columns", "pageNumbers", "headers",
-    "footers", "numbering", "border", "shading", "tabs",
+    "footers", "numbering", "border", "tabs",
 ];
-const LATER_KINDS: &[&str] = &["table", "toc", "image", "hyperlink", "bookmark", "field", "footnoteRef"];
+const LATER_KINDS: &[&str] = &["toc", "image", "hyperlink", "bookmark", "field", "footnoteRef"];
 
 /// Fields whose value must be a JSON string. Derived enum decoders would also
 /// take `{"left": null}`.
-const STRING_FIELDS: &[&str] = &["jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind"];
+const STRING_FIELDS: &[&str] = &["jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind", "layout", "alignment", "vAlign", "vMerge", "rule", "style", "fill"];
 /// The only arrays of the wire format; derived struct decoders would otherwise take positional ones.
-const ARRAY_FIELDS: &[&str] = &["sections", "blocks", "inlines"];
+const ARRAY_FIELDS: &[&str] = &["sections", "blocks", "inlines", "rows", "cells", "columnWidths"];
 
 /// Later-unit fields and kinds anywhere in the plan, before any shape check
 /// (a `nums: []` is unsupported, not a misplaced array).

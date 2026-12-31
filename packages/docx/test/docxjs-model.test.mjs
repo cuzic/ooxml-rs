@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  AlignmentType, convertInchesToTwip, convertMillimetersToTwip, Document, DocxJSCompatError, HeadingLevel,
+  Table, TableCell, TableRow, AlignmentType, convertInchesToTwip, convertMillimetersToTwip, Document, DocxJSCompatError, HeadingLevel,
   PageBreak, Paragraph, Tab, TextRun, UnderlineType, PageOrientation, LineRuleType, SectionType,
 } from '../src/docxjs/index.mjs';
 import { toPlan } from '../src/docxjs/normalize.mjs';
@@ -339,4 +339,66 @@ test('m4: values upstream accepts through JS coercion are accepted', () => {
   assert.deepEqual([page({ orientation: null }).orient, page({ orientation: null }).w], ['portrait', 11906]);
   // still refused (known differences): upstream writes a val-less `w:b` for null
   refused(() => new TextRun({ text: 'x', bold: null }), 'INVALID_VALUE', 'bold');
+});
+
+const cell = (options = {}) => new TableCell({ children: [], ...options });
+const row = (...children) => new TableRow({ children });
+
+test('table continuation positions, formatting, grid and nested available width', () => {
+  const nested = new Table({ rows: [row(cell(), cell())] });
+  const merged = cell({ rowSpan: 3, columnSpan: 2, children: [nested, new Paragraph({ text: 'x', alignment: 'right' })],
+    shading: { fill: '#abcdef' }, verticalAlign: 'center', margins: { left: '1pt' },
+    borders: { diagonalDown: { style: 'dotted' } } });
+  const first = new TableRow({ children: [cell(), merged, cell({ rowSpan: 2 })], height: { value: '1in', rule: 'exact' },
+    tableHeader: true, cantSplit: true });
+  const t = new Table({ rows: [first, row(cell()), row(cell(), cell())], columnWidths: [100, 200, 400, 300],
+    width: { type: 'pct', size: '50%' }, layout: 'fixed', alignment: 'center', indent: { type: 'dxa', size: '1cm' },
+    borders: { insideVertical: { style: 'double', space: 2, size: 8, color: '#FF0000' } }, margins: { top: 40 } });
+  const [b] = body([t]);
+  assert.deepEqual(b.width, { type: 'pct', size: 2500 });
+  assert.equal(b.layout, 'fixed');
+  assert.equal(b.alignment, 'center');
+  assert.equal(b.indent.size, 567);
+  assert.equal(b.margins.top.size, 40);
+  assert.deepEqual(b.borders.insideVertical, { style: 'double', space: 2, size: 8, color: 'FF0000' });
+  assert.equal(b.borders.left.style, 'single');
+  assert.deepEqual(b.rows[0].height, { value: 1440, rule: 'exact' });
+  assert.ok(b.rows[0].header && b.rows[0].cantSplit);
+  assert.deepEqual(b.rows.map(r => r.cells.map(c => c.vMerge)), [
+    [undefined, 'restart', 'restart'], [undefined, 'continue', 'continue'], [undefined, 'continue', undefined],
+  ]);
+  assert.deepEqual(b.rows[0].cells[1].blocks[0].columnWidths, [300, 300]);
+  const c = b.rows[2].cells[1];
+  assert.equal(c.width.size, 2708);
+  assert.equal(c.span, 2);
+  assert.equal(c.shading.fill, 'abcdef');
+  assert.equal(c.vAlign, 'center');
+  assert.equal(c.margins.left.size, 20);
+  assert.equal(c.borders.diagonalDown.style, 'dotted');
+  assert.deepEqual(c.blocks, [{ kind: 'paragraph', pPr: { jc: 'right' }, inlines: [] }]);
+  assert.deepEqual(body([t]), [b]);
+});
+
+test('auto, nil, dxa and pct, with horizontal span after single-column constraints', () => {
+  for (const type of ['auto', 'nil', 'dxa', 'pct']) {
+    const width = { type, size: 80 };
+    const [b] = body([new Table({ width, rows: [row(cell({ width }))] })]);
+    assert.deepEqual(b.width, b.rows[0].cells[0].width);
+    assert.equal(b.width.type, type);
+    assert.deepEqual(b.columnWidths, [({ auto: 9026, nil: 9026, dxa: 80, pct: 5777 })[type]]);
+  }
+  const [b] = body([new Table({ rows: [
+    row(cell({ columnSpan: 2, width: { type: 'dxa', size: 1000 } }), cell()),
+    row(cell({ width: { type: 'dxa', size: 300 } }), cell(), cell()),
+  ] })]);
+  assert.deepEqual(b.columnWidths, [300, 700, 8026]);
+});
+
+test('unsupported table options refuse at construction', () => {
+  refused(() => cell({ shading: { fill: { theme: 'accent1' } } }), 'UNSUPPORTED_OPTION', 'shading.fill');
+  refused(() => cell({ shading: { theme: 1 } }), 'UNSUPPORTED_OPTION', 'shading.theme');
+  refused(() => cell({ borders: { left: { shadow: true } } }), 'UNSUPPORTED_OPTION', 'borders.left.shadow');
+  refused(() => new TableRow({ children: [], height: { extra: 1 } }), 'UNSUPPORTED_OPTION', 'height.extra');
+  refused(() => new Table({ rows: [row(cell())], style: 'x' }), 'UNSUPPORTED_OPTION', 'style');
+  refused(() => new Table({ rows: [row(cell({ rowSpan: 2 }))] }), 'INVALID_VALUE', 'rows[0].children');
 });

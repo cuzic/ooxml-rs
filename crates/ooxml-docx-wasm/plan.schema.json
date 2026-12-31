@@ -39,6 +39,14 @@
     "sections"
   ],
   "$defs": {
+    "Alignment": {
+      "type": "string",
+      "enum": [
+        "left",
+        "center",
+        "right"
+      ]
+    },
     "Base": {
       "type": "object",
       "properties": {
@@ -88,7 +96,150 @@
             "kind",
             "inlines"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "alignment": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Alignment"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "borders": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TableBorders"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "columnWidths": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Number_1_31680"
+              }
+            },
+            "indent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Width"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "table"
+            },
+            "layout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Layout"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "margins": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Margins"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Row"
+              }
+            },
+            "width": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Width"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "columnWidths",
+            "rows"
+          ]
         }
+      ]
+    },
+    "Border": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "type": "string"
+        },
+        "size": {
+          "$ref": "#/$defs/Number_0_96"
+        },
+        "space": {
+          "$ref": "#/$defs/Number_0_31"
+        },
+        "style": {
+          "$ref": "#/$defs/BorderStyle"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "style",
+        "size",
+        "space",
+        "color"
+      ]
+    },
+    "BorderStyle": {
+      "type": "string",
+      "enum": [
+        "nil",
+        "none",
+        "single",
+        "thick",
+        "double",
+        "dotted",
+        "dashed",
+        "dotDash",
+        "dotDotDash",
+        "triple",
+        "thinThickSmallGap",
+        "thickThinSmallGap",
+        "thinThickThinSmallGap",
+        "thinThickMediumGap",
+        "thickThinMediumGap",
+        "thinThickThinMediumGap",
+        "thinThickLargeGap",
+        "thickThinLargeGap",
+        "thinThickThinLargeGap",
+        "wave",
+        "doubleWave",
+        "dashSmallGap",
+        "dashDotStroked",
+        "threeDEmboss",
+        "threeDEngrave",
+        "outset",
+        "inset"
       ]
     },
     "BreakType": {
@@ -98,6 +249,151 @@
         "page",
         "column"
       ]
+    },
+    "Cell": {
+      "type": "object",
+      "properties": {
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Block"
+          }
+        },
+        "borders": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CellBorders"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "margins": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Margins"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shading": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Shade"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "span": {
+          "$ref": "#/$defs/Number_1_16384"
+        },
+        "vAlign": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Vertical"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vMerge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Merge"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Width"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "span",
+        "blocks"
+      ]
+    },
+    "CellBorders": {
+      "type": "object",
+      "properties": {
+        "bottom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diagonalDown": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diagonalUp": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "left": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "right": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "top": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "Font": {
       "type": "object",
@@ -128,6 +424,22 @@
         }
       },
       "additionalProperties": false
+    },
+    "Height": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "$ref": "#/$defs/Rule"
+        },
+        "value": {
+          "$ref": "#/$defs/Number_0_31680"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "rule"
+      ]
     },
     "Highlight": {
       "type": "string",
@@ -268,6 +580,13 @@
         "distribute"
       ]
     },
+    "Layout": {
+      "type": "string",
+      "enum": [
+        "autofit",
+        "fixed"
+      ]
+    },
     "LineRule": {
       "type": "string",
       "enum": [
@@ -312,10 +631,78 @@
         "gutter"
       ]
     },
+    "Margins": {
+      "type": "object",
+      "properties": {
+        "bottom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Width"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "left": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Width"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "right": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Width"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "top": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Width"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Merge": {
+      "type": "string",
+      "enum": [
+        "restart",
+        "continue"
+      ]
+    },
+    "Number_0_31": {
+      "type": "integer",
+      "maximum": 31,
+      "minimum": 0
+    },
     "Number_0_31680": {
       "type": "integer",
       "maximum": 31680,
       "minimum": 0
+    },
+    "Number_0_96": {
+      "type": "integer",
+      "maximum": 96,
+      "minimum": 0
+    },
+    "Number_1_16384": {
+      "type": "integer",
+      "maximum": 16384,
+      "minimum": 1
     },
     "Number_1_31680": {
       "type": "integer",
@@ -553,6 +940,47 @@
       },
       "additionalProperties": false
     },
+    "Row": {
+      "type": "object",
+      "properties": {
+        "cantSplit": {
+          "type": "boolean"
+        },
+        "cells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Cell"
+          }
+        },
+        "header": {
+          "type": "boolean"
+        },
+        "height": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Height"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "header",
+        "cantSplit",
+        "cells"
+      ]
+    },
+    "Rule": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "atLeast",
+        "exact"
+      ]
+    },
     "Section": {
       "type": "object",
       "properties": {
@@ -603,6 +1031,69 @@
         "oddPage"
       ]
     },
+    "Shade": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "type": "string"
+        },
+        "fill": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/ShadingPattern"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "color",
+        "fill"
+      ]
+    },
+    "ShadingPattern": {
+      "type": "string",
+      "enum": [
+        "nil",
+        "clear",
+        "solid",
+        "horzStripe",
+        "vertStripe",
+        "reverseDiagStripe",
+        "diagStripe",
+        "horzCross",
+        "diagCross",
+        "thinHorzStripe",
+        "thinVertStripe",
+        "thinReverseDiagStripe",
+        "thinDiagStripe",
+        "thinHorzCross",
+        "thinDiagCross",
+        "pct5",
+        "pct10",
+        "pct12",
+        "pct15",
+        "pct20",
+        "pct25",
+        "pct30",
+        "pct35",
+        "pct37",
+        "pct40",
+        "pct45",
+        "pct50",
+        "pct55",
+        "pct60",
+        "pct62",
+        "pct65",
+        "pct70",
+        "pct75",
+        "pct80",
+        "pct85",
+        "pct87",
+        "pct90",
+        "pct95"
+      ]
+    },
     "Spacing": {
       "type": "object",
       "properties": {
@@ -649,6 +1140,72 @@
       },
       "additionalProperties": false
     },
+    "TableBorders": {
+      "type": "object",
+      "properties": {
+        "bottom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "insideHorizontal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "insideVertical": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "left": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "right": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "top": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "Underline": {
       "type": "string",
       "enum": [
@@ -670,6 +1227,80 @@
         "wavyHeavy",
         "wavyDouble",
         "none"
+      ]
+    },
+    "Vertical": {
+      "type": "string",
+      "enum": [
+        "top",
+        "center",
+        "bottom"
+      ]
+    },
+    "Width": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "auto"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "nil"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "size": {
+              "$ref": "#/$defs/Number_0_31680"
+            },
+            "type": {
+              "type": "string",
+              "const": "dxa"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "size"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "pct"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "size"
+          ]
+        }
       ]
     }
   }
