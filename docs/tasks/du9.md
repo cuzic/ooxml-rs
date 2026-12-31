@@ -3,6 +3,7 @@
 共通の規則は docs/tasks/du-common.md。du1–du3（plan v1・JS モデル・入口）の上に足す。plan・正規化・互換表・e2e・ADR note の 5 か所に同じ形で足すこと。
 
 ## スコープ
+- `pageNumbers.formatType` の `NumberFormat.CUSTOM` は契約外（`UNSUPPORTED_OPTION`、既知の差。owner 決定 2026-12-31）。
 - `sections[]` を複数に。各節の `properties`: page（size・orientation・margin・pageNumbers の start/formatType）、
   column（count・space・separate・equalWidth・children）、type（`SectionType`）、titlePage、lineNumbers は契約外。
 - `headers`/`footers` の default/first/even と、`features` ではなく `evenAndOddHeaderAndFooters`（Document オプション）→

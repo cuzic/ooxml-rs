@@ -88,6 +88,56 @@
             "kind",
             "inlines"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "alias": {
+              "type": "string"
+            },
+            "beginDirty": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "cachedEntries": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "$ref": "#/$defs/Entry"
+              }
+            },
+            "fill": {
+              "$ref": "#/$defs/Fill"
+            },
+            "kind": {
+              "type": "string",
+              "const": "toc"
+            },
+            "switches": {
+              "$ref": "#/$defs/Switches"
+            },
+            "tabLeader": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Leader"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "alias",
+            "switches",
+            "fill"
+          ]
         }
       ]
     },
@@ -97,6 +147,47 @@
         "line",
         "page",
         "column"
+      ]
+    },
+    "Entry": {
+      "type": "object",
+      "properties": {
+        "href": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "level": {
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "page": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "level"
+      ]
+    },
+    "Fill": {
+      "type": "string",
+      "enum": [
+        "fromHeadings",
+        "empty",
+        "cached"
       ]
     },
     "Font": {
@@ -266,6 +357,16 @@
         "right",
         "both",
         "distribute"
+      ]
+    },
+    "Leader": {
+      "type": "string",
+      "enum": [
+        "none",
+        "dot",
+        "hyphen",
+        "middleDot",
+        "underscore"
       ]
     },
     "LineRule": {
@@ -644,6 +745,130 @@
             {
               "type": "null"
             }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "StyleLevel": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "styleName": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "styleName",
+        "level"
+      ]
+    },
+    "Switches": {
+      "type": "object",
+      "properties": {
+        "captionLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "captionLabelIncludingNumbers": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entriesFromBookmark": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entryAndPageNumberSeparator": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "headingStyleRange": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hideTabAndPageNumbersInWebView": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "hyperlink": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "pageNumbersEntryLevelsRange": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "preserveNewLineInEntries": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "preserveTabInEntries": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "seqFieldIdentifierForPrefix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sequenceAndPageNumbersSeparator": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stylesWithLevels": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/StyleLevel"
+          }
+        },
+        "tcFieldIdentifier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tcFieldLevelRange": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "useAppliedParagraphOutlineLevel": {
+          "type": [
+            "boolean",
+            "null"
           ]
         }
       },

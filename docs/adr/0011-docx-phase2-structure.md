@@ -1296,6 +1296,14 @@ batch is linear. `insert_runs` and `insert_paragraph_with` also place the second
 item index instead of rescanning the paragraph, which makes N runs in one paragraph linear; the
 output is unchanged.
 
+### Post-acceptance note (2026-12-31, dg14)
+
+For ADR-0038 du8, `ImageOptions::name` and `title` are optional borrowed strings.
+A supplied name replaces `Picture {id}` on `wp:docPr`, even when empty. As in docx
+9.21.0, the name does not propagate to `pic:cNvPr`, which keeps this library's
+generated name. Only a nonempty title adds `wp:docPr/@title`. Both fields pass
+the same preflight text check as `alt`. Drawing id allocation and `descr` are unchanged.
+
 ## Post-acceptance note: numbered items in `append_paragraphs` (dg15)
 
 `NewParagraph` has a new field `list: Option<(NumId, u8)>` (existing list instance, zero-based

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   AlignmentType, convertInchesToTwip, convertMillimetersToTwip, Document, DocxJSCompatError, HeadingLevel,
-  PageBreak, Paragraph, Tab, TextRun, UnderlineType, PageOrientation, LineRuleType, SectionType,
+  TableOfContents, StyleLevel, LeaderType, PageBreak, Paragraph, Tab, TextRun, UnderlineType, PageOrientation, LineRuleType, SectionType,
 } from '../src/docxjs/index.mjs';
 import { toPlan } from '../src/docxjs/normalize.mjs';
 import { CONTRACTS, ENUMS } from '../src/docxjs/contract.mjs';
@@ -339,4 +339,60 @@ test('m4: values upstream accepts through JS coercion are accepted', () => {
   assert.deepEqual([page({ orientation: null }).orient, page({ orientation: null }).w], ['portrait', 11906]);
   // still refused (known differences): upstream writes a val-less `w:b` for null
   refused(() => new TextRun({ text: 'x', bold: null }), 'INVALID_VALUE', 'bold');
+});
+
+test('TOC switches and caches (src/file/table-of-contents/field-instruction.ts:55-103, table-of-contents.ts:75-146)', () => {
+  const plan = toc => toPlan(new Document({ sections: [{ children: [toc] }] }), created);
+  const block = toc => plan(toc).sections[0].blocks[0];
+  assert.deepEqual(block(new TableOfContents()), {
+    kind: 'toc', alias: 'Table of Contents', switches: {}, fill: 'fromHeadings', tabLeader: 'dot',
+  });
+  const switches = {
+    captionLabel: 'A', entriesFromBookmark: 'Book', captionLabelIncludingNumbers: 'C',
+    sequenceAndPageNumbersSeparator: '-', tcFieldIdentifier: 'F', hyperlink: true,
+    tcFieldLevelRange: '1-2', pageNumbersEntryLevelsRange: '2-3', headingStyleRange: '1-4',
+    entryAndPageNumberSeparator: '/', seqFieldIdentifierForPrefix: 'S',
+    stylesWithLevels: [{ styleName: 'Display Name', level: 2 }],
+    useAppliedParagraphOutlineLevel: true, preserveTabInEntries: true, preserveNewLineInEntries: true,
+    hideTabAndPageNumbersInWebView: true,
+  };
+  const entry = { title: 'Cached', level: 2, page: 8, href: 'Bookmark' };
+  const toc = new TableOfContents('', { ...switches, stylesWithLevels: [new StyleLevel('Display Name', 2)],
+    cachedEntries: [entry], beginDirty: true, tabLeader: LeaderType.HYPHEN });
+  validate(plan(toc), schema);
+  assert.deepEqual(block(toc), { kind: 'toc', alias: '', switches, fill: 'cached', cachedEntries: [entry],
+    beginDirty: true, tabLeader: 'hyphen' });
+  const doc = new Document({ sections: [{ children: [new TableOfContents(), toc] }] });
+  const loaded = toPlan(doc, created, { sha256: 'a'.repeat(64) });
+  assert.deepEqual(loaded.sections[0].blocks.map(b => b.fill), ['empty', 'cached']);
+  assert.equal(toPlan(doc, created).sections[0].blocks[0].fill, 'fromHeadings');
+  entry.page = 10;
+  assert.equal(block(toc).cachedEntries[0].page, 8);
+  // m2: an empty cachedEntries is absent (table-of-contents.ts:123)
+  assert.equal(block(new TableOfContents('', { cachedEntries: [] })).fill, 'fromHeadings');
+  // M1: empty-string switches are dropped, as upstream writes nothing for them
+  const dropped = block(new TableOfContents('', { captionLabel: '', headingStyleRange: '', entryAndPageNumberSeparator: '' }));
+  assert.deepEqual(dropped.switches, {});
+  // m3: values the Packer can never write are refused at construction
+  refused(() => new TableOfContents('', { beginDirty: false }), 'UNSUPPORTED_OPTION', 'beginDirty');
+  for (const v of [' ', 'a"b', 'a\\b', 'a\nb']) {
+    assert.throws(() => new TableOfContents('', { entryAndPageNumberSeparator: v }), { code: 'INVALID_VALUE', option: 'entryAndPageNumberSeparator' });
+    assert.throws(() => new StyleLevel(v, 1), { code: 'INVALID_VALUE' });
+  }
+  // href is read only with hyperlink (upstream); a bad name is refused only then
+  const bad = { title: 't', level: 1, href: 'bad name' };
+  assert.equal(block(new TableOfContents('', { cachedEntries: [bad] })).cachedEntries[0].href, undefined);
+  assert.throws(() => new TableOfContents('', { hyperlink: true, cachedEntries: [bad] }), { code: 'INVALID_VALUE' });
+  // m4: a non-enumerable own key is not copied away
+  const hidden = { styleName: 'S', level: 1 };
+  Object.defineProperty(hidden, 'x', { value: 1, enumerable: false });
+  assert.throws(() => new TableOfContents('', { stylesWithLevels: [hidden] }), { code: 'UNSUPPORTED_OPTION', option: 'stylesWithLevels[0].x' });
+  for (const [input, option] of [
+    [{ contentChildren: [] }, 'contentChildren'], [{ cachedEntries: [{ x: 1 }] }, 'cachedEntries[0].x'],
+    [{ stylesWithLevels: [{ x: 1 }] }, 'stylesWithLevels[0].x'],
+  ]) assert.throws(() => new TableOfContents('', input), { code: 'UNSUPPORTED_OPTION', option });
+  for (const input of [{ headingStyleRange: '2-1' }, { cachedEntries: [{ title: '', level: 0 }] },
+    { hyperlink: 1 }, { beginDirty: 1 }, { cachedEntries: [{ title: '', level: 1, page: -1 }] }])
+    assert.throws(() => new TableOfContents('', input), { code: 'INVALID_VALUE' });
+  assert.throws(() => new StyleLevel('a,b', 2), { code: 'INVALID_VALUE' });
 });
