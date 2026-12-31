@@ -516,8 +516,14 @@ impl GridPlan {
                 }
             }
             if !drop.is_empty() {
-                plan.deleted_uses.add_container(row);
-                plan.drop_cells.push((ri, drop));
+                if emptied_plain_row(row, drop.len()) {
+                    // #923: the delete leaves nothing in this plain row; it goes with its cells
+                    plan.drop_rows.push(ri);
+                    removed(report, part, format!("row {}", old + 1));
+                } else {
+                    plan.deleted_uses.add_container(row);
+                    plan.drop_cells.push((ri, drop));
+                }
             }
         }
         if !plan.drop_rows.is_empty() {
@@ -646,6 +652,17 @@ thread_local! {
     /// The edited sheet's formula paths taken from `validate`'s walk are compared with a
     /// second walk (`formula_paths`), paths and the edits left over.
     pub static VERIFY_FORMULA_PATHS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Does deleting `dropped` cells leave `row` empty, with nothing but `r`, `spans` and
+/// `x14ac:dyDescent` (Excel's own bookkeeping; namespace declarations carry nothing) to keep it for? Any other attribute or child stays.
+fn emptied_plain_row(row: &RawNode, dropped: usize) -> bool {
+    const AC: &str = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac";
+    row.children().iter().filter(|i| i.as_element().is_some()).count() == dropped
+        && row.attrs().iter().all(|a| {
+            let n = a.name();
+            n.is_namespace_declaration() || (n.ns().is_empty() && matches!(n.local(), "r" | "spans")) || (n.ns() == AC && n.local() == "dyDescent")
+        })
 }
 
 fn sheet_data(doc: &mut XmlDocument) -> Result<ooxml_core::LensMut<'_, sml::SheetData>> {
