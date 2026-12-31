@@ -586,11 +586,14 @@ function cellDefaults(o, prefix, parent = {}) {
   const result = { ...parent, format: style(o, prefix, parent.format ?? { sz: 1200 }, true, tableApi) };
   for (const [key, field, tokens] of [
     ['align', 'align', alignments],
-    ['valign', 'anchor', { top: 't', middle: 'ctr', center: 'ctr', bottom: 'b', btm: 'b', c: 'ctr', m: 'ctr' }],
+    // src/gen-xml.ts:307 maps these and writes 't'/'b'/'ctr' through unchanged.
+    ['valign', 'anchor', { top: 't', middle: 'ctr', center: 'ctr', bottom: 'b', btm: 'b', c: 'ctr', m: 'ctr', C: 'ctr', M: 'ctr', t: 't', b: 'b', ctr: 'ctr' }],
   ]) {
     if (o[key] === undefined) continue;
     check(typeof o[key] === 'string' && Object.hasOwn(tokens, o[key]), tableApi, prefix + key, o[key]);
     result[field] = tokens[o[key]];
+    // Raw align, for upstream's paragraph-split comparison (src/gen-xml.ts:1229-1235).
+    if (key === 'align') result.rawAlign = o.align;
   }
   if (o.fill !== undefined) {
     // src/gen-utils.ts:197-200
@@ -606,12 +609,15 @@ function cellDefaults(o, prefix, parent = {}) {
 
 // src/gen-objects.ts:774-790,829-835,1211-1228; src/gen-xml.ts:965-998,1237-1305.
 function tableCell(input, base, defaults) {
-  const cell = typeof input === 'string' || typeof input === 'number' ? { text: input } : input;
+  // A plain number is stringified up front (so 0 stays "0"); an object cell's 0 is falsy upstream
+  // (src/gen-objects.ts:782, gen-xml.ts:1202) and becomes empty below.
+  if (typeof input === 'number') check(Number.isFinite(input), tableApi, base, input);
+  const cell = typeof input === 'string' || typeof input === 'number' ? { text: String(input) } : input;
   check(cell && typeof cell === 'object' && !Array.isArray(cell), tableApi, base, cell);
   const { text, options: opts = {} } = options(tableApi, cell, 'tableCell', base + '.');
   const prefix = base + '.options.';
   const o = options(tableApi, opts, 'tableCellOptions', prefix);
-  const { format, target, align, anchor, fill, margins, borders } = cellDefaults(o, prefix, defaults);
+  const { format, target, align, rawAlign: cellAlign, anchor, fill, margins, borders } = cellDefaults(o, prefix, defaults);
   for (const key of ['colspan', 'rowspan']) {
     const n = o[key];
     if (n !== undefined) check(Number.isInteger(n) && n >= 1 && n <= 1000, tableApi, prefix + key, n);
@@ -619,6 +625,7 @@ function tableCell(input, base, defaults) {
   const paragraphs = [];
   const indents = new Map();
   let paragraph;
+  let previous;
   const items = Array.isArray(text) ? (text.length ? text : [{ text: '' }]) : [{ text }];
   for (const [i, item] of items.entries()) {
     const path = base + '.text' + (Array.isArray(text) ? '[' + i + ']' : '');
@@ -632,11 +639,15 @@ function tableCell(input, base, defaults) {
     // src/gen-xml.ts:1237,1280-1284. Start a paragraph on bullet or alignment change.
     const token = r.align === undefined ? align : choice(alignments, r.align, key + 'align', tableApi);
     const own = { bullet: bullet(r.bullet, key, tableApi) };
-    if (paragraph?.align !== token || (own.bullet && !own.bullet.value.none)) paragraph = undefined;
+    // Like addText: compare the raw align with the previous item's; an item without options takes the cell's.
+    const rawAlign = item.options === undefined ? cellAlign : r.align;
+    if ((rawAlign || cellAlign) && previous !== rawAlign) paragraph = undefined;
+    previous = rawAlign;
+    if (own.bullet && !own.bullet.value.none) paragraph = undefined;
     // src/gen-xml.ts:1214-1222: a trailing newline is neither split nor given breakLine; drop it
     // (Rust refuses line breaks inside a run).
     // Internal newlines still become paragraphs (upstream would emit them raw; Rust refuses that).
-    const lines = String(raw).replace(/\r*\n$/, '').split(/\r*\n|\r/);
+    const lines = String(raw || '').replace(/\r*\n$/, '').split(/\r*\n|\r/);
     for (const [j, line] of lines.entries()) {
       if (j || !paragraph) {
         paragraph = { align: token, runs: [] };

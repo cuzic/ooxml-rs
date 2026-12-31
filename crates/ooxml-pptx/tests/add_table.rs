@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 
 use ooxml_pptx::{
-    CellFill, Edge, Error, Line, Presentation, Rect, ShapeKind, SlideMut, TableColor,
+    CellFill, ColorSpec, ColorTransform, Edge, Error, Line, Presentation, Rect, SchemeColor,
+    ShapeKind, SlideMut, TableColor, WriteColor,
 };
 
 const FIX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/fixtures/pptx");
@@ -308,4 +309,46 @@ fn fresh_table_takes_row_and_column_inserts_and_deletes() {
     let slide = reopened.slide(0).unwrap();
     let table = slide.shapes().iter().find(|s| s.id().unwrap() == id).unwrap().table().unwrap();
     assert_eq!(table.cell(0, 0).unwrap().text_body().unwrap().text(), "stay");
+}
+
+/// Adds a 2x2 table to the sample deck, applies `f` to it and saves.
+fn with_table(f: impl FnOnce(&mut ooxml_pptx::TableMut<'_>)) -> Vec<u8> {
+    let mut deck = Presentation::from_bytes(fixture("poi/sample.pptx")).unwrap();
+    {
+        let mut slide = deck.slide_mut(0).unwrap();
+        let mut shape = slide.add_table(RECT, 2, 2).unwrap();
+        f(&mut shape.table_mut().unwrap());
+    }
+    deck.to_bytes().unwrap()
+}
+
+#[test]
+fn set_solid_fill_writes_transforms_and_refuses_unchanged() {
+    let ok = ColorSpec {
+        color: WriteColor::Rgb([1, 2, 3]),
+        transforms: vec![ColorTransform::Alpha(40_000)],
+    };
+    let xml = part(&with_table(|t| t.set_solid_fill(0, 1, &ok).unwrap()), FIRST_SLIDE);
+    assert!(xml.contains(r#"<a:solidFill><a:srgbClr val="010203"><a:alpha val="40000"/>"#), "{xml}");
+
+    // refusals (placeholder scheme colour, missing cell) leave the bytes unchanged.
+    let bad = ColorSpec { color: WriteColor::Scheme(SchemeColor::PhColor), transforms: vec![] };
+    let baseline = with_table(|_| {});
+    let refused = with_table(|t| {
+        assert_matches!(t.set_solid_fill(0, 0, &bad), Err(Error::InvalidSchemeColor));
+        assert_matches!(t.set_solid_fill(5, 0, &ok), Err(Error::CellNotFound { .. }));
+    });
+    assert_eq!(refused, baseline);
+}
+
+#[test]
+fn sys_dash_border_writes_prst_dash() {
+    let line = Line::SysDash { width: 12_700, color: TableColor::Rgb([255, 0, 0]) };
+    let xml = part(&with_table(|t| t.set_border(0, 0, Edge::Left, &line).unwrap()), FIRST_SLIDE);
+    assert!(xml.contains(r#"<a:prstDash val="sysDash"/>"#), "{xml}");
+    let bad = Line::SysDash { width: 20_116_801, color: TableColor::Rgb([255, 0, 0]) };
+    let refused = with_table(|t| {
+        assert_matches!(t.set_border(0, 0, Edge::Left, &bad), Err(Error::ValueOutOfRange { .. }));
+    });
+    assert_eq!(refused, with_table(|_| {}));
 }

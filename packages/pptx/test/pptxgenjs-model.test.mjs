@@ -494,6 +494,31 @@ test('table cell run ending in a newline adds no empty paragraph', async () => {
   assert.equal((await cell([{ text: 'A\nB' }])).paragraphs.length, 2);
 });
 
+// src/gen-xml.ts:1229-1235: compare the raw align, like addText; an item without options takes the cell's.
+test('table cell run lists split paragraphs by raw align (M1)', async () => {
+  const paras = async (text, options) =>
+    (await table([[{ text, options }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0].paragraphs.map(p => p.runs.map(r => r.text));
+  assert.deepEqual(await paras([{ text: 'a', options: { align: 'left' } }, { text: 'b', options: { bold: true } }]),
+    [['a', 'b']]);
+  assert.deepEqual(await paras([{ text: 'a', options: { align: 'center' } }, { text: 'b', options: { bold: true } }],
+    { align: 'center' }), [['a'], ['b']]);
+  assert.deepEqual(await paras([{ text: 'a' }, { text: 'b' }], { align: 'center' }), [['a', 'b']]);
+});
+
+// src/gen-objects.ts:782, gen-xml.ts:1202: a falsy 0 in an object cell or run is empty; a plain 0 cell stays "0".
+test('table numeric zero text is empty except for a plain cell (M2)', async () => {
+  const cell = async c => (await table([[c]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0];
+  assert.equal((await cell(0)).paragraphs[0].runs[0].text, '0');
+  assert.deepEqual((await cell({ text: 0 })).paragraphs.flatMap(p => p.runs), []);
+  assert.deepEqual((await cell({ text: [{ text: 0 }, { text: 'x' }] })).paragraphs.flatMap(p => p.runs.map(r => r.text)), ['x']);
+});
+
+test('table valign accepts the aliases upstream maps (m3)', async () => {
+  for (const [valign, anchor] of [['C', 'ctr'], ['M', 'ctr'], ['t', 't'], ['b', 'b'], ['ctr', 'ctr']]) {
+    assert.equal((await table([[{ text: 'x', options: { valign } }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0].anchor, anchor);
+  }
+});
+
 test('table cell with internal newlines and a trailing newline still splits paragraphs', async () => {
   const cell = async text => (await table([[{ text }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0];
   const texts = c => c.paragraphs.map(p => p.runs.map(r => r.text));

@@ -1603,6 +1603,15 @@ dropped. Upstream skips the split when the text ends with a newline
 (src/gen-xml.ts:1216) and writes the CRLF raw inside one `a:t`; Rust refuses
 line breaks inside a run, so this is a known difference.
 
+Table run lists split into paragraphs by the raw run `align` as addText does
+(an item without options takes the cell's align), and `{text: 0}` as an object
+cell or run is empty as upstream (a plain `0` cell stays "0"). `valign` also
+accepts `C`, `M`, `t`, `b` and `ctr` as upstream maps. Known differences
+(PR #905 review m1, m3): a linked run inherits the cell or table `color`
+(upstream does not; shared follow-up with addText, src/gen-xml.ts:1292);
+`h: 0` is refused (upstream writes a 914400 frame); a one-row table with
+`rowH: [0]` and `h` divides `h` (upstream gives the row height 0).
+
 The presentation exposes frozen `colors` and `SchemeColor` maps for the ten
 theme tokens. Table-level `type: "dash"` passes through each inherited edge
 as optional `dash: "sysDash"` (src/gen-xml.ts:357). Other plan dash strings
