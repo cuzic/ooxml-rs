@@ -170,8 +170,10 @@ export function tablePages(rows, input, size) {
     for (const [i, cell] of row.entries()) {
       if (!Array.isArray(cell.text)) continue;
       for (const run of cell.text) {
-        if (typeof run.text === 'number' && run.options?.hyperlink !== undefined) {
-          fragment[i].text.push({ text: '', options: { hyperlink: run.options.hyperlink } });
+        // Effective link as in normalize.mjs:680: the run's own link, else the cell's.
+        const hyperlink = run.options?.hyperlink ?? cell.options?.hyperlink;
+        if (typeof run.text === 'number' && hyperlink !== undefined) {
+          fragment[i].text.push({ text: '', options: { hyperlink } });
         }
       }
     }

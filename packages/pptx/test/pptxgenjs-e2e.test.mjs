@@ -885,3 +885,17 @@ test('autoPage validates numeric run links against the completed deck', async ()
     path: '/slides/0/objects/0/rows/0/cells/0/paragraphs/0/runs/0/link/slide' });
   assert.deepEqual(base, copy);
 });
+
+test('autoPage keeps the cell link a numeric run inherits next to an overriding string run', async () => {
+  const source = new PptxGenJS();
+  source.addSlide();
+  const base = await source.write('uint8array');
+  const copy = Uint8Array.from(base);
+  const deck = await PptxGenJS.load(base);
+  deck.addSlide().addTable([[{ options: { hyperlink: { slide: 99 } }, text: [
+    { text: 42 },
+    { text: 'ok', options: { hyperlink: { slide: 1 } } },
+  ] }]], { autoPage: true });
+  await assert.rejects(deck.write(), { code: 'BUILD', rustCode: 'LinkSlideNotFound' });
+  assert.deepEqual(base, copy);
+});
