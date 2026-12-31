@@ -250,6 +250,9 @@ pub(crate) struct Pair {
     base_wb: Workbook,
     /// Cells a sensitive style call targeted whose style is not back at the Base's.
     net_style: BTreeSet<Cell>,
+    /// A move put a cell past the model's row window; a later op that opens the window (a row
+    /// structural op, a copy) would then ask for that cell's id (#910), so `drive` skips it.
+    pub(crate) past_window_cell: bool,
     /// A workbook-layer mutant switched on around the Journal's save only.
     pub(crate) journal_hook: Option<crate::mutant_hooks::Hook>,
     /// A `SaveMutant` for the Journal that `finish` saves (mutation checks).
@@ -653,6 +656,7 @@ impl Pair {
             seq_rec: SideRecord::new(Who::Sequential),
             base_wb: Workbook::from_bytes(base.to_vec()).unwrap(),
             net_style: BTreeSet::new(),
+            past_window_cell: false,
             journal_hook: None,
             mutant: None,
             struct_mutant: None,
@@ -777,6 +781,11 @@ impl Pair {
             if self.model.past_row_window(input.ts_sheet(), i64::from(range.last.row) + i64::from(*rows).max(0)))
     }
 
+    /// An op that would open the row window while a moved cell sits past it (#910).
+    pub(crate) fn opens_window_over_cell(&self, input: Option<&OpInput>) -> bool {
+        self.past_window_cell && input.is_none_or(|i| matches!(i.ts_kind(), OpKind::Sheet(crate::lib_journal::op::SheetCall::Copy { .. })))
+    }
+
     pub(crate) fn step(&mut self, input: OpInput) -> Result<(), Error> {
         // `drive` skips such a move before it gets here; a test that steps one directly must know
         assert!(!self.past_model_window(&input), "{input:?}: past the model's row window (the caller must skip it)");
@@ -817,6 +826,10 @@ impl Pair {
             r
         });
         let (rs, candidates) = self.apply_seq_with_targets(&input);
+        // a cell lands past the window only for an accepted move down that ends beyond it (m1)
+        if let (Ok(()), OpKind::MoveRange { range, rows, .. }) = (&rs, input.ts_kind()) {
+            self.past_window_cell |= *rows > 0 && i64::from(range.last.row) + i64::from(*rows) >= i64::from(model::ROW_WINDOW);
+        }
         if copy {
             let left = std::mem::take(self.seq.ts_guid_source_mut());
             assert!(

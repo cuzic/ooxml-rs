@@ -2120,14 +2120,23 @@ test('addImage sizing and rounding', async () => {
   assert.deepEqual([percent.rect.cx, percent.rect.cy], [4572000, 5143500]);
   assert.equal(percent.crop.t, 0);
   assert.equal(percent.crop.l, Math.round(1e5 * 0.5 * (1 - 4572000 / (5143500 / 0.5))));
+  // PptxGenJS 4.0.1 src/gen-xml.ts:47-77,599. Cover scales up before trimming.
+  const cases = [
+    [{ type: 'contain', w: 1, h: 1 }, { l: 0, t: -50000, r: 0, b: -50000 }],
+    [{ type: 'contain', w: 4, h: 1 }, { l: -50000, t: 0, r: -50000, b: 0 }],
+    [{ type: 'cover', w: 3, h: 2 }, { l: 12500, t: 0, r: 12500, b: 0 }],
+    [{ type: 'crop', x: 0, y: 0, w: 3, h: 1 }, { l: 0, t: 0, r: -50000, b: 0 }],
+    [{ type: 'crop', y: 0.75, w: 1, h: 0.5 }, { l: 0, t: 75000, r: 50000, b: -25000 }],
+    [{ type: 'crop', x: 3, w: 3, h: 2 }, { l: 150000, t: 0, r: -200000, b: -100000 }],
+  ];
+  for (const [sizing] of cases) slide.addImage({ ...base, sizing });
+  assert.deepEqual((await last()).plan.slides[0].objects.slice(-cases.length).map(o => o.crop), cases.map(([, crop]) => crop));
   // The plan crosses the real schema check in mediaFixture.build.
   const before = JSON.stringify((await last()).plan);
   const fail = (code, option, input) => assert.throws(() => slide.addImage({ data: png, w: 2, h: 1, ...input }), refusal(code, 'slide.addImage', option));
-  // contain (and cover or crop with a box larger than the image) needs a negative srcRect, which
-  // ooxml-pptx cannot write (PictureCrop is unsigned).
-  fail('UNSUPPORTED_OPTION', 'sizing', { sizing: { type: 'contain', w: 1, h: 1 } });
-  fail('UNSUPPORTED_OPTION', 'sizing', { sizing: { type: 'crop', x: 0, y: 0, w: 3, h: 1 } });
-  fail('UNSUPPORTED_OPTION', 'sizing', { sizing: { type: 'crop', y: 0.75, w: 1, h: 0.5 } });
+  // With a 100000 EMU image each EMU is one crop unit.
+  fail('INVALID_VALUE', 'sizing', { w: 100000, sizing: { type: 'crop', w: 2147583649 } });
+  fail('INVALID_VALUE', 'sizing', { w: 100000, sizing: { type: 'crop', x: 2147483648, w: 100000 } });
   fail('INVALID_VALUE', 'sizing.type', { sizing: { type: 'zoom' } });
   fail('INVALID_VALUE', 'sizing.w', { sizing: { type: 'cover', w: 'x' } });
   fail('INVALID_VALUE', 'sizing.x', { sizing: { type: 'crop', x: -1, w: 1, h: 1 } });

@@ -218,7 +218,8 @@ fn svg_and_crop_refusals_are_atomic() {
     for (left, top, right, bottom) in [
         (1, 0, 99999, 0),
         (0, 50000, 0, 50000),
-        (u32::MAX, 0, 1, 0),
+        (i32::MAX, 0, 1, 0),
+        (100001, 0, -1, 0),
         (0, 0, 0, 100001),
     ] {
         let mut deck = Presentation::from_bytes(input.clone()).unwrap();

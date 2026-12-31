@@ -431,3 +431,38 @@ fn dg8_story_relationships() {
         assert_eq!(xml.matches("r:embed=").count(), if name == "document" { 2 } else { 1 }, "{name}");
     }
 }
+
+#[test]
+fn inline_image_name_and_title() {
+    let at = RunPosition::EndOf(p(0));
+    let mut doc = open("<w:p/>");
+    let options = ImageOptions { name: Some("A & B"), title: Some("Chart <1>"), alt: "Sales", ..Default::default() };
+    doc.insert_image_with(at, &png(), &options).unwrap();
+    let empty = ImageOptions { name: Some(""), title: Some(""), ..Default::default() };
+    doc.insert_image_with(at, &png(), &empty).unwrap();
+    let reopened = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+    let xml = read(&reopened, "word/document.xml");
+    let tree = roxmltree::Document::parse(&xml).unwrap();
+    let mut drawings = tree.descendants().filter(|n| n.has_tag_name("docPr"));
+    let first = drawings.next().unwrap();
+    assert_eq!(first.attribute("name"), options.name);
+    assert_eq!(first.attribute("title"), options.title);
+    assert_eq!(first.attribute("descr"), Some(options.alt));
+    let picture = tree.descendants().find(|n| n.has_tag_name("cNvPr")).unwrap();
+    assert_eq!(picture.attribute("name"), Some("Picture 1"));
+    let second = drawings.next().unwrap();
+    assert_eq!(second.attribute("name"), Some(""));
+    assert_eq!(second.attribute("title"), None);
+}
+
+#[test]
+fn invalid_image_name_or_title_leaves_package_unchanged() {
+    for options in [
+        ImageOptions { name: Some("bad\u{1}"), ..Default::default() },
+        ImageOptions { title: Some("bad\u{1}"), ..Default::default() },
+    ] {
+        let mut doc = open("<w:p/>");
+        let err = refused(&mut doc, |d| d.insert_image_with(RunPosition::EndOf(p(0)), &png(), &options));
+        assert_matches!(err, Error::InvalidXmlChar { .. });
+    }
+}

@@ -262,3 +262,21 @@ fn a_sheet_with_rows_out_of_order_refuses_the_move() {
     let err = refused(&book, "Data", "A1", 0, 3, false);
     assert!(matches!(err, Error::OutOfOrder(_)), "{err:?}");
 }
+
+/// #907: an inverted `CellRange` (public fields) is refused, with nothing dropped or flagged.
+#[test]
+fn inverted_range_refuses() {
+    let mut wb = Workbook::new().unwrap();
+    wb.worksheet().unwrap().cell_mut(0, 4).unwrap().set_formula("B2+1").unwrap();
+    let input = wb.to_bytes().unwrap();
+    let at = |a1: &str| CellIndex::parse(a1).unwrap();
+    for (first, last) in [("C3", "B3"), ("B3", "B2"), ("C3", "B2"), ("B6", "B2"), ("E2", "B2"), ("E6", "B2")] {
+        for (rows, cols) in [(0, 3), (0, 0)] {
+            let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+            let r = CellRange { first: at(first), last: at(last) };
+            let err = wb.worksheet_mut("Sheet1").unwrap().move_range(r, rows, cols, false).unwrap_err();
+            assert!(matches!(err, Error::InvalidArgument { .. }), "{err:?}");
+            assert_eq!(wb.to_bytes().unwrap(), input, "{first}:{last} by ({rows}, {cols})");
+        }
+    }
+}

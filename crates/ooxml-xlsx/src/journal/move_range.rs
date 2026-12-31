@@ -40,6 +40,8 @@ impl Journal {
             unreachable!("accept_move is called for move ops");
         };
         let internal = |source| JournalError::Internal { seq, source };
+        // an inverted range is the caller's error: refuse before `cells_in_range` reads it (#907)
+        crate::sheet_ops::grid::move_ref::MoveSpec::check_range(range).map_err(JournalError::Op)?;
         let sheet = input.sheet;
         // no-op, or a destination off the sheet (the call refuses it): the sequential call alone
         let moved_block = shifted(range, rows, cols).filter(|_| rows != 0 || cols != 0);
