@@ -47,17 +47,18 @@ fn read_all(j: &mut Journal, dims: &[(u32, u32); SHEETS], scan: &[Vec<u32>]) -> 
 /// Every fixture and generated case of the other oracles stays under it, so they compare in full.
 const DENSE_ROWS: u32 = 4096;
 
-fn scan_rows(live: &mut Journal, j2: &mut Journal, sheet: usize, rows: u32) -> Vec<u32> {
+/// Relies on `extent` having settled both Journals (`used_range` runs `settle()`) before this reads the shadow.
+fn scan_rows(live: &mut Journal, j2: &mut Journal, sheet: usize, rows: u32) -> Result<Vec<u32>, String> {
     let mut at: BTreeSet<u32> = (0..rows.min(DENSE_ROWS)).collect();
     if rows > DENSE_ROWS {
         at.insert(rows - 1);
         for j in [live, j2] {
-            if let Ok(ws) = j.shadow_mut().worksheet_by_index(sheet) {
-                at.extend(ws.cells().flatten().map(|c| c.index().row));
-            }
+            let ws = j.shadow_mut().worksheet_by_index(sheet).map_err(|e| format!("rows of sheet {sheet}: {e:?}"))?;
+            let nums = ws.row_numbers().map_err(|e| format!("rows of sheet {sheet}: {e:?}"))?;
+            at.extend(nums.map(|r| r - 1));
         }
     }
-    at.into_iter().collect()
+    Ok(at.into_iter().collect())
 }
 
 fn extent(j: &mut Journal, sheet: usize) -> String {
@@ -113,7 +114,11 @@ pub(super) fn compare(live: &mut Journal, j2: &mut Journal, when: &str) -> Resul
         let (x, y) = (dims_of(live, s), dims_of(j2, s));
         *d = (x.0.max(y.0), x.1.max(y.1));
     }
-    let scan: Vec<Vec<u32>> = dims.iter().enumerate().map(|(s, d)| scan_rows(live, j2, s, d.0)).collect();
+    let scan = dims
+        .iter()
+        .enumerate()
+        .map(|(s, d)| scan_rows(live, j2, s, d.0).map_err(|e| format!("{when}: {e}")))
+        .collect::<Result<Vec<_>, _>>()?;
     let (a, b) = (read_all(live, &dims, &scan), read_all(j2, &dims, &scan));
     if let Some(d) = first_diff_grid(&a, &b) {
         return Err(format!("{when}: normalized read {d}"));
@@ -384,6 +389,35 @@ fn a_refusal_is_the_same_refusal_after_a_save() {
 }
 
 // ---- mutants of the comparison itself ----
+
+/// PR #908 round 1 M1: past `DENSE_ROWS` the rows holding a cell are still compared.
+fn past_dense(a: Option<f64>, b: Option<f64>) -> Result<(), String> {
+    let mut js = [a, b].map(|v| {
+        let mut j = Journal::open(oracle_workbook("A1:C5")).unwrap();
+        run_ops(&mut j, &[num("A6000", 1.0)]);
+        if let Some(v) = v {
+            run_ops(&mut j, &[num("A5000", v)]);
+        }
+        j
+    });
+    let [x, y] = &mut js;
+    compare(x, y, "t")
+}
+
+#[test]
+fn rows_past_the_dense_limit_agree_when_equal() {
+    past_dense(Some(1.0), Some(1.0)).unwrap();
+}
+
+#[test]
+fn rows_past_the_dense_limit_with_different_values_differ() {
+    assert!(past_dense(Some(1.0), Some(2.0)).is_err());
+}
+
+#[test]
+fn rows_past_the_dense_limit_with_a_one_sided_cell_differ() {
+    assert!(past_dense(Some(1.0), None).is_err());
+}
 
 /// A live-side save mutant the bisimulation must see, on a first session that
 /// touches both sheets, a string, a style and a delete.
