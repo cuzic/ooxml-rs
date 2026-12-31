@@ -376,6 +376,8 @@ struct Later<'a> {
     /// A bookmark marker sits at `offset` before this item in the plan.
     after_marker: bool,
     what: What<'a>,
+    /// For a link: how much its insertion grew the paragraph text (the stored text, so a `\r\n` counts as it is stored).
+    grew: std::cell::Cell<usize>,
 }
 
 fn place_link(doc: &mut Document, pos: RunPosition, path: &str, what: &What, blank: bool) -> Result<()> {
@@ -420,7 +422,7 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Ite
                     place_link(doc, RunPosition::EndOf(p), path, &what, blank)?;
                 } else {
                     let offset = text_len(doc, index);
-                    later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), what });
+                    later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), what, grew: Default::default() });
                 }
             }
             Item::Field { path, spec } => {
@@ -428,7 +430,7 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Ite
                     return Err(unsupported_in_bookmark(path));
                 }
                 let offset = text_len(doc, index);
-                later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), what: What::Field(spec) });
+                later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), what: What::Field(spec), grew: Default::default() });
             }
             Item::Open { path, name } => {
                 let offset = text_len(doc, index);
@@ -489,7 +491,7 @@ fn apply_later(doc: &mut Document, later: &[Later], blank: bool) -> Result<()> {
             }
             for &(i, l) in mine.iter().rev().filter(|(_, l)| l.offset != l.len) {
                 let shift: usize = if fields {
-                    group[..i].iter().map(|k| if let What::Link { text, .. } = k.what { text.len() } else { 0 }).sum()
+                    group[..i].iter().map(|k| k.grew.get()).sum()
                 } else {
                     0
                 };
@@ -518,7 +520,12 @@ fn apply_later(doc: &mut Document, later: &[Later], blank: bool) -> Result<()> {
 fn place(doc: &mut Document, l: &Later, pos: RunPosition, blank: bool) -> Result<()> {
     match &l.what {
         What::Field(spec) => at(doc.insert_dirty_field(pos, (*spec).clone()), l.path),
-        link => place_link(doc, pos, l.path, link, blank),
+        link => {
+            let before = text_len(doc, l.p.index());
+            place_link(doc, pos, l.path, link, blank)?;
+            l.grew.set(text_len(doc, l.p.index()) - before);
+            Ok(())
+        }
     }
 }
 
@@ -618,6 +625,25 @@ mod tests {
         text
     }
 
+    /// Text of a paragraph's XML in order: `<w:t>` texts, `<w:br/>` as `/`, fields as `[SEQ ..]`/`[PAGEREF ..]`.
+    fn outline(xml: &str) -> String {
+        let body = &xml[xml.find("<w:body>").unwrap()..];
+        let mut out = String::new();
+        let mut rest = body;
+        while let Some(i) = rest.find('<') {
+            let tag = &rest[i..];
+            if let Some(t) = tag.strip_prefix("<w:t>").or_else(|| tag.strip_prefix("<w:t xml:space=\"preserve\">")) {
+                out += &t[..t.find('<').unwrap()];
+            } else if tag.starts_with("<w:br/>") {
+                out += "/";
+            } else if let Some(t) = tag.strip_prefix("<w:instrText xml:space=\"preserve\">") {
+                out += &format!("[{}]", t[..t.find('<').unwrap()].trim());
+            }
+            rest = &tag[1..];
+        }
+        out
+    }
+
     fn links_plan(inlines: Value) -> String {
         plan(json!([{"kind":"paragraph","inlines":inlines}]))
     }
@@ -665,6 +691,20 @@ mod tests {
         assert!(part(&out, "word/settings.xml").contains(r#"<w:updateFields w:val="true"/>"#));
         let off = text.replacen("\"sections\"", "\"settings\":{\"updateFields\":false},\"sections\"", 1);
         assert!(!part(&build(None, &off).unwrap(), "word/settings.xml").contains("updateFields"));
+    }
+
+    /// #931 M1/R1: a field after a link added later lands where the plan puts it, however the link text is stored.
+    #[test]
+    fn field_after_deferred_link_keeps_its_place() {
+        for (text, shown) in [("B", "AB"), ("B\r\n", "AB/"), ("B\u{e9}", "AB\u{e9}")] {
+            let plan = plan(json!([
+                {"kind":"paragraph","inlines":[text_run("A"), {"kind":"hyperlink","anchor":"later","inlines":[text_run(text)]}, text_run("C"),
+                    {"kind":"field","field":"seq","identifier":"F"}, text_run("D")]},
+                {"kind":"paragraph","inlines":[{"kind":"bookmark","name":"later","inlines":[text_run("x")]}]},
+            ]));
+            let xml = part(&build(None, &plan).unwrap(), "word/document.xml");
+            assert!(outline(&xml).starts_with(&format!("{shown}C[SEQ \"F\"]D")), "{text:?}: {xml}");
+        }
     }
 
     /// du10: every refusal names its code and path, and returns no bytes.
