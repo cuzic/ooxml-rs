@@ -14,6 +14,9 @@ export function check(ok, api, option, value) {
   return value;
 }
 
+// IBorderOptions (border/border.ts:12-25) and IShadingAttributesProperties (shading/shading.ts:5-9), shared by the run and the paragraph.
+const borderLine = ['style', 'color', 'size', 'space'];
+const shading = ['fill', 'color', 'type'];
 const margin = ['top', 'right', 'bottom', 'left', 'header', 'footer', 'gutter'];
 
 // Keys are the option objects a class reads; a value is the list of option keys it accepts.
@@ -24,10 +27,24 @@ export const CONTRACTS = {
   'section.properties.page': ['size', 'margin'],
   'section.properties.page.size': ['width', 'height', 'orientation'],
   'section.properties.page.margin': margin,
-  Paragraph: ['text', 'children', 'heading', 'style', 'alignment', 'spacing', 'indent', 'keepNext', 'keepLines', 'pageBreakBefore'],
+  Paragraph: [
+    'text', 'children', 'heading', 'style', 'alignment', 'spacing', 'indent', 'keepNext', 'keepLines', 'pageBreakBefore',
+    'border', 'shading', 'tabStops', 'leftTabStop', 'rightTabStop', 'outlineLevel', 'widowControl', 'bidirectional', 'thematicBreak',
+  ],
+  'Paragraph.border': ['top', 'bottom', 'left', 'right', 'between'],
+  'Paragraph.tabStops': ['type', 'position', 'leader'],
   'Paragraph.spacing': ['before', 'after', 'line', 'lineRule'],
   'Paragraph.indent': ['left', 'right', 'firstLine', 'hanging'],
-  TextRun: ['text', 'children', 'break', 'bold', 'italics', 'underline', 'strike', 'color', 'size', 'font', 'highlight'],
+  TextRun: [
+    'text', 'children', 'break', 'bold', 'italics', 'underline', 'strike', 'color', 'size', 'font', 'highlight',
+    'allCaps', 'smallCaps', 'doubleStrike', 'characterSpacing', 'kern', 'language', 'border', 'shading',
+    'superScript', 'subScript', 'sizeComplexScript',
+  ],
+  'TextRun.border': borderLine,
+  'TextRun.shading': shading,
+  'Paragraph.shading': shading,
+  ...Object.fromEntries(['top', 'bottom', 'left', 'right', 'between'].map(side => ['Paragraph.border.' + side, borderLine])),
+  'TextRun.language': ['value', 'eastAsia', 'bidirectional'],
   'TextRun.underline': ['type'],
   'TextRun.font': ['ascii', 'hAnsi', 'eastAsia', 'cs'],
   Tab: [],
@@ -56,6 +73,32 @@ export const ENUMS = Object.fromEntries(Object.entries({
     DARK_GREEN: 'darkGreen', DARK_MAGENTA: 'darkMagenta', DARK_RED: 'darkRed', DARK_YELLOW: 'darkYellow', GREEN: 'green',
     LIGHT_GRAY: 'lightGray', MAGENTA: 'magenta', NONE: 'none', RED: 'red', WHITE: 'white', YELLOW: 'yellow',
   },
+  // border/border.ts:BorderStyle
+  BorderStyle: {
+    SINGLE: 'single', DASH_DOT_STROKED: 'dashDotStroked', DASHED: 'dashed', DASH_SMALL_GAP: 'dashSmallGap', DOT_DASH: 'dotDash',
+    DOT_DOT_DASH: 'dotDotDash', DOTTED: 'dotted', DOUBLE: 'double', DOUBLE_WAVE: 'doubleWave', INSET: 'inset', NIL: 'nil', NONE: 'none',
+    OUTSET: 'outset', THICK: 'thick', THICK_THIN_LARGE_GAP: 'thickThinLargeGap', THICK_THIN_MEDIUM_GAP: 'thickThinMediumGap',
+    THICK_THIN_SMALL_GAP: 'thickThinSmallGap', THIN_THICK_LARGE_GAP: 'thinThickLargeGap', THIN_THICK_MEDIUM_GAP: 'thinThickMediumGap',
+    THIN_THICK_SMALL_GAP: 'thinThickSmallGap', THIN_THICK_THIN_LARGE_GAP: 'thinThickThinLargeGap',
+    THIN_THICK_THIN_MEDIUM_GAP: 'thinThickThinMediumGap', THIN_THICK_THIN_SMALL_GAP: 'thinThickThinSmallGap',
+    THREE_D_EMBOSS: 'threeDEmboss', THREE_D_ENGRAVE: 'threeDEngrave', TRIPLE: 'triple', WAVE: 'wave',
+  },
+  // shading/shading.ts:ShadingType
+  ShadingType: {
+    CLEAR: 'clear', DIAGONAL_CROSS: 'diagCross', DIAGONAL_STRIPE: 'diagStripe', HORIZONTAL_CROSS: 'horzCross',
+    HORIZONTAL_STRIPE: 'horzStripe', NIL: 'nil', PERCENT_5: 'pct5', PERCENT_10: 'pct10', PERCENT_12: 'pct12', PERCENT_15: 'pct15',
+    PERCENT_20: 'pct20', PERCENT_25: 'pct25', PERCENT_30: 'pct30', PERCENT_35: 'pct35', PERCENT_37: 'pct37', PERCENT_40: 'pct40',
+    PERCENT_45: 'pct45', PERCENT_50: 'pct50', PERCENT_55: 'pct55', PERCENT_60: 'pct60', PERCENT_62: 'pct62', PERCENT_65: 'pct65',
+    PERCENT_70: 'pct70', PERCENT_75: 'pct75', PERCENT_80: 'pct80', PERCENT_85: 'pct85', PERCENT_87: 'pct87', PERCENT_90: 'pct90',
+    PERCENT_95: 'pct95', REVERSE_DIAGONAL_STRIPE: 'reverseDiagStripe', SOLID: 'solid', THIN_DIAGONAL_CROSS: 'thinDiagCross',
+    THIN_DIAGONAL_STRIPE: 'thinDiagStripe', THIN_HORIZONTAL_CROSS: 'thinHorzCross',
+    THIN_REVERSE_DIAGONAL_STRIPE: 'thinReverseDiagStripe', THIN_VERTICAL_STRIPE: 'thinVertStripe', VERTICAL_STRIPE: 'vertStripe',
+  },
+  // paragraph/formatting/tab-stop.ts:TabStopType, LeaderType
+  TabStopType: {
+    LEFT: 'left', RIGHT: 'right', CENTER: 'center', BAR: 'bar', CLEAR: 'clear', DECIMAL: 'decimal', END: 'end', NUM: 'num', START: 'start',
+  },
+  LeaderType: { DOT: 'dot', HYPHEN: 'hyphen', MIDDLE_DOT: 'middleDot', NONE: 'none', UNDERSCORE: 'underscore' },
   PageOrientation: { PORTRAIT: 'portrait', LANDSCAPE: 'landscape' },
   SectionType: { NEXT_PAGE: 'nextPage', NEXT_COLUMN: 'nextColumn', CONTINUOUS: 'continuous', EVEN_PAGE: 'evenPage', ODD_PAGE: 'oddPage' },
 }).map(([k, v]) => [k, Object.freeze(v)])); // n1: a changed enum object must not widen `enumValue`
