@@ -798,6 +798,47 @@ file says `Promise<Uint8Array>`. `test/imports.mts` and `test/imports-node.mts` 
   `packerRefusedArgs` (`['prettify', 'overrides']`); the
   browser entry `docxjs.js` is covered by the same Wasm but is not exercised in a browser here.
 
+### M1 unit du4 (run and paragraph formats)
+
+Plan v1 gains the G2 `RunFormat` and `ParagraphFormat` fields that upstream's `TextRun` and `Paragraph`
+write. Rust uses only `docx::RunFormat`/`ParagraphFormat` (no ooxml-docx change).
+
+- **Plan fields**: `rPr` `bCs` `iCs` `caps` `smallCaps` `dstrike` `spacing` (character spacing, signed twips) `kern`
+  (half-points 1..=3276) `szCs` (1..=3276) `vertAlign` (`superscript|subscript`)
+  `lang{val,eastAsia,bidi}` `bdr{val,sz,space,color}` `shd{val,color,fill}`; `pPr` `widowControl` `bidi`
+  `outlineLvl` (0..=9) `pBdr{top,left,bottom,right,between}` `shd` `tabs[{val,pos,leader}]` (`pos` signed
+  twips, at least one stop). `bdr.sz` is 0..=96 (eighth-points), `bdr.space` 0..=31 (points). The plan's
+  `bdr` omitted `sz`, `space`, `color` are written `0`, `0`, `auto`; `shd` omitted `val`, `color`, `fill` are
+  `clear`, `auto`, `auto`.
+- **Refusals**: out-of-range numbers are `ValueOutOfRange` at the field's path (both bounds tested); an
+  empty `tabs`, `pBdr`, `lang`, a bad language tag (letters, digits, hyphen), a bad colour, an unknown
+  enum value and a wrong type are `InvalidPlan`; `pBdr.bar`, `emphasisMark`, `contextualSpacing`, `ind`
+  `start`/`end` are `UnsupportedInUnit`. `tabs` leaves the later-fields list (`border`, `shading` stay: the
+  plan spells them `bdr`, `pBdr`, `shd`).
+- **JS options** (each with an upstream line in `normalize.mjs` and a test): `TextRun` `allCaps` (ignored when
+  `smallCaps` is set, as upstream) `smallCaps` `doubleStrike` `characterSpacing` `kern` (both truthy: 0 is not
+  written) `language{value,eastAsia,bidirectional}` `border` `shading` `superScript` `subScript`
+  `sizeComplexScript`; `Paragraph` `border{top,bottom,left,right,between}` `shading` `tabStops[{type,position,
+  leader}]` `leftTabStop` `rightTabStop` (written right, `tabStops`, left) `outlineLevel` `widowControl`
+  `bidirectional` (with it `alignment` left and right swap, properties.ts:526-528) `thematicBreak` (a `bottom`
+  border `single`, 6, 1, `auto`, in place of `border.bottom`). Enums `BorderStyle`, `ShadingType`,
+  `TabStopType`, `LeaderType` and `TabStopPosition.MAX` (9026) are exported with upstream's values.
+- **Behaviour change**: `size` now also writes `w:szCs` with the same value (run/properties.ts:395-399);
+  `sizeComplexScript: false` or `0` writes none, a value writes that value. Likewise `bold`/`italics` now also
+  write `w:bCs`/`w:iCs` with the same value, `false` included (run/properties.ts:313-323);
+  `boldComplexScript`/`italicsComplexScript` stay outside the contract (`UNSUPPORTED_OPTION`).
+- **Known differences**: a colour given as a ThemeColor object, `superScript` with `subScript` both true (upstream
+  writes two `w:vertAlign`), an empty `language: {}` (upstream writes an empty `w:lang`; here no element) and a
+  fractional `outlineLevel` (upstream writes it as given) are refused or dropped as stated; the omitted border
+  and shading attributes above; the Rust ranges are tighter than upstream's unsigned numbers (`bdr.sz` 96).
+  Also refused (`INVALID_VALUE`, in JS as in Rust): a `kern` that floors to 0 (`0.5`; upstream writes `w:kern 0`) and a
+  `language` tag with other than letters, digits and hyphens (`en_US`). `thematicBreak` together with `border.bottom`
+  checks that `bottom` too, which upstream ignores (safe-side over-rejection).
+- **Open questions** (ooxml-docx has no API; the options are refused with `UNSUPPORTED_OPTION` until it has):
+  `Paragraph.contextualSpacing` (`w:contextualSpacing`) and `indent.start`/`indent.end` (`w:ind/@w:start`, `@w:end`;
+  `ParagraphFormat` only has `indent_left`/`indent_right`). The `VerticalAlign` enum upstream exports is the
+  section/table `w:vAlign`, which has no plan field in M1 yet, so it is not exported.
+
 ### M1 unit du12 (TableOfContents)
 
 - A section block with `kind: "toc"` carries `alias`, `switches` (the 16

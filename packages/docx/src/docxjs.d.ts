@@ -6,6 +6,10 @@ export const LineRuleType: Readonly<Record<string, string>>;
 export const HighlightColor: Readonly<Record<string, string>>;
 export const PageOrientation: Readonly<{ PORTRAIT: 'portrait'; LANDSCAPE: 'landscape' }>;
 export const SectionType: Readonly<Record<string, string>>;
+export const BorderStyle: Readonly<Record<string, string>>;
+export const ShadingType: Readonly<Record<string, string>>;
+export const TabStopType: Readonly<Record<'LEFT' | 'RIGHT' | 'CENTER' | 'BAR' | 'CLEAR' | 'DECIMAL' | 'END' | 'NUM' | 'START', string>>;
+export const TabStopPosition: Readonly<{ MAX: 9026 }>;
 export function convertInchesToTwip(inches: number): number;
 export function convertMillimetersToTwip(millimeters: number): number;
 
@@ -20,6 +24,8 @@ export class DocxJSCompatError extends Error {
 /** A refusal raised by the Rust side, with ooxml-docx-wasm's `{ code, path, message }`. */
 export interface BuildError extends Error { code: string; path: string; message: string }
 
+export interface IBorderOptions { style: string; color?: string; size?: number; space?: number }
+export interface IShadingOptions { fill?: string; color?: string; type?: string }
 export interface ITextRunOptions {
   text?: string;
   children?: (string | Tab)[];
@@ -32,6 +38,17 @@ export interface ITextRunOptions {
   size?: Measure;
   font?: string | { ascii?: string; hAnsi?: string; eastAsia?: string; cs?: string };
   highlight?: string;
+  allCaps?: boolean;
+  smallCaps?: boolean;
+  doubleStrike?: boolean;
+  characterSpacing?: Measure;
+  kern?: Measure;
+  language?: { value?: string; eastAsia?: string; bidirectional?: string };
+  border?: IBorderOptions;
+  shading?: IShadingOptions;
+  superScript?: boolean;
+  subScript?: boolean;
+  sizeComplexScript?: boolean | Measure;
 }
 export class TextRun { private readonly _brandTextRun: never; constructor(options: string | ITextRunOptions); }
 export class Tab { private readonly _brandTab: never; constructor(); }
@@ -48,6 +65,15 @@ export interface IParagraphOptions {
   keepNext?: boolean;
   keepLines?: boolean;
   pageBreakBefore?: boolean;
+  border?: Partial<Record<'top' | 'bottom' | 'left' | 'right' | 'between', IBorderOptions>>;
+  shading?: IShadingOptions;
+  tabStops?: { type: string; position: Measure; leader?: string }[];
+  leftTabStop?: Measure;
+  rightTabStop?: Measure;
+  outlineLevel?: number;
+  widowControl?: boolean;
+  bidirectional?: boolean;
+  thematicBreak?: boolean;
 }
 export class Paragraph { private readonly _brandParagraph: never; constructor(options: string | IParagraphOptions); }
 

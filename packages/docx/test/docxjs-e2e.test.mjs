@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  AlignmentType, convertInchesToTwip, Document, DocxJSCompatError, HeadingLevel, Packer, PageOrientation, Paragraph, TextRun, TableOfContents, StyleLevel,
+  AlignmentType, BorderStyle, convertInchesToTwip, Document, DocxJSCompatError, HeadingLevel, LeaderType, Packer, PageOrientation, Paragraph,
+  ShadingType, TabStopPosition, TabStopType, TextRun, TableOfContents, StyleLevel,
 } from '@ooxml-rs/docx/docxjs';
 
 const reader = fileURLToPath(new URL('./docxjs-readback.py', import.meta.url));
@@ -99,6 +100,57 @@ test('Packer refuses prettify and overrides with UNSUPPORTED_OPTION and the argu
     await assert.rejects(Packer[m](doc, undefined, [{ path: 'a', data: 'b' }]), e => e.code === 'UNSUPPORTED_OPTION' && e.option === 'overrides');
   }
   assert.throws(() => Packer.toStream(doc, true), e => e.code === 'UNSUPPORTED_OPTION' && e.option === 'prettify');
+});
+
+test('du4: run and paragraph formats read back through python-docx, the rest through the XML', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const border = { style: BorderStyle.SINGLE, size: 4, space: 1, color: 'FF0000' };
+  const doc = new Document({
+    sections: [{
+      children: [
+        new Paragraph({
+          alignment: AlignmentType.LEFT, bidirectional: true, widowControl: false, outlineLevel: 2, thematicBreak: true,
+          border: { top: border, bottom: { style: BorderStyle.DOUBLE } }, shading: { type: ShadingType.CLEAR, fill: 'CCCCCC' },
+          tabStops: [{ type: TabStopType.RIGHT, position: TabStopPosition.MAX, leader: LeaderType.DOT }],
+          leftTabStop: 720,
+          children: [
+            new TextRun({ text: 'Caps', allCaps: true, bold: true, italics: false, size: 24, characterSpacing: 20, kern: 16, language: { value: 'en-US', eastAsia: 'ja-JP' } }),
+            new TextRun({ text: 'Small', smallCaps: true, doubleStrike: true, border, shading: { type: ShadingType.PERCENT_25, fill: 'FFFF00' } }),
+            new TextRun({ text: 'Sup', superScript: true, sizeComplexScript: 30 }),
+            new TextRun({ text: 'Sub', subScript: true, font: { ascii: 'Arial', eastAsia: 'MS Gothic', hAnsi: 'Times New Roman', cs: 'Tahoma' } }),
+          ],
+        }),
+        new Paragraph({ text: 'plain' }),
+      ],
+    }],
+  });
+  const { extra } = await readback(await Packer.toBuffer(doc), dir);
+  const [first, second] = extra;
+  // written as given: tabStops, then leftTabStop (properties.ts:480-496)
+  assert.deepEqual(first.tabs, [[9026, 'RIGHT', 'DOTS'], [720, 'LEFT', 'SPACES']]);
+  assert.equal(first.widow, false);
+  assert.deepEqual(first.runs.map(r => [r.caps, r.small_caps, r.dstrike, r.sup, r.sub, r.size]), [
+    [true, null, null, null, null, 12], [null, true, true, null, null, null], [null, null, null, true, false, null], [null, null, null, false, true, null], // python-docx: a set vertAlign reads the other as false
+  ]);
+  for (const needle of [
+    '<w:bidi/>', '<w:jc w:val="right"/>', '<w:widowControl w:val="0"/>', '<w:outlineLvl w:val="2"/>',
+    '<w:top w:val="single" w:sz="4" w:space="1" w:color="FF0000"/>', '<w:bottom w:val="single" w:sz="6" w:space="1" w:color="auto"/>',
+    '<w:shd w:val="clear" w:color="auto" w:fill="CCCCCC"/>',
+    '<w:spacing w:val="20"/>', '<w:kern w:val="16"/>', '<w:bCs/>', '<w:iCs w:val="0"/>', '<w:szCs w:val="24"/>', '<w:szCs w:val="30"/>', 'w:eastAsia="ja-JP"', '<w:lang ',
+    '<w:bdr w:val="single" w:sz="4" w:space="1" w:color="FF0000"/>', '<w:shd w:val="pct25" w:color="auto" w:fill="FFFF00"/>',
+    'w:ascii="Arial"', 'w:hAnsi="Times New Roman"', 'w:eastAsia="MS Gothic"', 'w:cs="Tahoma"',
+  ]) assert.ok(first.xml.includes(needle), needle + ' in ' + first.xml);
+  assert.deepEqual(second.tabs, []);
+  assert.equal(second.widow, null);
+  assert.ok(!second.xml.includes('w:pBdr'));
+});
+
+test('du4: a Rust refusal of a format value is an Error with code and path, and no bytes', async () => {
+  const bad = new Document({ sections: [{ children: [new Paragraph({ outlineLevel: 10, text: 'x' })] }] });
+  await assert.rejects(Packer.toBuffer(bad), e => e.code === 'ValueOutOfRange' && e.path === '/sections/0/blocks/0/pPr/outlineLvl');
+  const run = new Document({ sections: [{ children: [new Paragraph({ children: [new TextRun({ text: 'x', border: { style: 'single', size: 97 } })] })] }] });
+  await assert.rejects(Packer.toBuffer(run), e => e.code === 'ValueOutOfRange' && e.path === '/sections/0/blocks/0/inlines/0/rPr/bdr/sz');
 });
 
 test('TOC links to the selected heading with dirty TOC and PAGEREF fields', async t => {
