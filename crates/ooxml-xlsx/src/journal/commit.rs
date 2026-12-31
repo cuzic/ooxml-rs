@@ -656,7 +656,7 @@ impl Journal {
             // a copy adds the source's `t="s"` cells (ADR-0031 §6)
             Op::Sheet { call: super::op::SheetLogged::Copy { .. }, .. } => true,
             Op::Splice { steps, .. } => steps.iter().any(|s| matches!(s, SpliceStep::Write { .. })),
-            Op::Row { .. } | Op::Cols { .. } | Op::Structural { .. } | Op::Sheet { .. } | Op::Names(_) => false,
+            Op::Row { .. } | Op::Cols { .. } | Op::Structural { .. } | Op::Sheet { .. } | Op::Names(_) | Op::MoveRange { .. } => false,
         });
         if writes {
             return Ok(());

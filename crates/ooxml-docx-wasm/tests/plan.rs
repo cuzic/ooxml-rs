@@ -524,3 +524,48 @@ fn du4_refusals_and_both_sides_of_each_range() {
     // `tabs` is no longer a later-unit field, but is still not accepted in a run
     refused(&in_run(json!({"tabs":[]})), "UnsupportedInUnit", &format!("{R}/tabs"));
 }
+
+#[test]
+fn toc_fill_and_ranges() {
+    let toc = json!({"kind":"toc","alias":"Contents","switches":{},"fill":"cached","cachedEntries":[]});
+    let mut bad = toc.clone();
+    bad["fill"] = json!("empty");
+    refused(&with_blocks(json!([bad])), "InvalidPlan", "/sections/0/blocks/0/fill");
+    for range in ["0-2","1-10","4-3","2"] {
+        let mut bad = toc.clone();
+        bad["switches"]["headingStyleRange"] = json!(range);
+        refused(&with_blocks(json!([bad])), "InvalidPlan", "/sections/0/blocks/0/switches/headingStyleRange");
+    }
+    let mut bad = toc.clone();
+    bad["cachedEntries"] = json!([{"title":"bad","level":10}]);
+    refused(&with_blocks(json!([bad])), "InvalidValue", "/sections/0/blocks/0");
+    let mut bad = toc.clone();
+    bad["beginDirty"] = json!(false);
+    refused(&with_blocks(json!([bad])), "StaleFieldRisk", "/sections/0/blocks/0");
+
+    let heading = json!({"kind":"paragraph","style":"Heading1","inlines":[run("Chapter", json!({}))]});
+    let blank = with_blocks(json!([toc, heading]));
+    let base = make(&with_blocks(json!([heading])));
+    assert!(!body(&make(&blank)).contains("_Toc"));
+    let mut load = with_blocks(json!([{"kind":"toc","alias":"","switches":{},"fill":"empty"}]));
+    load["base"] = json!({"sha256":inspect(&base).unwrap().sha256});
+    let xml = body(&build(Some(&base), &load.to_string()).unwrap());
+    assert!(xml.contains("<w:sdt>") && !xml.contains("_Toc"));
+    let before = base.clone();
+    load["sections"][0]["blocks"][0]["fill"] = json!("fromHeadings");
+    let err = build(Some(&base), &load.to_string()).unwrap_err();
+    assert_eq!((err.code, err.path.as_str()), ("InvalidPlan", "/sections/0/blocks/0/fill"));
+    assert_eq!(base, before);
+}
+
+#[test]
+fn adjacent_trailing_tocs_keep_plan_order() {
+    let toc = |alias: &str| json!({"kind":"toc","alias":alias,"switches":{},"fill":"fromHeadings"});
+    let heading = json!({"kind":"paragraph","style":"Heading1","inlines":[run("Chapter", json!({}))]});
+    let plan = with_blocks(json!([heading, toc("Alpha"), toc("Beta")]));
+    let bytes = make(&plan);
+    assert_eq!(bytes, make(&plan));
+    let xml = body(&bytes);
+    assert!(xml.find("Alpha").unwrap() < xml.find("Beta").unwrap());
+    assert_eq!(xml.matches("PAGEREF").count(), 2);
+}

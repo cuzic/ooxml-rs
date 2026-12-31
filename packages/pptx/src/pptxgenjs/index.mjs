@@ -1,8 +1,19 @@
-import { loadMedia, sniffKind } from './media.mjs';
+import { IMG_BROKEN } from './img-broken.mjs';
+import { canRasterize, loadMedia, rasterizeSvg, sniffKind } from './media.mjs';
 import { backgroundProp, check, imageObject, masterDefinition, mediaSources, options, PptxGenJSCompatError, shapeObject, slideNumberProp, tableObject, textObject } from './normalize.mjs';
 import { ShapeType } from './presets.mjs';
 
 export { PptxGenJSCompatError };
+
+// PptxGenJS v4.0.1 src/core-enums.ts:305-316,710-721
+const SchemeColor = Object.freeze({
+  text1: 'tx1', text2: 'tx2', background1: 'bg1', background2: 'bg2',
+  accent1: 'accent1', accent2: 'accent2', accent3: 'accent3',
+  accent4: 'accent4', accent5: 'accent5', accent6: 'accent6',
+});
+const colors = Object.freeze(Object.fromEntries(
+  Object.entries(SchemeColor).map(([key, value]) => [key.toUpperCase(), value]),
+));
 
 // src/pptxgen.ts:315-335
 const sizes = {
@@ -350,7 +361,7 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
         },
       });
       Object.assign(this, {
-        ShapeType,
+        ShapeType, SchemeColor, colors,
         defineLayout(input) {
           const { name, width, height } = options('pres.defineLayout', input);
           check(typeof name === 'string' && name.length, 'pres.defineLayout', 'name', name);
@@ -467,22 +478,27 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           // Media are read at write time (src/gen-media.ts:54-102), one entry per
           // distinct source in plan order; the bytes cross the boundary
           // concatenated, next to the plan text (ADR-0037 S1b).
-          const entries = [], indexOf = new Map(), found = new Map();
+          const entries = [], indexOf = new Map(), svgOf = new Map(), found = new Map();
+          const add = (key, entry) => {
+            if (!found.has(key)) found.set(key, entries.push(entry) - 1);
+            return found.get(key);
+          };
           const note = object => {
             const source = mediaSources.get(object);
             if (!source) return;
             const key = source.kind + ' ' + (source.path ?? 'data:' + source.data);
-            if (!found.has(key)) found.set(key, entries.push(source) - 1);
-            indexOf.set(object, found.get(key));
+            const index = add(key, source);
+            if (source.kind !== 'svg') return indexOf.set(object, index);
+            // src/gen-media.ts:136-190: an SVG needs a PNG next to it (`isSvgPng`), the fixed
+            // IMG_BROKEN in Node and a canvas rendering in browsers (after Rust checked the SVG, below).
+            svgOf.set(object, index);
+            indexOf.set(object, add('fallback ' + key, { kind: 'png', bytes: IMG_BROKEN, of: index }));
           };
           for (const slide of [...definitions.map(d => d.plan), ...slides]) {
             if (slide.background?.image) note(slide.background.image);
             slide.objects.forEach(note);
           }
-          const mediaBytes = await Promise.all(entries.map(loadMedia));
-          const kinds = mediaBytes.map((bytes, i) => sniffKind(bytes) ?? entries[i].kind);
-          const blob = new Uint8Array(mediaBytes.reduce((n, bytes) => n + bytes.length, 0));
-          mediaBytes.reduce((at, bytes) => (blob.set(bytes, at), at + bytes.length), 0);
+          const mediaBytes = await Promise.all(entries.map(entry => entry.bytes ?? loadMedia(entry)));
           // Slides address sections by position in `sections`; the plan counts
           // only the new ones and names an existing one (§4b).
           const planSlides = slides.map(slide => {
@@ -492,25 +508,40 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
             const k = slide.section.new;
             return { ...slide, section: { existing: k, name: sections[k].title } };
           });
-          const plan = {
-            version: 1, base: loaded ? { sha256: deck.sha256 } : null, created, presentation,
-            ...(entries.length ? { media: kinds.map((kind, i) => ({ kind, len: mediaBytes[i].length })) } : {}),
-            ...(definitions.length ? { layouts: definitions.map(d => d.plan) } : {}),
-            sections: sections.slice(existing).map(({ title }) => ({ title })), slides: planSlides,
+          const buildOnce = async () => {
+            const kinds = mediaBytes.map((bytes, i) => sniffKind(bytes) ?? entries[i].kind);
+            const blob = new Uint8Array(mediaBytes.reduce((n, bytes) => n + bytes.length, 0));
+            mediaBytes.reduce((at, bytes) => (blob.set(bytes, at), at + bytes.length), 0);
+            const plan = {
+              version: 1, base: loaded ? { sha256: deck.sha256 } : null, created, presentation,
+              ...(entries.length ? { media: kinds.map((kind, i) => ({ kind, len: mediaBytes[i].length })) } : {}),
+              ...(definitions.length ? { layouts: definitions.map(d => d.plan) } : {}),
+              sections: sections.slice(existing).map(({ title }) => ({ title })), slides: planSlides,
+            };
+            const text = JSON.stringify(plan, (key, value) => {
+              const source = value && typeof value === 'object' ? mediaSources.get(value) : undefined;
+              return source ? { ...value, media: indexOf.get(value), ...(svgOf.has(value) ? { svg: svgOf.get(value) } : {}) } : value;
+            });
+            try {
+              return await backend.build(loaded ? loaded.base : null, text, compressed, entries.length ? blob : undefined);
+            } catch (cause) {
+              const error = buildError(cause);
+              // Name the image behind a `/media/N` path (path, or the data URI's head).
+              const n = /^\/media\/(\d+)/.exec(error.path ?? '')?.[1];
+              if (n !== undefined && entries[n]) {
+                const source = entries[entries[n].of ?? n];
+                error.source = source.path ?? 'data:' + source.data.slice(0, 32);
+              }
+              throw error;
+            }
           };
-          const text = JSON.stringify(plan, (key, value) => {
-            const source = value && typeof value === 'object' ? mediaSources.get(value) : undefined;
-            return source ? { ...value, media: indexOf.get(value) } : value;
-          });
-          let bytes;
-          try {
-            bytes = await backend.build(loaded ? loaded.base : null, text, compressed, entries.length ? blob : undefined);
-          } catch (cause) {
-            const error = buildError(cause);
-            // Name the image behind a `/media/N` path (path, or the data URI's head).
-            const n = /^\/media\/(\d+)/.exec(error.path ?? '')?.[1];
-            if (n !== undefined && entries[n]) error.source = entries[n].path ?? 'data:' + entries[n].data.slice(0, 32);
-            throw error;
+          let bytes = await buildOnce();
+          // Only a build that passed Rust's SVG checks (DTD, external references, scripts) gets here;
+          // the browser then renders each SVG and builds again with the real PNG.
+          const fallbacks = entries.flatMap((entry, i) => entry.of === undefined ? [] : [i]);
+          if (fallbacks.length && canRasterize()) {
+            for (const i of fallbacks) mediaBytes[i] = await rasterizeSvg(mediaBytes[entries[i].of], entries[entries[i].of]);
+            bytes = await buildOnce();
           }
           return convert(bytes, type);
         },

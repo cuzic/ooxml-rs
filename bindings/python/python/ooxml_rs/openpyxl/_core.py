@@ -455,10 +455,48 @@ class Cell:
             return dt == "d" or (dt == "n" and is_date_format(self.number_format))
 
 
+def _rect_minus(t, d):
+    """The rectangle `t` without `d`: up to four pieces (above, below, left, right)."""
+    (a1, b1, a2, b2), (r1, c1, r2, c2) = t, d
+    if a2 < r1 or a1 > r2 or b2 < c1 or b1 > c2:
+        return [t]
+    out = []
+    if a1 < r1:
+        out.append((a1, b1, r1 - 1, b2))
+    if a2 > r2:
+        out.append((r2 + 1, b1, a2, b2))
+    lo, hi = max(a1, r1), min(a2, r2)
+    if b1 < c1:
+        out.append((lo, b1, hi, c1 - 1))
+    if b2 > c2:
+        out.append((lo, c2 + 1, hi, b2))
+    return out
+
+
+def _new_cells_last_row(touched, r1, c1, r2, c2):
+    """The last row of r1..r2 with a column of c1..c2 that no touched rectangle covers (0 when none)."""
+    near = sorted((t for t in touched if t[0] <= r2 and t[2] >= r1 and t[1] <= c2 and t[3] >= c1), key=lambda t: -t[2])
+    cuts = sorted({r1, r2 + 1} | {x for t in near for x in (t[0], t[2] + 1) if r1 < x <= r2})
+    active, nxt = [], 0
+    for lo, hi in zip(reversed(cuts[:-1]), reversed(cuts[1:])):  # the segments [lo, hi) from the bottom
+        while nxt < len(near) and near[nxt][2] >= hi - 1:
+            active.append(near[nxt])
+            nxt += 1
+        active = [t for t in active if t[0] <= lo]
+        reach = c1
+        for b1, b2 in sorted((t[1], t[3]) for t in active):
+            if b1 > reach:
+                break
+            reach = max(reach, b2 + 1)
+        if reach <= c2:
+            return hi - 1
+    return 0
+
+
 @_guarded
 class Worksheet:
     __slots__ = (
-        "_wb", "_name", "_dead", "_sgen", "_touched", "_tx", "_current_row", "_cache", "_rich", "__weakref__",
+        "_wb", "_name", "_dead", "_sgen", "_touched", "_tx", "_high", "_current_row", "_cache", "_rich", "__weakref__",
     )
 
     def __init__(self, wb, name):
@@ -469,6 +507,7 @@ class Worksheet:
         s(self, "_sgen", 0)  # structure generation (StaleCell)
         s(self, "_touched", [])  # (r1, c1, r2, c2) rectangles handed out as Cells (upstream creates them)
         s(self, "_tx", None)  # their bounding extent, kept incrementally
+        s(self, "_high", [])  # the rectangles of _touched below _current_row (all that a touch must scan; may hold stale ones)
         s(self, "_cache", {})
         s(self, "_rich", {})  # ADR-0039 M3 RT: (row, col) -> the CellRichText the script assigned
         # upstream's loader sets _current_row to the last stored row
@@ -494,11 +533,18 @@ class Worksheet:
         t, x = self._touched, self._tx
         if t and t[-1] == (r1, c1, r2, c2):
             return
-        t.append((r1, c1, r2, c2))
         s = object.__setattr__
-        s(self, "_tx", (r1, c1, r2, c2) if x is None else (min(x[0], r1), min(x[1], c1), max(x[2], r2), max(x[3], c2)))
+        cr, hi = self._current_row, self._high
+        if hi:
+            hi[:] = [h for h in hi if h[2] > cr]
+        if r2 > cr:
+            # a cell a move put below the current row exists already: touching it creates nothing (as upstream)
+            top = _new_cells_last_row(hi, max(r1, cr + 1), c1, r2, c2) if x and x[2] > cr else r2
+            s(self, "_current_row", max(cr, top))
+        t.append((r1, c1, r2, c2))
         if r2 > self._current_row:
-            s(self, "_current_row", r2)
+            hi.append((r1, c1, r2, c2))
+        s(self, "_tx", (r1, c1, r2, c2) if x is None else (min(x[0], r1), min(x[1], c1), max(x[2], r2), max(x[3], c2)))
 
     def _extent(self):
         """(min_row, min_col, max_row, max_col) of the cells upstream would hold: stored, touched, merged."""
@@ -808,6 +854,7 @@ class Worksheet:
             self._writable()
             s = object.__setattr__
             s(self, "_sgen", self._sgen + 1)  # advanced even if the call refuses: a refusal changes nothing
+            ext0 = self._extent()  # before the shift: upstream's max_row/max_column (1 when empty)
             try:
                 getattr(wb._native, op)(self._name, at, n)
             finally:
@@ -815,7 +862,12 @@ class Worksheet:
             self._rich.clear()  # ADR-0039 M3 RT: the coordinates moved (a refusal changes nothing, keeps the record)
             if axis == 1 and isinstance(at, str):
                 at = column_index_from_string(at)
-            f = _axis_insert if op.startswith("insert") else _axis_delete
+            ins = op.startswith("insert")
+            f = _axis_insert if ins else _axis_delete
+            # upstream's _move_cells first iterates (creates) every cell from the first moved row/column to the extent
+            lo, mr, mc = (at if ins else at + n), (ext0[2] if ext0 else 1), (ext0[3] if ext0 else 1)
+            if lo <= (mr if axis == 0 else mc):
+                self._touch(*((lo, 1, mr, mc) if axis == 0 else (1, lo, mr, mc)))
             new = []
             for (r1, c1, r2, c2) in self._touched:
                 if axis == 0:
@@ -824,9 +876,10 @@ class Worksheet:
                     new += [(r1, a, r2, b) for a, b in f(c1, c2, at, n)]
             self._touched[:] = new
             s(self, "_tx", (min(t[0] for t in new), min(t[1] for t in new), max(t[2] for t in new), max(t[3] for t in new)) if new else None)
-            if axis == 0:  # upstream: _current_row = max_row after insert/delete rows
+            if axis == 0:  # upstream: _current_row = max_row (1 when empty) after insert; 0 after delete of all cells
                 ext = self._extent()
-                s(self, "_current_row", ext[2] if ext else 0)
+                s(self, "_current_row", ext[2] if ext else (1 if ins else 0))
+            s(self, "_high", [t for t in self._touched if t[2] > self._current_row])
 
     def insert_rows(self, idx, amount=1):
         self._structural("insert_rows", idx, amount, 0)
@@ -839,6 +892,43 @@ class Worksheet:
 
     def delete_cols(self, idx, amount=1):
         self._structural("delete_cols", idx, amount, 1)
+
+    # ADR-0041 D4
+    def move_range(self, cell_range, rows=0, cols=0, translate=False):
+        if isinstance(cell_range, str):
+            cell_range = CellRange(cell_range)
+        if not isinstance(cell_range, CellRange):
+            raise ValueError("Only CellRange objects can be moved")
+        if not rows and not cols:
+            return
+        wb = self._wb
+        with wb._state_lock:
+            self._check()
+            self._writable()
+            s = object.__setattr__
+            s(self, "_sgen", self._sgen + 1)  # as _structural: advanced even if the call refuses
+            try:
+                wb._native.move_range(self._name, cell_range.coord, rows, cols, bool(translate))
+            except RefusedError as e:
+                if e.crate == "move" and e.kind == "OffSheet" and rows <= 0 and cols <= 0:  # upstream: above or left
+                    from .formula.translate import TranslatorError
+
+                    raise TranslatorError("Formula out of range") from e
+                raise
+            finally:
+                wb._clear_all()
+            self._rich.clear()
+            r1, c1, r2, c2 = cell_range.min_row, cell_range.min_col, cell_range.max_row, cell_range.max_col
+            # upstream creates the cells of S that do not exist yet (raising _current_row) and puts every one on D:
+            # touched := (touched - S) + D
+            s(self, "_current_row", max(self._current_row, _new_cells_last_row(self._touched, r1, c1, r2, c2)))
+            new = []
+            for t in self._touched:
+                new += _rect_minus(t, (r1, c1, r2, c2))
+            new.append((r1 + rows, c1 + cols, r2 + rows, c2 + cols))
+            self._touched[:] = new
+            s(self, "_tx", (min(t[0] for t in new), min(t[1] for t in new), max(t[2] for t in new), max(t[3] for t in new)))
+            s(self, "_high", [t for t in new if t[2] > self._current_row])
 
     # ADR-0039 M2 L: page setup (upstream's constants, as strings)
     PAPERSIZE_LETTER = '1'

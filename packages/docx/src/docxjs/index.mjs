@@ -1,5 +1,5 @@
 import { DocxJSCompatError, ENUMS } from './contract.mjs';
-import { convertInchesToTwip, convertMillimetersToTwip, document, paragraph, record, textRun } from './normalize.mjs';
+import { convertInchesToTwip, convertMillimetersToTwip, document, paragraph, record, styleLevel, tableOfContents, textRun } from './normalize.mjs';
 
 // paragraph/formatting/tab-stop.ts:TabStopPosition
 export const TabStopPosition = Object.freeze({ MAX: 9026 });
@@ -23,6 +23,15 @@ export class PageBreak {
 
 export class Paragraph {
   constructor(input) { record(this, paragraph(input)); }
+}
+
+// src/file/table-of-contents/table-of-contents-properties.ts:20-29
+export class StyleLevel {
+  constructor(styleName, level) { Object.assign(this, styleLevel(styleName, level)); }
+}
+
+export class TableOfContents {
+  constructor(alias, input) { record(this, tableOfContents(alias, input)); }
 }
 
 export class Document {

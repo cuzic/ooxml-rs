@@ -164,6 +164,7 @@ pub fn inspect(bytes: &[u8]) -> Result<DocInfo> {
 
 /// Everything that can be refused without opening the document.
 struct Prepared {
+    tocs: Vec<(usize, String, docx::TocSpec)>,
     format: docx::SectionFormat,
     paragraphs: Vec<(String, Option<String>, docx::NewParagraph)>,
 }
@@ -178,16 +179,23 @@ fn prepare(plan: &Plan) -> Result<Prepared> {
         _ => return Err(error("UnsupportedInUnit", "/sections/1", "one section only in this unit")),
     };
     let format = section.format("/sections/0")?;
+    let mut tocs = Vec::new();
     let mut paragraphs = Vec::with_capacity(section.blocks.len());
     for (i, block) in section.blocks.iter().enumerate() {
-        let plan::Block::Paragraph(p) = block;
         let path = format!("/sections/0/blocks/{i}");
+        let p = match block {
+            plan::Block::Paragraph(p) => p,
+            plan::Block::Toc(t) => {
+                tocs.push((paragraphs.len(), path.clone(), t.spec(plan.base.is_some(), &path)?));
+                continue;
+            }
+        };
         let mut new = p.new_paragraph(&path)?;
         // The style goes through set_paragraph_style so a bad id names `/style`.
         let style = new.style.take();
         paragraphs.push((path, style, new));
     }
-    Ok(Prepared { format, paragraphs })
+    Ok(Prepared { format, paragraphs, tocs })
 }
 
 /// Apply a version 1 plan to `base` (or the blank base) and return the package.
@@ -257,6 +265,23 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
         }
     } else {
         append_one_by_one(&mut doc, &prepared.paragraphs)?;
+    }
+    // G10 scans the finished body. Keep the next paragraph as the anchor across
+    // adjacent TOCs, accounting for any SDT paragraphs added to the index.
+    let mut count = prepared.paragraphs.len();
+    // An SDT cannot itself anchor the next insertion. A TOC-only body or
+    // several trailing TOCs need one final body paragraph to retain plan order.
+    let mut tail = prepared.tocs.iter().rev().take_while(|(offset, _, _)| *offset == count);
+    if let Some((_, path, _)) = tail.next() && (count == 0 || tail.next().is_some()) {
+        at(doc.append_paragraph(""), path)?;
+        count += 1;
+    }
+    for (offset, path, spec) in prepared.tocs {
+        let trailing = offset == count;
+        let index = doc.paragraph_count() - (count - offset).max(1);
+        let anchor = doc.paragraph(index).expect("placement paragraph").para_ref();
+        let place = if trailing { docx::Place::After(anchor) } else { docx::Place::Before(anchor) };
+        at(doc.insert_table_of_contents(place, &spec), &path)?;
     }
     at(doc.to_bytes(), "")
 }

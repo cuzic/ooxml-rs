@@ -372,6 +372,21 @@ fn sheet_operations_refuse_an_unregistered_extension_formula_atomically() {
     assert_eq!(book.to_bytes().unwrap(), before);
 }
 
+/// #921 (`collect_registered_formulas`): a sheet deletion keeps a hyperlink `location` that names
+/// the deleted sheet (ADR-0009 §5) even in a worksheet the registered-formula pass reads.
+#[test]
+fn deleting_a_sheet_keeps_a_hyperlink_location_in_a_scanned_worksheet() {
+    let input = common::p1::book(&[("Data", ""), ("Other", "")], "", "");
+    let part = "xl/worksheets/sheet2.xml";
+    let extra = r#"<dataValidations count="1"><dataValidation sqref="B1"><formula1>1</formula1></dataValidation></dataValidations><hyperlinks><hyperlink ref="A1" location="Data!A1" display="go"/></hyperlinks>"#;
+    let sheet = text(&input, part).replace("</worksheet>", &format!("{extra}</worksheet>"));
+    let input = rebuild(&input, &[(part, sheet.into_bytes())]);
+    let mut book = Workbook::from_bytes(input).unwrap();
+    book.delete_sheet("Data").unwrap();
+    let output = text(&book.to_bytes().unwrap(), part);
+    assert!(output.contains(r#"location="Data!A1""#), "{output}");
+}
+
 #[test]
 fn positioned_sheet_edits_refuse_same_slot_alternate_content() {
     let source = common::p1::book(&[("First", ""), ("Second", "")], "", "");

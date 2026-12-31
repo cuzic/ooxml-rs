@@ -4,7 +4,7 @@ mod common;
 
 use common::{assert_l1_except, p1, text};
 use ooxml_core::{Package, PartNameRequest, Target};
-use ooxml_xlsx::{CellIndex, Error, Workbook};
+use ooxml_xlsx::{CellIndex, Error, SheetRef, Workbook};
 
 const SHEET: &str = "xl/worksheets/sheet1.xml";
 const OTHER: &str = "xl/worksheets/sheet2.xml";
@@ -658,4 +658,14 @@ fn an_unparsable_vml_of_another_sheet_does_not_block_a_grid_edit() {
     let out = wb.to_bytes().unwrap();
     assert_eq!(text(&out, VML), text(&input, VML));
     assert_l1_except(&input, &out, &[OTHER]);
+}
+
+/// #921 (`Identities::prepare`): copying a sheet that has no VML does not read the VML of other
+/// sheets, so an unparsable one (no `o:idmap` to recover) does not block the copy.
+#[test]
+fn copying_a_sheet_without_vml_ignores_another_sheets_unparsable_vml() {
+    let input = book(&comments("B2", false), "<v:shape id='_x0000_s1025'>", false);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    wb.copy_sheet(SheetRef::Name("Other"), "Copy", 2).unwrap();
+    assert_eq!(text(&wb.to_bytes().unwrap(), VML), text(&input, VML));
 }

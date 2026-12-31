@@ -1564,3 +1564,102 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
 - Table cells accept the paragraph fields of shapes, but run links in cells
   are refused with `UnsupportedInUnit` until M2 (targets are resolved for
   shapes only).
+
+### M1 unit 12 (addImage: SVG, sizing, rounding)
+
+Unit 10 refused these; this unit supports them (owner decision 2026-12-30: SVG fallback follows PptxGenJS 4.0.1).
+
+- **Plan v1** picture object gains `svg` (media index of an `svg` item; `media` is then its PNG fallback), `crop`
+  `{ l, t, r, b }` (each `i32` since M1 unit 18, thousandths of a percent, written as `a:srcRect`) and `rounding: true`
+  (clip to `ellipse`, `src/gen-xml.ts:611`). The media `kind` list gains `"svg"` (no magic number: the bytes must be UTF-8;
+  ooxml-pptx's `add_picture_with_options` then refuses a DTD, `foreignObject`, `script`, every `href`/`src` that is not `data:` and CSS URLs; Rust adds the `data:` refusal).
+  All three fields are picture-only (`InvalidPlan` on a shape).
+- **Rust checks** (before anything is applied): `svg` must index an `svg` item (`InvalidPlan` at `…/svg`), the fallback `media`
+  must be `png` (`InvalidPlan` at `…/media`), an edge outside the i32 range is `ValueOutOfRange` at `…/crop/<edge>`, opposite edges totalling
+  100000 or more are `ValueOutOfRange` at `…/crop`. A refused SVG is `UnsupportedImage` at `…/svg`. Every refusal builds nothing (`Err ⇒ no output`).
+- **SVG fallback** (`src/gen-media.ts:136-190`): one SVG is two media items, the SVG and a PNG. Node keeps upstream's fixed
+  `IMG_BROKEN` (`src/core-enums.ts:767`, 100×119, copied to `img-broken.mjs`). With a DOM (`document` and `Image`) the SVG is drawn on a canvas at its own size
+  (`createSvgPngPreview`). **Order**: the build runs first with `IMG_BROKEN`, so Rust's SVG checks decide before anything is rasterized;
+  only an accepted build is followed by the rasterization and a second build. Either zero dimension, a tainted canvas or an empty PNG
+  rejects the write with `MEDIA_LOAD` before the second build. A Rust refusal of the fallback retains its `BUILD` error
+  and media pointer, with `source` identifying the original SVG.
+  No option takes a caller-supplied PNG.
+- **sizing** (`src/gen-xml.ts:46-78,593-601`): upstream takes the object's own `w`/`h` as the image size (it never reads the file), the box defaults to that size,
+  the extent becomes the box and `x`/`y` stay. `cover`, `contain` and `crop` use upstream's formulas verbatim (rounded per edge). A falsy `type` records nothing.
+  `sizing.w/h/x/y` accept the same inch/EMU/percent forms as `w`/`h` (negative `x`/`y` refused).
+- **rounding**: boolean only (`INVALID_VALUE` otherwise; upstream treats other types as `false`). `true` is an ellipse, as upstream, not `roundRect`.
+- **Known differences**: (1) Resolved in **M1 unit 18** (owner decision 2026-12-30).
+  Negative rounded `a:srcRect` edges now support padding for `contain` and oversized `crop`.
+  An oversized `cover` scales before trimming and keeps nonnegative edges (`src/gen-xml.ts:47-55`).
+  An edge outside the signed 32-bit range causes `INVALID_VALUE` at `sizing` before recording.
+  (2) A DOM shim in Node rasterizes like a browser.
+  (3) Upstream's `rounding` and `sizing` on a placeholder image are out of scope (`placeholder` stays refused).
+- **Layouts** (PR #903 review M1): `LayoutMut::add_picture_with_options(rect, bytes, PictureOptions)` is new public API in ooxml-pptx
+  (same options and refusals as `SlideMut::add_picture_with_options`; `PictureOptions`, `PictureCrop`, `PictureGeometry` are the ADR-0012 §4 types).
+  The wasm builder uses it for pictures in `layouts[i].objects` (svg, crop, rounding as on slides; a refused SVG is `UnsupportedImage` at
+  `/layouts/i/objects/j/svg`). A layout background SVG is refused: `UnsupportedImage` at `/layouts/i/background/image/media`
+  (as slide backgrounds). Both have `Err => no output, base unchanged` tests.
+- **More known differences** (PR #903 review): (4) m1: for a path-sourced SVG upstream leaves the SVG bytes in the `.png` part
+  (`src/gen-media.ts:139` only applies to `data`); ours always writes a PNG fallback (IMG_BROKEN or rasterized). (5) n1: the rasterization
+  refuses a zero width or a zero height; upstream refuses only when `width + height === 0` (`src/gen-media.ts:166`).
+  (6) m2: when rounded opposite crop edges total 100000 or more, `addImage` throws `INVALID_VALUE` at `sizing` at call time (upstream writes the invalid `srcRect`).
+  Crop percentages use upstream's order of operations, `Math.round(1e5 * (l / w))` (M2).
+- **SVG reference policy** (review round fix): Rust refuses an `href`/`src` that starts with `data:` (`UnsupportedImage` at `…/svg`)
+  before calling ooxml-pptx, which alone accepts it (§2). ooxml-pptx still refuses a same-document `#fragment` href and `url(#id)`,
+  which §2 permits: a known difference that is stricter than §2 (fail closed). Unit 12 retains the public ooxml-pptx validator’s stricter behavior.
+- Every SVG media index must occur in a picture’s `svg` field so the writer checks its XML and references.
+  Unused SVG entries give `InvalidPlan` at `/media/{i}`. An SVG in a plain picture or background gives
+  `UnsupportedImage` at the offending `media` field, even if the bytes also pass raster detection.
+- Background images still refuse SVG (`UNSUPPORTED_OPTION`).
+
+### M2 unit 1 — addTable (continuation of M1 unit 11)
+
+The v1 plan retains the heading form. Each row lists the cells starting in
+it, skipping positions covered by earlier spans. Optional cell fields are
+`colspan` and `rowspan` (1–1000, default 1), `anchor` (DrawingML vertical
+alignment), and `fill` (RGB or scheme color with optional alpha).
+Cell fills map transparency to alpha via src/gen-utils.ts:197-200.
+`TableMut::set_solid_fill` validates a `ColorSpec` and writes its color
+transforms using the same guarded cell edit as `set_fill`.
+Borders still reject alpha. Runs can set paragraph alignment and bullets
+including numbering. Empty linked runs survive normalization even for an
+empty array or newline-only cell, so slide targets are checked. Paragraphs use
+the existing run font and link fields. JS resolves table, cell and run
+defaults in that order. The default font size remains 12 pt. Without
+`rowH`, an explicit height is divided across rows, otherwise row heights
+are zero. Frame dimensions remain independent of grid and row totals.
+
+JS rejects unknown keys (including autoPage) and unsupported border types with `UNSUPPORTED_OPTION`. It requires one height per
+row for array rowH, a complete rectangular grid, and at most 1000 rows
+and columns. Both sides limit each expanded table to 10,000 physical
+cells before creating the grid, including positions covered by spans.
+Invalid sizes, overlaps and gaps raise `INVALID_VALUE`.
+Rust checks the compact grid independently and reports `InvalidPlan`,
+`ValueOutOfRange` or `LinkSlideNotFound` with the original cell index.
+Slide links use the completed deck, including forward targets.
+
+Known differences include strict array lengths and span bounds, the M1
+shared-edge check between adjacent entries in the same row (including dash pattern),
+and solid or absent borders for cell-specific overrides. Top and bottom borders are independent across
+rows via `set_cell_edge`. Merged cells use the public writer's canonical
+merge markup. Table-level italic and hyperlink also serve as defaults in
+this facade, extending the inheritance list in src/gen-xml.ts:302-304.
+A cell whose text has internal newlines and also ends with one (`"A\nB\n"`)
+is split into paragraphs at the internal newlines and the trailing newline is
+dropped. Upstream skips the split when the text ends with a newline
+(src/gen-xml.ts:1216) and writes the CRLF raw inside one `a:t`; Rust refuses
+line breaks inside a run, so this is a known difference.
+
+Table run lists split into paragraphs by the raw run `align` as addText does
+(an item without options takes the cell's align), and `{text: 0}` as an object
+cell or run is empty as upstream (a plain `0` cell stays "0"). `valign` also
+accepts `C`, `M`, `t`, `b` and `ctr` as upstream maps. Known differences
+(PR #905 review m1, m3): a linked run inherits the cell or table `color`
+(upstream does not; shared follow-up with addText, src/gen-xml.ts:1292);
+`h: 0` is refused (upstream writes a 914400 frame); a one-row table with
+`rowH: [0]` and `h` divides `h` (upstream gives the row height 0).
+
+The presentation exposes frozen `colors` and `SchemeColor` maps for the ten
+theme tokens. Table-level `type: "dash"` passes through each inherited edge
+as optional `dash: "sysDash"` (src/gen-xml.ts:357). Other plan dash strings
+raise `InvalidPlan`. Omission preserves the solid heading border format.

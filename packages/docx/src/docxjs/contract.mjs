@@ -21,6 +21,15 @@ const margin = ['top', 'right', 'bottom', 'left', 'header', 'footer', 'gutter'];
 
 // Keys are the option objects a class reads; a value is the list of option keys it accepts.
 export const CONTRACTS = {
+  TableOfContents: [
+    'captionLabel', 'entriesFromBookmark', 'captionLabelIncludingNumbers', 'sequenceAndPageNumbersSeparator',
+    'tcFieldIdentifier', 'hyperlink', 'tcFieldLevelRange', 'pageNumbersEntryLevelsRange', 'headingStyleRange',
+    'entryAndPageNumberSeparator', 'seqFieldIdentifierForPrefix', 'stylesWithLevels', 'useAppliedParagraphOutlineLevel',
+    'preserveTabInEntries', 'preserveNewLineInEntries', 'hideTabAndPageNumbersInWebView',
+    'cachedEntries', 'beginDirty', 'tabLeader',
+  ],
+  StyleLevel: ['styleName', 'level'],
+  'TableOfContents.cachedEntries': ['title', 'level', 'page', 'href'],
   Document: ['sections', 'title', 'subject', 'creator', 'keywords', 'description', 'lastModifiedBy'],
   section: ['properties', 'children'],
   'section.properties': ['page', 'type', 'titlePage'],
@@ -54,6 +63,8 @@ export const CONTRACTS = {
 // Every member of upstream's enum constants (src/file/...), exported as upstream does so that
 // `AlignmentType.START` is the string upstream writes and not `undefined` (M1).
 export const ENUMS = Object.fromEntries(Object.entries({
+  // src/file/paragraph/formatting/tab-stop.ts:66-77
+  LeaderType: { DOT: 'dot', HYPHEN: 'hyphen', MIDDLE_DOT: 'middleDot', NONE: 'none', UNDERSCORE: 'underscore' },
   HeadingLevel: { HEADING_1: 'Heading1', HEADING_2: 'Heading2', HEADING_3: 'Heading3', HEADING_4: 'Heading4', HEADING_5: 'Heading5', HEADING_6: 'Heading6', TITLE: 'Title' },
   // paragraph/formatting/alignment.ts:45-70
   AlignmentType: {

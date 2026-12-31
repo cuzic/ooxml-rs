@@ -7,20 +7,24 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { validatePlan } from './plan-schema-validate.mjs';
 import { createPptxGenJS, PptxGenJSCompatError } from '../src/pptxgenjs/index.mjs';
+import { IMG_BROKEN } from '../src/pptxgenjs/img-broken.mjs';
 
 // plan.rs v1. Every object key is checked on the JSON actually crossing the boundary.
 const color = { rgb: true, scheme: true, alpha: true };
 const link = { url: true, slide: true, tooltip: true };
 const run = { text: true, sz: true, b: true, i: true, u: true, font: true, color, link };
-const borderLine = { w: true, solid: color };
+const borderLine = { w: true, solid: color, dash: true };
 const tableCell = {
-  paragraphs: [{ align: true, level: true, runs: [run] }],
+  anchor: true, fill: color, colspan: true, rowspan: true,
+  paragraphs: [{ align: true, level: true, marL: true, indent: true, runs: [run],
+    bullet: { none: true, char: { char: true, sizePct: true }, autoNum: { scheme: true, startAt: true } } }],
   margins: [true],
   borders: { left: borderLine, top: borderLine, right: borderLine, bottom: borderLine },
 };
 const shadowBody = { blur: true, distance: true, direction: true, color: { rgb: true }, alpha: true };
 const shape = {
-  kind: true, name: true, media: true, altText: true, rect: { x: true, y: true, cx: true, cy: true },
+  kind: true, name: true, media: true, svg: true, crop: { l: true, t: true, r: true, b: true }, rounding: true,
+  altText: true, rect: { x: true, y: true, cx: true, cy: true },
   rot: true, flipH: true, flipV: true,
   geometry: { preset: true, adj: [[true]] }, textBox: true, placeholder: { name: true, type: true, idx: true },
   fill: { none: true, solid: color }, line: { w: true, solid: color, dash: true, head: true, tail: true },
@@ -484,6 +488,48 @@ async function table(rows, opts = TABLE_OPTS, layout = 'LAYOUT_WIDE') {
   return (await plan()).slides[0].objects[0];
 }
 
+// src/gen-xml.ts:1214-1222: a trailing newline is not split, so no empty paragraph appears.
+test('table cell run ending in a newline adds no empty paragraph', async () => {
+  const cell = async text => (await table([[{ text }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0];
+  const trailing = await cell([{ text: 'A\n' }, { text: 'B' }]);
+  assert.equal(trailing.paragraphs.length, 1);
+  assert.equal((await cell([{ text: 'A\nB' }])).paragraphs.length, 2);
+});
+
+// src/gen-xml.ts:1229-1235: compare the raw align, like addText; an item without options takes the cell's.
+test('table cell run lists split paragraphs by raw align (M1)', async () => {
+  const paras = async (text, options) =>
+    (await table([[{ text, options }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0].paragraphs.map(p => p.runs.map(r => r.text));
+  assert.deepEqual(await paras([{ text: 'a', options: { align: 'left' } }, { text: 'b', options: { bold: true } }]),
+    [['a', 'b']]);
+  assert.deepEqual(await paras([{ text: 'a', options: { align: 'center' } }, { text: 'b', options: { bold: true } }],
+    { align: 'center' }), [['a'], ['b']]);
+  assert.deepEqual(await paras([{ text: 'a' }, { text: 'b' }], { align: 'center' }), [['a', 'b']]);
+});
+
+// src/gen-objects.ts:782, gen-xml.ts:1202: a falsy 0 in an object cell or run is empty; a plain 0 cell stays "0".
+test('table numeric zero text is empty except for a plain cell (M2)', async () => {
+  const cell = async c => (await table([[c]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0];
+  assert.equal((await cell(0)).paragraphs[0].runs[0].text, '0');
+  assert.deepEqual((await cell({ text: 0 })).paragraphs.flatMap(p => p.runs), []);
+  assert.deepEqual((await cell({ text: [{ text: 0 }, { text: 'x' }] })).paragraphs.flatMap(p => p.runs.map(r => r.text)), ['x']);
+});
+
+test('table valign accepts the aliases upstream maps (m3)', async () => {
+  for (const [valign, anchor] of [['C', 'ctr'], ['M', 'ctr'], ['t', 't'], ['b', 'b'], ['ctr', 'ctr']]) {
+    assert.equal((await table([[{ text: 'x', options: { valign } }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0].anchor, anchor);
+  }
+});
+
+test('table cell with internal newlines and a trailing newline still splits paragraphs', async () => {
+  const cell = async text => (await table([[{ text }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0];
+  const texts = c => c.paragraphs.map(p => p.runs.map(r => r.text));
+  assert.deepEqual(texts(await cell('A\nB\n')), [['A'], ['B']]);
+  assert.deepEqual(texts(await cell('A\r\nB\r\n')), [['A'], ['B']]);
+  assert.deepEqual(texts(await cell([{ text: 'A\nB\n' }])), [['A'], ['B']]);
+  assert.deepEqual(texts(await cell([{ text: 'A\nB\n' }, { text: 'C' }])), [['A'], ['B'], ['C']]);
+});
+
 // src/gen-xml.ts:109,180,195; src/gen-objects.ts:806-813,826-828
 test('heading table frame and grid on LAYOUT_WIDE', async () => {
   const bottom = { w: 12700, solid: { rgb: 'CFCFCF' } };
@@ -613,6 +659,8 @@ test('cell margins default and switch at 1', async () => {
   const margins = async options => (await table([[{
     text: 'x', options,
   }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0].margins;
+  assert.deepEqual(await margins({ margin: [0, 1, 0.5, 2] }), [1828800, 0, 914400, 457200]);
+  assert.deepEqual(await margins({ margin: [1, 0.5, 1, 2] }), [25400, 12700, 6350, 12700]);
   assert.deepEqual(await margins({}), [91440, 45720, 91440, 45720]);
   assert.deepEqual(await margins({ margin: 3 }), [38100, 38100, 38100, 38100]);
   assert.deepEqual(await margins({ margin: 1 }), [12700, 12700, 12700, 12700]);
@@ -652,8 +700,8 @@ test('lone CR in cell text splits paragraphs', async () => {
   assert.deepEqual((await cell('a\r\r\nb')).paragraphs.map(p => p.runs.map(r => r.text)), [['a'], ['b']]);
 });
 
-// src/gen-objects.ts:731-910; nothing outside the heading form is recorded.
-test('non-heading tables are refused atomically', async () => {
+// src/gen-objects.ts:731-910; invalid tables are never recorded.
+test('malformed and unsupported tables are refused atomically', async () => {
   const { pres, plan } = fixture();
   pres.layout = 'LAYOUT_WIDE';
   const slide = pres.addSlide().addTable(headingRows(), TABLE_OPTS);
@@ -662,12 +710,13 @@ test('non-heading tables are refused atomically', async () => {
     assert.throws(() => slide.addTable(rows, TABLE_OPTS), refusal('UNSUPPORTED_API', 'slide.addTable', option));
   unsupportedApi({}, undefined);
   unsupportedApi('rows', undefined);
-  unsupportedApi([headingRows()[0], headingRows()[0]], 'rows');
   unsupportedApi(['a'], 'rows[0]');
-  unsupportedApi([['a', 'b']], 'rows[0][0]');
-  unsupportedApi([[42]], 'rows[0][0]');
-  unsupportedApi([[{ text: [{ text: 'a' }] }]], 'rows[0][0].text');
-  unsupportedApi([[{ text: 5 }]], 'rows[0][0].text');
+  unsupportedApi([headingRows()[0], 'b'], 'rows[1]');
+  assert.equal((await table([headingRows()[0], headingRows()[0]])).rows.length, 2);
+  assert.equal((await table([['a', 'b']])).rows[0].cells[1].paragraphs[0].runs[0].text, 'b');
+  for (const [item, expected] of [[42, '42'], [{ text: [{ text: 'a' }] }, 'a'], [{ text: 5 }, '5']]) {
+    assert.equal((await table([[item]], {})).rows[0].cells[0].paragraphs[0].runs[0].text, expected);
+  }
   const invalid = (rows, opts, option) =>
     assert.throws(() => slide.addTable(rows, opts), refusal('INVALID_VALUE', 'slide.addTable', option));
   invalid([], TABLE_OPTS, 'rows');
@@ -687,22 +736,25 @@ test('non-heading tables are refused atomically', async () => {
   invalid(headingRows(), { ...TABLE_OPTS, colW: Array(2) }, 'colW[0]');
   const unsupported = (rows, opts, option) =>
     assert.throws(() => slide.addTable(rows, opts), refusal('UNSUPPORTED_OPTION', 'slide.addTable', option));
-  for (const key of ['w', 'h', 'rowH', 'fill', 'fontSize', 'margin', 'color', 'valign', 'border', 'autoPage', 'objectName']) {
+  for (const key of ['autoPage', 'objectName', 'unknown']) {
     unsupported(headingRows(), { ...TABLE_OPTS, [key]: 1 }, key);
   }
   const cell = options => [[{ text: 'x', options }]];
-  for (const key of ['colspan', 'rowspan', 'fill', 'fontSize', 'fontFace', 'valign', 'bold']) {
-    unsupported(cell({ [key]: 1 }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.' + key);
+  for (const key of ['colspan', 'rowspan', 'fontSize', 'fontFace', 'valign', 'bold']) {
+    invalid(cell({ [key]: -1 }), {}, 'rows[0][0].options.' + key);
   }
-  unsupported(cell({ margin: [1, 1, 1, 1] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.margin');
-  unsupported(cell({ align: 'justify' }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.align');
+  invalid(cell({ fill: { color: 'ABCDEF', transparency: 101 } }), {}, 'rows[0][0].options.fill.transparency');
+  unsupported(cell({ bogus: 1 }), {}, 'rows[0][0].options.bogus');
+  invalid(cell({ margin: [1, 1] }), {}, 'rows[0][0].options.margin');
+  invalid(cell({ margin: [1, 1, 1, 1, 1] }), {}, "rows[0][0].options.margin");
+  invalid(cell({ align: 'bogus' }), {}, 'rows[0][0].options.align');
   unsupported(cell({ border: null }), undefined, 'rows[0][0].options.border');
-  unsupported(cell({ border: { pt: 1, color: '000000' } }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border');
+  unsupported(cell({ border: { pt: 1, color: '000000', dash: true } }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border[0].dash');
   unsupported(cell({ border: [null, null] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border');
-  unsupported(cell({ border: [{ type: 'none' }, null, null, null] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border[0].type');
+  unsupported(cell({ border: [{ type: 'dash' }, null, null, null] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border[0].type');
   unsupported(cell({ border: ['x', null, null, null] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border[0]');
   unsupported(cell({ border: [false, null, null, null] }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.border[0]');
-  unsupported(headingRows(), { ...TABLE_OPTS, colW: 9 }, 'colW');
+  unsupported(headingRows(), { ...TABLE_OPTS, colW: '9' }, 'colW');
   unsupported(headingRows(), { ...TABLE_OPTS, colW: [9, '3'] }, 'colW[1]');
   invalid(cell({ align: 'middle' }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.align');
   invalid(cell({ color: 'red' }), { ...TABLE_OPTS, colW: [9] }, 'rows[0][0].options.color');
@@ -2013,10 +2065,11 @@ test('addImage refusals record nothing', async () => {
   const slide = pres.addSlide().addImage({ data: png });
   const before = JSON.stringify((await last()).plan);
   const fail = (code, option, input) => assert.throws(() => slide.addImage(input), refusal(code, 'slide.addImage', option));
-  for (const key of ['sizing', 'rounding', 'placeholder', 'svg']) fail('UNSUPPORTED_OPTION', key, { data: png, [key]: 1 });
+  for (const key of ['placeholder', 'svg']) fail('UNSUPPORTED_OPTION', key, { data: png, [key]: 1 });
+  // m1u12: sizing and rounding are supported; their own refusals are in 'addImage sizing and rounding'.
+  fail('INVALID_VALUE', 'sizing', { data: png, sizing: 1 });
+  fail('INVALID_VALUE', 'rounding', { data: png, rounding: 1 });
   fail('UNSUPPORTED_OPTION', 'transparency', { data: png, transparency: 10 });
-  fail('UNSUPPORTED_OPTION', 'data', { data: 'image/svg+xml;base64,PHN2Zy8+' });
-  fail('UNSUPPORTED_OPTION', 'path', { path: 'a/b.svg?x=1' });
   fail('INVALID_VALUE', 'data', {});
   fail('INVALID_VALUE', 'path', { data: png, path: 'a.png' });
   fail('INVALID_VALUE', 'data', { data: 'image/png;base64' });
@@ -2035,6 +2088,196 @@ test('addImage refusals record nothing', async () => {
   fail('INVALID_VALUE', 'shadow.angle', { data: png, shadow: { type: 'outer', angle: 400 } });
   assert.throws(() => slide.addImage(), refusal('INVALID_VALUE', 'slide.addImage', 'data'));
   assert.equal(JSON.stringify((await last()).plan), before);
+});
+
+const svg = 'image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64');
+
+// src/gen-xml.ts:46-78,593-601 (ImageSizingXml), :611 (rounding).
+test('addImage sizing and rounding', async () => {
+  const { pres, last } = mediaFixture();
+  const slide = pres.addSlide();
+  // The image is 2 x 1 inch; the box is the 1 x 1 inch default (w and h of sizing absent: the object's own size).
+  const base = { data: png, w: 2, h: 1 };
+  slide.addImage({ ...base, sizing: { type: 'cover', w: 1, h: 1 } });
+  slide.addImage({ ...base, sizing: { type: 'crop', x: 0.5, y: 0.25, w: 1, h: 0.5 }, rounding: true });
+  slide.addImage({ ...base, sizing: { type: 'contain', w: 1, h: 0.5 }, rounding: false });
+  slide.addImage({ ...base, sizing: { type: 'cover' } });
+  slide.addImage({ ...base, sizing: { type: '' } });
+  slide.addImage({ ...base, sizing: null });
+  slide.addImage({ ...base, sizing: { type: 'cover', w: '50%', h: '100%' } });
+  const [cover, crop, contain, whole, empty, none, percent] = (await last()).plan.slides[0].objects;
+  assert.deepEqual([cover.rect.cx, cover.rect.cy, cover.crop], [914400, 914400, { l: 25000, t: 0, r: 25000, b: 0 }]);
+  assert.equal(cover.rounding, undefined);
+  // crop: l = x / w, r = (w - x - boxW) / w, t = y / h, b = (h - y - boxH) / h
+  assert.deepEqual([crop.rect.cx, crop.rect.cy, crop.crop, crop.rounding], [914400, 457200, { l: 25000, t: 25000, r: 25000, b: 25000 }, true]);
+  // contain with the image's own ratio needs no crop.
+  assert.deepEqual([contain.rect.cx, contain.rect.cy, contain.crop, contain.rounding], [914400, 457200, { l: 0, t: 0, r: 0, b: 0 }, undefined]);
+  // A box without w and h is the object's own size (:594-595).
+  assert.deepEqual([whole.rect.cx, whole.rect.cy, whole.crop], [1828800, 914400, { l: 0, t: 0, r: 0, b: 0 }]);
+  // Without a type nothing is written (:593).
+  for (const o of [empty, none]) assert.deepEqual([o.rect.cx, o.crop], [1828800, undefined]);
+  // Percentages are of the slide (10 x 5.625 inch): 50% = 4572000, 100% = 5143500 -> box is taller than the image.
+  assert.deepEqual([percent.rect.cx, percent.rect.cy], [4572000, 5143500]);
+  assert.equal(percent.crop.t, 0);
+  assert.equal(percent.crop.l, Math.round(1e5 * 0.5 * (1 - 4572000 / (5143500 / 0.5))));
+  // PptxGenJS 4.0.1 src/gen-xml.ts:47-77,599. Cover scales up before trimming.
+  const cases = [
+    [{ type: 'contain', w: 1, h: 1 }, { l: 0, t: -50000, r: 0, b: -50000 }],
+    [{ type: 'contain', w: 4, h: 1 }, { l: -50000, t: 0, r: -50000, b: 0 }],
+    [{ type: 'cover', w: 3, h: 2 }, { l: 12500, t: 0, r: 12500, b: 0 }],
+    [{ type: 'crop', x: 0, y: 0, w: 3, h: 1 }, { l: 0, t: 0, r: -50000, b: 0 }],
+    [{ type: 'crop', y: 0.75, w: 1, h: 0.5 }, { l: 0, t: 75000, r: 50000, b: -25000 }],
+    [{ type: 'crop', x: 3, w: 3, h: 2 }, { l: 150000, t: 0, r: -200000, b: -100000 }],
+  ];
+  for (const [sizing] of cases) slide.addImage({ ...base, sizing });
+  assert.deepEqual((await last()).plan.slides[0].objects.slice(-cases.length).map(o => o.crop), cases.map(([, crop]) => crop));
+  // The plan crosses the real schema check in mediaFixture.build.
+  const before = JSON.stringify((await last()).plan);
+  const fail = (code, option, input) => assert.throws(() => slide.addImage({ data: png, w: 2, h: 1, ...input }), refusal(code, 'slide.addImage', option));
+  // With a 100000 EMU image each EMU is one crop unit.
+  fail('INVALID_VALUE', 'sizing', { w: 100000, sizing: { type: 'crop', w: 2147583649 } });
+  fail('INVALID_VALUE', 'sizing', { w: 100000, sizing: { type: 'crop', x: 2147483648, w: 100000 } });
+  fail('INVALID_VALUE', 'sizing.type', { sizing: { type: 'zoom' } });
+  fail('INVALID_VALUE', 'sizing.w', { sizing: { type: 'cover', w: 'x' } });
+  fail('INVALID_VALUE', 'sizing.x', { sizing: { type: 'crop', x: -1, w: 1, h: 1 } });
+  fail('UNSUPPORTED_OPTION', 'sizing.z', { sizing: { type: 'cover', z: 1 } });
+  fail('INVALID_VALUE', 'sizing', { sizing: [] });
+  // Opposite edges reaching 100000 are refused at call time (a 1 x 1 inch image in a 1 EMU box).
+  fail('INVALID_VALUE', 'sizing', { w: 1, h: 1, sizing: { type: 'cover', w: 1e-6, h: 1 } });
+  fail('INVALID_VALUE', 'rounding', { rounding: 'yes' });
+  assert.equal(JSON.stringify((await last()).plan), before);
+});
+
+// PR #903 M2: Math.round(1e5 * (l / w)), not Math.round(1e5 * l / w).
+test('addImage crop rounds like upstream', async () => {
+  const { pres, last } = mediaFixture();
+  pres.addSlide().addImage({ data: png, w: 3.2, h: 1, sizing: { type: 'crop', x: 0.23, y: 0, w: 1, h: 1 } });
+  assert.equal((await last()).plan.slides[0].objects[0].crop.l, 7187);
+});
+
+// src/gen-objects.ts:419-433,462-486; src/gen-media.ts:136-190; src/core-enums.ts:767.
+test('addImage svg records the svg and its PNG fallback', async () => {
+  const { pres, last } = mediaFixture();
+  const slide = pres.addSlide();
+  slide.addImage({ data: svg, x: 1, y: 1, w: 2, h: 2, altText: 'Vector', rounding: true, sizing: { type: 'cover', w: 1, h: 1 } });
+  slide.addImage({ data: svg });
+  slide.addImage({ data: png });
+  const { plan, media } = await last();
+  const [first, second, third] = plan.slides[0].objects;
+  const bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
+  // One svg item and one fallback per distinct svg; no upstream-style duplicate of the PNG.
+  assert.deepEqual(plan.media, [
+    { kind: 'svg', len: bytes.length }, { kind: 'png', len: IMG_BROKEN.length }, { kind: 'png', len: Buffer.from(PNG, 'base64').length },
+  ]);
+  assert.deepEqual([first.svg, first.media, second.svg, second.media, third.svg, third.media], [0, 1, 0, 1, undefined, 2]);
+  assert.equal(first.rounding, true);
+  assert.deepEqual(Buffer.from(media), Buffer.concat([bytes, IMG_BROKEN, Buffer.from(PNG, 'base64')]));
+  // The fixed upstream PNG: 100 x 119.
+  assert.deepEqual([...IMG_BROKEN.slice(0, 8)], [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+  assert.deepEqual([new DataView(IMG_BROKEN.buffer).getUint32(16), new DataView(IMG_BROKEN.buffer).getUint32(20)], [100, 119]);
+  // path form: the extension decides (src/gen-objects.ts:407-417).
+  const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-svg-'));
+  try {
+    const file = join(dir, 'a.SVG');
+    await writeFile(file, bytes);
+    const again = mediaFixture();
+    again.pres.addSlide().addImage({ path: file });
+    const call = await again.last();
+    assert.deepEqual(call.plan.media.map(m => m.kind), ['svg', 'png']);
+    assert.equal(call.plan.slides[0].objects[0].altText, file);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('addImage svg is rasterized only after the build accepted it, and only with a DOM', async t => {
+  const rendered = [];
+  globalThis.Image = class {
+    width = 10; height = 20;
+    set src(value) { rendered.push(value); queueMicrotask(() => this.onload()); }
+  };
+  globalThis.document = { createElement: () => ({ getContext: () => ({ drawImage() {} }), toDataURL: type => (rendered.push(type), 'data:image/png;base64,' + PNG) }) };
+  t.after(() => { delete globalThis.Image; delete globalThis.document; });
+  const calls = [];
+  let refuse = false;
+  const PptxGenJS = createPptxGenJS({
+    blankDeckInfo,
+    build(base, json, compressed, media) {
+      calls.push({ plan: JSON.parse(json), media });
+      if (refuse) throw Object.assign(new Error('refused'), { code: 'UnsupportedImage', path: '/slides/0/objects/0/svg' });
+      return Uint8Array.of(1);
+    },
+  }, () => new Date(0));
+  const pres = new PptxGenJS();
+  pres.addSlide().addImage({ data: svg });
+  // Rust refuses first: nothing is rendered, and there is no second build.
+  refuse = true;
+  await assert.rejects(pres.write('uint8array'), e => e.code === 'BUILD' && e.rustCode === 'UnsupportedImage');
+  assert.equal(rendered.length, 0);
+  assert.equal(calls.length, 1);
+  // Accepted: the second build carries the rendered PNG in place of IMG_BROKEN.
+  refuse = false;
+  calls.length = 0;
+  await pres.write('uint8array');
+  assert.equal(calls.length, 2);
+  assert.ok(rendered[0].startsWith('data:image/svg+xml;base64,'));
+  assert.deepEqual(calls[0].plan.media[1], { kind: 'png', len: IMG_BROKEN.length });
+  assert.deepEqual(calls[1].plan.media[1], { kind: 'png', len: Buffer.from(PNG, 'base64').length });
+  assert.deepEqual(Buffer.from(calls[1].media).subarray(-Buffer.from(PNG, 'base64').length), Buffer.from(PNG, 'base64'));
+});
+
+test('addImage svg fallback rejects zero dimensions and empty canvas output before rebuilding', async t => {
+  let width, height, canvases = 0;
+  globalThis.Image = class {
+    set src(value) { this.width = width; this.height = height; this.onload(); }
+  };
+  globalThis.document = { createElement() {
+    canvases++;
+    return { getContext: () => ({ drawImage() {} }), toDataURL: () => 'data:,' };
+  } };
+  t.after(() => { delete globalThis.Image; delete globalThis.document; });
+  for ([width, height] of [[0, 1], [1, 0], [1, 1]]) {
+    const { pres, calls } = mediaFixture();
+    pres.addSlide().addImage({ data: svg });
+    await assert.rejects(pres.write('uint8array'), { code: 'MEDIA_LOAD' });
+    assert.equal(calls.length, 1);
+    assert.equal(canvases, width * height);
+  }
+});
+
+test('addImage svg fallback build errors identify the original SVG', async t => {
+  globalThis.Image = class {
+    width = 1; height = 1;
+    set src(value) { this.onload(); }
+  };
+  globalThis.document = { createElement: () => ({
+    getContext: () => ({ drawImage() {} }), toDataURL: () => 'data:image/png;base64,' + PNG,
+  }) };
+  t.after(() => { delete globalThis.Image; delete globalThis.document; });
+  for (const [field, code] of [['kind', 'MediaKindMismatch'], ['len', 'ValueOutOfRange']]) {
+    const path = '/media/1/' + field;
+    let builds = 0;
+    const PptxGenJS = createPptxGenJS({
+      blankDeckInfo,
+      build() {
+        if (++builds === 2) throw { code, path, message: 'refused' };
+        return Uint8Array.of(1);
+      },
+    }, () => new Date(0));
+    const pres = new PptxGenJS();
+    pres.addSlide().addImage({ data: svg });
+    await assert.rejects(pres.write('uint8array'), {
+      code: 'BUILD', rustCode: code, path, source: 'data:' + svg.split(',')[1].slice(0, 32),
+    });
+  }
+});
+
+test('addImage svg keeps IMG_BROKEN without a DOM (Node)', async () => {
+  const { pres, calls, last } = mediaFixture();
+  pres.addSlide().addImage({ data: svg });
+  await last();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(Buffer.from(calls[0].media).subarray(-IMG_BROKEN.length), Buffer.from(IMG_BROKEN));
 });
 
 test('slide background image', async () => {
@@ -2248,4 +2491,128 @@ test('addText refuses non-text master slots without recording an object', async 
 test('defineSlideMaster on a loaded deck without a master raises a compat error (PR #877 m1)', async () => {
   const { pres } = await loaded(deckInfo({ masters: [] }));
   assert.throws(() => pres.defineSlideMaster({ title: 'A' }), { name: 'PptxGenJSCompatError', code: 'NOT_FOUND' });
+});
+
+test('M2 table spans, inherited style, coordinates and linked runs', async () => {
+  const t = await table([[{ text: [
+    { text: 'one', options: { bold: true, hyperlink: { slide: 2 }, breakLine: true } },
+    { text: 'two', options: { italic: true, fontSize: 18 } },
+  ], options: { colspan: 2, rowspan: 2, fill: 'accent1', valign: 'bottom', fontFace: 'Arial' } }, 'a'], ['b']],
+  { w: 6, h: 2, rowH: [0.25, 150], fill: { color: 'ABCDEF' }, valign: 'middle', align: 'justify',
+    fontSize: 14, fontFace: 'Calibri', color: '123456', margin: [1, 2, 3, 4], border: { pt: 1, color: '000000' } });
+  assert.deepEqual(t.grid, [1828800, 1828800, 1828800]);
+  assert.deepEqual(t.rowHeights, [228600, 150]);
+  assert.deepEqual([t.rect.cx, t.rect.cy], [5486400, 1828800]);
+  const [a, b] = t.rows[0].cells;
+  assert.deepEqual([a.colspan, a.rowspan, a.anchor, a.fill], [2, 2, 'b', { scheme: 'accent1' }]);
+  assert.deepEqual([b.anchor, b.fill, b.margins, b.paragraphs[0].align], ['ctr', { rgb: 'ABCDEF' }, [50800, 12700, 25400, 38100], 'just']);
+  assert.equal(b.borders.bottom.w, 12700);
+  assert.deepEqual(a.paragraphs.map(p => p.runs[0]), [
+    { text: 'one', font: 'Arial', sz: 1400, b: true, link: { slide: 2 }, u: 'sng', color: { rgb: '123456' } },
+    { text: 'two', font: 'Arial', sz: 1800, i: true, color: { rgb: '123456' } },
+  ]);
+  assert.equal(b.paragraphs[0].runs[0].font, 'Calibri');
+  const linked = await table([[{ text: 'url', options: { hyperlink: { url: 'https://example.org' },
+    border: [{ type: 'none' }, null, null, null] } }]], { colW: 9, rowH: 1 });
+  assert.deepEqual(linked.grid, [8229600]);
+  assert.deepEqual(linked.rowHeights, [914400]);
+  assert.equal(linked.rows[0].cells[0].borders.top, null);
+  assert.deepEqual(linked.rows[0].cells[0].paragraphs[0].runs[0], {
+    text: 'url', sz: 1200, u: 'sng', link: { url: 'https://example.org' },
+  });
+  const boundary = await table([['a']], { h: 100 });
+  assert.equal(boundary.rect.cy, 100);
+  assert.deepEqual(boundary.rowHeights, [91440000]);
+  assert.deepEqual((await table([['a'], ['b']], { h: 3 })).rowHeights, [1371600, 1371600]);
+});
+
+test('M2 rejects overlapping spans, missing cells and invalid defaults before recording', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  const before = await plan();
+  const span = { text: 'a', options: { rowspan: 2 } };
+  for (const [rows, opts, path] of [
+    [Array(1001).fill(['a']), {}, 'rows'],
+    [[[{ text: 'a', options: { colspan: 1001 } }]], {}, 'rows[0][0].options.colspan'],
+    [[[{ text: 'a', options: { rowspan: 1.5 } }]], {}, 'rows[0][0].options.rowspan'],
+    [[['a']], { colW: -1 }, 'colW'],
+    [[['a']], { rowH: Array(1) }, 'rowH[0]'],
+    [[['a']], { margin: [1, 2, -1, 0] }, 'margin'],
+    [[['a']], { fill: { color: 'red' } }, 'fill.color'],
+    [[['a']], { hyperlink: { slide: 0 } }, 'hyperlink.slide'],
+    [[[span]], {}, 'rows[0][0].options.rowspan'],
+    [[['a', span], [{ text: 'b', options: { colspan: 2 } }]], {}, 'rows[1][0].options.colspan'],
+    [[['a'], []], {}, 'rows[1]'],
+    [[['a']], { rowH: [1, 2] }, 'rowH'],
+    [[['a']], { rowH: -1 }, 'rowH'],
+    [[['a']], { h: 2147483648 }, 'h'],
+    [[['a']], { h: 0 }, 'h'],
+    [[['a']], { w: -1 }, 'w'],
+    [[['a']], { valign: 'left' }, 'valign'],
+  ]) assert.throws(() => slide.addTable(rows, opts), refusal('INVALID_VALUE', 'slide.addTable', path));
+  assert.throws(() => slide.addTable([[{ text: [{ text: 'a', options: { glow: true } }] }]]),
+    refusal('UNSUPPORTED_OPTION', 'slide.addTable', 'rows[0][0].text[0].options.glow'));
+  assert.deepEqual(await plan(), before);
+});
+
+test('table defaults apply to each run and explicit sizes leave the grid independent', async () => {
+  const t = await table([[{ text: [{ text: 'A' }, { text: 'B', options: { color: 'FFFFFF' } }] }]],
+    { colW: [3], w: '50%', h: '50%', fontSize: 16, bold: true, italic: true, underline: { style: 'dbl' },
+      hyperlink: { url: 'https://example.org', tooltip: 'web' }, valign: 'top' });
+  assert.deepEqual([t.rect.cx, t.rect.cy], [6096000, 3429000]);
+  assert.deepEqual(t.grid, [2743200]);
+  const cell = t.rows[0].cells[0];
+  assert.equal(cell.anchor, 't');
+  const format = { sz: 1600, b: true, i: true, u: 'dbl', link: { url: 'https://example.org', tooltip: 'web' } };
+  assert.deepEqual(cell.paragraphs[0].runs, [
+    { ...format, text: 'A' }, { ...format, text: 'B', color: { rgb: 'FFFFFF' } },
+  ]);
+});
+
+test('M2 table run paragraphs and translucent fill', async () => {
+  const t = await table([[{ text: [
+    { text: 'one', options: { align: 'right', bullet: true } },
+    { text: 'two', options: { align: 'right', bullet: { type: 'number' } } },
+    { text: 'three', options: { align: 'center' } },
+  ] }]], { fill: { color: 'accent1', transparency: 25 } });
+  const cell = t.rows[0].cells[0];
+  assert.deepEqual(cell.fill, { scheme: 'accent1', alpha: 75000 });
+  assert.deepEqual(cell.paragraphs.map(p => p.align), ['r', 'r', 'ctr']);
+  assert.equal(cell.paragraphs[0].bullet.char.char, '•');
+  assert.equal(cell.paragraphs[1].bullet.autoNum.scheme, 'arabicPeriod');
+  assert.equal(cell.paragraphs[1].indent, -342900);
+});
+
+test('M2 physical cell budget and run validation precede recording', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  const before = await plan();
+  const rows = [[{ text: '', options: { colspan: 1000, rowspan: 1000 } }], ...Array(999).fill([])];
+  assert.throws(() => slide.addTable(rows), refusal('INVALID_VALUE', 'slide.addTable', 'rows'));
+  for (const [options, key] of [[{ align: 'bad' }, 'align'], [{ bullet: { indent: -1 } }, 'bullet.indent']]) {
+    assert.throws(() => slide.addTable([[{ text: [{ text: 'x', options }] }]]),
+      refusal('INVALID_VALUE', 'slide.addTable', 'rows[0][0].text[0].options.' + key));
+  }
+  assert.deepEqual(await plan(), before);
+});
+
+test('table scheme constants and dashed defaults', async () => {
+  const { pres, plan } = fixture();
+  assert.equal(pres.colors.TEXT2, 'tx2');
+  assert.equal(pres.SchemeColor.background2, 'bg2');
+  for (let i = 1; i <= 6; i++) assert.equal(pres.colors['ACCENT' + i], 'accent' + i);
+  pres.addSlide().addTable([['Borders 2!']], {
+    border: [{ type: 'dash', color: pres.colors.ACCENT2, pt: 2 }, null, { type: 'dash', pt: 5 }, null],
+  });
+  const { borders } = (await plan()).slides[0].objects[0].rows[0].cells[0];
+  assert.deepEqual(borders.top, { w: 25400, solid: { scheme: 'accent2' }, dash: 'sysDash' });
+  assert.equal(borders.bottom.dash, 'sysDash');
+  assert.equal(borders.left, null);
+  assert.equal(borders.right, null);
+});
+
+test('M2 multiline table runs close the last paragraph', async () => {
+  const t = await table([[{ text: [{ text: 'A\nB' }, { text: 'C' }, { text: 'D' }] }]], {});
+  assert.deepEqual(t.rows[0].cells[0].paragraphs.map(p => p.runs.map(r => r.text)),
+    [['A'], ['B'], ['C', 'D']]);
 });

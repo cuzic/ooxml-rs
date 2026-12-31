@@ -36,6 +36,7 @@ extra = [
 
 print(json.dumps({
     "extra": extra,
+    "body": d.element.body.xml,
     "paragraphs": [
         {
             "style": p.style.name,

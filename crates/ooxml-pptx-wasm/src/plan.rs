@@ -72,6 +72,7 @@ type Extent = Number<0, 27_273_042_316_900>;
 type SlideSize = Number<914_400, 51_206_400>;
 type Rotation = Number<{-2_147_483_648}, 2_147_483_647>;
 type FixedAngle = Number<0, 21_599_999>;
+type CropEdge = Number<{ i32::MIN as i64 }, { i32::MAX as i64 }>;
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
@@ -98,7 +99,7 @@ pub const MAX_MEDIA: i64 = 16 * 1024 * 1024;
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
-pub enum MediaKind { Png, Jpeg, Gif }
+pub enum MediaKind { Png, Jpeg, Gif, Svg }
 
 impl MediaKind {
     /// Magic number of the declared kind (ADR-0037 §2).
@@ -107,6 +108,8 @@ impl MediaKind {
             Self::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
             Self::Jpeg => bytes.starts_with(b"\xff\xd8\xff"),
             Self::Gif => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+            // SVG has no magic number; ooxml-pptx refuses DTDs and external references at apply time.
+            Self::Svg => std::str::from_utf8(bytes).is_ok(),
         }
     }
 }
@@ -417,11 +420,28 @@ pub struct Shape {
     pub link: Option<Link>,
     pub shadow: Option<Shadow>,
     pub media: Option<usize>,
+    /// Picture only: media index of the SVG source; `media` is then its PNG fallback.
+    pub svg: Option<usize>,
+    /// Picture only: `a:srcRect` in thousandths of a percent (ADR-0037 M1 unit 12).
+    pub crop: Option<Crop>,
+    /// Picture only: clip to an ellipse (PptxGenJS `rounding`).
+    pub rounding: Option<bool>,
     pub alt_text: Option<String>,
     #[serde(default)]
     pub body: Body,
     #[serde(default)]
     pub paragraphs: Vec<Paragraph>,
+}
+
+/// Signed crop edges in thousandths of a percent. Opposite edges must total less than 100000 (checked in `validate_picture`).
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Crop {
+    pub l: CropEdge,
+    pub t: CropEdge,
+    pub r: CropEdge,
+    pub b: CropEdge,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -667,8 +687,7 @@ pub struct Run {
     pub link: Option<Link>,
 }
 
-/// A table object. The shape is the M2 one restricted to one row: M2 widens
-/// validation (several rows, spans, fills) without changing this format.
+/// Rows contain only span origins. Covered positions are implicit.
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -695,6 +714,10 @@ pub struct TableCell {
     /// Left, top, right, bottom, as `Body.insets`.
     pub margins: [Number<0, 2_147_483_647>; 4],
     pub borders: CellBorders,
+    pub colspan: Option<Number<1, 1000>>,
+    pub rowspan: Option<Number<1, 1000>>,
+    pub anchor: Option<Token<dml::TextAnchoringTypeValues>>,
+    pub fill: Option<Color>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -710,7 +733,16 @@ pub struct CellBorders {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub enum BorderDash {
+    #[serde(rename = "sysDash")]
+    SysDash,
+}
+
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BorderLine {
+    pub dash: Option<BorderDash>,
     pub w: Number<0, 20_116_800>,
     pub solid: Color,
 }
@@ -720,10 +752,21 @@ impl BorderLine {
     /// writes none), so an alpha is refused rather than dropped.
     pub fn line(&self, path: &str) -> Result<ooxml_pptx::Line> {
         let solid = format!("{path}/solid");
-        if self.solid.alpha.is_some() {
-            return Err(invalid(&solid, "alpha is unsupported in table borders"));
+        let color = self.solid.table_color(&solid)?;
+        let width = self.w.0;
+        Ok(match self.dash {
+            Some(BorderDash::SysDash) => ooxml_pptx::Line::SysDash { width, color },
+            None => ooxml_pptx::Line::Solid { width, color },
+        })
+    }
+}
+
+impl Color {
+    pub fn table_color(&self, solid: &str) -> Result<TableColor> {
+        if self.alpha.is_some() {
+            return Err(invalid(solid, "alpha is unsupported in table colors"));
         }
-        let color = match (&self.solid.rgb, self.solid.scheme) {
+        let color = match (&self.rgb, self.scheme) {
             (Some(s), None) => {
                 if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
                     return Err(invalid(&format!("{solid}/rgb"), "expected six hex digits"));
@@ -732,9 +775,9 @@ impl BorderLine {
                 TableColor::Rgb([r, g, b])
             }
             (None, Some(s)) => TableColor::Scheme(s.0.as_str().into()),
-            _ => return Err(invalid(&solid, "expected exactly one of rgb and scheme")),
+            _ => return Err(invalid(solid, "expected exactly one of rgb and scheme")),
         };
-        Ok(ooxml_pptx::Line::Solid { width: self.w.0, color })
+        Ok(color)
     }
 }
 
