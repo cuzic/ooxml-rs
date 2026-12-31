@@ -110,7 +110,8 @@ test('TOC links to the selected heading with dirty TOC and PAGEREF fields', asyn
     hyperlink: true, headingStyleRange: '1-1', stylesWithLevels: [new StyleLevel('Display Name', 3)],
   }), heading, new Paragraph({ text: 'Excluded', heading: HeadingLevel.HEADING_2 })]);
   const sdt = xml.match(/<w:sdt>[\s\S]*?<\/w:sdt>/)[0];
-  assert.ok(xml.indexOf('Before') < xml.indexOf(sdt) && xml.lastIndexOf('First') > xml.indexOf(sdt));
+  // the heading paragraph (its _Toc bookmark) comes after the SDT, not just the entry text inside it
+  assert.ok(xml.indexOf('Before') < xml.indexOf(sdt) && xml.indexOf('<w:bookmarkStart') > xml.indexOf(sdt) + sdt.length);
   assert.ok(sdt.includes('<w:alias w:val="Contents"') && sdt.includes('w:docPartGallery w:val="Table of Contents"'));
   assert.ok(sdt.includes(String.raw`TOC \h \o "1-1" \t "Display Name,3"`));
   assert.ok(sdt.includes('First') && !sdt.includes('Excluded'));
@@ -122,4 +123,27 @@ test('TOC links to the selected heading with dirty TOC and PAGEREF fields', asyn
     cachedEntries: [{ title: 'Manual', level: 2, page: 42, href: 'Book' }] })]);
   assert.ok(cached.includes('Manual') && cached.includes('>42<') && cached.includes('w:anchor="Book"'));
   assert.ok(!cached.includes('_Toc') && !cached.includes('PAGEREF'));
+});
+
+test('TOC instruction text is exact for all 16 switches and each tabLeader', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true }));
+  const body = async toc => (await readback(await Packer.toBuffer(new Document({ sections: [{ children: [toc] }] })), dir)).body;
+  const all = {
+    captionLabel: 'A', entriesFromBookmark: 'Book', captionLabelIncludingNumbers: 'C', sequenceAndPageNumbersSeparator: '-',
+    tcFieldIdentifier: 'F', hyperlink: true, tcFieldLevelRange: '1-2', pageNumbersEntryLevelsRange: '2-3',
+    headingStyleRange: '1-4', entryAndPageNumberSeparator: '/', seqFieldIdentifierForPrefix: 'S',
+    stylesWithLevels: [new StyleLevel('X', 2)], useAppliedParagraphOutlineLevel: true, preserveTabInEntries: true,
+    preserveNewLineInEntries: true, hideTabAndPageNumbersInWebView: true,
+  };
+  const xml = await body(new TableOfContents('T', all));
+  const instr = [...xml.matchAll(/<w:instrText[^>]*>([^<]*)</g)].map(m => m[1].trim());
+  assert.deepEqual(instr.filter(i => i.startsWith('TOC')),
+    [String.raw`TOC \a "A" \b "Book" \c "C" \d "-" \f "F" \h \l "1-2" \n "2-3" \o "1-4" \p "/" \s "S" \t "X,2" \u \w \x \z`]);
+  for (const [type, leader] of [['dot', 'dot'], ['hyphen', 'hyphen'], ['middleDot', 'middleDot'], ['underscore', 'underscore'], ['none', 'none']]) {
+    const x = await body(new TableOfContents('T', { cachedEntries: [{ title: 'E', level: 1, page: 1 }], tabLeader: type }));
+    assert.ok(x.includes('w:leader="' + leader + '"'), type);
+    for (const other of ['dot', 'hyphen', 'middleDot', 'underscore', 'none'].filter(o => o !== leader))
+      assert.ok(!x.includes('w:leader="' + other + '"'), type + ' vs ' + other);
+  }
 });

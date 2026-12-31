@@ -368,7 +368,25 @@ test('TOC switches and caches (src/file/table-of-contents/field-instruction.ts:5
   assert.equal(toPlan(doc, created).sections[0].blocks[0].fill, 'fromHeadings');
   entry.page = 10;
   assert.equal(block(toc).cachedEntries[0].page, 8);
-  assert.equal(block(new TableOfContents('', { cachedEntries: [] })).fill, 'cached');
+  // m2: an empty cachedEntries is absent (table-of-contents.ts:123)
+  assert.equal(block(new TableOfContents('', { cachedEntries: [] })).fill, 'fromHeadings');
+  // M1: empty-string switches are dropped, as upstream writes nothing for them
+  const dropped = block(new TableOfContents('', { captionLabel: '', headingStyleRange: '', entryAndPageNumberSeparator: '' }));
+  assert.deepEqual(dropped.switches, {});
+  // m3: values the Packer can never write are refused at construction
+  refused(() => new TableOfContents('', { beginDirty: false }), 'UNSUPPORTED_OPTION', 'beginDirty');
+  for (const v of [' ', 'a"b', 'a\\b', 'a\nb']) {
+    assert.throws(() => new TableOfContents('', { entryAndPageNumberSeparator: v }), { code: 'INVALID_VALUE', option: 'entryAndPageNumberSeparator' });
+    assert.throws(() => new StyleLevel(v, 1), { code: 'INVALID_VALUE' });
+  }
+  // href is read only with hyperlink (upstream); a bad name is refused only then
+  const bad = { title: 't', level: 1, href: 'bad name' };
+  assert.equal(block(new TableOfContents('', { cachedEntries: [bad] })).cachedEntries[0].href, undefined);
+  assert.throws(() => new TableOfContents('', { hyperlink: true, cachedEntries: [bad] }), { code: 'INVALID_VALUE' });
+  // m4: a non-enumerable own key is not copied away
+  const hidden = { styleName: 'S', level: 1 };
+  Object.defineProperty(hidden, 'x', { value: 1, enumerable: false });
+  assert.throws(() => new TableOfContents('', { stylesWithLevels: [hidden] }), { code: 'UNSUPPORTED_OPTION', option: 'stylesWithLevels[0].x' });
   for (const [input, option] of [
     [{ contentChildren: [] }, 'contentChildren'], [{ cachedEntries: [{ x: 1 }] }, 'cachedEntries[0].x'],
     [{ stylesWithLevels: [{ x: 1 }] }, 'stylesWithLevels[0].x'],

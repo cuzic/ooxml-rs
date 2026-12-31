@@ -277,10 +277,15 @@ export function toPlan(doc, created, base = null) {
 
 // src/file/table-of-contents/table-of-contents-properties.ts:20-29
 const tocLevel = (v, api, key) => check(Number.isInteger(v) && v >= 1 && v <= 9, api, key, v);
+// Field arguments the Packer cannot quote (ooxml-docx insert_field.rs quote) are refused here, not at Packer time.
+const unquotable = v => !v.trim() || /["\u201C-\u201F\uFF02\\\p{Cc}]/u.test(v);
 export function styleLevel(styleName, level, api = 'StyleLevel', prefix = '') {
-  check(typeof styleName === 'string' && styleName.length && !styleName.includes(','), api, prefix + 'styleName', styleName);
+  check(typeof styleName === 'string' && styleName.length && !styleName.includes(',') && !unquotable(styleName), api, prefix + 'styleName', styleName);
   return { styleName, level: tocLevel(level, api, prefix + 'level') };
 }
+
+const ownCopy = item => (item && typeof item === 'object' && !Array.isArray(item)
+  ? Object.create(null, Object.getOwnPropertyDescriptors(item)) : item);
 
 // src/file/table-of-contents/table-of-contents.ts:75-113, 157-176.
 // ADR-0038 §1b treats an explicitly supplied empty cache as authoritative too.
@@ -290,7 +295,12 @@ export function tableOfContents(alias = 'Table of Contents', input = {}) {
   check(typeof alias === 'string', api, 'alias', alias);
   const block = { kind: 'toc', alias, switches, fill: 'fromHeadings',
     tabLeader: enumValue('LeaderType', tabLeader, api, 'tabLeader') };
-  if (beginDirty !== undefined) block.beginDirty = check(typeof beginDirty === 'boolean', api, 'beginDirty', beginDirty);
+  if (beginDirty !== undefined) {
+    check(typeof beginDirty === 'boolean', api, 'beginDirty', beginDirty);
+    // A clean field needs settings.updateFields, which M1 cannot pass (G10 StaleFieldRisk).
+    if (!beginDirty) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'beginDirty', beginDirty);
+    block.beginDirty = beginDirty;
+  }
 
   // src/file/table-of-contents/field-instruction.ts:55-103. Pass styleName verbatim for \t.
   for (const [key, value] of Object.entries(switches)) {
@@ -298,7 +308,8 @@ export function tableOfContents(alias = 'Table of Contents', input = {}) {
       check(Array.isArray(value), api, key, value);
       switches[key] = Array.from(value, (item, i) => {
         const prefix = key + '[' + i + '].';
-        const o = options(api, { ...item }, 'StyleLevel', prefix);
+        // own keys of every kind are checked (a spread would drop non-enumerable ones)
+        const o = options(api, ownCopy(item), 'StyleLevel', prefix);
         return styleLevel(o.styleName, o.level, api, prefix);
       });
     } else if (['hyperlink', 'useAppliedParagraphOutlineLevel', 'preserveTabInEntries',
@@ -308,10 +319,12 @@ export function tableOfContents(alias = 'Table of Contents', input = {}) {
       text(value, api, key);
       if (!value) delete switches[key];
       else if (key.endsWith('Range')) check(/^[1-9]-[1-9]$/.test(value) && value[0] <= value[2], api, key, value);
+      else check(!unquotable(value), api, key, value);
     }
   }
   // src/file/table-of-contents/table-of-contents.ts:115-146, 217-242
-  if (cachedEntries !== undefined) {
+  // m2: upstream treats an empty array as absent (table-of-contents.ts:123)
+  if (cachedEntries !== undefined && !(Array.isArray(cachedEntries) && cachedEntries.length === 0)) {
     check(Array.isArray(cachedEntries), api, 'cachedEntries', cachedEntries);
     block.fill = 'cached';
     block.cachedEntries = Array.from(cachedEntries, (item, i) => {
@@ -320,6 +333,9 @@ export function tableOfContents(alias = 'Table of Contents', input = {}) {
       check(typeof entry.title === 'string', api, prefix + 'title', entry.title);
       tocLevel(entry.level, api, prefix + 'level');
       text(entry.href, api, prefix + 'href');
+      // upstream reads href only for hyperlinks; G10 requires a bookmark name (ADR-0011 syntax)
+      if (!switches.hyperlink) delete entry.href;
+      else if (entry.href !== undefined) check(/^\p{L}[\p{L}\p{N}_]{0,39}$/u.test(entry.href), api, prefix + 'href', entry.href);
       const page = entry.page;
       if (page !== undefined) check(Number.isInteger(page) && page >= 0 && page <= 0xffffffff, api, prefix + 'page', page);
       return { ...entry };
