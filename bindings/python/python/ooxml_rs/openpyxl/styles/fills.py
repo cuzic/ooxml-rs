@@ -37,9 +37,8 @@ class PatternFill(Fill):
                   for k in ("_fgColor", "_bgColor") if k != "_bgColor" or self._bgColor != _SYSTEM_BG}
         colors.setdefault("_bgColor", None)  # the native writes the system background itself (what a read gives back)
         if self.patternType is None:
-            if any(colors.values()):  # upstream writes colour elements without a pattern; the native cannot
-                raise unsupported("PatternFill colours without a patternType")
-            return dict(pattern="none")
+            # upstream writes colour elements without a patternType; so does the native for pattern "none" with colours
+            return dict(pattern="none", fg=colors["_fgColor"], bg=None if self._bgColor == _DEFAULT else self._bgColor.native())
         return dict(pattern=self.patternType, fg=colors["_fgColor"], bg=colors["_bgColor"])
 
 
