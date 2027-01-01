@@ -33,6 +33,11 @@ cargo xtask codegen --check
   ```sh
   OOXML_FULL_ORACLES=1 tools/heavy.sh cargo test -p ooxml-xlsx-oracles journal::bisim::
   ```
+
+  `OOXML_FULL_ORACLES=1` で回すときは、テストのスレッド数を絞り（`-- --test-threads=2`）、
+  `systemd-run --user --scope -p MemoryMax=6G -p MemorySwapMax=0` のようにメモリ上限を付ける。
+  1 テストで数百 MB 使うものがあり、コア数ぶんの並列で他のセッションのメモリを圧迫しうる。
+  オラクルが読む範囲は used range に比例させる（セルが最終行にあっても、全行を `Vec` に溜めない）。
 - PR の **CI** では変更に関係するジョブだけを回し、`cargo test` は変更クレートとその逆依存に絞る。
   共通基盤の変更や影響範囲が不明な場合は workspace 全体をテストし、文書だけなら上記のテストを省略する。
   clippy と codegen のチェックは毎 PR 全範囲で回す。対象のチェックはすべて通すこと。

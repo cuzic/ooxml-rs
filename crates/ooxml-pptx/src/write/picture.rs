@@ -246,13 +246,13 @@ pub(crate) fn ensure_image_media(
 }
 
 /// Fractions trimmed from each edge in thousandths of a percent.
-/// Opposite edges must total less than 100_000.
+/// Negative edges extend the image bounds. Opposite edges must total less than 100_000.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PictureCrop {
-    pub left: u32,
-    pub top: u32,
-    pub right: u32,
-    pub bottom: u32,
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
 }
 
 /// Outline used to clip a picture.

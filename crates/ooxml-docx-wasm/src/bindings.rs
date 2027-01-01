@@ -11,6 +11,6 @@ pub fn inspect(bytes: &[u8]) -> Result<String, JsValue> {
 }
 
 #[wasm_bindgen]
-pub fn build(base: Option<Vec<u8>>, plan: &str) -> Result<Vec<u8>, JsValue> {
-    crate::build(base.as_deref(), plan).map_err(failure)
+pub fn build(base: Option<Vec<u8>>, plan: &str, media: &[u8]) -> Result<Vec<u8>, JsValue> {
+    crate::build_media(base.as_deref(), plan, media).map_err(failure)
 }

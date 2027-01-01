@@ -57,3 +57,4 @@ cc a39d66e2a2067811adbcc76307a5afe044b4b84254b49d0756254c579e46fec5 # shrinks to
 cc c09fad765ad802bc61357679fe7dfbd7d67be2415d1761d22d0cfe941f57e1c5 # shrinks to case = Case { fx: Position, ops: [TwoHalf(Hot(0), 0), Barrier(NamedStyle(0))], fault: None }
 cc 570d7e9a7914a1fa1d86d3052b25a0519b9bbed6c71ddab48c023c0e1c0bd139 # shrinks to case = Case { fx: Oracle("A1:C5"), ops: [SheetOp(SheetG { kind: 3, which: 0, name: 0 }), Style(Hot(0), Font(false)), Barrier(NamedStyle(0))], fault: None }
 cc 867bedf9bbac5fa81a740e533694ac3583c9a30cd929f61f6514de1353e3bfd6 # shrinks to case = Case { fx: Oracle("A1:C5"), ops: [TwoHalf(Hot(2), 0), Content(Earlier(0), Lit(Array("SUM(B1:C2)", 0, 1))), Content(Hot(0), Revert)], fault: None }
+cc ea6535a181975e872bbc7289163806e6dd5da7f326b562e474b5ce5222c86eda

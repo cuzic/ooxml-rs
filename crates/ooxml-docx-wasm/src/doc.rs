@@ -2,7 +2,7 @@
 //! ooxml-docx's public API, the package out. Nothing outlives the call.
 use std::{collections::BTreeSet, sync::Arc};
 
-use crate::plan::{self, Result, error};
+use crate::plan::{self, Item, Plan, Result, error};
 use ooxml_docx::{self as docx, Container, Document, HeaderFooterType, ParaRef, RunPosition, StoryKind, StyleKind};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -11,7 +11,11 @@ use sha2::{Digest, Sha256};
 static BLANK: &[u8] = include_bytes!("../blank/blank.docx");
 
 fn at<T>(result: docx::Result<T>, path: &str) -> Result<T> {
-    result.map_err(|e| error(e.kind(), path, e.to_string()))
+    result.map_err(|e| {
+        // ADR-0038 §4: a bookmark name the document already has.
+        let kind = if e.kind() == "DuplicateBookmarkName" { "BookmarkExists" } else { e.kind() };
+        error(kind, path, e.to_string())
+    })
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -162,50 +166,297 @@ pub fn inspect(bytes: &[u8]) -> Result<DocInfo> {
     Ok(facts(&doc, digest(bytes)))
 }
 
-struct Item {
+/// Everything that can be refused without opening the document.
+struct Prepared<'p> {
+    /// Set for a body with a table: every block of every section, as a tree.
+    nodes: Option<Vec<Node<'p>>>,
+    tocs: Vec<(usize, String, docx::TocSpec)>,
+    sections: Vec<SectionPrep>,
+    paragraphs: Vec<Prepare<'p>>,
+    /// Offsets in `paragraphs` of the last paragraph of each section but the last (a body without a table).
+    ends: Vec<usize>,
+}
+
+struct SectionPrep {
+    format: docx::SectionFormat,
+    stories: Vec<StoryPrep>,
+}
+
+struct StoryPrep {
+    header: bool,
+    kind: HeaderFooterType,
     path: String,
-    paragraph: docx::NewParagraph,
-    fields: Vec<(usize, plan::PageField)>,
+    paragraphs: Vec<StoryParagraph>,
 }
 
-fn prepare(blocks: &[plan::Block], root: &str) -> Result<Vec<Item>> {
-    blocks.iter().enumerate().map(|(i, plan::Block::Paragraph(p))| {
-        let path = format!("{root}/blocks/{i}");
-        let paragraph = p.new_paragraph(&path)?;
-        let fields = p.inlines.iter().enumerate().filter_map(|(i, inline)| match inline {
-            plan::Inline::Field(f) => Some((i, f.field)),
-            _ => None,
-        }).collect();
-        Ok(Item { path, paragraph, fields })
-    }).collect()
+struct StoryParagraph {
+    path: String,
+    style: Option<String>,
+    new: docx::NewParagraph,
+    pages: Vec<(usize, docx::FieldSpec, String)>,
 }
 
-/// Apply a version 1 plan to `base` (or the blank base) and return the package.
-pub fn build(base: Option<&[u8]>, plan_text: &str) -> Result<Vec<u8>> {
-    build_with(base, plan_text, true)
-}
+/// A page field's anchor run (by run index in its paragraph), its field and its path.
+type PageRun = (ParaRef, usize, docx::FieldSpec, String);
 
-/// `batch: false` takes the one-by-one reference path (what the tests compare against).
-fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u8>> {
-    let plan = plan::parse(plan_text)?;
-    match (base, &plan.base) {
-        (None, None) => {}
-        (Some(bytes), Some(b)) if digest(bytes) == b.sha256 => {}
-        _ => return Err(error("BaseMismatch", "/base", "the plan was made for a different base")),
+/// A paragraph: its path, its style (set separately so a bad id names `/style`), the paragraph, its
+/// items when it has a hyperlink, field or bookmark, and its plan paragraph (`None` for the empty
+/// paragraph that ends a section).
+type Prepare<'p> = (String, Option<String>, docx::NewParagraph, Option<Vec<Item>>, Option<&'p plan::Paragraph>);
+
+fn item_path(item: &Item) -> &str {
+    match item {
+        Item::Run(_, path) | Item::Hyperlink { path, .. } | Item::Field { path, .. } | Item::Page { path, .. }
+        | Item::Open { path, .. } | Item::Image { path, .. } => path,
+        Item::Close => unreachable!("a close follows its open"),
     }
+}
+
+/// The headers and footers of a section. Only paragraphs of runs, breaks, tabs and page fields:
+/// a table, TOC, list, hyperlink, bookmark, image, pageRef or seq is refused (known difference).
+fn stories(section: &plan::Section, path: &str) -> Result<Vec<StoryPrep>> {
+    let mut out = Vec::new();
+    for (name, header, stories) in [("headers", true, &section.headers), ("footers", false, &section.footers)] {
+        let Some(stories) = stories else { continue };
+        for (key, kind, story) in [
+            ("default", HeaderFooterType::Default, &stories.default),
+            ("first", HeaderFooterType::First, &stories.first),
+            ("even", HeaderFooterType::Even, &stories.even),
+        ] {
+            let Some(story) = story else { continue };
+            let root = format!("{path}/{name}/{key}");
+            let mut names = std::collections::HashSet::new();
+            let mut paragraphs = Vec::with_capacity(story.blocks.len());
+            for (i, block) in story.blocks.iter().enumerate() {
+                let path = format!("{root}/blocks/{i}");
+                let plan::Block::Paragraph(p) = block else {
+                    return Err(error("UnsupportedInUnit", &path, "only paragraphs in a header or footer in this unit"));
+                };
+                if p.p_pr.as_ref().is_some_and(|p| p.numbering.is_some()) {
+                    return Err(error("UnsupportedInUnit", &format!("{path}/pPr/numbering"), "a list in a header or footer"));
+                }
+                let (mut new, items) = p.new_paragraph(&path, &mut names)?;
+                let mut pages = Vec::new();
+                if let Some(items) = items {
+                    let mut runs = Vec::with_capacity(items.len());
+                    for item in items {
+                        match item {
+                            Item::Run(run, _) => runs.push(run),
+                            // An anchor run, emptied when its field goes in (`write_pages`).
+                            Item::Page { path, spec, format } => {
+                                pages.push((runs.len(), spec, path));
+                                runs.push(docx::NewRun { pieces: vec![docx::RunPiece::Text(" ".into())], format, ..Default::default() });
+                            }
+                            other => return Err(error("UnsupportedInUnit", item_path(&other), "not supported in a header or footer in this unit")),
+                        }
+                    }
+                    new.runs = runs;
+                }
+                let style = new.style.take();
+                paragraphs.push(StoryParagraph { path, style, new, pages });
+            }
+            out.push(StoryPrep { header, kind, path: root, paragraphs });
+        }
+    }
+    Ok(out)
+}
+
+fn prepare(plan: &Plan) -> Result<Prepared<'_>> {
     if !plan::valid_timestamp(&plan.created) {
         return Err(error("InvalidPlan", "/created", "expected YYYY-MM-DDTHH:MM:SSZ"));
     }
     if plan.sections.is_empty() {
         return Err(error("InvalidPlan", "/sections", "expected at least one section"));
     }
+    let mut sections = Vec::with_capacity(plan.sections.len());
+    for (i, section) in plan.sections.iter().enumerate() {
+        let path = format!("/sections/{i}");
+        sections.push(SectionPrep { format: section.format(&path)?, stories: stories(section, &path)? });
+    }
+    let last = plan.sections.len() - 1;
+    let mut tocs = Vec::new();
+    let mut paragraphs = Vec::new();
+    let mut ends = Vec::new();
+    let mut names = std::collections::HashSet::new();
+    let table = plan.sections.iter().flat_map(|s| &s.blocks).any(|b| matches!(b, plan::Block::Table(_)));
+    if table {
+        let mut all = Vec::new();
+        for (i, section) in plan.sections.iter().enumerate() {
+            let mut body = nodes(&section.blocks, &format!("/sections/{i}/blocks"), plan.base.is_some(), &mut names, true)?;
+            // A section break needs a paragraph to hold it; a section that ends in a table or TOC, or is empty, gets one
+            // (upstream adds one the same way).
+            let ends_in_paragraph = matches!(body.last(), Some(Node::Para { .. }));
+            if i < last && !ends_in_paragraph {
+                body.push(Node::Para { path: format!("/sections/{i}"), style: None, new: docx::NewParagraph::default(), items: None, src: None, ends: false });
+            }
+            if i == last && last > 0 && !section.blocks.iter().any(|b| matches!(b, plan::Block::Paragraph(_) | plan::Block::Table(_))) {
+                body.push(Node::Para { path: format!("/sections/{i}"), style: None, new: docx::NewParagraph::default(), items: None, src: None, ends: false });
+            }
+            if i < last && let Some(Node::Para { ends, .. }) = body.last_mut() {
+                *ends = true;
+            }
+            all.extend(body);
+        }
+        return Ok(Prepared { sections, paragraphs, tocs, ends, nodes: Some(all) });
+    }
+    for (si, section) in plan.sections.iter().enumerate() {
+        for (i, block) in section.blocks.iter().enumerate() {
+            let path = format!("/sections/{si}/blocks/{i}");
+            let p = match block {
+                plan::Block::Paragraph(p) => p,
+                plan::Block::Table(_) => unreachable!("handled above"),
+                plan::Block::Toc(t) => {
+                    tocs.push((paragraphs.len(), path.clone(), t.spec(plan.base.is_some(), &path)?));
+                    continue;
+                }
+            };
+            let (mut new, items) = p.new_paragraph(&path, &mut names)?;
+            // The style goes through set_paragraph_style so a bad id names `/style`.
+            let style = new.style.take();
+            paragraphs.push((path, style, new, items, Some(&**p)));
+        }
+        let ends_in_paragraph = matches!(section.blocks.last(), Some(plan::Block::Paragraph(_)));
+        let lacks_paragraph = !section.blocks.iter().any(|b| matches!(b, plan::Block::Paragraph(_)));
+        if (si < last && !ends_in_paragraph) || (si == last && last > 0 && lacks_paragraph) {
+            paragraphs.push((format!("/sections/{si}"), None, docx::NewParagraph::default(), None, None));
+        }
+        if si < last {
+            ends.push(paragraphs.len() - 1);
+        }
+    }
+    Ok(Prepared { sections, paragraphs, tocs, ends, nodes: None })
+}
+
+/// Apply a version 1 plan to `base` (or the blank base) and return the package.
+pub fn build(base: Option<&[u8]>, plan_text: &str) -> Result<Vec<u8>> {
+    build_media(base, plan_text, &[])
+}
+
+/// [`build`] for a plan with `media`: their bytes, back to back in the order of the plan's list.
+pub fn build_media(base: Option<&[u8]>, plan_text: &str, media: &[u8]) -> Result<Vec<u8>> {
+    build_with(base, plan_text, media, true)
+}
+
+/// The plan's media, cut out of the buffer that follows the plan.
+fn split_media<'a>(plan: &Plan, media: &'a [u8]) -> Result<Vec<&'a [u8]>> {
+    let total: i64 = plan.media.iter().map(|m| m.len.0).sum();
+    if total > plan::MAX_MEDIA_BYTES {
+        return Err(error("PlanTooLarge", "/media", "media exceed 64 MiB"));
+    }
+    if usize::try_from(total).ok() != Some(media.len()) {
+        return Err(error("InvalidPlan", "/media", "the lengths do not add up to the media buffer"));
+    }
+    let mut rest = media;
+    Ok(plan.media.iter().map(|m| { let (head, tail) = rest.split_at(m.len.0 as usize); rest = tail; head }).collect())
+}
+
+/// Every image refers to media that is there and is of the type it names.
+fn check_images(prepared: &Prepared, media: &[&[u8]]) -> Result<()> {
+    let mut items: Vec<&Item> = prepared.paragraphs.iter().filter_map(|p| p.3.as_ref()).flatten().collect();
+    if let Some(nodes) = &prepared.nodes {
+        tree_items(nodes, &mut items);
+    }
+    for item in items {
+        let Item::Image { path, image } = item else { continue };
+        let Some(bytes) = media.get(image.media.0 as usize) else {
+            return Err(error("DanglingReference", &format!("{path}/media"), "no such media"));
+        };
+        if !image.r#type.matches(bytes) {
+            return Err(error("MediaKindMismatch", &format!("{path}/type"), "the media bytes are not of the given type"));
+        }
+    }
+    Ok(())
+}
+
+fn apply_styles(doc: &mut Document, styles: &plan::Styles) -> Result<()> {
+    if let Some(d) = &styles.doc_defaults {
+        let path = "/styles/docDefaults";
+        let (run, para) = plan::formats(d.r_pr.as_ref(), d.p_pr.as_ref(), path)?;
+        at(doc.replace_doc_defaults(&run, &para), path)?;
+    }
+    let mut ids = BTreeSet::new();
+    for (i, id) in styles.remove.iter().enumerate() {
+        let path = format!("/styles/remove/{i}");
+        let Some(level) = id.strip_prefix("TOC").filter(|n| matches!(n.as_bytes(), [b'1'..=b'9'])) else {
+            return Err(error("InvalidPlan", &path, "only blank TOC styles may be removed"));
+        };
+        let name = format!("toc {level}");
+        if !styles.add.iter().chain(&styles.replace).any(|s| matches!(s.kind, plan::StyleType::Paragraph)
+            && s.id != *id && s.name.eq_ignore_ascii_case(&name)) {
+            return Err(error("InvalidPlan", &path, "missing replacement TOC paragraph style"));
+        }
+        if !ids.insert(id) {
+            return Err(error("InvalidPlan", &path, "duplicate style operation"));
+        }
+        at(doc.remove_style(id), &path)?;
+    }
+
+    // Reserve all ids before resolving forward references and reciprocal links.
+    // Clear replaced definitions first so even swaps of names or parents are safe.
+    let mut names: BTreeSet<_> = doc.styles().filter_map(|s| s.name.map(str::to_lowercase)).collect();
+    names.extend(styles.replace.iter().chain(&styles.add).map(|s| s.name.to_lowercase()));
+    let mut serial = 0;
+    let mut definitions = Vec::new();
+    for (op, entries) in [("replace", &styles.replace), ("add", &styles.add)] {
+        for (i, style) in entries.iter().enumerate() {
+            let path = format!("/styles/{op}/{i}");
+            if !ids.insert(&style.id) {
+                return Err(error("InvalidPlan", &format!("{path}/id"), "duplicate style operation"));
+            }
+            let spec = style.spec(&path)?;
+            let temporary = loop {
+                serial += 1;
+                let name = format!("reserved-{serial}");
+                if !names.contains(&name) { break name; }
+            };
+            let shell = docx::StyleSpec {
+                name: &temporary, based_on: None, next: None, link: None,
+                run: Default::default(), paragraph: Default::default(), ..spec
+            };
+            if op == "replace" {
+                at(doc.replace_style(&style.id, &shell), &path)?;
+            } else if spec.name.to_ascii_lowercase().strip_prefix("toc ")
+                .is_some_and(|n| styles.remove.contains(&format!("TOC{n}"))) {
+                at(doc.add_builtin_style(&docx::StyleSpec { name: spec.name, ..shell }), &path)?;
+            } else {
+                at(doc.add_style(&shell), &path)?;
+            }
+            definitions.push((&style.id, spec, path));
+        }
+    }
+    for (id, spec, path) in definitions {
+        if let Err(e) = doc.replace_style(id, &spec) {
+            if e.kind() == "DuplicateStyleName" {
+                return Err(error("DUPLICATE_STYLE_NAME", &format!("{path}/name"), e.to_string()));
+            }
+            return Err(error(e.kind(), &path, e.to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// `batch: false` takes the one-by-one reference path (what the tests compare against).
+fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -> Result<Vec<u8>> {
+    let plan = plan::parse(plan_text)?;
+    match (base, &plan.base) {
+        (None, None) => {}
+        (Some(bytes), Some(b)) if digest(bytes) == b.sha256 => {}
+        _ => return Err(error("BaseMismatch", "/base", "the plan was made for a different base")),
+    }
+    if base.is_some() && plan.styles.is_some() {
+        return Err(error("UnsupportedInUnit", "/styles", "styles require a blank document"));
+    }
+    let media = split_media(&plan, media)?;
+    let mut prepared = prepare(&plan)?;
+    check_images(&prepared, &media)?;
     let mut doc = at(Document::from_bytes(Arc::<[u8]>::from(base.unwrap_or(BLANK))), "/base")?;
+    if let Some(styles) = &plan.styles {
+        apply_styles(&mut doc, styles)?;
+    }
     // shortcut: section settings reach only a one-section base (format_section(0) would rewrite
     // the first of several); Document.load applies its own base boundary in du13.
-    let section = &plan.sections[0];
-    let needs_section = plan.sections.len() > 1 || section.page.is_some() || section.kind.is_some()
-        || section.title_page.is_some() || section.columns.is_some() || section.page_numbers.is_some()
-        || section.headers.is_some() || section.footers.is_some();
+    let needs_section = plan.sections.len() > 1 || plan.sections.iter().any(|s| s.page.is_some() || s.kind.is_some()
+        || s.title_page.is_some() || s.columns.is_some() || s.page_numbers.is_some() || s.headers.is_some() || s.footers.is_some());
     if needs_section {
         if doc.section_count() > 1 {
             return Err(error("UnsupportedInUnit", "/sections/0", "section settings on a base with several sections"));
@@ -221,6 +472,16 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
         }
     }
 
+    let nums = write_numbering(&mut doc, &plan)?;
+    // Resolved before any paragraph is written; the batch writes each `numPr` with its paragraph.
+    set_lists(&mut prepared, &plan, &nums)?;
+    // G11: the setting goes in before any edit, so a base with fields passes the stale-field gate.
+    if plan.settings.as_ref().and_then(|s| s.update_fields) == Some(true) {
+        at(doc.enable_update_fields_on_open(), "/settings/updateFields")?;
+    }
+    if let Some(on) = plan.settings.as_ref().and_then(|s| s.even_and_odd_headers) {
+        at(doc.set_even_and_odd_headers(on), "/settings/evenAndOddHeaders")?;
+    }
     let assigned = plan.props.assigned();
     for (key, value) in &assigned {
         at(doc.set_core_text_property(key, value), &format!("/props/{}", key))?;
@@ -233,124 +494,702 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     if base.is_none() || !assigned.is_empty() {
         at(doc.set_core_text_property("modified", &plan.created), "/created")?;
     }
-    if let Some(on) = plan.settings.and_then(|s| s.even_and_odd_headers) {
-        at(doc.set_even_and_odd_headers(on), "/settings/evenAndOddHeaders")?;
-    }
-    // Split before formatting: a break copies the trailing section's properties.
-    // Structure edits reject neighbours containing fields. Keep the anchor runs
-    // until every section break and section format is in place.
-    let mut pending = Vec::new();
-    let mut ends = Vec::new();
-    for (i, section) in plan.sections.iter().enumerate() {
-        let path = format!("/sections/{i}");
-        let items = prepare(&section.blocks, &path)?;
-        if items.is_empty() && plan.sections.len() > 1 {
-            at(doc.append_paragraph(""), &path)?;
-        } else {
-            append(&mut doc, items, batch, &mut pending)?;
-        }
-        if i + 1 < plan.sections.len() {
-            ends.push(ParaRef::new(docx::StoryIndex::MAIN, doc.paragraph_count() - 1));
-        }
-    }
-    for (i, end) in ends.into_iter().enumerate() {
-        at(doc.insert_section_break(end, docx::SectionBreak::NextPage), &format!("/sections/{}", i + 1))?;
-    }
-    if needs_section {
-        for (i, section) in plan.sections.iter().enumerate() {
-            let path = format!("/sections/{i}");
-            at(doc.format_section(i, &section.format(&path)?), &path)?;
-            for (name, stories) in [("headers", &section.headers), ("footers", &section.footers)] {
-                let Some(stories) = stories else { continue };
-                for (key, kind, story) in [
-                    ("default", HeaderFooterType::Default, &stories.default),
-                    ("first", HeaderFooterType::First, &stories.first),
-                    ("even", HeaderFooterType::Even, &stories.even),
-                ] {
-                    let Some(story) = story else { continue };
-                    let root = format!("{path}/{name}/{key}");
-                    let id = at(if name == "headers" { doc.add_header(i, kind) } else { doc.add_footer(i, kind) }, &root)?;
-                    let items = prepare(&story.blocks, &root)?;
-                    // The new story already has one paragraph. Allocate the rest
-                    // before any field can make its predecessor unusable.
-                    let mut refs = vec![ParaRef::new(id, 0)];
-                    for item in items.iter().skip(1) {
-                        let after = docx::Place::After(*refs.last().unwrap());
-                        refs.push(at(doc.insert_paragraph(after, "", &docx::ParagraphSpec::Plain), &item.path)?);
-                    }
-                    for (p, item) in refs.into_iter().zip(&items) {
-                        write_item(&mut doc, p, item)?;
-                        write_fields(&mut doc, p, item)?;
-                    }
-                }
-            }
-        }
-    }
-    for (p, item) in pending {
-        write_fields(&mut doc, p, &item)?;
-    }
-    at(doc.to_bytes(), "")
-}
-
-fn append(doc: &mut Document, paragraphs: Vec<Item>, batch: bool, pending: &mut Vec<(ParaRef, Item)>) -> Result<()> {
     // #859: one batch is linear; a loop of single appends re-walks the body each time. The batch
     // names the item and step that refuse, so no replay is needed to find the path. A base the
     // batch cannot place into (alternate content in the body, a section break at its end) takes
     // the one-by-one loop, which is quadratic but never writes twice.
-    if batch && doc.can_append_paragraphs() {
-        let items: Vec<_> = paragraphs.iter().map(|item| item.paragraph.clone()).collect();
-        let first = doc.append_paragraphs_at(&items).map_err(|e| {
-            let path = &paragraphs[e.index].path;
+    if let Some(nodes) = &prepared.nodes {
+        // ADR-0038 du7: a body with a table is written block by block.
+        write_tree(&mut doc, nodes, &media, base.is_none(), &prepared.sections, needs_section)?;
+        return at(doc.to_bytes(), "");
+    }
+    // A paragraph with a hyperlink, field or bookmark is built item by item, so the whole plan then takes the loop.
+    if base.is_some() && let Some(path) = prepared.paragraphs.iter().filter_map(|p| p.3.as_ref()).flatten().find_map(|i| match i {
+        Item::Hyperlink { path, .. } => Some(path),
+        _ => None,
+    }) {
+        ensure_hyperlink_style(&mut doc, path)?;
+    }
+    let plain = prepared.paragraphs.iter().all(|p| p.3.is_none());
+    let start = doc.paragraph_count();
+    let mut w = Written { later: Vec::new(), tocs: Vec::new(), pages: Vec::new(), ends: Vec::new() };
+    if batch && plain && doc.can_append_paragraphs() {
+        let items: Vec<_> = prepared.paragraphs.iter().map(|(_, style, p, ..)| docx::NewParagraph { style: style.clone(), ..p.clone() }).collect();
+        if let Err(e) = doc.append_paragraphs_at(&items) {
+            let path = &prepared.paragraphs[e.index].0;
             let path = match e.step {
                 docx::BatchStep::Append => path.clone(),
                 docx::BatchStep::Style => format!("{path}/style"),
                 docx::BatchStep::Format => format!("{path}/pPr"),
                 docx::BatchStep::Runs => format!("{path}/inlines"),
+                docx::BatchStep::List => format!("{path}/pPr/numbering"),
             };
-            error(e.error.kind(), &path, e.error.to_string())
-        })?;
-        for (i, item) in paragraphs.into_iter().enumerate() {
-            if !item.fields.is_empty() {
-                pending.push((ParaRef::new(docx::StoryIndex::MAIN, first + i), item));
-            }
+            return at(Err(e.error), &path);
         }
     } else {
-        for item in paragraphs {
-            let index = at(doc.append_paragraph(""), &item.path)?;
-            let p = ParaRef::new(docx::StoryIndex::MAIN, index);
-            write_item(doc, p, &item)?;
-            if !item.fields.is_empty() {
-                pending.push((p, item));
-            }
+        append_one_by_one(&mut doc, &prepared.paragraphs, &media, base.is_none(), &mut w)?;
+    }
+    // Section breaks and formats first: a structure edit refuses neighbours that hold fields.
+    let ends: Vec<ParaRef> = prepared.ends.iter().map(|o| ParaRef::new(docx::StoryIndex::MAIN, start + o)).collect();
+    finish_sections(&mut doc, &prepared.sections, &ends, needs_section)?;
+    write_pages(&mut doc, &w.pages)?;
+    apply_later(&mut doc, &w.later, base.is_none())?;
+    // G10 scans the finished body. Keep the next paragraph as the anchor across
+    // adjacent TOCs, accounting for any SDT paragraphs added to the index.
+    let mut count = prepared.paragraphs.len();
+    // An SDT cannot itself anchor the next insertion. A TOC-only body or
+    // several trailing TOCs need one final body paragraph to retain plan order.
+    let mut tail = prepared.tocs.iter().rev().take_while(|(offset, _, _)| *offset == count);
+    if let Some((_, path, _)) = tail.next() && (count == 0 || tail.next().is_some()) {
+        at(doc.append_paragraph(""), path)?;
+        count += 1;
+    }
+    for (offset, path, spec) in prepared.tocs {
+        let trailing = offset == count;
+        let index = doc.paragraph_count() - (count - offset).max(1);
+        let anchor = doc.paragraph(index).expect("placement paragraph").para_ref();
+        let place = if trailing { docx::Place::After(anchor) } else { docx::Place::Before(anchor) };
+        at(doc.insert_table_of_contents(place, &spec), &path)?;
+    }
+    at(doc.to_bytes(), "")
+}
+
+/// Checks each numbered paragraph against its list and stores `(numId, level)` in its
+/// `NewParagraph`, so both append paths write it (M1 of PR #913: one re-index, not one per paragraph).
+fn set_lists(prepared: &mut Prepared, plan: &Plan, nums: &[docx::NumId]) -> Result<()> {
+    if let Some(nodes) = &mut prepared.nodes {
+        return set_node_lists(nodes, plan, nums);
+    }
+    for (path, _, new, _, src) in prepared.paragraphs.iter_mut() {
+        if let Some(p) = src {
+            new.list = list_of(p, path, plan, nums)?;
         }
     }
     Ok(())
 }
 
-fn write_item(doc: &mut Document, p: ParaRef, item: &Item) -> Result<()> {
-    let Item { path, paragraph, .. } = item;
-    if paragraph.style.is_some() {
-        at(doc.set_paragraph_style(p, paragraph.style.as_deref()), &format!("{path}/style"))?;
+/// Section breaks, section formats and the headers and footers, once the body is in.
+fn finish_sections(doc: &mut Document, sections: &[SectionPrep], ends: &[ParaRef], needs_section: bool) -> Result<()> {
+    if !needs_section {
+        return Ok(());
+    }
+    for (i, end) in ends.iter().enumerate() {
+        at(doc.insert_section_break(*end, docx::SectionBreak::NextPage), &format!("/sections/{}", i + 1))?;
+    }
+    for (i, section) in sections.iter().enumerate() {
+        // m1 (PR #846): a plan without section settings must not need a body-level w:sectPr.
+        at(doc.format_section(i, &section.format), &format!("/sections/{i}"))?;
+        for story in &section.stories {
+            let id = at(if story.header { doc.add_header(i, story.kind) } else { doc.add_footer(i, story.kind) }, &story.path)?;
+            // The new story has one paragraph. Allocate the rest before any field makes its predecessor unusable.
+            let mut refs = vec![ParaRef::new(id, 0)];
+            for sp in story.paragraphs.iter().skip(1) {
+                let after = docx::Place::After(*refs.last().expect("one"));
+                refs.push(at(doc.insert_paragraph_with(after, &docx::NewParagraph::default()), &sp.path)?);
+            }
+            let mut pages = Vec::new();
+            for (p, sp) in refs.into_iter().zip(&story.paragraphs) {
+                fill(doc, p, &sp.path, sp.style.as_deref(), &sp.new)?;
+                pages.extend(sp.pages.iter().map(|(i, spec, path)| (p, *i, spec.clone(), path.clone())));
+            }
+            write_pages(doc, &pages)?;
+        }
+    }
+    Ok(())
+}
+
+/// A page field goes after its anchor run, which is emptied first. Right to left, so that the five runs of a
+/// field do not move an anchor still to come; the anchors of one paragraph are in run order.
+fn write_pages(doc: &mut Document, pages: &[PageRun]) -> Result<()> {
+    for (p, index, spec, path) in pages.iter().rev() {
+        let anchor = docx::RunRef::new(*p, *index);
+        at(doc.set_run_text_at(anchor, ""), path)?;
+        at(doc.insert_field(RunPosition::After(anchor), spec.clone()), path)?;
+    }
+    Ok(())
+}
+
+fn list_of(p: &plan::Paragraph, path: &str, plan: &Plan, nums: &[docx::NumId]) -> Result<Option<(docx::NumId, u8)>> {
+    let Some(n) = p.p_pr.as_ref().and_then(|p| p.numbering.as_ref()) else { return Ok(None) };
+    let path = format!("{path}/pPr/numbering");
+    let id = nums.get(n.num).ok_or_else(|| error("InvalidPlan", &format!("{path}/num"), "unknown list"))?;
+    if !plan.abstract_nums[plan.nums[n.num].definition].levels.iter().any(|l| l.ilvl.0 == n.ilvl.0) {
+        return Err(error("InvalidPlan", &format!("{path}/ilvl"), "undefined level"));
+    }
+    Ok(Some((*id, n.ilvl.0 as u8)))
+}
+
+// The normalized blank already contains this exact list (abstractNumId 1, numId 1).
+// Only reuse it on the blank, never infer a loaded list's meaning from its id.
+fn blank_bullets(levels: &[docx::LevelSpec]) -> bool {
+    levels.len() == 9 && levels.iter().zip("●○■●○■●●●".chars()).enumerate().all(|(i, (l, marker))| {
+        l.level as usize == i && l.format == docx::NumberFormat::Bullet && l.text == marker.to_string()
+            && l.start == Some(1) && l.alignment == Some(docx::Alignment::Left)
+            && l.run == docx::RunFormat::default()
+            && l.paragraph == docx::ParagraphFormat {
+                indent_left: docx::Prop::Set(720 * (i as i32 + 1)),
+                first_line: docx::Prop::Set(docx::FirstLine::Hanging(360)),
+                ..Default::default()
+            }
+    })
+}
+
+fn write_numbering(doc: &mut Document, plan: &Plan) -> Result<Vec<docx::NumId>> {
+    let mut refs = std::collections::BTreeSet::new();
+    let mut definitions = Vec::new();
+    let mut builtin = None;
+    for (i, def) in plan.abstract_nums.iter().enumerate() {
+        let path = format!("/abstractNums/{i}");
+        if def.reference.is_empty() || !refs.insert(&def.reference) {
+            return Err(error("InvalidPlan", &format!("{path}/ref"), "empty or duplicate reference"));
+        }
+        let levels = def.levels.iter().enumerate().map(|(j, l)| {
+            l.spec(&format!("{path}/levels/{j}"))
+        }).collect::<Result<Vec<_>>>()?;
+        if plan.base.is_none() && def.reference == "default-bullet-numbering" && blank_bullets(&levels) {
+            builtin = Some(i);
+            definitions.push(1);
+        } else {
+            definitions.push(at(doc.add_abstract_numbering(&levels), &format!("{path}/levels"))?);
+        }
+    }
+    let mut nums = Vec::new();
+    for (i, num) in plan.nums.iter().enumerate() {
+        let path = format!("/nums/{i}");
+        let id = definitions.get(num.definition)
+            .ok_or_else(|| error("InvalidPlan", &format!("{path}/abstract"), "unknown definition"))?;
+        let mut overrides = Vec::new();
+        for (j, (level, start)) in num.start_overrides.iter().enumerate() {
+            if !plan.abstract_nums[num.definition].levels.iter().any(|l| l.ilvl.0 == level.0) {
+                return Err(error("InvalidPlan", &format!("{path}/startOverrides/{j}/0"), "undefined level"));
+            }
+            overrides.push((level.0 as u8, start.0 as u32));
+        }
+        if builtin == Some(num.definition) && overrides == [(0, 1)] {
+            builtin = None;
+            nums.push(1);
+        } else {
+            nums.push(at(doc.add_numbering_instance(*id, &overrides), &format!("{path}/startOverrides"))?);
+        }
+    }
+    Ok(nums)
+}
+
+/// ADR-0038 §4: a loaded base resolves `Hyperlink` by its built-in name; a missing one is added with
+/// upstream's definition, and an ambiguous or wrong-type match is refused.
+fn ensure_hyperlink_style(doc: &mut Document, path: &str) -> Result<()> {
+    let found: Vec<StyleKind> = doc.styles().filter(|s| s.name.is_some_and(|n| n.eq_ignore_ascii_case("hyperlink"))).map(|s| s.kind).collect();
+    match found.as_slice() {
+        [StyleKind::Character] => Ok(()),
+        [] => {
+            // §4: based on Default Paragraph Font, resolved by name, when the base has it.
+            // Like Hyperlink above: several matches, or one of the wrong type, are refused.
+            let dpfs: Vec<(StyleKind, String)> = doc.styles()
+                .filter(|s| s.name.is_some_and(|n| n.eq_ignore_ascii_case("default paragraph font")))
+                .map(|s| (s.kind, s.id.to_owned())).collect();
+            let dpf = match dpfs.as_slice() {
+                [] => None,
+                [(StyleKind::Character, id)] => Some(id.clone()),
+                _ => return Err(error("AmbiguousStyle", path, "the base's Default Paragraph Font style is ambiguous or not a character style")),
+            };
+            let spec = docx::StyleSpec {
+                kind: StyleKind::Character, name: "Hyperlink", id: None, based_on: dpf.as_deref(), next: None, link: None,
+                ui_priority: Some(99), semi_hidden: None, unhide_when_used: Some(true), quick_format: None,
+                run: docx::RunFormat {
+                    color: docx::Prop::Set(docx::Color::Rgb(0x05, 0x63, 0xC1)),
+                    underline: docx::Prop::Set(docx::Underline::Single),
+                    ..Default::default()
+                },
+                paragraph: Default::default(),
+            };
+            at(doc.add_builtin_style(&spec), path).map(drop)
+        }
+        _ => Err(error("AmbiguousStyle", path, "the base's Hyperlink style is ambiguous or not a character style")),
+    }
+}
+
+/// The reference path of [`build`]: one paragraph at a time, each error at its own path. Hyperlinks to
+/// a bookmark not yet written and every field wait until the whole plan is in, so they resolve
+/// against the complete plan and base.
+fn append_one_by_one<'a>(doc: &mut Document, paragraphs: &'a [Prepare], media: &[&[u8]], base_is_blank: bool, w: &mut Written<'a>) -> Result<()> {
+    for (path, style, paragraph, items, _) in paragraphs {
+        let index = at(doc.append_paragraph(""), path)?;
+        let p: ParaRef = doc.paragraph(index).expect("just appended").para_ref();
+        fill(doc, p, path, style.as_deref(), paragraph)?;
+        if let Some(items) = items {
+            apply_items(doc, p, index, items, media, base_is_blank, w)?;
+        }
+    }
+    Ok(())
+}
+
+/// Style, format, runs and list of one new paragraph, each error at its own path.
+fn fill(doc: &mut Document, p: ParaRef, path: &str, style: Option<&str>, paragraph: &docx::NewParagraph) -> Result<()> {
+    if style.is_some() {
+        at(doc.set_paragraph_style(p, style), &format!("{path}/style"))?;
     }
     at(doc.format_paragraph(p, &paragraph.format), &format!("{path}/pPr"))?;
     if !paragraph.runs.is_empty() {
         at(doc.insert_runs(RunPosition::EndOf(p), &paragraph.runs), &format!("{path}/inlines"))?;
     }
-    Ok(())
-}
-
-fn write_fields(doc: &mut Document, p: ParaRef, item: &Item) -> Result<()> {
-    let Item { path, fields, .. } = item;
-    // A field copies the anchor's formatting. Work backwards so inserting
-    // its five runs does not move any remaining anchor.
-    for &(index, field) in fields.iter().rev() {
-        let anchor = docx::RunRef::new(p, index);
-        let key = format!("{path}/inlines/{index}");
-        at(doc.set_run_text_at(anchor, ""), &key)?;
-        at(doc.insert_field(RunPosition::After(anchor), field.docx()), &key)?;
+    if let Some((num, level)) = paragraph.list {
+        at(doc.apply_list(p, num, level), &format!("{path}/pPr/numbering"))?;
     }
     Ok(())
 }
+
+/// A block of a body that has a table, resolved before the document is opened.
+enum Node<'p> {
+    /// `ends`: the last paragraph of a section that is not the last. `src` is `None` for the paragraph added to hold a break.
+    Para { path: String, style: Option<String>, new: docx::NewParagraph, items: Option<Vec<Item>>, src: Option<&'p plan::Paragraph>, ends: bool },
+    Toc(String, docx::TocSpec),
+    Table { path: String, spec: docx::TableSpec, cells: Vec<(usize, usize, Vec<Node<'p>>)> },
+}
+
+fn nodes<'p>(blocks: &'p [plan::Block], root: &str, base: bool, names: &mut std::collections::HashSet<String>, top: bool) -> Result<Vec<Node<'p>>> {
+    let mut out = Vec::with_capacity(blocks.len());
+    for (i, block) in blocks.iter().enumerate() {
+        let path = format!("{root}/{i}");
+        out.push(match block {
+            plan::Block::Paragraph(p) => {
+                let (mut new, items) = p.new_paragraph(&path, names)?;
+                let style = new.style.take();
+                Node::Para { path, style, new, items, src: Some(p), ends: false }
+            }
+            // A TOC is placed by a paragraph at its own level; a cell has no such place.
+            plan::Block::Toc(_) if !top => return Err(error("UnsupportedInUnit", &path, "a table of contents inside a table cell")),
+            plan::Block::Toc(t) => Node::Toc(path.clone(), t.spec(base, &path)?),
+            plan::Block::Table(t) => {
+                let spec = t.spec(&path)?;
+                let mut cells = Vec::new();
+                for (r, c, children) in t.cells() {
+                    cells.push((r, c, nodes(children, &format!("{path}/rows/{r}/cells/{c}/blocks"), base, names, false)?));
+                }
+                Node::Table { path, spec, cells }
+            }
+        });
+    }
+    Ok(out)
+}
+
+/// The items of every paragraph in the tree, cells included.
+fn tree_items<'a>(nodes: &'a [Node], out: &mut Vec<&'a Item>) {
+    for node in nodes {
+        match node {
+            Node::Para { items: Some(items), .. } => out.extend(items),
+            Node::Table { cells, .. } => cells.iter().for_each(|(_, _, c)| tree_items(c, out)),
+            _ => {}
+        }
+    }
+}
+
+fn set_node_lists(nodes: &mut [Node], plan: &Plan, nums: &[docx::NumId]) -> Result<()> {
+    for node in nodes {
+        match node {
+            Node::Para { path, new, src: Some(src), .. } => new.list = list_of(src, path, plan, nums)?,
+            Node::Table { cells, .. } => cells.iter_mut().try_for_each(|(_, _, c)| set_node_lists(c, plan, nums))?,
+            Node::Toc(..) | Node::Para { .. } => {}
+        }
+    }
+    Ok(())
+}
+
+fn first_link<'a>(nodes: &'a [Node]) -> Option<&'a str> {
+    nodes.iter().find_map(|n| match n {
+        Node::Para { items: Some(items), .. } => items.iter().find_map(|i| match i { Item::Hyperlink { path, .. } => Some(path.as_str()), _ => None }),
+        Node::Table { cells, .. } => cells.iter().find_map(|(_, _, c)| first_link(c)),
+        _ => None,
+    })
+}
+
+/// A table of contents waiting for the whole body: `at` is a paragraph index and whether it goes after it.
+struct TocAt<'a> {
+    path: &'a str,
+    spec: &'a docx::TocSpec,
+    at: Option<(usize, bool)>,
+}
+
+/// Later items and TOCs hold paragraph indices, so an insertion shifts those at or after it.
+struct Written<'a> {
+    later: Vec<Later<'a>>,
+    tocs: Vec<TocAt<'a>>,
+    pages: Vec<PageRun>,
+    /// The last paragraph of each section but the last.
+    ends: Vec<ParaRef>,
+}
+
+impl Written<'_> {
+    fn shift(&mut self, from: usize, delta: usize) {
+        for l in &mut self.later {
+            if l.p.index() >= from {
+                l.p = ParaRef::new(l.p.story(), l.p.index() + delta);
+            }
+        }
+        for t in &mut self.tocs {
+            if let Some((i, _)) = &mut t.at && *i >= from {
+                *i += delta;
+            }
+        }
+        for p in self.pages.iter_mut().map(|p| &mut p.0).chain(&mut self.ends) {
+            if p.index() >= from {
+                *p = ParaRef::new(p.story(), p.index() + delta);
+            }
+        }
+    }
+}
+
+fn write_tree(doc: &mut Document, nodes: &[Node], media: &[&[u8]], blank: bool, sections: &[SectionPrep], needs_section: bool) -> Result<()> {
+    if !blank && let Some(path) = first_link(nodes) {
+        ensure_hyperlink_style(doc, path)?;
+    }
+    let mut w = Written { later: Vec::new(), tocs: Vec::new(), pages: Vec::new(), ends: Vec::new() };
+    write_nodes(doc, nodes, None, true, media, blank, &mut w)?;
+    // Section breaks and formats first: a structure edit refuses neighbours that hold fields.
+    finish_sections(doc, sections, &w.ends, needs_section)?;
+    write_pages(doc, &w.pages)?;
+    apply_later(doc, &w.later, blank)?;
+    // G10 scans the finished body. Several TOCs after the same paragraph go in last first.
+    let mut i = 0;
+    while i < w.tocs.len() {
+        let mut j = i + 1;
+        while j < w.tocs.len() && w.tocs[j].at == w.tocs[i].at && w.tocs[i].at.is_some_and(|(_, after)| after) {
+            j += 1;
+        }
+        for k in (i..j).rev() {
+            let (index, after) = w.tocs[k].at.expect("placed");
+            let anchor = doc.paragraph(index).expect("placement paragraph").para_ref();
+            let before = doc.paragraph_count();
+            let place = if after { docx::Place::After(anchor) } else { docx::Place::Before(anchor) };
+            at(doc.insert_table_of_contents(place, w.tocs[k].spec), w.tocs[k].path)?;
+            w.shift(index + usize::from(after), doc.paragraph_count() - before);
+        }
+        i = j;
+    }
+    Ok(())
+}
+
+/// Keep one empty paragraph as the next insertion point (`anchor`). A paragraph consumes it, while a
+/// table goes before it and shifts it right by the paragraphs the table added. Cells are written last
+/// to first, so an earlier cell's paragraph index is not shifted by a later cell.
+fn write_nodes<'a>(doc: &mut Document, nodes: &'a [Node], mut anchor: Option<ParaRef>, top: bool, media: &[&[u8]], blank: bool, w: &mut Written<'a>) -> Result<()> {
+    let mut previous: Option<ParaRef> = None;
+    let mut waiting: Vec<usize> = Vec::new();
+    for node in nodes {
+        let path = match node {
+            Node::Toc(path, spec) => {
+                w.tocs.push(TocAt { path, spec, at: None });
+                waiting.push(w.tocs.len() - 1);
+                continue;
+            }
+            Node::Para { path, .. } | Node::Table { path, .. } => path,
+        };
+        let p = if let Some(p) = anchor.take() {
+            p
+        } else if let Some(prev) = previous {
+            let p = at(doc.insert_paragraph_with(docx::Place::After(prev), &docx::NewParagraph::default()), path)?;
+            w.shift(prev.index() + 1, 1);
+            p
+        } else {
+            ParaRef::new(docx::StoryIndex::MAIN, at(doc.append_paragraph(""), path)?)
+        };
+        match node {
+            Node::Para { path, style, new, items, ends, .. } => {
+                fill(doc, p, path, style.as_deref(), new)?;
+                if let Some(items) = items {
+                    apply_items(doc, p, p.index(), items, media, blank, w)?;
+                }
+                if *ends {
+                    w.ends.push(p);
+                }
+                for t in waiting.drain(..) {
+                    w.tocs[t].at = Some((p.index(), false));
+                }
+                previous = Some(p);
+            }
+            Node::Table { path, spec, cells } => {
+                for t in waiting.drain(..) {
+                    let Some(prev) = previous else {
+                        return Err(error("UnsupportedInUnit", w.tocs[t].path, "a table of contents directly before a table needs a paragraph before it"));
+                    };
+                    w.tocs[t].at = Some((prev.index(), true));
+                }
+                let before = doc.paragraph_count();
+                let inserted = at(doc.insert_table(docx::Place::Before(p), spec), path)?;
+                let added = doc.paragraph_count() - before;
+                w.shift(p.index(), added);
+                for (r, c, children) in cells.iter().rev() {
+                    write_nodes(doc, children, Some(inserted.cells[*r][*c]), false, media, blank, w)?;
+                }
+                anchor = Some(ParaRef::new(p.story(), p.index() + (doc.paragraph_count() - before)));
+                previous = None;
+            }
+            Node::Toc(..) => unreachable!("continued above"),
+        }
+    }
+    // TOCs at the end of the body: before the empty paragraph a table left, else after the last one,
+    // where a second needs a paragraph of its own to keep plan order.
+    if !waiting.is_empty() {
+        let (index, after) = match (anchor, previous) {
+            (Some(p), _) => (p.index(), false),
+            (None, Some(prev)) if waiting.len() == 1 => (prev.index(), true),
+            (None, Some(prev)) => {
+                let p = at(doc.insert_paragraph_with(docx::Place::After(prev), &docx::NewParagraph::default()), w.tocs[waiting[0]].path)?;
+                w.shift(prev.index() + 1, 1);
+                (p.index(), false)
+            }
+            (None, None) => unreachable!("a body with a table has a paragraph"),
+        };
+        debug_assert!(top);
+        for t in waiting {
+            w.tocs[t].at = Some((index, after));
+        }
+    }
+    Ok(())
+}
+
+/// Bytes of the paragraph's text so far (what a `Match` range counts).
+fn text_len(doc: &Document, index: usize) -> usize {
+    doc.paragraph(index).expect("appended").text().len()
+}
+
+enum What<'a> {
+    Link { text: &'a str, target: &'a docx::HyperlinkTarget, format: &'a Option<docx::RunFormat> },
+    Field(&'a docx::FieldSpec),
+}
+
+/// A link or field waiting for the end of the build, at a text offset of its paragraph.
+struct Later<'a> {
+    p: ParaRef,
+    path: &'a str,
+    offset: usize,
+    /// The paragraph's text length once its other items were in.
+    len: usize,
+    /// A bookmark marker sits at `offset` before this item in the plan.
+    after_marker: bool,
+    /// Images at `offset` that come before this item in the plan (they have no text, so they sit right after the run ending at `offset`).
+    imgs_before: usize,
+    what: What<'a>,
+    /// For a link: how much its insertion grew the paragraph text (the stored text, so a `\r\n` counts as it is stored).
+    grew: std::cell::Cell<usize>,
+}
+
+fn place_link(doc: &mut Document, pos: RunPosition, path: &str, what: &What, blank: bool) -> Result<()> {
+    let What::Link { text, target, format } = what else { unreachable!("links only") };
+    let run = at(doc.insert_hyperlink(pos, text, target), path)?;
+    // ADR-0038 §4: only a blank base keeps upstream's unstyled link; ooxml-docx styles it otherwise.
+    if blank {
+        at(doc.set_run_style(run, None), path)?;
+    }
+    if let Some(format) = format {
+        at(doc.format_run(run, format), &format!("{path}/inlines/0/rPr"))?;
+    }
+    Ok(())
+}
+
+/// A deferred item is written after the bookmark's end, so one inside a bookmark cannot keep its boundary.
+fn unsupported_in_bookmark(path: &str) -> plan::BuildError {
+    error("UnsupportedInUnit", path, "a field or a link to a later bookmark inside a bookmark is not supported in this unit")
+}
+
+/// A closed bookmark waiting to be added; `seq` is its place in plan order.
+struct Pending<'a> {
+    seq: usize,
+    path: &'a str,
+    name: &'a str,
+    range: std::ops::Range<usize>,
+}
+
+fn flush_bookmarks(doc: &mut Document, p: ParaRef, index: usize, pending: &mut Vec<Pending>) -> Result<()> {
+    pending.sort_by_key(|b| b.seq);
+    for b in pending.drain(..) {
+        let text = doc.paragraph(index).expect("appended").text()[b.range.clone()].to_owned();
+        let m = docx::Match { para: p, range: b.range, text, doc: doc.id(), generation: doc.generation(p), status: Ok(()) };
+        at(doc.add_bookmark(b.name, docx::BookmarkRange::Match(&m)), &format!("{}/name", b.path))?;
+    }
+    Ok(())
+}
+
+/// One item at a time at the end of the paragraph. A bookmark is added when its content is complete.
+/// A link to a bookmark that is not there yet, and every field, go to `later`.
+fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Item], media: &[&[u8]], blank: bool, w: &mut Written<'a>) -> Result<()> {
+    let Written { later, pages, .. } = w;
+    // A paragraph with a page field holds only runs and page fields (plan.rs), one run each.
+    let mut runs = 0;
+    let mut open: Vec<(&str, &str, usize, usize, usize)> = Vec::new();
+    // Text offsets of the images so far: an image has no text, so it is placed by its offset and plan order.
+    let mut imgs: Vec<usize> = Vec::new();
+    // Closed bookmarks inside an open one wait, so ids follow plan order (outer first), as upstream's counter does.
+    let mut pending: Vec<Pending> = Vec::new();
+    let mut opened = 0;
+    let mut markers: Vec<usize> = Vec::new();
+    let first = later.len();
+    for item in items {
+        match item {
+            Item::Run(run, path) => {
+                at(doc.insert_runs(RunPosition::EndOf(p), std::slice::from_ref(run)), path)?;
+                runs += 1;
+            }
+            Item::Page { path, spec, format } => {
+                // An anchor run that takes the field's format; `write_pages` empties it and puts the field after it.
+                let anchor = docx::NewRun { pieces: vec![docx::RunPiece::Text(" ".into())], format: format.clone(), ..Default::default() };
+                at(doc.insert_runs(RunPosition::EndOf(p), &[anchor]), path)?;
+                pages.push((p, runs, spec.clone(), path.clone()));
+                runs += 1;
+            }
+            Item::Image { path, image } => {
+                // A deferred item at this same offset would land after this image, against plan order.
+                let at_offset = text_len(doc, index);
+                if later[first..].iter().any(|l| l.offset == at_offset) {
+                    return Err(error("UnsupportedInUnit", path, "an image right after a field or a link to a later bookmark, with no text between, is not supported in this unit"));
+                }
+                imgs.push(at_offset);
+                let alt = image.alt.as_ref();
+                let options = docx::ImageOptions {
+                    size: docx::ImageSize::Emu { cx: image.cx.0 as u64, cy: image.cy.0 as u64 },
+                    alt: alt.and_then(|a| a.description.as_deref()).unwrap_or(""),
+                    name: Some(alt.and_then(|a| a.name.as_deref()).unwrap_or("")),
+                    title: alt.and_then(|a| a.title.as_deref()),
+                    rotation: image.rotation.map_or(0, |n| n.0 as i32),
+                    flip_horizontal: image.flip_h.unwrap_or(false),
+                    flip_vertical: image.flip_v.unwrap_or(false),
+                };
+                at(doc.insert_image_with(RunPosition::EndOf(p), media[image.media.0 as usize], &options), path)?;
+            }
+            Item::Hyperlink { path, text, target, format } => {
+                let known = match target {
+                    docx::HyperlinkTarget::Bookmark(name) => doc.bookmark_names().iter().any(|n| n.to_lowercase() == name.to_lowercase()),
+                    _ => true,
+                };
+                let what = What::Link { text, target, format };
+                if !known && !open.is_empty() {
+                    return Err(unsupported_in_bookmark(path));
+                }
+                if known {
+                    place_link(doc, RunPosition::EndOf(p), path, &what, blank)?;
+                } else {
+                    let offset = text_len(doc, index);
+                    later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), imgs_before: imgs.iter().filter(|o| **o == offset).count(), what, grew: Default::default() });
+                }
+            }
+            Item::Field { path, spec } => {
+                if !open.is_empty() {
+                    return Err(unsupported_in_bookmark(path));
+                }
+                let offset = text_len(doc, index);
+                later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), imgs_before: imgs.iter().filter(|o| **o == offset).count(), what: What::Field(spec), grew: Default::default() });
+            }
+            Item::Open { path, name } => {
+                let offset = text_len(doc, index);
+                markers.push(offset);
+                open.push((path, name, offset, opened, imgs.len()));
+                opened += 1;
+            }
+            Item::Close => {
+                let (path, name, start, seq, img_from) = open.pop().expect("Open comes before Close");
+                let end = text_len(doc, index);
+                markers.push(end);
+                // A bookmark is a text range; an image on its edge (or alone in it) would fall outside it.
+                if imgs[img_from..].iter().any(|o| *o == start || *o == end) {
+                    return Err(error("UnsupportedInUnit", &format!("{path}/inlines"), "an image at the start or end of a bookmark is not supported in this unit"));
+                }
+                if start == end {
+                    return Err(error("InvalidPlan", &format!("{path}/inlines"), "a bookmark must cover text"));
+                }
+                pending.push(Pending { seq, path, name, range: start..end });
+                if open.is_empty() {
+                    flush_bookmarks(doc, p, index, &mut pending)?;
+                }
+            }
+        }
+    }
+    let len = text_len(doc, index);
+    for l in &mut later[first..] {
+        l.len = len;
+    }
+    Ok(())
+}
+
+/// ooxml-docx refuses to add a run or hyperlink to a paragraph that already holds a field, so per
+/// paragraph the links go in first, then the fields; each goes after the run that ends at its text
+/// offset, right to left so the offsets still to come hold. An item at the end of the text goes at
+/// the end of the paragraph, in plan order, so it lands after any bookmark end there. Elsewhere a
+/// marker at the offset would end up on the wrong side of the item, so that is refused.
+fn apply_later(doc: &mut Document, later: &[Later], blank: bool) -> Result<()> {
+    // An unknown target is reported before any positional refusal.
+    let names: Vec<String> = doc.bookmark_names().iter().map(|n| n.to_lowercase()).collect();
+    for l in later {
+        if let What::Link { target: docx::HyperlinkTarget::Bookmark(name), .. } = &l.what && !names.contains(&name.to_lowercase()) {
+            return Err(error("UnknownBookmark", l.path, format!("no bookmark named {name}")));
+        }
+    }
+    for group in later.chunk_by(|a, b| a.p == b.p) {
+        let is_link = |l: &Later| matches!(l.what, What::Link { .. });
+        for l in group {
+            if l.offset < l.len && l.after_marker {
+                return Err(error("UnsupportedInUnit", l.path, "a link or field right after a bookmark marker and before more text is not supported in this unit"));
+            }
+        }
+        let tail_field = group.iter().position(|l| !is_link(l) && l.offset == l.len);
+        if let Some(f) = tail_field && let Some(l) = group[f..].iter().find(|l| is_link(l) && l.offset == l.len) {
+            return Err(error("UnsupportedInUnit", l.path, "a hyperlink cannot follow a field in this unit"));
+        }
+        for fields in [false, true] {
+            let mut done = 0;
+            let mine: Vec<(usize, &Later)> = group.iter().enumerate().filter(|(_, l)| is_link(l) != fields).collect();
+            // tail items first, in plan order; the rest right to left
+            for &(_, l) in mine.iter().filter(|(_, l)| l.offset == l.len) {
+                place(doc, l, RunPosition::EndOf(l.p), blank)?;
+                done += 1;
+            }
+            for &(i, l) in mine.iter().rev().filter(|(_, l)| l.offset != l.len) {
+                let shift: usize = if fields {
+                    group[..i].iter().map(|k| k.grew.get()).sum()
+                } else {
+                    0
+                };
+                let offset = l.offset + shift;
+                let mut end = 0;
+                let mut anchor = None;
+                // Images at this offset have no text: skip the ones before this item, after the run that ends here
+                // (at offset 0 they are the first runs).
+                let mut skip = l.imgs_before;
+                let mut past = offset == 0;
+                for run in doc.paragraph(l.p.index()).expect("appended").runs() {
+                    let len = run.text().len();
+                    end += len;
+                    if len > 0 && end == offset {
+                        anchor = Some(run.run_ref());
+                        skip = l.imgs_before;
+                        past = true;
+                    } else if past && len == 0 && skip > 0 && end <= offset {
+                        anchor = Some(run.run_ref());
+                        skip -= 1;
+                    }
+                }
+                let Some(anchor) = anchor else {
+                    return Err(error("UnsupportedInUnit", l.path, "a link or field cannot come before the first text of its paragraph in this unit"));
+                };
+                place(doc, l, RunPosition::After(anchor), blank)?;
+                done += 1;
+            }
+            debug_assert_eq!(done, mine.len());
+        }
+    }
+    Ok(())
+}
+
+fn place(doc: &mut Document, l: &Later, pos: RunPosition, blank: bool) -> Result<()> {
+    match &l.what {
+        What::Field(spec) => at(doc.insert_dirty_field(pos, (*spec).clone()), l.path),
+        link => {
+            let before = text_len(doc, l.p.index());
+            place_link(doc, pos, l.path, link, blank)?;
+            l.grew.set(text_len(doc, l.p.index()) - before);
+            Ok(())
+        }
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -362,22 +1201,12 @@ mod tests {
         json!({"version":1,"base":null,"created":"2024-02-29T23:59:59Z","sections":[{"blocks":blocks}]}).to_string()
     }
 
-    #[test]
-    fn page_at_section_end_matches_single_append() {
-        let mut input: Value = serde_json::from_str(&plan(json!([
-            {"kind":"paragraph","inlines":[{"kind":"field","field":"page"}]}
-        ]))).unwrap();
-        input["sections"].as_array_mut().unwrap().push(json!({"blocks":[]}));
-        let text = input.to_string();
-        assert_eq!(build(None, &text).unwrap(), build_with(None, &text, false).unwrap());
-    }
-
     fn run(i: usize) -> Value {
         json!({"kind":"run","text":format!("t{i}"),"rPr":{"color":"auto"}})
     }
 
-    /// The blank base with `edit` applied to `word/document.xml`.
-    fn base_with(edit: impl Fn(String) -> String) -> Vec<u8> {
+    /// The blank base with `edit(part name, text)` applied to every XML part.
+    fn base_parts(edit: impl Fn(&str, String) -> String) -> Vec<u8> {
         use std::io::{Read, Write};
         let mut zin = zip::ZipArchive::new(std::io::Cursor::new(BLANK)).unwrap();
         let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -386,13 +1215,130 @@ mod tests {
             let name = f.name().unwrap().into_owned();
             let mut data = Vec::new();
             f.read_to_end(&mut data).unwrap();
-            if name == "word/document.xml" {
-                data = edit(String::from_utf8(data).unwrap()).into_bytes();
+            if name.ends_with(".xml") {
+                data = edit(&name, String::from_utf8(data).unwrap()).into_bytes();
             }
             out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
             out.write_all(&data).unwrap();
         }
         out.finish().unwrap().into_inner()
+    }
+
+    /// The blank base with `edit` applied to `word/document.xml`.
+    fn base_with_part(part: &str, edit: impl Fn(String) -> String) -> Vec<u8> {
+        base_parts(|name, xml| if name == part { edit(xml) } else { xml })
+    }
+
+    fn base_with(edit: impl Fn(String) -> String) -> Vec<u8> {
+        base_parts(|name, xml| if name == "word/document.xml" { edit(xml) } else { xml })
+    }
+
+    fn part(bytes: &[u8], name: &str) -> String {
+        use std::io::Read;
+        let mut s = String::new();
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap().by_name(name).unwrap().read_to_string(&mut s).unwrap();
+        s
+    }
+
+    /// The default bullet list as the JS side requests it, under reference `name`.
+    fn bullet_plan(name: &str, overrides: Value, blocks: Value, base: Option<&[u8]>) -> String {
+        let levels: Vec<Value> = "●○■●○■●●●".chars().enumerate().map(|(i, c)| json!({
+            "ilvl": i, "fmt": "bullet", "text": c.to_string(), "start": 1, "jc": "left",
+            "pPr": {"ind": {"left": 720 * (i + 1), "hanging": 360}},
+        })).collect();
+        let mut p: Value = serde_json::from_str(&plan(blocks)).unwrap();
+        p["abstractNums"] = json!([{"ref": name, "levels": levels}]);
+        p["nums"] = json!([{"abstract": 0, "startOverrides": overrides}]);
+        if let Some(base) = base {
+            p["base"] = json!({"sha256": digest(base)});
+        }
+        p.to_string()
+    }
+
+    fn numbered(text: &str) -> Value {
+        json!({"kind":"paragraph","pPr":{"numbering":{"num":0,"ilvl":0}},"inlines":[{"kind":"run","text":text}]})
+    }
+
+    /// M2 of PR #913: on a loaded base, whose abstractNum 1 and num 1 are not the bullet, the list gets
+    /// fresh ids, only the appended paragraph is numbered, and the base's paragraphs and lists stay.
+    #[test]
+    fn numbering_on_a_loaded_base_uses_fresh_ids_and_touches_only_new_paragraphs() {
+        let base = base_parts(|name, xml| match name {
+            "word/document.xml" => xml.replacen("<w:body>", "<w:body><w:p><w:r><w:t>b0</w:t></w:r></w:p><w:p><w:r><w:t>b1</w:t></w:r></w:p>", 1),
+            "word/numbering.xml" => xml.replace(r#"<w:numFmt w:val="bullet"/>"#, r#"<w:numFmt w:val="decimal"/>"#),
+            _ => xml,
+        });
+        assert!(part(&base, "word/numbering.xml").contains(r#"<w:numFmt w:val="decimal"/>"#));
+        let text = bullet_plan("default-bullet-numbering", json!([[0, 1]]), json!([numbered("n0")]), Some(&base));
+        let (a, b) = (build_with(Some(&base), &text, &[], true).unwrap(), build_with(Some(&base), &text, &[], false).unwrap());
+        assert_eq!(a, b, "batch and one-by-one write the same bytes");
+        let xml = part(&a, "word/document.xml");
+        let body = &xml[xml.find("<w:body>").unwrap()..];
+        assert_eq!(body.matches("<w:numPr>").count(), 1, "{body}");
+        // only the <w:p> holding the numPr is cut out: it is the appended one, not a base paragraph
+        let at = body.find("<w:numPr>").unwrap();
+        let start = [body[..at].rfind("<w:p>"), body[..at].rfind("<w:p ")].into_iter().flatten().max().unwrap();
+        let p = &body[start..at + body[at..].find("</w:p>").unwrap()];
+        assert!(p.contains("n0") && !p.contains("b0") && !p.contains("b1"), "{p}");
+        assert!(!body.contains(r#"<w:numId w:val="1"/>"#), "the new paragraph must not point at the base's list 1: {body}");
+        let numbering = part(&a, "word/numbering.xml");
+        assert_eq!(numbering.matches("<w:abstractNum ").count(), 2, "{numbering}");
+        assert!(numbering.contains(r#"w:abstractNumId="1""#) && numbering.contains(r#"<w:numFmt w:val="decimal"/>"#));
+    }
+
+    /// A numbered paragraph keeps its numPr when it also holds a hyperlink (the one-by-one path), on both bases.
+    #[test]
+    fn numbered_paragraph_with_a_hyperlink_keeps_its_numbering() {
+        let paragraph = json!({"kind":"paragraph","pPr":{"numbering":{"num":0,"ilvl":0}},"inlines":[text_run("n0"), {"kind":"hyperlink","url":"https://a.b","inlines":[text_run("l")]}]});
+        let blank = build(None, &bullet_plan("default-bullet-numbering", json!([[0, 1]]), json!([paragraph.clone()]), None)).unwrap();
+        let xml = part(&blank, "word/document.xml");
+        assert_eq!(xml.matches("<w:numPr>").count(), 1, "{xml}");
+        assert!(xml.contains("<w:hyperlink "), "{xml}");
+        let base = base_with(|x| x.replacen("<w:body>", "<w:body><w:p><w:r><w:t>b0</w:t></w:r></w:p>", 1));
+        let loaded = build(Some(&base), &bullet_plan("default-bullet-numbering", json!([[0, 1]]), json!([paragraph]), Some(&base))).unwrap();
+        let xml = part(&loaded, "word/document.xml");
+        assert_eq!(xml.matches("<w:numPr>").count(), 1, "{xml}");
+        let at = xml.find("<w:numPr>").unwrap();
+        let end = at + xml[at..].find("</w:p>").unwrap();
+        assert!(xml[at..end].contains("n0") && xml[at..end].contains("<w:hyperlink "), "{xml}");
+    }
+
+    /// m3 of PR #913: only the blank's own list is reused, and only for its reference name and the
+    /// single level-0 override. A different name, or other overrides, get fresh ids.
+    #[test]
+    fn blank_bullet_is_reused_only_for_its_name_and_overrides() {
+        let list_id = |name: &str, overrides: Value| {
+            let text = bullet_plan(name, overrides, json!([numbered("x")]), None);
+            let (a, b) = (build_with(None, &text, &[], true).unwrap(), build_with(None, &text, &[], false).unwrap());
+            assert_eq!(a, b);
+            let xml = part(&a, "word/document.xml");
+            let after = &xml[xml.find("<w:numId w:val=\"").unwrap() + 16..];
+            let id = after[..after.find('"').unwrap()].to_owned();
+            (id, part(&a, "word/numbering.xml").matches("<w:abstractNum ").count())
+        };
+        assert_eq!(list_id("default-bullet-numbering", json!([[0, 1]])), ("1".into(), 1));
+        assert_ne!(list_id("other-name", json!([[0, 1]])).0, "1");
+        assert_eq!(list_id("other-name", json!([[0, 1]])).1, 2);
+        assert_ne!(list_id("default-bullet-numbering", json!([[0, 2]])).0, "1");
+        assert_ne!(list_id("default-bullet-numbering", json!([])).0, "1");
+    }
+
+    /// M1 of PR #937: several sections, a page field, a list and a TOC take the batch and the one-by-one path
+    /// to the same bytes, and a section may end in a page field's paragraph.
+    #[test]
+    fn sections_match_single_append() {
+        let mut input: Value = serde_json::from_str(&plan(json!([
+            {"kind":"paragraph","inlines":[{"kind":"field","field":"page"}, run(1)]},
+            {"kind":"toc","alias":"","switches":{},"fill":"cached","cachedEntries":[]},
+        ]))).unwrap();
+        input["sections"].as_array_mut().unwrap().push(json!({"blocks":[]}));
+        input["sections"].as_array_mut().unwrap().push(json!({"blocks":[{"kind":"paragraph","inlines":[run(2)]}]}));
+        let text = input.to_string();
+        assert_eq!(build(None, &text).unwrap(), build_with(None, &text, &[], false).unwrap());
+        let mut plain = input.clone();
+        plain["sections"][0]["blocks"] = json!([{"kind":"paragraph","inlines":[run(0)]}]);
+        let text = plain.to_string();
+        assert_eq!(build(None, &text).unwrap(), build_with(None, &text, &[], false).unwrap());
     }
 
     /// B1 and M1 (PR #863): the batch and the one-by-one path write the same bytes and refuse at
@@ -430,7 +1376,7 @@ mod tests {
             if let Some(base) = base {
                 *text = text.replacen("\"base\":null", &format!("\"base\":{{\"sha256\":\"{}\"}}", digest(base)), 1);
             }
-            let (a, b) = (build_with(*base, text, true), build_with(*base, text, false));
+            let (a, b) = (build_with(*base, text, &[], true), build_with(*base, text, &[], false));
             match (a, b) {
                 (Ok(a), Ok(b)) => assert_eq!(a, b, "{text}"),
                 (Err(a), Err(b)) => assert_eq!((a.code, a.path), (b.code, b.path), "{text}"),
@@ -447,6 +1393,236 @@ mod tests {
             s
         };
         assert_eq!(xml.matches("<w:t>t0</w:t>").count(), 1, "{xml}");
+    }
+
+    /// M1 of PR #913: numbered paragraphs ride the one-re-index batch (dg15). The work is counted,
+    /// not timed: 10 and 1000 numbered paragraphs walk the story the same number of times, and the
+    /// one-by-one reference path (a re-index per `apply_list`) does not.
+    #[test]
+    fn numbered_build_walks_the_story_a_constant_number_of_times() {
+        let numbered = |n: usize| {
+            let mut p: Value = serde_json::from_str(&plan(Value::Array((0..n).map(|_| json!({"kind":"paragraph","pPr":{"numbering":{"num":0,"ilvl":0}},"inlines":[]})).collect()))).unwrap();
+            p["abstractNums"] = json!([{"ref":"a","levels":[{"ilvl":0,"fmt":"decimal","text":"%1.","start":1,"jc":"left"}]}]);
+            p["nums"] = json!([{"abstract":0,"startOverrides":[[0,1]]}]);
+            p.to_string()
+        };
+        let walks = |n: usize, batch: bool| {
+            let text = numbered(n);
+            let before = docx::reindex_count();
+            build_with(None, &text, &[], batch).unwrap();
+            docx::reindex_count() - before
+        };
+        assert_eq!(walks(1000, true), walks(10, true));
+        let slow = walks(1000, false);
+        assert!(slow >= 1000, "the reference path re-indexes per paragraph, got {slow}");
+    }
+
+
+    /// Text of a paragraph's XML in order: `<w:t>` texts, `<w:br/>` as `/`, fields as `[SEQ ..]`/`[PAGEREF ..]`.
+    fn outline(xml: &str) -> String {
+        let body = &xml[xml.find("<w:body>").unwrap()..];
+        let mut out = String::new();
+        let mut rest = body;
+        while let Some(i) = rest.find('<') {
+            let tag = &rest[i..];
+            if let Some(t) = tag.strip_prefix("<w:t>").or_else(|| tag.strip_prefix("<w:t xml:space=\"preserve\">")) {
+                out += &t[..t.find('<').unwrap()];
+            } else if tag.starts_with("<w:br/>") {
+                out += "/";
+            } else if let Some(t) = tag.strip_prefix("<w:instrText xml:space=\"preserve\">") {
+                out += &format!("[{}]", t[..t.find('<').unwrap()].trim());
+            }
+            rest = &tag[1..];
+        }
+        out
+    }
+
+    fn links_plan(inlines: Value) -> String {
+        plan(json!([{"kind":"paragraph","inlines":inlines}]))
+    }
+
+    fn text_run(t: &str) -> Value {
+        json!({"kind":"run","text":t})
+    }
+
+    /// du10: hyperlinks, bookmarks and dirty fields reach the package as upstream writes them.
+    #[test]
+    fn links_bookmarks_and_fields() {
+        let text = plan(json!([
+            {"kind":"paragraph","inlines":[
+                {"kind":"bookmark","name":"outer","inlines":[text_run("Intro "),{"kind":"bookmark","name":"inner","inlines":[text_run("deep")]}]},
+                {"kind":"hyperlink","url":"https://example.com/a?b=1&c=2","inlines":[{"kind":"run","text":"site","rPr":{"b":true}}]},
+                {"kind":"hyperlink","anchor":"inner","inlines":[text_run("jump")]},
+                text_run(" p."),
+                {"kind":"field","field":"pageRef","bookmark":"outer","hyperlink":true},
+                text_run(" fig "),
+                {"kind":"field","field":"seq","identifier":"Figure"},
+                {"kind":"field","field":"seq","identifier":"Table"},
+                text_run("."),
+            ]}
+        ]));
+        let out = build(None, &text).unwrap();
+        assert_eq!(out, build(None, &text).unwrap());
+        let xml = part(&out, "word/document.xml");
+        assert!(xml.contains(r#"w:name="inner""#), "{xml}");
+        assert!(xml.contains(r#"w:name="outer""#), "{xml}");
+        assert!(xml.contains(r#"w:anchor="inner""#), "{xml}");
+        assert!(xml.contains(r#"PAGEREF "outer" \h"#), "{xml}");
+        assert!(xml.contains(r#"SEQ "Figure""#), "{xml}");
+        assert_eq!(xml.matches(r#"w:dirty="true""#).count(), 3, "{xml}");
+        // fields keep their place among the runs, though they are added last
+        let at = |needle: &str| xml.find(needle).unwrap_or_else(|| panic!("{needle} in {xml}"));
+        assert!(at(" p.") < at("PAGEREF") && at("PAGEREF") < at(" fig ") && at(" fig ") < at("SEQ \"Figure") && at("SEQ \"Figure") < at("SEQ \"Table") && at("SEQ \"Table") < at("<w:t>.</w:t>"), "{xml}");
+        // a blank base keeps upstream's unstyled link
+        assert!(!xml.contains("w:rStyle"), "{xml}");
+        let rels = part(&out, "word/_rels/document.xml.rels");
+        assert!(rels.contains("https://example.com/a?b=1&amp;c=2") && rels.contains("External"), "{rels}");
+        // settings change only when asked
+        assert!(!part(&out, "word/settings.xml").contains("updateFields"));
+        let asked = text.replacen("\"sections\"", "\"settings\":{\"updateFields\":true},\"sections\"", 1);
+        let out = build(None, &asked).unwrap();
+        assert!(part(&out, "word/settings.xml").contains(r#"<w:updateFields w:val="true"/>"#));
+        let off = text.replacen("\"sections\"", "\"settings\":{\"updateFields\":false},\"sections\"", 1);
+        assert!(!part(&build(None, &off).unwrap(), "word/settings.xml").contains("updateFields"));
+    }
+
+    /// #931 M1/R1: a field after a link added later lands where the plan puts it, however the link text is stored.
+    #[test]
+    fn field_after_deferred_link_keeps_its_place() {
+        for (text, shown) in [("B", "AB"), ("B\r\n", "AB/"), ("B\u{e9}", "AB\u{e9}")] {
+            let plan = plan(json!([
+                {"kind":"paragraph","inlines":[text_run("A"), {"kind":"hyperlink","anchor":"later","inlines":[text_run(text)]}, text_run("C"),
+                    {"kind":"field","field":"seq","identifier":"F"}, text_run("D")]},
+                {"kind":"paragraph","inlines":[{"kind":"bookmark","name":"later","inlines":[text_run("x")]}]},
+            ]));
+            let xml = part(&build(None, &plan).unwrap(), "word/document.xml");
+            assert!(outline(&xml).starts_with(&format!("{shown}C[SEQ \"F\"]D")), "{text:?}: {xml}");
+        }
+    }
+
+    /// #931 M2 (R3, R4) and m1: a loaded base without a Hyperlink style gets one, based on its Default
+    /// Paragraph Font; an ambiguous Hyperlink or Default Paragraph Font is refused.
+    #[test]
+    fn hyperlink_style_in_a_loaded_base() {
+        let without = |what: &str| {
+            let what = what.to_owned();
+            move |x: String| {
+                let at = x.find(&format!("<w:style w:type=\"character\" w:styleId=\"{what}\"")).unwrap();
+                let end = at + x[at..].find("</w:style>").unwrap() + "</w:style>".len();
+                format!("{}{}", &x[..at], &x[end..])
+            }
+        };
+        let run_with = |base: &[u8]| {
+            links_plan(json!([text_run("x"), {"kind":"hyperlink","url":"https://a.b","inlines":[text_run("l")]}]))
+                .replacen("\"base\":null", &format!("\"base\":{{\"sha256\":\"{}\"}}", digest(base)), 1)
+        };
+        let style = |out: &[u8]| {
+            let s = part(out, "word/styles.xml");
+            let at = s.find("w:styleId=\"Hyperlink\"").unwrap_or_else(|| panic!("no Hyperlink style: {s}"));
+            s[at..at + s[at..].find("</w:style>").unwrap()].to_owned()
+        };
+        // Default Paragraph Font under another id: the new style is based on it
+        let renamed = base_with_part("word/styles.xml", |x| without("Hyperlink")(x).replace("w:styleId=\"DefaultParagraphFont\"", "w:styleId=\"DPF1\""));
+        let out = build(Some(&renamed), &run_with(&renamed)).unwrap();
+        assert!(style(&out).contains("<w:basedOn w:val=\"DPF1\"/>"), "{}", style(&out));
+        assert!(part(&out, "word/document.xml").contains("w:rStyle w:val=\"Hyperlink\""));
+        // neither style: added without basedOn
+        let neither = base_with_part("word/styles.xml", |x| without("DefaultParagraphFont")(without("Hyperlink")(x)));
+        let out = build(Some(&neither), &run_with(&neither)).unwrap();
+        assert!(!style(&out).contains("basedOn"), "{}", style(&out));
+        // two Hyperlink styles, or two Default Paragraph Fonts when Hyperlink is missing: refused
+        let twice = |x: String, id: &str| {
+            let at = x.find(&format!("<w:style w:type=\"character\" w:styleId=\"{id}\"")).unwrap();
+            let end = at + x[at..].find("</w:style>").unwrap() + "</w:style>".len();
+            let copy = x[at..end].replacen(&format!("w:styleId=\"{id}\""), "w:styleId=\"Copy\"", 1).replace(" w:default=\"1\"", "");
+            format!("{}{}", &x[..end], x[end..].replacen("</w:styles>", &format!("{copy}</w:styles>"), 1))
+        };
+        let two_links = base_with_part("word/styles.xml", |x| twice(x, "Hyperlink"));
+        let two_dpf = base_with_part("word/styles.xml", |x| twice(without("Hyperlink")(x), "DefaultParagraphFont"));
+        for base in [&two_links, &two_dpf] {
+            let e = build(Some(base), &run_with(base)).unwrap_err();
+            assert_eq!((e.code, e.path), ("AmbiguousStyle", "/sections/0/blocks/0/inlines/1".into()));
+        }
+    }
+
+    /// #931 M2 (R2): a link's run keeps its formatting, whether added in order or later.
+    #[test]
+    fn link_run_keeps_its_format() {
+        let bold = |anchor: &str| json!({"kind":"hyperlink","anchor":anchor,"inlines":[{"kind":"run","text":"l","rPr":{"b":true}}]});
+        let plan = plan(json!([
+            {"kind":"paragraph","inlines":[{"kind":"bookmark","name":"known","inlines":[text_run("k")]}, bold("known")]},
+            {"kind":"paragraph","inlines":[text_run("x"), bold("later"), text_run("y"), bold("here")]},
+            {"kind":"paragraph","inlines":[{"kind":"bookmark","name":"later","inlines":[text_run("z")]}]},
+            {"kind":"paragraph","inlines":[{"kind":"bookmark","name":"here","inlines":[text_run("w")]}]},
+        ]));
+        let xml = part(&build(None, &plan).unwrap(), "word/document.xml");
+        let links: Vec<&str> = xml.split("<w:hyperlink ").skip(1).map(|h| &h[..h.find("</w:hyperlink>").unwrap()]).collect();
+        assert_eq!(links.len(), 3, "{xml}");
+        assert!(links.iter().all(|l| l.contains("<w:b/>")), "{xml}");
+    }
+
+    /// #931 m3: bookmark ids follow plan order, nested ones included (du-common).
+    #[test]
+    fn bookmark_ids_follow_plan_order() {
+        let bm = |name: &str, inner: Vec<Value>| json!({"kind":"bookmark","name":name,"inlines":inner});
+        let ids = |inlines: Value| {
+            let xml = part(&build(None, &links_plan(inlines)).unwrap(), "word/document.xml");
+            xml.split("<w:bookmarkStart ").skip(1).map(|s| {
+                let attr = |k: &str| { let at = s.find(k).unwrap() + k.len(); s[at..at + s[at..].find('"').unwrap()].to_owned() };
+                (attr("w:name=\""), attr("w:id=\""))
+            }).collect::<Vec<_>>()
+        };
+        let want = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        assert_eq!(ids(json!([bm("o", vec![text_run("A"), bm("i", vec![text_run("B")]), text_run("C")])])), want(&[("o", "1"), ("i", "2")]));
+        assert_eq!(ids(json!([bm("o", vec![bm("i", vec![text_run("B")])])])), want(&[("o", "1"), ("i", "2")]));
+        assert_eq!(ids(json!([bm("a", vec![bm("b", vec![text_run("B")]), bm("c", vec![text_run("C")])]), bm("d", vec![text_run("D")])])),
+            want(&[("a", "1"), ("b", "2"), ("c", "3"), ("d", "4")]));
+    }
+
+    /// du10: every refusal names its code and path, and returns no bytes.
+    #[test]
+    fn link_refusals() {
+        let bm = |name: &str, t: &str| json!({"kind":"bookmark","name":name,"inlines":[text_run(t)]});
+        let code = |inlines: Value| {
+            let e = build(None, &links_plan(inlines)).unwrap_err();
+            (e.code, e.path)
+        };
+        assert_eq!(code(json!([bm("a", "x"), bm("A", "y")])), ("BookmarkExists", "/sections/0/blocks/0/inlines/1/name".into()));
+        assert_eq!(code(json!([{"kind":"hyperlink","anchor":"nope","inlines":[text_run("x")]}])), ("UnknownBookmark", "/sections/0/blocks/0/inlines/0".into()));
+        // an unknown target wins over a positional refusal
+        assert_eq!(code(json!([{"kind":"hyperlink","anchor":"missing","inlines":[text_run("x")]}, text_run(" suffix")])), ("UnknownBookmark", "/sections/0/blocks/0/inlines/0".into()));
+        // references resolve against the whole plan: a link or PAGEREF may come before its bookmark
+        let forward = plan(json!([
+            {"kind":"paragraph","inlines":[text_run("t"), {"kind":"hyperlink","anchor":"later","inlines":[text_run("x")]}, text_run("u"), {"kind":"field","field":"pageRef","bookmark":"later"}]},
+            {"kind":"paragraph","inlines":[bm("later", "x")]},
+        ]));
+        let xml = part(&build(None, &forward).unwrap(), "word/document.xml");
+        assert!(xml.contains(r#"w:anchor="later""#) && xml.contains(r#"PAGEREF "later""#), "{xml}");
+        build(None, &links_plan(json!([text_run("t"), {"kind":"field","field":"pageRef","bookmark":"later"}, bm("later", "x")]))).unwrap();
+        build(None, &links_plan(json!([text_run("t"), {"kind":"hyperlink","anchor":"later","inlines":[text_run("l")]}, text_run("m"), bm("later", "x")]))).unwrap();
+        // marker order is kept: a field after a bookmark follows its end; one that cannot is refused
+        let xml = part(&build(None, &links_plan(json!([bm("a", "X"), {"kind":"field","field":"seq","identifier":"Figure"}]))).unwrap(), "word/document.xml");
+        let at = |needle: &str| xml.find(needle).unwrap_or_else(|| panic!("{needle} in {xml}"));
+        assert!(at("<w:bookmarkEnd") < at("SEQ \"Figure"), "{xml}");
+        assert_eq!(code(json!([bm("a", "X"), {"kind":"field","field":"seq","identifier":"Figure"}, text_run("after")])), ("UnsupportedInUnit", "/sections/0/blocks/0/inlines/1".into()));
+        // a deferred item inside a bookmark would land after its end
+        assert_eq!(code(json!([json!({"kind":"bookmark","name":"a","inlines":[text_run("X"), {"kind":"field","field":"seq","identifier":"Figure"}]})])).0, "UnsupportedInUnit");
+        assert_eq!(code(json!([{"kind":"hyperlink","url":"x","anchor":"y","inlines":[text_run("x")]}])).0, "InvalidPlan");
+        assert_eq!(code(json!([{"kind":"hyperlink","url":"https://a.b","inlines":[text_run("x"), text_run("y")]}])).0, "UnsupportedInUnit");
+        assert_eq!(code(json!([{"kind":"hyperlink","url":"no scheme","inlines":[text_run("x")]}])).0, "InvalidValue");
+        assert_eq!(code(json!([{"kind":"field","field":"page"}, {"kind":"hyperlink","url":"https://a.b","inlines":[text_run("x")]}])), ("UnsupportedInUnit", "/sections/0/blocks/0/inlines/0".into()));
+        // ooxml-docx cannot add runs after a field, nor a field right after a hyperlink or before the first text
+        assert_eq!(code(json!([{"kind":"field","field":"seq","identifier":"F"}, text_run("x")])), ("UnsupportedInUnit", "/sections/0/blocks/0/inlines/0".into()));
+        assert_eq!(code(json!([bm("h", "x"), {"kind":"hyperlink","url":"https://a.b","inlines":[text_run("y")]}, {"kind":"field","field":"pageRef","bookmark":"h"}, text_run("z")])).0, "UnsupportedContext");
+        assert_eq!(code(json!([{"kind":"field","field":"toc"}])).0, "InvalidPlan");
+        assert_eq!(code(json!([{"kind":"field","field":"seq"}])).0, "InvalidPlan");
+        assert_eq!(code(json!([{"kind":"field","field":"seq","identifier":"1bad"}])).0, "InvalidValue");
+        assert_eq!(code(json!([{"kind":"bookmark","name":"e","inlines":[]}])).0, "InvalidPlan");
+        assert_eq!(code(json!([bm("bad name", "x")])).0, "InvalidValue");
+        // a name the base already has
+        let base = build(None, &links_plan(json!([bm("have", "x")]))).unwrap();
+        let again = links_plan(json!([bm("Have", "y")])).replacen("\"base\":null", &format!("\"base\":{{\"sha256\":\"{}\"}}", digest(&base)), 1);
+        assert_eq!(build(Some(&base), &again).unwrap_err().code, "BookmarkExists");
     }
 
     /// #859: 4 times the plan must not take 16 times as long. The best of three runs per size, and a
@@ -466,4 +1642,62 @@ mod tests {
             assert!(ratio < 8.0, "{name}: 1000 took {small:?}, 4000 took {large:?} (ratio {ratio:.1})");
         }
     }
+
+    fn grid(cells: Vec<Vec<Value>>) -> Value {
+        let row: Vec<Value> = cells.into_iter().map(|blocks| json!({"span":1,"blocks":blocks})).collect();
+        json!({"kind":"table","columnWidths":vec![1000; row.len()],"rows":[{"header":false,"cantSplit":false,"cells":row}]})
+    }
+
+    /// M1 of PR #940: paragraphs in cells and after tables take main's list, link and bookmark paths,
+    /// and a later paragraph's index is not shifted by the cells written before it.
+    #[test]
+    fn table_bodies_carry_lists_and_items() {
+        let linked = |t: &str| json!({"kind":"paragraph","inlines":[text_run(t), {"kind":"hyperlink","anchor":"later","inlines":[text_run("there")]}]});
+        let target = json!({"kind":"paragraph","inlines":[{"kind":"bookmark","name":"later","inlines":[text_run("x")]}]});
+        let inner = grid(vec![vec![json!({"kind":"paragraph","inlines":[text_run("n")]})]]);
+        let blocks = json!([numbered("a"), grid(vec![vec![numbered("c0"), inner, linked("l0")], vec![linked("l1")], vec![numbered("c2")]]), target, numbered("z")]);
+        let text = bullet_plan("default-bullet-numbering", json!([[0, 1]]), blocks, None);
+        let xml = part(&build(None, &text).unwrap(), "word/document.xml");
+        assert_eq!(xml.matches("<w:numPr>").count(), 4, "{xml}");
+        // Each link sits in the paragraph that asked for it, though a nested table was inserted before it.
+        for t in ["l0", "l1"] {
+            let at = xml.find(&format!("<w:t>{t}</w:t>")).unwrap();
+            let end = at + xml[at..].find("</w:p>").unwrap();
+            assert!(xml[at..end].contains("w:anchor=\"later\"") && xml[at..end].contains("there"), "{t}: {xml}");
+        }
+        assert_eq!(xml.matches("w:anchor=\"later\"").count(), 2, "{xml}");
+        let after = &xml[xml.rfind("</w:tbl>").unwrap()..];
+        assert!(after.contains("<w:bookmarkStart") && after.contains("<w:numPr>"), "{xml}");
+    }
+
+    /// M1 of PR #940: TOC positions are counted from the paragraphs after them, so a body with a table
+    /// (and the cell paragraphs inside it) places them right.
+    #[test]
+    fn tocs_in_a_body_with_tables() {
+        let toc = |alias: &str| json!({"kind":"toc","alias":alias,"switches":{},"fill":"fromHeadings"});
+        let heading = json!({"kind":"paragraph","style":"Heading1","inlines":[text_run("H")]});
+        let table = || grid(vec![vec![json!({"kind":"paragraph","inlines":[text_run("c")]})]]);
+        let xml_of = |blocks: Value| part(&build(None, &plan(blocks)).unwrap(), "word/document.xml");
+        let at = |xml: &str, needle: &str| xml.find(needle).unwrap_or_else(|| panic!("{needle} in {xml}"));
+        // after a table, before the paragraph that follows it
+        let xml = xml_of(json!([heading, table(), toc("A"), heading]));
+        assert!(at(&xml, "</w:tbl>") < at(&xml, "<w:alias w:val=\"A\"/>") && at(&xml, "<w:alias w:val=\"A\"/>") < xml.rfind("Heading1").unwrap(), "{xml}");
+        // trailing after a table
+        let xml = xml_of(json!([heading, table(), toc("A")]));
+        assert!(at(&xml, "</w:tbl>") < at(&xml, "<w:alias"), "{xml}");
+        // right before a table, after a paragraph; two keep their order
+        let xml = xml_of(json!([heading, toc("A"), toc("B"), table()]));
+        assert!(at(&xml, "Heading1") < at(&xml, "<w:alias w:val=\"A\"/>") && at(&xml, "<w:alias w:val=\"A\"/>") < at(&xml, "<w:alias w:val=\"B\"/>")
+            && at(&xml, "<w:alias w:val=\"B\"/>") < at(&xml, "<w:tbl>"), "{xml}");
+        // several at the end after a paragraph keep their order as well
+        let xml = xml_of(json!([table(), heading, toc("A"), toc("B")]));
+        assert!(at(&xml, "<w:alias w:val=\"A\"/>") < at(&xml, "<w:alias w:val=\"B\"/>") && at(&xml, "</w:tbl>") < at(&xml, "<w:alias w:val=\"A\"/>"), "{xml}");
+        // nothing to place a TOC against
+        for (blocks, path) in [(json!([toc("A"), table()]), "/sections/0/blocks/0"), (json!([table(), toc("A"), table()]), "/sections/0/blocks/1"),
+            (json!([grid(vec![vec![toc("A")]])]), "/sections/0/blocks/0/rows/0/cells/0/blocks/0")] {
+            let e = build(None, &plan(blocks)).unwrap_err();
+            assert_eq!((e.code, e.path.as_str()), ("UnsupportedInUnit", path));
+        }
+    }
+
 }

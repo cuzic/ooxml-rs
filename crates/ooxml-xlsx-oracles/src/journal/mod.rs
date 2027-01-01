@@ -23,6 +23,7 @@ mod keys;
 pub(super) mod measure;
 mod names;
 mod tables;
+mod move_range; // ADR-0041 D3
 mod rename_bytes;
 mod copy;
 mod tab_color;
@@ -249,6 +250,9 @@ pub(crate) struct Pair {
     base_wb: Workbook,
     /// Cells a sensitive style call targeted whose style is not back at the Base's.
     net_style: BTreeSet<Cell>,
+    /// A move put a cell past the model's row window; a later op that opens the window (a row
+    /// structural op, a copy) would then ask for that cell's id (#910), so `drive` skips it.
+    pub(crate) past_window_cell: bool,
     /// A workbook-layer mutant switched on around the Journal's save only.
     pub(crate) journal_hook: Option<crate::mutant_hooks::Hook>,
     /// A `SaveMutant` for the Journal that `finish` saves (mutation checks).
@@ -389,6 +393,11 @@ fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Planned {
                 wb.plan_with_headers_clearing(prepared, &clearing)?.1.report(wb)?
             }
             OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) | OpKind::Table(_) => Vec::new(),
+            // ADR-0041 § 1.5: every position of `S ∪ D` that has a cell before or after counts as written
+            OpKind::MoveRange { range, rows, cols, .. } => {
+                let cells = move_positions(wb, input.ts_sheet(), *range, *rows, *cols)?;
+                return Ok((cells.into_iter().map(|at| ((input.ts_sheet(), at), true)).collect(), BTreeSet::new(), BTreeSet::new()));
+            }
             // a barrier op writes cells through the cell plan only for a
             // hyperlink with text and `merge_clearing` (§4.4 "targets")
             OpKind::Barrier { range, call } => {
@@ -433,6 +442,48 @@ fn plan_targets(wb: &mut Workbook, input: &OpInput) -> Planned {
         *wb.ts_registries_mut().ts_strings_mut() = None;
     }
     planned.unwrap_or_default()
+}
+
+/// The positions of `S ∪ D` that hold a cell before a move or will after it (ADR-0041 § 1.5), read
+/// from the public cell iterator, independently of the Journal. A block that leaves the sheet has
+/// none (the call refuses it).
+fn move_positions(wb: &mut Workbook, sheet: usize, range: crate::CellRange, rows: i32, cols: i32) -> crate::error::Result<Vec<CellIndex>> {
+    let shift = |a: CellIndex| -> Option<CellIndex> {
+        Some(CellIndex { row: u32::try_from(i64::from(a.row) + i64::from(rows)).ok()?, col: u32::try_from(i64::from(a.col) + i64::from(cols)).ok()? })
+    };
+    if rows == 0 && cols == 0 {
+        return Ok(Vec::new());
+    }
+    let (Some(d_first), Some(d_last)) = (shift(range.first), shift(range.last)) else { return Ok(Vec::new()) };
+    let d = crate::CellRange { first: d_first, last: d_last };
+    let inside = |r: crate::CellRange, a: CellIndex| (r.first.row..=r.last.row).contains(&a.row) && (r.first.col..=r.last.col).contains(&a.col);
+    let mut out = BTreeSet::new();
+    for c in wb.worksheet_by_index(sheet)?.cells() {
+        let a = c?.index();
+        if inside(range, a) {
+            out.extend(shift(a));
+            out.insert(a);
+        }
+        if inside(d, a) {
+            out.insert(a);
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// The formula text of every formula cell, by `(sheet, position)`: a move's rewritten cells are the
+/// ones outside `S ∪ D` whose text differs after it.
+fn formula_texts(wb: &mut Workbook) -> BTreeMap<(usize, CellIndex), String> {
+    let mut out = BTreeMap::new();
+    for s in 0..wb.sheet_names().count() {
+        let Ok(ws) = wb.worksheet_by_index(s) else { continue };
+        for c in ws.cells().flatten() {
+            if let Some(f) = c.formula() {
+                out.insert((s, c.index()), f);
+            }
+        }
+    }
+    out
 }
 
 /// Does the call that writes the content of `targets` have a dependent it
@@ -517,7 +568,7 @@ fn log_calc_flags(j: &Journal, model: &Model) -> (bool, bool, Vec<Cell>) {
                     }
                 }
             }
-            Op::Sheet { .. } | Op::Barrier { .. } | Op::Names(_) | Op::Table(_) => {
+            Op::Sheet { .. } | Op::Barrier { .. } | Op::Names(_) | Op::Table(_) | Op::MoveRange { .. } => {
                 // a sheet op's (and a name edit's, a table rename's) record is kept by seq (J2c, #602);
                 // a no-op call logs nothing
                 // (a strip on a sheet deleted since is dropped at the save, as a dead id is)
@@ -580,7 +631,7 @@ fn journal_record_in(j: &Journal, model: &Model) -> SideRecord {
                     }
                 }
             }
-            Op::Row { .. } | Op::Cols { .. } | Op::Barrier { .. } | Op::Structural { .. } | Op::Sheet { .. } | Op::Names(_) | Op::Table(_) => {}
+            Op::Row { .. } | Op::Cols { .. } | Op::Barrier { .. } | Op::Structural { .. } | Op::Sheet { .. } | Op::Names(_) | Op::Table(_) | Op::MoveRange { .. } => {}
         }
     }
     // the cells a barrier op wrote are tracked (snapshotted) when it is
@@ -605,6 +656,7 @@ impl Pair {
             seq_rec: SideRecord::new(Who::Sequential),
             base_wb: Workbook::from_bytes(base.to_vec()).unwrap(),
             net_style: BTreeSet::new(),
+            past_window_cell: false,
             journal_hook: None,
             mutant: None,
             struct_mutant: None,
@@ -644,12 +696,23 @@ impl Pair {
                 .collect()
         };
         let before = holds(&self.seq);
+        let formulas_before = matches!(input.ts_kind(), OpKind::MoveRange { .. }).then(|| formula_texts(&mut self.seq));
         let strips_unwritten = unwritten_strip(&mut self.seq, &targets);
         // R3 (c): a style write is a seed only if the workbook was
         // style-sensitive when the call found it
         let style_call = crate::lib_journal::op::writes_style(input.ts_kind());
         let sensitive = style_call && self.seq.style_sensitive().unwrap_or(true);
         let r = crate::lib_journal::op::apply_seq(&mut self.seq, input);
+        // ADR-0041 § 3: a formula the move rewrote, outside `S ∪ D`, is a cell it wrote too
+        let id_targets: Vec<(Cell, bool)> = match (&formulas_before, r.is_ok()) {
+            (Some(was), true) => {
+                let now = formula_texts(&mut self.seq);
+                let block: BTreeSet<(usize, CellIndex)> = targets.iter().map(|t| t.0).collect();
+                let rewritten = was.iter().filter(|(k, f)| !block.contains(*k) && now.get(*k).is_some_and(|g| g != *f)).map(|(&k, _)| (self.model.id_of(k), true));
+                id_targets.iter().copied().chain(rewritten).collect()
+            }
+            _ => id_targets,
+        };
         if r.is_ok() {
             // ADR-0003 §3.3 item 2 is per call, not net: a formula set and
             // then removed still set `fullCalcOnLoad`
@@ -711,14 +774,28 @@ impl Pair {
 
     /// One op on both sides, with (i), the refusal-leaves-nothing check and
     /// the write-back invariant. Returns the sequential result.
+    /// The model keeps the rows of a sheet a structural op touched only up to its window: a move that
+    /// reaches past it is not drawn there (the Move fixture has no structural ops).
+    pub(crate) fn past_model_window(&self, input: &OpInput) -> bool {
+        matches!(input.ts_kind(), OpKind::MoveRange { range, rows, .. }
+            if self.model.past_row_window(input.ts_sheet(), i64::from(range.last.row) + i64::from(*rows).max(0)))
+    }
+
+    /// An op that would open the row window while a moved cell sits past it (#910).
+    pub(crate) fn opens_window_over_cell(&self, input: Option<&OpInput>) -> bool {
+        self.past_window_cell && input.is_none_or(|i| matches!(i.ts_kind(), OpKind::Sheet(crate::lib_journal::op::SheetCall::Copy { .. })))
+    }
+
     pub(crate) fn step(&mut self, input: OpInput) -> Result<(), Error> {
+        // `drive` skips such a move before it gets here; a test that steps one directly must know
+        assert!(!self.past_model_window(&input), "{input:?}: past the model's row window (the caller must skip it)");
         let before = state_of_journal(&self.j);
         let sheet_op = matches!(input.ts_kind(), OpKind::Sheet(_));
         // an op that closes the epoch without being a sheet op: a name op, `set_autofilter`
         // (ADR-0031 §3), a table rename (§5); the dimension predicate observes its carried marks
         // like a sheet op's
         let closes_epoch = sheet_op
-            || matches!(input.ts_kind(), OpKind::Names(_) | OpKind::Table(_) | OpKind::Barrier { call: crate::lib_journal::op::BarrierCall::SetAutofilter, .. });
+            || matches!(input.ts_kind(), OpKind::Names(_) | OpKind::Table(_) | OpKind::MoveRange { .. } | OpKind::Barrier { call: crate::lib_journal::op::BarrierCall::SetAutofilter, .. });
         let model_before = (closes_epoch && self.struct_log.is_empty()).then(|| self.model.clone());
         // the header a column rename writes is a target the op's own epoch closes, so its
         // carried mark is judged after the op, not before it (#650)
@@ -749,6 +826,10 @@ impl Pair {
             r
         });
         let (rs, candidates) = self.apply_seq_with_targets(&input);
+        // a cell lands past the window only for an accepted move down that ends beyond it (m1)
+        if let (Ok(()), OpKind::MoveRange { range, rows, .. }) = (&rs, input.ts_kind()) {
+            self.past_window_cell |= *rows > 0 && i64::from(range.last.row) + i64::from(*rows) >= i64::from(model::ROW_WINDOW);
+        }
         if copy {
             let left = std::mem::take(self.seq.ts_guid_source_mut());
             assert!(
@@ -783,7 +864,7 @@ impl Pair {
         }
         // a name edit (`set_autofilter`, a name op of ADR-0031 §3) moves no cell: its strips
         // are noted like a sheet op's, against the same document (#602)
-        if matches!(input.ts_kind(), OpKind::Barrier { .. } | OpKind::Names(_) | OpKind::Table(_)) && rs.is_ok() && let Some(calc) = self.seq.take_structural_calc() {
+        if matches!(input.ts_kind(), OpKind::Barrier { .. } | OpKind::Names(_) | OpKind::Table(_) | OpKind::MoveRange { .. }) && rs.is_ok() && let Some(calc) = self.seq.take_structural_calc() {
             let strips = calc.ts_strips().iter().map(|&c| self.model.id_of(c)).collect();
             let doc = Doc::of_model(&self.seq.to_bytes().unwrap(), &self.model);
             let loosened = self.seq_rec.structural_ops;
@@ -856,7 +937,7 @@ impl Pair {
             // call the setter takes as a no-op (ADR-0031 §2.5), nor a tab colour already as asked (§4).
             (Ok(()), Ok(_))
                 if (sheet_op
-                    || matches!(input.ts_kind(), OpKind::Names(_) | OpKind::Table(_) | OpKind::Barrier { call: crate::lib_journal::op::BarrierCall::SetTabColor(_), .. }))
+                    || matches!(input.ts_kind(), OpKind::Names(_) | OpKind::Table(_) | OpKind::MoveRange { .. } | OpKind::Barrier { call: crate::lib_journal::op::BarrierCall::SetTabColor(_), .. }))
                     && self.j.log().len() == log_len => {}
             (Ok(()), Ok(_)) => {
                 if let Some(model_before) = model_before {
@@ -865,8 +946,13 @@ impl Pair {
                         (self.base.as_slice(), &base_model),
                         |(bytes, model)| (bytes.as_slice(), model),
                     );
-                    if let Some(h) = header {
-                        self.dimension_epoch_targets.remove(&h);
+                    // a move's own cells are judged after it too, as the header is
+                    let own: BTreeSet<Cell> = match input.ts_kind() {
+                        OpKind::MoveRange { .. } => candidates.iter().map(|c| c.0).collect(),
+                        _ => header.into_iter().collect(),
+                    };
+                    for h in &own {
+                        self.dimension_epoch_targets.remove(h);
                     }
                     self.dimension_carries.observe(
                         start,
@@ -874,9 +960,7 @@ impl Pair {
                         &self.dimension_epoch_targets,
                     );
                     let after = self.j.shadow().to_bytes().unwrap();
-                    if let Some(h) = header {
-                        self.dimension_carries.observe(start, (&after, &self.model), &BTreeSet::from([h]));
-                    }
+                    self.dimension_carries.observe(start, (&after, &self.model), &own);
                     self.dimension_epoch_targets.clear();
                     self.dimension_epoch_start = Some((after, self.model.clone()));
                 }

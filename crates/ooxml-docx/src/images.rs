@@ -55,6 +55,10 @@ pub struct ImageOptions<'a> {
     pub size: ImageSize,
     /// Alternative text for the picture.
     pub alt: &'a str,
+    /// Drawing name (`wp:docPr/@name`), defaulting to `Picture {id}`.
+    pub name: Option<&'a str>,
+    /// Drawing title (`wp:docPr/@title`), omitted when empty.
+    pub title: Option<&'a str>,
     /// `a:xfrm/@rot` in 60,000ths of a degree (ST_Angle); 0 writes no attribute.
     pub rotation: i32,
     /// Mirror horizontally.
@@ -247,10 +251,16 @@ impl Document {
     /// Inserts an inline picture with optional rotation and flips.
     /// See [`Self::insert_image`] for placement, media reuse and errors.
     pub fn insert_image_with(&mut self, at: RunPosition, image: &[u8], options: &ImageOptions<'_>) -> Result<DrawingId> {
-        let ImageOptions { size, alt, rotation, flip_horizontal, flip_vertical } = *options;
+        let ImageOptions { size, alt, name, title, rotation, flip_horizontal, flip_vertical } = *options;
         self.write_gate_for(Operation::Format)?;
         let info = sniff(image).ok_or(Error::UnsupportedImage)?;
         crate::text::map_text(alt)?;
+        if let Some(name) = name {
+            crate::text::map_text(name)?;
+        }
+        if let Some(title) = title {
+            crate::text::map_text(title)?;
+        }
         let para = match at {
             RunPosition::EndOf(p) => p,
             RunPosition::After(r) => r.para(),
@@ -319,7 +329,7 @@ impl Document {
             }
         };
         // 4. tree edits
-        let name = format!("Picture {id}");
+        let picture_name = format!("Picture {id}");
         let xml = self.pkg.xml_part_mut(&part)?;
         let mut p = crate::structure::para_lens(xml, kind, &ppath)?;
         let mut run = p.insert_by::<R>(move |i, _| Some(i) == slot_k)?;
@@ -342,9 +352,12 @@ impl Document {
         {
             let mut d = inline.insert::<DocProperties>()?;
             d.set_attr(q("id"), &id.to_string())?;
-            d.set_attr(q("name"), &name)?;
+            d.set_attr(q("name"), name.unwrap_or(&picture_name))?;
             if !alt.is_empty() {
                 d.set_attr(q("descr"), alt)?;
+            }
+            if let Some(title) = title.filter(|t| !t.is_empty()) {
+                d.set_attr(q("title"), title)?;
             }
         }
         inline
@@ -359,7 +372,7 @@ impl Document {
             let mut nv = pic.insert::<NonVisualPictureProperties>()?;
             let mut c = nv.insert::<NonVisualDrawingProperties>()?;
             c.set_attr(q("id"), "0")?;
-            c.set_attr(q("name"), &name)?;
+            c.set_attr(q("name"), &picture_name)?;
             nv.insert::<NonVisualPictureDrawingProperties>()?;
         }
         {
