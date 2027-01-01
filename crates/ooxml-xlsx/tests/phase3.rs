@@ -404,6 +404,21 @@ fn scan_refuses_a_mention_in_a_utf16_part() {
     }
 }
 
+/// A worksheet-typed part that no sheet references is read like a sheet's part: a mention split by a
+/// child element (`Da<x/>ta!A1`) refuses rename and delete (#953).
+#[test]
+fn an_unreferenced_worksheet_part_with_a_split_mention_refuses() {
+    let base = common::p1::book(&[("A", ""), ("Data", "")], "", "");
+    let ct = text(&base, "[Content_Types].xml").replace("</Types>", r#"<Override PartName="/xl/worksheets/sheet9.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#);
+    let sheet = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/><dataValidations count="1"><dataValidation type="list" sqref="A1"><formula1>Da<x/>ta!A1</formula1></dataValidation></dataValidations></worksheet>"#;
+    let input = rebuild(&base, &[("[Content_Types].xml", ct.into_bytes()), ("xl/worksheets/sheet9.xml", sheet.to_vec())]);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    std::assert_matches!(wb.rename_sheet("Data", "D2"), Err(Error::UnrewritableReference { part, .. }) if part == "xl/worksheets/sheet9.xml");
+    assert!(wb.to_bytes().unwrap() == input);
+    std::assert_matches!(wb.delete_sheet("Data"), Err(Error::UnrewritableReference { part, .. }) if part == "xl/worksheets/sheet9.xml");
+    assert!(wb.to_bytes().unwrap() == input);
+}
+
 /// Deleting the active, selected sheet selects the next visible one, and
 /// `activeTab` follows positions.
 #[test]
