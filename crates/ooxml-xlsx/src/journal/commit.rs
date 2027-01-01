@@ -695,6 +695,24 @@ impl Journal {
                 by.entry(s).or_default().push(last.last);
             }
         }
+        // a sheet copy carries the source's pending array extension (ADR-0031 §6.2, #944): its
+        // inherited content marks sit on the copy's anchors, which no log entry names
+        #[cfg(any(test, feature = "test-support"))]
+        let ignores = self.is_mutant(SaveMutant::DimensionIgnoresArrayRange);
+        #[cfg(not(any(test, feature = "test-support")))]
+        let ignores = false;
+        if !ignores {
+            for (key, carry) in &self.carried {
+                if carry.content_seq.is_none() {
+                    continue;
+                }
+                if let Some((s, at)) = self.cell_index(key)
+                    && let Some(last) = self.shadow.census.at(s, at).and_then(|f| self.shadow.census.get(f)).and_then(|c| c.result_range())
+                {
+                    by.entry(s).or_default().push(last.last);
+                }
+            }
+        }
         by
     }
 

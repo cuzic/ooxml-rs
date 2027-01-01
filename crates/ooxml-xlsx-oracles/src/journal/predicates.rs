@@ -71,11 +71,6 @@ pub(crate) struct SideRecord {
     pub(crate) dynamic_formula: bool,
     /// ADR-0039 A-write, Journal side: the anchors an applied array write of the log targeted.
     pub(crate) array_anchors: BTreeSet<Cell>,
-    /// Journal side: the anchors a sheet copy took from its source's array writes (#939). They
-    /// exempt the result cells from the changed set. The copy's `dimension` is not asked to reach
-    /// the array's corner: a known product difference, the Journal's copy misses it where the
-    /// sequential one has it (#944; `the_copy_dimension_reaches_the_array_corner`).
-    pub(crate) copy_array_anchors: BTreeSet<Cell>,
     /// A structural op ran (none in J1).
     pub(crate) structural_ops: bool,
     /// Journal side: a `move_range` is in the log. A shared-formula group member whose formula
@@ -155,7 +150,6 @@ impl SideRecord {
             array_anchors: BTreeSet::new(),
             structural_ops: false,
             moved_ranges: false,
-            copy_array_anchors: BTreeSet::new(),
             structural_sheets: BTreeSet::new(),
             loosened_sheets: BTreeSet::new(),
             structural_strips: BTreeSet::new(),
@@ -1175,7 +1169,7 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                     *a != here
                         && (a.row..=z.row).contains(&here.row)
                         && (a.col..=z.col).contains(&here.col)
-                        && { let id = out.id((position, *a)); rec.array_anchors.contains(&id) || rec.copy_array_anchors.contains(&id) }
+                        && rec.array_anchors.contains(&out.id((position, *a)))
                 });
                 if !in_array && out.raw((i, *at)).is_some() && !rec.changed.contains(&(i, *at)) {
                     return Err(format!(

@@ -924,6 +924,11 @@ impl Pair {
                 .map(|(_, at)| self.model.id_of((position, at)))
                 .collect();
             self.copy_array_anchors.extend(anchors);
+            // a copy of a sheet a structural op moved cells of has the source's extent, not the Base's
+            // grown by the changed set (the upper bound is not checked on it either, #944)
+            if self.struct_sheet_ids.contains(&source_id) {
+                self.struct_sheet_ids.insert(self.model.sheet_id(position));
+            }
             copied_from = Some((source_id, position));
         }
         if sheet_op && rs.is_ok() {
@@ -1122,7 +1127,8 @@ impl Pair {
         rec.dimension_barrier_cells = self.dimension_barrier_cells.clone();
         rec.dimension_carries = self.dimension_carries.clone();
         rec.targets.extend(self.copy_targets.iter().copied());
-        rec.copy_array_anchors = self.copy_array_anchors.clone();
+        // a copy's anchors are the source's (#944)
+        rec.array_anchors.extend(self.copy_array_anchors.iter().copied());
         rec.content_written.extend(self.copy_written.iter().copied());
         // The sequential op's record lists the cells holding a cache when it
         // ran; one an earlier write already stripped is missing (round 1, M2:
