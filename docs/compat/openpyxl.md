@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=107, known=56, unsupported=1, fail=0 (total 164)
+pass=110, known=63, unsupported=1, fail=0 (total 174)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -30,7 +30,17 @@ pass=107, known=56, unsupported=1, fail=0 (total 164)
 | c111_image_size_changed_before_add | pass |  |
 | c112_image_bmp_refused | known | a BMP (like EMF, WMF and any format other than PNG, JPEG, GIF) raises UnsupportedFeatureError at Image(); upstream converts it to PNG through Pillow (ADR-0039 M |
 | c113_image_structural_edit | known | rows inserted above (or at) a one-cell picture move its anchor with the cell (the native, ADR-0018 §3.6.3, #896; owner decision 4 of 2026-12-27); upstream leave |
+| c114_move_overlap | pass |  |
+| c115_move_hyperlink_note | known | a hyperlink on a moved cell moves with it (ADR-0041 section 1.2); upstream's saved file keeps the link on the source cell and writes its target there as the cel |
+| c116_move_translate_absolute | known | translate=True with an absolute reference into the source range: the reference follows the moved cell (as Excel's cut); upstream's Translator keeps it (ADR-0041 |
+| c117_move_other_sheet | known | a formula on another sheet and a defined name that refer to the moved cells follow them (ADR-0041 section 2, owner decision 2026-12-30); upstream rewrites nothi |
+| c118_move_overwritten_ref | known | a reference to a cell the move overwrites becomes #REF! and a reference to a moved cell follows it (ADR-0041 section 2.1 rules X and F); upstream leaves both |
+| c119_move_refusals | known | a move that meets a merged range, an array formula, a partial reference (rule E) or an implicit-intersection reference (rule I) is refused (RefusedError, nothin |
 | c11_delete_cols_far_read | pass |  |
+| c120_move_touched_append | pass |  |
+| c121_move_unsaved_note | known | a note added since the last save makes every move on that sheet refuse (RefusedError PartNotEditable, nothing changed: the comments part is new and cannot be ed |
+| c122_move_translate_mixed_sign | known | translate=True with offsets of mixed sign and a reference that leaves the sheet above or left is a RefusedError (kind OffSheet; the reason carries no direction) |
+| c123_delete_cols_kept_row | known | a row emptied by delete_cols is kept when it carries attributes (ht, s, hidden) and still counts in max_row and dimensions; upstream computes both from the cell |
 | c12_structure_formulas | known | references are rewritten on insert/delete (owner decision 4); upstream leaves them stale |
 | c13_sheet_rename_refs | known | ws.title = new rewrites other sheets' formulas (owner decision 4); upstream keeps the old name |
 | c14_stale_cell | known | compat refuses with StaleCell (ADR section 2, section 10) |
@@ -138,7 +148,7 @@ pass=107, known=56, unsupported=1, fail=0 (total 164)
 | u17_styles_page_setup | pass |  |
 | u18_styles_named_style | pass |  |
 | u19_editing_insert_delete | pass |  |
-| u20_editing_move_range | known | compat raises UnsupportedFeatureError: move_range (ADR section 10) |
+| u20_editing_move_range | pass |  |
 | u21_editing_merge | pass |  |
 | u22_formula_tokenizer | pass |  |
 | u23_formula_translator | pass |  |
@@ -179,6 +189,6 @@ pass=107, known=56, unsupported=1, fail=0 (total 164)
 | class | attributes |
 | --- | --- |
 | Workbook | `active`, `add_named_style`, `close`, `copy_worksheet`, `create_sheet`, `data_only`, `defined_names`, `index`, `move_sheet`, `named_styles`, `read_only`, `remove`, `save`, `sheetnames`, `style_names`, `worksheets` |
-| Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `add_data_validation`, `add_image`, `append`, `cell`, `column_dimensions`, `columns`, `conditional_formatting`, `data_validations`, `defined_names`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
+| Worksheet | `ORIENTATION_LANDSCAPE`, `ORIENTATION_PORTRAIT`, `PAPERSIZE_A3`, `PAPERSIZE_A4`, `PAPERSIZE_A4_SMALL`, `PAPERSIZE_A5`, `PAPERSIZE_EXECUTIVE`, `PAPERSIZE_LEDGER`, `PAPERSIZE_LEGAL`, `PAPERSIZE_LETTER`, `PAPERSIZE_LETTER_SMALL`, `PAPERSIZE_STATEMENT`, `PAPERSIZE_TABLOID`, `add_data_validation`, `add_image`, `append`, `cell`, `column_dimensions`, `columns`, `conditional_formatting`, `data_validations`, `defined_names`, `delete_cols`, `delete_rows`, `dimensions`, `freeze_panes`, `insert_cols`, `insert_rows`, `iter_cols`, `iter_rows`, `max_column`, `max_row`, `merge_cells`, `merged_cells`, `min_column`, `min_row`, `move_range`, `page_setup`, `parent`, `row_dimensions`, `rows`, `title`, `unmerge_cells`, `values` |
 | Cell | `alignment`, `border`, `col_idx`, `column`, `column_letter`, `comment`, `coordinate`, `data_type`, `fill`, `font`, `hyperlink`, `is_date`, `number_format`, `parent`, `protection`, `row`, `style`, `value` |
 | module | `load_workbook` |

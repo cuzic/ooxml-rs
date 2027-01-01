@@ -25,7 +25,7 @@ mod dt79;
 mod spill;
 
 #[derive(Clone, Copy, Debug)]
-enum Fx {
+pub(super) enum Fx {
     Oracle(&'static str),
     Group,
     /// `Sheet2` depends on `Sheet1!A1` and has its rows out of order.
@@ -39,10 +39,13 @@ enum Fx {
     /// `Oracle("A1:C5")` with a threaded comment on `B2` (oracle 11's `Thread`): a copy of
     /// `Sheet1` draws GUIDs (ADR-0031 C1).
     Thread,
+    /// ADR-0041: a block with references to it (F, X, U and E ones, a shared group, names, a CF and a DV
+    /// formula, hyperlinks), `move_range.rs`'s [`super::move_range::move_workbook`].
+    Move,
 }
 
 impl Fx {
-    fn bytes(self) -> Vec<u8> {
+    pub(super) fn bytes(self) -> Vec<u8> {
         match self {
             Fx::Oracle(dim) => oracle_workbook(dim),
             Fx::Group => group_workbook("A1:H6"),
@@ -50,6 +53,7 @@ impl Fx {
             Fx::Sensitive => super::normalized::sensitive_workbook(),
             Fx::Position => position_workbook_flat(),
             Fx::Thread => super::barrier2::thread_base(),
+            Fx::Move => super::move_range::move_workbook(),
         }
     }
 
@@ -61,12 +65,13 @@ impl Fx {
             Fx::OutOfOrder => &["A1", "A1", "B1", "A2"],
             Fx::Sensitive => &["A1", "C1", "E1", "A3", "A5", "C3", "D1", "B5", "C2"],
             Fx::Position => &["A1", "A2", "A8", "B1", "C1", "B5", "C2", "A4"],
+            Fx::Move => &["B2", "C3", "E1", "A2", "F3", "B3", "C2", "H1"],
         }
     }
 }
 
 #[derive(Clone, Debug)]
-enum Where {
+pub(super) enum Where {
     Hot(usize),
     Grid(u32, u32),
     Sheet2(u32, u32),
@@ -78,7 +83,7 @@ enum Where {
 }
 
 #[derive(Clone, Debug)]
-enum Lit {
+pub(super) enum Lit {
     Number(f64),
     Str(&'static str),
     Inline(&'static str),
@@ -98,14 +103,14 @@ enum Lit {
 }
 
 #[derive(Clone, Debug)]
-enum Value {
+pub(super) enum Value {
     Revert,
     Repeat,
     Lit(Lit),
 }
 
 #[derive(Clone, Debug)]
-enum StyleK {
+pub(super) enum StyleK {
     Font(bool),
     Fill(bool),
     Border,
@@ -123,7 +128,7 @@ enum StyleK {
 }
 
 #[derive(Clone, Debug)]
-enum WVal {
+pub(super) enum WVal {
     Number(f64),
     Str(&'static str),
     Formula(&'static str),
@@ -139,7 +144,7 @@ enum WVal {
 }
 
 #[derive(Clone, Debug)]
-enum GenOp {
+pub(super) enum GenOp {
     Content(Where, Value),
     Write(Vec<(Where, WVal)>, bool),
     /// `write_cells` with `groups` (U4b-2): the post-drop batch of a
@@ -172,6 +177,60 @@ enum GenOp {
     Names(NameG),
     /// A table rename, or what one needs around it (ADR-0031 §5, unit R).
     Table(TableG),
+    /// A move of a block of cells within a sheet (ADR-0041 § 3).
+    Move(MoveG),
+}
+
+/// One `move_range`, drawn by kind, a block and an offset: the blocks and offsets hit each refusal
+/// of ADR-0041 1.4 on the fixtures (merges, shared groups, threaded comments, tables) and `D`
+/// overlapping `S` in every direction (a small offset on a block of up to 4 x 4 cells).
+#[derive(Clone, Debug)]
+pub(super) struct MoveG {
+    sheet: u8,
+    kind: u8,
+    r: u8,
+    c: u8,
+    h: u8,
+    w: u8,
+    dr: i8,
+    dc: i8,
+    translate: bool,
+}
+
+impl MoveG {
+    pub(super) fn input(&self) -> OpInput {
+        let (r, c) = (u32::from(self.r % 9), u32::from(self.c % 9));
+        let (mut first, mut last) = (CellIndex { row: r, col: c }, CellIndex { row: r + u32::from(self.h % 4), col: c + u32::from(self.w % 4) });
+        let (mut rows, mut cols) = (i32::from(self.dr % 5), i32::from(self.dc % 5));
+        match self.kind % 8 {
+            // a block moved to the sheet's last row (kept on it), or one past it (`OutOfSheet`)
+            4 => rows = 1_048_575 - last.row as i32 + i32::from(self.dr % 2 == 0),
+            // above or left of the sheet
+            5 => {
+                if self.dr % 2 == 0 {
+                    rows = -(first.row as i32) - 1;
+                } else {
+                    cols = -(first.col as i32) - 1;
+                }
+            }
+            // a whole column, a whole row (the exception of rule 2.1)
+            6 => {
+                (first.row, last.row) = (0, 1_048_575);
+                (rows, cols) = (0, i32::from(self.dc % 3) + 1);
+            }
+            7 => {
+                (first.col, last.col) = (0, 16_383);
+                (rows, cols) = (i32::from(self.dr % 3) + 1, 0);
+            }
+            _ => {}
+        }
+        OpInput::ts_new(usize::from(self.sheet % 2), OpKind::MoveRange { range: crate::CellRange { first, last }, rows, cols, translate: self.translate })
+    }
+}
+
+pub(super) fn move_g_s() -> impl Strategy<Value = MoveG> {
+    (any::<u8>(), any::<u8>(), any::<u8>(), any::<u8>(), any::<u8>(), any::<u8>(), any::<i8>(), any::<i8>(), any::<bool>())
+        .prop_map(|(sheet, kind, r, c, h, w, dr, dc, translate)| MoveG { sheet: u8::from(sheet % 4 == 0), kind, r, c, h, w, dr, dc, translate })
 }
 
 /// A table rename (ADR-0031 §5, unit R), or the table and the structured-reference formula
@@ -356,6 +415,7 @@ pub(super) enum Focus {
     Names,
     TabColor,
     Table,
+    Move,
     Thread,
 }
 
@@ -370,12 +430,13 @@ fn struct_or_sheet_s(focus: Option<Focus>) -> impl Strategy<Value = GenOp> {
         w(Focus::Names, 1) => name_g_s().prop_map(GenOp::Names),
         w(Focus::TabColor, 1) => tab_color_s(),
         w(Focus::Table, 2) => table_g_s().prop_map(GenOp::Table),
+        w(Focus::Move, 2) => move_g_s().prop_map(GenOp::Move),
     ]
 }
 
 /// One structural op, drawn small and biased to the fixtures' boundaries.
 #[derive(Clone, Debug)]
-struct SGen {
+pub(super) struct SGen {
     /// The sheet's position: 0 or 1, or `copy_writes_s`'s copy (#826).
     sheet: usize,
     row: bool,
@@ -405,7 +466,7 @@ fn sgen_s() -> impl Strategy<Value = SGen> {
 /// One barrier call, drawn by index (`r` into [`RANGES`], the rest into the
 /// small tables of `Resolver::barrier`).
 #[derive(Clone, Debug)]
-enum BGen {
+pub(super) enum BGen {
     Merge(u8),
     MergeClearing(u8),
     Unmerge(u8),
@@ -485,7 +546,7 @@ const RANGES: [&str; 14] = [
 
 /// A row or column property op (values are indices into the tables in `resolve`).
 #[derive(Clone, Debug)]
-struct Rc {
+pub(super) struct Rc {
     sheet2: bool,
     row: bool,
     /// rows `0..9`, columns `0..6`
@@ -508,8 +569,8 @@ pub(super) type FaultQueue = std::collections::VecDeque<(usize, u8, bool)>;
 
 #[derive(Clone, Debug)]
 pub(super) struct Case {
-    fx: Fx,
-    ops: Vec<GenOp>,
+    pub(super) fx: Fx,
+    pub(super) ops: Vec<GenOp>,
     fault: Fault,
 }
 
@@ -806,6 +867,8 @@ pub(super) fn structural_case_s() -> impl Strategy<Value = Case> {
 pub(super) fn focused_case_s(focus: Option<Focus>) -> impl Strategy<Value = Case> {
     let fx = if focus == Some(Focus::Thread) {
         Just(Fx::Thread).boxed()
+    } else if focus == Some(Focus::Move) {
+        prop_oneof![4 => Just(Fx::Move), 1 => Just(Fx::Position), 1 => Just(Fx::Oracle("A1:C5")), 1 => Just(Fx::Group), 1 => Just(Fx::Thread)].boxed()
     } else {
         prop_oneof![
             3 => Just(Fx::Position),
@@ -1348,6 +1411,7 @@ impl Resolver {
                     Fx::Group => (0, at("A2")),
                     Fx::OutOfOrder => (0, at("A1")),
                     Fx::Position => (0, at("A2")),
+                    Fx::Move => (0, at("A1")),
                 };
                 self.shared_bait += 1;
                 self.targets.push(p);
@@ -1360,6 +1424,7 @@ impl Resolver {
             }
             GenOp::Names(g) => g.input(),
             GenOp::Table(g) => g.input(),
+            GenOp::Move(g) => g.input(),
             // `drive` runs a structural op itself (it is not an `OpInput`)
             GenOp::Structural(_) | GenOp::SheetOp(_) => unreachable!("`drive` runs it itself"),
         }
@@ -1437,7 +1502,7 @@ fn reachable(kind: &OpKind) -> Vec<ApplyStep> {
     match kind {
         OpKind::Row { .. } | OpKind::Cols { .. } => vec![RangeFeature],
         // the generator draws no structural op until J2b; `structural.rs` injects its own faults
-        OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) | OpKind::Table(_) => vec![],
+        OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) | OpKind::Table(_) | OpKind::MoveRange { .. } => vec![],
         // the cell writes of `merge_clearing` and of a hyperlink's text
         OpKind::Barrier {
             call: BarrierCall::MergeClearing | BarrierCall::SetHyperlink(..),
@@ -1534,7 +1599,7 @@ fn barrier_name(c: &BarrierCall) -> &'static str {
 fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
     // a name op or a tab colour is never skipped (a no-op call logs nothing: the last entry is an
     // earlier op's)
-    if matches!(input.ts_kind(), OpKind::Names(_) | OpKind::Table(_) | OpKind::Barrier { call: BarrierCall::SetTabColor(_), .. })
+    if matches!(input.ts_kind(), OpKind::Names(_) | OpKind::Table(_) | OpKind::MoveRange { .. } | OpKind::Barrier { call: BarrierCall::SetTabColor(_), .. })
         || p.j.log().last().is_none_or(|o| o.ts_applied())
     {
         return;
@@ -1565,7 +1630,7 @@ fn tally_skip(tally: &mut Tally, p: &Pair, input: &OpInput) {
             | CellCall::DeclaredFont(_) => tally.skip_style += 1,
             _ => tally.skip_content += 1,
         },
-        OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Barrier { .. } | OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) | OpKind::Table(_) => {
+        OpKind::Row { .. } | OpKind::Cols { .. } | OpKind::Barrier { .. } | OpKind::Structural { .. } | OpKind::Splice { .. } | OpKind::Sheet(_) | OpKind::Names(_) | OpKind::Table(_) | OpKind::MoveRange { .. } => {
             unreachable!("row/col and barrier ops bypass R1 and are always applied (C2)")
         }
     }
@@ -1603,17 +1668,23 @@ pub(super) fn drive(case: &Case, tally: &mut Tally, carried: &mut FaultQueue) ->
         .map(|(at, k, panic)| (at, ALL_STEPS[usize::from(k) % ALL_STEPS.len()], panic));
     for (i, op) in case.ops.iter().enumerate() {
         if let GenOp::Structural(s) = op {
+            if s.row && p.opens_window_over_cell(None) {
+                continue;
+            }
             let _ = p.step_structural(s.op());
             continue;
         }
         if let GenOp::SheetOp(g) = op {
-            if let Some(input) = g.input(&p.j) {
+            if let Some(input) = g.input(&p.j).filter(|i| !p.opens_window_over_cell(Some(i))) {
                 let chart = super::is_add_chart(&input);
                 tally.charts_ok += u32::from(p.step(input).is_ok() && chart);
             }
             continue;
         }
         let input = r.resolve(op);
+        if p.past_model_window(&input) {
+            continue;
+        }
         let (rc, clear, dynamic) = family(input.ts_kind());
         // the fault goes to the first op at or after its index that can
         // reach its step
@@ -3230,4 +3301,142 @@ fn named_spec(k: u8) -> crate::NamedStyleSpec {
         2 => crate::NamedStyleSpec { fill: Some(blue()), ..spec("Gen2") },
         _ => spec("GEN0"),
     }
+}
+
+/// #939 item 1 (main's minimal failing case): the Base's inline `D2` is rewritten unchanged, a
+/// column is inserted before it, then an array is anchored at `D2` over `D2:E2`.
+#[test]
+fn array_anchor_after_a_column_insert_is_in_the_changed_set() {
+    let case = Case {
+        fx: Fx::Oracle("A1:C5"),
+        ops: vec![
+            GenOp::Content(Where::Hot(8), Value::Revert),
+            GenOp::Structural(SGen { sheet: 0, row: false, insert: true, at: 0, count: 1 }),
+            GenOp::Content(Where::Hot(8), Value::Lit(Lit::Array("X1:X3+1", 0, 1))),
+        ],
+        fault: None,
+    };
+    drive_with_mutant(&case, None);
+}
+
+/// #939 item 1 (the 20k run's minimal case after the array fix): a group workbook, a move over
+/// shared-formula groups, a link barrier.
+#[test]
+fn group_move_then_link_keeps_the_changed_set_whole() {
+    let case = Case {
+        fx: Fx::Group,
+        ops: vec![
+            GenOp::Content(Where::Hot(4), Value::Revert),
+            GenOp::Content(Where::Hot(4), Value::Revert),
+            GenOp::Groups(vec![(Where::Hot(4), WVal::Number(1.0))]),
+            GenOp::Content(Where::Hot(2), Value::Revert),
+            GenOp::Content(Where::Hot(4), Value::Revert),
+            GenOp::Style(Where::Hot(0), StyleK::Font(false)),
+            GenOp::Move(MoveG { sheet: 0, kind: 40, r: 192, c: 183, h: 28, w: 22, dr: -73, dc: -15, translate: false }),
+            GenOp::Style(Where::Hot(0), StyleK::Font(false)),
+            GenOp::Barrier(BGen::Link { r: 9, kind: 0, text: 1 }),
+        ],
+        fault: None,
+    };
+    drive_with_mutant(&case, None);
+}
+
+/// #939 item 1 (20k, sensitive fixture): an array over `A1:A2`, then a sheet op.
+#[test]
+fn array_result_cell_after_a_sheet_op_is_in_the_changed_set() {
+    let case = Case {
+        fx: Fx::Sensitive,
+        ops: vec![
+            GenOp::Groups(vec![(Where::Sheet2(1, 0), WVal::Remove)]),
+            GenOp::Bait(0),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Content(Where::Hot(0), Value::Lit(Lit::Number(2.0))),
+            GenOp::Content(Where::Hot(0), Value::Lit(Lit::Array("X1:X3+1", 1, 0))),
+            GenOp::SheetOp(SheetG { kind: 8, which: 0, name: 183 }),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+        ],
+        fault: None,
+    };
+    drive_with_mutant(&case, None);
+}
+
+/// #939 item 1 (20k, oracle fixture): an array at `Sheet2!A1` over `A1:B1` after a move.
+#[test]
+fn array_on_the_second_sheet_after_a_move_keeps_the_upper_bound() {
+    let case = Case {
+        fx: Fx::Oracle("A1:C5"),
+        ops: vec![
+            GenOp::Content(Where::Earlier(0), Value::Revert),
+            GenOp::Move(MoveG { sheet: 1, kind: 86, r: 0, c: 1, h: 0, w: 0, dr: 0, dc: -80, translate: false }),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Content(Where::Sheet2(0, 0), Value::Lit(Lit::Array("X1:X3+1", 0, 1))),
+        ],
+        fault: None,
+    };
+    drive_with_mutant(&case, None);
+}
+
+/// #939 item 1 (20k, sensitive fixture): a sheet copied after an array write; the copy's result
+/// cell is covered through the copy's anchor.
+#[test]
+fn array_result_cell_on_a_sheet_copy_is_in_the_changed_set() {
+    for name in 140..=144 {
+    let case = Case {
+        fx: Fx::Sensitive,
+        ops: vec![
+            GenOp::TwoHalf(Where::Earlier(0), 0),
+            GenOp::Content(Where::Earlier(0), Value::Revert),
+            GenOp::SharedBait,
+            GenOp::Content(Where::Earlier(2), Value::Revert),
+            GenOp::Write(vec![(Where::Hot(0), WVal::Number(1.0)), (Where::Earlier(19), WVal::Number(1.0)), (Where::Hot(0), WVal::Number(1.0))], true),
+            GenOp::Style(Where::Earlier(4), StyleK::DeclaredFont(false)),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Style(Where::Hot(0), StyleK::Font(false)),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Block { kind: 0, write: false },
+            GenOp::Content(Where::Earlier(17), Value::Lit(Lit::Array("X1:X3+1", 0, 1))),
+            GenOp::SheetOp(SheetG { kind: 8, which: 50, name }),
+        ],
+        fault: None,
+    };
+    drive_with_mutant(&case, None);
+    }
+}
+
+/// PR #943 M1: the copy lands before, at and after the source sheet (`name` is the position mod n+1).
+#[test]
+fn array_result_cell_on_a_copy_at_every_position() {
+    for name in [0u8, 1, 2, 140, 141, 144] {
+        for which in [0u8, 1] {
+            let case = Case {
+                fx: Fx::Oracle("A1:C5"),
+                ops: vec![
+                    GenOp::Content(Where::Hot(8), Value::Lit(Lit::Array("X1:X3+1", 0, 1))),
+                    GenOp::SheetOp(SheetG { kind: 8, which, name }),
+                ],
+                fault: None,
+            };
+            drive_with_mutant(&case, None);
+        }
+    }
+}
+
+/// #944: the sequential copy's `dimension` reaches the array's corner (`A1:E5`), the Journal's
+/// does not (`A1:D5`).
+#[test]
+#[ignore = "#944"]
+fn the_copy_dimension_reaches_the_array_corner() {
+    use crate::journal::fixtures::oracle_workbook;
+    let mut p = Pair::new(&oracle_workbook("A1:C5"));
+    p.step(c1("D2", CellCall::ArrayFormula { text: "X1:X3+1".into(), rows: 0, cols: 1 })).unwrap();
+    let copy = crate::lib_journal::op::SheetCall::Copy { source: 0, new_name: "Cb".into(), position: 2 };
+    p.step(OpInput::ts_new(0, OpKind::Sheet(copy))).unwrap();
+    let seq = p.seq.to_bytes().unwrap();
+    let journal = journal_save(&mut p.j);
+    let dim = |bytes: &[u8]| Doc::of_model(bytes, &p.model).dimension(2);
+    assert_eq!(dim(&journal), dim(&seq));
 }

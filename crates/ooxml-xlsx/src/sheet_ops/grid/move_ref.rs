@@ -56,6 +56,14 @@ pub(crate) struct MoveSpec {
 }
 
 impl MoveSpec {
+    /// Refuses an inverted range (`first` after `last`): `Blk::of` does not normalise it (#907).
+    pub(crate) fn check_range(range: CellRange) -> Result<()> {
+        if range.first.row > range.last.row || range.first.col > range.last.col {
+            return Err(Error::invalid_argument(None, format!("move_range: the range {range} is inverted")));
+        }
+        Ok(())
+    }
+
     pub(crate) fn new(range: CellRange, rows: i32, cols: i32) -> Result<Self> {
         let s = Blk::of(range);
         let (dr, dc) = (i64::from(rows), i64::from(cols));

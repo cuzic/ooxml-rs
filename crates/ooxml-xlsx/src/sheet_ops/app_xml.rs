@@ -193,8 +193,9 @@ fn write(doc: &mut XmlDocument, blocks: &[(String, Vec<String>)], gone: &[usize]
             }
         }
         for &bi in gone.iter().rev() {
-            for k in [2 * bi + 1, 2 * bi] {
-                let idx = v.0.node().indexed_elements().filter(|(_, e)| e.is(props::Variant::QNAME)).nth(k).map(|(i, _)| i).expect("recognized");
+            // the block's count Variant moves into its name's place once the name is removed
+            for _ in 0..2 {
+                let idx = v.0.node().indexed_elements().filter(|(_, e)| e.is(props::Variant::QNAME)).nth(2 * bi).map(|(i, _)| i).expect("recognized");
                 v.0.remove_at(idx);
             }
         }

@@ -1570,12 +1570,12 @@ three paths); upstream's shape/text `a:innerShdw` is opened and closed with
 Unit 10 refused these; this unit supports them (owner decision 2026-12-30: SVG fallback follows PptxGenJS 4.0.1).
 
 - **Plan v1** picture object gains `svg` (media index of an `svg` item; `media` is then its PNG fallback), `crop`
-  `{ l, t, r, b }` (each `0..=99999`, thousandths of a percent, written as `a:srcRect`) and `rounding: true`
+  `{ l, t, r, b }` (each `i32` since M1 unit 18, thousandths of a percent, written as `a:srcRect`) and `rounding: true`
   (clip to `ellipse`, `src/gen-xml.ts:611`). The media `kind` list gains `"svg"` (no magic number: the bytes must be UTF-8;
   ooxml-pptx's `add_picture_with_options` then refuses a DTD, `foreignObject`, `script`, every `href`/`src` that is not `data:` and CSS URLs; Rust adds the `data:` refusal).
   All three fields are picture-only (`InvalidPlan` on a shape).
 - **Rust checks** (before anything is applied): `svg` must index an `svg` item (`InvalidPlan` at `…/svg`), the fallback `media`
-  must be `png` (`InvalidPlan` at `…/media`), an edge over 99999 is `ValueOutOfRange` at `…/crop/<edge>`, opposite edges totalling
+  must be `png` (`InvalidPlan` at `…/media`), an edge outside the i32 range is `ValueOutOfRange` at `…/crop/<edge>`, opposite edges totalling
   100000 or more are `ValueOutOfRange` at `…/crop`. A refused SVG is `UnsupportedImage` at `…/svg`. Every refusal builds nothing (`Err ⇒ no output`).
 - **SVG fallback** (`src/gen-media.ts:136-190`): one SVG is two media items, the SVG and a PNG. Node keeps upstream's fixed
   `IMG_BROKEN` (`src/core-enums.ts:767`, 100×119, copied to `img-broken.mjs`). With a DOM (`document` and `Image`) the SVG is drawn on a canvas at its own size
@@ -1588,10 +1588,10 @@ Unit 10 refused these; this unit supports them (owner decision 2026-12-30: SVG f
   the extent becomes the box and `x`/`y` stay. `cover`, `contain` and `crop` use upstream's formulas verbatim (rounded per edge). A falsy `type` records nothing.
   `sizing.w/h/x/y` accept the same inch/EMU/percent forms as `w`/`h` (negative `x`/`y` refused).
 - **rounding**: boolean only (`INVALID_VALUE` otherwise; upstream treats other types as `false`). `true` is an ellipse, as upstream, not `roundRect`.
-- **Known differences**: (1) Owner decision 2 (2026-12-30) defers signed `PictureCrop` edges (i32) to **m1u18**.
-  Until then, any negative rounded `a:srcRect` edge causes `UNSUPPORTED_OPTION` at `sizing` before recording the picture.
-  This affects `contain` with mismatched aspect ratios and any `cover` or `crop` whose box produces a negative edge.
-  Matching ratios need no padding and remain supported.
+- **Known differences**: (1) Resolved in **M1 unit 18** (owner decision 2026-12-30).
+  Negative rounded `a:srcRect` edges now support padding for `contain` and oversized `crop`.
+  An oversized `cover` scales before trimming and keeps nonnegative edges (`src/gen-xml.ts:47-55`).
+  An edge outside the signed 32-bit range causes `INVALID_VALUE` at `sizing` before recording.
   (2) A DOM shim in Node rasterizes like a browser.
   (3) Upstream's `rounding` and `sizing` on a placeholder image are out of scope (`placeholder` stays refused).
 - **Layouts** (PR #903 review M1): `LayoutMut::add_picture_with_options(rect, bytes, PictureOptions)` is new public API in ooxml-pptx
@@ -1663,3 +1663,37 @@ The presentation exposes frozen `colors` and `SchemeColor` maps for the ten
 theme tokens. Table-level `type: "dash"` passes through each inherited edge
 as optional `dash: "sysDash"` (src/gen-xml.ts:357). Other plan dash strings
 raise `InvalidPlan`. Omission preserves the solid heading border format.
+
+### Criterion 5 harness and scoreboard (M1 part)
+
+- **Harness.** `packages/pptx/test/pptxgenjs/run-demo.mjs` runs one vendored demo module on one
+  library (PptxGenJS 4.0.1, now an exact-pinned devDependency, or ours) in its own process, with the
+  setup of § "Running a demo", and writes `write({ outputType: 'nodebuffer' })`. A recording proxy in
+  the harness (not exported from the package) gives each `addSlide` a harness id in call order and
+  records the APIs and option keys used, as `contract.key` names, and any refusal; a refused call is
+  replaced by an inert value so the module runs on. Output slides are matched by id on both sides:
+  each library's slide count is read at every `addSlide` (upstream's `slides` getter; for ours a
+  test-only `probe` argument of the internal `createPptxGenJS`, which the package entries never
+  pass), so slides a library adds itself (autoPage) get ids `N.k` derived from their table's slide.
+  Module-level refusals carry their phase (setup, later presentation calls, or an exception of the
+  demo function) and the scoreboard names them separately. Both processes get the same fixed clock and a
+  seeded `Math.random`. The slide's features are taken from ours' recording, because upstream
+  rewrites shared option objects in place (the demos' `BASE_TABLE_OPTS` gains `autoPage*`,
+  `objectName`, `fontSize`, … after the first table), which would add keys the demo never passed.
+- **Classification.** `pptxgenjs-option-contracts.mjs` gains a `pres.theme` contract (the keys
+  `index.mjs` already accepts) and `milestones`: APIs, whole contracts or
+  single keys marked M1 or M2 (the heading-table restriction, `defineSlideMaster`, `masterName`);
+  a contract key not listed is M1 and anything outside the contracts is unsupported.
+- **Comparison.** `dump.py` follows § "Semantic comparison" (relationship and slide ids are not
+  dumped; a package with a DTD in any XML part is refused). Beyond the list there it also reads
+  list styles (`a:lstStyle` levels, where upstream writes slide-number formatting), field run
+  properties, the fill kind and `headEnd`/`tailEnd` of lines and table borders, colour modifiers,
+  picture fills, `tableStyleId`, paragraph and presentation `rtl`, and the theme's major/minor
+  fonts (PR #950 round 1). `known-differences.json` holds only the entries this ADR
+  names. `scoreboard.mjs` compares per harness id (autoPage slides `N.k`), fails every slide of a
+  module on a setup or write refusal, and writes `docs/compat/pptxgenjs-scoreboard.md`; CI job
+  `pptx-pptxgenjs` runs it with `--check`. No rendering job exists; the rendering column says so.
+- **First result** (2027-01-01): 4 of the 81 slides are M1 by the recorded classification
+  (`demo_text` 05, 06; `demo_image` 01, 04), against 10 in the table of § "Running a demo", and none
+  passes. The remaining differences are listed in the PR and wait for an owner decision; no
+  known difference was added beyond this ADR's list.

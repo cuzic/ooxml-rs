@@ -232,6 +232,15 @@ fn svg_crop_and_rounding_are_written() {
 }
 
 #[test]
+fn signed_crop_extremes_are_written() {
+    let mut pic = picture();
+    pic["crop"] = json!({"l":i32::MIN,"t":i32::MIN,"r":i32::MAX,"b":-1});
+    let (p, blob) = plan(&[("png", &png())], json!({"objects":[pic]}));
+    let slide = xml(build_with_media(None, &p.to_string(), None, &blob).unwrap(), "ppt/slides/slide1.xml");
+    assert!(slide.contains(r#"<a:srcRect l="-2147483648" t="-2147483648" r="2147483647" b="-1""#), "{slide}");
+}
+
+#[test]
 fn svg_and_crop_refusals_produce_no_output() {
     let png = png();
     let ok = |objects: Vec<Value>| plan(&[("svg", SVG), ("png", &png)], json!({"objects": objects}));
@@ -268,8 +277,10 @@ fn svg_and_crop_refusals_produce_no_output() {
     refuse(p, &blob, "MediaKindMismatch", "/media/0/kind");
     // Crop: out of range per edge, and opposite edges must total less than 100000.
     for (crop, code, path) in [
-        (json!({"l":-1,"t":0,"r":0,"b":0}), "ValueOutOfRange", "/slides/0/objects/0/crop/l"),
-        (json!({"l":100000,"t":0,"r":0,"b":0}), "ValueOutOfRange", "/slides/0/objects/0/crop/l"),
+        (json!({"l":-2147483649_i64,"t":0,"r":0,"b":0}), "ValueOutOfRange", "/slides/0/objects/0/crop/l"),
+        (json!({"l":2147483648_i64,"t":0,"r":-2147483648_i64,"b":0}), "ValueOutOfRange", "/slides/0/objects/0/crop/l"),
+        (json!({"l":100000,"t":0,"r":0,"b":0}), "ValueOutOfRange", "/slides/0/objects/0/crop"),
+        (json!({"l":0,"t":-1,"r":0,"b":100001}), "ValueOutOfRange", "/slides/0/objects/0/crop"),
         (json!({"l":50000,"t":0,"r":50000,"b":0}), "ValueOutOfRange", "/slides/0/objects/0/crop"),
         (json!({"l":0,"t":60000,"r":0,"b":40000}), "ValueOutOfRange", "/slides/0/objects/0/crop"),
         (json!({"l":0,"t":0,"r":0}), "InvalidPlan", "/slides/0/objects/0/crop"),

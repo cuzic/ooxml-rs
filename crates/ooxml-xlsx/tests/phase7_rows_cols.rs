@@ -660,3 +660,102 @@ fn empty_elements_open_and_close_unknown_extensions_as_written() {
     let xml = text(&wb.to_bytes().unwrap(), DATA_PART);
     assert!(xml.contains(r#"sqref="B3""#), "{xml}");
 }
+
+/// #921 (`Planner::scan`): a `protectedRange` whose whole `sqref` is deleted refuses instead of
+/// being dropped.
+#[test]
+fn deleting_a_whole_protected_range_refuses_atomically() {
+    let input = data_with_features(
+        "<row r='1'/><row r='5'/>",
+        "",
+        r#"<protectedRanges><protectedRange sqref="A5" name="P"/></protectedRanges>"#,
+    );
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    std::assert_matches!(
+        wb.worksheet().unwrap().delete_rows(4, 1),
+        Err(Error::StructureBlocked { part, place }) if part == DATA_PART && place == "protectedRange"
+    );
+    assert_eq!(wb.to_bytes().unwrap(), input);
+}
+
+/// #921 (`Planner::value`): deleting a row above a frozen split shrinks `ySplit`.
+#[test]
+fn deleting_a_frozen_row_shrinks_the_split() {
+    let views = r#"<sheetViews><sheetView workbookViewId="0"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>"#;
+    let input = data_with_features("<row r='1'/>", views, "");
+    let mut wb = Workbook::from_bytes(input).unwrap();
+    wb.worksheet().unwrap().delete_rows(0, 1).unwrap();
+    let xml = text(&wb.to_bytes().unwrap(), DATA_PART);
+    assert!(xml.contains(r#"ySplit="2""#), "{xml}");
+}
+
+/// #921 (`Planner::value`): a sparkline data range that survives a row insert shifts.
+#[test]
+fn inserting_a_row_shifts_a_sparkline_data_range() {
+    let sparklines = r#"<extLst><ext uri="{05C60535-1F16-4fd2-B633-F4F36F0B64E0}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:sparklineGroups><x14:sparklineGroup><x14:sparklines><x14:sparkline><xm:f>Data!A5:C5</xm:f><xm:sqref>E5</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst>"#;
+    let input = data_with_features("<row r='1'/><row r='5'/>", "", sparklines);
+    let mut wb = Workbook::from_bytes(input).unwrap();
+    wb.worksheet().unwrap().insert_rows(0, 1).unwrap();
+    let xml = text(&wb.to_bytes().unwrap(), DATA_PART);
+    assert!(xml.contains("<xm:f>Data!A6:C6</xm:f><xm:sqref>E6</xm:sqref>"), "{xml}");
+}
+
+/// #921 (`completeness`, `scan::describe`): another worksheet's unknown extension that names the
+/// edited sheet refuses a grid edit, and the refusal names the element and attribute.
+#[test]
+fn another_sheets_unknown_extension_naming_the_sheet_refuses_a_grid_edit() {
+    const OTHER_PART: &str = "xl/worksheets/sheet2.xml";
+    let base = p1::book(&[("Data", "<row r='1'/>"), ("Other", "")], "", "");
+    let other = text(&base, OTHER_PART)
+        .replace("</worksheet>", r#"<extLst><ext uri="{UNKNOWN}"><binding ref="Data!A1"/></ext></extLst></worksheet>"#);
+    let input = rebuild(&base, &[(OTHER_PART, other.into_bytes())]);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    std::assert_matches!(
+        wb.worksheet_mut("Data").unwrap().insert_rows(0, 1),
+        Err(Error::UnrewritableReference { part, location })
+            if part == OTHER_PART && location == "{UNKNOWN} <binding> attribute ref"
+    );
+    assert_eq!(wb.to_bytes().unwrap(), input);
+}
+
+/// #921 (`scan`, a UTF-16LE part that is not XML): it is scanned as UTF-16 text, so its mention
+/// of the edited sheet refuses a grid edit.
+#[test]
+fn a_malformed_utf16_part_naming_the_sheet_refuses_a_grid_edit() {
+    const CUSTOM: &str = "xl/custom.xml";
+    let mut utf16 = vec![0xFF, 0xFE];
+    utf16.extend("<a x='Data!A1'/><".encode_utf16().flat_map(u16::to_le_bytes));
+    let input = rebuild(&data_with_features("<row r='1'/>", "", ""), &[(CUSTOM, utf16)]);
+    let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+    std::assert_matches!(
+        wb.worksheet().unwrap().insert_rows(0, 1),
+        Err(Error::UnrewritableReference { part, .. }) if part == CUSTOM
+    );
+    assert_eq!(wb.to_bytes().unwrap(), input);
+}
+
+/// `xml` as UTF-16 with its BOM, little-endian (`le`) or big-endian.
+fn utf16(xml: &str, le: bool) -> Vec<u8> {
+    let mut bytes = if le { vec![0xFF, 0xFE] } else { vec![0xFE, 0xFF] };
+    bytes.extend(xml.encode_utf16().flat_map(|u| if le { u.to_le_bytes() } else { u.to_be_bytes() }));
+    bytes
+}
+
+/// A well-formed UTF-16 part (either BOM) is scanned as UTF-16 text: its mention of the edited
+/// sheet refuses a grid edit, and one without a mention does not block it.
+#[test]
+fn a_well_formed_utf16_part_naming_the_sheet_refuses_a_grid_edit() {
+    const CUSTOM: &str = "xl/custom.xml";
+    for le in [true, false] {
+        let input = rebuild(&data_with_features("<row r='1'/>", "", ""), &[(CUSTOM, utf16("<a><b>Data!A1</b></a>", le))]);
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        std::assert_matches!(
+            wb.worksheet().unwrap().insert_rows(0, 1),
+            Err(Error::UnrewritableReference { part, .. }) if part == CUSTOM
+        );
+        assert_eq!(wb.to_bytes().unwrap(), input, "le={le}");
+        let input = rebuild(&data_with_features("<row r='1'/>", "", ""), &[(CUSTOM, utf16("<a><b>Other!A1</b></a>", le))]);
+        let mut wb = Workbook::from_bytes(input).unwrap();
+        wb.worksheet().unwrap().insert_rows(0, 1).unwrap();
+    }
+}

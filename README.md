@@ -30,8 +30,7 @@ anything only a live Office instance can do, like real recalculation).
 
 ## Status
 
-Phase0 is implemented for Excel, Word and PowerPoint on a shared foundation. Every phase is
-designed in an ADR, reviewed in adversarial rounds, and then implemented. See
+Every phase is designed in an ADR, reviewed in adversarial rounds, and then implemented. See
 [`docs/adr/README.md`](docs/adr/README.md) for the ADR index and their status, and
 [`docs/process.md`](docs/process.md) for how work is done. The design starts at
 [ADR-0001](docs/adr/0001-lossless-round-trip-architecture.md), which sets out three layers:
@@ -40,7 +39,29 @@ designed in an ADR, reviewed in adversarial rounds, and then implemented. See
 - a lossless raw XML tree with typed lenses for the parts that are edited;
 - append-only cross-part registries.
 
-Nothing is published to crates.io yet.
+Per format (phases as in [`docs/roadmap/`](docs/roadmap/)):
+
+- **xlsx**: Phases 0–5 and 7 are implemented ([roadmap](docs/roadmap/xlsx.md)). Phase 6 (large
+  sheets) is not done: its performance goal is not met yet
+  ([baseline](docs/testing/performance-baseline-2026-11.md)).
+- **docx**: Phases 0–3 are implemented ([roadmap](docs/roadmap/docx.md)); Phase 4 is not designed yet.
+- **pptx**: Phases 0–3 are implemented ([roadmap](docs/roadmap/pptx.md)); Phase 4 is partial
+  (modern comments [ADR-0019](docs/adr/0019-pptx-phase4a-modern-comments.md), advance triggers
+  [ADR-0026](docs/adr/0026-pptx-slide-advance-triggers.md), bar-chart cache reads
+  [ADR-0027](docs/adr/0027-pptx-bar-chart-cache.md)).
+
+Layers on top:
+
+- xlsx Edit Journal: [ADR-0024](docs/adr/0024-xlsx-edit-journal.md).
+- Python bindings (`bindings/python`): [ADR-0023](docs/adr/0023-xlsx-range-io-and-python-binding.md).
+- openpyxl-compatible layer `ooxml_rs.openpyxl`: [ADR-0039](docs/adr/0039-openpyxl-compatible-api.md),
+  milestones M1–M3 done; known differences in the [scoreboard](docs/compat/openpyxl.md).
+- xlsx JavaScript package `@ooxml-rs/xlsx` (SheetJS/ExcelJS-style):
+  [ADR-0021](docs/adr/0021-xlsx-browser-js-compatibility.md).
+- PptxGenJS-compatible API in `@ooxml-rs/pptx`: [ADR-0037](docs/adr/0037-pptxgenjs-compatible-api.md), in progress.
+- `docx`-compatible JavaScript API in `@ooxml-rs/docx`: [ADR-0038](docs/adr/0038-docxjs-compatible-api.md), in progress.
+
+Nothing is published to crates.io, npm or PyPI yet.
 
 ## Layout
 
@@ -49,13 +70,12 @@ Nothing is published to crates.io yet.
 | [`ooxml-core`](crates/ooxml-core/README.md) | implemented | **Layer 1:** OPC `Package`; untouched parts are copied with their original compressed bytes. **Layer 2:** lossless `XmlDocument`/`RawNode` tree; untouched elements are written back byte for byte; typed `Lens`/`LensMut` write primitives. **Layer 3:** content types and relationships, read-only. Refuses encrypted and Strict packages at open; refuses parsing a part that carries a DTD or nests deeper than 256 levels (unparsed parts are copied through unchanged). [ADR-0001](docs/adr/0001-lossless-round-trip-architecture.md), [ADR-0002](docs/adr/0002-schema-driven-code-generation.md) |
 | [`ooxml-schema`](crates/ooxml-schema/README.md) | implemented (generated) | `ElementSpec` markers, `ChildOf` impls, enums and typed views, generated from the Open XML SDK data and the ECMA-376 XSDs for the allowlisted elements (`codegen/allowlist/`). [ADR-0002](docs/adr/0002-schema-driven-code-generation.md) |
 | `xtask` | implemented | `cargo xtask codegen [--check]`: the schema code generator. `cargo xtask stats` reports on it. `cargo xtask manual-check <outdir>` builds the combined manual-check bundle. |
-| [`ooxml-xlsx`](crates/ooxml-xlsx/README.md) | Phase0 | Opens Transitional, unencrypted workbooks. Reads cell values (number, string, bool, …) and writes numbers and strings on the first visible sheet. Creates a workbook from an embedded template. Refuses formulas, merged ranges, table headers and similar cases with a typed error. [ADR-0001](docs/adr/0001-lossless-round-trip-architecture.md), [`docs/roadmap/xlsx.md`](docs/roadmap/xlsx.md) |
-| [`ooxml-docx`](crates/ooxml-docx/README.md) | Phase0, Phase1 (parts 1–2), Phase2 (parts 1–2) | Reads the paragraphs and runs of the body, headers, footers, notes and comments. Replaces one run's text, or any text across runs (template placeholders). Appends a paragraph. Sets a subset of run and paragraph formatting and existing styles by id; opts into `updateFields`. Inserts paragraphs, section breaks, hyperlinks and images; edits table rows, columns and merges. Refuses edits under track changes, protection or content-dependent fields, and edits inside fields, revisions or content controls. [ADR-0004](docs/adr/0004-docx-phase0.md), [ADR-0007](docs/adr/0007-docx-phase1-template-filling.md) |
-| [`ooxml-pptx`](crates/ooxml-pptx/README.md) | Phase0 | Walks slides and shapes and reads text. Edits text inside existing text bodies (shapes, group members, table cells). Refuses edits that would break animation or comment references. [ADR-0005](docs/adr/0005-pptx-phase0.md) |
+| [`ooxml-xlsx`](crates/ooxml-xlsx/README.md) | Phases 0–5, 7 | Opens Transitional, unencrypted workbooks and edits them losslessly: values and formulas, shared strings and styles, sheets, range features, drawing objects and structural edits; the Edit Journal on top. Refuses what it cannot do safely with a typed error. [ADR-0001](docs/adr/0001-lossless-round-trip-architecture.md), [`docs/roadmap/xlsx.md`](docs/roadmap/xlsx.md) |
+| [`ooxml-docx`](crates/ooxml-docx/README.md) | Phases 0–3 | Reads the paragraphs and runs of the body, headers, footers, notes and comments. Replaces one run's text, or any text across runs (template placeholders). Appends a paragraph. Sets a subset of run and paragraph formatting and existing styles by id; opts into `updateFields`. Inserts paragraphs, section breaks, hyperlinks and images; edits table rows, columns and merges. Refuses edits under track changes, protection or content-dependent fields, and edits inside fields, revisions or content controls. [ADR-0004](docs/adr/0004-docx-phase0.md), [ADR-0007](docs/adr/0007-docx-phase1-template-filling.md) |
+| [`ooxml-pptx`](crates/ooxml-pptx/README.md) | Phases 0–3, part of 4 | Walks slides and shapes and reads text. Edits text inside existing text bodies (shapes, group members, table cells). Refuses edits that would break animation or comment references. [ADR-0005](docs/adr/0005-pptx-phase0.md) |
 | `ooxml-bench` | dev only | Performance baseline against calamine, rust_xlsxwriter and umya-spreadsheet. Not built by `cargo test`. [Report](docs/testing/performance-baseline-2026-11.md) |
 
-Designs for later phases, and core changes still in review, are open PRs; the
-[ADR index](docs/adr/README.md) links them.
+Designs still in review are open PRs.
 
 ## Building and testing
 
