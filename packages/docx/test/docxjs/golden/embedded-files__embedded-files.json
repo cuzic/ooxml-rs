@@ -1,0 +1,7 @@
+{
+ "needs": [
+  "embedded-files/budget.xlsx",
+  "embedded-files/tone.wav"
+ ],
+ "skipped": "asset"
+}

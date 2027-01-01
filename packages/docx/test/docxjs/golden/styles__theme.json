@@ -1,0 +1,1075 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "1B3A4B",
+       "font": {
+        "asciiTheme": "majorHAnsi",
+        "cstheme": "majorBidi",
+        "eastAsiaTheme": "majorEastAsia",
+        "hAnsiTheme": "majorHAnsi"
+       },
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "A theme of its own"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "This document's theme has colors of its own, "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "majorHAnsi",
+        "cstheme": "majorBidi",
+        "eastAsiaTheme": "majorEastAsia",
+        "hAnsiTheme": "majorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "Cambria for headings"
+      ],
+      "props": {
+       "rFonts": {
+        "asciiTheme": "majorHAnsi",
+        "cstheme": "majorBidi",
+        "eastAsiaTheme": "majorEastAsia",
+        "hAnsiTheme": "majorHAnsi"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       " and Calibri for body text. Its text uses the theme's fonts and its shapes the theme's colors, so choosing other colors or fonts on Word's Design tab changes them all."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "1F6F8B",
+       "font": {
+        "asciiTheme": "majorHAnsi",
+        "cstheme": "majorBidi",
+        "eastAsiaTheme": "majorEastAsia",
+        "hAnsiTheme": "majorHAnsi"
+       },
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "The theme's colors"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       {
+        "cx": "342900",
+        "cy": "342900",
+        "drawing": "inline"
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "  "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       {
+        "cx": "342900",
+        "cy": "342900",
+        "drawing": "inline"
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "  "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       {
+        "cx": "342900",
+        "cy": "342900",
+        "drawing": "inline"
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "  "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       {
+        "cx": "342900",
+        "cy": "342900",
+        "drawing": "inline"
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "  "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       {
+        "cx": "342900",
+        "cy": "342900",
+        "drawing": "inline"
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "  "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       {
+        "cx": "342900",
+        "cy": "342900",
+        "drawing": "inline"
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       {
+        "cx": "342900",
+        "cy": "342900",
+        "drawing": "inline"
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "  "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       {
+        "cx": "342900",
+        "cy": "342900",
+        "drawing": "inline"
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "  "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       {
+        "cx": "342900",
+        "cy": "342900",
+        "drawing": "inline"
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "  "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       {
+        "cx": "342900",
+        "cy": "342900",
+        "drawing": "inline"
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "  "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       {
+        "cx": "342900",
+        "cy": "342900",
+        "drawing": "inline"
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "  "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       {
+        "cx": "342900",
+        "cy": "342900",
+        "drawing": "inline"
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "1F6F8B",
+       "font": {
+        "asciiTheme": "majorHAnsi",
+        "cstheme": "majorBidi",
+        "eastAsiaTheme": "majorEastAsia",
+        "hAnsiTheme": "majorHAnsi"
+       },
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "A diagram in the theme's colors"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "asciiTheme": "minorHAnsi",
+        "cstheme": "minorBidi",
+        "eastAsiaTheme": "minorEastAsia",
+        "hAnsiTheme": "minorHAnsi"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       {
+        "other": "AlternateContent"
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "asciiTheme": "minorHAnsi",
+          "cstheme": "minorBidi",
+          "eastAsiaTheme": "minorEastAsia",
+          "hAnsiTheme": "minorHAnsi"
+         },
+         "sz": "22",
+         "szCs": "22",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "asciiTheme": "minorHAnsi",
+          "cstheme": "minorBidi",
+          "eastAsiaTheme": "minorEastAsia",
+          "hAnsiTheme": "minorHAnsi"
+         },
+         "sz": "22",
+         "szCs": "22"
+        },
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "asciiTheme": "minorHAnsi",
+          "cstheme": "minorBidi",
+          "eastAsiaTheme": "minorEastAsia",
+          "hAnsiTheme": "minorHAnsi"
+         },
+         "sz": "22",
+         "szCs": "22",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "asciiTheme": "minorHAnsi",
+          "cstheme": "minorBidi",
+          "eastAsiaTheme": "minorEastAsia",
+          "hAnsiTheme": "minorHAnsi"
+         },
+         "sz": "22",
+         "szCs": "22"
+        },
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "asciiTheme": "minorHAnsi",
+          "cstheme": "minorBidi",
+          "eastAsiaTheme": "minorEastAsia",
+          "hAnsiTheme": "minorHAnsi"
+         },
+         "sz": "22",
+         "szCs": "22",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "asciiTheme": "minorHAnsi",
+          "cstheme": "minorBidi",
+          "eastAsiaTheme": "minorEastAsia",
+          "hAnsiTheme": "minorHAnsi"
+         },
+         "sz": "22",
+         "szCs": "22"
+        },
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "asciiTheme": "minorHAnsi",
+          "cstheme": "minorBidi",
+          "eastAsiaTheme": "minorEastAsia",
+          "hAnsiTheme": "minorHAnsi"
+         },
+         "sz": "22",
+         "szCs": "22",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "asciiTheme": "minorHAnsi",
+          "cstheme": "minorBidi",
+          "eastAsiaTheme": "minorEastAsia",
+          "hAnsiTheme": "minorHAnsi"
+         },
+         "sz": "22",
+         "szCs": "22"
+        },
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "styles_used": {
+  "EndnoteReference": {
+   "name": "endnote reference",
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "name": "footnote reference",
+   "type": "character"
+  },
+  "Heading1": {
+   "name": "heading 1",
+   "type": "paragraph"
+  },
+  "Heading2": {
+   "name": "heading 2",
+   "type": "paragraph"
+  }
+ }
+}

@@ -1,0 +1,685 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "hyperlink": {
+      "anchor": null,
+      "content": [
+       {
+        "run": {
+         "eff": {
+          "color": "FF0000",
+          "u": "single"
+         },
+         "items": [
+          "Anchor Text"
+         ],
+         "props": {
+          "rStyle": {
+           "val": "Hyperlink"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       }
+      ],
+      "target": "http://www.example.com"
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "vertAlign": "superscript"
+      },
+      "items": [
+       {
+        "footnoteRef": "1"
+       }
+      ],
+      "props": {
+       "rStyle": {
+        "val": "FootnoteReference"
+       }
+      },
+      "style": "FootnoteReference"
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "hyperlink": {
+      "anchor": null,
+      "content": [
+       {
+        "run": {
+         "eff": {},
+         "items": [
+          {
+           "cx": "952500",
+           "cy": "952500",
+           "drawing": "inline",
+           "image": {
+            "ct": "image/jpeg",
+            "sha256": "e1b369ae05807719"
+           }
+          }
+         ],
+         "props": null,
+         "style": null
+        }
+       }
+      ],
+      "target": "http://www.google.com"
+     }
+    },
+    {
+     "hyperlink": {
+      "anchor": null,
+      "content": [
+       {
+        "run": {
+         "eff": {
+          "color": "FF0000",
+          "u": "single"
+         },
+         "items": [
+          "BBC News Link"
+         ],
+         "props": {
+          "rStyle": {
+           "val": "Hyperlink"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       }
+      ],
+      "target": "https://www.bbc.co.uk/news"
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "This is a hyperlink with formatting: "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "hyperlink": {
+      "anchor": null,
+      "content": [
+       {
+        "run": {
+         "eff": {
+          "color": "FF0000",
+          "u": "single"
+         },
+         "items": [
+          "A "
+         ],
+         "props": {
+          "rStyle": {
+           "val": "Hyperlink"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       },
+       {
+        "run": {
+         "eff": {
+          "b": true,
+          "color": "FF0000",
+          "u": "single"
+         },
+         "items": [
+          "single "
+         ],
+         "props": {
+          "b": true,
+          "bCs": true,
+          "rStyle": {
+           "val": "Hyperlink"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       },
+       {
+        "run": {
+         "eff": {
+          "color": "FF0000",
+          "dstrike": true,
+          "u": "single"
+         },
+         "items": [
+          "link"
+         ],
+         "props": {
+          "dstrike": true,
+          "rStyle": {
+           "val": "Hyperlink"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       },
+       {
+        "run": {
+         "eff": {
+          "color": "FF0000",
+          "u": "single",
+          "vertAlign": "superscript"
+         },
+         "items": [
+          "1"
+         ],
+         "props": {
+          "rStyle": {
+           "val": "Hyperlink"
+          },
+          "vertAlign": {
+           "val": "superscript"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       },
+       {
+        "run": {
+         "eff": {
+          "color": "FF0000",
+          "u": "single"
+         },
+         "items": [
+          "!"
+         ],
+         "props": {
+          "rStyle": {
+           "val": "Hyperlink"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       }
+      ],
+      "target": "http://www.example.com"
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "footerReference": {
+     "id": "rId7",
+     "type": "default"
+    },
+    "headerReference": {
+     "id": "rId6",
+     "type": "default"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  },
+  "1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         "Click here for the "
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "hyperlink": {
+        "anchor": null,
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "color": "FF0000",
+            "u": "single"
+           },
+           "items": [
+            "Footnotes external hyperlink"
+           ],
+           "props": {
+            "rStyle": {
+             "val": "Hyperlink"
+            }
+           },
+           "style": "Hyperlink"
+          }
+         }
+        ],
+        "target": "http://www.example.com"
+       }
+      }
+     ],
+     "props": null,
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": null
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         "Click here for the "
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "hyperlink": {
+        "anchor": null,
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "color": "FF0000",
+            "u": "single"
+           },
+           "items": [
+            "Footer external hyperlink"
+           ],
+           "props": {
+            "rStyle": {
+             "val": "Hyperlink"
+            }
+           },
+           "style": "Hyperlink"
+          }
+         }
+        ],
+        "target": "http://www.example.com"
+       }
+      }
+     ],
+     "props": null,
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "header": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         "Click here for the "
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "hyperlink": {
+        "anchor": null,
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "color": "FF0000",
+            "u": "single"
+           },
+           "items": [
+            "Header external hyperlink"
+           ],
+           "props": {
+            "rStyle": {
+             "val": "Hyperlink"
+            }
+           },
+           "style": "Hyperlink"
+          }
+         }
+        ],
+        "target": "http://www.google.com"
+       }
+      }
+     ],
+     "props": null,
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "styles_used": {
+  "EndnoteReference": {
+   "name": "endnote reference",
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "name": "footnote reference",
+   "type": "character"
+  },
+  "Hyperlink": {
+   "name": "Hyperlink",
+   "type": "character"
+  }
+ }
+}

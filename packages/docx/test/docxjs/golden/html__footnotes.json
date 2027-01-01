@@ -1,0 +1,1064 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Quarterly report"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Sales were up 12%"
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "vertAlign": "superscript"
+      },
+      "items": [
+       {
+        "footnoteRef": "1"
+       }
+      ],
+      "props": {
+       "rStyle": {
+        "val": "FootnoteReference"
+       }
+      },
+      "style": "FootnoteReference"
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", led by EMEA"
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "vertAlign": "superscript"
+      },
+      "items": [
+       {
+        "footnoteRef": "2"
+       }
+      ],
+      "props": {
+       "rStyle": {
+        "val": "FootnoteReference"
+       }
+      },
+      "style": "FootnoteReference"
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", in both quarters"
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "vertAlign": "superscript"
+      },
+      "items": [
+       {
+        "footnoteRef": "3"
+       }
+      ],
+      "props": {
+       "rStyle": {
+        "val": "FootnoteReference"
+       }
+      },
+      "style": "FootnoteReference"
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "The method is described elsewhere"
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "vertAlign": "superscript"
+      },
+      "items": [
+       {
+        "endnoteRef": "1"
+       }
+      ],
+      "props": {
+       "rStyle": {
+        "val": "EndnoteReference"
+       }
+      },
+      "style": "EndnoteReference"
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  },
+  "1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "sz": "20",
+         "szCs": "20",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "sz": "20",
+         "szCs": "20"
+        },
+        "items": [
+         " Smith, "
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "i": true,
+         "sz": "20",
+         "szCs": "20"
+        },
+        "items": [
+         "A Book"
+        ],
+        "props": {
+         "i": true,
+         "iCs": true
+        },
+        "style": null
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "sz": "20",
+         "szCs": "20"
+        },
+        "items": [
+         ", 2001, page 12."
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "EndnoteText"
+      }
+     },
+     "style": "EndnoteText",
+     "t": "p"
+    }
+   ],
+   "type": null
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  },
+  "1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "sz": "20",
+         "szCs": "20",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "sz": "20",
+         "szCs": "20"
+        },
+        "items": [
+         " Compared with the same quarter last year."
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "FootnoteText"
+      }
+     },
+     "style": "FootnoteText",
+     "t": "p"
+    }
+   ],
+   "type": null
+  },
+  "2": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "sz": "20",
+         "szCs": "20",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "sz": "20",
+         "szCs": "20"
+        },
+        "items": [
+         " Europe, the Middle East and Africa, with:"
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "FootnoteText"
+      }
+     },
+     "style": "FootnoteText",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "sz": "20",
+         "szCs": "20"
+        },
+        "items": [
+         "Germany"
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "numbering": {
+      "fmt": "bullet",
+      "level": 0,
+      "pPr": {
+       "ind": {
+        "hanging": "360",
+        "left": "720"
+       }
+      },
+      "rPr": null,
+      "start": "1",
+      "startOverride": "1",
+      "text": "◦"
+     },
+     "props": {
+      "numPr": {
+       "_": {
+        "ilvl": {
+         "val": "0"
+        },
+        "numId": {
+         "val": "2"
+        }
+       }
+      },
+      "pStyle": {
+       "val": "FootnoteText"
+      }
+     },
+     "style": "FootnoteText",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "sz": "20",
+         "szCs": "20"
+        },
+        "items": [
+         "Kenya"
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "numbering": {
+      "fmt": "bullet",
+      "level": 0,
+      "pPr": {
+       "ind": {
+        "hanging": "360",
+        "left": "720"
+       }
+      },
+      "rPr": null,
+      "start": "1",
+      "startOverride": "1",
+      "text": "◦"
+     },
+     "props": {
+      "numPr": {
+       "_": {
+        "ilvl": {
+         "val": "0"
+        },
+        "numId": {
+         "val": "2"
+        }
+       }
+      },
+      "pStyle": {
+       "val": "FootnoteText"
+      }
+     },
+     "style": "FootnoteText",
+     "t": "p"
+    }
+   ],
+   "type": null
+  },
+  "3": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "sz": "20",
+         "szCs": "20",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "sz": "20",
+         "szCs": "20"
+        },
+        "items": [
+         " "
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "FootnoteText"
+      }
+     },
+     "style": "FootnoteText",
+     "t": "p"
+    },
+    {
+     "grid": [
+      "4513",
+      "4513"
+     ],
+     "props": {
+      "tblBorders": {
+       "_": {
+        "bottom": {
+         "color": "auto",
+         "sz": "4",
+         "val": "single"
+        },
+        "insideH": {
+         "color": "auto",
+         "sz": "4",
+         "val": "single"
+        },
+        "insideV": {
+         "color": "auto",
+         "sz": "4",
+         "val": "single"
+        },
+        "left": {
+         "color": "auto",
+         "sz": "4",
+         "val": "single"
+        },
+        "right": {
+         "color": "auto",
+         "sz": "4",
+         "val": "single"
+        },
+        "top": {
+         "color": "auto",
+         "sz": "4",
+         "val": "single"
+        }
+       }
+      },
+      "tblW": {
+       "type": "auto",
+       "w": "100"
+      }
+     },
+     "rows": [
+      {
+       "cells": [
+        {
+         "content": [
+          {
+           "content": [
+            {
+             "run": {
+              "eff": {
+               "b": true,
+               "sz": "20",
+               "szCs": "20"
+              },
+              "items": [
+               "Quarter"
+              ],
+              "props": {
+               "b": true,
+               "bCs": true
+              },
+              "style": null
+             }
+            }
+           ],
+           "props": {
+            "jc": {
+             "val": "center"
+            },
+            "pStyle": {
+             "val": "FootnoteText"
+            }
+           },
+           "style": "FootnoteText",
+           "t": "p"
+          }
+         ],
+         "props": null
+        },
+        {
+         "content": [
+          {
+           "content": [
+            {
+             "run": {
+              "eff": {
+               "b": true,
+               "sz": "20",
+               "szCs": "20"
+              },
+              "items": [
+               "Sales"
+              ],
+              "props": {
+               "b": true,
+               "bCs": true
+              },
+              "style": null
+             }
+            }
+           ],
+           "props": {
+            "jc": {
+             "val": "center"
+            },
+            "pStyle": {
+             "val": "FootnoteText"
+            }
+           },
+           "style": "FootnoteText",
+           "t": "p"
+          }
+         ],
+         "props": null
+        }
+       ],
+       "props": {
+        "tblHeader": true
+       }
+      },
+      {
+       "cells": [
+        {
+         "content": [
+          {
+           "content": [
+            {
+             "run": {
+              "eff": {
+               "sz": "20",
+               "szCs": "20"
+              },
+              "items": [
+               "Q1"
+              ],
+              "props": null,
+              "style": null
+             }
+            }
+           ],
+           "props": {
+            "pStyle": {
+             "val": "FootnoteText"
+            }
+           },
+           "style": "FootnoteText",
+           "t": "p"
+          }
+         ],
+         "props": null
+        },
+        {
+         "content": [
+          {
+           "content": [
+            {
+             "run": {
+              "eff": {
+               "sz": "20",
+               "szCs": "20"
+              },
+              "items": [
+               "120"
+              ],
+              "props": null,
+              "style": null
+             }
+            }
+           ],
+           "props": {
+            "pStyle": {
+             "val": "FootnoteText"
+            }
+           },
+           "style": "FootnoteText",
+           "t": "p"
+          }
+         ],
+         "props": null
+        }
+       ],
+       "props": null
+      },
+      {
+       "cells": [
+        {
+         "content": [
+          {
+           "content": [
+            {
+             "run": {
+              "eff": {
+               "sz": "20",
+               "szCs": "20"
+              },
+              "items": [
+               "Q2"
+              ],
+              "props": null,
+              "style": null
+             }
+            }
+           ],
+           "props": {
+            "pStyle": {
+             "val": "FootnoteText"
+            }
+           },
+           "style": "FootnoteText",
+           "t": "p"
+          }
+         ],
+         "props": null
+        },
+        {
+         "content": [
+          {
+           "content": [
+            {
+             "run": {
+              "eff": {
+               "sz": "20",
+               "szCs": "20"
+              },
+              "items": [
+               "134"
+              ],
+              "props": null,
+              "style": null
+             }
+            }
+           ],
+           "props": {
+            "pStyle": {
+             "val": "FootnoteText"
+            }
+           },
+           "style": "FootnoteText",
+           "t": "p"
+          }
+         ],
+         "props": null
+        }
+       ],
+       "props": null
+      }
+     ],
+     "t": "tbl"
+    },
+    {
+     "content": [],
+     "props": {
+      "pStyle": {
+       "val": "FootnoteText"
+      }
+     },
+     "style": "FootnoteText",
+     "t": "p"
+    }
+   ],
+   "type": null
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "styles_used": {
+  "EndnoteReference": {
+   "name": "endnote reference",
+   "type": "character"
+  },
+  "EndnoteText": {
+   "name": "endnote text",
+   "type": "paragraph"
+  },
+  "FootnoteReference": {
+   "name": "footnote reference",
+   "type": "character"
+  },
+  "FootnoteText": {
+   "name": "footnote text",
+   "type": "paragraph"
+  },
+  "Heading2": {
+   "name": "heading 2",
+   "type": "paragraph"
+  }
+ }
+}

@@ -1,0 +1,6 @@
+{
+ "needs": [
+  "Pacifico.ttf"
+ ],
+ "skipped": "asset"
+}

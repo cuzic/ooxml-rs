@@ -1,0 +1,2070 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "sz": "56",
+       "szCs": "56"
+      },
+      "items": [
+       "Dolan Miu"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Title"
+    }
+   },
+   "style": "Title",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Mobile: 07534563401 | LinkedIn: https://www.linkedin.com/in/dolan1 | Email: docx@com"
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       {
+        "br": "line"
+       },
+       "Address: 58 Elm Avenue, Kent ME4 6ER, UK"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "jc": {
+     "val": "center"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Education"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pBdr": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "space": "1",
+       "sz": "6",
+       "val": "single"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "University College London"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "\t",
+       "2012 - 2013"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "tabs": {
+     "_": {
+      "tab": {
+       "pos": "9026",
+       "val": "right"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "i": true
+      },
+      "items": [
+       "Computer Science - Master of Science (MSc)"
+      ],
+      "props": {
+       "i": true,
+       "iCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Exam Results: 1st Class with Distinction, Dissertation: 1st Class with Distinction"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Relevant Courses: Java and C# Programming, Software Engineering, Artificial Intelligence, ",
+       {
+        "br": "line"
+       },
+       "Computational Photography, Algorithms, Architecture and Hardware."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Created a Windows 8 game in JavaScript for the dissertation. "
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Created an award-winning 3D stereoscopic game in C# using XNA."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "Imperial College London"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "\t",
+       "2009 - 2012"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "tabs": {
+     "_": {
+      "tab": {
+       "pos": "9026",
+       "val": "right"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "i": true
+      },
+      "items": [
+       "Material Science and Engineering - Bachelor of Engineering (BEng)"
+      ],
+      "props": {
+       "i": true,
+       "iCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Exam Results: 2:1, Dissertation: 1st Class with Distinction"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Relevant courses: C Programming, Mathematics and Business for Engineers."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Experience"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pBdr": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "space": "1",
+       "sz": "6",
+       "val": "single"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "BlackRock"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "\t",
+       "Nov. 2017 - Present"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "tabs": {
+     "_": {
+      "tab": {
+       "pos": "9026",
+       "val": "right"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "i": true
+      },
+      "items": [
+       "Associate Software Developer"
+      ],
+      "props": {
+       "i": true,
+       "iCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Full-stack developer working with Angular and Java. Working for the iShares platform"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "Torch Markets"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "\t",
+       "Oct. 2016 - Nov. 2017"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "tabs": {
+     "_": {
+      "tab": {
+       "pos": "9026",
+       "val": "right"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "i": true
+      },
+      "items": [
+       "Software Developer"
+      ],
+      "props": {
+       "i": true,
+       "iCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Full-stack developer working with Angular, Node and TypeScript. Working for the iShares platform. Emphasis on Dev-ops and developing the continuous integration pipeline."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "Soundmouse"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "\t",
+       "Mar. 2015 - Oct. 2016"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "tabs": {
+     "_": {
+      "tab": {
+       "pos": "9026",
+       "val": "right"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "i": true
+      },
+      "items": [
+       "Software Developer"
+      ],
+      "props": {
+       "i": true,
+       "iCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Used ASP.NET MVC 5 to produce a diversity data collection tool for the future of British television."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Used AngularJS and C# best practices. Technologies used include JavaScript, ASP.NET MVC 5, SQL, Oracle, SASS, Bootstrap, Grunt."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "Soundmouse"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "\t",
+       "Mar. 2013 - Oct. 2014"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "tabs": {
+     "_": {
+      "tab": {
+       "pos": "9026",
+       "val": "right"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "i": true
+      },
+      "items": [
+       "Java Developer"
+      ],
+      "props": {
+       "i": true,
+       "iCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Develop web commerce platforms for various high profile clients."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Created a log analysis web application with the Play Framework in Java, incorporating Test Driven Development. It asynchronously uploads and processes large (2 GB) log files, and outputs meaningful results in context with the problem. "
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Analysis  and  development  of  the payment system infrastructure and user accounts section to be used by several clients of the company such as Waitrose, Tally Weijl, DJ Sports, Debenhams, Ann Summers, John Lewis and others."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Technologies used include WebSphere Commerce, Java, JavaScript and JSP."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Skills, Achievements and Interests"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pBdr": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "space": "1",
+       "sz": "6",
+       "val": "single"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Skills"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Angular, TypeScript, JavaScript, NodeJS."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Achievements"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Oracle Certified Expert"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Interests"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Programming, Technology, Music Production, Web Design, 3D Modelling, Dancing."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "References"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pBdr": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "space": "1",
+       "sz": "6",
+       "val": "single"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Dr. Dean Mohamedally Director of Postgraduate Studies Department of Computer Science, University College London Malet Place, Bloomsbury, London WC1E d.mohamedally@ucl.ac.uk"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "More references upon request"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "This CV was generated in real-time based on my Linked-In profile from my personal website www.dolan.bio."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "jc": {
+     "val": "center"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "styles_used": {
+  "EndnoteReference": {
+   "name": "endnote reference",
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "name": "footnote reference",
+   "type": "character"
+  },
+  "Heading1": {
+   "name": "heading 1",
+   "type": "paragraph"
+  },
+  "Heading2": {
+   "name": "heading 2",
+   "type": "paragraph"
+  },
+  "ListParagraph": {
+   "name": "List Paragraph",
+   "type": "paragraph"
+  },
+  "Title": {
+   "name": "Title",
+   "type": "paragraph"
+  }
+ }
+}
