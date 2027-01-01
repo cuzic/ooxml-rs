@@ -269,6 +269,10 @@
   "subject": "",
   "title": ""
  },
+ "doc_defaults": {
+  "pPrDefault": true,
+  "rPrDefault": true
+ },
  "endnotes": {
   "-1": {
    "content": [
@@ -531,33 +535,232 @@
    "start": "NEW_PAGE (2)"
   }
  ],
+ "settings": {
+  "compat": {
+   "_": {
+    "compatSetting": {
+     "name": "compatibilityMode",
+     "uri": "http://schemas.microsoft.com/office/word",
+     "val": "15"
+    }
+   }
+  },
+  "defaultTabStop": {
+   "val": "720"
+  },
+  "displayBackgroundShape": true,
+  "evenAndOddHeaders": {
+   "val": "false"
+  }
+ },
+ "styles_based_on": {},
  "styles_used": {
+  "DefaultParagraphFont": {
+   "basedOn": null,
+   "link": null,
+   "name": "Default Paragraph Font",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
   "EndnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "endnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "FootnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "footnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "Keyboard": {
+   "basedOn": null,
+   "link": null,
    "name": "Keyboard",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "rFonts": {
+     "ascii": "Consolas",
+     "cs": "Consolas",
+     "eastAsia": "Consolas",
+     "hAnsi": "Consolas"
+    },
+    "shd": {
+     "fill": "EEEEEE",
+     "val": "clear"
+    },
+    "sz": {
+     "val": "20"
+    },
+    "szCs": {
+     "val": "20"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "Lead": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "Lead",
+   "next": null,
+   "pPr": {
+    "spacing": {
+     "after": "240"
+    }
+   },
+   "rPr": {
+    "color": {
+     "val": "404040"
+    },
+    "sz": {
+     "val": "30"
+    },
+    "szCs": {
+     "val": "30"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "Normal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   },
   "Quote": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "Quote",
+   "next": null,
+   "pPr": {
+    "ind": {
+     "left": "864",
+     "right": "864"
+    }
+   },
+   "rPr": {
+    "color": {
+     "val": "595959"
+    },
+    "i": true,
+    "iCs": true
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   },
+  "TableNormal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal Table",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": {
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    }
+   },
+   "tcPr": null,
+   "trPr": null,
+   "type": "table"
+  },
   "Term": {
+   "basedOn": null,
+   "link": null,
    "name": "Term",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "b": true,
+    "bCs": true,
+    "color": {
+     "val": "2F5496"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "Title": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "Title",
+   "next": "Normal",
+   "pPr": null,
+   "rPr": {
+    "sz": {
+     "val": "56"
+    },
+    "szCs": {
+     "val": "56"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   }
  }

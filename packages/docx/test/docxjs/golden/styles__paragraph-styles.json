@@ -86,6 +86,10 @@
   "subject": "",
   "title": ""
  },
+ "doc_defaults": {
+  "pPrDefault": true,
+  "rPrDefault": true
+ },
  "endnotes": {
   "-1": {
    "content": [
@@ -324,21 +328,172 @@
    "start": "NEW_PAGE (2)"
   }
  ],
+ "settings": {
+  "compat": {
+   "_": {
+    "compatSetting": {
+     "name": "compatibilityMode",
+     "uri": "http://schemas.microsoft.com/office/word",
+     "val": "15"
+    }
+   }
+  },
+  "defaultTabStop": {
+   "val": "720"
+  },
+  "displayBackgroundShape": true,
+  "evenAndOddHeaders": {
+   "val": "false"
+  }
+ },
+ "styles_based_on": {},
  "styles_used": {
+  "DefaultParagraphFont": {
+   "basedOn": null,
+   "link": null,
+   "name": "Default Paragraph Font",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
   "EndnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "endnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "FootnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "footnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "Heading2": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "Heading 2",
+   "next": "Normal",
+   "pPr": {
+    "spacing": {
+     "after": "120",
+     "before": "240"
+    }
+   },
+   "rPr": {
+    "b": true,
+    "bCs": true,
+    "sz": {
+     "val": "26"
+    },
+    "szCs": {
+     "val": "26"
+    },
+    "u": {
+     "color": "FF0000",
+     "val": "double"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   },
+  "Normal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "TableNormal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal Table",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": {
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    }
+   },
+   "tcPr": null,
+   "trPr": null,
+   "type": "table"
+  },
   "myWonkyStyle": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "My Wonky Style",
+   "next": "Normal",
+   "pPr": {
+    "ind": {
+     "left": "720"
+    },
+    "spacing": {
+     "line": "276"
+    }
+   },
+   "rPr": {
+    "color": {
+     "val": "990000"
+    },
+    "i": true,
+    "iCs": true
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   }
  }

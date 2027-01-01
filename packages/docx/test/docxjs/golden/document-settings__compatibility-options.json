@@ -53,6 +53,10 @@
   "subject": "",
   "title": ""
  },
+ "doc_defaults": {
+  "pPrDefault": true,
+  "rPrDefault": true
+ },
  "endnotes": {
   "-1": {
    "content": [
@@ -283,14 +287,183 @@
    "start": "NEW_PAGE (2)"
   }
  ],
+ "settings": {
+  "compat": {
+   "_": {
+    "adjustLineHeightInTable": true,
+    "alignTablesRowByRow": true,
+    "allowSpaceOfSameStyleInTable": true,
+    "applyBreakingRules": true,
+    "autoSpaceLikeWord95": true,
+    "autofitToFirstFixedWidthCell": true,
+    "balanceSingleByteDoubleByteWidth": true,
+    "cachedColBalance": true,
+    "compatSetting": {
+     "name": "compatibilityMode",
+     "uri": "http://schemas.microsoft.com/office/word",
+     "val": "15"
+    },
+    "convMailMergeEsc": true,
+    "displayHangulFixedWidth": true,
+    "doNotAutofitConstrainedTables": true,
+    "doNotBreakConstrainedForcedTable": true,
+    "doNotBreakWrappedTables": true,
+    "doNotExpandShiftReturn": true,
+    "doNotLeaveBackslashAlone": true,
+    "doNotSnapToGridInCell": true,
+    "doNotSuppressIndentation": true,
+    "doNotSuppressParagraphBorders": true,
+    "doNotUseEastAsianBreakRules": true,
+    "doNotUseHTMLParagraphAutoSpacing": true,
+    "doNotUseIndentAsNumberingTabStop": true,
+    "doNotVertAlignCellWithSp": true,
+    "doNotVertAlignInTxbx": true,
+    "doNotWrapTextWithPunct": true,
+    "footnoteLayoutLikeWW8": true,
+    "forgetLastTabAlignment": true,
+    "growAutofit": true,
+    "layoutRawTableWidth": true,
+    "layoutTableRowsApart": true,
+    "lineWrapLikeWord6": true,
+    "mwSmallCaps": true,
+    "noColumnBalance": true,
+    "noExtraLineSpacing": true,
+    "noLeading": true,
+    "noSpaceRaiseLower": true,
+    "noTabHangInd": true,
+    "printBodyTextBeforeHeader": true,
+    "printColBlack": true,
+    "selectFldWithFirstOrLastChar": true,
+    "shapeLayoutLikeWW8": true,
+    "showBreaksInFrames": true,
+    "spaceForUL": true,
+    "spacingInWholePoints": true,
+    "splitPgBreakAndParaMark": true,
+    "subFontBySize": true,
+    "suppressBottomSpacing": true,
+    "suppressSpBfAfterPgBrk": true,
+    "suppressSpacingAtTopOfPage": true,
+    "suppressTopSpacing": true,
+    "suppressTopSpacingWP": true,
+    "swapBordersFacingPages": true,
+    "truncateFontHeightsLikeWP6": true,
+    "ulTrailSpace": true,
+    "underlineTabInNumList": true,
+    "useAltKinsokuLineBreakRules": true,
+    "useAnsiKerningPairs": true,
+    "useFELayout": true,
+    "useNormalStyleForList": true,
+    "usePrinterMetrics": true,
+    "useSingleBorderforContiguousCells": true,
+    "useWord2002TableStyleRules": true,
+    "useWord97LineBreakRules": true,
+    "wpJustification": true,
+    "wpSpaceWidth": true,
+    "wrapTrailSpaces": true
+   }
+  },
+  "defaultTabStop": {
+   "val": "720"
+  },
+  "displayBackgroundShape": true,
+  "evenAndOddHeaders": {
+   "val": "false"
+  }
+ },
+ "styles_based_on": {},
  "styles_used": {
+  "DefaultParagraphFont": {
+   "basedOn": null,
+   "link": null,
+   "name": "Default Paragraph Font",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
   "EndnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "endnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "FootnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "footnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
+  },
+  "Normal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "TableNormal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal Table",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": {
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    }
+   },
+   "tcPr": null,
+   "trPr": null,
+   "type": "table"
   }
  }
 }

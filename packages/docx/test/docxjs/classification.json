@@ -1,8 +1,8 @@
 {
  "counts": {
-  "M1": 51,
-  "M2": 4,
-  "later": 93,
+  "M1": 43,
+  "M2": 7,
+  "later": 98,
   "not planned": 34
  },
  "demos": {
@@ -17,27 +17,8 @@
      "import createBibliography from docx/bibliography"
     ],
     "later": [
-     "option authors not in contract",
-     "option city not in contract",
-     "option corporateAuthor not in contract",
-     "option day not in contract",
-     "option dayAccessed not in contract",
-     "option firstName not in contract",
-     "option issue not in contract",
-     "option journalName not in contract",
-     "option lastName not in contract",
-     "option month not in contract",
-     "option monthAccessed not in contract",
-     "option pages not in contract",
-     "option publisher not in contract",
-     "option source not in contract",
      "option sources not in contract",
-     "option tag not in contract",
-     "option url not in contract",
-     "option volume not in contract",
-     "option websiteName not in contract",
-     "option year not in contract",
-     "option yearAccessed not in contract"
+     "option tag not in contract"
     ]
    }
   },
@@ -53,19 +34,9 @@
     "later": [
      "import ChartDataPatch from docx/charts",
      "import ChartRun from docx/charts",
-     "option categories not in contract",
-     "option dataLabels not in contract",
-     "option gapWidth not in contract",
-     "option holeSize not in contract",
-     "option legend not in contract",
      "option markers not in contract",
-     "option minimum not in contract",
      "option numberFormat not in contract",
-     "option percentage not in contract",
-     "option series not in contract",
      "option shape not in contract",
-     "option smooth not in contract",
-     "option valueAxis not in contract",
      "option values not in contract"
     ]
    }
@@ -75,42 +46,15 @@
    "reasons": {
     "later": [
      "import ChartRun from docx/charts",
-     "option axis not in contract",
-     "option bubbleScale not in contract",
-     "option categories not in contract",
-     "option categoryAxis not in contract",
-     "option chartArea not in contract",
      "option colors not in contract",
-     "option crossesAt not in contract",
      "option darker not in contract",
-     "option dash not in contract",
-     "option dataLabels not in contract",
-     "option displayUnits not in contract",
-     "option gapWidth not in contract",
-     "option gridlines not in contract",
-     "option interval not in contract",
-     "option labelRotation not in contract",
-     "option legend not in contract",
-     "option logarithmicBase not in contract",
      "option markers not in contract",
-     "option maximum not in contract",
-     "option minimum not in contract",
      "option numberFormat not in contract",
-     "option plotArea not in contract",
-     "option points not in contract",
-     "option reverseOrder not in contract",
-     "option secondaryValueAxis not in contract",
-     "option series not in contract",
      "option shape not in contract",
-     "option smooth not in contract",
      "option theme not in contract",
-     "option valueAxis not in contract",
      "option values not in contract",
-     "option visible not in contract",
      "option x not in contract",
-     "option xAxis not in contract",
-     "option y not in contract",
-     "option yAxis not in contract"
+     "option y not in contract"
     ]
    }
   },
@@ -125,34 +69,20 @@
      "VerticalPositionRelativeFrom not in contract",
      "import ChartRun from docx/charts",
      "option align not in contract",
-     "option categories not in contract",
-     "option categoryAxis not in contract",
-     "option dataLabels not in contract",
      "option floating not in contract",
-     "option gridlines not in contract",
      "option horizontalPosition not in contract",
-     "option legend not in contract",
      "option lighter not in contract",
      "option markers not in contract",
-     "option minimum not in contract",
      "option numberFormat not in contract",
      "option offset not in contract",
-     "option percentage not in contract",
-     "option points not in contract",
      "option relative not in contract",
-     "option series not in contract",
      "option side not in contract",
-     "option stacking not in contract",
      "option theme not in contract",
-     "option valueAxis not in contract",
      "option values not in contract",
      "option verticalPosition not in contract",
-     "option visible not in contract",
      "option wrap not in contract",
      "option x not in contract",
-     "option xAxis not in contract",
-     "option y not in contract",
-     "option yAxis not in contract"
+     "option y not in contract"
     ]
    }
   },
@@ -168,14 +98,7 @@
     ],
     "later": [
      "import ChartRun from docx/charts",
-     "option categories not in contract",
-     "option dataLabels not in contract",
-     "option legend not in contract",
      "option markers not in contract",
-     "option minimum not in contract",
-     "option percentage not in contract",
-     "option series not in contract",
-     "option valueAxis not in contract",
      "option values not in contract"
     ]
    }
@@ -185,51 +108,11 @@
    "reasons": {
     "later": [
      "import ChartRun from docx/charts",
-     "option by not in contract",
-     "option categories not in contract",
-     "option category not in contract",
-     "option categoryAxis not in contract",
-     "option close not in contract",
-     "option dash not in contract",
-     "option dataLabels not in contract",
-     "option dataTable not in contract",
-     "option displayUnits not in contract",
-     "option downBars not in contract",
-     "option emptyValues not in contract",
-     "option equation not in contract",
-     "option errorBars not in contract",
-     "option explosion not in contract",
-     "option hiddenEntries not in contract",
-     "option high not in contract",
-     "option label not in contract",
-     "option legend not in contract",
-     "option low not in contract",
      "option markers not in contract",
-     "option maximum not in contract",
-     "option minimum not in contract",
-     "option minus not in contract",
      "option numberFormat not in contract",
-     "option open not in contract",
-     "option percentage not in contract",
-     "option period not in contract",
-     "option plus not in contract",
-     "option pointLabels not in contract",
-     "option points not in contract",
-     "option rSquared not in contract",
-     "option secondPlotSize not in contract",
-     "option series not in contract",
-     "option split not in contract",
-     "option trendlines not in contract",
-     "option upBars not in contract",
-     "option valueAxis not in contract",
      "option values not in contract",
-     "option volume not in contract",
-     "option volumeAxis not in contract",
      "option x not in contract",
-     "option xAxis not in contract",
-     "option y not in contract",
-     "option yAxis not in contract",
-     "option yErrorBars not in contract"
+     "option y not in contract"
     ]
    }
   },
@@ -372,11 +255,8 @@
     "later": [
      "option at not in contract",
      "option author not in contract",
-     "option edits not in contract",
-     "option find not in contract",
      "option initials not in contract",
-     "option outputType not in contract",
-     "option replacement not in contract"
+     "option outputType not in contract"
     ]
    }
   },
@@ -390,9 +270,7 @@
     ],
     "later": [
      "option at not in contract",
-     "option cells not in contract",
-     "option outputType not in contract",
-     "option replacement not in contract"
+     "option outputType not in contract"
     ]
    }
   },
@@ -401,9 +279,7 @@
    "reasons": {
     "later": [
      "import EmbeddedFileRun from docx/embedded-files",
-     "option displayAsIcon not in contract",
-     "option fileName not in contract",
-     "option preview not in contract"
+     "option fileName not in contract"
     ]
    }
   },
@@ -461,12 +337,20 @@
    }
   },
   "footnotes-and-endnotes__notes-with-their-content": {
-   "class": "M1",
-   "reasons": {}
+   "class": "later",
+   "reasons": {
+    "later": [
+     "FootnoteReferenceRun({ children }): the contract takes the id only"
+    ]
+   }
   },
   "footnotes-and-endnotes__tables-in-notes": {
-   "class": "M1",
-   "reasons": {}
+   "class": "later",
+   "reasons": {
+    "later": [
+     "EndnoteReferenceRun({ children }): the contract takes the id only"
+    ]
+   }
   },
   "getting-started__basic-document": {
    "class": "M1",
@@ -567,10 +451,6 @@
    "reasons": {
     "not planned": [
      "import htmlToContent from docx/html"
-    ],
-    "later": [
-     "option styleMap not in contract",
-     "option stylesheet not in contract"
     ]
    }
   },
@@ -582,8 +462,7 @@
     ],
     "later": [
      "option author not in contract",
-     "option date not in contract",
-     "option trackChanges not in contract"
+     "option date not in contract"
     ]
    }
   },
@@ -921,8 +800,12 @@
    }
   },
   "lists__lists-with-their-own-definitions": {
-   "class": "M1",
-   "reasons": {}
+   "class": "later",
+   "reasons": {
+    "later": [
+     "numbering.reference is an object (a definition), not a string"
+    ]
+   }
   },
   "lists__multi-level-number-text": {
    "class": "M1",
@@ -982,9 +865,7 @@
     ],
     "later": [
      "option code not in contract",
-     "option macros not in contract",
-     "option modules not in contract",
-     "option thisDocument not in contract"
+     "option macros not in contract"
     ]
    }
   },
@@ -1053,14 +934,8 @@
      "import MathRun from docx/math",
      "import MathSuperScript from docx/math",
      "option brackets not in contract",
-     "option cases not in contract",
-     "option close not in contract",
-     "option columnAlignment not in contract",
-     "option condition not in contract",
-     "option equationNumber not in contract",
      "option items not in contract",
      "option normalText not in contract",
-     "option open not in contract",
      "option parts not in contract",
      "option separator not in contract"
     ]
@@ -1223,14 +1098,8 @@
      "import IShapeCanvasChildOptions from docx/shapes",
      "import ShapeCanvasRun from docx/shapes",
      "import ShapeRun from docx/shapes",
-     "option connectionPoints not in contract",
-     "option endArrow not in contract",
-     "option from not in contract",
-     "option label not in contract",
      "option offset not in contract",
      "option path not in contract",
-     "option paths not in contract",
-     "option textArea not in contract",
      "option to not in contract",
      "option x not in contract",
      "option y not in contract"
@@ -1252,11 +1121,7 @@
      "import IShapeCanvasChildOptions from docx/shapes",
      "import ShapeCanvasRun from docx/shapes",
      "import ShapeGroupRun from docx/shapes",
-     "option dash not in contract",
-     "option endArrow not in contract",
-     "option from not in contract",
      "option offset not in contract",
-     "option route not in contract",
      "option side not in contract",
      "option to not in contract"
     ]
@@ -1270,15 +1135,9 @@
      "import IShapeGroupChildOptions from docx/shapes",
      "import ShapeCanvasRun from docx/shapes",
      "import ShapeGroupRun from docx/shapes",
-     "option dash not in contract",
      "option decorative not in contract",
-     "option endArrow not in contract",
-     "option from not in contract",
      "option image not in contract",
-     "option label not in contract",
      "option offset not in contract",
-     "option point not in contract",
-     "option route not in contract",
      "option side not in contract",
      "option to not in contract",
      "option x not in contract",
@@ -1293,11 +1152,7 @@
      "import ShapeCanvasRun from docx/shapes",
      "import ShapeGroupRun from docx/shapes",
      "import ShapeRun from docx/shapes",
-     "option columns not in contract",
      "option direction not in contract",
-     "option endArrow not in contract",
-     "option from not in contract",
-     "option label not in contract",
      "option to not in contract"
     ]
    }
@@ -1313,12 +1168,11 @@
      "import IShapeGroupChildOptions from docx/shapes",
      "import ShapeGroupRun from docx/shapes",
      "option align not in contract",
-     "option endArrow not in contract",
      "option floating not in contract",
      "option horizontalPosition not in contract",
      "option offset not in contract",
      "option relative not in contract",
-     "option transparency not in contract",
+     "option to not in contract",
      "option verticalPosition not in contract",
      "option wrap not in contract"
     ]
@@ -1332,13 +1186,7 @@
      "import ShapeCanvasRun from docx/shapes",
      "import ShapeGroupRun from docx/shapes",
      "import ShapeRun from docx/shapes",
-     "option columns not in contract",
      "option direction not in contract",
-     "option endArrow not in contract",
-     "option from not in contract",
-     "option label not in contract",
-     "option levelSpacing not in contract",
-     "option route not in contract",
      "option to not in contract"
     ]
    }
@@ -1357,8 +1205,6 @@
      "option horizontalPosition not in contract",
      "option offset not in contract",
      "option relative not in contract",
-     "option textFlow not in contract",
-     "option textOptions not in contract",
      "option verticalPosition not in contract",
      "option wrap not in contract"
     ]
@@ -1370,36 +1216,17 @@
     "later": [
      "import ShapeRun from docx/shapes",
      "option angle not in contract",
-     "option backgroundColor not in contract",
-     "option blur not in contract",
      "option cap not in contract",
      "option compound not in contract",
-     "option dash not in contract",
      "option decorative not in contract",
      "option direction not in contract",
      "option distance not in contract",
-     "option effects not in contract",
-     "option endArrow not in contract",
-     "option gap not in contract",
-     "option glow not in contract",
-     "option gradient not in contract",
      "option image not in contract",
-     "option innerShadow not in contract",
      "option join not in contract",
-     "option mirror not in contract",
      "option path not in contract",
-     "option pattern not in contract",
-     "option reflection not in contract",
-     "option resizeShapeToFitText not in contract",
      "option scale not in contract",
      "option shadow not in contract",
-     "option softEdges not in contract",
-     "option startArrow not in contract",
      "option stops not in contract",
-     "option textOptions not in contract",
-     "option tile not in contract",
-     "option verticalAlignment not in contract",
-     "option warp not in contract",
      "option wrap not in contract"
     ]
    }
@@ -1411,13 +1238,6 @@
      "import IShapeCanvasChildOptions from docx/shapes",
      "import ShapeCanvasRun from docx/shapes",
      "option direction not in contract",
-     "option endArrow not in contract",
-     "option from not in contract",
-     "option label not in contract",
-     "option lane not in contract",
-     "option lanes not in contract",
-     "option levelSpacing not in contract",
-     "option route not in contract",
      "option side not in contract",
      "option to not in contract"
     ]
@@ -1432,24 +1252,14 @@
      "TextWrappingType not in contract",
      "VerticalPositionRelativeFrom not in contract",
      "import ShapeRun from docx/shapes",
-     "option adjustments not in contract",
      "option angle not in contract",
-     "option cornerRadius not in contract",
-     "option dash not in contract",
-     "option endAngle not in contract",
-     "option endArrow not in contract",
      "option floating not in contract",
      "option horizontalPosition not in contract",
      "option offset not in contract",
      "option path not in contract",
-     "option pointerX not in contract",
-     "option pointerY not in contract",
      "option relative not in contract",
      "option side not in contract",
-     "option startAngle not in contract",
-     "option startArrow not in contract",
      "option stops not in contract",
-     "option transparency not in contract",
      "option verticalPosition not in contract",
      "option wrap not in contract"
     ]
@@ -1460,23 +1270,24 @@
    "reasons": {
     "not planned": [
      "import SignatureLine from docx/signature-lines"
-    ],
-    "later": [
-     "option allowComments not in contract",
-     "option showSignDate not in contract",
-     "option signer not in contract",
-     "option signerEmail not in contract",
-     "option signerTitle not in contract"
     ]
    }
   },
   "styles__character-styles": {
-   "class": "M1",
-   "reasons": {}
+   "class": "later",
+   "reasons": {
+    "later": [
+     "TextRun `style` (a character style): `style` is a Paragraph option in the contract"
+    ]
+   }
   },
   "styles__default-and-paragraph-styles": {
-   "class": "M1",
-   "reasons": {}
+   "class": "later",
+   "reasons": {
+    "later": [
+     "styles run.underline.color: `color` is a contract option of other objects"
+    ]
+   }
   },
   "styles__default-styles": {
    "class": "later",
@@ -1493,8 +1304,12 @@
    "reasons": {}
   },
   "styles__paragraph-styles": {
-   "class": "M1",
-   "reasons": {}
+   "class": "later",
+   "reasons": {
+    "later": [
+     "styles run.underline.color: `color` is a contract option of other objects"
+    ]
+   }
   },
   "styles__table-styles": {
    "class": "later",
@@ -1525,14 +1340,10 @@
      "option dark2 not in contract",
      "option darker not in contract",
      "option direction not in contract",
-     "option endArrow not in contract",
      "option fonts not in contract",
-     "option from not in contract",
      "option headings not in contract",
-     "option label not in contract",
      "option light2 not in contract",
      "option lighter not in contract",
-     "option route not in contract",
      "option side not in contract",
      "option theme not in contract",
      "option to not in contract"
@@ -1599,8 +1410,12 @@
    }
   },
   "tables__cell-text-that-doesnt-wrap": {
-   "class": "M1",
-   "reasons": {}
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option wrapText not in contract"
+    ]
+   }
   },
   "tables__diagonal-cell-borders": {
    "class": "M1",
@@ -1748,17 +1563,13 @@
    }
   },
   "templates__field-trip-form": {
-   "class": "later",
+   "class": "M2",
    "reasons": {
     "M2": [
      "patchDocument",
      "PatchType",
      "patchDocument option outputType",
      "patchDocument option patches"
-    ],
-    "later": [
-     "option city not in contract",
-     "option state not in contract"
     ]
    }
   },
@@ -1778,7 +1589,7 @@
    "reasons": {}
   },
   "templates__keep-original-styles": {
-   "class": "later",
+   "class": "M2",
    "reasons": {
     "M2": [
      "IPatch",
@@ -1787,9 +1598,6 @@
      "patchDocument option keepOriginalStyles",
      "patchDocument option outputType",
      "patchDocument option patches"
-    ],
-    "later": [
-     "option fields not in contract"
     ]
    }
   },
@@ -1810,7 +1618,7 @@
    }
   },
   "templates__patches-from-data": {
-   "class": "later",
+   "class": "M2",
    "reasons": {
     "M2": [
      "IPatch",
@@ -1818,9 +1626,6 @@
      "PatchType",
      "patchDocument option outputType",
      "patchDocument option patches"
-    ],
-    "later": [
-     "option fields not in contract"
     ]
    }
   },
@@ -1985,8 +1790,12 @@
    }
   },
   "text__highlighting-text": {
-   "class": "M1",
-   "reasons": {}
+   "class": "later",
+   "reasons": {
+    "later": [
+     "TextRun font: { name }: `name` is a contract option of other objects"
+    ]
+   }
   },
   "text__japanese": {
    "class": "M1",
@@ -2105,8 +1914,7 @@
    "class": "later",
    "reasons": {
     "later": [
-     "import TextWatermark from docx/watermarks",
-     "option opacity not in contract"
+     "import TextWatermark from docx/watermarks"
     ]
    }
   }

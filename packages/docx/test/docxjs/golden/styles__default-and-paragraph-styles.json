@@ -310,6 +310,70 @@
    "t": "p"
   },
   {
+   "eff": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
    "grid": [
     "10506"
    ],
@@ -676,6 +740,10 @@
   "revision": 1,
   "subject": "",
   "title": ""
+ },
+ "doc_defaults": {
+  "pPrDefault": true,
+  "rPrDefault": true
  },
  "endnotes": {
   "-1": {
@@ -1062,29 +1130,296 @@
    "start": "NEW_PAGE (2)"
   }
  ],
+ "settings": {
+  "compat": {
+   "_": {
+    "compatSetting": {
+     "name": "compatibilityMode",
+     "uri": "http://schemas.microsoft.com/office/word",
+     "val": "15"
+    }
+   }
+  },
+  "defaultTabStop": {
+   "val": "720"
+  },
+  "displayBackgroundShape": true,
+  "evenAndOddHeaders": {
+   "val": "false"
+  }
+ },
+ "styles_based_on": {},
  "styles_used": {
+  "DefaultParagraphFont": {
+   "basedOn": null,
+   "link": null,
+   "name": "Default Paragraph Font",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
   "EndnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "endnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "FootnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "footnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "Heading1": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "heading 1",
+   "next": "Normal",
+   "pPr": {
+    "jc": {
+     "val": "center"
+    },
+    "spacing": {
+     "line": "340"
+    }
+   },
+   "rPr": {
+    "b": true,
+    "bCs": true,
+    "color": {
+     "val": "000000"
+    },
+    "rFonts": {
+     "ascii": "Calibri",
+     "cs": "Calibri",
+     "eastAsia": "Calibri",
+     "hAnsi": "Calibri"
+    },
+    "sz": {
+     "val": "52"
+    },
+    "szCs": {
+     "val": "52"
+    },
+    "u": {
+     "color": "000000",
+     "val": "single"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   },
+  "Normal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "TableNormal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal Table",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": {
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    }
+   },
+   "tcPr": null,
+   "trPr": null,
+   "type": "table"
+  },
   "normalPara": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "Normal Para",
+   "next": "Normal",
+   "pPr": {
+    "spacing": {
+     "after": "72",
+     "before": "144",
+     "line": "276"
+    },
+    "tabs": {
+     "_": {
+      "tab": [
+       {
+        "pos": "9026",
+        "val": "right"
+       },
+       {
+        "pos": "453",
+        "val": "left"
+       }
+      ]
+     }
+    }
+   },
+   "rPr": {
+    "b": true,
+    "bCs": true,
+    "rFonts": {
+     "ascii": "Calibri",
+     "cs": "Calibri",
+     "eastAsia": "Calibri",
+     "hAnsi": "Calibri"
+    },
+    "sz": {
+     "val": "26"
+    },
+    "szCs": {
+     "val": "26"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   },
   "normalPara2": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "Normal Para2",
+   "next": "Normal",
+   "pPr": {
+    "jc": {
+     "val": "both"
+    },
+    "spacing": {
+     "after": "72",
+     "before": "144",
+     "line": "276"
+    }
+   },
+   "rPr": {
+    "rFonts": {
+     "ascii": "Calibri",
+     "cs": "Calibri",
+     "eastAsia": "Calibri",
+     "hAnsi": "Calibri"
+    },
+    "sz": {
+     "val": "26"
+    },
+    "szCs": {
+     "val": "26"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   },
   "numberedPara": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "Numbered Para",
+   "next": "Normal",
+   "pPr": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "spacing": {
+     "after": "72",
+     "before": "144",
+     "line": "276"
+    },
+    "tabs": {
+     "_": {
+      "tab": [
+       {
+        "pos": "9026",
+        "val": "right"
+       },
+       {
+        "pos": "453",
+        "val": "left"
+       }
+      ]
+     }
+    }
+   },
+   "rPr": {
+    "b": true,
+    "bCs": true,
+    "rFonts": {
+     "ascii": "Calibri",
+     "cs": "Calibri",
+     "eastAsia": "Calibri",
+     "hAnsi": "Calibri"
+    },
+    "sz": {
+     "val": "26"
+    },
+    "szCs": {
+     "val": "26"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   }
  }
