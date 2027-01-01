@@ -5,6 +5,7 @@ This bundle covers part of it. ADR-0037 § "Conformance" (PowerPoint) asks for t
 of **blank and loaded** decks: no repair prompt, PNG export, save and reopen (the ADR-0028
 procedure). Only blank-deck outputs are here. Loaded-deck outputs come with the existing-deck
 tests (criterion 7), which do not exist yet, so **this check alone does not close criterion 9**.
+
 Each upstream PptxGenJS 4.0.1 demo module was run twice by
 `packages/pptx/test/pptxgenjs/run-demo.mjs`, the script the CI harness uses:
 
