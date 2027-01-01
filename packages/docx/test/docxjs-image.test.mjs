@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { Bookmark, Document, DocxJSCompatError, ExternalHyperlink, ImageRun, Packer, Paragraph, TableOfContents, TextRun } from '@ooxml-rs/docx/docxjs';
+import { Bookmark, Document, DocxJSCompatError, ExternalHyperlink, ImageRun, Packer, Paragraph, Table, TableCell, TableOfContents, TableRow, TextRun } from '@ooxml-rs/docx/docxjs';
 import { toMedia, toPlan } from '../src/docxjs/normalize.mjs';
 
 const reader = fileURLToPath(new URL('./docxjs-readback.py', import.meta.url));
@@ -165,4 +165,25 @@ test('Rust refusals: type against the bytes, size range', async () => {
   await refusal(new ImageRun(image(PNG, { type: 'jpg' })), 'MediaKindMismatch', '/sections/0/blocks/0/inlines/0/type');
   await refusal(new ImageRun(image(PNG, { transformation: { width: 0, height: 5 } })), 'ValueOutOfRange', '/sections/0/blocks/0/inlines/0/cx');
   await refusal(new ImageRun(image(PNG, { transformation: { width: 5, height: -3 } })), 'ValueOutOfRange', '/sections/0/blocks/0/inlines/0/cy');
+});
+
+// Images in a body that has a table (du7 with du8).
+const cellDoc = (...runs) => new Document({ sections: [{ children: [
+  new Paragraph({ children: [new ImageRun(image(PNG))] }),
+  new Table({ rows: [new TableRow({ children: [new TableCell({ children: [new Paragraph({ children: runs })] })] })] }),
+] }] });
+
+test('an image in a table cell and one outside the table are both listed and written, in order', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-img-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const d = cellDoc(new TextRun('c'), new ImageRun(image(GIF)));
+  assert.deepEqual(toPlan(d, created).media, [{ len: PNG.length }, { len: GIF.length }]);
+  assert.deepEqual([...toMedia(d)], [...PNG, ...GIF]);
+  const result = await readback(await Packer.toBuffer(d), dir);
+  assert.equal(result.shapes.length, 2);
+});
+
+test('an image refusal inside a table cell names the cell path and returns no bytes', async () => {
+  await assert.rejects(Packer.toBuffer(cellDoc(new ImageRun(image(PNG, { type: 'jpg' })))),
+    e => e.code === 'MediaKindMismatch' && e.path === '/sections/0/blocks/1/rows/0/cells/0/blocks/0/inlines/0/type');
 });

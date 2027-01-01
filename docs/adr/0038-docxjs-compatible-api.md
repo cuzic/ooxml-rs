@@ -760,6 +760,11 @@ place into (`Document::can_append_paragraphs` is false: alternate content in the
 ending in a section break) takes the one-by-one loop, as before #859: it is quadratic (4000
 paragraphs: 8 s with alternate content, 24 s with a closing section break) but never writes twice.
 
+Known limit (owner decision 2027-01-01): a build whose body contains a table is still quadratic.
+A body with a table is written block by block (du7), and each block re-walks the story like the
+one-by-one loop. Measured: 4,000 paragraphs plus one table took 9 s, and a 1,000 x 4 table took
+11 s. A body with no table keeps the linear batch. The follow-up is #945 (batch block API).
+
 ### M1 unit du3 (entry, `Packer`, Wasm, e2e)
 
 `@ooxml-rs/docx/docxjs` is now importable: `exports["./docxjs"]` maps `node` to `src/docxjs-node.js`
@@ -856,7 +861,7 @@ write. Rust uses only `docx::RunFormat`/`ParagraphFormat` (no ooxml-docx change)
   constructors pass only type and styleId as attributes, so a per-style `default` flag is
   outside the contract, as are table and external styles.
 - Known differences (see `packages/docx/known-differences.json`): `DUPLICATE_STYLE_NAME` for
-  ambiguous display names after TOC displacement. An omitted name uses the id because G7
+  ambiguous display names after TOC displacement, and `TRAILING_EMPTY_PARAGRAPH` (du7: the empty paragraph after a body that ends in a table). An omitted name uses the id because G7
   requires a name. Empty `styles: {}` remains unsupported. Factory colours use literal RGB
   without theme metadata. G7 enforces reference existence and kind and marks custom additions
   as custom styles. Replacing an id with a different kind is refused.
@@ -995,6 +1000,59 @@ Known differences from upstream (du12):
   style options (`UNSUPPORTED_OPTION` under `styles`). An explicit reference to
   `default-bullet-numbering` works with or without a `bullet` paragraph.
 
+### M1 unit du7 (tables)
+
+A `table` block carries `columnWidths` in twips, `width`, `indent`, `layout`, `alignment`,
+`margins`, `borders` and `rows`. Each row has `height {value, rule}`, `header`, `cantSplit`
+and physical `cells`. Cells have `width`, `span`, `vMerge`, `shading`, `vAlign`, `margins`,
+`borders` and recursive `blocks`. JS expands rowSpan in grid order, copying formatting
+and the last paragraph's alignment (docx 9.21.0 src/file/table/table.ts:147-178).
+JS resolves grids against the section or parent cell before packing. G3 writes each table
+through `insert_table` and `TableSpec`. Each cell's initial paragraph is reused. A table
+at the end of a cell or appended section leaves one empty paragraph (§4).
+
+Widths use `{type, size}` for dxa and pct (integer fiftieths, including percentage strings).
+G3 writes zero for auto and nil, so these carry only `type`. Explicit border defaults are
+single, size 4, space 0 and auto color. Only physical sides and RGB/auto colors are supported.
+The contract excludes logical start/end borders, theme colors and table styles.
+JS refuses unsupported options with `UNSUPPORTED_OPTION`, malformed or incomplete grids
+and spans extending beyond the last row with `INVALID_VALUE`. Normalized columns must
+be positive. The du1 twips bound applies, and spans are limited to 16384 columns.
+Rust reports `InvalidPlan`, `ValueOutOfRange`, `UnsupportedInUnit` or the public API
+error (including `InconsistentGrid` and `InvalidValue`) at the offending field or table.
+Rust refuses a restart without a same-column, same-span continuation in the next row
+with `InvalidPlan` at the restart cell’s `vMerge`. Before copying each row, the JS Table constructor
+charges 23 bytes per explicit or continuation cell (minimum JSON with a separator).
+If the cumulative lower bound exceeds 16 MiB it returns `INVALID_VALUE` at
+`rows[i].children`. Before resolving widths, JS caches
+a lower bound on serialized size per block and charges every occurrence, including
+reused nested tables. A bound above 16 MiB yields `INVALID_VALUE` at
+`sections[0].children`. Rust still enforces the exact serialized byte limit.
+Paragraph-only sections retain the batch path. A section with a table is resolved as a tree
+before the document is opened (so refusals keep their paths), then written block by block:
+every paragraph, at any depth, takes the same list (`NewParagraph.list`), hyperlink, bookmark
+and field (`Item`) path as the one-by-one loop. Deferred items and TOC anchors are paragraph indices,
+so an insertion shifts the ones at or after it; cells are written last to first.
+JS copies tables that hold lists when numbering is resolved, so the records stay reusable.
+
+TOC placement (du12) in such a section: a TOC goes before the next paragraph, after the
+last paragraph when a table follows, and before the empty paragraph a final table leaves.
+Several TOCs in a row keep plan order. A TOC directly before a table with no paragraph before it
+(first, or after another table), and a TOC inside a cell, are refused with `UnsupportedInUnit`
+(G3 has no place between two tables).
+
+Percentage widths size the grid from the given ratio, as upstream's `resolvePreferredWidth`
+does (`(size / 100) * reference`, rounded once at the end); only the wire `w:w` is rounded to
+fiftieths. Tables nested more than 16 deep give `INVALID_VALUE` at `rows` (the plan decoder stops
+at 128 JSON levels and a table adds six). A negative `indent` is refused (`INVALID_VALUE`; the
+plan's twips are unsigned); upstream accepts it.
+
+A new document containing only tables starts with the table, as upstream does (owner
+decision 2027-01-01, replacing the 2026-12-31 one): there is no leading paragraph and one
+trailing paragraph (G3's rule for the last block of a body; §4 is the section-break rule and does not apply to a final section). The trailing paragraph is a known difference (`known-differences.json`). This needs no new ooxml-docx API because `write_nodes` keeps its own
+placement paragraph. Tests: `a_table_only_body_has_no_leading_paragraph` (Rust) and the
+body-order read-back test.
+
 ### M1 unit du8 (ImageRun)
 
 - **Plan**: `media: [{ "len": n }]` (optional) lists the byte lengths; the bytes cross in one buffer, back to back, as the
@@ -1021,4 +1079,4 @@ Known differences from upstream (du12):
 - **Known differences** (PR #941 round 3): `UnsupportedContext` for a field after a link to a later bookmark even with images around it
   (`text, image, link, field, text, image`), as for `text, link, field, text`; upstream writes these.
 - **Known differences**: `docPr/@id` is allocated
-  by Rust in plan order. Images in table cells, headers/footers and footnotes wait for those containers' units.
+  by Rust in plan order. Images in table cells work (du7 with du8); headers/footers and footnotes wait for those containers' units.

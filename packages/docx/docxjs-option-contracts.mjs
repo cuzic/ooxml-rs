@@ -64,6 +64,26 @@ export const contracts = {
       "level"
     ],
     "Tab": [],
+    "Table": [
+      "rows",
+      "width",
+      "columnWidths",
+      "layout",
+      "alignment",
+      "indent",
+      "margins",
+      "borders"
+    ],
+    "TableCell": [
+      "children",
+      "width",
+      "columnSpan",
+      "rowSpan",
+      "shading",
+      "verticalAlign",
+      "margins",
+      "borders"
+    ],
     "TableOfContents": [
       "captionLabel",
       "entriesFromBookmark",
@@ -84,6 +104,12 @@ export const contracts = {
       "cachedEntries",
       "beginDirty",
       "tabLeader"
+    ],
+    "TableRow": [
+      "children",
+      "height",
+      "tableHeader",
+      "cantSplit"
     ],
     "TextRun": [
       "text",
@@ -111,6 +137,48 @@ export const contracts = {
     ]
   },
   "nested": {
+    "Table.width": [
+      "type",
+      "size"
+    ],
+    "Table.margins": [
+      "marginUnitType",
+      "top",
+      "bottom",
+      "left",
+      "right"
+    ],
+    "Table.borders": [
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "insideHorizontal",
+      "insideVertical"
+    ],
+    "TableCell.borders": [
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "diagonalDown",
+      "diagonalUp"
+    ],
+    "Table.border": [
+      "style",
+      "color",
+      "size",
+      "space"
+    ],
+    "TableRow.height": [
+      "value",
+      "rule"
+    ],
+    "TableCell.shading": [
+      "type",
+      "color",
+      "fill"
+    ],
     "Document.features": [
       "updateFields"
     ],
@@ -442,6 +510,32 @@ export const contracts = {
     ]
   },
   "enums": {
+    "WidthType": [
+      "auto",
+      "dxa",
+      "nil",
+      "pct"
+    ],
+    "TableLayoutType": [
+      "autofit",
+      "fixed"
+    ],
+    "HeightRule": [
+      "auto",
+      "atLeast",
+      "exact"
+    ],
+    "VerticalAlignTable": [
+      "top",
+      "center",
+      "bottom"
+    ],
+    "VerticalAlign": [
+      "top",
+      "center",
+      "bottom",
+      "both"
+    ],
     "LeaderType": [
       "dot",
       "hyphen",
