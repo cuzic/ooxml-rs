@@ -48,9 +48,8 @@ fn describe(stack: &[El], attribute: Option<&str>) -> String {
 }
 
 /// Scans one part. `Err(UnrewritableReference)` on a hit outside the
-/// allowed places. A part that does not parse as XML is scanned as text
-/// (UTF-8, and UTF-16LE if it has that BOM), and any hit refuses
-/// (review R2-m3).
+/// allowed places. A part that does not parse as XML, or has a UTF-16 BOM
+/// (LE or BE), is scanned as text, and any hit refuses (review R2-m3).
 pub(crate) fn scan_part(part: &str, bytes: &[u8], kind: PartKind, name: &str, edit: Option<&PrefixEdit<'_>>) -> Result<()> {
     scan(part, bytes, kind, name, edit, false, edit.is_none())
 }
@@ -100,16 +99,19 @@ fn scan(part: &str, bytes: &[u8], kind: PartKind, name: &str, edit: Option<&Pref
         }
         Ok(())
     };
-    let decode = |s: &str| crate::escape::decode(s).into_owned();
-    let as_text = || -> String {
-        match bytes {
-            [0xFF, 0xFE, rest @ ..] => {
-                let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
-                String::from_utf16_lossy(&units)
-            }
-            _ => String::from_utf8_lossy(bytes).into_owned(),
-        }
+    // quick-xml reads bytes as UTF-8: a UTF-16 part, well-formed or not, is scanned as text
+    let little_endian = match bytes {
+        [0xFF, 0xFE, ..] => Some(true),
+        [0xFE, 0xFF, ..] => Some(false),
+        _ => None,
     };
+    if let Some(le) = little_endian {
+        let units: Vec<u16> = bytes[2..].as_chunks::<2>().0.iter()
+            .map(|&c| if le { u16::from_le_bytes(c) } else { u16::from_be_bytes(c) }).collect();
+        return scan_text(part, &String::from_utf16_lossy(&units), name);
+    }
+    let decode = |s: &str| crate::escape::decode(s).into_owned();
+    let as_text = || String::from_utf8_lossy(bytes).into_owned();
     let mut reader = NsReader::from_reader(bytes);
     let mut stack: Vec<El> = Vec::new();
     let mut extensions = Vec::<(usize, String)>::new();
@@ -434,7 +436,7 @@ pub mod prefilter_mode {
 
 fn scan_text(part: &str, text: &str, name: &str) -> Result<()> {
     if mentions_prefix(text, name) {
-        return Err(Error::UnrewritableReference { part: part.to_owned(), location: "a part that is not well-formed XML".into() });
+        return Err(Error::UnrewritableReference { part: part.to_owned(), location: "a part scanned as text".into() });
     }
     Ok(())
 }

@@ -1218,3 +1218,14 @@ Only this conversion arms the `save(path)` extension check for the current sessi
 and its forks. A missing or mismatched extension (ASCII case ignored) returns
 `ExtensionMismatch` before writing. Reopening starts a fresh session. Serialization
 to bytes and format selection on a new template-based workbook are unchanged.
+
+### Post-acceptance note — UTF-16 parts are scanned as text (#921 follow-up)
+
+The scan (and the grid edits' scan of other parts, ADR-0018) used to hand a part to the XML reader as UTF-8, so a
+well-formed UTF-16 part (a BOM `FF FE` or `FE FF`) parsed with NUL-interleaved text: its mention of the sheet was never
+found, and `rename_sheet`, `delete_sheet` and `insert_rows` and the other grid edits succeeded and left the mention
+stale. Now a part that starts with a UTF-16 BOM, little- or big-endian, is decoded and gets the byte scan of the
+blind-spot rule above: any sheet-prefix mention refuses with `UnrewritableReference` (location `a part scanned as
+text`), and the output stays byte-identical. Such a part is not rewritten. The old UTF-16 fall-back decoded only
+little-endian parts, and only when the XML reader failed. `Package::add_part` refuses UTF-16 XML parts, so only an
+input zip can hold one.
