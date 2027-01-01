@@ -1,0 +1,393 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "ff0000",
+       "lang": "es-ES"
+      },
+      "items": [
+       "Yo vivo en Granada, una ciudad pequeña que tiene monumentos muy importantes como la Alhambra. Aquí la comida es deliciosa y son famosos el gazpacho, el rebujito y el salmorejo."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "999999",
+       "i": true,
+       "lang": "fr-FR"
+      },
+      "items": [
+       "Toute personne a droit à l'éducation. L'éducation doit être gratuite, au moins en ce qui concerne l'enseignement élémentaire et fondamental. L'enseignement élémentaire est obligatoire. L'enseignement technique et professionnel doit être généralisé; l'accès aux études supérieures doit être ouvert en pleine égalité à tous en fonction de leur mérite."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "frenchNormal"
+    }
+   },
+   "style": "frenchNormal",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true,
+       "color": "0000ff",
+       "lang": "ko-KR"
+      },
+      "items": [
+       "대법관은 대법원장의 제청으로 국회의 동의를 얻어 대통령이 임명한다. 강화조약. 국가는 국민 모두의 생산 및 생활의 기반이 되는 국토의 효율적이고 균형있는 이용·개발과 보전을 위하여 법률이 정하는 바에 의하여 그에 관한 필요한 제한과 의무를 과할 수 있다, 국가는 청원에 대하여 심사할 의무를 진다."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "koreanNormal"
+    }
+   },
+   "style": "koreanNormal",
+   "t": "p"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "color": "ff0000",
+         "lang": "es-ES",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "color": "ff0000",
+         "lang": "es-ES"
+        },
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "color": "ff0000",
+         "lang": "es-ES",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "color": "ff0000",
+         "lang": "es-ES"
+        },
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "color": "ff0000",
+         "lang": "es-ES",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "color": "ff0000",
+         "lang": "es-ES"
+        },
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "color": "ff0000",
+         "lang": "es-ES",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "color": "ff0000",
+         "lang": "es-ES"
+        },
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "styles_used": {
+  "EndnoteReference": {
+   "name": "endnote reference",
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "name": "footnote reference",
+   "type": "character"
+  },
+  "frenchNormal": {
+   "name": "French Normal",
+   "type": "paragraph"
+  },
+  "koreanNormal": {
+   "name": "Korean Normal",
+   "type": "paragraph"
+  }
+ }
+}

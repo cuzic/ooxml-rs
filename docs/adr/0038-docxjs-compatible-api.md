@@ -1176,3 +1176,39 @@ existing restrictions on formatting a base with several sections or no trailing 
   so both remain refused by owner decision (2026-12-31). No new Rust API is planned for either case.
   A page field, a TOC and a table in a note are refused.
 - **Not covered here**: LibreOffice's crash on endnotes (S1 note) concerns the rendering skip set only.
+
+### Vendored demos and golden dumps (du14 part 1, 2027-01-01)
+
+- **Owner approval (2027-01-01).** The upstream demos were run to make the golden dumps, in the S1 sandbox
+  (`node:26-slim` digest `sha256:a74d6378…`, `--network none`, `--read-only`, source mounted read-only).
+- **Source.** Tag `9.21.0`, commit `1d3f2939a40346a825143378a41bf58406676abb`, tarball sha256
+  `ff3b2622…553771c` (both as S1 recorded). `packages/docx/test/docxjs/upstream/` holds all 182 demos,
+  produced by `vendor-upstream.sh`, which executes nothing from the tarball. Every demo was read before
+  vendoring (network, `child_process`/`eval`/dynamic import, writes outside the working directory,
+  obfuscation); none was excluded. Not vendored: `demo/index.ts` (the interactive runner, imports `execa` and
+  `inquirer`) and `exporting/browser.html` (loads a CDN script; not a demo).
+- **Assets.** Every image is a generated one of the same format and pixel size (`make-images.py`), including
+  the 128x128 PNG that three demos inline as base64. The only other edit to demo code replaces the personal
+  contact details in `getting-started/cv.ts` (the author's phone, profile URL, name, website and a third
+  party's referee line) with placeholders (`upstream/NOTICE`, `replacements.txt`). The OFL font Kaushan Script
+  is vendored with a licence file (added from its name table); Crimson Text is not, as no demo uses it. Not vendored, origin or licence not stated: the `.docx`/`.dotx` templates,
+  `custom-styles.xml`, `numbered-headings/*.xml`, `vbaProject.bin`, `budget.xlsx`, `tone.wav` and `Pacifico.ttf`
+  (its name table says "All rights reserved"). The 20 demos that read them have golden files
+  `{"skipped": "asset"}`: `templates/*` except `generate-template`, `replace-image`, `sections` and
+  `table-rows` (9), `charts/charts-in-templates`, `html/html-in-templates`, `styles/{xml-styles, xml-numbering,
+  theme-from-a-document}`, `tables/{table-look, table-xml-styles}`, `embedded-files`, `macros-from-docm`,
+  `text/{custom-fonts, custom-fonts-in-styles}`. None of them is M1 (two are M2).
+- **Golden dumps.** One run of the vendored demos (images already replaced) with `spikes/0038-docxjs/in-container.sh`
+  (tsx 4.23.16 and the S1 dependency versions, installed offline from the npm cache); 162 exit 0, the 20 above
+  fail on the missing asset. `make-golden.py` normalizes each output with `normalize.py` and dumps it with
+  `dump.py` (python-docx 1.2.0, `python3 -I`) into `packages/docx/test/docxjs/golden/<topic>__<name>.json`.
+  The `.docx` outputs are not committed.
+- **Classification.** `classify.py` now reads the generated contract (`docxjs-option-contracts.mjs`) instead of
+  S1's draft list, and upstream's `src/` for its option names and enum values: M1 51, M2 4, later 93, not
+  planned 34 (`classification.json`). Against S1's draft (70 / 9 / 69 / 34): 23 draft-M1 demos are later,
+  mostly because the contract does not yet hold `AlignmentType.START` and
+  `THAI_DISTRIBUTE` (`enumValuesNotInPlan`), `tooltip`, `defaultTabStop`, `textDirection` or run effects;
+  4 are M1 that the draft was not (columns, multiple sections, page number format, from du9). 12 of the
+  16 `patchDocument` demos are later or not planned because they also use names or options outside the contract. The option check matches
+  key names only, so demo data keys that share a name with an upstream option (`items`, `fields`, `city`)
+  push a few demos to later; the list changes with the contract.

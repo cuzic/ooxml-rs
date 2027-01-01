@@ -1,0 +1,2591 @@
+{
+ "body": [
+  {
+   "grid": [
+    "4513",
+    "4513"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Hello"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "gridSpan": {
+         "val": "2"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Another table"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "grid": [
+    "993",
+    "993",
+    "993"
+   ],
+   "props": {
+    "jc": {
+     "val": "center"
+    },
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "World"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "gridSpan": {
+         "val": "3"
+        },
+        "tcMar": {
+         "_": {
+          "bottom": {
+           "type": "dxa",
+           "w": "993"
+          },
+          "left": {
+           "type": "dxa",
+           "w": "993"
+          },
+          "right": {
+           "type": "dxa",
+           "w": "993"
+          },
+          "top": {
+           "type": "dxa",
+           "w": "993"
+          }
+         }
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "2979"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "993"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "993"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "993"
+        }
+       }
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Another table"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "grid": [
+    "1750",
+    "1750",
+    "1750",
+    "1750"
+   ],
+   "props": {
+    "jc": {
+     "val": "center"
+    },
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "388"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "388"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "388"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "388"
+      }
+     }
+    },
+    "tblW": {
+     "type": "dxa",
+     "w": "6998"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Foo"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "v"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "gridSpan": {
+         "val": "3"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Bar1"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "shd": {
+         "color": "auto",
+         "fill": "b79c2f",
+         "val": "reverseDiagStripe"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Bar2"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "shd": {
+         "color": "auto",
+         "fill": "42c5f4",
+         "val": "pct95"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Bar3"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "shd": {
+         "color": "e2df0b",
+         "fill": "880aa8",
+         "val": "pct10"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Bar4"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "shd": {
+         "color": "auto",
+         "fill": "FF0000",
+         "val": "clear"
+        }
+       }
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Merging columns 1"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "grid": [
+    "4513",
+    "4513"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblW": {
+     "type": "pct",
+     "w": "5000"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "0,0"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "gridSpan": {
+         "val": "2"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "1,0"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "1,1"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "2,0"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "gridSpan": {
+         "val": "2"
+        }
+       }
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Merging columns 2"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "grid": [
+    "3009",
+    "3009",
+    "3009"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblW": {
+     "type": "pct",
+     "w": "5000"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "0,0"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "0,1"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "vMerge": {
+         "val": "restart"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "0,2"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "1,0"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "vMerge": {
+         "val": "continue"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "1,2"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "vMerge": {
+         "val": "restart"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "2,0"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "2,1"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "vMerge": {
+         "val": "continue"
+        }
+       }
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Merging columns 3"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "grid": [
+    "4513",
+    "4513"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblW": {
+     "type": "pct",
+     "w": "5000"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "0,0"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "left": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "right": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "top": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          }
+         }
+        },
+        "vMerge": {
+         "val": "restart"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "0,1"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "left": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "right": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "top": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          }
+         }
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "left": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "right": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "top": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          }
+         }
+        },
+        "vMerge": {
+         "val": "continue"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "1,1"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "left": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "right": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "top": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          }
+         }
+        },
+        "vMerge": {
+         "val": "restart"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "2,0"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "left": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "right": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "top": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          }
+         }
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "left": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "right": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "top": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          }
+         }
+        },
+        "vMerge": {
+         "val": "continue"
+        }
+       }
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Merging columns 4"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "grid": [
+    "2257",
+    "2257",
+    "2257",
+    "2257"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblW": {
+     "type": "pct",
+     "w": "5000"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "0,0"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "0,1"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "0,2"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "vMerge": {
+         "val": "restart"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "0,3"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "vMerge": {
+         "val": "restart"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "1,0"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "gridSpan": {
+         "val": "2"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "vMerge": {
+         "val": "continue"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "vMerge": {
+         "val": "continue"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "2,0"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "gridSpan": {
+         "val": "2"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "2,2"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "vMerge": {
+         "val": "restart"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "vMerge": {
+         "val": "continue"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "3,0"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "3,1"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "vMerge": {
+         "val": "continue"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "3,3"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Merging columns 5"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "grid": [
+    "2257",
+    "2257",
+    "2257",
+    "2257"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblW": {
+     "type": "pct",
+     "w": "5000"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "1,1"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "1,2"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "1,3"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "1,4"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "left": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "right": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "top": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          }
+         }
+        },
+        "vMerge": {
+         "val": "restart"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "2,1"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "2,2"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "2,3"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "vMerge": {
+         "val": "restart"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "left": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "right": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "top": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          }
+         }
+        },
+        "vMerge": {
+         "val": "continue"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "3,1"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "3,2"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "vMerge": {
+         "val": "restart"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "vMerge": {
+         "val": "continue"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "left": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "right": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "top": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          }
+         }
+        },
+        "vMerge": {
+         "val": "continue"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "4,1"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "vMerge": {
+         "val": "continue"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "vMerge": {
+         "val": "continue"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "left": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "right": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          },
+          "top": {
+           "color": "FF0000",
+           "sz": "1",
+           "val": "dashSmallGap"
+          }
+         }
+        },
+        "vMerge": {
+         "val": "continue"
+        }
+       }
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "styles_used": {
+  "EndnoteReference": {
+   "name": "endnote reference",
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "name": "footnote reference",
+   "type": "character"
+  },
+  "Heading2": {
+   "name": "heading 2",
+   "type": "paragraph"
+  }
+ }
+}
