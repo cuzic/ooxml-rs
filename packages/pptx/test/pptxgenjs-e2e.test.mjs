@@ -843,13 +843,23 @@ test('M2 empty linked cells validate against the loaded deck', async () => {
   source.addSlide();
   const base = await source.write('uint8array');
   const copy = Uint8Array.from(base);
-  for (const text of ['', [], '\n', [{ text: '', options: { hyperlink: { slide: 99 } } }]]) {
+  for (const text of ['', '\n', [{ text: '', options: { hyperlink: { slide: 99 } } }]]) {
     const deck = await PptxGenJS.load(base);
     deck.addSlide().addTable([[{ text, options: text.length && Array.isArray(text) ? {} : { hyperlink: { slide: 99 } } }]]);
     await assert.rejects(deck.write(), { code: 'BUILD', rustCode: 'LinkSlideNotFound',
       path: '/slides/0/objects/0/rows/0/cells/0/paragraphs/0/runs/0/link/slide' });
     assert.deepEqual(base, copy);
   }
+  // PR #1009 round 2 M1: an empty run array writes `<a:p><a:endParaRPr/></a:p>` and no link, as
+  // upstream (src/gen-xml.ts:1340-1342), so its cell hyperlink is neither written nor checked.
+  const deck = await PptxGenJS.load(base);
+  deck.addSlide().addTable([[{ text: [], options: { hyperlink: { slide: 99 } } }]]);
+  const parts = zipParts(await deck.write('uint8array'));
+  assert.deepEqual(base, copy);
+  const xml = parts.get('ppt/slides/slide2.xml').toString();
+  assert.match(xml, /<a:txBody><a:bodyPr\/><a:lstStyle\/><a:p><a:endParaRPr lang="en-US"\/><\/a:p><\/a:txBody>/);
+  assert.doesNotMatch(xml, /hlinkClick/);
+  assert.doesNotMatch(parts.get('ppt/slides/_rels/slide2.xml.rels').toString(), /relationships\/slide"/);
 });
 
 test('demo table color constants and dashed horizontal edges reach XML', async () => {

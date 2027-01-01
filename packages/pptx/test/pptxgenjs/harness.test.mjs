@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { compare, dropEmptyTextBody, expectedRefusal, milestoneOf, outputIds, upstreamHandling } from './scoreboard.mjs';
+import { compare, dropEmptyTextBody, expectedRefusal, goldenRefusal, loadGoldens, milestoneOf, outputIds, scoreModule, unusedGoldens, upstreamHandling } from './scoreboard.mjs';
+import { optionsOf } from './milestones.mjs';
 import { contracts } from '../../pptxgenjs-option-contracts.mjs';
 import { coveredOptions, decks } from './cases/index.mjs';
 
@@ -311,6 +312,121 @@ test('the cases cover every M1 option of the contract', () => {
   for (const deck of decks) {
     assert.match(deck.name, /^case_/);
     for (const c of deck.cases) assert.ok(typeof c.run === 'function' && c.name && c.option, `${deck.name}: ${c.name}`);
+  }
+});
+
+// ADR-0037 note "M2 の生成ケースと golden の仕組み": one generated case per M2 option of the contract.
+test('the cases cover every M2 option of the contract', () => {
+  const m2 = optionsOf('M2');
+  assert.ok(m2.length > 60, 'the M2 options come from the contract');
+  assert.deepEqual(m2.filter(f => !coveredOptions.has(f)), []);
+  // The M2 call shapes of `milestones`.
+  for (const shape of ['slide.addTable:rows', 'tableCell:string', 'tableCell.text:runs']) assert.ok(coveredOptions.has(shape), shape);
+  // M2 cases sit in decks of their own, so no M1 deck's slide is classified M2 by a shared call.
+  const m2Decks = decks.filter(d => d.cases.some(c => optionsOf('M2').includes(c.option)));
+  assert.deepEqual(m2Decks.map(d => d.name).filter(n => !n.startsWith('case_m2_') && !n.startsWith('case_defect_')), []);
+});
+
+// Criterion 5: a refusal fails unless the slide's golden expects it (same code and path).
+test('a golden refusal passes only with the same codes and paths, in order', () => {
+  const at = (code, api, option, extra = {}) => ({ phase: 'demo', code, api, option, ...extra });
+  const golden = { refusals: [{ code: 'UNSUPPORTED_OPTION', path: 'slide.addText.text[0].options.valign' }], reason: 'r' };
+  assert.equal(goldenRefusal(golden, [at('UNSUPPORTED_OPTION', 'slide.addText', 'text[0].options.valign')]), null);
+  assert.match(goldenRefusal(golden, [at('INVALID_VALUE', 'slide.addText', 'text[0].options.valign')]), /golden expects UNSUPPORTED_OPTION .*, got INVALID_VALUE/);
+  assert.match(goldenRefusal(golden, [at('UNSUPPORTED_OPTION', 'slide.addText', 'text[1].options.valign')]), /got UNSUPPORTED_OPTION at slide.addText.text\[1\]/);
+  assert.match(goldenRefusal(golden, [at('UNSUPPORTED_OPTION', 'slide.addShape', 'text[0].options.valign')]), /got UNSUPPORTED_OPTION at slide.addShape/);
+  assert.match(goldenRefusal(golden, []), /got no refusal/);
+  const twice = [at('UNSUPPORTED_OPTION', 'slide.addText', 'text[0].options.valign'), at('UNSUPPORTED_OPTION', 'slide.addText', 'text[0].options.valign')];
+  assert.match(goldenRefusal(golden, twice), /golden expects/);
+  assert.equal(goldenRefusal({ ...golden, refusals: [...golden.refusals, golden.refusals[0]] }, twice), null);
+  assert.match(goldenRefusal(golden, [at('UNSUPPORTED_OPTION', 'slide.addText', 'text[0].options.valign', { phase: 'exception' })]), /golden expects/);
+  // An API-level refusal has no option: its path is the API.
+  assert.equal(goldenRefusal({ refusals: [{ code: 'UNSUPPORTED_API', path: 'slide.addChart' }], reason: 'r' }, [at('UNSUPPORTED_API', 'slide.addChart')]), null);
+});
+
+test('goldens are read from golden/refusals/<module>/<slide>.json and checked', async () => {
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { pathToFileURL } = await import('node:url');
+  const dir = mkdtempSync(join(tmpdir(), 'pptxgenjs-golden-'));
+  const url = pathToFileURL(dir + '/');
+  const write = (file, value) => { mkdirSync(join(dir, file, '..'), { recursive: true }); writeFileSync(join(dir, file), JSON.stringify(value)); };
+  try {
+    assert.equal(loadGoldens(new URL('missing/', url)).size, 0);
+    const golden = { refusals: [{ code: 'UNSUPPORTED_OPTION', path: 'slide.addTable.rows[0][0].options.colW' }], reason: 'owner' };
+    write('demo_x/13.1.json', golden);
+    assert.deepEqual([...loadGoldens(url)], [['demo_x/13.1', golden]]);
+    for (const bad of [{ refusals: [], reason: 'r' }, { refusals: golden.refusals }, { ...golden, extra: 1 },
+      { refusals: [{ code: 'X' }], reason: 'r' }, { refusals: [{ code: 'X', path: 'p', option: 'o' }], reason: 'r' }, { ...golden, reason: '' }]) {
+      write('demo_x/13.1.json', bad);
+      assert.throws(() => loadGoldens(url), /golden\/refusals\/demo_x\/13.1.json: expected/);
+    }
+    write('demo_x/13.1.json', golden);
+    write('demo_x/note.txt', golden);
+    assert.throws(() => loadGoldens(url), /golden\/refusals\/demo_x\/note.txt/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const goldens = new Map([['demo_x/2', {}], ['demo_y/1', {}]]);
+  assert.deepEqual(unusedGoldens(goldens, [{ module: 'demo_x', id: '2' }, { module: 'demo_x', id: '3' }]), ['demo_y/1']);
+  // PR #1009 nit1: a golden on a case that expects a refusal is reported too.
+  assert.deepEqual(unusedGoldens(goldens, [{ module: 'demo_x', id: '2', expect: { code: 'X' } }, { module: 'demo_y', id: '1' }]), ['demo_x/2']);
+});
+
+test('the scoreboard passes a refused slide only through its golden', () => {
+  // Two slides, both refused on ours; upstream writes them. Nothing is dumped: a golden pass compares nothing.
+  const refusal = { phase: 'demo', code: 'UNSUPPORTED_OPTION', api: 'slide.addTable', option: 'rows[0][0].options.colW', message: 'm' };
+  const record = (slides, extra = {}) => ({ slideCount: slides.length, write: null, module_: { features: [], refusals: [] }, slides, ...extra });
+  const slide = (id, refusals = []) => ({ id, index: id - 1, features: ['slide.addTable', 'slide.addTable:rows'], refusals });
+  const records = { upstream: record([slide(1), slide(2)]), ours: record([slide(1, [refusal]), slide(2, [refusal])]) };
+  const dumps = { upstream: null, ours: null };
+  const path = 'slide.addTable.rows[0][0].options.colW';
+  const score = goldens => scoreModule('demo_x', records, dumps, new Map(Object.entries(goldens))).map(s => [s.id, s.pass, s.reason ?? null]);
+  assert.deepEqual(score({}), [['1', false, `refused: UNSUPPORTED_OPTION at ${path}`], ['2', false, `refused: UNSUPPORTED_OPTION at ${path}`]]);
+  assert.deepEqual(score({ 'demo_x/1': { refusals: [{ code: 'UNSUPPORTED_OPTION', path }] } }),
+    [['1', true, null], ['2', false, `refused: UNSUPPORTED_OPTION at ${path}`]]);
+  assert.deepEqual(score({ 'demo_x/1': { refusals: [{ code: 'INVALID_VALUE', path }] } })[0],
+    ['1', false, `golden expects INVALID_VALUE at ${path}, got UNSUPPORTED_OPTION at ${path}`]);
+  assert.deepEqual(score({ 'demo_x/1': { refusals: [{ code: 'UNSUPPORTED_OPTION', path: 'slide.addTable.colW' }] } })[0],
+    ['1', false, `golden expects UNSUPPORTED_OPTION at slide.addTable.colW, got UNSUPPORTED_OPTION at ${path}`]);
+  assert.equal(scoreModule('demo_x', records, dumps, new Map([['demo_x/1', { refusals: [{ code: 'UNSUPPORTED_OPTION', path }] }]]))[0].golden, true);
+  // A golden does not excuse a setup refusal of the module.
+  const setup = { ...records, ours: { ...records.ours, module_: { features: [], refusals: [{ ...refusal, phase: 'setup' }] } } };
+  assert.match(scoreModule('demo_x', setup, dumps, new Map([['demo_x/1', { refusals: [{ code: 'UNSUPPORTED_OPTION', path }] }]]))[0].reason, /^setup refused/);
+  // PR #1009 M1: a write refusal fails the slide whatever its golden says, the deck's or the slide's own.
+  const one = new Map([['demo_x/1', { refusals: [{ code: 'UNSUPPORTED_OPTION', path }] }]]);
+  const writeRefusal = { phase: 'write', code: 'BUILD', api: 'pres.write', rust: 'InvalidPlan', message: 'm' };
+  const deckWrite = { ...records, ours: { ...records.ours, write: writeRefusal } };
+  assert.match(scoreModule('demo_x', deckWrite, dumps, one)[0].reason, /^write refused: BUILD/);
+  const slideWrite = { ...records, ours: { ...records.ours, slides: [{ ...slide(1, [refusal]), write: writeRefusal }, slide(2, [refusal])] } };
+  assert.match(scoreModule('demo_x', slideWrite, dumps, one)[0].reason, /^write refused: BUILD/);
+  // PR #1009 m1: the refused call must have left nothing on the slide, as for an expected refusal.
+  const left = { ...records, ours: { ...records.ours, slides: [{ ...slide(1, [refusal]), leftover: ['a shape'] }, slide(2, [refusal])] } };
+  assert.match(scoreModule('demo_x', left, dumps, one)[0].reason, /ours' slide has a shape/);
+  // A golden for a slide ours does not refuse fails.
+  const accepted = { ...records, ours: record([slide(1), slide(2)]) };
+  assert.match(scoreModule('demo_x', accepted, dumps, new Map([['demo_x/1', { refusals: [{ code: 'UNSUPPORTED_OPTION', path }] }]]))[0].reason, /got no refusal/);
+});
+
+// run-demo.mjs: a case's presentation calls before its addSlide (its defineSlideMaster) are the case's own.
+test('a case deck records a definition before the case slide on that slide', { skip: !process.env.PYTHON && 'PYTHON not set' }, async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const here = new URL('.', import.meta.url).pathname;
+  const dir = mkdtempSync(join(tmpdir(), 'pptxgenjs-pending-'));
+  try {
+    execFileSync(process.execPath, [join(here, 'run-demo.mjs'), 'ours', 'case_m2_pres.defineSlideMaster.text', join(dir, 'o.pptx'), join(dir, 'o.json')]);
+    const record = JSON.parse(readFileSync(join(dir, 'o.json'), 'utf8'));
+    assert.deepEqual(record.module_.refusals, []);
+    assert.ok(!record.module_.features.includes('pres.defineSlideMaster'));
+    for (const slide of record.slides) assert.ok(slide.features.includes('pres.defineSlideMaster'), slide.case.name);
+    const refused = record.slides.find(s => s.case.expect);
+    assert.deepEqual(refused.refusals.map(r => [r.code, r.api, r.option]), [['INVALID_VALUE', 'pres.defineSlideMaster', 'text']]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
