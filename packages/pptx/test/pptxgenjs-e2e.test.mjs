@@ -705,6 +705,32 @@ test('defineSlideMaster creates a layout on blank and loaded decks', async () =>
   }
 });
 
+// src/gen-xml.ts:930-935 (PR #962 round 2 M1): on a master with bullets, a
+// defineSlideMaster placeholder gets upstream's buNone and zero indents, and
+// an existing placeholder of the loaded deck keeps inheriting the bullet.
+test('defineSlideMaster placeholders write buNone, loaded placeholders inherit bullets', async () => {
+  const { default: JSZip } = await import('jszip');
+  const zip = await JSZip.loadAsync(await new PptxGenJS().write('uint8array'));
+  const master = 'ppt/slideMasters/slideMaster1.xml';
+  const xml = await zip.file(master).async('string');
+  const bulleted = xml.replace(/(<p:bodyStyle><a:lvl1pPr)(.*?)<a:buNone\/>/s,
+    '$1 marL="228600" indent="-228600"$2<a:buFont typeface="Arial"/><a:buChar char="&#8226;"/>');
+  assert.notEqual(bulleted, xml);
+  zip.file(master, bulleted);
+  const pres = await PptxGenJS.load(await zip.generateAsync({ type: 'uint8array' }));
+  pres.addSlide({ layoutPart: '/ppt/slideLayouts/slideLayout2.xml' }).addText('Kept', { placeholder: { idx: 1 } });
+  pres.defineSlideMaster({ title: 'Custom', objects: [{ placeholder: { options: { name: 'topic', type: 'body', w: '50%', h: 1 } } }] });
+  pres.addSlide({ masterName: 'Custom' }).addText('Defined', { placeholder: 'topic' });
+  const parts = zipParts(await pres.write('uint8array'));
+  const para = text => {
+    const slide = [...parts].find(([name, data]) => /^ppt\/slides\/slide\d+\.xml$/.test(name) && data.includes(text))[1].toString();
+    return slide.match(new RegExp(`<a:p>(?:(?!</a:p>).)*${text}`, 's'))[0];
+  };
+  assert.doesNotMatch(para('Kept'), /buNone|marL|indent/);
+  assert.match(para('Defined'), /<a:pPr(?=[^>]*marL="0")(?=[^>]*indent="0")[^>]*><a:buNone\/>/);
+  assert.match(parts.get(master).toString(), /buChar/);
+});
+
 // PR #903 M1: SVG, crop and rounding on a layout image; an SVG Rust refuses leaves no output.
 test('defineSlideMaster image accepts svg, sizing and rounding', async () => {
   const svg = 'image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>').toString('base64');

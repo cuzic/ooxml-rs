@@ -1120,8 +1120,9 @@ export function textObject(text, input, size, index, layout) {
     }
   }
   // A placeholder of a loaded or template layout keeps inheriting its bullets
-  // and indents (M1 unit 7); upstream's defaults are for the shapes it writes.
-  for (const p of object.paragraphs) finishBullet(p, !target);
+  // and indents (M1 unit 7); upstream's defaults are for the shapes and
+  // defineSlideMaster layouts it writes (PR #962 round 2 M1).
+  for (const p of object.paragraphs) finishBullet(p, !target || layout.defined);
   if (target) layout.used.add(target.index);
   return object;
 }

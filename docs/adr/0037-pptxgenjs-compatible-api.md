@@ -1040,7 +1040,8 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   `buFont +mj-lt` (ADR-0016 `AutoNumber` carries no appearance); paragraphs
   without a `bullet` option inherit instead of writing upstream's `buNone`
   with zero indents (explicit `false` writes it) — superseded for text boxes,
-  shapes and tables by the note "ハーネスの差の仕分け"; placeholders still inherit; `lineSpacing` silently wins
+  shapes, tables and `defineSlideMaster` placeholders by the note "ハーネスの差の仕分け";
+  placeholders of loaded layouts still inherit; `lineSpacing` silently wins
   over `lineSpacingMultiple` on the merged options, as upstream does.
 - Review round 1 (M1, m1): with array text, the shape `bullet` reaches item 0 only
   (replacing its falsy own `bullet`), later items under a shape bullet write `buNone`, and
@@ -1791,9 +1792,11 @@ change what is drawn are fixed in ours. Sources are PptxGenJS v4.0.1 (`src/…`,
   line with a dash or an end, is refused with `InvalidPlan` at `…/line`. JS records `{}` for every
   addText line without width and colour and for addShape without `line`. A plan paragraph without
   a bullet (autoPage's padding paragraph included) is recorded as
-  `bullet: { none: true }, marL: 0, indent: 0`, except in a placeholder
-  (`addText(…, { placeholder })`), which keeps inheriting the layout's bullets and
-  indents as in M1 unit 7 (PR #962 review M2). Plan paragraphs gain
+  `bullet: { none: true }, marL: 0, indent: 0`, except in a placeholder of a
+  loaded deck's existing layout (`addText(…, { placeholder })`), which keeps
+  inheriting the layout's bullets and indents as in M1 unit 7 (PR #962 review M2).
+  A `defineSlideMaster` placeholder gets the defaults, as upstream writes that
+  layout itself (round 2 M1). Plan paragraphs gain
   `endPara: { lang, sz?, font? }`, written as `a:endParaRPr` (`font` to latin, ea
   and cs; an empty `lang` is refused): every addText paragraph gets `lang: 'en-US'`
   and, once the shape or an earlier run has a size, that size (`src/gen-xml.ts:1296-1299,
