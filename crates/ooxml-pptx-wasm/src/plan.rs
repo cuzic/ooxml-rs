@@ -483,11 +483,24 @@ pub enum Fill {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Line {
-    pub w: Number<0, 20_116_800>,
-    pub solid: Color,
+    /// With `solid`, or neither: `{}` is an empty `a:ln` (PptxGenJS v4.0.1
+    /// src/gen-objects.ts:671,1062 and src/gen-xml.ts:507-515).
+    pub w: Option<Number<0, 20_116_800>>,
+    pub solid: Option<Color>,
     pub dash: Option<Token<dml::PresetLineDashValues>>,
     pub head: Option<Token<dml::LineEndValues>>,
     pub tail: Option<Token<dml::LineEndValues>>,
+}
+
+impl Line {
+    pub fn check(&self, path: &str) -> Result<()> {
+        match (&self.w, &self.solid) {
+            (Some(_), Some(c)) => c.spec(&format!("{path}/solid")).map(drop),
+            (None, None) if self.dash.is_none() && self.head.is_none() && self.tail.is_none() => Ok(()),
+            (None, None) => Err(invalid(path, "an empty line has no dash or ends")),
+            _ => Err(invalid(path, "expected both w and solid, or neither")),
+        }
+    }
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]

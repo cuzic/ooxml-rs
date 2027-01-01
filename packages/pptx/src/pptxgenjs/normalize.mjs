@@ -76,8 +76,12 @@ function insets(margin, api) {
   return [0, 3, 1, 2].map(i => points(m[i] === undefined ? 0 : m[i], api, 'margin', 2147483647));
 }
 
+// An empty `{}` line is upstream's bare `<a:ln>`: addText always has a line
+// object (src/gen-objects.ts:1062), addShape `{ type: 'none' }` when none is
+// given (src/gen-objects.ts:671), and src/gen-xml.ts:507-515 writes `<a:ln>`
+// for any line object, its width and color only when set.
 function outline(api, input) {
-  if (input === undefined) return undefined;
+  if (input === undefined) return {};
   const { width, color: ink, dashType, beginArrowType, endArrowType } = options(api, input, 'line', 'line.');
   // src/gen-xml.ts:511-513 writes dash and arrowheads verbatim when present.
   const dashes = ['solid', 'dash', 'dashDot', 'lgDash', 'lgDashDot', 'lgDashDotDot', 'sysDash', 'sysDot'];
@@ -96,7 +100,7 @@ function outline(api, input) {
   // color independently. Plan v1 requires both for every recorded text line.
   const bare = (width === undefined || width === 0) && ink === undefined
     && extras.dash === undefined && extras.head === undefined && extras.tail === undefined;
-  if (bare) return undefined;
+  if (bare) return {};
   if (width === undefined || width === 0 || ink === undefined) {
     throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, 'line', input);
   }
@@ -702,7 +706,7 @@ function tableCell(input, base, defaults) {
     // src/gen-xml.ts:1214-1222,1246-1253. Every split line gets breakLine, including the last.
     if (r.breakLine || lines.length > 1) paragraph = undefined;
   }
-  for (const p of paragraphs) if (p.bullet) p.bullet = p.bullet.value;
+  for (const p of paragraphs) finishBullet(p);
   return { paragraphs, margins, borders, anchor, fill, colspan: o.colspan, rowspan: o.rowspan };
 }
 
@@ -959,6 +963,18 @@ function adoptParagraph(paragraph, defaults, own, raw, prefix, indents, api = 's
 
 const NO_BULLET = { value: { none: true }, indentEmu: 0, rawIndent: undefined };
 
+// Strips the assembly form to the plan value. src/gen-xml.ts:930-935: a
+// paragraph whose bullet is falsy writes `indent="0" marL="0"` and `a:buNone`.
+function finishBullet(paragraph) {
+  if (paragraph.bullet !== undefined) {
+    paragraph.bullet = paragraph.bullet.value;
+    return;
+  }
+  paragraph.bullet = { none: true };
+  paragraph.marL = 0;
+  paragraph.indent = 0;
+}
+
 // Extension (ADR-0037 §4, m2): `placeholder: name` or `{ type, idx }` selects
 // one of the chosen layout's placeholders (PptxGenJS: `src/gen-objects.ts`
 // placeholder text via its own layouts). Returns the placeholder's index in
@@ -1080,9 +1096,7 @@ export function textObject(text, input, size, index, layout) {
       if (r.breakLine || lines.length > 1) paragraph = undefined;
     }
   }
-  for (const p of object.paragraphs) {
-    if (p.bullet !== undefined) p.bullet = p.bullet.value;
-  }
+  for (const p of object.paragraphs) finishBullet(p);
   if (target) layout.used.add(target.index);
   return object;
 }

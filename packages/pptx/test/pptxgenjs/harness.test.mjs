@@ -42,6 +42,46 @@ test('known differences apply only where they are listed', () => {
   assert.deepEqual(differs(slide({ ...pic, svg: null }), slide({ ...pic, svg: null, sha256: 'b' })), ['slides.*.shapes.*.sha256']);
 });
 
+// Owner decision on the PR #950 differences 1, 4, 7 and 9: only those fields are skipped.
+test('harness known differences: lastModifiedBy, endParaRPr, slide number names and format', () => {
+  const deck = (who, title = 't') => ({ core: { lastModifiedBy: who, title } });
+  // src/gen-xml.ts:1520
+  assert.deepEqual(compare(deck('Brent Ely'), deck(''), 'deck', 'deck'), []);
+  assert.deepEqual(compare(deck('Brent Ely'), deck('', 'u'), 'deck', 'deck').map(d => d.generic), ['deck.core.title']);
+  // src/gen-xml.ts:1308-1326
+  const para = (endPara, text = 'a') => ({ marL: 0, runs: [{ text }], endPara });
+  assert.deepEqual(differs(slide({ paragraphs: [para({ sz: 1200 })] }), slide({ paragraphs: [para(null)] })), []);
+  assert.deepEqual(differs(slide({ paragraphs: [para({ sz: 1200 })] }), slide({ paragraphs: [para(null, 'b')] })),
+    ['slides.*.shapes.*.paragraphs.*.runs.*.text']);
+  const cell = endPara => ({ rows: [{ cells: [{ paragraphs: [para(endPara)] }] }] });
+  assert.deepEqual(differs(slide(cell({})), slide(cell(null))), []);
+  // An empty paragraph's endParaRPr sets its line height: compared.
+  assert.deepEqual(differs(slide({ paragraphs: [para({ sz: 3600 }, '')] }), slide({ paragraphs: [para(null, '')] })),
+    ['slides.*.shapes.*.paragraphs.*.endPara']);
+  // src/gen-xml.ts:705, src/pptxgen.ts:413-414
+  const number = (name, layoutName, extra = {}) => ({ name, placeholder: { type: 13, layoutName }, ...extra });
+  assert.deepEqual(differs(slide(number('Slide Number Placeholder 0', 'Slide Number Placeholder 0')),
+    slide(number('Slide Number Placeholder 8', 'Slide Number Placeholder 3'))), []);
+  assert.deepEqual(differs(slide(number('Mine', 'Slide Number Placeholder 0')),
+    slide(number('Slide Number Placeholder 8', 'Slide Number Placeholder 3'))), ['slides.*.shapes.*.name']);
+  // src/gen-xml.ts:733-740: the same values pass, a different value fails as a run field.
+  const nulls = { sz: null, b: null, color: null, font: null };
+  const fld = (props = {}) => ({ paragraphs: [{ runs: [{ field: 'slidenum', text: '4', ...nulls, b: false, ...props }] }] });
+  const listStyle = defRPr => [{ level: 'lvl1pPr', align: null, marL: null, indent: null, rtl: null, defRPr: { ...nulls, ...defRPr } }];
+  const red = { srgb: 'FF0000', alpha: null, mods: null };
+  const up = defRPr => slide(number('n', 'n', { listStyle: listStyle(defRPr), ...fld() }));
+  const ours = props => slide(number('n', 'n', { listStyle: null, ...fld(props) }));
+  assert.deepEqual(differs(up({ sz: 1200, color: red }), ours({ sz: 1200, color: red })), []);
+  assert.deepEqual(differs(up({ sz: 1200, color: red }), ours({ sz: 1400, color: red })), ['slides.*.shapes.*.paragraphs.*.runs.*.sz']);
+  assert.deepEqual(differs(up({ sz: 1200, color: red }), ours({ sz: 1200 })), ['slides.*.shapes.*.paragraphs.*.runs.*.color']);
+  // A defRPr field outside the rule keeps the list style compared.
+  assert.deepEqual(differs(up({ sz: 1200, b: true }), ours({ sz: 1200 })), ['slides.*.shapes.*.listStyle', 'slides.*.shapes.*.paragraphs.*.runs.*.sz']);
+  // Only slide numbers: another placeholder's list style is compared.
+  const body = { ...up({ sz: 1200 }).shapes[0], placeholder: { type: 2, layoutName: 'n' } };
+  assert.deepEqual(differs(slide(body), slide({ ...ours({ sz: 1200 }).shapes[0], placeholder: { type: 2, layoutName: 'n' } })),
+    ['slides.*.shapes.*.listStyle', 'slides.*.shapes.*.paragraphs.*.runs.*.sz']);
+});
+
 // Review M1 (PR #950 round 1): hand-edited upstream output must show up in the
 // dump comparison. Needs PYTHON with python-pptx 1.0.2 (ci.sh sets it).
 test('dump.py sees slide-number run formatting, border fills and line ends', { skip: !process.env.PYTHON && 'PYTHON not set' }, async () => {

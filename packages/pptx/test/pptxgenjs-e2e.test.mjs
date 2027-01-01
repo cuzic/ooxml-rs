@@ -129,7 +129,8 @@ test('Wasm writes readable decks through all Node paths', async t => {
       slides: [
         { hidden: false, background: null, slideNumber: null, notes: 'Speaker notes', shapes: [
           { rect: [914400, 1828800, 2743200, 914400], text: 'Heading', fill: 'ABCDEF',
-            paragraphs: [[['Heading', 24, '123456', true]]] },
+            // src/gen-xml.ts:930-935: no bullet writes marL/indent 0 and buNone.
+            paragraphs: [[['Heading', 24, '123456', true]]], paraProps: [{ bullet: 'none', marL: 0, indent: 0 }] },
           { rect: [1828800, 3657600, 4572000, 1828800], text: '', fill: 'AABBCC', line: ['112233', 2] },
           { rect: [914400, 914400, 1828800, 1828800], text: '', fill: 'AABBCC', line: ['112233', 1],
             rot: 2700000, flipH: true, adj: [['adj', 'val 25000']],
@@ -138,9 +139,10 @@ test('Wasm writes readable decks through all Node paths', async t => {
         ] },
         { hidden: true, background: null, slideNumber: null, notes: null, shapes: [
           { rect: [0, 914400, 6096000, 2743200], text: 'First\nSecond', fill: 'ABCDEF',
-            paragraphs: [[['First', 24, '123456', true]], [['Second', 18, '654321', true]]] },
+            paragraphs: [[['First', 24, '123456', true]], [['Second', 18, '654321', true]]],
+            paraProps: [{ bullet: 'none', marL: 0, indent: 0 }, { bullet: 'none', marL: 0, indent: 0 }] },
           { rect: [0, 3657600, 2743200, 914400], text: 'Shadowed', fill: 'ABCDEF', flipV: true,
-            paragraphs: [[['Shadowed', 24, '123456', true]]],
+            paragraphs: [[['Shadowed', 24, '123456', true]]], paraProps: [{ bullet: 'none', marL: 0, indent: 0 }],
             shadow: { type: 'inner', blur: 101600, dist: 50800, dir: 16200000, color: '000000', alpha: 75000 } },
         ] },
       ],
@@ -295,17 +297,19 @@ test('paragraph formatting reads back paragraph by paragraph', async t => {
   await writeFile(path, await deck.write({ outputType: 'uint8array' }));
   const shapes = JSON.parse(execFileSync('python3', ['-I', reader, path])).slides[0].shapes;
   assert.deepEqual(shapes.map(shape => shape.text), cases.map(([value]) => value));
+  const none = { bullet: 'none', marL: 0, indent: 0 };
   assert.deepEqual(shapes.map(shape => shape.paraProps), [
     [{ bullet: { char: '•' }, marL: 342900, indent: -342900 }],
     [{ bullet: { scheme: 'romanUcPeriod', startAt: 3 }, marL: 342900, indent: -342900 }],
     [{ bullet: { char: '►' }, marL: 342900, indent: -342900 }],
     [{ bullet: 'none', marL: 0, indent: 0 }],
-    [{ space_before: 152400, space_after: 76200 }],
-    [{ line_spacing: 355600 }],
-    [{ line_spacing: 1.5 }],
-    [{ tabStops: [{ pos: 914400, algn: 'l' }, { pos: 1828800, algn: 'r' }] }],
+    // src/gen-xml.ts:930-935: a paragraph without a bullet writes marL/indent 0 and buNone.
+    [{ space_before: 152400, space_after: 76200, ...none }],
+    [{ line_spacing: 355600, ...none }],
+    [{ line_spacing: 1.5, ...none }],
+    [{ tabStops: [{ pos: 914400, algn: 'l' }, { pos: 1828800, algn: 'r' }], ...none }],
     [{ level: 2, bullet: { char: '•' }, marL: 1028700, indent: -342900 }],
-    [{ level: 1 }],
+    [{ level: 1, ...none }],
   ]);
 });
 
@@ -839,8 +843,9 @@ test('demo table color constants and dashed horizontal edges reach XML', async (
     assert.ok(line.includes('<a:schemeClr val="' + color + '"'));
     assert.match(line, /<a:prstDash val="sysDash"/);
   }
-  assert.match(xml, /<a:lnL><a:noFill\/><\/a:lnL>/);
-  assert.match(xml, /<a:lnR><a:noFill\/><\/a:lnR>/);
+  // src/gen-xml.ts:361: an edge without a border is written in full with w="0".
+  assert.match(xml, /<a:lnL w="0" cap="flat" cmpd="sng" algn="ctr"><a:noFill\/><\/a:lnL>/);
+  assert.match(xml, /<a:lnR w="0" cap="flat" cmpd="sng" algn="ctr"><a:noFill\/><\/a:lnR>/);
 });
 
 test('M2 multiline table run followed by another run writes three XML paragraphs', async () => {

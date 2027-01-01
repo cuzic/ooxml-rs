@@ -48,10 +48,30 @@ function classify(features) {
 
 // ----------------------------------------------------------------- comparison
 
+// A paragraph that draws a glyph: its height comes from its runs, not from endParaRPr.
+const hasText = paragraph => paragraph?.runs?.some(run => run.text || run.field);
+
 const RECT = /^slides\.\*\.shapes\.\*\.rect\.(x|y|cx|cy)$/;
 
 function rulesFor(path) {
   return knownDifferences.filter(rule => rule.path === path);
+}
+
+// `run-format-in-list-style`: upstream's slide number carries its format in
+// `lstStyle/lvl1pPr/defRPr` (src/gen-xml.ts:733-740), ours on the field's
+// `rPr`. When ours has no list style and upstream's is that single defRPr with
+// nothing outside `fields`, move the defRPr onto upstream's field runs, so the
+// values are still compared (as run fields). Otherwise the shape is unchanged.
+const SLIDE_NUMBER = 13; // python-pptx PP_PLACEHOLDER.SLIDE_NUMBER
+export function liftListStyle(up, ours, fields) {
+  const [level, ...rest] = up.listStyle ?? [];
+  if (up.placeholder?.type !== SLIDE_NUMBER || ours.listStyle != null || !level || rest.length) return up;
+  const { level: name, defRPr, ...paragraph } = level;
+  if (name !== 'lvl1pPr' || !defRPr || Object.values(paragraph).some(v => v !== null)) return up;
+  if (Object.entries(defRPr).some(([key, v]) => v !== null && !fields.includes(key))) return up;
+  const lift = run => run.field === undefined ? run
+    : { ...run, ...Object.fromEntries(fields.filter(f => run[f] == null).map(f => [f, defRPr[f]])) };
+  return { ...up, listStyle: null, paragraphs: up.paragraphs?.map(p => ({ ...p, runs: p.runs.map(lift) })) };
 }
 
 // Differences between two dump values as `path: upstream != ours` lines.
@@ -61,6 +81,7 @@ function diff(up, ours, path, generic, parents, out) {
     if (rule.rule === 'equivalent' && up === rule.upstream && ours === rule.ours) return;
     if (rule.rule === 'ignore-when-upstream-matches' && typeof up === 'string' && new RegExp(rule.pattern).test(up)) return;
     if (rule.rule === 'ignore-when-svg' && parents[0]?.svg && parents[1]?.svg) return;
+    if (rule.rule === 'ignore-when-paragraph-has-text' && parents.length && parents.every(hasText)) return;
   }
   if (RECT.test(generic) && typeof up === 'number' && typeof ours === 'number' && Math.abs(up - ours) <= 1) return;
   const isObject = v => v !== null && typeof v === 'object';
@@ -72,6 +93,9 @@ function diff(up, ours, path, generic, parents, out) {
     return;
   }
   if (isObject(up) && isObject(ours) && !Array.isArray(up) && !Array.isArray(ours)) {
+    for (const rule of rulesFor(`${generic}.listStyle`)) {
+      if (rule.rule === 'run-format-in-list-style') up = liftListStyle(up, ours, rule.fields);
+    }
     for (const key of new Set([...Object.keys(up), ...Object.keys(ours)])) {
       diff(up[key] ?? null, ours[key] ?? null, `${path}.${key}`, `${generic}.${key}`, [up, ours], out);
     }

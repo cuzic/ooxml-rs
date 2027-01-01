@@ -998,10 +998,25 @@
       "type": "object",
       "properties": {
         "w": {
-          "$ref": "#/$defs/Number_0_20116800"
+          "description": "With `solid`, or neither: `{}` is an empty `a:ln` (PptxGenJS v4.0.1\nsrc/gen-objects.ts:671,1062 and src/gen-xml.ts:507-515).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_20116800"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "solid": {
-          "$ref": "#/$defs/Color"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "dash": {
           "anyOf": [
@@ -1034,11 +1049,7 @@
           ]
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "w",
-        "solid"
-      ]
+      "additionalProperties": false
     },
     "Number_0_20116800": {
       "type": "integer",

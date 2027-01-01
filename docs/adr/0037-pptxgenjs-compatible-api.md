@@ -1697,3 +1697,37 @@ raise `InvalidPlan`. Omission preserves the solid heading border format.
   (`demo_text` 05, 06; `demo_image` 01, 04), against 10 in the table of § "Running a demo", and none
   passes. The remaining differences are listed in the PR and wait for an owner decision; no
   known difference was added beyond this ADR's list.
+
+### ハーネスの差の仕分け
+
+Owner decision (2027-01-01) on the ten differences the harness found on the M1 slides (PR #950):
+differences that change neither rendering nor meaning become known differences, differences that
+change what is drawn are fixed in ours. Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1).
+
+| # | Difference | Decision | Upstream source |
+|---|---|---|---|
+| 1 | `cp:lastModifiedBy` (upstream copies the author) | known (`last-modified-by`) | `src/gen-xml.ts:1520` |
+| 2, 10 | table cell borders: `w="0"` with `cap`/`cmpd` on empty edges; `cap`/`cmpd`, `prstDash solid`, `headEnd`/`tailEnd type="none"` on drawn edges | fixed | `src/gen-objects.ts:793`, `src/gen-xml.ts:346-362` |
+| 3 | `marL="0" indent="0"` and `a:buNone` on paragraphs without a bullet | fixed | `src/gen-xml.ts:930-935` |
+| 4 | `a:endParaRPr` | known (`end-paragraph-run-properties`, `…-cell`) | `src/gen-xml.ts:1308-1326, 1341, 747` |
+| 5 | bare `a:ln` on text boxes and on shapes without a line | fixed | `src/gen-objects.ts:671, 1062`, `src/gen-xml.ts:507-515` |
+| 6 | `a:ea`/`a:cs` equal to `a:latin` | fixed | `src/gen-xml.ts:996-999` |
+| 7 | slide-number shape name and its layout placeholder name | known (`slide-number-name`, `slide-number-layout-name`) | `src/gen-xml.ts:705`, `src/pptxgen.ts:413-414` |
+| 8 | `prstGeom rect` on the slide number | fixed | `src/gen-xml.ts:713` |
+| 9 | slide-number size/colour/face in `lstStyle/lvl1pPr/defRPr` (ours: the field's `rPr`) | known when the values are equal (`slide-number-format`) | `src/gen-xml.ts:733-740` |
+
+- **Known differences.** Each excludes only its field. Two new rules: `ignore-when-paragraph-has-text`
+  (4: an `endParaRPr` is skipped only when both paragraphs draw text; in an empty paragraph it sets
+  the line height and stays compared) and `run-format-in-list-style` (9: upstream's single level-1
+  `defRPr` of a slide-number placeholder is moved onto its field runs before comparing, so a different
+  value still fails).
+- **Fixes.** The plan's shape `line` now also takes `{}` (both `w` and `solid` absent, no dash or
+  ends), which Rust writes as a bare `a:ln`; a line with only one of `w` and `solid`, or an empty
+  line with a dash or an end, is refused with `InvalidPlan` at `…/line`. JS records `{}` for every
+  addText line without width and colour and for addShape without `line`. A plan paragraph without
+  a bullet is recorded as `bullet: { none: true }, marL: 0, indent: 0`. Rust writes a run's `font`
+  to `latin`, `ea` and `cs` (as the slide number already did), gives every slide number (slide or
+  defined layout) `prstGeom rect`, and writes table edges with `TableMut::set_cell_edge_full`
+  (ADR-0012 note): upstream's `a:round` join is not written.
+- **Result.** 3 of the 4 M1 slides pass (`demo_text` 05, 06, `demo_image` 04; all slides 3 of 81).
+  `demo_image` 01 is still refused at `addImage.transparency`, a separate unit.
