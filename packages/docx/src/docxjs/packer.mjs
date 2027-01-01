@@ -1,5 +1,5 @@
 import { DocxJSCompatError, PACKER_REFUSED_ARGS } from './contract.mjs';
-import { toMedia, toPlan } from './normalize.mjs';
+import { loadedDocument, recordOf, toMedia, toPlan } from './normalize.mjs';
 
 const MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
@@ -10,11 +10,29 @@ function buildError(thrown) {
     // Codes first raised by du10 are upper snake case. Shared ones (UnsupportedInUnit, InvalidValue, UnknownStyle, ...)
     // keep their Rust names for existing callers; renaming them is a du-wide decision.
     const code = { UnknownBookmark: 'UNKNOWN_BOOKMARK', BookmarkExists: 'BOOKMARK_EXISTS', AmbiguousStyle: 'STYLE_AMBIGUOUS',
-      UnsupportedContext: 'UNSUPPORTED_CONTEXT' }[raw] ?? raw;
+      UnsupportedContext: 'UNSUPPORTED_CONTEXT', TrackRevisionsOn: 'TRACK_CHANGES_ON', DocumentProtected: 'DOCUMENT_PROTECTED',
+      StaleFieldRisk: 'STALE_FIELDS' }[raw] ?? raw;
     return Object.assign(new Error(message), { name: 'DocxJSBuildError', code, path });
   } catch {
     return thrown;
   }
+}
+
+// `Document.load` (ADR-0038 §4), async like the rest of the entry; `inspect` is the Wasm module's.
+export function createLoad(inspect) {
+  const facts = bytes => {
+    try {
+      return JSON.parse(inspect(bytes));
+    } catch (e) {
+      throw e instanceof DocxJSCompatError ? e : buildError(e);
+    }
+  };
+  return async (object, input, options) => {
+    // one copy: later changes to the caller's buffer must not change the plan's digest or the base written
+    const bytes = input instanceof ArrayBuffer ? new Uint8Array(input.slice(0)) : ArrayBuffer.isView(input) ? Uint8Array.from(new Uint8Array(input.buffer, input.byteOffset, input.byteLength)) : undefined;
+    if (!bytes) throw new DocxJSCompatError('INVALID_VALUE', 'Document.load', 'bytes', input);
+    return loadedDocument(object, bytes, options, facts);
+  };
 }
 
 export function createPacker(build, { Readable } = {}) {
@@ -26,7 +44,8 @@ export function createPacker(build, { Readable } = {}) {
     // Second precision, UTC; the Wasm side never reads a clock (ADR-0038 §1).
     const created = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
     try {
-      return build(null, JSON.stringify(toPlan(doc, created)), toMedia(doc));
+      // a loaded document carries its base (ADR-0038 §4); the plan names it by digest
+      return build(recordOf(doc, 'Document').load?.bytes ?? null, JSON.stringify(toPlan(doc, created)), toMedia(doc));
     } catch (e) {
       throw e instanceof DocxJSCompatError ? e : buildError(e);
     }

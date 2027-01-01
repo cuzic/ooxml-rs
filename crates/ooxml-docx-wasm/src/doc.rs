@@ -178,6 +178,63 @@ struct Prepared<'p> {
     notes: Notes<'p>,
 }
 
+impl Prepared<'_> {
+    /// One empty paragraph in front of the appended content, to carry the base's last section (§4 rule 1).
+    fn add_carrier(&mut self) {
+        let path = String::from("/sections/0");
+        if let Some(nodes) = &mut self.nodes {
+            nodes.insert(0, Node::Para { path, style: None, new: docx::NewParagraph::default(), items: None, src: None, ends: false });
+        } else {
+            self.paragraphs.insert(0, (path, None, docx::NewParagraph::default(), None, None));
+            self.ends.iter_mut().for_each(|o| *o += 1);
+            self.tocs.iter_mut().for_each(|t| t.0 += 1);
+        }
+    }
+}
+
+/// Where a loaded base's last section ends (ADR-0038 §4 rules 1-2).
+struct Tail {
+    /// The base's section count: the index of the first appended section once the break is in.
+    sections: usize,
+    /// No base paragraph can carry the break (the base ends in a table or a content control, or in a
+    /// paragraph that ends a section), so an empty one is written in front of the appended content.
+    carrier: bool,
+    /// The main story's paragraph count before anything is written.
+    start: usize,
+}
+
+/// Checks the base can take a section break and where it goes. Nothing is changed in `doc`.
+fn section_tail(doc: &mut Document, bytes: &[u8], update_fields: bool) -> Result<Tail> {
+    let sections = doc.section_count();
+    // An empty format never mutates: it stops at the path lookup, failing with `NoSectionProperties` exactly
+    // when no body-level w:sectPr ends the body (the gates come first, so they surface here as well).
+    match doc.format_section(sections, &docx::SectionFormat::default()) {
+        Err(e) if e.kind() == "NoSectionProperties" => {
+            return Err(error("NO_SECTION_PROPERTIES", "/base", "the body has no w:sectPr of its own, so its last section cannot be kept"));
+        }
+        Err(docx::Error::NoSuchSection(_)) => {}
+        other => at(other, "/base")?,
+    }
+    let start = doc.paragraph_count();
+    // The break goes after the base's last paragraph when that is a body paragraph that ends no section.
+    // A scratch copy asks ooxml-docx itself, so the answer is the one the real edit will get.
+    let carrier = if start == 0 {
+        true
+    } else {
+        let mut scratch = at(Document::from_bytes(Arc::<[u8]>::from(bytes)), "/base")?;
+        if update_fields {
+            at(scratch.enable_update_fields_on_open(), "/settings/updateFields")?;
+        }
+        at(scratch.append_paragraph(""), "/base")?;
+        match scratch.insert_section_break(ParaRef::new(docx::StoryIndex::MAIN, start - 1), docx::SectionBreak::NextPage) {
+            Ok(()) => false,
+            Err(e) if matches!(e.kind(), "UnsupportedContext" | "AlreadySectionEnd") => true,
+            Err(e) => return at(Err(e), "/base"),
+        }
+    };
+    Ok(Tail { sections, carrier, start })
+}
+
 /// A note's paragraphs (all `Node::Para`), written where the note is referenced.
 struct NoteDef<'p> {
     key: &'p str,
@@ -379,7 +436,7 @@ fn prepare_body<'p>(plan: &'p Plan, names: &mut std::collections::HashSet<String
             if i < last && !ends_in_paragraph {
                 body.push(Node::Para { path: format!("/sections/{i}"), style: None, new: docx::NewParagraph::default(), items: None, src: None, ends: false });
             }
-            if i == last && last > 0 && !section.blocks.iter().any(|b| matches!(b, plan::Block::Paragraph(_) | plan::Block::Table(_))) {
+            if i == last && (last > 0 || plan.base.is_some()) && !section.blocks.iter().any(|b| matches!(b, plan::Block::Paragraph(_) | plan::Block::Table(_))) {
                 body.push(Node::Para { path: format!("/sections/{i}"), style: None, new: docx::NewParagraph::default(), items: None, src: None, ends: false });
             }
             if i < last && let Some(Node::Para { ends, .. }) = body.last_mut() {
@@ -407,7 +464,7 @@ fn prepare_body<'p>(plan: &'p Plan, names: &mut std::collections::HashSet<String
         }
         let ends_in_paragraph = matches!(section.blocks.last(), Some(plan::Block::Paragraph(_)));
         let lacks_paragraph = !section.blocks.iter().any(|b| matches!(b, plan::Block::Paragraph(_)));
-        if (si < last && !ends_in_paragraph) || (si == last && last > 0 && lacks_paragraph) {
+        if (si < last && !ends_in_paragraph) || (si == last && (last > 0 || plan.base.is_some()) && lacks_paragraph) {
             paragraphs.push((format!("/sections/{si}"), None, docx::NewParagraph::default(), None, None));
         }
         if si < last {
@@ -464,7 +521,28 @@ fn check_images(prepared: &Prepared, media: &[&[u8]]) -> Result<()> {
     Ok(())
 }
 
-fn apply_styles(doc: &mut Document, styles: &plan::Styles) -> Result<()> {
+/// A loaded base's styles are never replaced or removed (§4): only additions, each a caller style or a missing built-in.
+fn check_styles(styles: &plan::Styles, loaded: bool) -> Result<()> {
+    let plain = |path: &str, what: &str| error("UnsupportedInUnit", path, format!("{what} needs a blank document"));
+    if loaded {
+        if styles.doc_defaults.is_some() {
+            return Err(plain("/styles/docDefaults", "docDefaults"));
+        }
+        if !styles.replace.is_empty() {
+            return Err(plain("/styles/replace", "replacing a style"));
+        }
+        if !styles.remove.is_empty() {
+            return Err(plain("/styles/remove", "removing a style"));
+        }
+    } else if let Some(i) = styles.add.iter().position(|s| s.builtin.is_some()) {
+        return Err(error("InvalidPlan", &format!("/styles/add/{i}/builtin"), "builtin is for a loaded base"));
+    } else if let Some(i) = styles.replace.iter().position(|s| s.builtin.is_some()) {
+        return Err(error("InvalidPlan", &format!("/styles/replace/{i}/builtin"), "builtin is for a loaded base"));
+    }
+    Ok(())
+}
+
+fn apply_styles(doc: &mut Document, styles: &plan::Styles, loaded: bool) -> Result<()> {
     if let Some(d) = &styles.doc_defaults {
         let path = "/styles/docDefaults";
         let (run, para) = plan::formats(d.r_pr.as_ref(), d.p_pr.as_ref(), path)?;
@@ -499,6 +577,11 @@ fn apply_styles(doc: &mut Document, styles: &plan::Styles) -> Result<()> {
             if !ids.insert(&style.id) {
                 return Err(error("InvalidPlan", &format!("{path}/id"), "duplicate style operation"));
             }
+            // §4: a style of a loaded base is never replaced, so an id or a name it has is refused.
+            if loaded && let Some(have) = doc.styles().find(|s| s.id.to_lowercase() == style.id.to_lowercase()
+                || s.name.is_some_and(|n| n.to_lowercase() == style.name.to_lowercase())) {
+                return Err(error("STYLE_EXISTS", &path, format!("the base already has the style {:?}", have.name.unwrap_or(have.id))));
+            }
             let spec = style.spec(&path)?;
             let temporary = loop {
                 serial += 1;
@@ -511,7 +594,7 @@ fn apply_styles(doc: &mut Document, styles: &plan::Styles) -> Result<()> {
             };
             if op == "replace" {
                 at(doc.replace_style(&style.id, &shell), &path)?;
-            } else if spec.name.to_ascii_lowercase().strip_prefix("toc ")
+            } else if style.builtin == Some(true) || spec.name.to_ascii_lowercase().strip_prefix("toc ")
                 .is_some_and(|n| styles.remove.contains(&format!("TOC{n}"))) {
                 at(doc.add_builtin_style(&docx::StyleSpec { name: spec.name, ..shell }), &path)?;
             } else {
@@ -524,6 +607,9 @@ fn apply_styles(doc: &mut Document, styles: &plan::Styles) -> Result<()> {
         if let Err(e) = doc.replace_style(id, &spec) {
             if e.kind() == "DuplicateStyleName" {
                 return Err(error("DUPLICATE_STYLE_NAME", &format!("{path}/name"), e.to_string()));
+            }
+            if loaded && e.kind() == "UnknownStyle" {
+                return Err(error("UNKNOWN_STYLE", &path, e.to_string()));
             }
             return Err(error(e.kind(), &path, e.to_string()));
         }
@@ -539,21 +625,35 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
         (Some(bytes), Some(b)) if digest(bytes) == b.sha256 => {}
         _ => return Err(error("BaseMismatch", "/base", "the plan was made for a different base")),
     }
-    if base.is_some() && plan.styles.is_some() {
-        return Err(error("UnsupportedInUnit", "/styles", "styles require a blank document"));
+    if let Some(styles) = &plan.styles {
+        check_styles(styles, base.is_some())?;
+    }
+    // ADR-0038 §4: turning even headers on would change the base's even pages, and it is not a load option.
+    if base.is_some() && plan.settings.as_ref().is_some_and(|s| s.even_and_odd_headers.is_some()) {
+        return Err(error("UnsupportedInUnit", "/settings/evenAndOddHeaders", "not a Document.load option"));
     }
     let media = split_media(&plan, media)?;
     let mut prepared = prepare(&plan)?;
     check_images(&prepared, &media)?;
     let mut doc = at(Document::from_bytes(Arc::<[u8]>::from(base.unwrap_or(BLANK))), "/base")?;
+    // ADR-0038 §4 rule 4: an `even` story is refused unless the base already shows even pages differently.
+    if base.is_some() && doc.even_and_odd_headers() != Some(true) {
+        for (i, section) in plan.sections.iter().enumerate() {
+            for (name, stories) in [("headers", &section.headers), ("footers", &section.footers)] {
+                if stories.as_ref().is_some_and(|s| s.even.is_some()) {
+                    return Err(error("EVEN_HEADERS_OFF", &format!("/sections/{i}/{name}/even"), "the base does not have w:evenAndOddHeaders"));
+                }
+            }
+        }
+    }
     if let Some(styles) = &plan.styles {
-        apply_styles(&mut doc, styles)?;
+        apply_styles(&mut doc, styles, base.is_some())?;
     }
     // shortcut: section settings reach only a one-section base (format_section(0) would rewrite
-    // the first of several); Document.load applies its own base boundary in du13.
-    let needs_section = plan.sections.len() > 1 || plan.sections.iter().any(|s| s.page.is_some() || s.kind.is_some()
+    // the first of several); a loaded base is handled by `section_tail`.
+    let needs_section = base.is_some() || plan.sections.len() > 1 || plan.sections.iter().any(|s| s.page.is_some() || s.kind.is_some()
         || s.title_page.is_some() || s.columns.is_some() || s.page_numbers.is_some() || s.headers.is_some() || s.footers.is_some());
-    if needs_section {
+    if needs_section && base.is_none() {
         if doc.section_count() > 1 {
             return Err(error("UnsupportedInUnit", "/sections/0", "section settings on a base with several sections"));
         }
@@ -578,6 +678,16 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
     if let Some(on) = plan.settings.as_ref().and_then(|s| s.even_and_odd_headers) {
         at(doc.set_even_and_odd_headers(on), "/settings/evenAndOddHeaders")?;
     }
+    // §4 rules 1-2: the base's last section moves into a break, so a loaded base always takes the section path.
+    // After the updateFields opt-in, so a base with fields passes the same gate the edits see.
+    let update_fields = plan.settings.as_ref().and_then(|s| s.update_fields) == Some(true);
+    let tail = match base {
+        Some(bytes) => Some(section_tail(&mut doc, bytes, update_fields)?),
+        None => None,
+    };
+    if let Some(tail) = &tail && tail.carrier {
+        prepared.add_carrier();
+    }
     let assigned = plan.props.assigned();
     for (key, value) in &assigned {
         at(doc.set_core_text_property(key, value), &format!("/props/{}", key))?;
@@ -599,7 +709,7 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
     }
     if let Some(nodes) = &prepared.nodes {
         // ADR-0038 du7: a body with a table is written block by block.
-        write_tree(&mut doc, nodes, &prepared.notes, &media, base.is_none(), &prepared.sections, needs_section)?;
+        write_tree(&mut doc, nodes, &prepared.notes, &media, base.is_none(), &prepared.sections, needs_section.then_some(tail.as_ref()))?;
         return at(doc.to_bytes(), "");
     }
     // A paragraph with a hyperlink, field or bookmark is built item by item, so the whole plan then takes the loop.
@@ -630,7 +740,7 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
     }
     // Section breaks and formats first: a structure edit refuses neighbours that hold fields.
     let ends: Vec<ParaRef> = prepared.ends.iter().map(|o| ParaRef::new(docx::StoryIndex::MAIN, start + o)).collect();
-    finish_sections(&mut doc, &prepared.sections, &ends, needs_section, &media, base.is_none())?;
+    finish_sections(&mut doc, &prepared.sections, &ends, needs_section.then_some(tail.as_ref()), &media, base.is_none())?;
     write_pages(&mut doc, &w.pages)?;
     apply_later(&mut doc, &w.later, base.is_none())?;
     // G10 scans the finished body. Keep the next paragraph as the anchor across
@@ -672,20 +782,28 @@ fn set_lists(prepared: &mut Prepared, plan: &Plan, nums: &[docx::NumId]) -> Resu
 }
 
 /// Section breaks, section formats and the headers and footers, once the body is in.
-fn finish_sections(doc: &mut Document, sections: &[SectionPrep], ends: &[ParaRef], needs_section: bool, media: &[&[u8]], blank: bool) -> Result<()> {
-    if !needs_section {
+/// `needs_section`: `None` when no section work is due; `Some(tail)` for a loaded base (`tail`), `Some(None)` for a blank one.
+fn finish_sections(doc: &mut Document, sections: &[SectionPrep], ends: &[ParaRef], needs_section: Option<Option<&Tail>>, media: &[&[u8]], blank: bool) -> Result<()> {
+    let Some(tail) = needs_section else {
         return Ok(());
-    }
+    };
     // A header or footer holds no note reference (`check_story`), so it needs no notes.
     let none = Notes::default();
+    // §4 rule 1: the base's last section keeps its properties in a break at the end of the base; the appended
+    // content then starts the section that keeps the body-level w:sectPr (restarts dropped by insert_section_break, rule 3).
+    let offset = tail.map_or(0, |t| t.sections);
+    if let Some(t) = tail {
+        let end = ParaRef::new(docx::StoryIndex::MAIN, if t.carrier { t.start } else { t.start - 1 });
+        at(doc.insert_section_break(end, docx::SectionBreak::NextPage), "/sections/0")?;
+    }
     for (i, end) in ends.iter().enumerate() {
         at(doc.insert_section_break(*end, docx::SectionBreak::NextPage), &format!("/sections/{}", i + 1))?;
     }
     for (i, section) in sections.iter().enumerate() {
         // m1 (PR #846): a plan without section settings must not need a body-level w:sectPr.
-        at(doc.format_section(i, &section.format), &format!("/sections/{i}"))?;
+        at(doc.format_section(offset + i, &section.format), &format!("/sections/{i}"))?;
         for story in &section.stories {
-            let id = at(if story.header { doc.add_header(i, story.kind) } else { doc.add_footer(i, story.kind) }, &story.path)?;
+            let id = at(if story.header { doc.add_header(offset + i, story.kind) } else { doc.add_footer(offset + i, story.kind) }, &story.path)?;
             // Written as a body is, from the story's own first paragraph, with its own index tracker.
             let mut w = Written::new(&none);
             write_nodes(doc, &story.nodes, Some(ParaRef::new(id, 0)), false, media, blank, &mut w)?;
@@ -944,7 +1062,7 @@ impl Written<'_> {
     }
 }
 
-fn write_tree<'a>(doc: &mut Document, nodes: &'a [Node], notes: &'a Notes<'a>, media: &[&[u8]], blank: bool, sections: &[SectionPrep], needs_section: bool) -> Result<()> {
+fn write_tree<'a>(doc: &mut Document, nodes: &'a [Node], notes: &'a Notes<'a>, media: &[&[u8]], blank: bool, sections: &[SectionPrep], needs_section: Option<Option<&Tail>>) -> Result<()> {
     if !blank && let Some(path) = first_link(nodes) {
         ensure_hyperlink_style(doc, path)?;
     }
