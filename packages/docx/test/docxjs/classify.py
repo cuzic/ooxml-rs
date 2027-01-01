@@ -17,7 +17,8 @@ bibliography, ...) is not counted: a demo that needs such an entry already impor
   M2 for keys declared under src/patcher/ in a demo that calls patchDocument);
 - `Enum.MEMBER` whose value is outside the contract's values or in enumValuesNotInPlan (later);
 - a Packer call with a prettify argument other than false/NONE (the contract refuses it).
-Values passed as plain strings instead of enum members are not checked.
+- a demo in USAGE_OUTSIDE_CONTRACT: its names are in the contract, its usage is not (later, with the reason).
+Shorthand properties (`{ wrapText }`) count as option keys. Values passed as plain strings instead of enum members are not checked.
 """
 import collections, json, os, re, sys
 
@@ -25,6 +26,17 @@ NOT_PLANNED_ENTRIES = {"docx/layout", "docx/html", "docx/macros", "docx/bibliogr
 LATER_ENTRIES = {"docx/shapes", "docx/charts", "docx/math", "docx/watermarks", "docx/embedded-files"}
 M2_NAMES = {"patchDocument", "PatchType", "IPatch", "ImagePatch"}
 ENTRY_EXTRA = {"Packer", "TabStopPosition"}  # exported by the entry, not listed in the contract
+# Demos whose option names are all in the contract but whose usage is not: the same name is an option of another
+# object, or the value has a shape the contract does not take (review m2 of #963). Each is `later`, with its reason.
+USAGE_OUTSIDE_CONTRACT = {
+    "footnotes-and-endnotes__notes-with-their-content": "FootnoteReferenceRun({ children }): the contract takes the id only",
+    "footnotes-and-endnotes__tables-in-notes": "EndnoteReferenceRun({ children }): the contract takes the id only",
+    "lists__lists-with-their-own-definitions": "numbering.reference is an object (a definition), not a string",
+    "styles__character-styles": "TextRun `style` (a character style): `style` is a Paragraph option in the contract",
+    "styles__default-and-paragraph-styles": "styles run.underline.color: `color` is a contract option of other objects",
+    "styles__paragraph-styles": "styles run.underline.color: `color` is a contract option of other objects",
+    "text__highlighting-text": "TextRun font: { name }: `name` is a contract option of other objects",
+}
 ORDER = ["M1", "M2", "later", "not planned"]
 
 def load_contract(path):
@@ -79,14 +91,28 @@ def imports(raw):
             if nm: res[nm] = m.group(2)
     return res
 
-def classify(path, names, ckeys, cenums, ukeys, pkeys, uenums):
+def shorthand_keys(code):
+    stack, out = [], []
+    for m in re.finditer(r"[{}()\[\]]|[{,]\s*([a-zA-Z_]\w*)\s*(?=[,}])", code):
+        t = m.group(0)
+        if m.group(1) is None:
+            if t in "{([": stack.append(t)
+            elif stack: stack.pop()
+        else:
+            if t[0] == "{": stack.append("{")
+            if stack and stack[-1] == "{": out.append(m.group(1))
+    return out
+
+def classify(demo_id, path, names, ckeys, cenums, ukeys, pkeys, uenums):
     raw = open(path, encoding="utf-8").read()
     imp, code = imports(raw), strip(raw)
     classes = collections.Counter(re.findall(r"\bnew\s+([A-Z]\w*)\s*\(", code))
     # type annotations (`item: string`) and fields of the demo's own interfaces are not options
+    # shorthand properties (`{ children, wrapText }`): a bare identifier directly inside `{ }` (not in `( )` or `[ ]`)
+    shorthand = shorthand_keys(re.sub(r"import\s*(?:type\s*)?\{[^}]*\}", "", code))
     local = set(re.findall(r"\breadonly\s+(\w+)\??\s*:", code)) | {"length"}  # Array.from({ length })
     keys = collections.Counter(k for k in re.findall(r"\b([a-zA-Z_]\w*)\s*:(?!\s*(?:string|number|boolean|readonly|Date)\b)", code)
-                               if k not in local)
+                               if k not in local) + collections.Counter(k for k in shorthand if k not in local)
     why, level = {}, 0
     def bump(l, reason):
         nonlocal level
@@ -115,6 +141,7 @@ def classify(path, names, ckeys, cenums, ukeys, pkeys, uenums):
     if re.search(r"\bPacker\.\w+\(\s*\w+\s*,\s*(?!false\b|PrettifyType\.NONE\b)[^)\s]", code): bump(2, "Packer prettify argument")
     if "macros" in keys: bump(3, "option macros (docx/macros, .docm)")
     if patch: bump(1, "patchDocument")
+    if demo_id in USAGE_OUTSIDE_CONTRACT: bump(2, USAGE_OUTSIDE_CONTRACT[demo_id])
     return {"class": ORDER[level], "reasons": why}
 
 def main(demo, contract, names_file):
@@ -126,7 +153,8 @@ def main(demo, contract, names_file):
         for f in fs:
             if f.endswith(".ts") and dp != demo:
                 rel = os.path.relpath(os.path.join(dp, f), demo)
-                res[rel[:-3].replace("/", "__")] = classify(os.path.join(dp, f), names, ckeys, cenums, ukeys, pkeys, uenums)
+                res[rel[:-3].replace("/", "__")] = classify(rel[:-3].replace("/", "__"), os.path.join(dp, f), names, ckeys, cenums, ukeys, pkeys, uenums)
+    assert set(USAGE_OUTSIDE_CONTRACT) <= set(res) or len(res) < 50, "USAGE_OUTSIDE_CONTRACT names a demo that does not exist"
     counts = collections.Counter(v["class"] for v in res.values())
     return {"counts": {k: counts[k] for k in ORDER}, "demos": dict(sorted(res.items()))}
 

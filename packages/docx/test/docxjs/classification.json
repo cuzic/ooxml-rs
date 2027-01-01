@@ -1,8 +1,8 @@
 {
  "counts": {
-  "M1": 51,
+  "M1": 43,
   "M2": 7,
-  "later": 90,
+  "later": 98,
   "not planned": 34
  },
  "demos": {
@@ -337,12 +337,20 @@
    }
   },
   "footnotes-and-endnotes__notes-with-their-content": {
-   "class": "M1",
-   "reasons": {}
+   "class": "later",
+   "reasons": {
+    "later": [
+     "FootnoteReferenceRun({ children }): the contract takes the id only"
+    ]
+   }
   },
   "footnotes-and-endnotes__tables-in-notes": {
-   "class": "M1",
-   "reasons": {}
+   "class": "later",
+   "reasons": {
+    "later": [
+     "EndnoteReferenceRun({ children }): the contract takes the id only"
+    ]
+   }
   },
   "getting-started__basic-document": {
    "class": "M1",
@@ -792,8 +800,12 @@
    }
   },
   "lists__lists-with-their-own-definitions": {
-   "class": "M1",
-   "reasons": {}
+   "class": "later",
+   "reasons": {
+    "later": [
+     "numbering.reference is an object (a definition), not a string"
+    ]
+   }
   },
   "lists__multi-level-number-text": {
    "class": "M1",
@@ -1160,6 +1172,7 @@
      "option horizontalPosition not in contract",
      "option offset not in contract",
      "option relative not in contract",
+     "option to not in contract",
      "option verticalPosition not in contract",
      "option wrap not in contract"
     ]
@@ -1261,12 +1274,20 @@
    }
   },
   "styles__character-styles": {
-   "class": "M1",
-   "reasons": {}
+   "class": "later",
+   "reasons": {
+    "later": [
+     "TextRun `style` (a character style): `style` is a Paragraph option in the contract"
+    ]
+   }
   },
   "styles__default-and-paragraph-styles": {
-   "class": "M1",
-   "reasons": {}
+   "class": "later",
+   "reasons": {
+    "later": [
+     "styles run.underline.color: `color` is a contract option of other objects"
+    ]
+   }
   },
   "styles__default-styles": {
    "class": "later",
@@ -1283,8 +1304,12 @@
    "reasons": {}
   },
   "styles__paragraph-styles": {
-   "class": "M1",
-   "reasons": {}
+   "class": "later",
+   "reasons": {
+    "later": [
+     "styles run.underline.color: `color` is a contract option of other objects"
+    ]
+   }
   },
   "styles__table-styles": {
    "class": "later",
@@ -1385,8 +1410,12 @@
    }
   },
   "tables__cell-text-that-doesnt-wrap": {
-   "class": "M1",
-   "reasons": {}
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option wrapText not in contract"
+    ]
+   }
   },
   "tables__diagonal-cell-borders": {
    "class": "M1",
@@ -1761,8 +1790,12 @@
    }
   },
   "text__highlighting-text": {
-   "class": "M1",
-   "reasons": {}
+   "class": "later",
+   "reasons": {
+    "later": [
+     "TextRun font: { name }: `name` is a contract option of other objects"
+    ]
+   }
   },
   "text__japanese": {
    "class": "M1",
