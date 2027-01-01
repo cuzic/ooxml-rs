@@ -2390,3 +2390,24 @@ Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1, commit 3c9ec1b6).
 - **Result** (2027-01-01): M1 10 of 10, all slides 53 of 81 (was 48), M1 cases compared 346 of 356 (was 345),
   expected refusals 489 of 489; M2 40 of 40 M2 demo slides (was 38), M2 cases compared 397 of 414, expected
   refusals 197 of 197.
+
+### autoPage: cells a page never reaches (post-acceptance note, 2027-01-01)
+
+Fixes the `case_m2_slide.addTable` 65.1 and 65.2 row of the triage above. Behaviour change in
+`packages/pptx/src/pptxgenjs/auto-page.mjs` only; no plan field, Rust code or refusal changes.
+
+- **Condition**: an `autoPage` row fragment in which the row loop never reached a cell, or reached it
+  only with a line without words (upstream's `tgtCell.text` is still `[]` when the row is flushed:
+  `src/gen-tables.ts:441` after a page break, `:473-476` pads only a cell it reaches with no line left).
+  This happens when a row is continued on a new page and its last lines end before the loop comes back
+  to that cell.
+- **Output**: that cell is written as `<a:p><a:endParaRPr/></a:p>` (`src/gen-xml.ts:1340-1342`): no
+  paragraph properties, no run, no end size, so the empty line takes the 18 pt default
+  (`src/gen-xml.ts:1650-1661, 1810`). Ours uses the same paragraph it already writes for a cell whose
+  text is an empty run array (`{ runs: [], endPara: { lang: 'en-US' } }`, note "M2 の生成ケースと golden
+  の仕組み"). Ours' `a:endParaRPr` carries `lang="en-US"`, which upstream's bare one lacks: an XML-only
+  difference, the same as for the empty run array (owner decision, § "Vendored demos and owner
+  decisions"). A cell the loop reaches keeps the padding paragraph (`marL`/`indent` 0, `buNone`, the cell's
+  end size); the page's link colour rule is unchanged.
+- **Result**: M2 cases compared 399 of 414 (was 397); no other case or slide changes. M2 now has 15
+  failing cases: 4 slot cases, 9 keys to refuse and 2 upstream defects.

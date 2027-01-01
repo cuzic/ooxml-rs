@@ -16,7 +16,7 @@ M2: 40 of 40 M2 slides pass.
 
 Cases compared with upstream: 346 of 356 M1 cases pass. Cases where ours refuses the call: 489 of 489 refused as expected (upstream accepts 394 of them silently). 1469 cases in all; § "Our own cases".
 
-M2 cases compared with upstream: 397 of 414 M2 cases pass. M2 cases where ours refuses the call: 197 of 197 refused as expected (upstream accepts 154 of them silently).
+M2 cases compared with upstream: 399 of 414 M2 cases pass. M2 cases where ours refuses the call: 197 of 197 refused as expected (upstream accepts 154 of them silently).
 
 ## Per module
 
@@ -163,7 +163,7 @@ M2: expected refusals 197 of 197 pass. Upstream accepts 154 of them silently, wa
 | `case_slide.background` | 21 | 21 | 21 | 0 | 0 | 8 (8) |
 | `case_slide.slideNumber` | 53 | 53 | 53 | 0 | 0 | 14 (14) |
 | `case_slide` | 18 | 17 | 17 | 0 | 0 | 6 (6) |
-| `case_m2_slide.addTable` | 198 | 0 | 0 | 197 | 188 | 56 (56) |
+| `case_m2_slide.addTable` | 198 | 0 | 0 | 197 | 190 | 56 (56) |
 | `case_m2_tableCellOptions` | 89 | 0 | 0 | 88 | 87 | 35 (35) |
 | `case_m2_tableRun` | 76 | 0 | 0 | 76 | 75 | 28 (28) |
 | `case_m2_tableFill` | 44 | 0 | 0 | 44 | 44 | 16 (16) |
@@ -1054,8 +1054,8 @@ M2: expected refusals 197 of 197 pass. Upstream accepts 154 of them silently, wa
 | `case_m2_slide.addTable` | 64 | slide.addTable.autoPageSlideStartY = 1.5 | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 64.1 | slide.addTable.autoPageSlideStartY = 1.5 | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 65 | slide.addTable.autoPageSlideStartY = 100 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 65.1 | slide.addTable.autoPageSlideStartY = 100 | M2 | fail | differs (4 fields) | accepts |
-| `case_m2_slide.addTable` | 65.2 | slide.addTable.autoPageSlideStartY = 100 | M2 | fail | differs (4 fields) | accepts |
+| `case_m2_slide.addTable` | 65.1 | slide.addTable.autoPageSlideStartY = 100 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 65.2 | slide.addTable.autoPageSlideStartY = 100 | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 66 | slide.addTable.autoPageSlideStartY = 914400 | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 66.1 | slide.addTable.autoPageSlideStartY = 914400 | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 69 | slide.addTable.verbose = false | M2 | pass |  | accepts |
@@ -1705,20 +1705,6 @@ M2: expected refusals 197 of 197 pass. Upstream accepts 154 of them silently, wa
 - `deck.sections: 1 items != 2 items`
 - `deck.sections.*: "A" != "Default Section"`
 - `slides.*.section: null != "Default Section"`
-
-#### case_m2_slide.addTable 65.1: slide.addTable.autoPageSlideStartY = 100
-
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.marL: null != 0`
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.indent: null != 0`
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.bullet: null != {"type":"none"}`
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara.sz: null != 1200`
-
-#### case_m2_slide.addTable 65.2: slide.addTable.autoPageSlideStartY = 100
-
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.marL: null != 0`
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.indent: null != 0`
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.bullet: null != {"type":"none"}`
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara.sz: null != 1200`
 
 #### case_m2_slide.addTable 93: slide.addTable.italic = true
 
