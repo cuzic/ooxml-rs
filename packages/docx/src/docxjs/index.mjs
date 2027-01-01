@@ -1,6 +1,6 @@
 import { DocxJSCompatError, ENUMS } from './contract.mjs';
 import {
-  bookmark, convertInchesToTwip, convertMillimetersToTwip, document, hyperlink, pageReference, paragraph, record, sequentialIdentifier,
+  bookmark, convertInchesToTwip, convertMillimetersToTwip, document, hyperlink, imageRun, pageReference, paragraph, record, sequentialIdentifier,
   styleLevel, table, tableCell, tableOfContents, tableRow, textRun,
 } from './normalize.mjs';
 
@@ -12,6 +12,11 @@ export const { LevelFormat, HeadingLevel, AlignmentType, UnderlineType, LineRule
 // Constructors only record normalized options (ADR-0038 §1); a refused option records nothing.
 export class TextRun {
   constructor(input) { record(this, textRun(input)); }
+}
+
+// src/file/paragraph/run/image-run.ts:114
+export class ImageRun {
+  constructor(input) { record(this, imageRun(input)); }
 }
 
 // src/file/paragraph/run/empty-children.ts:207-211

@@ -207,6 +207,9 @@ pub struct Plan {
     pub created: String,
     #[serde(default)]
     pub props: Props,
+    /// The images' bytes: this lists their lengths; the bytes follow in one buffer (`build_media`).
+    #[serde(default)]
+    pub media: Vec<MediaRef>,
     pub settings: Option<Settings>,
     #[serde(default, rename = "abstractNums")]
     pub abstract_nums: Vec<AbstractNum>,
@@ -214,6 +217,72 @@ pub struct Plan {
     pub nums: Vec<Num>,
     pub styles: Option<Styles>,
     pub sections: Vec<Section>,
+}
+
+/// Total media bytes one plan may carry.
+/// shortcut: provisional, like the 16 MiB plan limit; set from spike S1b later.
+pub const MAX_MEDIA_BYTES: i64 = 64 * 1024 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct MediaRef {
+    /// Above `MAX_MEDIA_BYTES` is `PlanTooLarge` (`split_media`), not a field error.
+    pub len: Number<1, { u32::MAX as i64 }>,
+}
+
+/// OOXML ST_PositiveCoordinate upper bound (what `insert_image` accepts).
+type Emu = Number<1, 27_273_042_316_900>;
+type Angle = Number<{ i32::MIN as i64 }, { i32::MAX as i64 }>;
+
+#[derive(Clone, Copy, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub enum ImageType {
+    #[serde(rename = "png")]
+    Png,
+    #[serde(rename = "jpg")]
+    Jpg,
+    #[serde(rename = "gif")]
+    Gif,
+    #[serde(rename = "bmp")]
+    Bmp,
+}
+
+impl ImageType {
+    /// The signature test of `type` against the bytes (the sniffing itself is ooxml-docx's).
+    pub fn matches(self, bytes: &[u8]) -> bool {
+        match self {
+            Self::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            Self::Jpg => bytes.starts_with(b"\xff\xd8\xff"),
+            Self::Gif => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+            Self::Bmp => bytes.starts_with(b"BM"),
+        }
+    }
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Image {
+    /// Index into the plan's `media`.
+    pub media: Number<0, { u32::MAX as i64 }>,
+    pub r#type: ImageType,
+    pub cx: Emu,
+    pub cy: Emu,
+    /// 60,000ths of a degree (`a:xfrm/@rot`); 0 or absent writes nothing.
+    pub rotation: Option<Angle>,
+    pub flip_h: Option<bool>,
+    pub flip_v: Option<bool>,
+    pub alt: Option<Alt>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Alt {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub title: Option<String>,
 }
 
 mirror!(StyleType => docx::StyleKind { Paragraph = "paragraph", Character = "character" });
@@ -641,6 +710,7 @@ pub enum Inline {
     Hyperlink(Hyperlink),
     Bookmark(Bookmark),
     Field(Field),
+    Image(Image),
 }
 
 /// Exactly one of `url` (external) and `anchor` (a bookmark). One run only in this unit:
@@ -708,13 +778,14 @@ impl<'de> Deserialize<'de> for Block {
 
 impl<'de> Deserialize<'de> for Inline {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let (kind, value) = tagged(Value::deserialize(d)?, &["run", "break", "tab", "hyperlink", "bookmark", "field"])?;
+        let (kind, value) = tagged(Value::deserialize(d)?, &["run", "break", "tab", "hyperlink", "bookmark", "field", "image"])?;
         match kind.as_str() {
             "run" => decode(value).map(|r| Inline::Run(Box::new(r))),
             "break" => decode(value).map(Inline::Break),
             "hyperlink" => decode(value).map(Inline::Hyperlink),
             "bookmark" => decode(value).map(Inline::Bookmark),
             "field" => decode(value).map(Inline::Field),
+            "image" => decode(value).map(Inline::Image),
             _ => decode(value).map(Inline::Tab),
         }
     }
@@ -734,7 +805,7 @@ mod schema_of_tagged {
     #[derive(JsonSchema)]
     #[serde(tag = "kind", rename_all = "camelCase")]
     #[allow(dead_code)]
-    enum InlineSchema { Run(Box<Run>), Break(Break), Tab(Tab), Hyperlink(Hyperlink), Bookmark(Bookmark), Field(Field) }
+    enum InlineSchema { Run(Box<Run>), Break(Break), Tab(Tab), Hyperlink(Hyperlink), Bookmark(Bookmark), Field(Field), Image(Image) }
 
     impl JsonSchema for Block {
         fn schema_name() -> Cow<'static, str> { "Block".into() }
@@ -825,17 +896,17 @@ const LATER_FIELDS: &[&str] = &[
     "footnotes", "columns", "pageNumbers", "headers",
     "footers", "border",
 ];
-const LATER_KINDS: &[&str] = &["image", "footnoteRef"];
+const LATER_KINDS: &[&str] = &["footnoteRef"];
 
 /// Fields whose value must be a JSON string. Derived enum decoders would also
 /// take `{"left": null}`.
 const STRING_FIELDS: &[&str] = &[
-    "fmt", "jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind", "val", "leader", "vertAlign", "fill", "tabLeader", "layout", "alignment", "vAlign", "vMerge", "rule", "style",
+    "fmt", "jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind", "val", "leader", "vertAlign", "fill", "tabLeader", "layout", "alignment", "vAlign", "vMerge", "rule", "style", "name", "description", "title",
 ];
 /// The only arrays of the wire format; derived struct decoders would otherwise take positional ones.
 const ARRAY_FIELDS: &[&str] = &[
     "abstractNums", "nums", "levels", "startOverrides", "sections", "blocks", "inlines", "tabs", "add", "replace", "remove",
-    "cachedEntries", "stylesWithLevels", "rows", "cells", "columnWidths",
+    "cachedEntries", "stylesWithLevels", "rows", "cells", "columnWidths", "media",
 ];
 
 /// Later-unit fields and kinds anywhere in the plan, before any shape check
@@ -1131,6 +1202,8 @@ pub enum Item {
     /// A bookmark starts here; it is added when its `Close` comes, over the text between.
     Open { path: String, name: String },
     Close,
+    /// An image at the end of the paragraph so far; `path` is the inline's.
+    Image { path: String, image: Image },
 }
 
 fn plain_run(inline: &Inline, at: &str) -> Result<docx::NewRun> {
@@ -1179,6 +1252,7 @@ fn flatten(inlines: &[Inline], path: &str, names: &mut std::collections::HashSet
                 flatten(&b.inlines, &at, names, out)?;
                 out.push(Item::Close);
             }
+            Inline::Image(image) => out.push(Item::Image { path: at, image: image.clone() }),
             Inline::Field(f) => {
                 let spec = match (f.field.as_str(), &f.bookmark, &f.identifier) {
                     ("pageRef", Some(bookmark), None) => docx::FieldSpec::PageRef { bookmark: bookmark.clone(), hyperlink: f.hyperlink.unwrap_or(false) },

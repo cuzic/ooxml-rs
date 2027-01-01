@@ -216,7 +216,43 @@ fn prepare(plan: &Plan) -> Result<Prepared<'_>> {
 
 /// Apply a version 1 plan to `base` (or the blank base) and return the package.
 pub fn build(base: Option<&[u8]>, plan_text: &str) -> Result<Vec<u8>> {
-    build_with(base, plan_text, true)
+    build_media(base, plan_text, &[])
+}
+
+/// [`build`] for a plan with `media`: their bytes, back to back in the order of the plan's list.
+pub fn build_media(base: Option<&[u8]>, plan_text: &str, media: &[u8]) -> Result<Vec<u8>> {
+    build_with(base, plan_text, media, true)
+}
+
+/// The plan's media, cut out of the buffer that follows the plan.
+fn split_media<'a>(plan: &Plan, media: &'a [u8]) -> Result<Vec<&'a [u8]>> {
+    let total: i64 = plan.media.iter().map(|m| m.len.0).sum();
+    if total > plan::MAX_MEDIA_BYTES {
+        return Err(error("PlanTooLarge", "/media", "media exceed 64 MiB"));
+    }
+    if usize::try_from(total).ok() != Some(media.len()) {
+        return Err(error("InvalidPlan", "/media", "the lengths do not add up to the media buffer"));
+    }
+    let mut rest = media;
+    Ok(plan.media.iter().map(|m| { let (head, tail) = rest.split_at(m.len.0 as usize); rest = tail; head }).collect())
+}
+
+/// Every image refers to media that is there and is of the type it names.
+fn check_images(prepared: &Prepared, media: &[&[u8]]) -> Result<()> {
+    let mut items: Vec<&Item> = prepared.paragraphs.iter().filter_map(|p| p.3.as_ref()).flatten().collect();
+    if let Some(nodes) = &prepared.nodes {
+        tree_items(nodes, &mut items);
+    }
+    for item in items {
+        let Item::Image { path, image } = item else { continue };
+        let Some(bytes) = media.get(image.media.0 as usize) else {
+            return Err(error("DanglingReference", &format!("{path}/media"), "no such media"));
+        };
+        if !image.r#type.matches(bytes) {
+            return Err(error("MediaKindMismatch", &format!("{path}/type"), "the media bytes are not of the given type"));
+        }
+    }
+    Ok(())
 }
 
 fn apply_styles(doc: &mut Document, styles: &plan::Styles) -> Result<()> {
@@ -287,7 +323,7 @@ fn apply_styles(doc: &mut Document, styles: &plan::Styles) -> Result<()> {
 }
 
 /// `batch: false` takes the one-by-one reference path (what the tests compare against).
-fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u8>> {
+fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -> Result<Vec<u8>> {
     let plan = plan::parse(plan_text)?;
     match (base, &plan.base) {
         (None, None) => {}
@@ -297,7 +333,9 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     if base.is_some() && plan.styles.is_some() {
         return Err(error("UnsupportedInUnit", "/styles", "styles require a blank document"));
     }
+    let media = split_media(&plan, media)?;
     let mut prepared = prepare(&plan)?;
+    check_images(&prepared, &media)?;
     let mut doc = at(Document::from_bytes(Arc::<[u8]>::from(base.unwrap_or(BLANK))), "/base")?;
     if let Some(styles) = &plan.styles {
         apply_styles(&mut doc, styles)?;
@@ -349,7 +387,7 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
     // the one-by-one loop, which is quadratic but never writes twice.
     if let Some(nodes) = &prepared.nodes {
         // ADR-0038 du7: a body with a table is written block by block.
-        write_tree(&mut doc, nodes, base.is_none())?;
+        write_tree(&mut doc, nodes, &media, base.is_none())?;
         return at(doc.to_bytes(), "");
     }
     // A paragraph with a hyperlink, field or bookmark is built item by item, so the whole plan then takes the loop.
@@ -374,7 +412,7 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, batch: bool) -> Result<Vec<u
             return at(Err(e.error), &path);
         }
     } else {
-        append_one_by_one(&mut doc, &prepared.paragraphs, base.is_none())?;
+        append_one_by_one(&mut doc, &prepared.paragraphs, &media, base.is_none())?;
     }
     // G10 scans the finished body. Keep the next paragraph as the anchor across
     // adjacent TOCs, accounting for any SDT paragraphs added to the index.
@@ -511,14 +549,14 @@ fn ensure_hyperlink_style(doc: &mut Document, path: &str) -> Result<()> {
 /// The reference path of [`build`]: one paragraph at a time, each error at its own path. Hyperlinks to
 /// a bookmark not yet written and every field wait until the whole plan is in, so they resolve
 /// against the complete plan and base.
-fn append_one_by_one(doc: &mut Document, paragraphs: &[Prepare], base_is_blank: bool) -> Result<()> {
+fn append_one_by_one(doc: &mut Document, paragraphs: &[Prepare], media: &[&[u8]], base_is_blank: bool) -> Result<()> {
     let mut later = Vec::new();
     for (path, style, paragraph, items) in paragraphs {
         let index = at(doc.append_paragraph(""), path)?;
         let p: ParaRef = doc.paragraph(index).expect("just appended").para_ref();
         fill(doc, p, path, style.as_deref(), paragraph)?;
         if let Some(items) = items {
-            apply_items(doc, p, index, items, base_is_blank, &mut later)?;
+            apply_items(doc, p, index, items, media, base_is_blank, &mut later)?;
         }
     }
     apply_later(doc, &later, base_is_blank)
@@ -572,6 +610,17 @@ fn nodes<'p>(blocks: &'p [plan::Block], root: &str, base: bool, names: &mut std:
     Ok(out)
 }
 
+/// The items of every paragraph in the tree, cells included.
+fn tree_items<'a>(nodes: &'a [Node], out: &mut Vec<&'a Item>) {
+    for node in nodes {
+        match node {
+            Node::Para { items: Some(items), .. } => out.extend(items),
+            Node::Table { cells, .. } => cells.iter().for_each(|(_, _, c)| tree_items(c, out)),
+            _ => {}
+        }
+    }
+}
+
 fn set_node_lists(nodes: &mut [Node], plan: &Plan, nums: &[docx::NumId]) -> Result<()> {
     for node in nodes {
         match node {
@@ -619,12 +668,12 @@ impl Written<'_> {
     }
 }
 
-fn write_tree(doc: &mut Document, nodes: &[Node], blank: bool) -> Result<()> {
+fn write_tree(doc: &mut Document, nodes: &[Node], media: &[&[u8]], blank: bool) -> Result<()> {
     if !blank && let Some(path) = first_link(nodes) {
         ensure_hyperlink_style(doc, path)?;
     }
     let mut w = Written { later: Vec::new(), tocs: Vec::new() };
-    write_nodes(doc, nodes, None, true, blank, &mut w)?;
+    write_nodes(doc, nodes, None, true, media, blank, &mut w)?;
     apply_later(doc, &w.later, blank)?;
     // G10 scans the finished body. Several TOCs after the same paragraph go in last first.
     let mut i = 0;
@@ -649,7 +698,7 @@ fn write_tree(doc: &mut Document, nodes: &[Node], blank: bool) -> Result<()> {
 /// Keep one empty paragraph as the next insertion point (`anchor`). A paragraph consumes it, while a
 /// table goes before it and shifts it right by the paragraphs the table added. Cells are written last
 /// to first, so an earlier cell's paragraph index is not shifted by a later cell.
-fn write_nodes<'a>(doc: &mut Document, nodes: &'a [Node], mut anchor: Option<ParaRef>, top: bool, blank: bool, w: &mut Written<'a>) -> Result<()> {
+fn write_nodes<'a>(doc: &mut Document, nodes: &'a [Node], mut anchor: Option<ParaRef>, top: bool, media: &[&[u8]], blank: bool, w: &mut Written<'a>) -> Result<()> {
     let mut previous: Option<ParaRef> = None;
     let mut waiting: Vec<usize> = Vec::new();
     for node in nodes {
@@ -674,7 +723,7 @@ fn write_nodes<'a>(doc: &mut Document, nodes: &'a [Node], mut anchor: Option<Par
             Node::Para { path, style, new, items, .. } => {
                 fill(doc, p, path, style.as_deref(), new)?;
                 if let Some(items) = items {
-                    apply_items(doc, p, p.index(), items, blank, &mut w.later)?;
+                    apply_items(doc, p, p.index(), items, media, blank, &mut w.later)?;
                 }
                 for t in waiting.drain(..) {
                     w.tocs[t].at = Some((p.index(), false));
@@ -693,7 +742,7 @@ fn write_nodes<'a>(doc: &mut Document, nodes: &'a [Node], mut anchor: Option<Par
                 let added = doc.paragraph_count() - before;
                 w.shift(p.index(), added);
                 for (r, c, children) in cells.iter().rev() {
-                    write_nodes(doc, children, Some(inserted.cells[*r][*c]), false, blank, w)?;
+                    write_nodes(doc, children, Some(inserted.cells[*r][*c]), false, media, blank, w)?;
                 }
                 anchor = Some(ParaRef::new(p.story(), p.index() + (doc.paragraph_count() - before)));
                 previous = None;
@@ -741,6 +790,8 @@ struct Later<'a> {
     len: usize,
     /// A bookmark marker sits at `offset` before this item in the plan.
     after_marker: bool,
+    /// Images at `offset` that come before this item in the plan (they have no text, so they sit right after the run ending at `offset`).
+    imgs_before: usize,
     what: What<'a>,
     /// For a link: how much its insertion grew the paragraph text (the stored text, so a `\r\n` counts as it is stored).
     grew: std::cell::Cell<usize>,
@@ -784,8 +835,10 @@ fn flush_bookmarks(doc: &mut Document, p: ParaRef, index: usize, pending: &mut V
 
 /// One item at a time at the end of the paragraph. A bookmark is added when its content is complete.
 /// A link to a bookmark that is not there yet, and every field, go to `later`.
-fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Item], blank: bool, later: &mut Vec<Later<'a>>) -> Result<()> {
-    let mut open: Vec<(&str, &str, usize, usize)> = Vec::new();
+fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Item], media: &[&[u8]], blank: bool, later: &mut Vec<Later<'a>>) -> Result<()> {
+    let mut open: Vec<(&str, &str, usize, usize, usize)> = Vec::new();
+    // Text offsets of the images so far: an image has no text, so it is placed by its offset and plan order.
+    let mut imgs: Vec<usize> = Vec::new();
     // Closed bookmarks inside an open one wait, so ids follow plan order (outer first), as upstream's counter does.
     let mut pending: Vec<Pending> = Vec::new();
     let mut opened = 0;
@@ -795,6 +848,25 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Ite
         match item {
             Item::Run(run, path) => {
                 at(doc.insert_runs(RunPosition::EndOf(p), std::slice::from_ref(run)), path)?;
+            }
+            Item::Image { path, image } => {
+                // A deferred item at this same offset would land after this image, against plan order.
+                let at_offset = text_len(doc, index);
+                if later[first..].iter().any(|l| l.offset == at_offset) {
+                    return Err(error("UnsupportedInUnit", path, "an image right after a field or a link to a later bookmark, with no text between, is not supported in this unit"));
+                }
+                imgs.push(at_offset);
+                let alt = image.alt.as_ref();
+                let options = docx::ImageOptions {
+                    size: docx::ImageSize::Emu { cx: image.cx.0 as u64, cy: image.cy.0 as u64 },
+                    alt: alt.and_then(|a| a.description.as_deref()).unwrap_or(""),
+                    name: Some(alt.and_then(|a| a.name.as_deref()).unwrap_or("")),
+                    title: alt.and_then(|a| a.title.as_deref()),
+                    rotation: image.rotation.map_or(0, |n| n.0 as i32),
+                    flip_horizontal: image.flip_h.unwrap_or(false),
+                    flip_vertical: image.flip_v.unwrap_or(false),
+                };
+                at(doc.insert_image_with(RunPosition::EndOf(p), media[image.media.0 as usize], &options), path)?;
             }
             Item::Hyperlink { path, text, target, format } => {
                 let known = match target {
@@ -809,7 +881,7 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Ite
                     place_link(doc, RunPosition::EndOf(p), path, &what, blank)?;
                 } else {
                     let offset = text_len(doc, index);
-                    later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), what, grew: Default::default() });
+                    later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), imgs_before: imgs.iter().filter(|o| **o == offset).count(), what, grew: Default::default() });
                 }
             }
             Item::Field { path, spec } => {
@@ -817,18 +889,22 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Ite
                     return Err(unsupported_in_bookmark(path));
                 }
                 let offset = text_len(doc, index);
-                later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), what: What::Field(spec), grew: Default::default() });
+                later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), imgs_before: imgs.iter().filter(|o| **o == offset).count(), what: What::Field(spec), grew: Default::default() });
             }
             Item::Open { path, name } => {
                 let offset = text_len(doc, index);
                 markers.push(offset);
-                open.push((path, name, offset, opened));
+                open.push((path, name, offset, opened, imgs.len()));
                 opened += 1;
             }
             Item::Close => {
-                let (path, name, start, seq) = open.pop().expect("Open comes before Close");
+                let (path, name, start, seq, img_from) = open.pop().expect("Open comes before Close");
                 let end = text_len(doc, index);
                 markers.push(end);
+                // A bookmark is a text range; an image on its edge (or alone in it) would fall outside it.
+                if imgs[img_from..].iter().any(|o| *o == start || *o == end) {
+                    return Err(error("UnsupportedInUnit", &format!("{path}/inlines"), "an image at the start or end of a bookmark is not supported in this unit"));
+                }
                 if start == end {
                     return Err(error("InvalidPlan", &format!("{path}/inlines"), "a bookmark must cover text"));
                 }
@@ -887,11 +963,20 @@ fn apply_later(doc: &mut Document, later: &[Later], blank: bool) -> Result<()> {
                 let offset = l.offset + shift;
                 let mut end = 0;
                 let mut anchor = None;
+                // Images at this offset have no text: skip the ones before this item, after the run that ends here
+                // (at offset 0 they are the first runs).
+                let mut skip = l.imgs_before;
+                let mut past = offset == 0;
                 for run in doc.paragraph(l.p.index()).expect("appended").runs() {
                     let len = run.text().len();
                     end += len;
                     if len > 0 && end == offset {
                         anchor = Some(run.run_ref());
+                        skip = l.imgs_before;
+                        past = true;
+                    } else if past && len == 0 && skip > 0 && end <= offset {
+                        anchor = Some(run.run_ref());
+                        skip -= 1;
                     }
                 }
                 let Some(anchor) = anchor else {
@@ -998,7 +1083,7 @@ mod tests {
         });
         assert!(part(&base, "word/numbering.xml").contains(r#"<w:numFmt w:val="decimal"/>"#));
         let text = bullet_plan("default-bullet-numbering", json!([[0, 1]]), json!([numbered("n0")]), Some(&base));
-        let (a, b) = (build_with(Some(&base), &text, true).unwrap(), build_with(Some(&base), &text, false).unwrap());
+        let (a, b) = (build_with(Some(&base), &text, &[], true).unwrap(), build_with(Some(&base), &text, &[], false).unwrap());
         assert_eq!(a, b, "batch and one-by-one write the same bytes");
         let xml = part(&a, "word/document.xml");
         let body = &xml[xml.find("<w:body>").unwrap()..];
@@ -1037,7 +1122,7 @@ mod tests {
     fn blank_bullet_is_reused_only_for_its_name_and_overrides() {
         let list_id = |name: &str, overrides: Value| {
             let text = bullet_plan(name, overrides, json!([numbered("x")]), None);
-            let (a, b) = (build_with(None, &text, true).unwrap(), build_with(None, &text, false).unwrap());
+            let (a, b) = (build_with(None, &text, &[], true).unwrap(), build_with(None, &text, &[], false).unwrap());
             assert_eq!(a, b);
             let xml = part(&a, "word/document.xml");
             let after = &xml[xml.find("<w:numId w:val=\"").unwrap() + 16..];
@@ -1086,7 +1171,7 @@ mod tests {
             if let Some(base) = base {
                 *text = text.replacen("\"base\":null", &format!("\"base\":{{\"sha256\":\"{}\"}}", digest(base)), 1);
             }
-            let (a, b) = (build_with(*base, text, true), build_with(*base, text, false));
+            let (a, b) = (build_with(*base, text, &[], true), build_with(*base, text, &[], false));
             match (a, b) {
                 (Ok(a), Ok(b)) => assert_eq!(a, b, "{text}"),
                 (Err(a), Err(b)) => assert_eq!((a.code, a.path), (b.code, b.path), "{text}"),
@@ -1119,7 +1204,7 @@ mod tests {
         let walks = |n: usize, batch: bool| {
             let text = numbered(n);
             let before = docx::reindex_count();
-            build_with(None, &text, batch).unwrap();
+            build_with(None, &text, &[], batch).unwrap();
             docx::reindex_count() - before
         };
         assert_eq!(walks(1000, true), walks(10, true));

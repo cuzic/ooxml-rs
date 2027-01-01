@@ -23,6 +23,13 @@
     "created": {
       "type": "string"
     },
+    "media": {
+      "description": "The images' bytes: this lists their lengths; the bytes follow in one buffer (`build_media`).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/MediaRef"
+      }
+    },
     "nums": {
       "type": "array",
       "items": {
@@ -97,6 +104,30 @@
         "center",
         "right"
       ]
+    },
+    "Alt": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "Base": {
       "type": "object",
@@ -704,6 +735,15 @@
         "none"
       ]
     },
+    "ImageType": {
+      "type": "string",
+      "enum": [
+        "png",
+        "jpg",
+        "gif",
+        "bmp"
+      ]
+    },
     "Ind": {
       "type": "object",
       "properties": {
@@ -900,6 +940,69 @@
           "required": [
             "kind",
             "field"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "alt": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Alt"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cx": {
+              "$ref": "#/$defs/Number_1_27273042316900"
+            },
+            "cy": {
+              "$ref": "#/$defs/Number_1_27273042316900"
+            },
+            "flipH": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "flipV": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "image"
+            },
+            "media": {
+              "description": "Index into the plan's `media`.",
+              "$ref": "#/$defs/Number_0_4294967295"
+            },
+            "rotation": {
+              "description": "60,000ths of a degree (`a:xfrm/@rot`); 0 or absent writes nothing.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Number_m2147483648_2147483647"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "$ref": "#/$defs/ImageType"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "media",
+            "type",
+            "cx",
+            "cy"
           ]
         }
       ]
@@ -1178,6 +1281,19 @@
       },
       "additionalProperties": false
     },
+    "MediaRef": {
+      "type": "object",
+      "properties": {
+        "len": {
+          "description": "Above `MAX_MEDIA_BYTES` is `PlanTooLarge` (`split_media`), not a field error.",
+          "$ref": "#/$defs/Number_1_4294967295"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "len"
+      ]
+    },
     "Merge": {
       "type": "string",
       "enum": [
@@ -1231,6 +1347,11 @@
       "maximum": 31680,
       "minimum": 0
     },
+    "Number_0_4294967295": {
+      "type": "integer",
+      "maximum": 4294967295,
+      "minimum": 0
+    },
     "Number_0_8": {
       "type": "integer",
       "maximum": 8,
@@ -1251,6 +1372,11 @@
       "maximum": 16384,
       "minimum": 1
     },
+    "Number_1_27273042316900": {
+      "type": "integer",
+      "maximum": 27273042316900,
+      "minimum": 1
+    },
     "Number_1_31680": {
       "type": "integer",
       "maximum": 31680,
@@ -1260,6 +1386,16 @@
       "type": "integer",
       "maximum": 3276,
       "minimum": 1
+    },
+    "Number_1_4294967295": {
+      "type": "integer",
+      "maximum": 4294967295,
+      "minimum": 1
+    },
+    "Number_m2147483648_2147483647": {
+      "type": "integer",
+      "maximum": 2147483647,
+      "minimum": -2147483648
     },
     "Number_m31680_31680": {
       "type": "integer",
