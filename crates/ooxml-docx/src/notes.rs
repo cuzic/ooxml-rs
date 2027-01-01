@@ -1,6 +1,6 @@
 //! Atomic insertion of footnotes and endnotes (ADR-0015 §4).
 
-use std::{collections::BTreeSet, fmt::NumBuffer};
+use std::{collections::{BTreeSet, HashSet}, fmt::NumBuffer};
 
 use ooxml_core::value::parse_i32;
 use ooxml_core::{
@@ -14,7 +14,7 @@ use crate::structure::ParagraphPlan;
 use crate::{NewParagraph, StyleKind};
 use crate::names::descendants;
 use crate::text::{Piece, map_text};
-use crate::{Document, Error, Operation, Result, RunPosition, StoryKind};
+use crate::{Document, Error, Operation, ParaRef, Result, RunPosition, StoryKind};
 
 const W: &[NsDecl<'_>] = &[NsDecl {
     prefix: "w",
@@ -57,8 +57,10 @@ enum NotePlan<'a> {
     Blocks(Vec<(Option<&'a str>, ParagraphPlan<'a>)>),
 }
 
+/// Appends one note to `root`: the first by a full insert, each next by item index `next` (no rescan of the notes).
 fn make_note<R, N, M>(
-    xml: &mut XmlDocument,
+    root: &mut LensMut<'_, R>,
+    next: &mut Option<usize>,
     id: i32,
     paragraphs: &NotePlan<'_>,
     body_style: &str,
@@ -70,8 +72,11 @@ where
     Paragraph: ChildOf<N>,
     M: ChildOf<Run>,
 {
-    let mut root = xml.lens_mut::<R>()?;
-    let mut note = root.insert_with_ns::<N>(W)?;
+    let mut note = match *next {
+        None => root.insert_with_ns::<N>(W)?,
+        Some(index) => root.insert_at_with_ns::<N>(index, W)?,
+    };
+    *next = note.path().last().map(|i| i + 1);
     note.set_attr(w("id"), id.format_into(&mut NumBuffer::new()))?;
     match paragraphs {
         NotePlan::Plain(lines) => {
@@ -235,12 +240,40 @@ impl Document {
         Ok((name, id))
     }
 
-    fn add_note(
-        &mut self,
-        at: RunPosition,
-        input: NoteInput<'_>,
-        endnote: bool,
-    ) -> Result<NoteId> {
+    fn add_note(&mut self, at: RunPosition, input: NoteInput<'_>, endnote: bool) -> Result<NoteId> {
+        match self.add_notes_inner(vec![(at, input, endnote)]) {
+            Ok(ids) => Ok(ids[0]),
+            Err(e) => Err(e.error),
+        }
+    }
+
+    /// [`Self::add_notes_at`] without the index of a refusal.
+    pub fn add_notes(&mut self, items: &[NoteItem<'_>]) -> Result<Vec<NoteId>> {
+        self.add_notes_at(items).map_err(|e| e.error)
+    }
+
+    /// Adds the notes and their references with one re-index for the whole batch, so N notes cost
+    /// O(N) (a loop of [`Self::add_footnote_blocks`] / [`Self::add_endnote_blocks`] is O(N^2): each
+    /// call scans the package for the highest id and re-walks the story). The bytes, the ids (in
+    /// item order, after the highest id of the kind) and the refusals are those of the one-by-one
+    /// calls; nothing is written on `Err`, which names the item.
+    ///
+    /// Every position refers to the document before the batch. Items of one paragraph may be
+    /// several `EndOf` (written in item order) and `After` distinct runs; two items `After` the
+    /// same run are refused ([`Error::InvalidValue`]), since the one-by-one calls would shift
+    /// the second.
+    pub fn add_notes_at(&mut self, items: &[NoteItem<'_>]) -> std::result::Result<Vec<NoteId>, Box<NoteBatchError>> {
+        let jobs = items.iter().map(|i| (i.at, NoteInput::Blocks(i.blocks), i.endnote)).collect();
+        self.add_notes_inner(jobs)
+    }
+
+    fn add_notes_inner(&mut self, inputs: Vec<(RunPosition, NoteInput<'_>, bool)>) -> std::result::Result<Vec<NoteId>, Box<NoteBatchError>> {
+        let mut cur = 0;
+        self.write_notes_batch(inputs, &mut cur).map_err(|error| Box::new(NoteBatchError { index: cur, error }))
+    }
+
+    /// One note's checks and plan, against the document as it is.
+    fn prepare_note<'a>(&self, at: RunPosition, input: NoteInput<'a>, endnote: bool) -> Result<NoteJob<'a>> {
         if let NoteInput::Blocks(blocks) = &input
             && blocks.iter().any(|b| b.list.is_some())
         {
@@ -326,7 +359,25 @@ impl Document {
                 NotePlan::Blocks(plans)
             }
         };
-        let target = self.stories[para.story.0].id.part.clone();
+        Ok(NoteJob { para, after, path, content, endnote })
+    }
+
+    fn write_notes_batch(&mut self, inputs: Vec<(RunPosition, NoteInput<'_>, bool)>, cur: &mut usize) -> Result<Vec<NoteId>> {
+        if inputs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut jobs: Vec<NoteJob<'_>> = Vec::with_capacity(inputs.len());
+        let mut seen = HashSet::new();
+        for (i, (at, input, endnote)) in inputs.into_iter().enumerate() {
+            *cur = i;
+            let job = self.prepare_note(at, input, endnote)?;
+            if job.after.is_some() && !seen.insert((job.para, job.after)) {
+                return Err(Error::InvalidValue { what: "note position", value: "two notes after the same run".into() });
+            }
+            jobs.push(job);
+        }
+        *cur = 0;
+        let target = self.stories[crate::StoryIndex::MAIN.0].id.part.clone();
         let mut source = self.pkg.xml_part(&target)?.clone();
         let mut parts = [
             self.related_note_part("footnotes")?,
@@ -339,40 +390,26 @@ impl Document {
                 return Err(Error::InvalidNotePart);
             }
         }
-        let kind = usize::from(endnote);
-        let (definition, reference, body_name, ref_name, body_id, ref_id) = if endnote {
-            (
-                "endnote",
-                "endnoteReference",
-                "endnote text",
-                "endnote reference",
-                "EndnoteText",
-                "EndnoteReference",
-            )
-        } else {
-            (
-                "footnote",
-                "footnoteReference",
-                "footnote text",
-                "footnote reference",
-                "FootnoteText",
-                "FootnoteReference",
-            )
-        };
-
-        let mut high = self.note_high_water[kind];
-        for part in self.registry_parts(&[])? {
-            let root = self.pkg.xml_part(&part)?.root();
-            for node in descendants(root) {
-                if (node.is(w(reference)) || node.is(w(definition)))
-                    && let Some(id) = node.attr(w("id"))
-                {
-                    high = high.max(id.parse::<i32>().map_err(|_| Error::InvalidNotePart)?);
+        let mut used_kind = [false; 2];
+        for job in &jobs {
+            used_kind[usize::from(job.endnote)] = true;
+        }
+        let mut high = self.note_high_water;
+        for (kind, (definition, reference)) in [("footnote", "footnoteReference"), ("endnote", "endnoteReference")].into_iter().enumerate() {
+            if !used_kind[kind] {
+                continue;
+            }
+            for part in self.registry_parts(&[])? {
+                let root = self.pkg.xml_part(&part)?.root();
+                for node in descendants(root) {
+                    if (node.is(w(reference)) || node.is(w(definition)))
+                        && let Some(id) = node.attr(w("id"))
+                    {
+                        high[kind] = high[kind].max(id.parse::<i32>().map_err(|_| Error::InvalidNotePart)?);
+                    }
                 }
             }
         }
-        let id = high.checked_add(1).ok_or(Error::NoteIdsExhausted)?;
-
         if self.styles_ambiguous {
             return Err(Error::AmbiguousStylesPart);
         }
@@ -382,28 +419,48 @@ impl Document {
             None => self.new_wml_xml("styles")?,
         };
         let mut used = self.used_style_ids()?;
-        let (body_style, body_added) = match content {
-            NotePlan::Plain(_) => named_annotation_style(&mut styles, &mut used, body_name, body_id, "paragraph", None)?,
-            NotePlan::Blocks(_) => (String::new(), false),
-        };
-        let (ref_style, ref_added) =
-            named_annotation_style(&mut styles, &mut used, ref_name, ref_id, "character", None)?;
+        let mut styles_added = false;
+        // Per job: id, body style, reference style. Ids follow item order.
+        let mut named = Vec::with_capacity(jobs.len());
+        for (i, job) in jobs.iter().enumerate() {
+            *cur = i;
+            let kind = usize::from(job.endnote);
+            high[kind] = high[kind].checked_add(1).ok_or(Error::NoteIdsExhausted)?;
+            let (body_name, ref_name, body_id, ref_id) = if job.endnote {
+                ("endnote text", "endnote reference", "EndnoteText", "EndnoteReference")
+            } else {
+                ("footnote text", "footnote reference", "FootnoteText", "FootnoteReference")
+            };
+            let (body_style, body_added) = match job.content {
+                NotePlan::Plain(_) => named_annotation_style(&mut styles, &mut used, body_name, body_id, "paragraph", None)?,
+                NotePlan::Blocks(_) => (String::new(), false),
+            };
+            let (ref_style, ref_added) = named_annotation_style(&mut styles, &mut used, ref_name, ref_id, "character", None)?;
+            styles_added |= body_added || ref_added;
+            named.push((high[kind], body_style, ref_style));
+        }
 
-        let mut p = source.lens_mut_at::<Paragraph>(&path)?;
-        let mut run = styled_run(&mut p, after, &ref_style)?;
-        let mut num = NumBuffer::new();
-        let id_text = id.format_into(&mut num);
-        if endnote {
-            run.insert::<EndnoteReference>()?
-                .set_attr(w("id"), id_text)?;
-        } else {
-            run.insert::<FootnoteReference>()?
-                .set_attr(w("id"), id_text)?;
+        // References: each in its paragraph, later anchors first so an earlier index holds.
+        let mut order: Vec<usize> = (0..jobs.len()).collect();
+        order.sort_by_key(|&i| (jobs[i].para.index, std::cmp::Reverse(jobs[i].after)));
+        for i in order {
+            *cur = i;
+            let job = &jobs[i];
+            let (id, _, ref_style) = &named[i];
+            let mut p = source.lens_mut_at::<Paragraph>(&job.path)?;
+            let mut run = styled_run(&mut p, job.after, ref_style)?;
+            let mut num = NumBuffer::new();
+            let id_text = id.format_into(&mut num);
+            if job.endnote {
+                run.insert::<EndnoteReference>()?.set_attr(w("id"), id_text)?;
+            } else {
+                run.insert::<FootnoteReference>()?.set_attr(w("id"), id_text)?;
+            }
         }
 
         let mut note_docs = [None, None];
         for (i, local) in ["footnotes", "endnotes"].into_iter().enumerate() {
-            if i != kind && parts[i].is_some() {
+            if !used_kind[i] && parts[i].is_some() {
                 continue;
             }
             let mut xml = match &parts[i] {
@@ -419,27 +476,25 @@ impl Document {
                     xml
                 }
             };
-            if i == kind {
-                if endnote {
-                    make_note::<Endnotes, Endnote, EndnoteReferenceMark>(
-                        &mut xml,
-                        id,
-                        &content,
-                        &body_style,
-                        &ref_style,
-                    )?;
-                } else {
-                    make_note::<Footnotes, Footnote, FootnoteReferenceMark>(
-                        &mut xml,
-                        id,
-                        &content,
-                        &body_style,
-                        &ref_style,
-                    )?;
+            let mut next = None;
+            if i == 1 {
+                let mut root = xml.lens_mut::<Endnotes>()?;
+                for (n, job) in jobs.iter().enumerate().filter(|(_, j)| j.endnote) {
+                    *cur = n;
+                    let (id, body_style, ref_style) = &named[n];
+                    make_note::<Endnotes, Endnote, EndnoteReferenceMark>(&mut root, &mut next, *id, &job.content, body_style, ref_style)?;
+                }
+            } else {
+                let mut root = xml.lens_mut::<Footnotes>()?;
+                for (n, job) in jobs.iter().enumerate().filter(|(_, j)| !j.endnote) {
+                    *cur = n;
+                    let (id, body_style, ref_style) = &named[n];
+                    make_note::<Footnotes, Footnote, FootnoteReferenceMark>(&mut root, &mut next, *id, &job.content, body_style, ref_style)?;
                 }
             }
             note_docs[i] = Some(xml);
         }
+        *cur = 0;
 
         let settings = if parts.iter().any(Option::is_none) {
             if self.settings_parts.len() > 1 {
@@ -482,7 +537,8 @@ impl Document {
         };
 
         let mut plan = RegistryPlan::new(&self.pkg);
-        if parts[kind].as_deref() != Some(&target) {
+        let note_in_target = jobs.iter().any(|j| parts[usize::from(j.endnote)].as_deref() == Some(&target));
+        if !note_in_target {
             plan.stage_part(&self.pkg, &target, source)?;
         }
         for (i, local) in ["footnotes", "endnotes"].into_iter().enumerate() {
@@ -490,7 +546,7 @@ impl Document {
                 parts[i] = Some(self.stage_wml_part(&mut plan, local, parts[i].take(), xml)?);
             }
         }
-        let styles_part = if body_added || ref_added {
+        let styles_part = if styles_added {
             Some(self.stage_wml_part(&mut plan, "styles", styles_part, styles)?)
         } else {
             styles_part
@@ -509,11 +565,37 @@ impl Document {
         {
             self.refresh_note_story(story_kind, part.expect("both note parts staged"));
         }
-        self.reindex(para.story);
-        self.bump(para);
-        self.note_high_water[kind] = id;
-        Ok(NoteId(id))
+        self.reindex(crate::StoryIndex::MAIN);
+        for job in &jobs {
+            self.bump(job.para);
+        }
+        self.note_high_water = high;
+        Ok(named.iter().map(|(id, ..)| NoteId(*id)).collect())
     }
+}
+
+/// A prepared note of a batch.
+struct NoteJob<'a> {
+    para: ParaRef,
+    after: Option<usize>,
+    path: Vec<usize>,
+    content: NotePlan<'a>,
+    endnote: bool,
+}
+
+/// One note of [`Document::add_notes_at`]: a footnote or endnote with its reference at `at`.
+#[derive(Clone, Copy, Debug)]
+pub struct NoteItem<'a> {
+    pub at: RunPosition,
+    pub endnote: bool,
+    pub blocks: &'a [NewParagraph],
+}
+
+/// A refusal of [`Document::add_notes_at`]: the item that refuses.
+#[derive(Debug)]
+pub struct NoteBatchError {
+    pub index: usize,
+    pub error: Error,
 }
 
 // Settings reference decimal IDs. Preserve lexical equality for tokens
@@ -604,6 +686,7 @@ pub(crate) fn named_annotation_style(
 #[cfg(test)]
 mod tests {
     use super::same_note_id;
+    use crate::{Document, Error, NewParagraph, NewRun, NoteItem, ParaRef, RunPiece, RunPosition, RunRef, StoryIndex};
 
     #[test]
     fn note_separator_id_comparison_preserves_lexical_fallback() {
@@ -627,5 +710,124 @@ mod tests {
         ] {
             assert!(!same_note_id(a, b), "{a:?}, {b:?}");
         }
+    }
+
+    fn para(i: usize) -> ParaRef {
+        ParaRef::new(StoryIndex::MAIN, i)
+    }
+
+    fn text(t: &str) -> NewParagraph {
+        NewParagraph { runs: vec![NewRun { pieces: vec![RunPiece::Text(t.into())], ..Default::default() }], ..Default::default() }
+    }
+
+    fn doc(paragraphs: usize) -> Document {
+        let body: String = (0..paragraphs).map(|i| format!("<w:p><w:r><w:t>a{i}</w:t></w:r><w:r><w:t>b{i}</w:t></w:r></w:p>")).collect();
+        Document::from_bytes(crate::test_package::docx(&body, None)).unwrap()
+    }
+
+    /// (position, endnote) of a mixed batch: several `EndOf` in one paragraph, two distinct anchors in another.
+    fn mixed() -> Vec<(RunPosition, bool)> {
+        let run = |p, r| RunPosition::After(RunRef::new(para(p), r));
+        vec![
+            (RunPosition::EndOf(para(0)), false),
+            (run(1, 0), false),
+            (RunPosition::EndOf(para(0)), true),
+            (run(1, 1), true),
+            (RunPosition::EndOf(para(2)), false),
+            (run(3, 0), true),
+            (RunPosition::EndOf(para(1)), false),
+        ]
+    }
+
+    /// The same notes one call at a time: a later anchor of a paragraph moves by the references before it.
+    fn one_by_one(doc: &mut Document, items: &[(RunPosition, bool)], blocks: &[NewParagraph]) {
+        let mut added: std::collections::HashMap<usize, Vec<usize>> = Default::default();
+        for (n, (at, endnote)) in items.iter().enumerate() {
+            let at = match at {
+                RunPosition::After(r) => {
+                    let shift = added.get(&r.para().index()).map_or(0, |a| a.iter().filter(|x| **x < r.index()).count());
+                    RunPosition::After(RunRef::new(r.para(), r.index() + shift))
+                }
+                eo => *eo,
+            };
+            if let RunPosition::After(r) = items[n].0 {
+                added.entry(r.para().index()).or_default().push(r.index());
+            }
+            let block = std::slice::from_ref(&blocks[n]);
+            if *endnote { doc.add_endnote_blocks(at, block).unwrap() } else { doc.add_footnote_blocks(at, block).unwrap() };
+        }
+    }
+
+    #[test]
+    fn batch_writes_the_bytes_of_the_one_by_one_calls() {
+        let items = mixed();
+        let blocks: Vec<_> = (0..items.len()).map(|i| text(&format!("note {i}"))).collect();
+        let batch: Vec<_> = items.iter().zip(&blocks).map(|((at, endnote), b)| NoteItem { at: *at, endnote: *endnote, blocks: std::slice::from_ref(b) }).collect();
+        let (mut a, mut b) = (doc(4), doc(4));
+        let ids = a.add_notes(&batch).unwrap();
+        one_by_one(&mut b, &items, &blocks);
+        assert_eq!(ids.iter().map(|i| i.0).collect::<Vec<_>>(), [1, 2, 1, 2, 3, 3, 4]);
+        assert_eq!(a.to_bytes().unwrap(), b.to_bytes().unwrap());
+        // A second batch on a document that has the parts: ids go on.
+        let again = [NoteItem { at: RunPosition::EndOf(para(3)), endnote: false, blocks: &blocks[..1] }, NoteItem { at: RunPosition::EndOf(para(3)), endnote: false, blocks: &blocks[..1] }];
+        let ids = a.add_notes(&again).unwrap();
+        assert_eq!(ids.iter().map(|i| i.0).collect::<Vec<_>>(), [5, 6]);
+        for _ in 0..2 {
+            b.add_footnote_blocks(RunPosition::EndOf(para(3)), &blocks[..1]).unwrap();
+        }
+        assert_eq!(a.to_bytes().unwrap(), b.to_bytes().unwrap());
+        assert!(a.add_notes(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn batch_refusals_write_nothing_and_name_the_item() {
+        let ok = text("n");
+        let mut bad_style = text("n");
+        bad_style.style = Some("NoSuchStyle".into());
+        let listed = NewParagraph { list: Some((1, 0)), ..text("n") };
+        let run = |p, r| RunPosition::After(RunRef::new(para(p), r));
+        let item = |at, blocks: &'static [NewParagraph]| NoteItem { at, endnote: false, blocks };
+        let (ok, bad_style, listed) = (&*Box::leak(Box::new([ok])), &*Box::leak(Box::new([bad_style])), &*Box::leak(Box::new([listed])));
+        let cases: Vec<(Vec<NoteItem>, usize)> = vec![
+            (vec![item(RunPosition::EndOf(para(0)), ok), item(RunPosition::EndOf(para(1)), bad_style)], 1),
+            (vec![item(RunPosition::EndOf(para(0)), ok), item(RunPosition::EndOf(para(1)), ok), item(RunPosition::EndOf(para(2)), listed)], 2),
+            (vec![item(run(0, 0), ok), item(run(0, 0), ok)], 1),
+            (vec![item(RunPosition::EndOf(para(0)), ok), item(run(1, 9), ok)], 1),
+            (vec![item(RunPosition::EndOf(para(0)), ok), item(RunPosition::EndOf(para(9)), ok)], 1),
+            (vec![item(RunPosition::EndOf(para(0)), &[])], 0),
+        ];
+        for (items, index) in cases {
+            let mut d = doc(3);
+            let before = d.to_bytes().unwrap();
+            let e = d.add_notes_at(&items).unwrap_err();
+            assert_eq!(e.index, index, "{:?}", e.error);
+            assert_eq!(d.to_bytes().unwrap(), before, "Err => byte-identical: {:?}", e.error);
+        }
+        let mut d = doc(3);
+        let e = d.add_notes_at(&[item(run(0, 0), ok), item(run(0, 0), ok)]).unwrap_err();
+        assert!(matches!(e.error, Error::InvalidValue { what: "note position", .. }));
+    }
+
+    /// The story is walked once for any number of notes (the one-by-one calls walk it once each).
+    #[test]
+    fn batch_walks_the_story_a_constant_number_of_times() {
+        use crate::document::REINDEXES;
+        let block = [text("n")];
+        let walks = |n: usize, batch: bool| {
+            let mut d = doc(n);
+            let before = REINDEXES.with(|c| c.get());
+            if batch {
+                let items: Vec<_> = (0..n).map(|i| NoteItem { at: RunPosition::EndOf(para(i)), endnote: i % 2 == 0, blocks: &block }).collect();
+                d.add_notes(&items).unwrap();
+            } else {
+                for i in 0..n {
+                    d.add_footnote_blocks(RunPosition::EndOf(para(i)), &block).unwrap();
+                }
+            }
+            REINDEXES.with(|c| c.get()) - before
+        };
+        assert_eq!(walks(200, true), walks(5, true));
+        assert_eq!(walks(5, true), 1);
+        assert_eq!(walks(200, false), 200);
     }
 }
