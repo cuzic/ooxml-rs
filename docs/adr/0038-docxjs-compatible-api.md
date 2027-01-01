@@ -971,7 +971,8 @@ Known differences from upstream (du12):
   field argument or `StyleLevel.styleName` that is blank or contains `"`, a curly
   quote, `\` or a control character (G10 cannot quote it).
 - `cachedEntries[].href` is read only when `hyperlink` is on (as upstream); a name
-  outside the ADR-0011 bookmark syntax is refused then. Not rejectable in JS:
+  outside the ADR-0011 bookmark syntax is refused then (since #935 a leading `_` is accepted; see the
+  2027-01-01 #935 note). Not rejectable in JS:
   a `StyleLevel.styleName` that is not a style name or id in the base document
   (`UnknownStyle`/`AmbiguousStyle` at Packer time).
 
@@ -1388,6 +1389,7 @@ contracts `Document.load` (the twelve options of § 4) and `Document.load.styles
 - **TOC `cachedEntries[].href` accepts a leading `_` (2027-01-01, #935; owner asleep, recommended option taken: match upstream).**
   Word's TOC links point to `_Toc…` bookmarks and docx 9.21.0's own tests use them, so copying an existing TOC into
   `cachedEntries` must work. `insert_table_of_contents` (ooxml-docx) and `normalize.mjs` now accept
-  `^[\p{L}_][\p{L}\p{N}_]{0,39}$` for a hyperlinked entry's href; the target bookmark is still not required to exist.
+  `^[\p{L}_][\p{L}\p{N}_]{0,39}$` for a hyperlinked entry's href (the Rust check uses `char::is_alphabetic` /
+  `is_alphanumeric`, slightly wider than `\p{L}`/`\p{N}`; JS is the stricter side); the target bookmark is still not required to exist.
   `add_bookmark` and every other bookmark name keep the ADR-0011 rule (letter first). Still refused with `INVALID_VALUE`,
   output byte-identical: empty, a digit first, a space or punctuation, longer than 40 characters.
