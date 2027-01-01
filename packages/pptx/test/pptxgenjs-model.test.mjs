@@ -18,13 +18,13 @@ const borderLine = { w: true, solid: color, dash: true };
 const tableCell = {
   anchor: true, fill: color, colspan: true, rowspan: true,
   paragraphs: [{ align: true, level: true, marL: true, indent: true, runs: [run], endPara: { lang: true, sz: true, font: true },
-    bullet: { none: true, char: { char: true, sizePct: true }, autoNum: { scheme: true, startAt: true } } }],
+    bullet: { none: true, char: { char: true, sizePct: true }, autoNum: { scheme: true, startAt: true, sizePct: true, font: true } } }],
   margins: [true],
   borders: { left: borderLine, top: borderLine, right: borderLine, bottom: borderLine },
 };
 const shadowBody = { blur: true, distance: true, direction: true, color: { rgb: true }, alpha: true };
 const shape = {
-  kind: true, name: true, media: true, svg: true, crop: { l: true, t: true, r: true, b: true }, rounding: true,
+  kind: true, name: true, media: true, svg: true, crop: { l: true, t: true, r: true, b: true }, rounding: true, alpha: true,
   altText: true, rect: { x: true, y: true, cx: true, cy: true },
   rot: true, flipH: true, flipV: true,
   geometry: { preset: true, adj: [[true]] }, textBox: true, placeholder: { name: true, type: true, idx: true },
@@ -34,7 +34,7 @@ const shape = {
   body: { anchor: true, insets: [true], wrap: true, autofit: true },
   paragraphs: [{
     align: true, level: true,
-    bullet: { none: true, char: { char: true, sizePct: true }, autoNum: { scheme: true, startAt: true } },
+    bullet: { none: true, char: { char: true, sizePct: true }, autoNum: { scheme: true, startAt: true, sizePct: true, font: true } },
     spaceBefore: { points: true, percent: true }, spaceAfter: { points: true, percent: true },
     lineSpacing: { points: true, percent: true }, tabStops: [{ pos: true, algn: true }],
     marL: true, indent: true, runs: [run], endPara: { lang: true, sz: true, font: true },
@@ -1207,9 +1207,10 @@ test('bullet true, false, and the default object form', async () => {
 // src/gen-xml.ts:890-896; types/index.d.ts:1127-1150
 test('numbered bullets default the scheme and start', async () => {
   const numbered = await text({ bullet: { type: 'number' } });
-  assert.deepEqual(numbered.paragraphs[0].bullet, { autoNum: { scheme: 'arabicPeriod', startAt: 1 } });
+  // src/gen-xml.ts:894: buSzPct 100000 and buFont +mj-lt before buAutoNum.
+  assert.deepEqual(numbered.paragraphs[0].bullet, { autoNum: { scheme: 'arabicPeriod', startAt: 1, sizePct: 100000, font: '+mj-lt' } });
   const upper = await text({ bullet: { type: 'NUMBER', style: 'romanUcPeriod', startAt: 5 } });
-  assert.deepEqual(upper.paragraphs[0].bullet, { autoNum: { scheme: 'romanUcPeriod', startAt: 5 } });
+  assert.deepEqual(upper.paragraphs[0].bullet, { autoNum: { scheme: 'romanUcPeriod', startAt: 5, sizePct: 100000, font: '+mj-lt' } });
   const textStart = await text({ bullet: { type: 'number', startAt: '10' } });
   assert.equal(textStart.paragraphs[0].bullet.autoNum.startAt, 10);
   const maxed = await text({ bullet: { type: 'number', startAt: 32767 } });
@@ -1642,7 +1643,7 @@ test('compression rejects non-booleans and unknown outputs atomically', async ()
 test('shape bullet and tabStops with array text follow upstream', async () => {
   const paras = async (value, opts) => (await text(opts, value)).paragraphs;
   const NONE = { none: true };
-  const num = { autoNum: { scheme: 'arabicPeriod', startAt: 1 } };
+  const num = { autoNum: { scheme: 'arabicPeriod', startAt: 1, sizePct: 100000, font: '+mj-lt' } };
   const three = await paras([
     { text: 'A', options: { breakLine: true } }, { text: 'B', options: { breakLine: true } }, { text: 'C' },
   ], { bullet: { type: 'number' } });
@@ -2048,6 +2049,17 @@ test('addImage records a picture and its media', async () => {
   assert.deepEqual(Buffer.from(media), Buffer.from(PNG, 'base64'));
 });
 
+// ADR-0037 M1 additional unit C: src/gen-objects.ts:459 (`transparency || 0`),
+// src/gen-xml.ts:581,590 (alphaModFix amt = round((100 - t) * 1000), only when truthy).
+test('addImage transparency writes alphaModFix as upstream', async () => {
+  const { pres, last } = mediaFixture();
+  const slide = pres.addSlide();
+  for (const transparency of [50, 100, 33.3333, 0.0001, 0, undefined]) slide.addImage({ data: png, transparency });
+  slide.addImage({ data: svg, transparency: 25 });
+  const { plan } = await last();
+  assert.deepEqual(plan.slides[0].objects.map(o => o.alpha), [50000, 0, 66667, 100000, undefined, undefined, 75000]);
+});
+
 test('addImage reads path at write time and shares one item per source', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'pptxgenjs-media-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -2096,7 +2108,8 @@ test('addImage refusals record nothing', async () => {
   // m1u12: sizing and rounding are supported; their own refusals are in 'addImage sizing and rounding'.
   fail('INVALID_VALUE', 'sizing', { data: png, sizing: 1 });
   fail('INVALID_VALUE', 'rounding', { data: png, rounding: 1 });
-  fail('UNSUPPORTED_OPTION', 'transparency', { data: png, transparency: 10 });
+  // ImageProps.transparency is a number 0-100 (src/core-interfaces.ts:562-569).
+  for (const transparency of [-1, 100.5, '50', NaN, Infinity, true]) fail('INVALID_VALUE', 'transparency', { data: png, transparency });
   fail('INVALID_VALUE', 'data', {});
   fail('INVALID_VALUE', 'path', { data: png, path: 'a.png' });
   fail('INVALID_VALUE', 'data', { data: 'image/png;base64' });

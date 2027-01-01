@@ -223,6 +223,10 @@ pub enum BulletSpec {
         scheme: dml::TextAutoNumberSchemeValues,
         /// First number.
         start_at: i32,
+        /// Direct typeface of the numbers.
+        font: Option<FontRef>,
+        /// Direct size of the numbers.
+        size: Option<BulletSize>,
     },
     /// Clear the direct bullet and its appearance.
     Inherit,
@@ -259,11 +263,58 @@ fn size_matches(size: &BulletSize, child: &RawNode) -> bool {
     }
 }
 
+fn validate_appearance(font: Option<&FontRef>, size: Option<&BulletSize>) -> Result<()> {
+    if let Some(font) = font {
+        check_attribute_text(font.typeface()?)?;
+    }
+    match size {
+        Some(BulletSize::Points(value)) => check_range(*value, 100, 400_000, "buSzPts"),
+        Some(BulletSize::Percent(value)) if !(25.0..=400.0).contains(&value.percent()) => {
+            Err(Error::ValueOutOfRange { what: "buSzPct" })
+        }
+        _ => Ok(()),
+    }
+}
+
+fn write_appearance(
+    lens: &mut LensMut<'_, ParagraphProperties>,
+    font: Option<&FontRef>,
+    size: Option<&BulletSize>,
+) -> Result<()> {
+    match size {
+        Some(BulletSize::FollowText) => {
+            lens.insert::<dml::BulletSizeText>()?;
+        }
+        Some(BulletSize::Percent(value)) => {
+            dml::BulletSizePercentageViewMut(lens.insert::<dml::BulletSizePercentage>()?)
+                .set_val(*value)?
+        }
+        Some(BulletSize::Points(value)) => {
+            dml::BulletSizePointsViewMut(lens.insert::<dml::BulletSizePoints>()?)
+                .set_val(*value)?
+        }
+        None => {}
+    }
+    if let Some(font) = font {
+        dml::BulletFontViewMut(lens.insert::<dml::BulletFont>()?)
+            .set_typeface(font.typeface()?)?;
+    }
+    Ok(())
+}
+
 impl BulletSpec {
     fn validate(&self) -> Result<()> {
         match self {
             Self::Picture => Err(Error::UnsupportedBullet),
-            Self::AutoNumber { start_at, .. } => check_range(*start_at, 1, 32_767, "startAt"),
+            Self::AutoNumber {
+                start_at,
+                font,
+                size,
+                ..
+            } => {
+                check_range(*start_at, 1, 32_767, "startAt")?;
+                validate_appearance(font.as_ref(), size.as_ref())
+            }
             Self::Char {
                 char,
                 font,
@@ -276,21 +327,10 @@ impl BulletSpec {
                         offset: 0,
                     });
                 }
-                if let Some(font) = font {
-                    check_attribute_text(font.typeface()?)?;
-                }
                 if let Some(color) = color {
                     color.validate()?;
                 }
-                match size {
-                    Some(BulletSize::Points(value)) => check_range(*value, 100, 400_000, "buSzPts"),
-                    Some(BulletSize::Percent(value))
-                        if !(25.0..=400.0).contains(&value.percent()) =>
-                    {
-                        Err(Error::ValueOutOfRange { what: "buSzPct" })
-                    }
-                    _ => Ok(()),
-                }
+                validate_appearance(font.as_ref(), size.as_ref())
             }
             _ => Ok(()),
         }
@@ -302,6 +342,7 @@ impl BulletSpec {
             Self::Char {
                 font, size, color, ..
             } => (font.as_ref(), size.as_ref(), color.as_ref()),
+            Self::AutoNumber { font, size, .. } => (font.as_ref(), size.as_ref(), None),
             _ => (None, None, None),
         };
         fn matches_group<T>(
@@ -329,7 +370,9 @@ impl BulletSpec {
                         && child.attr(dml::CharacterBullet::ATTR_CHAR)
                             == Some(char.encode_utf8(&mut [0; 4]))
                 }),
-                Self::AutoNumber { scheme, start_at } => kind.is_some_and(|child| {
+                Self::AutoNumber {
+                    scheme, start_at, ..
+                } => kind.is_some_and(|child| {
                     child.is(dml::AutoNumberedBullet::QNAME)
                         && child
                             .attr(dml::AutoNumberedBullet::ATTR_TYPE)
@@ -366,28 +409,17 @@ impl BulletSpec {
                 if let Some(color) = color {
                     color.write(&mut lens.insert::<dml::BulletColor>()?)?;
                 }
-                match size {
-                    Some(BulletSize::FollowText) => {
-                        lens.insert::<dml::BulletSizeText>()?;
-                    }
-                    Some(BulletSize::Percent(value)) => dml::BulletSizePercentageViewMut(
-                        lens.insert::<dml::BulletSizePercentage>()?,
-                    )
-                    .set_val(*value)?,
-                    Some(BulletSize::Points(value)) => {
-                        dml::BulletSizePointsViewMut(lens.insert::<dml::BulletSizePoints>()?)
-                            .set_val(*value)?
-                    }
-                    None => {}
-                }
-                if let Some(font) = font {
-                    dml::BulletFontViewMut(lens.insert::<dml::BulletFont>()?)
-                        .set_typeface(font.typeface()?)?;
-                }
+                write_appearance(lens, font.as_ref(), size.as_ref())?;
                 dml::CharacterBulletViewMut(lens.insert::<dml::CharacterBullet>()?)
                     .set_char(char.encode_utf8(&mut [0; 4]))?;
             }
-            Self::AutoNumber { scheme, start_at } => {
+            Self::AutoNumber {
+                scheme,
+                start_at,
+                font,
+                size,
+            } => {
+                write_appearance(lens, font.as_ref(), size.as_ref())?;
                 let mut view =
                     dml::AutoNumberedBulletViewMut(lens.insert::<dml::AutoNumberedBullet>()?);
                 view.set_type(*scheme)?;

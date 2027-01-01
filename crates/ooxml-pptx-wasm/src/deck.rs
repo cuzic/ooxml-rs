@@ -251,7 +251,7 @@ impl Shape {
         }
         for (field, present) in [
             ("media", self.media.is_some()), ("altText", self.alt_text.is_some()), ("svg", self.svg.is_some()),
-            ("crop", self.crop.is_some()), ("rounding", self.rounding.is_some()),
+            ("crop", self.crop.is_some()), ("rounding", self.rounding.is_some()), ("alpha", self.alpha.is_some()),
         ] {
             if present {
                 return Err(invalid(&format!("{path}/{field}"), "only allowed on a picture"));
@@ -378,6 +378,7 @@ impl Shape {
             crop: self.crop.as_ref().map(|c| PictureCrop { left: c.l.0 as i32, top: c.t.0 as i32, right: c.r.0 as i32, bottom: c.b.0 as i32 }),
             geometry: if self.rounding == Some(true) { PictureGeometry::Ellipse } else { PictureGeometry::Rect },
             svg: self.svg.map(|i| media[i]),
+            alpha: self.alpha.map(|a| a.0 as i32),
         };
         // ooxml-pptx refuses a DTD, external reference or script in the SVG before anything is written.
         let at = if self.svg.is_some() { "svg" } else { "media" };

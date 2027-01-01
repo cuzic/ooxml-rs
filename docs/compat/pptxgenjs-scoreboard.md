@@ -7,7 +7,7 @@ Each vendored demo module (`packages/pptx/test/pptxgenjs/upstream/`) runs on Ppt
 refused nothing and the dumps are equal. A slide is M1 when every API and option it used is M1 in
 `pptxgenjs-option-contracts.mjs` (`milestones`); the denominator is every slide of every module.
 
-M1: 5 of 6 M1 slides pass. All slides: 5 of 81 pass.
+M1: 6 of 6 M1 slides pass. All slides: 6 of 81 pass.
 
 ## Per module
 
@@ -17,7 +17,7 @@ The rendering comparison (ADR-0037 criterion 6) has not run yet: no rendering jo
 | --- | --- | --- | --- | --- | --- |
 | `demo_text` | 6 | 4 | 4 | 4 | not run |
 | `demo_shape` | 2 | 0 | 0 | 0 | not run |
-| `demo_image` | 5 | 2 | 1 | 1 | not run |
+| `demo_image` | 5 | 2 | 2 | 2 | not run |
 | `demo_master` | 6 | 0 | 0 | 0 | not run |
 | `demo_table` | 39 | 0 | 0 | 0 | not run |
 | `demo_chart` | 21 | 0 | 0 | 0 | not run |
@@ -38,7 +38,7 @@ Milestone `—` means the slide uses something outside the contract (listed).
 | `demo_text` | 6 | M1 | pass |  |  |
 | `demo_shape` | 1 | — | fail | refused: UNSUPPORTED_API at pres.shapes | `fill.type`, `line.type`, `pres.shapes`, `slide.addShape.angleRange`, `slide.addShape.lineHead`, `slide.addShape.lineSize`, `slide.addShape.points`, `slide.addShape.shapeName` |
 | `demo_shape` | 2 | — | fail | refused: UNSUPPORTED_API at pres.shapes | `fill.alpha`, `fill.type`, `line.size`, `line.transparency`, `pres.shapes`, `slide.addText.angleRange`, `slide.addText.points` |
-| `demo_image` | 1 | M1 | fail | refused: UNSUPPORTED_OPTION at slide.addImage.transparency |  |
+| `demo_image` | 1 | M1 | pass |  |  |
 | `demo_image` | 2 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.border | `slide.addText.border` |
 | `demo_image` | 3 | — | fail | refused: UNSUPPORTED_API at pres.shapes | `pres.shapes` |
 | `demo_image` | 4 | M1 | pass |  |  |

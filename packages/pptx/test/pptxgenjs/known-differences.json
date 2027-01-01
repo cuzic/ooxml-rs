@@ -1,5 +1,5 @@
 {
-  "about": "ADR-0037 § Conformance \"Semantic comparison\": fields excluded from the comparison of the two dumps, each with its reason and the PptxGenJS 4.0.1 source it comes from (tag v4.0.1, commit 3c9ec1b6). A new entry needs review like code and an owner decision (ADR-0037 note of 2026-12-28). `path` uses the dump's keys with `*` for list positions. Rules: `ignore` skips the field; `equivalent` accepts the upstream value `upstream` against our `ours`; `ignore-when-upstream-matches` skips the field when the upstream value matches `pattern`; `ignore-when-svg` skips the field of a picture that carries an svgBlip on both sides; `run-format-in-list-style` accepts upstream's level-1 `defRPr` of a slide number's list style when ours has no list style and every field in `fields` of the defRPr equals the same field of ours' field runs (the defRPr values are compared as the field runs' own); `not-dumped` documents a difference outside what dump.py reads.",
+  "about": "ADR-0037 § Conformance \"Semantic comparison\": fields excluded from the comparison of the two dumps, each with its reason and the PptxGenJS 4.0.1 source it comes from (tag v4.0.1, commit 3c9ec1b6). A new entry needs review like code and an owner decision (ADR-0037 note of 2026-12-28). `path` uses the dump's keys with `*` for list positions; a list of paths applies one decision to each. Rules: `ignore` skips the field; `equivalent` accepts the upstream value `upstream` against our `ours`; `ignore-when-upstream-matches` skips the field when the upstream value matches `pattern`; `ignore-when-svg` skips the field of a picture that carries an svgBlip on both sides; `run-format-in-list-style` accepts upstream's level-1 `defRPr` of a slide number's list style when ours has no list style and every field in `fields` of the defRPr equals the same field of ours' field runs (the defRPr values are compared as the field runs' own); `empty-text-body` drops ours' text body from a shape for which upstream writes none, when ours' body is `bodyPr` as listed, no list style and one paragraph without runs or other fields (the paragraph's `endPara` aside); `not-dumped` documents a difference outside what dump.py reads.",
   "entries": [
     {
       "id": "cnvpr-id",
@@ -120,6 +120,41 @@
       "fields": ["sz", "color", "font"],
       "reason": "Upstream writes a slide number's size, colour and face into a:lstStyle/a:lvl1pPr/a:defRPr, ours into the field's a:rPr; the field run renders with the same values either way. Differing values still fail.",
       "source": ["src/gen-xml.ts:733-740"]
+    },
+    {
+      "id": "shadow-scale",
+      "path": ["slides.*.shapes.*.shadow.sx", "slides.*.shapes.*.shadow.sy"],
+      "rule": "equivalent",
+      "upstream": 100000,
+      "ours": null,
+      "reason": "Upstream writes sx=\"100000\" sy=\"100000\" on every outer shadow; ours omits them. 100000 is the schema default of CT_OuterShadowEffect, so the shadow is drawn unscaled either way. Another upstream value still fails.",
+      "source": ["src/gen-xml.ts:528", "src/gen-xml.ts:623"]
+    },
+    {
+      "id": "shadow-skew",
+      "path": ["slides.*.shapes.*.shadow.kx", "slides.*.shapes.*.shadow.ky"],
+      "rule": "equivalent",
+      "upstream": 0,
+      "ours": null,
+      "reason": "As shadow-scale: kx=\"0\" ky=\"0\", the schema default (no skew).",
+      "source": ["src/gen-xml.ts:528", "src/gen-xml.ts:623"]
+    },
+    {
+      "id": "table-border-join",
+      "path": ["slides.*.shapes.*.rows.*.cells.*.borders.l.join", "slides.*.shapes.*.rows.*.cells.*.borders.r.join", "slides.*.shapes.*.rows.*.cells.*.borders.t.join", "slides.*.shapes.*.rows.*.cells.*.borders.b.join"],
+      "rule": "equivalent",
+      "upstream": "round",
+      "ours": null,
+      "reason": "Upstream writes a:round on every drawn table cell edge; ours writes no join (ADR-0037 note \"ハーネスの差の仕分け\"). A join only shapes the corners of a path, and a cell edge is one straight segment, so it draws the same. Another join still fails; shape outlines are compared.",
+      "source": ["src/gen-xml.ts:358"]
+    },
+    {
+      "id": "empty-text-body",
+      "path": "slides.*.shapes.*.paragraphs",
+      "rule": "empty-text-body",
+      "bodyPr": null,
+      "reason": "addShape without text: upstream writes no p:txBody, ours writes a body with one empty paragraph. An empty paragraph draws nothing, and the listed bodyPr has no autofit that could resize the shape. Text, a paragraph field or another bodyPr still fails.",
+      "source": ["src/gen-objects.ts:676", "src/gen-xml.ts:1160"]
     }
   ]
 }

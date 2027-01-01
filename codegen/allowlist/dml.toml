@@ -7,6 +7,8 @@ names = [
     "a:CT_EffectList/a:effectLst",
     "a:CT_OuterShadowEffect/a:outerShdw",
     "a:CT_InnerShadowEffect/a:innerShdw",
+    # ADR-0037 M1 additional unit C: picture transparency (`a:blip/a:alphaModFix`).
+    "a:CT_AlphaModulateFixedEffect/a:alphaModFix",
     # Phase 3e (ADR-0016 §§9–10): table style definitions and theme edits.
     "a:CT_OfficeStyleSheet/a:theme",
     "a:CT_BaseStyles/a:themeElements",

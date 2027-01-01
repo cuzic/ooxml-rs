@@ -154,6 +154,28 @@ fn direct_no_ops_and_clear_restore_provenance() {
     assert_eq!(source(&mut pres), Source::ParagraphDefault);
 }
 
+// ADR-0037 M1 additional unit C: numbered bullets with PptxGenJS 4.0.1's appearance
+// (src/gen-xml.ts:894: buSzPct 100000, buFont +mj-lt, then buAutoNum).
+#[test]
+fn auto_number_font_and_size() {
+    let numbered = |pct: i32| BulletSpec::AutoNumber {
+        scheme: ooxml_schema::dml::TextAutoNumberSchemeValues::ArabicPeriod,
+        start_at: 1,
+        font: Some(FontRef::Typeface("+mj-lt".into())),
+        size: Some(ooxml_pptx::BulletSize::Percent(DmlPercent::Thousandths(pct))),
+    };
+    let mut pres = open();
+    edit(&mut pres, |body| body.paragraph_mut(0)?.bullet(numbered(100_000))).unwrap();
+    let after = pres.to_bytes().unwrap();
+    let xml = String::from_utf8(Package::from_bytes(after.clone()).unwrap().read_part(PART).unwrap()).unwrap();
+    assert!(xml.contains(r#"<a:buSzPct val="100000"/><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod" startAt="1"/>"#), "{xml}");
+    // The same bullet again matches and changes nothing.
+    edit(&mut pres, |body| body.paragraph_mut(0)?.bullet(numbered(100_000))).unwrap();
+    assert_eq!(pres.to_bytes().unwrap(), after);
+    // A size outside 25–400% is refused byte-identically, as for character bullets.
+    assert_matches!(refused(&mut pres, |body| body.paragraph_mut(0)?.bullet(numbered(20_000))), Error::ValueOutOfRange { .. });
+}
+
 #[test]
 fn slot_order_and_clear() {
     let mut pres = open();
