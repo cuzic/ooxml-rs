@@ -69,6 +69,15 @@ function color(value, api, prefix, key = prefix + 'color') {
   return { scheme: token };
 }
 
+// `slide.bkgd` and `slide.color` (src/slide.ts:86-92,122-125) take a bare colour.
+export function slideColor(value, api) {
+  try {
+    return color(value, api, '');
+  } catch {
+    throw new PptxGenJSCompatError('INVALID_VALUE', api, undefined, value);
+  }
+}
+
 // src/gen-xml.ts:397-405,1083-1086. Plan order is left, top, right, bottom.
 function insets(margin, api) {
   const m = Array.isArray(margin) ? margin : Array(4).fill(margin);
@@ -197,6 +206,7 @@ function frame(api, preset, o, size, index) {
   }
   check(typeof preset === 'string' && Object.hasOwn(ShapeType, preset), api, 'shape', preset);
   if (o.objectName !== undefined) check(typeof o.objectName === 'string', api, 'objectName', o.objectName);
+  if (o.isTextBox !== undefined) check(typeof o.isTextBox === 'boolean', api, 'isTextBox', o.isTextBox);
   const { x = shape ? 1 : 0, y = shape ? 1 : 0, w = shape ? 1 : '75%', h = shape ? 1 : 0 } = o;
   const rect = {
     x: coordinate(x, size.cx, api, 'x'), y: coordinate(y, size.cy, api, 'y'),
@@ -228,14 +238,14 @@ function frame(api, preset, o, size, index) {
   }
   // Shapes have null text (src/gen-objects.ts:676), so src/gen-xml.ts:1160
   // skips the whole text body, including the wrap branch at src/gen-xml.ts:1080.
-  // isTextBox is opt-in upstream, outside the v1 option contract.
+  // src/gen-xml.ts:422: `isTextBox` (addText only) adds txBox="1".
   // A top-level hyperlink is the shape's click action
   // (src/gen-objects.ts:714-715, src/gen-xml.ts:414-419); runs do not
   // inherit it, unlike upstream's scalar addText form (known difference).
   return {
     kind: 'shape', name: o.objectName || (shape ? 'Shape ' : 'Text ') + index,
     rect, rot, flipH: o.flipH || undefined, flipV: o.flipV || undefined,
-    geometry, textBox: false, fill, line, shadow: shadow(api, o.shadow),
+    geometry, textBox: o.isTextBox === true, fill, line, shadow: shadow(api, o.shadow),
     link: o.hyperlink === undefined ? undefined : link(o.hyperlink, api, 'hyperlink'),
     body: {}, paragraphs: [],
   };
@@ -1087,14 +1097,32 @@ function placeholderOf(value, layout) {
 // src/slide.ts:241-244; src/gen-xml.ts:1065,1211-1256,1279,1304
 // `layout` is the slide's layout (`{ placeholders, used }`; `used` collects the
 // placeholder indices this slide already filled).
-export function textObject(text, input, size, index, layout) {
+// `border` is not a TextPropsOptions key upstream and writes nothing
+// (src/core-interfaces.ts:979-1100; src/gen-xml.ts reads it only for table
+// cells, :345-362), but the demos pass it to addText (demo enums.mjs:38).
+// Accepted with BorderProps values (src/core-interfaces.ts:94-115) and
+// otherwise ignored, as upstream; `pt` may be a numeric string ("1" there).
+function textBorder(value) {
+  check(value && typeof value === 'object' && !Array.isArray(value), api, 'border', value);
+  const { type, color: ink, pt } = options(api, value, 'textBorder', 'border.');
+  if (type !== undefined) check(['none', 'dash', 'solid'].includes(type), api, 'border.type', type);
+  if (ink !== undefined) color(ink, api, 'border.');
+  if (pt !== undefined) {
+    const n = typeof pt === 'string' && pt.trim() !== '' ? Number(pt) : pt;
+    check(typeof n === 'number' && Number.isFinite(n) && n >= 0, api, 'border.pt', pt);
+  }
+}
+
+// `slideInk` is the slide's `color` (src/gen-objects.ts:1013), for text that sets none.
+export function textObject(text, input, size, index, layout, slideInk) {
   const o = options(api, input);
+  if (o.border !== undefined) textBorder(o.border);
   let object, inherit = false, target;
   if (o.placeholder !== undefined) {
     target = placeholderOf(o.placeholder, layout);
     check(!layout.used.has(target.index), api, 'placeholder', o.placeholder);
     // The layout supplies geometry and style; overriding them is not in the contract.
-    for (const key of ['x', 'y', 'w', 'h', 'fill', 'line', 'shape', 'rectRadius', 'rotate', 'flipH', 'flipV', 'shadow', 'hyperlink']) {
+    for (const key of ['x', 'y', 'w', 'h', 'fill', 'line', 'shape', 'rectRadius', 'rotate', 'flipH', 'flipV', 'shadow', 'hyperlink', 'isTextBox']) {
       if (o[key] !== undefined) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, key, o[key]);
     }
     if (o.objectName !== undefined) check(typeof o.objectName === 'string', api, 'objectName', o.objectName);
@@ -1105,7 +1133,11 @@ export function textObject(text, input, size, index, layout) {
     object = frame(api, shape, o, size, index);
     object.body = body(o);
   }
-  const defaults = style(o, '', {}, inherit);
+  // Upstream passes the top-level options (with `placeholder`) as a string's
+  // only run options (src/slide.ts:242), so cleanOpts skips the colour there
+  // (src/gen-objects.ts:1012-1014); array runs lack `placeholder` and get it.
+  const runsOwnOptions = typeof text !== 'string' && typeof text !== 'number';
+  const defaults = style(o, '', { color: inherit && !runsOwnOptions ? undefined : slideInk }, inherit);
   const paraDefaults = paragraphOpts(o, '');
   if (o.align !== undefined) choice(alignments, o.align, 'align');
   // src/slide.ts:242, src/gen-xml.ts:1202-1211,1065: numeric zero becomes empty.

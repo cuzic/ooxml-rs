@@ -21,7 +21,10 @@ test('features are classified from the contract and its milestones', () => {
   assert.equal(milestoneOf('slide.addText.glow'), null);
   assert.equal(milestoneOf('pres.theme.headFontFace'), 'M1');
   assert.equal(milestoneOf('pres.theme.titleFontFace'), null);
-  assert.equal(milestoneOf('pres.shapes'), null);
+  assert.equal(milestoneOf('pres.shapes'), 'M1');
+  assert.equal(milestoneOf('slide.bkgd'), 'M1');
+  assert.equal(milestoneOf('textBorder.pt'), 'M1');
+  assert.equal(milestoneOf('pres.masters'), null);
   assert.equal(milestoneOf('slide.addChart'), null);
 });
 
@@ -191,6 +194,8 @@ test('dump.py sees slide-number run formatting, border fills, line ends, underli
     assert.deepEqual(await changed(body('<a:p/>')), []);
     assert.deepEqual(await changed(body('<a:p><a:r><a:t>x</a:t></a:r></a:p>')), ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
     assert.deepEqual(await changed(body('<a:p><a:pPr algn="ctr"/></a:p>')), ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
+    // src/gen-xml.ts:422: `isTextBox` is compared (M1 unit B).
+    assert.deepEqual(await changed(xml => xml.replace('<p:cNvSpPr/>', '<p:cNvSpPr txBox="1"/>')), ['slides.*.shapes.*.txBox']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
