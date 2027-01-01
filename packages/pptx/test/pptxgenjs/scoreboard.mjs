@@ -206,14 +206,14 @@ export function expectedRefusal(expect, refusals, write, leftover = []) {
 // directory of their own, golden/dumps/ (below; PR #1009 m2).
 const refusalPath = r => [r.api, r.option].filter(Boolean).join('.');
 
-function readGoldens(dir, kind, shape, valid) {
+function readGoldens(dir, kind, shape, valid, keys = 2) {
   const goldens = new Map();
   if (!existsSync(dir)) return goldens;
   for (const module of readdirSync(dir)) {
     for (const file of readdirSync(new URL(module + '/', dir))) {
       const golden = JSON.parse(readFileSync(new URL(`${module}/${file}`, dir), 'utf8'));
       const ok = file.endsWith('.json') && typeof golden.reason === 'string' && golden.reason
-        && Object.keys(golden).length === 2 && valid(golden);
+        && Object.keys(golden).length === keys && valid(golden);
       if (!ok) throw new Error(`golden/${kind}/${module}/${file}: expected ${shape}`);
       goldens.set(`${module}/${file.slice(0, -'.json'.length)}`, golden);
     }
@@ -231,9 +231,15 @@ export function loadGoldens(dir = new URL('golden/refusals/', import.meta.url)) 
 // `{ "slide": <ours' expected dump.py slide>, "reason" }` for a slide whose upstream output is no
 // usable reference. Ours' slide must equal `slide` exactly (no known difference applies); the
 // deck-level fields are still compared with upstream. A slide has at most one golden.
+// It also says how it stands to upstream (PR #1016 m1): `allowedDiffs` lists the generic paths
+// (`slides.*.…`, known differences applied) where upstream may differ from it; a difference outside
+// them, or none at all (a stale golden), is an error. Only when upstream throws or its XML cannot be
+// read does `"upstream": "unavailable"` replace them; then the golden is the only comparison.
 export function loadGoldenDumps(dir = new URL('golden/dumps/', import.meta.url)) {
-  return readGoldens(dir, 'dumps', '{ "slide": { ... }, "reason" }', golden =>
-    golden.slide !== null && typeof golden.slide === 'object' && !Array.isArray(golden.slide));
+  return readGoldens(dir, 'dumps', '{ "slide": { ... }, "allowedDiffs": ["slides.*.…", ...] | "upstream": "unavailable", "reason" }', golden =>
+    golden.slide !== null && typeof golden.slide === 'object' && !Array.isArray(golden.slide)
+    && ((Array.isArray(golden.allowedDiffs) && golden.allowedDiffs.length > 0 && golden.allowedDiffs.every(p => typeof p === 'string'))
+      !== (golden.upstream === 'unavailable')), 3);
 }
 
 // Both kinds in one map, so the unused check covers them; a slide with both is an error.
@@ -293,9 +299,23 @@ export function scoreModule(name, records, dumps, goldens = new Map()) {
     const write = ours.write ?? oursById.get(origin)?.write;
     if (write) return fail('write refused: ' + refusalText(write));
     const golden = goldens.get(`${name}/${id}`);
+    // A case deck's slides are independent: only the case's own upstream calls count.
+    const upRefused = about ? upById.get(origin)?.refusals[0] : up.slides.find(s => s.refusals.length)?.refusals[0];
+    const upFailed = up.module_.refusals.length || upRefused || up.write || !upDump;
     if (golden?.slide) {
       if (refusals.length) return fail('refused: ' + refusalText(refusals[0]));
       if (!oursDump || !oursIds.has(id)) return fail('no output slide');
+      // A golden that does not hold against upstream is an error of the golden, not a slide result (PR #1016 m1).
+      const bad = why => ({ ...fail('golden dump: ' + why), goldenError: true });
+      const upSlide = upFailed || !upIds.has(id) ? null : upDump.slides[upIds.get(id)];
+      if (golden.upstream === 'unavailable' && upSlide) return bad('upstream wrote a readable slide; list its allowedDiffs instead of upstream: "unavailable"');
+      if (golden.allowedDiffs) {
+        if (!upSlide) return bad('upstream has no readable slide; allowedDiffs needs one');
+        const upDiff = compare(upSlide, golden.slide, `slides.${id}`, 'slides.*');
+        if (!upDiff.length) return bad('equal to upstream, stale');
+        const outside = [...new Set(upDiff.map(d => d.generic).filter(g => !golden.allowedDiffs.includes(g)))];
+        if (outside.length) return bad(`differs from upstream outside allowedDiffs: ${outside.join(', ')}`);
+      }
       // Exact: `golden` as the generic path matches no known difference and no ±1 EMU rule.
       const differences = [...deckDiff, ...compare(golden.slide, oursDump.slides[oursIds.get(id)], `slides.${id}`, 'golden')];
       return differences.length ? { ...fail('differs from its golden dump'), differences } : { ...slide, pass: true, golden: 'dump' };
@@ -307,12 +327,10 @@ export function scoreModule(name, records, dumps, goldens = new Map()) {
       return wrong ? fail(wrong) : { ...slide, pass: true, golden: true };
     }
     if (refusals.length) return fail('refused: ' + refusalText(refusals[0]));
-    // A case deck's slides are independent: only the case's own upstream calls count.
-    const upRefused = about ? upById.get(origin)?.refusals[0] : up.slides.find(s => s.refusals.length)?.refusals[0];
     // A case whose upstream output is defective has no usable reference until a golden dump exists.
     const defect = about?.defect && `upstream defect, no golden dump: ${about.defect}`;
     if (defect && !upDump) return fail(defect);
-    if (up.module_.refusals.length || upRefused || up.write || !upDump) {
+    if (upFailed) {
       return fail('reference failed: ' + refusalText(up.module_.refusals[0] ?? upRefused ?? up.write ?? { code: 'NO_DUMP' }));
     }
     if (!oursDump || !oursIds.has(id)) return fail('no output slide');
@@ -512,6 +530,11 @@ async function main() {
     if (keep) writeFileSync(join(work, 'dumps.json'), JSON.stringify(dumps, null, 1));
     const goldens = mergeGoldens(loadGoldens(), loadGoldenDumps());
     const slides = [...MODULES, ...CASE_DECKS].flatMap(name => scoreModule(name, records[name], dumps[name], goldens));
+    const broken = slides.filter(s => s.goldenError);
+    if (broken.length) {
+      console.error(`Golden dumps that do not hold: ${broken.map(s => `${s.module}/${s.id} (${s.reason})`).join('; ')}`);
+      process.exitCode = 1;
+    }
     const stale = unusedGoldens(goldens, slides);
     if (stale.length) {
       console.error(`Goldens for slides that do not exist: ${stale.join(', ')}`);

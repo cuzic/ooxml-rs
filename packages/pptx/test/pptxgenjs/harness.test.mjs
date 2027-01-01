@@ -420,18 +420,36 @@ test('a golden dump is compared exactly instead of upstream', async () => {
     slides: [{ id: 1, index: 0, features: ['slide.addText'], refusals }] });
   const dumps = { upstream: { deck: {}, slides: [{ shapes: [shape(6)] }] }, ours: { deck: {}, slides: [{ shapes: [shape(1)] }] } };
   const records = { upstream: record(), ours: record() };
+  const g = (y, extra = { allowedDiffs: ['slides.*.shapes.*.rect.y'] }) => ({ slide: { shapes: [shape(y)] }, ...extra, reason: 'r' });
   const score = (golden, recs = records, d = dumps) => scoreModule('demo_x', recs, d, new Map([['demo_x/1', golden]]))[0];
-  assert.equal(score({ reason: 'r', slide: { shapes: [shape(1)] } }).golden, 'dump');
-  assert.equal(score({ reason: 'r', slide: { shapes: [shape(1)] } }).pass, true);
+  assert.equal(score(g(1)).golden, 'dump');
+  assert.equal(score(g(1)).pass, true);
   // Exact: the ±1 EMU tolerance of the upstream comparison does not apply.
-  const off = score({ reason: 'r', slide: { shapes: [shape(2)] } });
+  const off = score(g(2));
   assert.equal(off.pass, false);
   assert.equal(off.reason, 'differs from its golden dump');
   assert.deepEqual(off.differences.map(d => d.text), ['2 != 1']);
-  assert.match(score({ reason: 'r', slide: { shapes: [shape(1)] } }, { ...records, ours: record([{ phase: 'demo', code: 'UNSUPPORTED_OPTION', api: 'slide.addText', option: 'x' }]) }).reason, /^refused:/);
-  assert.match(score({ reason: 'r', slide: { shapes: [shape(1)] } }, records, { ...dumps, ours: null }).reason, /^no output slide/);
+  assert.match(score(g(1), { ...records, ours: record([{ phase: 'demo', code: 'UNSUPPORTED_OPTION', api: 'slide.addText', option: 'x' }]) }).reason, /^refused:/);
+  assert.match(score(g(1), records, { ...dumps, ours: null }).reason, /^no output slide/);
   // The deck is still compared with upstream.
-  assert.match(score({ reason: 'r', slide: { shapes: [shape(1)] } }, records, { ...dumps, ours: { ...dumps.ours, deck: { title: 't' } } }).differences[0].generic, /^deck/);
+  assert.match(score(g(1), records, { ...dumps, ours: { ...dumps.ours, deck: { title: 't' } } }).differences[0].generic, /^deck/);
+
+  // PR #1016 m1: the golden is checked against upstream; each broken rule is a golden error.
+  const broken = golden => { const s = score(golden); assert.equal(s.pass, false); assert.equal(s.goldenError, true); return s.reason; };
+  // upstream differs outside allowedDiffs (x as well as y)
+  assert.match(broken({ ...g(1), slide: { shapes: [{ ...shape(1), rect: { ...shape(1).rect, x: 5 } }] } }), /outside allowedDiffs: slides\.\*\.shapes\.\*\.rect\.x/);
+  // upstream equals the golden: stale
+  assert.match(score(g(6), { ...records, ours: record() }, { ...dumps, ours: { deck: {}, slides: [{ shapes: [shape(6)] }] } }).reason, /equal to upstream, stale/);
+  // "unavailable" while upstream wrote a readable slide
+  assert.match(broken(g(1, { upstream: 'unavailable' })), /upstream wrote a readable slide/);
+  // upstream unreadable: "unavailable" compares with the golden only; allowedDiffs is an error
+  const noUp = { ...dumps, upstream: null };
+  assert.equal(score(g(1, { upstream: 'unavailable' }), records, noUp).pass, true);
+  assert.equal(score(g(2, { upstream: 'unavailable' }), records, noUp).reason, 'differs from its golden dump');
+  assert.match(score(g(1), records, noUp).reason, /upstream has no readable slide/);
+  // upstream threw on the slide's call: unavailable as well
+  const threw = { ...records, upstream: record([{ phase: 'demo', code: 'ERROR', message: 'boom' }]) };
+  assert.equal(score(g(1, { upstream: 'unavailable' }), threw).pass, true);
 
   const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
@@ -441,10 +459,14 @@ test('a golden dump is compared exactly instead of upstream', async () => {
   const url = pathToFileURL(dir + '/');
   const write = value => { mkdirSync(join(dir, 'demo_x'), { recursive: true }); writeFileSync(join(dir, 'demo_x/4.json'), JSON.stringify(value)); };
   try {
-    const golden = { slide: { shapes: [] }, reason: 'owner' };
+    const golden = { slide: { shapes: [] }, allowedDiffs: ['slides.*.shapes'], reason: 'owner' };
     write(golden);
     assert.deepEqual([...loadGoldenDumps(url)], [['demo_x/4', golden]]);
-    for (const bad of [{ slide: { shapes: [] } }, { ...golden, reason: '' }, { ...golden, slide: [] }, { ...golden, slide: null }, { ...golden, extra: 1 }]) {
+    const unavailable = { slide: { shapes: [] }, upstream: 'unavailable', reason: 'owner' };
+    write(unavailable);
+    assert.deepEqual([...loadGoldenDumps(url)], [['demo_x/4', unavailable]]);
+    for (const bad of [{ slide: { shapes: [] }, reason: 'r' }, { ...golden, reason: '' }, { ...golden, slide: [] }, { ...golden, slide: null }, { ...golden, extra: 1 },
+      { ...golden, allowedDiffs: [] }, { ...golden, allowedDiffs: [1] }, { ...golden, upstream: 'unavailable' }, { ...unavailable, upstream: 'other' }]) {
       write(bad);
       assert.throws(() => loadGoldenDumps(url), /golden\/dumps\/demo_x\/4.json: expected/);
     }

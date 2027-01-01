@@ -1676,8 +1676,8 @@ raise `InvalidPlan`. Omission preserves the solid heading border format.
 開き直しは owner 判断 2 で拒否のままに決着（2027-01-01）。 (The reopening of note "M2 の生成ケースと golden の
 仕組み" — table-level `italic` and `hyperlink` as defaults, and `underline: true` on tables, cells and table runs —
 keys upstream ignores, `src/gen-xml.ts:302-303, 970-977`.) Today ours still accepts these keys and writes them, so
-no refusal golden can apply and the 9 generated cases still fail; refusing them at the call is listed as a fix in
-note "Owner decisions of 2027-01-01 applied", not made there.
+no refusal golden can apply and the 9 generated cases still fail. The owner decided (2027-01-01) that they are
+refused at the call; that change comes in a separate PR (note "Owner decisions of 2027-01-01 applied").
 
 ### Criterion 5 harness and scoreboard (M1 part)
 
@@ -2347,7 +2347,13 @@ Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1, commit 3c9ec1b6).
   malformed file stops the scoreboard, a golden naming no scored slide (or a case that expects a refusal)
   fails it, and a slide may not have both kinds. A slide with a golden dump is compared with that dump
   exactly (no known difference and no ±1 EMU tolerance) instead of with upstream; the deck-level fields
-  are still compared with upstream, and a refusal or a write refusal still fails it. `demo_table` 4 and 12
+  are still compared with upstream, and a refusal or a write refusal still fails it. The golden also states
+  how it stands to upstream (PR #1016 m1): `allowedDiffs` lists the generic paths (known differences applied)
+  where upstream's slide may differ from it; a difference outside them, or no difference at all (a stale
+  golden), is an error that fails the scoreboard run. Only when upstream throws or its XML cannot be read does
+  `"upstream": "unavailable"` replace `allowedDiffs`, and the golden is then the only comparison; stating it
+  while upstream has a readable slide is an error too. `demo_table` 4 allows `slides.*.shapes.*.rect.y`, 12
+  the `font` of the cell runs and end paragraphs. `demo_table` 4 and 12
   have one (owner decision 1): upstream keeps the caller's option objects by reference and reads them at
   write time (`src/gen-objects.ts:1005, 1114`, `src/gen-xml.ts:137`; for 12 the table options copied into
   the shared cell objects, `src/gen-xml.ts:297-303`), ours writes the values at call time (§5). The dumps
@@ -2368,8 +2374,8 @@ Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1, commit 3c9ec1b6).
   | `case_defect_1` (addText `objectName` `<&>"`) | known, applied: `text-object-name-escaped-twice`, only the pair `&lt;&amp;&gt;&quot;` / `<&>"` | a string text shares its option object with its run (`src/slide.ts:242`), `cleanOpts` escapes `objectName` on both passes (`src/gen-objects.ts:1030-1032, 1105, 1108`), written at `src/gen-xml.ts:412`; a name is not drawn |
   | `case_m2_pres.defineSlideMaster.placeholder` 7–10 (empty `pic`/`chart`/`tbl`/`media` slot) | fix: put ours' unfilled slots after the slide's objects (the follow-up of "M2 z-order unit"); then decide the rest | upstream adds the empty slots at write time, after every object (`src/pptxgen.ts:495-498`, `src/gen-objects.ts:1121-1133`), as a text shape `<p:ph idx="100" hasCustomPrompt="1"/>` without a type, with its own xfrm, `rect`, `noFill`, bare `a:ln` and an empty paragraph; ours keeps the cloned placeholder first. The slot is not drawn in a slide show, but in the editing view it is (prompt, stacking, click target), and the order cannot be a field rule because shapes are compared by position. After the move, the explicit properties and the missing type (upstream's `pic`/`tbl` slot reads as `obj`) are the kind of `placeholder-obj-type` |
   | `case_m2_slide.addTable` 65.1, 65.2 (autoPage, `autoPageSlideStartY: 100`) | fix | a cell upstream never visits after a page break keeps `text: []` (`src/gen-tables.ts:441`; padding only for visited cells, `:473-476`) and is written `<a:p><a:endParaRPr/></a:p>` (`src/gen-xml.ts:1340-1342`), so its empty line takes the 18 pt default (`src/gen-xml.ts:1650-1661, 1810`); ours pads it with a 12 pt end size. With `rowH` 0 the row's height follows that line: visible |
-  | `case_m2_slide.addTable` 93, 97, 118–122; `case_m2_tableCellOptions` 26; `case_m2_tableRun` 26 (table `italic`, `hyperlink`, `underline: true`) | fix: refuse these keys at the call (owner decision 2); not made here, see the M2 unit 1 note | upstream passes only the keys of `src/gen-xml.ts:302` to cells and writes `u` only for an underline object or string, or a run's own link (`src/gen-xml.ts:969-977`); ours draws italic, underline and links upstream does not: visible |
-  | `case_defect_2`, `_3`, `_5`, `_6` (inner shadow), `_8`, `_9` (`&` in an image link), `_10`, `_11` (master title), `case_pres.company_2` (Company) | neither: upstream's XML is malformed, so there is no upstream dump to apply a known difference to, and ours is already right. They need golden dumps checked against a rendering (§ Conformance "Upstream-defect slides") | `src/gen-xml.ts:528, 531`; `src/gen-objects.ts:515`, `src/gen-xml.ts:778`; `src/gen-xml.ts:86`; `src/gen-xml.ts:1498` |
+  | `case_m2_slide.addTable` 93, 97, 118–122; `case_m2_tableCellOptions` 26; `case_m2_tableRun` 26 (table `italic`, `hyperlink`, `underline: true`) | fix: refuse these keys at the call (owner decision 2027-01-01); a separate PR, see the M2 unit 1 note | upstream passes only the keys of `src/gen-xml.ts:302` to cells and writes `u` only for an underline object or string, or a run's own link (`src/gen-xml.ts:969-977`); ours draws italic, underline and links upstream does not: visible |
+  | `case_defect_2`, `_3`, `_5`, `_6` (inner shadow), `_8`, `_9` (`&` in an image link), `_10`, `_11` (master title), `case_pres.company_2` (Company) | neither: upstream's XML is malformed, so there is no upstream dump to apply a known difference to. Ours' XML is well-formed; whether it renders right awaits the golden dump (PR #1016 n2). They need golden dumps checked against a rendering (§ Conformance "Upstream-defect slides") | `src/gen-xml.ts:528, 531`; `src/gen-objects.ts:515`, `src/gen-xml.ts:778`; `src/gen-xml.ts:86`; `src/gen-xml.ts:1498` |
   | `case_defect_7` (`#` kept in the shadow colour) | neither: upstream's `srgbClr` is schema-invalid, so what it draws is not a reference; golden dump | `src/gen-xml.ts:529` |
   | `case_defect_4` (addText `shape: 'line'`) | neither: upstream throws; golden dump | the case's upstream record (`Cannot read properties of undefined (reading 'type')`) |
   | `case_defect_sections` (a slide before the first section) | neither: §4b's section order; the ADR asks for a golden | `src/pptxgen.ts:693-710` |

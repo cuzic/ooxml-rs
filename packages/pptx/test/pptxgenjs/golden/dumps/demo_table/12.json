@@ -3637,5 +3637,9 @@
    }
   ]
  },
+ "allowedDiffs": [
+  "slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.font",
+  "slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara.font"
+ ],
  "reason": "Owner decision (2027-01-01): upstream keeps options by reference, ours writes the values at call time (ADR-0037 §5). EX-5 (slide 11, demo_table.mjs:632-650) passes the table option fontFace: \"Arial\"; PptxGenJS 4.0.1 copies the table options into each cell's own option object (src/gen-xml.ts:297-303), and the header cells of arrRows are the same objects in EX-6 (slide 12), so slide 12's header runs get Arial although EX-6 sets no font. Ours records each call's values when the call is made, so slide 12 has no font, as its call says. This is ours' dump of the slide, checked instead of the comparison with upstream."
 }

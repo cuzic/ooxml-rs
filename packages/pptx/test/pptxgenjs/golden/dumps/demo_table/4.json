@@ -4940,5 +4940,8 @@
    }
   ]
  },
+ "allowedDiffs": [
+  "slides.*.shapes.*.rect.y"
+ ],
  "reason": "Owner decision (2027-01-01): upstream keeps options by reference, ours writes the values at call time (ADR-0037 §5). demo_table.mjs:371 and :406 assign optsSub.y after slide.addText(…, optsSub). PptxGenJS 4.0.1 stores the caller's option object itself (src/gen-objects.ts:1005, pushed at :1114) and reads y only when it writes the slide (src/gen-xml.ts:137), so the three labels all take the last y (6.1 in, 5577840 EMU). Ours validates and records each call's values when the call is made, so each label keeps the y it had then (0.7, 3.9 and 6.1 in). This is ours' dump of the slide, checked instead of the comparison with upstream."
 }
