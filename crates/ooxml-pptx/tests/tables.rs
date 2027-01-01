@@ -376,12 +376,14 @@ fn borders_write_both_sides_of_a_shared_edge() {
     assert!(g[3][2].1.contains(&format!("<a:lnL {ln}")), "{}", g[3][2].1);
     assert!(g[3][1].1.contains(&format!("<a:lnR {ln}")), "{}", g[3][1].1);
     // a merged range: (3, 0) has rowSpan=2; asking on its covered cell
-    // (4, 0) means the range's outline, and the neighbours across it
+    // (4, 0) means the range's outline, written on the origin only (#977),
+    // and the neighbours across it
     let (r, out) = edit(&src, |t| t.set_border(4, 0, Edge::Right, &Line::None));
     r.unwrap();
     let g = grid(&part(&out, SLIDE));
+    assert!(g[3][0].1.contains("<a:lnR><a:noFill/></a:lnR>"), "{}", g[3][0].1);
+    assert!(!g[4][0].1.contains("<a:lnR"), "covered cell: {}", g[4][0].1);
     for (rr, row) in g.iter().enumerate().take(5).skip(3) {
-        assert!(row[0].1.contains("<a:lnR><a:noFill/></a:lnR>"), "row {rr}: {}", row[0].1);
         assert!(row[1].1.contains("<a:lnL><a:noFill/></a:lnL>"), "row {rr}: {}", row[1].1);
     }
     for rr in [2, 5] {
@@ -412,22 +414,20 @@ fn set_cell_edge_writes_one_side_only() {
     let (r, again) = edit(&out, |t| t.set_cell_edge(0, 0, Edge::Right, &line));
     r.unwrap();
     assert_eq!(part(&again, SLIDE), part(&out, SLIDE));
-    // merged range (3, 0) rowSpan=2: both rows get it, the neighbours do not
+    // merged range (3, 0) rowSpan=2: only the origin gets it (#977), the
+    // covered cell and the neighbours do not
     let (r, out) = edit(&src, |t| t.set_cell_edge(4, 0, Edge::Right, &Line::None));
     r.unwrap();
     let g = grid(&part(&out, SLIDE));
+    assert!(g[3][0].1.contains("<a:lnR><a:noFill/></a:lnR>"), "{}", g[3][0].1);
     for (rr, row) in g.iter().enumerate().take(5).skip(3) {
-        assert!(row[0].1.contains("<a:lnR><a:noFill/></a:lnR>"), "row {rr}: {}", row[0].1);
         assert!(!row[1].1.contains("<a:lnL"), "row {rr}: {}", row[1].1);
     }
-    for rr in [2, 5] {
-        assert!(!g[rr][0].1.contains("<a:lnR>"), "row {rr}");
-    }
-    // locality: cells other than the touched ones are unchanged
+    // locality: cells other than the origin are unchanged
     let before = grid(&part(&src, SLIDE));
     for (rr, row) in g.iter().enumerate() {
         for (cc, cell) in row.iter().enumerate() {
-            if !(3..5).contains(&rr) || cc != 0 {
+            if (rr, cc) != (3, 0) {
                 assert_eq!(cell.1, before[rr][cc].1, "({rr}, {cc})");
             }
         }
@@ -438,6 +438,85 @@ fn set_cell_edge_writes_one_side_only() {
     assert_eq!(out, unchanged(&src));
     let (r, out) = edit(&src, |t| t.set_cell_edge(0, 0, Edge::Top, &Line::Solid { width: -1, color: TableColor::Rgb([0, 0, 0]) }));
     assert_matches!(r, Err(Error::ValueOutOfRange { .. }));
+    assert_eq!(out, unchanged(&src));
+}
+
+/// Issue #977: on a merged range `set_border` and `set_cell_edge` write the
+/// edge on the range's origin, never on a covered cell, as PowerPoint saved
+/// `table_test2.pptx` (e.g. (1, 1) gridSpan=2 carries `a:lnR`, its covered
+/// (1, 2) none; (1, 5)'s `a:lnL` pairs with origin (1, 3), not covered (1, 4)).
+#[test]
+fn merged_borders_go_on_the_origin() {
+    let src = fixture(TT2);
+    // a 2-D range (5, 1)-(6, 2) on top of the fixture's merges
+    let (r, merged) = edit(&src, |t| {
+        t.unmerge(5, 1)?;
+        t.unmerge(6, 1)?;
+        t.merge(5, 1, 6, 2)
+    });
+    r.unwrap();
+    // (4, 2)-(5, 2) rowSpan=2 runs past (2, 3)'s left edge (rows 2-4)
+    let (r, mixed) = edit(&src, |t| {
+        t.unmerge(5, 1)?;
+        t.merge(4, 2, 5, 2)
+    });
+    r.unwrap();
+    let line = Line::Solid { width: 12700, color: TableColor::Rgb([0x11, 0x22, 0x33]) };
+    let ln = |e: &str| format!("<a:{e} w=\"12700\"><a:solidFill><a:srgbClr val=\"112233\"/>");
+    // (case, input, r, c, edge, cells that must get a line)
+    type Lines<'a> = &'a [(usize, usize, &'a str)];
+    type Case<'a> = (&'a str, &'a [u8], usize, usize, Edge, Lines<'a>, Lines<'a>);
+    let cases: [Case; 10] = [
+        // horizontal (1, 3) gridSpan=2, asked on covered (1, 4): origin + (1, 5)
+        ("h border", &src, 1, 4, Edge::Right, &[(1, 3, "lnR"), (1, 5, "lnL")], &[(1, 3, "lnR")]),
+        // horizontal, neighbour is a covered cell: its range's origin (1, 1) gets it
+        ("h neighbour", &src, 1, 3, Edge::Left, &[(1, 3, "lnL"), (1, 1, "lnR")], &[(1, 3, "lnL")]),
+        // vertical (2, 3) rowSpan=3, bottom asked on covered (4, 3); (5, 3)
+        // gridSpan=2 runs past the one-column edge, so it is not paired
+        ("v border", &src, 4, 3, Edge::Bottom, &[(2, 3, "lnB")], &[(2, 3, "lnB")]),
+        // a plain cell whose neighbour range is longer than its edge (PR #986
+        // M1): (3, 3) is covered by (2, 3) rowSpan=3, (2, 1) gridSpan=2 is
+        // above (3, 1); neither origin gets a line
+        ("long right", &src, 3, 2, Edge::Right, &[(3, 2, "lnR")], &[(3, 2, "lnR")]),
+        ("long top", &src, 3, 1, Edge::Top, &[(3, 1, "lnT")], &[(3, 1, "lnT")]),
+        // mixed (PR #986 round 2 m1): (2, 1) and (3, 2) fit the edge and are
+        // paired, (4, 2) runs past it and keeps its line, so row 4 differs
+        ("mixed", &mixed, 3, 3, Edge::Left, &[(2, 3, "lnL"), (2, 1, "lnR"), (3, 2, "lnR")], &[(2, 3, "lnL")]),
+        // same length: (1, 1)-(1, 2) beside (1, 3)-(1, 4), both one row
+        ("same length", &src, 1, 1, Edge::Right, &[(1, 1, "lnR"), (1, 3, "lnL")], &[(1, 1, "lnR")]),
+        // vertical, left: neighbour (2, 2) is covered by (2, 1), (3, 2) and (4, 2) are plain
+        ("v left", &src, 3, 3, Edge::Left, &[(2, 3, "lnL"), (2, 1, "lnR"), (3, 2, "lnR"), (4, 2, "lnR")], &[(2, 3, "lnL")]),
+        // both directions, asked on covered (6, 2)
+        ("2d right", &merged, 6, 2, Edge::Right, &[(5, 1, "lnR"), (5, 3, "lnL"), (6, 3, "lnL")], &[(5, 1, "lnR")]),
+        ("2d top", &merged, 6, 2, Edge::Top, &[(5, 1, "lnT"), (4, 1, "lnB"), (4, 2, "lnB")], &[(5, 1, "lnT")]),
+    ];
+    for (name, input, r, c, edge, border, single) in cases {
+        let before = grid(&part(input, SLIDE));
+        for (set_border, want) in [(true, border), (false, single)] {
+            let (res, out) = edit(input, |t| if set_border { t.set_border(r, c, edge, &line) } else { t.set_cell_edge(r, c, edge, &line) });
+            res.unwrap();
+            let g = grid(&part(&out, SLIDE));
+            for (rr, row) in g.iter().enumerate() {
+                for (cc, cell) in row.iter().enumerate() {
+                    match want.iter().find(|w| (w.0, w.1) == (rr, cc)) {
+                        Some(w) => assert!(cell.1.contains(&ln(w.2)), "{name} {set_border} ({rr}, {cc}): {}", cell.1),
+                        // locality and no line on a covered cell
+                        None => assert_eq!(cell.1, before[rr][cc].1, "{name} {set_border} ({rr}, {cc})"),
+                    }
+                }
+            }
+        }
+    }
+    // refusals leave the package byte-identical, on a merged cell too
+    let bad = Line::Solid { width: -1, color: TableColor::Rgb([0, 0, 0]) };
+    let (r, out) = edit(&src, |t| t.set_border(1, 4, Edge::Right, &bad));
+    assert_matches!(r, Err(Error::ValueOutOfRange { .. }));
+    assert_eq!(out, unchanged(&src));
+    let (r, out) = edit(&src, |t| t.set_cell_edge(4, 3, Edge::Bottom, &bad));
+    assert_matches!(r, Err(Error::ValueOutOfRange { .. }));
+    assert_eq!(out, unchanged(&src));
+    let (r, out) = edit(&src, |t| t.set_border(7, 0, Edge::Bottom, &line));
+    assert_matches!(r, Err(Error::CellNotFound { .. }));
     assert_eq!(out, unchanged(&src));
 }
 
