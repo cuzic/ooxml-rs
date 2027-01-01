@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { Document, DocxJSCompatError, ExternalHyperlink, ImageRun, Packer, Paragraph, TableOfContents, TextRun } from '@ooxml-rs/docx/docxjs';
+import { Bookmark, Document, DocxJSCompatError, ExternalHyperlink, ImageRun, Packer, Paragraph, TableOfContents, TextRun } from '@ooxml-rs/docx/docxjs';
 import { toMedia, toPlan } from '../src/docxjs/normalize.mjs';
 
 const reader = fileURLToPath(new URL('./docxjs-readback.py', import.meta.url));
@@ -124,6 +124,13 @@ test('plan: image inline and media by index; one ImageRun used twice is one medi
   assert.deepEqual(inlines[0], { kind: 'image', media: 0, type: 'png', cx: px(100), cy: px(50) });
   assert.deepEqual(toMedia(doc(shared, new ImageRun(image(GIF)), shared)), Uint8Array.from([...PNG, ...GIF]));
   assert.equal(toPlan(doc(new TextRun('x')), created).media, undefined);
+});
+
+test('an image inside a Bookmark is listed in the media too', () => {
+  const d = new Document({ sections: [{ children: [new Paragraph({ children: [new Bookmark({ id: 'b', children: [new TextRun('t'), new ImageRun(image(PNG))] })] })] }] });
+  const [bookmark] = toPlan(d, created).sections[0].blocks[0].inlines;
+  assert.equal(bookmark.inlines[1].media, 0);
+  assert.deepEqual(toMedia(d), PNG);
 });
 
 test('the bytes are a snapshot taken by the constructor', async () => {
