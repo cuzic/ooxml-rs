@@ -207,5 +207,5 @@ test('M1 of PR #937 round 2: images and tables in headers and footers read back,
   assert.equal(header[2].length, 0);
   assert.deepEqual(first[0], [PNG.length]);
   assert.deepEqual([even[0], even[1]], [[GIF.length], 1]);
-  assert.deepEqual([footer[0], footer[1], footer[2]], [[], 1, [['of 1']]]);
+  assert.deepEqual([footer[0], footer[1], footer[2]], [[], 1, [['of ']]]);
 });

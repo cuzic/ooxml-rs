@@ -1283,3 +1283,13 @@ existing restrictions on formatting a base with several sections or no trailing 
   here; wrap the run in `systemd-run --user --scope` locally if that matters. Other limits: the environment is
   `PATH` and `HOME` only; Python dumps run with a 120 s SIGKILL timeout. CI pins `python-docx==1.2.0` and `lxml==6.1.3`.
 - **Score.** M1: 23 of 43 demos pass (18 fail, 2 refused); all demos 26 of 182. The M1 denominator fell from 51 to 43 (classifier), and the pass count rose from 18 because of the normalization (endnotes, new-headers-in-new-section, multiple-columns, page-sizes, different-width-columns, footnotes); `styles__paragraph-style-with-shading-and-borders` was a pass and is now a fail on the style's shading (`fill` "auto" in ours); `text__languages` now fails on `doc_defaults.pPrDefault` only (the colour case is normalized).
+- **M1 fixes (2027-01-01).** M1: 40 of 43 demos pass (1 fail, 2 refused); all demos 43 of 182. M1 is not complete.
+  Fixed in ours, to match upstream: (A) a table without `width` is `auto` with `w:w="100"` (`table.ts:142`), and an
+  `auto` width keeps its size (`TableWidth::AutoSized`); (B) the strings and `Tab`s of one `TextRun`'s `children` are one
+  run that keeps its `rPr`; (C) a page field is four runs (begin, instruction, separate, end) with no anchor run and no
+  cached result (`Document::replace_run_with_page_field`); (D) a `break` and the text of the same `TextRun` are one run
+  (leading line breaks); (E) `replace_doc_defaults` writes no empty `w:rPr`/`w:pPr` inside `w:rPrDefault`/`w:pPrDefault`.
+  Harness: a bare `w:vMerge` equals `w:vMerge w:val="continue"` and `w:shd` `fill="auto"` equals no fill (spellings, both
+  dumps); the known difference `EMPTY_RUN` (upstream's run with an empty `w:t`, du1/du2 above) is applied to upstream's dump.
+  Left: `fields__sequential-captions` (upstream writes a `SEQ` field as one run holding all four markers and the
+  unquoted identifier; ours writes separate runs and a quoted identifier) and the two ragged-row refusals.
