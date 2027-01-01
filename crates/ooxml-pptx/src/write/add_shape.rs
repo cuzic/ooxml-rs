@@ -185,11 +185,11 @@ impl ShapeMut<'_> {
     /// name and references stay. A shape already in front is left as is.
     ///
     /// Errors (nothing changes): [`Error::UnsupportedContent`] for a shape
-    /// inside a group; `UnresolvedSibling` when an `mc:AlternateContent`
+    /// that is not a direct child of `p:spTree` (a group member); `UnresolvedSibling` when an `mc:AlternateContent`
     /// holding a shape would still follow it (its branches draw above).
     pub fn bring_to_front(&mut self) -> Result<()> {
         let [csld, tree, index] = self.path[..] else {
-            return Err(Error::UnsupportedContent("z-order of a shape inside a group".into()));
+            return Err(Error::UnsupportedContent("z-order of a shape that is not a direct child of p:spTree".into()));
         };
         let later = |doc: &XmlDocument, index: usize| {
             node_at(doc.root(), &[csld, tree]).expect("shape tree exists").children()[index + 1..]

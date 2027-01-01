@@ -469,3 +469,37 @@ fn bring_to_front_refusals_leave_the_package_unchanged() {
     assert_matches!(result, Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_))));
     assert_eq!(deck.to_bytes().unwrap(), unchanged(&input));
 }
+
+#[test]
+fn bring_to_front_moves_pictures_frames_and_groups_with_their_children() {
+    let group = r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="91" name="G"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>"#;
+    let mut deck = synthetic(&format!("{group}{}</p:grpSp>", member_with_effects(92, "")));
+    let pic = deck.next_shape_id(0).unwrap();
+    deck.slide_mut(0).unwrap().add_picture(RECT, &png(2, 3)).unwrap();
+    let frame = deck.next_shape_id(0).unwrap();
+    deck.slide_mut(0).unwrap().add_table(RECT, 2, 3).unwrap();
+    deck.slide_mut(0).unwrap().add_shape(RECT, ShapeTypeValues::Ellipse).unwrap();
+    let before = part(&deck.to_bytes().unwrap(), FIRST_SLIDE);
+    for id in [91, pic, frame] {
+        deck.slide_mut(0).unwrap().shape_mut_by_id(id).unwrap().bring_to_front().unwrap();
+        let slide = deck.slide(0).unwrap();
+        let top: Vec<_> = slide.shapes().into_iter().filter(|s| s.path().as_slice().len() == 3).collect();
+        assert_eq!(top.last().unwrap().id().unwrap(), id);
+    }
+    let slide = deck.slide(0).unwrap();
+    let shapes: Vec<_> = slide.shapes().into_iter().filter(|s| s.path().as_slice().len() == 3).collect();
+    let kinds: Vec<_> = shapes[shapes.len() - 3..].iter().map(|s| s.kind().clone()).collect();
+    assert_eq!(kinds, [ShapeKind::Group, ShapeKind::Picture, ShapeKind::Table]);
+    // Each element moved whole: the same elements, children and ids, in another order.
+    let after = part(&deck.to_bytes().unwrap(), FIRST_SLIDE);
+    let mut a: Vec<char> = after.chars().collect();
+    let mut b: Vec<char> = before.chars().collect();
+    a.sort_unstable();
+    b.sort_unstable();
+    assert_eq!(a, b);
+    assert!(after.contains(&format!("{group}{}</p:grpSp>", member_with_effects(92, ""))), "{after}");
+    assert_eq!(deck.slide(0).unwrap().shape_by_id(92).unwrap().unwrap().name().unwrap(), "M92");
+    let slide = deck.slide(0).unwrap();
+    let rows = slide.shapes().last().unwrap().table().unwrap().rows();
+    assert_eq!((rows.len(), rows[0].len()), (2, 3));
+}

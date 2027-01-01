@@ -2220,8 +2220,12 @@ and the slide number last. Ours cloned the layout's placeholders at `add_slide`,
 stayed behind every object added before it. Now, on a slide whose layout the plan defines (`layout.defined`),
 the wasm builder brings each object that fills a placeholder to the front when it applies it, with the new
 `ShapeMut::bring_to_front` (ADR-0012 note "ADR-0037 M2 z-order unit"); later objects are appended after it,
-so the slide keeps call order. Empty slots are plan objects at the end (note "M2 setup unit"), so they also
-follow upstream. Plan format and JS are unchanged. Slides on a loaded deck's layout keep the clone order:
+so the slide keeps call order. Empty `title` and `body` slots are plan objects at the end (note "M2 setup
+unit", `withPlaceholders` in `index.mjs`), so they also follow upstream. Empty `pic`, `chart`, `tbl` and
+`media` placeholders get no plan object: ours leaves them where `add_slide` cloned them, at the start of
+`p:spTree`, while upstream writes them at the end with the other empty slots (PR #998 round 1 m1). Empty
+placeholders are not drawn in a slide show, so only the stacking order in PowerPoint's editing view differs.
+Follow-up: move unfilled placeholders to the end as well. Plan format and JS are unchanged. Slides on a loaded deck's layout keep the clone order:
 upstream has no counterpart for them, and `addText(…, { placeholder })` there keeps its earlier output.
 
 **Result** (2027-01-01): `demo_table` 35 of 39 (was 32), `demo_master` 3 of 6; M1 10 of 10, all slides
