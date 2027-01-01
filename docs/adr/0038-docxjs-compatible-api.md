@@ -1305,3 +1305,65 @@ existing restrictions on formatting a base with several sections or no trailing 
   form is never ambiguous either. The harness joins the runs and unquotes the instruction of a `SEQ` field only, on
   both sides; every other field and every other instruction is compared as written. Not implemented: a single-run
   mode (it would add an exception to both rules and a second shape for the W2 scanner).
+
+### M1 unit du13 (`Document.load`)
+
+`await Document.load(bytes, options)` (§ 4): `bytes` is a `Uint8Array` or an `ArrayBuffer` (copied once, so a later change to the
+caller's buffer changes neither the digest nor the base). It is installed by the entry that holds the Wasm module
+(`hook.load`); `packages/docx/src/docxjs/index.mjs` alone has no reader and rejects. The compatibility table gains the
+contracts `Document.load` (the twelve options of § 4) and `Document.load.styles` (`paragraphStyles`, `characterStyles`) and a
+`staticMethods` entry (`Document: ["load"]`).
+
+- **Options**: anything outside § 4 is `UNSUPPORTED_OPTION` with its path, before the base is read (`evenAndOddHeaderAndFooters`,
+  `styles.default`, `externalStyles`, `externalNumbering`, `compatibility` and the rest). Document properties are written only
+  when assigned (no "Un-named"; `null` and `""` are not assigned); `creator` and the others go to `props`, and Rust writes
+  `dcterms:modified` = the plan's `created` only then, keeping `dcterms:created`.
+- **Write gates** (`inspect` → `writeGate.errors`, read at `load`): `TrackRevisionsOn` → `TRACK_CHANGES_ON`,
+  `DocumentProtected` → `DOCUMENT_PROTECTED`, `StaleFieldRisk` → `STALE_FIELDS` unless `features.updateFields` is true (then
+  the plan's `settings.updateFields` makes Rust call `enable_update_fields_on_open` before any edit). The opt-in answers only
+  the stale-field gate. The gate is ooxml-docx's `write_gates` (the style operation), so a plan that needs more than that can
+  still be refused later with the same codes (Rust maps the kinds, as `buildError` does for the codes first raised here).
+- **Plan fields** (version 1 stays): `styles.add[].builtin` (a built-in style the base lacks, added with
+  `add_builtin_style`: no `w:customStyle`, latent names allowed); `styles.replace`, `styles.remove` and `styles.docDefaults`
+  on a loaded base are refused (`UnsupportedInUnit`, `/styles/replace` and the like: styles of a loaded base are never
+  replaced), and `builtin` on a blank base is `InvalidPlan`. `settings.evenAndOddHeaders` on a loaded base is refused
+  (`UnsupportedInUnit`; not a load option). A section's `page` is now optional in the plan's own right: in a loaded document JS writes only
+  what the caller gave (`loadPages`), and `Section::format` maps the rest to Keep. A given `width` or `height` takes its
+  partner from the base's last section (`inspect`), else upstream's A4; `orientation` alone keeps the base's dimensions, the
+  longer side first for `landscape`; a partial `margin` is completed from the base's seven values, else upstream's defaults. A base value outside
+  the plan's ranges (`w:w="0"`, a `w:cols` without `w:equalWidth`) is therefore never copied: a load with no section settings
+  succeeds (PR #857 review n2), and tables and images are measured against the given page, else the previous section's,
+  else the base's when it is in range, else A4.
+- **Sections** (`section_tail`, `finish_sections`): a loaded base always takes the section path, so the appended content is
+  always a new section (a break of type `nextPage` before it; `type` given replaces it). The base's last section moves into
+  a break at the end of the base: after its last paragraph when that is a body paragraph that ends no section, else after
+  one empty paragraph written in front of the appended content (the base ends, before its `w:sectPr`, in anything but a paragraph: a table, a block content control, `w:altChunk`,
+  `mc:AlternateContent`; or in a paragraph that already ends a section, holds a complex field or carries a tracked
+  paragraph mark or `w:pPrChange`; or has no paragraph). Which of the two applies is asked of ooxml-docx itself
+  (`Document::body_ends_in_paragraph`, then `insert_section_break` on a scratch copy of the base with one paragraph appended; `UnsupportedContext`,
+  `AlreadySectionEnd`, `InsideField`, `InsideRevision` and `TrackedPropertyChange` mean "carrier"), so a later change in its rules cannot drift. A base with no body-level `w:sectPr` is
+  refused, whatever the plan sets (`NO_SECTION_PROPERTIES`, `/base`; this replaces the m1 behaviour of PR #846 for a
+  loaded base). Restarts, `w:titlePg`, footnote numbering and the header and footer references follow
+  `insert_section_break` (§ 4 rule 3 as written). An appended section that ends in a table, has no children or (the last one)
+  holds no paragraph gets one empty paragraph. `even` headers and footers are refused (`EVEN_HEADERS_OFF`,
+  `/sections/N/headers/even`) unless the base has `w:evenAndOddHeaders`; a kind given creates a new part and reference in the
+  appended section, and the base's section keeps its own.
+- **Styles** (`resolveLoadStyles`, at load): upstream's own ids (`Heading1`–`Heading6`, `Title`, `ListParagraph`, `Strong`,
+  `Caption`, `Bibliography`, the note and TOC ids) resolve by Word's built-in name; a name matching several styles, or a
+  style of the wrong type, is `STYLE_AMBIGUOUS`; any other id resolves by id and is left to Rust when the base lacks it
+  (`UnknownStyle` at the paragraph). A built-in the base lacks (absent or latent only) is added with upstream's definition
+  (`builtins`), `basedOn`/`next`/`link` resolved by name in the base and omitted when they do not resolve; under a fresh id
+  (`Heading11`) when upstream's id is taken by a style of another name, and the references follow. The caller's
+  `paragraphStyles`/`characterStyles` are added (`w:customStyle`); a style whose id or name (ignoring case) the base has is
+  `STYLE_EXISTS` (JS and, as a second line, Rust); `basedOn`/`next`/`link` resolve the same way and an unresolved one is
+  `UNKNOWN_STYLE`; a caller style with an upstream built-in id stands for that id. The hyperlink, note-reference and TOC
+  styles of the base are found by name by ooxml-docx (du10, du11, du12), unchanged.
+- **Ids**: numbering, notes and bookmarks start above the base's (du6, du10, du11); a bookmark name the base has is
+  `BOOKMARK_EXISTS`. The default bullet list is requested only when a paragraph uses `bullet`.
+- **Known differences**: `titlePage: false` writes `<w:titlePg w:val="0"/>` (ooxml-docx's explicit off) instead of removing the
+  element; Word reads both as off. A TOC in a loaded document is written empty (§ 1b); its fields need `updateFields` in a base
+  that has fields.
+- **Tests**: `crates/ooxml-docx-wasm/tests/load.rs` (gates, each section-append shape, restarts, header kinds, the Japanese
+  base, style refusals, ids, properties, span diff, out-of-range base), `packages/docx/test/docxjs-load.test.mjs` (options,
+  gates, style resolution, section fields) and `docxjs-load-e2e.test.mjs` (the real Wasm, python-docx read-back, the
+  refusals with the base unchanged). The Word-made fixture and "Word opens without repair" (c) are owner work.

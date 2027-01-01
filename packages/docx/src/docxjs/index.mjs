@@ -1,4 +1,5 @@
 import { DocxJSCompatError, ENUMS } from './contract.mjs';
+import { hook } from './hook.mjs';
 import {
   bookmark, column, convertInchesToTwip, convertMillimetersToTwip, document, hyperlink, imageRun, noteReferenceRun, pageReference, paragraph, record, sequentialIdentifier,
   story, styleLevel, table, tableCell, tableOfContents, tableRow, textRun,
@@ -75,6 +76,13 @@ export class TableOfContents {
 
 export class Document {
   constructor(input) { record(this, document(input)); }
+
+  // ADR-0038 §4: the extension. Appends `options.sections` to an existing document; a refused option records nothing.
+  static async load(bytes, options) {
+    // this file alone has no way to read a base: the entry that holds the Wasm module installs the reader
+    if (!hook.load) throw new DocxJSCompatError('INVALID_VALUE', 'Document.load', undefined, undefined);
+    return hook.load(Object.create(Document.prototype), bytes, options);
+  }
 }
 
 export class TableCell {

@@ -342,6 +342,8 @@ pub struct Style {
     pub next: Option<String>,
     pub link: Option<String>,
     pub quick_format: Option<bool>,
+    /// ADR-0038 §4 (`Document.load`): a Word built-in style the base lacks, added under its built-in name.
+    pub builtin: Option<bool>,
     pub ui_priority: Option<u32>,
     pub semi_hidden: Option<bool>,
     pub unhide_when_used: Option<bool>,

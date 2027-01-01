@@ -53,6 +53,9 @@ export const CONTRACTS = {
   'Paragraph.bullet': ['level'],
   Document: ['numbering', 'styles', 'sections', 'footnotes', 'endnotes', 'features', 'evenAndOddHeaderAndFooters', 'title', 'subject', 'creator', 'keywords', 'description', 'lastModifiedBy'],
   styles: ['default', 'paragraphStyles', 'characterStyles'],
+  // ADR-0038 §4: the options `Document.load` takes; any other is refused (UNSUPPORTED_OPTION).
+  'Document.load': ['sections', 'styles', 'numbering', 'footnotes', 'endnotes', 'features', 'title', 'subject', 'creator', 'keywords', 'description', 'lastModifiedBy'],
+  'Document.load.styles': ['paragraphStyles', 'characterStyles'],
   'styles.default': ['document', 'title', 'heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'heading6',
     'strong', 'listParagraph', 'caption', 'bibliography', 'hyperlink', 'footnoteReference', 'footnoteText',
     'footnoteTextChar', 'endnoteReference', 'endnoteText', 'endnoteTextChar', 'lineNumber'],

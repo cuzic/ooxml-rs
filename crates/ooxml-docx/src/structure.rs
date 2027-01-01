@@ -1649,6 +1649,18 @@ impl Document {
         Ok(paths)
     }
 
+    /// Does the body end, before its final `w:sectPr`, in a paragraph (range markers aside)? A loader
+    /// that puts a section break into that paragraph keeps everything after it out of the section.
+    /// Anything else (`w:altChunk`, `mc:AlternateContent`, a table, a content control, no body) is false.
+    pub fn body_ends_in_paragraph(&self) -> bool {
+        let root = self.story_root_node(StoryIndex::MAIN);
+        let Some((_, body)) = root.indexed_elements().find(|(_, e)| is::<Body>(e)) else { return false };
+        body.elements()
+            .filter(|e| !is::<SectionProperties>(e) && !(crate::names::ANCHORS.contains(&e.name().local()) || is_w(e, "proofErr")))
+            .last()
+            .is_some_and(is::<P>)
+    }
+
     /// Number of explicit body sections, zero for unsupported nested breaks.
     pub fn section_count(&self) -> usize {
         self.section_paths().map_or(0, |paths| paths.len())
@@ -1863,4 +1875,8 @@ fn bulk_numbered_insert_walks_the_story_a_constant_number_of_times() {
     };
     assert_eq!(walks(10), 1);
     assert_eq!(walks(1000), 1);
+}
+
+fn is_w(e: &RawNode, local: &str) -> bool {
+    e.name().local() == local
 }

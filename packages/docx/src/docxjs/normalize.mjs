@@ -506,7 +506,19 @@ function columns(input, api, prefix) {
   return result;
 }
 
-function sectionProperties(input, api, root) {
+// ADR-0038 §4 rule 3: in a loaded document only what the caller gave goes into the plan; the rest stays the base's
+// (`format_section` Keep). The base's `page` (ooxml-docx-wasm `inspect`) can be outside the plan's ranges, so it is never copied.
+function loadPage(size, m, page, api, root) {
+  const key = root + 'properties.page.';
+  const given = {};
+  for (const k of ['width', 'height']) if (size[k] !== undefined) given[k] = twips(size[k], api, key + 'size.' + k);
+  if (size.orientation != null) given.orientation = enumValue('PageOrientation', size.orientation, api, key + 'size.orientation');
+  const margin = {};
+  for (const k of Object.keys(MARGIN_DEFAULTS)) if (m[k] !== undefined) margin[k] = twips(m[k], api, key + 'margin.' + k, SIGNED_MARGINS.includes(k));
+  return { size: given, margin };
+}
+
+function sectionProperties(input, api, root, load = false) {
   // Upstream defaults apply to `undefined` only (destructuring), so `null` is refused as an object.
   const orEmpty = x => (x === undefined ? {} : x);
   const p = options(api, orEmpty(input), 'section.properties', root + 'properties.');
@@ -514,6 +526,7 @@ function sectionProperties(input, api, root) {
   const size = options(api, orEmpty(page.size), 'section.properties.page.size', root + 'properties.page.size.');
   const m = options(api, orEmpty(page.margin), 'section.properties.page.margin', root + 'properties.page.margin.');
   // section-properties.ts:187-198 (default A4); page-size.ts:122-133 (createPageSize: LANDSCAPE swaps width and height, 128-129)
+  if (load) return loadSection(p, page, size, m, api, root);
   const w = twips(size.width === undefined ? 11906 : size.width, api, root + 'properties.page.size.width');
   const h = twips(size.height === undefined ? 16838 : size.height, api, root + 'properties.page.size.height');
   // m4: a null orientation is not LANDSCAPE upstream (it skips the default, page-size.ts:128), so it is portrait here
@@ -538,6 +551,25 @@ function sectionProperties(input, api, root) {
       unsupported(section.pageNumbers.start >= 0 && section.pageNumbers.start <= 4294967295, api, key + 'start', n.start);
     }
     // the one mapping of number formats is LevelFormat's (its values are the same set)
+    if (n.formatType !== undefined) section.pageNumbers.fmt = enumValue('LevelFormat', n.formatType, api, key + 'formatType');
+  }
+  if (p.column !== undefined) section.columns = columns(p.column, api, root + 'properties.column.');
+  return section;
+}
+
+// The fields of a section other than its page, shared by a new and a loaded document.
+function loadSection(p, page, size, m, api, root) {
+  const section = { given: loadPage(size, m, page, api, root) };
+  if (p.type) section.type = enumValue('SectionType', p.type, api, root + 'properties.type');
+  if (p.titlePage !== undefined) section.titlePage = bool(p.titlePage, api, root + 'properties.titlePage');
+  if (page.pageNumbers !== undefined) {
+    const key = root + 'properties.page.pageNumbers.';
+    const n = options(api, page.pageNumbers, 'section.properties.page.pageNumbers', key);
+    section.pageNumbers = {};
+    if (n.start !== undefined) {
+      section.pageNumbers.start = decimal(n.start, api, key + 'start');
+      unsupported(section.pageNumbers.start >= 0 && section.pageNumbers.start <= 4294967295, api, key + 'start', n.start);
+    }
     if (n.formatType !== undefined) section.pageNumbers.fmt = enumValue('LevelFormat', n.formatType, api, key + 'formatType');
   }
   if (p.column !== undefined) section.columns = columns(p.column, api, root + 'properties.column.');
@@ -646,9 +678,10 @@ export function story(input, api) {
   return { kind: api, blocks: storyBlocks(options(api, input).children, api, 'children') };
 }
 
-export function document(input) {
+export function document(input, load = false) {
   const api = 'Document';
-  const o = options(api, input);
+  // ADR-0038 §4: a loaded document takes only the options of `Document.load`; any other is refused.
+  const o = options(api, input, load ? 'Document.load' : api);
   check(Array.isArray(o.sections), api, 'sections', o.sections);
   if (!o.sections.length) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'sections', o.sections);
   // src/file/file.ts:376-423
@@ -661,7 +694,7 @@ export function document(input) {
       if (!['paragraph', 'toc', 'table'].includes(rec?.kind)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, root + 'children[' + i + ']', child);
       return rec;
     });
-    const section = { ...sectionProperties(s.properties, api, root), blocks };
+    const section = { ...sectionProperties(s.properties, api, root, load), blocks };
     for (const [name, kind] of [['headers', 'Header'], ['footers', 'Footer']]) {
       if (s[name] === undefined) continue;
       const prefix = root + name + '.';
@@ -686,7 +719,9 @@ export function document(input) {
   const props = {};
   // src/file/file.ts:230-232 (`??`, so null is "Un-named" too: m4); core-properties/properties.ts:182-203
   // m1: core-properties/properties.ts:182-203 tests `if (options.creator)` etc., so "" writes no element
+  // ADR-0038 §4: a loaded document's properties are written only when assigned, so there is no "Un-named".
   for (const k of ['creator', 'lastModifiedBy']) {
+    if (load && o[k] == null) continue;
     const v = o[k] == null ? 'Un-named' : text(o[k], api, k);
     if (v !== '') props[k] = v;
   }
@@ -698,6 +733,7 @@ export function document(input) {
   // A note's paragraphs take lists like a body's; its blocks are resolved in place, named by the note's option path.
   const noted = [['footnotes', footnotes], ['endnotes', endnotes]].flatMap(([name, list]) => list.map(n => [name + '.' + n.key + '.children', n.blocks]));
   const lists = resolveLists(o.numbering, [...bodies, ...noted.map(([, blocks]) => blocks)], { paragraph: paragraphProperties, run: runProperties }, [...bodies.map(() => undefined), ...noted.map(([prefix]) => prefix)]);
+  if (load) return { props, lists, updateFields, footnotes, endnotes, ...(o.styles === undefined ? {} : { callerStyles: normalizeLoadStyles(o.styles) }), sections };
   return { props, lists, updateFields, evenAndOddHeaders, footnotes, endnotes, ...(o.styles === undefined ? {} : { styles: normalizeStyles(o.styles) }), sections };
 }
 
@@ -774,7 +810,8 @@ const expand = inlines => inlines.flatMap((i, at) => i.kind === 'breaks'
 
 // The document plan (plan.schema.json). `created` is `YYYY-MM-DDTHH:MM:SSZ`, supplied by the Packer.
 export function toPlan(doc, created, base = null) {
-  const { props, updateFields, evenAndOddHeaders, sections, styles, lists, footnotes, endnotes } = recordOf(doc, 'Document');
+  const { props, updateFields, evenAndOddHeaders, sections, styles, lists, footnotes, endnotes, load } = recordOf(doc, 'Document');
+  if (load) base = { sha256: load.sha256 };
   const noted = [...footnotes, ...endnotes].flatMap(n => n.blocks);
   const storiesOf = s => [s.headers, s.footers].flatMap(group => Object.values(group ?? {}));
   // m2: a copy, so changing the returned plan never changes the record behind the next toPlan
@@ -782,9 +819,12 @@ export function toPlan(doc, created, base = null) {
   const { media, lengths } = mediaOf([...allBlocks(sections), ...noted]);
   const settings = { ...(updateFields ? { updateFields } : {}), ...(evenAndOddHeaders === undefined ? {} : { evenAndOddHeaders }) };
   const planned = sections.map(section => {
-    const { w, margin } = section.page;
+    // a loaded section's `page` holds only what the caller gave; `layout` is what tables and images measure against
+    const { w, margin } = section.layout ?? section.page;
     const available = w - margin.left - margin.right - margin.gutter;
-    const out = { ...section, blocks: resolveBlocks(section.blocks, available, base, media) };
+    // a loaded base's own page can be narrower than its margins; a width is never negative
+    const { layout, ...rest } = section;
+    const out = { ...rest, blocks: resolveBlocks(section.blocks, load ? Math.max(0, available) : available, base, media) };
     for (const name of ['headers', 'footers']) {
       if (!section[name]) continue;
       out[name] = Object.fromEntries(Object.entries(section[name]).map(([key, story]) => [key, { blocks: resolveBlocks(story.blocks, available, null, media) }]));
@@ -793,6 +833,163 @@ export function toPlan(doc, created, base = null) {
   });
   const noteList = list => list.map(n => ({ key: n.key, blocks: resolveBlocks(n.blocks, 0, null, media) }));
   return structuredClone({ version: 1, base, created, props, ...lists, ...(footnotes.length ? { footnotes: noteList(footnotes) } : {}), ...(endnotes.length ? { endnotes: noteList(endnotes) } : {}), ...(lengths.length ? { media: lengths } : {}), ...(Object.keys(settings).length ? { settings } : {}), ...(styles && { styles }), sections: planned });
+}
+
+// ---- Document.load (ADR-0038 §4) -------------------------------------------------------------------------------------
+
+const GATE_CODES = { TrackRevisionsOn: 'TRACK_CHANGES_ON', DocumentProtected: 'DOCUMENT_PROTECTED', StaleFieldRisk: 'STALE_FIELDS' };
+// Ids upstream's own styles refer to that are not in `builtins` (src/file/styles/defaults).
+const BASE_NAMES = { Normal: 'Normal', DefaultParagraphFont: 'Default Paragraph Font', TableNormal: 'Normal Table' };
+const validSize = n => Number.isInteger(n) && n >= 1 && n <= 31680;
+const validMargin = m => m && Object.entries(m).every(([k, v]) => Number.isInteger(v) && Math.abs(v) <= 31680 && (v >= 0 || SIGNED_MARGINS.includes(k)));
+
+// The same blocks with each paragraph style replaced by `fn(id, path)`; an untouched subtree is returned as it is.
+function mapStyles(blocks, path, fn) {
+  let changed = false;
+  const out = blocks.map((b, i) => {
+    const at = path + '[' + i + ']';
+    if (b.kind === 'paragraph' && b.style) {
+      const style = fn(b.style, at + '.style');
+      if (style === b.style) return b;
+      changed = true;
+      return { ...b, style };
+    }
+    if (b.kind !== 'table') return b;
+    let touched = false;
+    const rows = b.rows.map((row, r) => {
+      let rowTouched = false;
+      const cells = row.cells.map((cell, c) => {
+        const inner = mapStyles(cell.blocks, at + '.rows[' + r + '].cells[' + c + '].children', fn);
+        if (inner === cell.blocks) return cell;
+        rowTouched = true;
+        return { ...cell, blocks: inner };
+      });
+      touched ||= rowTouched;
+      return rowTouched ? { ...row, cells } : row;
+    });
+    if (!touched) return b;
+    changed = true;
+    return { ...b, rows };
+  });
+  return changed ? out : blocks;
+}
+
+// §4 "Styles": upstream's built-in ids resolve by Word's built-in name, any other id by id; the caller's own styles are
+// added; a built-in the base lacks is added with upstream's definition. Returns the plan's `styles` and the blocks it applies to.
+function resolveLoadStyles(rec, info, api) {
+  const base = info.styles;
+  const byName = name => base.filter(s => s.name != null && foldName(s.name) === foldName(name));
+  const byId = id => base.filter(s => foldName(s.id) === foldName(id));
+  const callers = new Map((rec.callerStyles ?? []).map(entry => [entry.value.id, entry]));
+  for (const { path, value } of callers.values()) {
+    if (byId(value.id).length || byName(value.name).length) throw new DocxJSCompatError('STYLE_EXISTS', api, path, value.id);
+  }
+  const defs = builtins(200);
+  const taken = new Set([...base.map(s => foldName(s.id)), ...[...callers.keys()].map(foldName)]);
+  const added = new Map();
+  const ambiguous = (path, id) => new DocxJSCompatError('STYLE_AMBIGUOUS', api, path, id);
+  // A reference from a style: by name for a built-in id, else by id. `strict` (a caller's style) refuses what does not resolve.
+  const refer = (id, path, strict) => {
+    if (callers.has(id)) return id;
+    const name = BASE_NAMES[id] ?? (Object.hasOwn(defs, id) ? defs[id].name : undefined);
+    const found = name === undefined ? byId(id).filter(s => s.id === id) : byName(name);
+    if (found.length > 1) throw ambiguous(path, id);
+    if (found.length === 1) return found[0].id;
+    if (strict) throw new DocxJSCompatError('UNKNOWN_STYLE', api, path, id);
+    return undefined;
+  };
+  const define = (upstream, id) => {
+    const { basedOn, next, link, ...def } = defs[upstream];
+    const path = 'styles.default.' + upstream;
+    const entry = { ...def, id };
+    for (const [key, ref] of [['basedOn', basedOn], ['next', next], ['link', link]]) {
+      const to = ref && refer(ref, path + '.' + key, false);
+      if (to) entry[key] = to;
+    }
+    return { ...styleEntry(id, entry, path), builtin: true };
+  };
+  const resolve = (id, path) => {
+    if (callers.has(id) || !Object.hasOwn(defs, id)) return id;
+    const def = defs[id];
+    const found = byName(def.name);
+    if (found.length > 1 || (found.length === 1 && found[0].type !== 'paragraph') || def.type !== 'paragraph') throw ambiguous(path, id);
+    if (found.length === 1) return found[0].id;
+    if (!added.has(id)) {
+      let fresh = id;
+      for (let k = 1; taken.has(foldName(fresh)); k++) fresh = id + k;
+      taken.add(foldName(fresh));
+      added.set(id, fresh);
+    }
+    return added.get(id);
+  };
+  const sections = rec.sections.map((section, n) => {
+    const root = 'sections[' + n + '].';
+    const out = { ...section, blocks: mapStyles(section.blocks, root + 'children', resolve) };
+    for (const name of ['headers', 'footers']) {
+      if (!section[name]) continue;
+      out[name] = Object.fromEntries(Object.entries(section[name]).map(([key, story]) =>
+        [key, { blocks: mapStyles(story.blocks, root + name + '.' + key + '.children', resolve) }]));
+    }
+    return out;
+  });
+  const notes = (list, name) => list.map(note => ({ ...note, blocks: mapStyles(note.blocks, name + '.' + note.key + '.children', resolve) }));
+  const footnotes = notes(rec.footnotes, 'footnotes');
+  const endnotes = notes(rec.endnotes, 'endnotes');
+  const add = [...added].map(([upstream, id]) => define(upstream, id));
+  for (const { path, value } of callers.values()) {
+    const entry = { ...value };
+    for (const key of ['basedOn', 'next', 'link']) if (entry[key] !== undefined) entry[key] = refer(entry[key], path + '.' + key, true);
+    add.push(entry);
+  }
+  return { sections, footnotes, endnotes, styles: add.length ? { add } : undefined };
+}
+
+// §4 rule 3: what each appended section writes. An omitted field is not written, so the base's stays; the page a table
+// or image measures against is the given one, else the previous section's (the base's, for the first).
+function loadPages(sections, info) {
+  const at = info.section?.page ?? {};
+  let layout = {
+    w: validSize(at.w) ? at.w : 11906, h: validSize(at.h) ? at.h : 16838,
+    margin: validMargin(at.margin) ? at.margin : MARGIN_DEFAULTS,
+  };
+  return sections.map(({ given, ...section }) => {
+    const { size, margin } = given;
+    const page = {};
+    let { w, h } = layout;
+    if (size.width !== undefined || size.height !== undefined || size.orientation !== undefined) {
+      if (size.width === undefined && size.height === undefined) {
+        // orientation alone: the base's own dimensions, in the orientation asked
+        [w, h] = size.orientation === 'landscape' ? [Math.max(w, h), Math.min(w, h)] : [Math.min(w, h), Math.max(w, h)];
+      } else {
+        // page-size.ts:128-129: LANDSCAPE swaps the width and height in effect
+        w = size.width ?? w;
+        h = size.height ?? h;
+        if (size.orientation === 'landscape') [w, h] = [h, w];
+      }
+      Object.assign(page, { w, h }, size.orientation === undefined ? {} : { orient: size.orientation });
+    }
+    let m = layout.margin;
+    if (Object.keys(margin).length) page.margin = m = { ...m, ...margin };
+    layout = { w, h, margin: m };
+    return { ...section, ...(Object.keys(page).length ? { page } : {}), layout };
+  });
+}
+
+/**
+ * `Document.load`'s record for `object` (ADR-0038 §4): the options are checked first (nothing is recorded when one is
+ * refused), then the base's write gate, then its styles against the caller's. `inspect` is ooxml-docx-wasm's.
+ */
+export function loadedDocument(object, bytes, input, inspect) {
+  const api = 'Document.load';
+  const rec = document(input, true);
+  const info = inspect(bytes);
+  for (const gate of info.writeGate.errors) {
+    if (gate.code === 'StaleFieldRisk' && rec.updateFields) continue;
+    throw new DocxJSCompatError(GATE_CODES[gate.code] ?? gate.code, api, 'base', gate.message);
+  }
+  const { sections, footnotes, endnotes, styles } = resolveLoadStyles(rec, info, api);
+  const { callerStyles, ...rest } = rec;
+  return record(object, { ...rest, sections: loadPages(sections, info), footnotes, endnotes, ...(styles && { styles }), load: { bytes, sha256: info.sha256 } });
 }
 
 // Body blocks, then the blocks of the headers and footers, of every section.
@@ -884,6 +1081,51 @@ function styleFormats(o, path) {
   return result;
 }
 
+function styleEntry(id, style, path) {
+  const api = 'Document';
+  check(typeof id === 'string' && id.trim(), api, path + '.id', id);
+  const { run, paragraph, ...entry } = style;
+  if (!entry.name) entry.name = id;
+  for (const k of ['name', 'basedOn', 'next', 'link']) text(entry[k], api, path + '.' + k);
+  // src/file/styles/style/style.ts:171-183. Empty overrides clear inherited references.
+  if (!entry.basedOn || entry.basedOn === id) delete entry.basedOn;
+  if (!entry.next) delete entry.next;
+  if (!entry.link) delete entry.link;
+  if (entry.quickFormat !== undefined) bool(entry.quickFormat, api, path + '.quickFormat');
+  return { ...entry, id, ...styleFormats({ run, paragraph }, path) };
+}
+
+const foldName = s => Array.from(s, c => c.toLowerCase()).join('');
+
+// ADR-0038 §4: the caller's own styles of a loaded document. `default` (the built-ins' definitions) is not a load option:
+// a loaded base keeps its own. A later definition with the same id replaces an earlier one (file.ts:297-319).
+function normalizeLoadStyles(input) {
+  const api = 'Document';
+  const o = options(api, input, 'Document.load.styles', 'styles.');
+  if (!Object.keys(o).length) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'styles', input);
+  const entries = new Map();
+  for (const type of ['paragraph', 'character']) {
+    const key = type + 'Styles';
+    if (o[key] === undefined) continue;
+    check(Array.isArray(o[key]), api, 'styles.' + key, o[key]);
+    for (const [i, item] of o[key].entries()) {
+      const path = 'styles.' + key + '[' + i + ']';
+      const style = options(api, item, 'styles.' + key, path + '.');
+      // src/file/styles/style/character-style.ts:67-76
+      const value = styleEntry(style.id, { type, ...(type === 'character' && { uiPriority: 99, unhideWhenUsed: true }), ...style }, path);
+      entries.delete(style.id);
+      entries.set(style.id, { path, value });
+    }
+  }
+  const names = new Set();
+  for (const { path, value } of entries.values()) {
+    const name = foldName(value.name);
+    if (names.has(name)) throw new DocxJSCompatError('DUPLICATE_STYLE_NAME', api, path + '.name', value.name);
+    names.add(name);
+  }
+  return [...entries.values()];
+}
+
 function normalizeStyles(input) {
   const api = 'Document';
   const o = options(api, input, 'styles', 'styles.');
@@ -901,17 +1143,8 @@ function normalizeStyles(input) {
   const changed = new Map();
   // src/file/file.ts:297-324, styles/styles.ts:143-204. Last id wins before comparing names.
   function put(id, style, path) {
-    check(typeof id === 'string' && id.trim(), api, path + '.id', id);
-    const { run, paragraph, ...entry } = style;
-    if (!entry.name) entry.name = id;
-    for (const k of ['name', 'basedOn', 'next', 'link']) text(entry[k], api, path + '.' + k);
-    // src/file/styles/style/style.ts:171-183. Empty overrides clear inherited references.
-    if (!entry.basedOn || entry.basedOn === id) delete entry.basedOn;
-    if (!entry.next) delete entry.next;
-    if (!entry.link) delete entry.link;
-    if (entry.quickFormat !== undefined) bool(entry.quickFormat, api, path + '.quickFormat');
     changed.delete(id);
-    changed.set(id, { path, value: { ...entry, id, ...styleFormats({ run, paragraph }, path) } });
+    changed.set(id, { path, value: styleEntry(id, style, path) });
   }
   for (const [id, style] of Object.entries(built)) {
     const key = id[0].toLowerCase() + id.slice(1);

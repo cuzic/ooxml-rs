@@ -298,7 +298,8 @@ fn later_unit_payloads_are_unsupported_not_malformed() {
 }
 
 #[test]
-fn section_settings_on_a_multi_section_base_are_refused_without_change() {
+fn section_settings_on_a_multi_section_base_reach_only_the_appended_section() {
+    // du13 (ADR-0038 §4): the base's last section is kept in a break and the settings apply to the appended one.
     use std::io::Write;
     let mut src = zip::ZipArchive::new(std::io::Cursor::new(BLANK)).unwrap();
     let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -318,8 +319,10 @@ fn section_settings_on_a_multi_section_base_are_refused_without_change() {
     let base = out.finish().unwrap().into_inner();
     let sha = inspect(&base).unwrap().sha256;
     let mut plan = json!({"version":1,"base":{"sha256":sha},"created":CREATED,"sections":[{"titlePage":true,"blocks":[]}]});
-    let e = build(Some(&base), &plan.to_string()).unwrap_err();
-    assert_eq!((e.code, e.path.as_str()), ("UnsupportedInUnit", "/sections/0"));
+    let out = build(Some(&base), &plan.to_string()).unwrap();
+    let body = body(&out);
+    assert_eq!(body.matches("<w:titlePg/>").count(), 1, "{body}");
+    assert!(body.rfind("<w:titlePg/>").unwrap() > body.find("<w:sectPr>").map_or(0, |i| body[i..].find("</w:sectPr>").unwrap() + i), "{body}");
     plan["sections"][0] = json!({"blocks":[]});
     assert!(build(Some(&base), &plan.to_string()).is_ok());
 }
@@ -357,7 +360,7 @@ fn inspect_counts_footnotes_once_per_note_and_ignores_separators() {
 }
 
 #[test]
-fn section_settings_without_a_trailing_body_section_are_refused_without_change() {
+fn a_base_without_a_trailing_body_section_is_refused_without_change() {
     // The body-level w:sectPr replaced by a paragraph-level one: section_count()
     // is still 1, yet no trailing body section exists to apply settings to.
     let base = rewritten(|name, text| {
@@ -374,15 +377,17 @@ fn section_settings_without_a_trailing_body_section_are_refused_without_change()
     let before = base.clone();
     let mut plan = json!({"version":1,"base":{"sha256":sha},"created":CREATED,"sections":[{"titlePage":true,"blocks":[]}]});
     let e = build(Some(&base), &plan.to_string()).unwrap_err();
-    assert_eq!((e.code, e.path.as_str()), ("UnsupportedInUnit", "/sections/0"));
+    assert_eq!((e.code, e.path.as_str()), ("NO_SECTION_PROPERTIES", "/base"));
     assert_eq!(base, before, "the base is untouched");
+    // du13 (ADR-0038 §4): the section is kept whatever the plan sets, so a plan without settings is refused too
     plan["sections"][0] = json!({"blocks":[]});
-    assert!(build(Some(&base), &plan.to_string()).is_ok());
+    let e = build(Some(&base), &plan.to_string()).unwrap_err();
+    assert_eq!((e.code, e.path.as_str()), ("NO_SECTION_PROPERTIES", "/base"));
 }
 
 #[test]
-fn a_plan_without_section_settings_needs_no_section_properties() {
-    // m1 (PR #846): a base whose body has no w:sectPr at all still takes content.
+fn a_base_without_section_properties_is_refused_even_without_section_settings() {
+    // ADR-0038 §4 (du13) replaces m1 of PR #846: without a body-level w:sectPr the last section cannot be kept.
     let base = rewritten(|name, text| {
         if name != "word/document.xml" {
             return text;
@@ -396,7 +401,8 @@ fn a_plan_without_section_settings_needs_no_section_properties() {
     let sha = inspect(&base).unwrap().sha256;
     let plan = json!({"version":1,"base":{"sha256":sha},"created":CREATED,
         "sections":[{"blocks":[para(json!({}), json!([run("x", json!({}))]))]}]});
-    assert!(build(Some(&base), &plan.to_string()).is_ok());
+    let e = build(Some(&base), &plan.to_string()).unwrap_err();
+    assert_eq!((e.code, e.path.as_str()), ("NO_SECTION_PROPERTIES", "/base"));
 }
 
 #[test]
@@ -475,14 +481,15 @@ fn style_plan_resolves_forward_links_and_preserves_default_marks() {
 fn invalid_style_operations_return_no_bytes_and_load_is_gated() {
     let base = make(&empty());
     let before = base.clone();
-    for (styles, code, path) in [
-        (json!({"remove":["Normal"]}), "InvalidPlan", "/styles/remove/0"),
-        (json!({"remove":["TOC1"]}), "InvalidPlan", "/styles/remove/0"),
-        (json!({"remove":["TOC1","TOC1"],"add":[{"id":"E","name":"toc 1","type":"paragraph"}]}), "InvalidPlan", "/styles/remove/1"),
-        (json!({"add":[{"id":"A","name":"normal","type":"paragraph"}]}), "DUPLICATE_STYLE_NAME", "/styles/add/0/name"),
-        (json!({"add":[{"id":"A","name":"A","type":"paragraph","basedOn":"Missing"}]}), "UnknownStyle", "/styles/add/0"),
-        (json!({"docDefaults":{"rPr":{"color":"xxx"}}}), "InvalidPlan", "/styles/docDefaults/rPr/color"),
-        (json!({"add":[{"id":"A","name":"A","type":"paragraph"},{"id":"A","name":"B","type":"paragraph"}]}), "InvalidPlan", "/styles/add/1/id"),
+    // (styles, blank code and path, loaded code and path): du13 lets a loaded base take additions only
+    for (styles, code, path, loaded) in [
+        (json!({"remove":["Normal"]}), "InvalidPlan", "/styles/remove/0", ("UnsupportedInUnit", "/styles/remove")),
+        (json!({"remove":["TOC1"]}), "InvalidPlan", "/styles/remove/0", ("UnsupportedInUnit", "/styles/remove")),
+        (json!({"remove":["TOC1","TOC1"],"add":[{"id":"E","name":"toc 1","type":"paragraph"}]}), "InvalidPlan", "/styles/remove/1", ("UnsupportedInUnit", "/styles/remove")),
+        (json!({"add":[{"id":"A","name":"normal","type":"paragraph"}]}), "DUPLICATE_STYLE_NAME", "/styles/add/0/name", ("STYLE_EXISTS", "/styles/add/0")),
+        (json!({"add":[{"id":"A","name":"A","type":"paragraph","basedOn":"Missing"}]}), "UnknownStyle", "/styles/add/0", ("UNKNOWN_STYLE", "/styles/add/0")),
+        (json!({"docDefaults":{"rPr":{"color":"xxx"}}}), "InvalidPlan", "/styles/docDefaults/rPr/color", ("UnsupportedInUnit", "/styles/docDefaults")),
+        (json!({"add":[{"id":"A","name":"A","type":"paragraph"},{"id":"A","name":"B","type":"paragraph"}]}), "InvalidPlan", "/styles/add/1/id", ("InvalidPlan", "/styles/add/1/id")),
     ] {
         let mut p = empty();
         p["styles"] = styles;
@@ -490,7 +497,7 @@ fn invalid_style_operations_return_no_bytes_and_load_is_gated() {
         assert_eq!((e.code, e.path.as_str()), (code, path));
         p["base"] = json!({"sha256": inspect(&base).unwrap().sha256});
         let e = build(Some(&base), &p.to_string()).expect_err("loaded refusal");
-        assert_eq!((e.code, e.path.as_str()), ("UnsupportedInUnit", "/styles"));
+        assert_eq!((e.code, e.path.as_str()), loaded);
         assert_eq!(before, base);
     }
 }
