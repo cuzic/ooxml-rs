@@ -86,8 +86,8 @@ fn check_stamp(stamp: Option<&str>, head: &str, dirty_now: bool, files: &[(&str,
     Ok(commit.to_owned())
 }
 
-/// ADR-0037 § "Running a demo": the M1 demo modules.
-const PPTXGENJS_MODULES: &[&str] = &["demo_text", "demo_shape", "demo_image"];
+/// ADR-0037 § "Running a demo": the M1 demo modules and the M2 ones (criterion 9).
+const PPTXGENJS_MODULES: &[&str] = &["demo_text", "demo_shape", "demo_image", "demo_master", "demo_table"];
 
 /// Runs the bundle. Returns `Ok(false)` when any format failed.
 pub fn run(root: &Path, out: &Path) -> Res<bool> {
@@ -253,7 +253,7 @@ fn index(root: &Path, out: &Path, outcomes: &[Outcome], pptxgenjs: &Outcome) -> 
         Outcome::Failed(why) => format!("**failed**: {why}"),
     };
     let link = if matches!(pptxgenjs, Outcome::Written) { "[`pptx/pptxgenjs/CHECKLIST.md`](pptx/pptxgenjs/CHECKLIST.md)" } else { "—" };
-    writeln!(md, "| pptx/pptxgenjs (ADR-0037 M1 demos, ours and upstream PptxGenJS, via node) | PowerPoint | {status} | {link} |")?;
+    writeln!(md, "| pptx/pptxgenjs (ADR-0037 M1 and M2 demos, ours and upstream PptxGenJS, via node) | PowerPoint | {status} | {link} |")?;
     writeln!(
         md,
         "\nTo regenerate one format alone: `cargo run -p <package> --example <example> -- <dir>`. \

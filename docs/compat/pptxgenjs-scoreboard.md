@@ -7,13 +7,14 @@ Each vendored demo module (`packages/pptx/test/pptxgenjs/upstream/`) runs on Ppt
 refused nothing and the dumps are equal. A slide is M1 when every API and option it used is M1 in
 `pptxgenjs-option-contracts.mjs` (`milestones`), M2 when it also uses an M2 one; the denominator is every slide of
 every module. A slide ours refuses passes only when its golden (`golden/refusals/<module>/<slide>.json`) expects exactly
-those refusals (ADR-0037 criterion 5).
+those refusals (ADR-0037 criterion 5). A slide with a golden dump (`golden/dumps/<module>/<slide>.json`) is compared
+with that dump exactly instead of with upstream.
 
-M1: 10 of 10 M1 slides pass. All slides: 48 of 81 pass.
+M1: 10 of 10 M1 slides pass. All slides: 53 of 81 pass.
 
-M2: 38 of 40 M2 slides pass.
+M2: 40 of 40 M2 slides pass.
 
-Cases compared with upstream: 345 of 356 M1 cases pass. Cases where ours refuses the call: 489 of 489 refused as expected (upstream accepts 394 of them silently). 1469 cases in all; § "Our own cases".
+Cases compared with upstream: 346 of 356 M1 cases pass. Cases where ours refuses the call: 489 of 489 refused as expected (upstream accepts 394 of them silently). 1469 cases in all; § "Our own cases".
 
 M2 cases compared with upstream: 397 of 414 M2 cases pass. M2 cases where ours refuses the call: 197 of 197 refused as expected (upstream accepts 154 of them silently).
 
@@ -26,8 +27,8 @@ The rendering comparison (ADR-0037 criterion 6) has not run yet: no rendering jo
 | `demo_text` | 6 | 5 | 0 | 5 | 5 | 0 | not run |
 | `demo_shape` | 2 | 0 | 0 | 0 | 0 | 0 | not run |
 | `demo_image` | 5 | 5 | 0 | 5 | 5 | 0 | not run |
-| `demo_master` | 6 | 0 | 3 | 3 | 0 | 3 | not run |
-| `demo_table` | 39 | 0 | 37 | 35 | 0 | 35 | not run |
+| `demo_master` | 6 | 0 | 3 | 4 | 0 | 3 | not run |
+| `demo_table` | 39 | 0 | 37 | 39 | 0 | 37 | not run |
 | `demo_chart` | 21 | 0 | 0 | 0 | 0 | 0 | not run |
 | `demo_media` | 2 | 0 | 0 | 0 | 0 | 0 | not run |
 
@@ -53,14 +54,14 @@ Milestone `—` means the slide uses something outside the contract (listed).
 | `demo_image` | 5 | M1 | pass |  |  |
 | `demo_master` | 1 | M2 | pass |  | `pres.addSlide.defined.masterName`, `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title` |
 | `demo_master` | 2 | M2 | pass |  | `pres.addSlide.defined.masterName`, `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title` |
-| `demo_master` | 3 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.text[0].options.valign | `runOptions.valign` |
+| `demo_master` | 3 | — | pass | refused as its golden expects | `runOptions.valign` |
 | `demo_master` | 4 | — | fail | refused: UNSUPPORTED_OPTION at slide.addImage.placeholder | `slide.addImage.placeholder` |
 | `demo_master` | 5 | — | fail | refused: UNSUPPORTED_API at slide.addChart | `pres.charts`, `slide.addChart` |
 | `demo_master` | 6 | M2 | pass |  | `pres.addSlide.defined.masterName`, `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title` |
 | `demo_table` | 1 | M2 | pass |  | `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.align`, `slide.addTable.border`, `slide.addTable.color`, `slide.addTable.fill`, `slide.addTable.fontSize`, `slide.addTable.rowH`, `slide.addTable.valign`, `slide.addTable.w`, `slide.addTable:rows`, `tableCellOptions.bold`, `tableCellOptions.fill`, `tableCellOptions.fontFace`, `tableCellOptions.fontSize`, `tableCellOptions.hyperlink`, `tableCellOptions.underline`, `tableCellOptions.valign`, `tableFill.color` |
 | `demo_table` | 2 | M2 | pass |  | `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.align`, `slide.addTable.border`, `slide.addTable.color`, `slide.addTable.fill`, `slide.addTable.fontFace`, `slide.addTable.fontSize`, `slide.addTable.h`, `slide.addTable.margin`, `slide.addTable.valign`, `slide.addTable.w`, `slide.addTable:rows`, `tableCell:string`, `tableCellOptions.colspan`, `tableCellOptions.fill`, `tableCellOptions.rowspan`, `tableFill.color`, `tableFill.transparency` |
 | `demo_table` | 3 | M2 | pass |  | `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.align`, `slide.addTable.border`, `slide.addTable.fontSize`, `slide.addTable.h`, `slide.addTable.margin`, `slide.addTable.valign`, `slide.addTable.w`, `slide.addTable:rows`, `tableCell:string`, `tableCellOptions.colspan`, `tableCellOptions.fill`, `tableCellOptions.rowspan`, `tableFill.color` |
-| `demo_table` | 4 | M2 | fail | differs (2 fields) | `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.align`, `slide.addTable.border`, `slide.addTable.color`, `slide.addTable.fill`, `slide.addTable.fontSize`, `slide.addTable.margin`, `slide.addTable.rowH`, `slide.addTable.valign`, `slide.addTable.w`, `slide.addTable:rows`, `tableBorder.type`, `tableCell:string`, `tableCellOptions.hyperlink`, `tableFill.color` |
+| `demo_table` | 4 | M2 | pass | equals its golden dump | `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.align`, `slide.addTable.border`, `slide.addTable.color`, `slide.addTable.fill`, `slide.addTable.fontSize`, `slide.addTable.margin`, `slide.addTable.rowH`, `slide.addTable.valign`, `slide.addTable.w`, `slide.addTable:rows`, `tableBorder.type`, `tableCell:string`, `tableCellOptions.hyperlink`, `tableFill.color` |
 | `demo_table` | 5 | M2 | pass |  | `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.align`, `slide.addTable.border`, `slide.addTable.fill`, `slide.addTable.h`, `slide.addTable.valign`, `tableCell.text:runs`, `tableCellOptions.fill`, `tableCellOptions.fontFace`, `tableFill.color`, `tableRun.align`, `tableRun.breakLine`, `tableRun.color`, `tableRun.fontSize` |
 | `demo_table` | 6 | M2 | pass |  | `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.border`, `slide.addTable.fill`, `slide.addTable.fontSize`, `slide.addTable.h`, `slide.addTable.valign`, `slide.addTable.w`, `tableCell.text:runs`, `tableCellOptions.valign`, `tableFill.color`, `tableRun.align`, `tableRun.breakLine`, `tableRun.bullet`, `tableRun.color`, `tableRun.fontFace`, `tableRun.fontSize`, `tableRun.hyperlink` |
 | `demo_table` | 7 | M2 | pass |  | `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.autoPage`, `slide.addTable.border`, `slide.addTable.margin`, `slide.addTable:rows`, `tableCell:string`, `tableCellOptions.fill`, `tableCellOptions.valign` |
@@ -76,11 +77,11 @@ Milestone `—` means the slide uses something outside the contract (listed).
 | `demo_table` | 11 | M2 | pass |  | `pres.addSlide.defined.masterName`, `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.autoPage`, `slide.addTable.border`, `slide.addTable.fontFace`, `slide.addTable.margin`, `slide.addTable.verbose`, `slide.addTable:rows`, `tableCell:string`, `tableCellOptions.fill`, `tableCellOptions.valign` |
 | `demo_table` | 11.1 | M2 | pass |  | `pres.addSlide.defined.masterName`, `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.autoPage`, `slide.addTable.border`, `slide.addTable.fontFace`, `slide.addTable.margin`, `slide.addTable.verbose`, `slide.addTable:rows`, `tableCell:string`, `tableCellOptions.fill`, `tableCellOptions.valign` |
 | `demo_table` | 11.2 | M2 | pass |  | `pres.addSlide.defined.masterName`, `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.autoPage`, `slide.addTable.border`, `slide.addTable.fontFace`, `slide.addTable.margin`, `slide.addTable.verbose`, `slide.addTable:rows`, `tableCell:string`, `tableCellOptions.fill`, `tableCellOptions.valign` |
-| `demo_table` | 12 | M2 | fail | differs (6 fields) | `pres.addSlide.defined.masterName`, `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.autoPage`, `slide.addTable.autoPageCharWeight`, `slide.addTable.autoPageSlideStartY`, `slide.addTable.border`, `slide.addTable.margin`, `slide.addTable.verbose`, `slide.addTable:rows`, `tableCell:string`, `tableCellOptions.fill`, `tableCellOptions.valign` |
+| `demo_table` | 12 | M2 | pass | equals its golden dump | `pres.addSlide.defined.masterName`, `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.autoPage`, `slide.addTable.autoPageCharWeight`, `slide.addTable.autoPageSlideStartY`, `slide.addTable.border`, `slide.addTable.margin`, `slide.addTable.verbose`, `slide.addTable:rows`, `tableCell:string`, `tableCellOptions.fill`, `tableCellOptions.valign` |
 | `demo_table` | 12.1 | M2 | pass |  | `pres.addSlide.defined.masterName`, `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.autoPage`, `slide.addTable.autoPageCharWeight`, `slide.addTable.autoPageSlideStartY`, `slide.addTable.border`, `slide.addTable.margin`, `slide.addTable.verbose`, `slide.addTable:rows`, `tableCell:string`, `tableCellOptions.fill`, `tableCellOptions.valign` |
 | `demo_table` | 12.2 | M2 | pass |  | `pres.addSlide.defined.masterName`, `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.autoPage`, `slide.addTable.autoPageCharWeight`, `slide.addTable.autoPageSlideStartY`, `slide.addTable.border`, `slide.addTable.margin`, `slide.addTable.verbose`, `slide.addTable:rows`, `tableCell:string`, `tableCellOptions.fill`, `tableCellOptions.valign` |
-| `demo_table` | 13 | — | fail | refused: UNSUPPORTED_OPTION at slide.addTable.rows[0][0].options.colW | `tableCellOptions.colW` |
-| `demo_table` | 13.1 | — | fail | refused: UNSUPPORTED_OPTION at slide.addTable.rows[0][0].options.colW | `tableCellOptions.colW` |
+| `demo_table` | 13 | — | pass | refused as its golden expects | `tableCellOptions.colW` |
+| `demo_table` | 13.1 | — | pass | refused as its golden expects | `tableCellOptions.colW` |
 | `demo_table` | 14 | M2 | pass |  | `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.autoPage`, `slide.addTable.autoPageLineWeight`, `slide.addTable.border`, `slide.addTable.margin`, `slide.addTable.w`, `slide.addTable:rows`, `tableCell:string` |
 | `demo_table` | 14.1 | M2 | pass |  | `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.autoPage`, `slide.addTable.autoPageLineWeight`, `slide.addTable.border`, `slide.addTable.margin`, `slide.addTable.w`, `slide.addTable:rows`, `tableCell:string` |
 | `demo_table` | 14.2 | M2 | pass |  | `pres.defineSlideMaster`, `pres.defineSlideMaster.background`, `pres.defineSlideMaster.margin`, `pres.defineSlideMaster.object.image`, `pres.defineSlideMaster.object.placeholder`, `pres.defineSlideMaster.object.rect`, `pres.defineSlideMaster.object.text`, `pres.defineSlideMaster.objects`, `pres.defineSlideMaster.slideNumber`, `pres.defineSlideMaster.title`, `slide.addTable.autoPage`, `slide.addTable.autoPageLineWeight`, `slide.addTable.border`, `slide.addTable.margin`, `slide.addTable.w`, `slide.addTable:rows`, `tableCell:string` |
@@ -122,16 +123,6 @@ Milestone `—` means the slide uses something outside the contract (listed).
 
 ## Differences of failing M1 and M2 slides
 
-### demo_table 4
-
-- `slides.*.shapes.*.rect.y: 5577840 != 640080`
-- `slides.*.shapes.*.rect.y: 5577840 != 3566160`
-
-### demo_table 12
-
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.font: {"latin":"Arial","eastAsian":"Arial","cs":"Arial"} != null` (3×)
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara.font: {"latin":"Arial","eastAsian":"Arial","cs":"Arial"} != null` (3×)
-
 ## Our own cases
 
 ADR-0037 § Conformance "Inputs" (m5): `packages/pptx/test/pptxgenjs/cases/index.mjs` generates one case per M1 option of
@@ -149,7 +140,7 @@ M2: expected refusals 197 of 197 pass. Upstream accepts 154 of them silently, wa
 | Deck | Cases | M1 cases | Pass (M1) | M2 cases | Pass (M2) | Expected refusals (pass) |
 | --- | --- | --- | --- | --- | --- | --- |
 | `case_slide.addText` | 159 | 157 | 157 | 0 | 0 | 116 (116) |
-| `case_defect_1` | 1 | 1 | 0 | 0 | 0 | 0 (0) |
+| `case_defect_1` | 1 | 1 | 1 | 0 | 0 | 0 (0) |
 | `case_defect_2` | 1 | 1 | 0 | 0 | 0 | 0 (0) |
 | `case_slide.addShape` | 51 | 49 | 49 | 0 | 0 | 38 (38) |
 | `case_defect_3` | 1 | 1 | 0 | 0 | 0 | 0 (0) |
@@ -388,7 +379,7 @@ M2: expected refusals 197 of 197 pass. Upstream accepts 154 of them silently, wa
 | `case_slide.addText` | 156 | textBorder.color = "bogus" | M1 | pass | refused as expected | accepts |
 | `case_slide.addText` | 158 | textBorder.pt = -1 | M1 | pass | refused as expected | accepts |
 | `case_slide.addText` | 159 | textBorder.pt = "x" | M1 | pass | refused as expected | accepts |
-| `case_defect_1` | 1 | slide.addText.objectName = "<&>\"" | M1 | fail | upstream defect, no golden dump: addText escapes objectName twice, the name reads "&lt;&amp;…" (src/gen-objects.ts:1030-1032, src/gen-xml.ts:412) (1 fields) | accepts |
+| `case_defect_1` | 1 | slide.addText.objectName = "<&>\"" | M1 | pass |  | accepts |
 | `case_defect_2` | 1 | slide.addText.shadow = {"type":"inner"} | M1 | fail | upstream defect, no golden dump: a:innerShdw closed with </a:outerShdw>, malformed XML (src/gen-xml.ts:528, 531) | accepts |
 | `case_slide.addShape` | 1 | slide.addShape.x | M1 | pass |  | accepts |
 | `case_slide.addShape` | 5 | slide.addShape.y | M1 | pass |  | accepts |
@@ -1700,10 +1691,6 @@ M2: expected refusals 197 of 197 pass. Upstream accepts 154 of them silently, wa
 | `case_m2_combinations` | 3 | spans, fills, borders and valign together | M2 | pass |  | accepts |
 
 ### Differences of failing M1 and M2 cases
-
-#### case_defect_1 1: slide.addText.objectName = "<&>\""
-
-- `slides.*.shapes.*.name: "&lt;&amp;&gt;&quot;" != "<&>\""`
 
 #### case_defect_7 1: shadow.color (slide.addShape) = "#FF0000"
 

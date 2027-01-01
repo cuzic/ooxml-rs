@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { compare, dropEmptyTextBody, expectedRefusal, goldenRefusal, loadGoldens, milestoneOf, outputIds, scoreModule, unusedGoldens, upstreamHandling } from './scoreboard.mjs';
+import { compare, dropEmptyTextBody, expectedRefusal, goldenRefusal, loadGoldenDumps, loadGoldens, mergeGoldens, milestoneOf, outputIds, scoreModule, unusedGoldens, upstreamHandling } from './scoreboard.mjs';
 import { optionsOf } from './milestones.mjs';
 import { contracts } from '../../pptxgenjs-option-contracts.mjs';
 import { coveredOptions, decks } from './cases/index.mjs';
@@ -48,6 +48,10 @@ test('known differences apply only where they are listed', () => {
   assert.deepEqual(differs(slide(pic), slide({ ...pic, sha256: 'b', ext: 'svg' })), []);
   assert.deepEqual(differs(slide(pic), slide({ ...pic, svg: { sha256: 't' } })), ['slides.*.shapes.*.svg.sha256']);
   assert.deepEqual(differs(slide({ ...pic, svg: null }), slide({ ...pic, svg: null, sha256: 'b' })), ['slides.*.shapes.*.sha256']);
+  // text-object-name-escaped-twice (src/gen-objects.ts:1030-1032): only the exact pair.
+  assert.deepEqual(differs(slide({ ...shape, name: '&lt;&amp;&gt;&quot;' }), slide({ ...shape, name: '<&>"' })), []);
+  assert.deepEqual(differs(slide({ ...shape, name: '&lt;&amp;&gt;&quot;' }), slide({ ...shape, name: '<&>' })), ['slides.*.shapes.*.name']);
+  assert.deepEqual(differs(slide({ ...shape, name: '&amp;' }), slide({ ...shape, name: '&' })), ['slides.*.shapes.*.name']);
 });
 
 // Owner decision on the PR #950 differences 1, 4, 7 and 9: only those fields are skipped.
@@ -407,6 +411,50 @@ test('the scoreboard passes a refused slide only through its golden', () => {
   // A golden for a slide ours does not refuse fails.
   const accepted = { ...records, ours: record([slide(1), slide(2)]) };
   assert.match(scoreModule('demo_x', accepted, dumps, new Map([['demo_x/1', { refusals: [{ code: 'UNSUPPORTED_OPTION', path }] }]]))[0].reason, /got no refusal/);
+});
+
+// Owner decision 2027-01-01: a golden dump replaces the comparison with upstream, exactly.
+test('a golden dump is compared exactly instead of upstream', async () => {
+  const shape = y => ({ kind: 'sp', rect: { x: 0, y, cx: 1, cy: 1 } });
+  const record = (refusals = []) => ({ slideCount: 1, write: null, module_: { features: [], refusals: [] },
+    slides: [{ id: 1, index: 0, features: ['slide.addText'], refusals }] });
+  const dumps = { upstream: { deck: {}, slides: [{ shapes: [shape(6)] }] }, ours: { deck: {}, slides: [{ shapes: [shape(1)] }] } };
+  const records = { upstream: record(), ours: record() };
+  const score = (golden, recs = records, d = dumps) => scoreModule('demo_x', recs, d, new Map([['demo_x/1', golden]]))[0];
+  assert.equal(score({ reason: 'r', slide: { shapes: [shape(1)] } }).golden, 'dump');
+  assert.equal(score({ reason: 'r', slide: { shapes: [shape(1)] } }).pass, true);
+  // Exact: the ±1 EMU tolerance of the upstream comparison does not apply.
+  const off = score({ reason: 'r', slide: { shapes: [shape(2)] } });
+  assert.equal(off.pass, false);
+  assert.equal(off.reason, 'differs from its golden dump');
+  assert.deepEqual(off.differences.map(d => d.text), ['2 != 1']);
+  assert.match(score({ reason: 'r', slide: { shapes: [shape(1)] } }, { ...records, ours: record([{ phase: 'demo', code: 'UNSUPPORTED_OPTION', api: 'slide.addText', option: 'x' }]) }).reason, /^refused:/);
+  assert.match(score({ reason: 'r', slide: { shapes: [shape(1)] } }, records, { ...dumps, ours: null }).reason, /^no output slide/);
+  // The deck is still compared with upstream.
+  assert.match(score({ reason: 'r', slide: { shapes: [shape(1)] } }, records, { ...dumps, ours: { ...dumps.ours, deck: { title: 't' } } }).differences[0].generic, /^deck/);
+
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { pathToFileURL } = await import('node:url');
+  const dir = mkdtempSync(join(tmpdir(), 'pptxgenjs-golden-dump-'));
+  const url = pathToFileURL(dir + '/');
+  const write = value => { mkdirSync(join(dir, 'demo_x'), { recursive: true }); writeFileSync(join(dir, 'demo_x/4.json'), JSON.stringify(value)); };
+  try {
+    const golden = { slide: { shapes: [] }, reason: 'owner' };
+    write(golden);
+    assert.deepEqual([...loadGoldenDumps(url)], [['demo_x/4', golden]]);
+    for (const bad of [{ slide: { shapes: [] } }, { ...golden, reason: '' }, { ...golden, slide: [] }, { ...golden, slide: null }, { ...golden, extra: 1 }]) {
+      write(bad);
+      assert.throws(() => loadGoldenDumps(url), /golden\/dumps\/demo_x\/4.json: expected/);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.throws(() => mergeGoldens(new Map([['demo_x/4', {}]]), new Map([['demo_x/4', {}]])), /demo_x\/4/);
+  assert.deepEqual([...mergeGoldens(new Map([['a/1', 1]]), new Map([['a/2', 2]])).keys()], ['a/1', 'a/2']);
+  // An unused golden dump is reported like an unused golden refusal.
+  assert.deepEqual(unusedGoldens(mergeGoldens(new Map(), new Map([['demo_x/9', {}]])), [{ module: 'demo_x', id: '1' }]), ['demo_x/9']);
 });
 
 // run-demo.mjs: a case's presentation calls before its addSlide (its defineSlideMaster) are the case's own.

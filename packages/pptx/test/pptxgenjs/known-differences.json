@@ -225,6 +225,15 @@
       "ours": null,
       "reason": "Upstream writes rtlCol=\"0\" on every text box's a:bodyPr; ours omits it. false is the schema default of CT_TextBodyProperties@rtlCol, so columns run left to right either way. Another attribute or child on either side, or rtlCol=\"1\", still fails.",
       "source": ["src/gen-xml.ts:1089", "src/gen-xml.ts:1124"]
+    },
+    {
+      "id": "text-object-name-escaped-twice",
+      "path": "slides.*.shapes.*.name",
+      "rule": "equivalent",
+      "upstream": "&lt;&amp;&gt;&quot;",
+      "ours": "<&>\"",
+      "reason": "Owner rule of 2027-01-01 (ADR-0037 \"ハーネスの差の仕分け\"): addText with a string text passes one option object as both the object's and the run's options (src/slide.ts:242), and cleanOpts escapes objectName on each pass (src/gen-objects.ts:1030-1032, called at :1105 and :1108), so the name is escaped twice before it is written into p:cNvPr@name (src/gen-xml.ts:412) and the name reads `&lt;&amp;&gt;&quot;`; ours writes the name the caller gave (case_defect_1). A shape name is not drawn and the XML is well-formed on both sides. Only this exact pair (upstream `&lt;&amp;&gt;&quot;`, ours `<&>\"`) is accepted; any other name still fails.",
+      "source": ["src/slide.ts:242", "src/gen-objects.ts:1030-1032", "src/gen-objects.ts:1105", "src/gen-objects.ts:1108", "src/gen-xml.ts:412"]
     }
   ]
 }

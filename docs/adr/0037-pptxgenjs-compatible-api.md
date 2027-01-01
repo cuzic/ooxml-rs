@@ -1599,6 +1599,7 @@ Unit 10 refused these; this unit supports them (owner decision 2026-12-30: SVG f
   An edge outside the signed 32-bit range causes `INVALID_VALUE` at `sizing` before recording.
   (2) A DOM shim in Node rasterizes like a browser.
   (3) Upstream's `rounding` and `sizing` on a placeholder image are out of scope (`placeholder` stays refused).
+  Owner decision (2027-01-01): `addImage({ placeholder })` stays refused and stays out of M2 (`demo_master` 4).
 - **Layouts** (PR #903 review M1): `LayoutMut::add_picture_with_options(rect, bytes, PictureOptions)` is new public API in ooxml-pptx
   (same options and refusals as `SlideMut::add_picture_with_options`; `PictureOptions`, `PictureCrop`, `PictureGeometry` are the ADR-0012 §4 types).
   The wasm builder uses it for pictures in `layouts[i].objects` (svg, crop, rounding as on slides; a refused SVG is `UnsupportedImage` at
@@ -1671,6 +1672,12 @@ The presentation exposes frozen `colors` and `SchemeColor` maps for the ten
 theme tokens. Table-level `type: "dash"` passes through each inherited edge
 as optional `dash: "sysDash"` (src/gen-xml.ts:357). Other plan dash strings
 raise `InvalidPlan`. Omission preserves the solid heading border format.
+
+開き直しは owner 判断 2 で拒否のままに決着（2027-01-01）。 (The reopening of note "M2 の生成ケースと golden の
+仕組み" — table-level `italic` and `hyperlink` as defaults, and `underline: true` on tables, cells and table runs —
+keys upstream ignores, `src/gen-xml.ts:302-303, 970-977`.) Today ours still accepts these keys and writes them, so
+no refusal golden can apply and the 9 generated cases still fail; refusing them at the call is listed as a fix in
+note "Owner decisions of 2027-01-01 applied", not made there.
 
 ### Criterion 5 harness and scoreboard (M1 part)
 
@@ -2330,3 +2337,50 @@ there, the rendering threshold above all ("Rendering threshold (fixed)": mean pi
 ≤ 0.01 and changed-pixel fraction ≤ 0.03, LibreOffice 25.2.7.2, 1281×720), with § 8 items 1–5
 settled by S1a. What S1b left unmeasured (per-demo build times, the 50-slide loaded deck, WebKit)
 stays as that note says. No behaviour, test or threshold changes.
+
+### Owner decisions of 2027-01-01 applied (golden dumps, golden refusals, remaining fails)
+
+Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1, commit 3c9ec1b6).
+
+- **Golden dumps.** `packages/pptx/test/pptxgenjs/golden/dumps/<module>/<slide>.json` is
+  `{ "slide": <ours' dump.py slide>, "reason" }`, beside `golden/refusals/` and under the same rules: a
+  malformed file stops the scoreboard, a golden naming no scored slide (or a case that expects a refusal)
+  fails it, and a slide may not have both kinds. A slide with a golden dump is compared with that dump
+  exactly (no known difference and no ±1 EMU tolerance) instead of with upstream; the deck-level fields
+  are still compared with upstream, and a refusal or a write refusal still fails it. `demo_table` 4 and 12
+  have one (owner decision 1): upstream keeps the caller's option objects by reference and reads them at
+  write time (`src/gen-objects.ts:1005, 1114`, `src/gen-xml.ts:137`; for 12 the table options copied into
+  the shared cell objects, `src/gen-xml.ts:297-303`), ours writes the values at call time (§5). The dumps
+  are ours' output; the owner's check of their rendering is item F2 and F4 of the manual-check checklist.
+- **Golden refusals** (owner decision 2: keys upstream ignores stay refused): `demo_master` 3 (a run's
+  `valign`), `demo_table` 13 and 13.1 (a cell's `colW`). No §5 behaviour changed.
+- **`addImage({ placeholder })`** stays refused and out of M2 (owner decision 3; note "M1 unit 12", known
+  difference (3)). `demo_master` 4 keeps failing: it uses nothing of M2 and has no golden.
+- **`placeholder-obj-type`** stays a known difference; `PlaceholderKind` is unchanged (owner decision 5).
+- **Manual check** (criteria 7 and 9): `cargo xtask manual-check` now also writes `demo_master` and
+  `demo_table`, and `xtask/src/pptxgenjs_checklist.md` gains their items (E, F) and the owner's steps for
+  the two-master fixture (G).
+- **Remaining fails, triaged by the owner rule of "ハーネスの差の仕分け"** (a difference that changes neither
+  rendering nor meaning is known, with its source and a value condition; a visible one is fixed):
+
+  | Fails | Proposal | Evidence |
+  |---|---|---|
+  | `case_defect_1` (addText `objectName` `<&>"`) | known, applied: `text-object-name-escaped-twice`, only the pair `&lt;&amp;&gt;&quot;` / `<&>"` | a string text shares its option object with its run (`src/slide.ts:242`), `cleanOpts` escapes `objectName` on both passes (`src/gen-objects.ts:1030-1032, 1105, 1108`), written at `src/gen-xml.ts:412`; a name is not drawn |
+  | `case_m2_pres.defineSlideMaster.placeholder` 7–10 (empty `pic`/`chart`/`tbl`/`media` slot) | fix: put ours' unfilled slots after the slide's objects (the follow-up of "M2 z-order unit"); then decide the rest | upstream adds the empty slots at write time, after every object (`src/pptxgen.ts:495-498`, `src/gen-objects.ts:1121-1133`), as a text shape `<p:ph idx="100" hasCustomPrompt="1"/>` without a type, with its own xfrm, `rect`, `noFill`, bare `a:ln` and an empty paragraph; ours keeps the cloned placeholder first. The slot is not drawn in a slide show, but in the editing view it is (prompt, stacking, click target), and the order cannot be a field rule because shapes are compared by position. After the move, the explicit properties and the missing type (upstream's `pic`/`tbl` slot reads as `obj`) are the kind of `placeholder-obj-type` |
+  | `case_m2_slide.addTable` 65.1, 65.2 (autoPage, `autoPageSlideStartY: 100`) | fix | a cell upstream never visits after a page break keeps `text: []` (`src/gen-tables.ts:441`; padding only for visited cells, `:473-476`) and is written `<a:p><a:endParaRPr/></a:p>` (`src/gen-xml.ts:1340-1342`), so its empty line takes the 18 pt default (`src/gen-xml.ts:1650-1661, 1810`); ours pads it with a 12 pt end size. With `rowH` 0 the row's height follows that line: visible |
+  | `case_m2_slide.addTable` 93, 97, 118–122; `case_m2_tableCellOptions` 26; `case_m2_tableRun` 26 (table `italic`, `hyperlink`, `underline: true`) | fix: refuse these keys at the call (owner decision 2); not made here, see the M2 unit 1 note | upstream passes only the keys of `src/gen-xml.ts:302` to cells and writes `u` only for an underline object or string, or a run's own link (`src/gen-xml.ts:969-977`); ours draws italic, underline and links upstream does not: visible |
+  | `case_defect_2`, `_3`, `_5`, `_6` (inner shadow), `_8`, `_9` (`&` in an image link), `_10`, `_11` (master title), `case_pres.company_2` (Company) | neither: upstream's XML is malformed, so there is no upstream dump to apply a known difference to, and ours is already right. They need golden dumps checked against a rendering (§ Conformance "Upstream-defect slides") | `src/gen-xml.ts:528, 531`; `src/gen-objects.ts:515`, `src/gen-xml.ts:778`; `src/gen-xml.ts:86`; `src/gen-xml.ts:1498` |
+  | `case_defect_7` (`#` kept in the shadow colour) | neither: upstream's `srgbClr` is schema-invalid, so what it draws is not a reference; golden dump | `src/gen-xml.ts:529` |
+  | `case_defect_4` (addText `shape: 'line'`) | neither: upstream throws; golden dump | the case's upstream record (`Cannot read properties of undefined (reading 'type')`) |
+  | `case_defect_sections` (a slide before the first section) | neither: §4b's section order; the ADR asks for a golden | `src/pptxgen.ts:693-710` |
+  | `demo_text` 4, `demo_shape` 1–2, `demo_master` 4–5, `demo_chart` 1–21, `demo_media` 1–2 | out of scope: options or APIs outside the contract (milestone `—`) | scoreboard "Not M1" column |
+
+  #1008 (a table run's `align` with different bullets) does not show: no demo or generated case combines the
+  two in one cell.
+- **Criterion 5 is not met**, for M1 or M2. M1: every M1 demo slide passes, but 10 of the 356 M1 cases still
+  fail (the upstream-defect cases above, which need golden dumps). M2: the 40 M2 demo slides pass, but 17 of
+  the 414 M2 cases fail (the rows above: 2 to fix in autoPage, 4 slot cases, 9 keys to refuse, 2 upstream
+  defects).
+- **Result** (2027-01-01): M1 10 of 10, all slides 53 of 81 (was 48), M1 cases compared 346 of 356 (was 345),
+  expected refusals 489 of 489; M2 40 of 40 M2 demo slides (was 38), M2 cases compared 397 of 414, expected
+  refusals 197 of 197.

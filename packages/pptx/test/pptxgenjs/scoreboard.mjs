@@ -202,25 +202,45 @@ export function expectedRefusal(expect, refusals, write, leftover = []) {
 // records on the slide, in order, with its code and path (`api.option`, as the
 // scoreboard prints it), and why the refusal is the expected result. The slide
 // passes when ours' refusals are exactly these and the refused calls left nothing on
-// the slide; nothing else is compared. Golden dumps (§ "Upstream-defect slides") get a
-// directory of their own under golden/, which this does not read (PR #1009 m2).
+// the slide; nothing else is compared. Golden dumps (§ "Upstream-defect slides") have a
+// directory of their own, golden/dumps/ (below; PR #1009 m2).
 const refusalPath = r => [r.api, r.option].filter(Boolean).join('.');
 
-export function loadGoldens(dir = new URL('golden/refusals/', import.meta.url)) {
+function readGoldens(dir, kind, shape, valid) {
   const goldens = new Map();
   if (!existsSync(dir)) return goldens;
   for (const module of readdirSync(dir)) {
     for (const file of readdirSync(new URL(module + '/', dir))) {
       const golden = JSON.parse(readFileSync(new URL(`${module}/${file}`, dir), 'utf8'));
-      const valid = file.endsWith('.json') && typeof golden.reason === 'string' && golden.reason
-        && Array.isArray(golden.refusals) && golden.refusals.length
-        && golden.refusals.every(r => typeof r.code === 'string' && typeof r.path === 'string' && Object.keys(r).length === 2)
-        && Object.keys(golden).length === 2;
-      if (!valid) throw new Error(`golden/refusals/${module}/${file}: expected { "refusals": [{ "code", "path" }, ...], "reason" }`);
+      const ok = file.endsWith('.json') && typeof golden.reason === 'string' && golden.reason
+        && Object.keys(golden).length === 2 && valid(golden);
+      if (!ok) throw new Error(`golden/${kind}/${module}/${file}: expected ${shape}`);
       goldens.set(`${module}/${file.slice(0, -'.json'.length)}`, golden);
     }
   }
   return goldens;
+}
+
+export function loadGoldens(dir = new URL('golden/refusals/', import.meta.url)) {
+  return readGoldens(dir, 'refusals', '{ "refusals": [{ "code", "path" }, ...], "reason" }', golden =>
+    Array.isArray(golden.refusals) && golden.refusals.length
+    && golden.refusals.every(r => typeof r.code === 'string' && typeof r.path === 'string' && Object.keys(r).length === 2));
+}
+
+// Golden dumps (owner decision 2027-01-01): `golden/dumps/<module>/<slide>.json` holds
+// `{ "slide": <ours' expected dump.py slide>, "reason" }` for a slide whose upstream output is no
+// usable reference. Ours' slide must equal `slide` exactly (no known difference applies); the
+// deck-level fields are still compared with upstream. A slide has at most one golden.
+export function loadGoldenDumps(dir = new URL('golden/dumps/', import.meta.url)) {
+  return readGoldens(dir, 'dumps', '{ "slide": { ... }, "reason" }', golden =>
+    golden.slide !== null && typeof golden.slide === 'object' && !Array.isArray(golden.slide));
+}
+
+// Both kinds in one map, so the unused check covers them; a slide with both is an error.
+export function mergeGoldens(refusals, dumps) {
+  const both = [...dumps.keys()].filter(key => refusals.has(key));
+  if (both.length) throw new Error(`Slides with a golden refusal and a golden dump: ${both.join(', ')}`);
+  return new Map([...refusals, ...dumps]);
 }
 
 // null when ours' refusals are exactly the golden's (code and path, in order), else why not.
@@ -273,6 +293,13 @@ export function scoreModule(name, records, dumps, goldens = new Map()) {
     const write = ours.write ?? oursById.get(origin)?.write;
     if (write) return fail('write refused: ' + refusalText(write));
     const golden = goldens.get(`${name}/${id}`);
+    if (golden?.slide) {
+      if (refusals.length) return fail('refused: ' + refusalText(refusals[0]));
+      if (!oursDump || !oursIds.has(id)) return fail('no output slide');
+      // Exact: `golden` as the generic path matches no known difference and no ±1 EMU rule.
+      const differences = [...deckDiff, ...compare(golden.slide, oursDump.slides[oursIds.get(id)], `slides.${id}`, 'golden')];
+      return differences.length ? { ...fail('differs from its golden dump'), differences } : { ...slide, pass: true, golden: 'dump' };
+    }
     if (golden) {
       const left = oursById.get(origin)?.leftover ?? [];
       const wrong = goldenRefusal(golden, refusals)
@@ -352,7 +379,8 @@ function render(all, declared) {
     'refused nothing and the dumps are equal. A slide is M1 when every API and option it used is M1 in',
     '`pptxgenjs-option-contracts.mjs` (`milestones`), M2 when it also uses an M2 one; the denominator is every slide of',
     'every module. A slide ours refuses passes only when its golden (`golden/refusals/<module>/<slide>.json`) expects exactly',
-    'those refusals (ADR-0037 criterion 5).',
+    'those refusals (ADR-0037 criterion 5). A slide with a golden dump (`golden/dumps/<module>/<slide>.json`) is compared',
+    'with that dump exactly instead of with upstream.',
     '',
     `M1: ${m1.filter(s => s.pass).length} of ${m1.length} M1 slides pass. All slides: ${slides.filter(s => s.pass).length} of ${slides.length} pass.`,
     '',
@@ -383,7 +411,7 @@ function render(all, declared) {
     '',
     '| Module | Slide | Milestone | Semantic | Reason | Not M1 |',
     '| --- | --- | --- | --- | --- | --- |',
-    ...slides.map(s => `| ${code(s.module)} | ${s.id} | ${s.milestone ?? '—'} | ${s.pass ? 'pass' : 'fail'} | ${cell(s.pass ? (s.golden ? 'refused as its golden expects' : '') : s.reason + (s.differences ? ` (${s.differences.length} fields)` : ''))} | ${s.because.map(code).join(', ')} |`),
+    ...slides.map(s => `| ${code(s.module)} | ${s.id} | ${s.milestone ?? '—'} | ${s.pass ? 'pass' : 'fail'} | ${cell(s.pass ? (s.golden === 'dump' ? 'equals its golden dump' : s.golden ? 'refused as its golden expects' : '') : s.reason + (s.differences ? ` (${s.differences.length} fields)` : ''))} | ${s.because.map(code).join(', ')} |`),
     '',
     '## Differences of failing M1 and M2 slides',
     '',
@@ -482,7 +510,7 @@ async function main() {
       }
     });
     if (keep) writeFileSync(join(work, 'dumps.json'), JSON.stringify(dumps, null, 1));
-    const goldens = loadGoldens();
+    const goldens = mergeGoldens(loadGoldens(), loadGoldenDumps());
     const slides = [...MODULES, ...CASE_DECKS].flatMap(name => scoreModule(name, records[name], dumps[name], goldens));
     const stale = unusedGoldens(goldens, slides);
     if (stale.length) {

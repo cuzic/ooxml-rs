@@ -1,0 +1,6 @@
+{
+  "refusals": [
+    { "code": "UNSUPPORTED_OPTION", "path": "slide.addText.text[0].options.valign" }
+  ],
+  "reason": "Owner decision 2 (2027-01-01): keys upstream ignores stay refused. demo_master.mjs:53 passes valign on a run; PptxGenJS 4.0.1 reads valign only on the object (src/gen-objects.ts:1086-1095), never on a run (src/gen-xml.ts:1154-1300), so it drops the key silently. Ours refuses it at the call (ADR-0037 §5)."
+}
