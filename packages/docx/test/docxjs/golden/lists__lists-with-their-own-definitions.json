@@ -16,13 +16,28 @@
    "numbering": {
     "fmt": "upperRoman",
     "level": 0,
-    "pPr": {
-     "ind": {
-      "hanging": "1080",
-      "left": "1080"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "Step %1."
+     },
+     "numFmt": {
+      "val": "upperRoman"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "1080",
+        "left": "1080"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "Step %1."
@@ -61,13 +76,28 @@
    "numbering": {
     "fmt": "upperRoman",
     "level": 0,
-    "pPr": {
-     "ind": {
-      "hanging": "1080",
-      "left": "1080"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "Step %1."
+     },
+     "numFmt": {
+      "val": "upperRoman"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "1080",
+        "left": "1080"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "Step %1."
@@ -106,13 +136,28 @@
    "numbering": {
     "fmt": "upperRoman",
     "level": 0,
-    "pPr": {
-     "ind": {
-      "hanging": "1080",
-      "left": "1080"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "Step %1."
+     },
+     "numFmt": {
+      "val": "upperRoman"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "1080",
+        "left": "1080"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "Step %1."
