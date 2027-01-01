@@ -114,6 +114,9 @@ async function runOne(id, dir, python) {
   if (result.status === 'ok' && !existsSync(docx)) {
     result = { status: 'error', code: 'NoOutput', message: 'the demo ended without writing My Document.docx' };
   }
+  // Messages name files of the checkout and of the scratch directory; the scoreboard must not depend on them.
+  const repo = fileURLToPath(new URL('../../../../', import.meta.url)).replace(/\/$/, '');
+  if (result.message) result.message = result.message.replaceAll(repo, '<repo>').replaceAll(scratch, '<scratch>').replaceAll(dir, '<run>');
   if (result.status !== 'ok') return { id, ...result };
   const { stdout } = await run(python, ['-I', join(here, 'dump-docx.py'), docx], { maxBuffer: 1 << 28 });
   const golden = JSON.parse(readFileSync(join(here, 'golden', id + '.json'), 'utf8'));

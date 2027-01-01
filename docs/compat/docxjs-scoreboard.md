@@ -83,11 +83,11 @@ M1: 18 of 51 demos pass. All demos: 20 of 182 pass.
 | `templates__patches-from-data` | M2 | skipped | needs simple-template.docx, not vendored |
 | `templates__repeated-placeholder` | M2 | skipped | needs simple-template-2.docx, not vendored |
 | `templates__sections` | M2 | error | SyntaxError: The requested module 'docx' does not provide an export named 'PatchType' |
-| `charts__chart-data-in-templates` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `charts__chart-options` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `charts__charts` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
+| `charts__chart-data-in-templates` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `charts__chart-options` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `charts__charts` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
 | `charts__charts-in-templates` | later | skipped | needs simple-template.docx, not vendored |
-| `charts__more-charts` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
+| `charts__more-charts` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
 | `comments__comment-replies` | later | error | SyntaxError: The requested module 'docx' does not provide an export named 'CommentRangeEnd' |
 | `comments__comments` | later | error | SyntaxError: The requested module 'docx' does not provide an export named 'CommentRangeEnd' |
 | `document-settings__background-color` | later | refused | UNSUPPORTED_OPTION at Document.background |
@@ -111,9 +111,9 @@ M1: 18 of 51 demos pass. All demos: 20 of 182 pass.
 | `lists__numbering-level-paragraph-style` | later | refused | UNSUPPORTED_OPTION at Document.numbering.config[0].levels[0].style.style |
 | `lists__parent-number-in-sub-levels` | later | pass |  |
 | `lists__restarting-a-list` | later | pass |  |
-| `math__latex` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `math__math` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `math__matrices-and-alignment` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
+| `math__latex` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `math__math` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `math__matrices-and-alignment` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
 | `page-layout__column-break` | later | error | SyntaxError: The requested module 'docx' does not provide an export named 'ColumnBreak' |
 | `page-layout__line-numbers` | later | error | SyntaxError: The requested module 'docx' does not provide an export named 'LineNumberRestartFormat' |
 | `page-layout__line-numbers-suppression` | later | error | SyntaxError: The requested module 'docx' does not provide an export named 'LineNumberRestartFormat' |
@@ -123,20 +123,20 @@ M1: 18 of 51 demos pass. All demos: 20 of 182 pass.
 | `page-numbers__restart-page-numbers` | later | error | SyntaxError: The requested module 'docx' does not provide an export named 'PageNumberSeparator' |
 | `paragraphs__positional-tabs` | later | error | SyntaxError: The requested module 'docx' does not provide an export named 'PositionalTab' |
 | `paragraphs__tab-stops` | later | refused | UNSUPPORTED_OPTION at Document.defaultTabStop |
-| `shapes__custom-shapes` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `shapes__inline-shapes` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `shapes__shape-connectors` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `shapes__shape-diagrams` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `shapes__shape-document-styles` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `shapes__shape-groups` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `shapes__shape-layout` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `shapes__shape-page-layout` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `shapes__shape-styles` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `shapes__shape-swimlanes` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `shapes__shapes` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
+| `shapes__custom-shapes` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `shapes__inline-shapes` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `shapes__shape-connectors` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `shapes__shape-diagrams` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `shapes__shape-document-styles` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `shapes__shape-groups` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `shapes__shape-layout` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `shapes__shape-page-layout` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `shapes__shape-styles` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `shapes__shape-swimlanes` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `shapes__shapes` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
 | `styles__default-styles` | later | refused | UNSUPPORTED_OPTION at TextRun.font.name |
 | `styles__table-styles` | later | refused | UNSUPPORTED_OPTION at Table.style |
-| `styles__theme` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
+| `styles__theme` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
 | `styles__theme-colors` | later | refused | INVALID_VALUE at TextRun.color |
 | `styles__theme-from-a-document` | later | skipped | needs field-trip.docx, not vendored |
 | `styles__xml-numbering` | later | skipped | needs numbered-headings/numbering.xml, numbered-headings/styles.xml, not vendored |
@@ -171,39 +171,39 @@ M1: 18 of 51 demos pass. All demos: 20 of 182 pass.
 | `track-changes__track-formatting-and-table-revisions` | later | error | SyntaxError: The requested module 'docx' does not provide an export named 'DeletedTextRun' |
 | `track-changes__track-image-revisions` | later | refused | UNSUPPORTED_OPTION at ImageRun.insertion |
 | `track-changes__track-revisions` | later | error | SyntaxError: The requested module 'docx' does not provide an export named 'DeletedTextRun' |
-| `watermarks__image-watermark` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `watermarks__text-watermark` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `bibliography__citations-and-bibliography` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `editor__edit-document` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `editor__fill-in-a-form` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `fields__table-of-contents` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `html__editors` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `html__footnotes` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
+| `watermarks__image-watermark` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `watermarks__text-watermark` | later | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `bibliography__citations-and-bibliography` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `editor__edit-document` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `editor__fill-in-a-form` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `fields__table-of-contents` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `html__editors` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `html__footnotes` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
 | `html__html-in-templates` | not planned | skipped | needs simple-template.docx, not vendored |
-| `html__html-to-content` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `html__style-map` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `html__tracked-changes` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__columns` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__columns-of-different-widths` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__embedded-fonts` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__fonts-from-files` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__footnotes-and-endnotes` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__footnotes-in-columns` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__keeping-text-together` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__kerning` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__languages-and-symbols` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__long-table-of-contents` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__merged-cells-across-pages` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__sections-headers-and-footers` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__table-formatting` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__table-of-contents-page-numbers` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__tables-across-pages` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__tables-in-cells` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__tables-lists-and-pictures` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__template-page-numbers` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__text-and-spacing` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `layout__text-around-pictures` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `macros__macros` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
+| `html__html-to-content` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `html__style-map` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `html__tracked-changes` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__columns` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__columns-of-different-widths` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__embedded-fonts` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__fonts-from-files` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__footnotes-and-endnotes` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__footnotes-in-columns` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__keeping-text-together` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__kerning` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__languages-and-symbols` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__long-table-of-contents` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__merged-cells-across-pages` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__sections-headers-and-footers` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__table-formatting` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__table-of-contents-page-numbers` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__tables-across-pages` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__tables-in-cells` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__tables-lists-and-pictures` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__template-page-numbers` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__text-and-spacing` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `layout__text-around-pictures` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `macros__macros` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
 | `macros__macros-from-docm` | not planned | skipped | needs vbaProject.bin, not vendored |
-| `page-numbers__total-pages-in-section` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
-| `signature-lines__signature-lines` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from /home/cuzic/ooxml-rs/.worktrees/du14b2/packages |
+| `page-numbers__total-pages-in-section` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
+| `signature-lines__signature-lines` | not planned | error | ERR_MODULE_NOT_FOUND: Cannot find package 'docx' imported from <repo>/packages/docx/test/docxjs/upstream/demo/ |
