@@ -1012,7 +1012,11 @@ Known differences from upstream (du12):
 - **Name and title** (dg14's `ImageOptions::{name, title}`): `alt.name` and `alt.title` reach `wp:docPr`; with no `alt.name` the name
   is empty, as upstream's. Rust passes `name: Some("")`.
 - **Integration with du10/du12/du6**: an image is an `Item::Image` of du10's item-by-item path, so a paragraph holding one is built like one
-  with a hyperlink (the whole plan then takes the one-by-one loop), before du12's TOC insertion and after du6's `numPr`. An image after a
-  field or a link to a later bookmark in the same paragraph is `UnsupportedInUnit` (those are added last and would land after it).
+  with a hyperlink (the whole plan then takes the one-by-one loop), before du12's TOC insertion and after du6's `numPr`. An image has no text, so a field or a link to a
+  later bookmark at the same text offset goes after the images that precede it in the plan (after `text, image`, the item comes
+  after the image).
+- **Known differences** (PR #941 round 2): `UnsupportedInUnit` for an image right after a field or a link to a later bookmark with
+  no text between (`text, field, image`; `text, field, text, image` is written), and for an image at the start or end of a bookmark or
+  alone in one (a bookmark is a text range; upstream writes these).
 - **Known differences**: `docPr/@id` is allocated
   by Rust in plan order. Images in table cells, headers/footers and footnotes wait for those containers' units.

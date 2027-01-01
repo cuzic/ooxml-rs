@@ -567,6 +567,8 @@ struct Later<'a> {
     len: usize,
     /// A bookmark marker sits at `offset` before this item in the plan.
     after_marker: bool,
+    /// Images at `offset` that come before this item in the plan (they have no text, so they sit right after the run ending at `offset`).
+    imgs_before: usize,
     what: What<'a>,
     /// For a link: how much its insertion grew the paragraph text (the stored text, so a `\r\n` counts as it is stored).
     grew: std::cell::Cell<usize>,
@@ -611,7 +613,9 @@ fn flush_bookmarks(doc: &mut Document, p: ParaRef, index: usize, pending: &mut V
 /// One item at a time at the end of the paragraph. A bookmark is added when its content is complete.
 /// A link to a bookmark that is not there yet, and every field, go to `later`.
 fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Item], media: &[&[u8]], blank: bool, later: &mut Vec<Later<'a>>) -> Result<()> {
-    let mut open: Vec<(&str, &str, usize, usize)> = Vec::new();
+    let mut open: Vec<(&str, &str, usize, usize, usize)> = Vec::new();
+    // Text offsets of the images so far: an image has no text, so it is placed by its offset and plan order.
+    let mut imgs: Vec<usize> = Vec::new();
     // Closed bookmarks inside an open one wait, so ids follow plan order (outer first), as upstream's counter does.
     let mut pending: Vec<Pending> = Vec::new();
     let mut opened = 0;
@@ -623,10 +627,12 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Ite
                 at(doc.insert_runs(RunPosition::EndOf(p), std::slice::from_ref(run)), path)?;
             }
             Item::Image { path, image } => {
-                // A deferred link or field would land after this image, against plan order.
-                if later.len() > first {
-                    return Err(error("UnsupportedInUnit", path, "an image after a field or a link to a later bookmark is not supported in this unit"));
+                // A deferred item at this same offset would land after this image, against plan order.
+                let at_offset = text_len(doc, index);
+                if later[first..].iter().any(|l| l.offset == at_offset) {
+                    return Err(error("UnsupportedInUnit", path, "an image right after a field or a link to a later bookmark, with no text between, is not supported in this unit"));
                 }
+                imgs.push(at_offset);
                 let alt = image.alt.as_ref();
                 let options = docx::ImageOptions {
                     size: docx::ImageSize::Emu { cx: image.cx.0 as u64, cy: image.cy.0 as u64 },
@@ -652,7 +658,7 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Ite
                     place_link(doc, RunPosition::EndOf(p), path, &what, blank)?;
                 } else {
                     let offset = text_len(doc, index);
-                    later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), what, grew: Default::default() });
+                    later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), imgs_before: imgs.iter().filter(|o| **o == offset).count(), what, grew: Default::default() });
                 }
             }
             Item::Field { path, spec } => {
@@ -660,18 +666,22 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Ite
                     return Err(unsupported_in_bookmark(path));
                 }
                 let offset = text_len(doc, index);
-                later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), what: What::Field(spec), grew: Default::default() });
+                later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), imgs_before: imgs.iter().filter(|o| **o == offset).count(), what: What::Field(spec), grew: Default::default() });
             }
             Item::Open { path, name } => {
                 let offset = text_len(doc, index);
                 markers.push(offset);
-                open.push((path, name, offset, opened));
+                open.push((path, name, offset, opened, imgs.len()));
                 opened += 1;
             }
             Item::Close => {
-                let (path, name, start, seq) = open.pop().expect("Open comes before Close");
+                let (path, name, start, seq, img_from) = open.pop().expect("Open comes before Close");
                 let end = text_len(doc, index);
                 markers.push(end);
+                // A bookmark is a text range; an image on its edge (or alone in it) would fall outside it.
+                if imgs[img_from..].iter().any(|o| *o == start || *o == end) {
+                    return Err(error("UnsupportedInUnit", &format!("{path}/inlines"), "an image at the start or end of a bookmark is not supported in this unit"));
+                }
                 if start == end {
                     return Err(error("InvalidPlan", &format!("{path}/inlines"), "a bookmark must cover text"));
                 }
@@ -730,11 +740,20 @@ fn apply_later(doc: &mut Document, later: &[Later], blank: bool) -> Result<()> {
                 let offset = l.offset + shift;
                 let mut end = 0;
                 let mut anchor = None;
+                // Images at this offset have no text: skip the ones before this item, after the run that ends here
+                // (at offset 0 they are the first runs).
+                let mut skip = l.imgs_before;
+                let mut past = offset == 0;
                 for run in doc.paragraph(l.p.index()).expect("appended").runs() {
                     let len = run.text().len();
                     end += len;
                     if len > 0 && end == offset {
                         anchor = Some(run.run_ref());
+                        skip = l.imgs_before;
+                        past = true;
+                    } else if past && len == 0 && skip > 0 {
+                        anchor = Some(run.run_ref());
+                        skip -= 1;
                     }
                 }
                 let Some(anchor) = anchor else {

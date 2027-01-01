@@ -771,6 +771,53 @@ fn hyperlink_and_image_keep_their_order() {
     assert!(at("<w:t>a</w:t>") < at("<w:hyperlink ") && at("<w:hyperlink ") < at("<w:drawing>") && at("<w:drawing>") < at("<w:t>b</w:t>"), "{xml}");
 }
 
+/// M1/m1 of PR #941: an image has no text, so it is placed by plan order among items at its text offset.
+#[test]
+fn image_keeps_plan_order_around_fields_and_links_to_later_bookmarks() {
+    let seq = json!({"kind":"field","field":"seq","identifier":"F"});
+    let fwd = json!({"kind":"hyperlink","anchor":"later","inlines":[run("jump", json!({}))]});
+    let later = para(json!({}), json!([{"kind":"bookmark","name":"later","inlines":[run("x", json!({}))]}]));
+    let build = |inlines: Value| {
+        let mut plan = with_media(inlines, &[PNG.len()]);
+        plan["sections"][0]["blocks"].as_array_mut().unwrap().push(later.clone());
+        body(&make_media(&plan, PNG))
+    };
+    let order = |xml: &str, marks: &[&str]| {
+        let at: Vec<usize> = marks.iter().map(|m| xml.find(m).unwrap_or_else(|| panic!("{m} in {xml}"))).collect();
+        assert!(at.windows(2).all(|w| w[0] < w[1]), "{marks:?} out of order in {xml}");
+    };
+    let t = |s: &str| format!("<w:t>{s}</w:t>");
+    let (a, b, img, f, h) = (t("a"), t("b"), "<w:drawing>".to_owned(), "SEQ".to_owned(), "<w:hyperlink ".to_owned());
+    // image before the item, same offset
+    order(&build(json!([run("a", json!({})), image(json!({})), seq.clone(), run("b", json!({}))])), &[&a, &img, &f, &b]);
+    order(&build(json!([run("a", json!({})), image(json!({})), fwd.clone(), run("b", json!({}))])), &[&a, &img, &h, &b]);
+    order(&build(json!([image(json!({})), seq.clone(), run("b", json!({}))])), &[&img, &f, &b]);
+    order(&build(json!([run("a", json!({})), image(json!({})), image(json!({})), seq.clone(), run("b", json!({}))])), &[&a, &img, &f, &b]);
+    // the caption pattern: text between the field and the image
+    order(&build(json!([run("a", json!({})), seq.clone(), run("b", json!({})), image(json!({}))])), &[&a, &f, &b, &img]);
+    // an image after the item at the same offset cannot be placed
+    let at = "/sections/0/blocks/0/inlines/2";
+    for item in [seq, fwd] {
+        let mut plan = with_media(json!([run("a", json!({})), item, image(json!({})), run("b", json!({}))]), &[PNG.len()]);
+        plan["sections"][0]["blocks"].as_array_mut().unwrap().push(later.clone());
+        refused_media(&plan, PNG, "UnsupportedInUnit", at);
+    }
+}
+
+/// M1/m2 of PR #941: a bookmark is a text range, so an image on its edge or alone in it is refused.
+#[test]
+fn image_on_a_bookmark_edge_is_refused() {
+    let bm = |inlines: Value| json!({"kind":"bookmark","name":"bm","inlines":inlines});
+    let at = "/sections/0/blocks/0/inlines/1/inlines";
+    let a = || run("a", json!({}));
+    refused_media(&with_media(json!([run("z", json!({})), bm(json!([a(), image(json!({}))]))]), &[PNG.len()]), PNG, "UnsupportedInUnit", at);
+    refused_media(&with_media(json!([run("z", json!({})), bm(json!([image(json!({})), a()]))]), &[PNG.len()]), PNG, "UnsupportedInUnit", at);
+    refused_media(&with_media(json!([run("z", json!({})), bm(json!([image(json!({}))]))]), &[PNG.len()]), PNG, "UnsupportedInUnit", at);
+    // inside the range, or outside it, is fine
+    let xml = body(&make_media(&with_media(json!([a(), image(json!({})), bm(json!([a(), image(json!({})), run("c", json!({}))])), image(json!({}))]), &[PNG.len()]), PNG));
+    assert_eq!(xml.matches("<w:drawing>").count(), 3, "{xml}");
+}
+
 #[test]
 fn image_in_a_numbered_paragraph_keeps_its_numbering() {
     let mut p = with_blocks(json!([para(json!({"numbering":{"num":0,"ilvl":0}}), json!([image(json!({}))]))]));
