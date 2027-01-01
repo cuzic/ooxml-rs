@@ -2225,7 +2225,10 @@ mod tests {
             &["pn", "t", "pn"], &["l"], &["p", "l"], &["i"], &["p", "i", "p"], &["pi", "t"], &["f"], &["t", "f", "p"], &["t", "pf", "t"],
             &["k"], &["p", "k", "t"], &["bad"], &["p", "t", "bad"], &["t", "p", "bad", "t"],
         ];
+        // Shapes that must take the batch (one story walk fewer than the loop): nested, merged, ragged, styled.
+        let must_batch = ["t", "n", "m", "r", "e", "cn", "s+t+s", "m+r+t+n+e"];
         let mut batched = 0;
+        let mut shapes_batched = std::collections::BTreeSet::new();
         for base in [None, Some(&first), Some(&last), Some(&section_end), Some(&with_ac)] {
             for shape in shapes {
                 let mut p: Value = serde_json::from_str(&plan(Value::Array(shape.iter().map(|n| item(n)).collect()))).unwrap();
@@ -2241,21 +2244,31 @@ mod tests {
                 if let Some(base) = base {
                     text = text.replacen("\"base\":null", &format!("\"base\":{{\"sha256\":\"{}\"}}", digest(base)), 1);
                 }
-                let (a, b) = {
+                let walks = |batch: bool| {
                     let media = if shape.iter().any(|n| matches!(*n, "i" | "pi")) { PNG } else { &[] };
-                    (build_with(base.map(|b| &b[..]), &text, media, true), build_with(base.map(|b| &b[..]), &text, media, false))
+                    let before = docx::reindex_count();
+                    let out = build_with(base.map(|b| &b[..]), &text, media, batch);
+                    (out, docx::reindex_count() - before)
                 };
+                let ((a, walks_batch), (b, walks_loop)) = (walks(true), walks(false));
                 match (a, b) {
                     (Ok(a), Ok(b)) => {
                         assert_eq!(a, b, "{shape:?}");
-                        batched += 1;
+                        // the batch path walks the story fewer times than the loop; equal means it fell back
+                        if walks_batch < walks_loop {
+                            batched += 1;
+                            shapes_batched.insert(shape.join("+"));
+                        }
                     }
                     (Err(a), Err(b)) => assert_eq!((a.code, a.path), (b.code, b.path), "{shape:?}"),
                     (a, b) => panic!("{shape:?}: {a:?} vs {b:?}"),
                 }
             }
         }
-        assert!(batched > 60, "{batched}");
+        assert!(batched >= 40, "{batched}");
+        for name in must_batch {
+            assert!(shapes_batched.contains(name), "{name} never took the batch path: {shapes_batched:?}");
+        }
     }
 
     /// #945: a body of `n` tables (each with two cells of two paragraphs) and paragraphs between walks the

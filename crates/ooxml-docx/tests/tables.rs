@@ -1012,30 +1012,30 @@ fn text_block(t: &str) -> NewBlock {
 
 /// What a loop of `append_paragraph`, `insert_table` and `insert_paragraph_with` does (the reference of the batch):
 /// one kept empty paragraph is the insertion point; a paragraph fills it, a table goes before it.
-fn by_loop(doc: &mut Document, blocks: &[NewBlock], mut anchor: Option<ParaRef>) {
+fn by_loop(doc: &mut Document, blocks: &[NewBlock], mut anchor: Option<ParaRef>) -> Result<(), Error> {
     let mut previous: Option<ParaRef> = None;
     for block in blocks {
         let p = if let Some(p) = anchor.take() {
             p
         } else if let Some(prev) = previous {
-            doc.insert_paragraph_with(Place::After(prev), &NewParagraph::default()).unwrap()
+            doc.insert_paragraph_with(Place::After(prev), &NewParagraph::default())?
         } else {
-            let i = doc.append_paragraph("").unwrap();
+            let i = doc.append_paragraph("")?;
             doc.paragraph(i).unwrap().para_ref()
         };
         match block {
             NewBlock::Paragraph(item) => {
-                doc.format_paragraph(p, &item.format).unwrap();
+                doc.format_paragraph(p, &item.format)?;
                 if !item.runs.is_empty() {
-                    doc.insert_runs(ooxml_docx::RunPosition::EndOf(p), &item.runs).unwrap();
+                    doc.insert_runs(ooxml_docx::RunPosition::EndOf(p), &item.runs)?;
                 }
                 previous = Some(p);
             }
             NewBlock::Table { spec, cells } => {
                 let before = doc.story_at(p.story()).unwrap().paragraph_count();
-                let inserted = doc.insert_table(Place::Before(p), spec).unwrap();
+                let inserted = doc.insert_table(Place::Before(p), spec)?;
                 for (r, c, children) in cells.iter().rev() {
-                    by_loop(doc, children, Some(inserted.cells[*r][*c]));
+                    by_loop(doc, children, Some(inserted.cells[*r][*c]))?;
                 }
                 let now = doc.story_at(p.story()).unwrap().paragraph_count();
                 anchor = Some(ParaRef::new(p.story(), p.index() + now - before));
@@ -1043,6 +1043,7 @@ fn by_loop(doc: &mut Document, blocks: &[NewBlock], mut anchor: Option<ParaRef>)
             }
         }
     }
+    Ok(())
 }
 
 fn tbl_block(rows: usize, cols: usize, cells: Vec<(usize, usize, Vec<NewBlock>)>) -> NewBlock {
@@ -1065,7 +1066,7 @@ fn append_blocks_is_the_loop() {
         for blocks in batch_shapes() {
             let (mut a, mut b) = (open_body(body), open_body(body));
             a.append_blocks(&blocks).unwrap();
-            by_loop(&mut b, &blocks, None);
+            by_loop(&mut b, &blocks, None).unwrap();
             let xml = |d: &Document| String::from_utf8(d.package().read_part("word/document.xml").unwrap()).unwrap();
             assert_eq!(xml(&a), xml(&b), "{body}");
             assert_eq!(a.paragraph_count(), b.paragraph_count());
@@ -1101,4 +1102,48 @@ fn append_blocks_refusals_write_nothing() {
     }
     refused(&mut doc, |d| d.append_blocks(&[text_block("ok"), deep]));
     assert!(doc.append_blocks(&[]).is_ok());
+}
+
+/// The nesting-depth limit (default 256; a cell adds 3 levels, the table 5 with its cell properties):
+/// at the last accepted depth the batch writes the loop's bytes, one deeper both refuse, and the refused
+/// batch leaves the package byte-identical (the planner's `depth + 3` must equal the writer's check).
+#[test]
+fn append_blocks_depth_boundary_is_the_loops() {
+    let line = Some(Border { style: BorderStyle::Single, size: 4, space: 0, color: Color::Rgb(1, 2, 3) });
+    let leaf = |bordered: bool| {
+        let mut spec = rectangle(1, 1);
+        if bordered {
+            spec.rows[0].cells[0].borders = Some(CellBorders { top: line, ..Default::default() });
+        }
+        NewBlock::Table { spec, cells: vec![] }
+    };
+    let nested = |levels: usize, bordered: bool| {
+        let mut block = leaf(bordered);
+        for _ in 1..levels {
+            block = tbl_block(1, 1, vec![(0, 0, vec![block])]);
+        }
+        block
+    };
+    for bordered in [false, true] {
+        let (mut last_ok, mut seen_err) = (0, false);
+        for levels in 70..=95 {
+            let blocks = [text_block("a"), nested(levels, bordered)];
+            let (mut fresh, mut looped) = (open_body("<w:p/>"), open_body("<w:p/>"));
+            let ok_loop = by_loop(&mut looped, &blocks, None).is_ok();
+            let ok_batch = fresh.append_blocks(&blocks).is_ok();
+            assert_eq!(ok_batch, ok_loop, "{levels} levels, bordered {bordered}");
+            if ok_batch {
+                assert!(!seen_err, "accepted depths form a prefix");
+                let xml = |d: &Document| String::from_utf8(d.package().read_part("word/document.xml").unwrap()).unwrap();
+                assert_eq!(xml(&fresh), xml(&looped), "{levels}");
+                last_ok = levels;
+            } else {
+                seen_err = true;
+                let mut doc = open_body("<w:p/>");
+                assert_matches!(refused(&mut doc, |d| d.append_blocks(&blocks)), Error::Core(ooxml_core::Error::TooDeep { .. }));
+            }
+        }
+        // the boundary lies inside the range: the last accepted depth and the first refused one are both tried
+        assert!(last_ok > 70 && last_ok < 95, "{last_ok}");
+    }
 }

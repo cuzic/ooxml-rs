@@ -1332,7 +1332,7 @@ their cells, nested tables included) at the end of the main story with one re-in
 loop of `append_paragraph`, `insert_table` and `insert_paragraph_with` that keeps one empty paragraph as the
 insertion point (a paragraph fills it, a table goes before it): a table is followed by the next block, and by an
 empty paragraph when it is the last block of the body or of its cell; a cell given no blocks keeps its empty
-paragraph. `cells` are `(row, cell, blocks)` in row-major order. Every refusal is decided before the first write
+paragraph. `cells` are `(row, cell, blocks)` triples in any order (the batch looks them up by `(row, cell)`; the loop reference walks them in reverse). Every refusal is decided before the first write
 (`Err` leaves the package byte-identical): the gates (Append, Structure, Format, and Text or Style when an item
 needs them), `can_append_paragraphs`, a body ending inside an open revision range, the paragraph checks of
 `append_paragraphs_at`, the table checks of `insert_table` (`validate`, the `w:` binding, the depth, with the
