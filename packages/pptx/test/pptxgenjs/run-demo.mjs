@@ -272,7 +272,8 @@ async function leftover(bytes) {
   if (slide === undefined) return [];
   const rels = await zip.file('ppt/slides/_rels/slide1.xml.rels')?.async('string') ?? '';
   // An empty placeholder is the layout's slot (a defineSlideMaster slide writes its empty text
-  // slots), not something the refused call added (PR #1009 m5).
+  // slots), not something the refused call added (PR #1009 m5). Limit: a refused call that left only
+  // formatting on an empty slot would go unnoticed (PR #1009 round 2 nit1).
   const emptySlot = /<p:sp>(?:(?!<\/p:sp>)[\s\S])*?<p:ph[ >/](?:(?!<\/p:sp>)(?!<a:t>)[\s\S])*<\/p:sp>/g;
   const rest = slide.replace(emptySlot, '');
   return [

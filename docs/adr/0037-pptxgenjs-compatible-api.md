@@ -1628,7 +1628,10 @@ Cell fills map transparency to alpha via src/gen-utils.ts:197-200.
 transforms using the same guarded cell edit as `set_fill`.
 Borders still reject alpha. Runs can set paragraph alignment and bullets
 including numbering. Empty linked runs survive normalization even for an
-empty array or newline-only cell, so slide targets are checked. Paragraphs use
+empty array or newline-only cell, so slide targets are checked. (Replaced for the empty array by the note "M2 の生成ケースと golden の
+仕組み", PR #1009 m3: an empty run array writes no run and no link, as upstream,
+so its cell or table hyperlink is not checked; an empty string or newline-only
+cell still keeps its linked run.) Paragraphs use
 the existing run font and link fields. JS resolves table, cell and run
 defaults in that order. The default font size remains 12 pt. Without
 `rowH`, an explicit height is divided across rows, otherwise row heights
