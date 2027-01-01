@@ -93,6 +93,11 @@ pub const DECLARED_FONT_CONDENSE: u8 = 16;
 /// Bit set in [`DeclaredFont::fields`] when the element contains `extend`.
 pub const DECLARED_FONT_EXTEND: u8 = 32;
 
+/// Bit set in [`DeclaredFont::fields`] when the element contains `strike`. Writing a font
+/// ([`crate::Journal::set_declared_font`]) with this bit set and `font.strike` false writes `<strike val="0"/>`
+/// (ADR-0039 section 10, u11); `condense`/`extend` with their bit and a false value write `val="0"` the same way.
+pub const DECLARED_FONT_STRIKE: u8 = 64;
+
 /// A `font` (or run-property) element read as written. Unlike the
 /// [`Format`] projection it does not require `name` and `sz`: a missing
 /// field keeps the [`Font`] default, and [`Self::fields`] records which of
@@ -113,6 +118,7 @@ pub(crate) fn declared_font_fields(n: &RawNode) -> u8 {
         .fold(0, |flags, field| flags | match field.name().local() {
             "name" | "rFont" => DECLARED_FONT_NAME,
             "sz" => DECLARED_FONT_SIZE,
+            "strike" => DECLARED_FONT_STRIKE,
             "condense" => DECLARED_FONT_CONDENSE,
             "extend" => DECLARED_FONT_EXTEND,
             _ => 0,

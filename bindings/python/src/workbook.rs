@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use ooxml_xlsx::{
-    Alignment, Border, CellIndex, CellRange, Color, DateWrite, DECLARED_FONT_NAME, DECLARED_FONT_SIZE, DeclaredFont, Fill, Font, Gradient, FontSize, Side, Tint, Underline, VertAlign, DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DateRead, Error, FormulaRead, Journal, ReadOptions, ResolvedName, UsedRange,
+    Alignment, Border, CellIndex, CellRange, Color, DateWrite, DECLARED_FONT_NAME, DECLARED_FONT_SIZE, DeclaredFont, Fill, Font, Gradient, FontSize, Side, Tint, Underline, VertAlign, DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DECLARED_FONT_STRIKE, DateRead, Error, FormulaRead, Journal, ReadOptions, ResolvedName, UsedRange,
 };
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -709,16 +709,7 @@ impl Workbook {
     #[pyo3(signature = (sheet, cells, **fields))]
     fn set_declared_font(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cells: &Bound<'_, PyAny>, fields: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
         let (sheet, cells) = (SheetArg::parse(sheet)?, cells_arg(py, cells)?);
-        let (mut font, name, size) = font_parts(fields, true)?;
-        // ADR-0039 M2 C: condense/extend are written only with their bit set
-        let mut declared = if font.condense { DECLARED_FONT_CONDENSE } else { 0 } | if font.extend { DECLARED_FONT_EXTEND } else { 0 };
-        if let Some(name) = name {
-            (font.name, declared) = (name, declared | DECLARED_FONT_NAME);
-        }
-        if let Some(size) = size {
-            (font.size, declared) = (font_size(size)?, declared | DECLARED_FONT_SIZE);
-        }
-        let font = DeclaredFont { font, fields: declared };
+        let font = declared_font_arg(fields, true)?;
         self.on_sheet(py, &sheet, |j| j.set_declared_font(sheet.as_ref(), &cells, &font))
     }
 
@@ -806,17 +797,7 @@ impl Workbook {
     ) -> PyResult<()> {
         let font = match font {
             None => None,
-            Some(d) => {
-                let (mut f, fname, size) = font_parts(Some(d), true)?;
-                let mut declared = if f.condense { DECLARED_FONT_CONDENSE } else { 0 } | if f.extend { DECLARED_FONT_EXTEND } else { 0 };
-                if let Some(n) = fname {
-                    (f.name, declared) = (n, declared | DECLARED_FONT_NAME);
-                }
-                if let Some(z) = size {
-                    (f.size, declared) = (font_size(z)?, declared | DECLARED_FONT_SIZE);
-                }
-                Some(DeclaredFont { font: f, fields: declared })
-            }
+            Some(d) => Some(declared_font_arg(Some(d), true)?),
         };
         let alignment = alignment
             .map(|d| -> PyResult<Alignment> {
@@ -958,7 +939,7 @@ impl Workbook {
         for run in runs.try_iter()? {
             let run = run?;
             let (text, fields): (String, Option<Bound<'_, PyDict>>) = run.extract()?;
-            let font = fields.as_ref().map(|f| declared_font_arg(Some(f))).transpose()?;
+            let font = fields.as_ref().map(|f| declared_font_arg(Some(f), false)).transpose()?;
             parsed.push((font, text));
         }
         self.on_sheet(py, &sheet, |j| j.set_rich_string_declared(sheet.as_ref(), at, &parsed))
@@ -1482,14 +1463,34 @@ pub(crate) fn font_parts(fields: Option<&Bound<'_, PyDict>>, declared: bool) -> 
 }
 
 // ADR-0039 M3 RT: the declared font of `set_declared_font`'s keywords.
-fn declared_font_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<DeclaredFont> {
-    let (mut font, name, size) = font_parts(fields, true)?;
+// `allow_off`: `off` is a `set_declared_font` keyword; a rich-text run refuses it (`build_rpr` writes no `val="0"`).
+fn declared_font_arg(fields: Option<&Bound<'_, PyDict>>, allow_off: bool) -> PyResult<DeclaredFont> {
+    let off = fields.and_then(|d| d.get_item("off").ok().flatten());
+    if off.is_some() && !allow_off {
+        return Err(PyValueError::new_err("a rich-text run cannot carry `off` (it writes no val=\"0\")"));
+    }
+    let rest = fields.map(|d| d.copy()).transpose()?;
+    if off.is_some() {
+        rest.as_ref().map(|d| d.del_item("off")).transpose()?;
+    }
+    let (mut font, name, size) = font_parts(rest.as_ref(), true)?;
     let mut declared = if font.condense { DECLARED_FONT_CONDENSE } else { 0 } | if font.extend { DECLARED_FONT_EXTEND } else { 0 };
     if let Some(name) = name {
         (font.name, declared) = (name, declared | DECLARED_FONT_NAME);
     }
     if let Some(size) = size {
         (font.size, declared) = (font_size(size)?, declared | DECLARED_FONT_SIZE);
+    }
+    // ADR-0039 u11: `off=("strike", "condense", "extend")` writes those flags as `val="0"` (upstream does for an explicit False)
+    if let Some(off) = off {
+        for k in off.extract::<Vec<String>>()? {
+            declared |= match k.as_str() {
+                "strike" if !font.strike => DECLARED_FONT_STRIKE,
+                "condense" if !font.condense => DECLARED_FONT_CONDENSE,
+                "extend" if !font.extend => DECLARED_FONT_EXTEND,
+                other => return Err(PyValueError::new_err(format!("off names a flag that is false: strike, condense or extend, got {other:?}"))),
+            };
+        }
     }
     Ok(DeclaredFont { font, fields: declared })
 }
@@ -1559,17 +1560,7 @@ fn line_style_arg(group: &str, code: Option<String>, fields: Option<&Bound<'_, P
     use ooxml_xlsx::LineStyle as L;
     Ok(match group {
         "number_format" => L::NumFormat(code.ok_or_else(|| PyTypeError::new_err("number_format needs a code"))?),
-        "font" => {
-            let (mut font, name, size) = font_parts(fields, true)?;
-            let mut declared = if font.condense { DECLARED_FONT_CONDENSE } else { 0 } | if font.extend { DECLARED_FONT_EXTEND } else { 0 };
-            if let Some(name) = name {
-                (font.name, declared) = (name, declared | DECLARED_FONT_NAME);
-            }
-            if let Some(size) = size {
-                (font.size, declared) = (font_size(size)?, declared | DECLARED_FONT_SIZE);
-            }
-            L::DeclaredFont(DeclaredFont { font, fields: declared })
-        }
+        "font" => L::DeclaredFont(declared_font_arg(fields, true)?),
         "fill" => L::Fill(fill_arg(fields)?),
         "border" => L::Border(border_arg(fields)?),
         "alignment" => {
