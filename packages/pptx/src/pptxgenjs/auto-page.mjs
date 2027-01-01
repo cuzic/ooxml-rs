@@ -144,6 +144,14 @@ export function tablePages(rows, input, size) {
   check(Number.isInteger(count) && count >= 0, api, 'autoPageHeaderRows', count);
   const start = o.autoPageSlideStartY;
   if (start !== undefined) check(start >= 0 && inches(start) <= 2147483647, api, 'autoPageSlideStartY', start);
+  // src/gen-tables.ts:55-63,117-128: autoPage rebuilds a cell from the words of its
+  // trimmed text (a string without line breaks), so the space around it is not written.
+  const trim = t => typeof t === 'string' && !t.includes('\n') && t.trim() !== '' ? t.trim() : t;
+  if (o.autoPage && Array.isArray(rows)) {
+    rows = rows.map(row => !Array.isArray(row) ? row : row.map(cell =>
+      cell && typeof cell === 'object' ? ([Object.prototype, null].includes(Object.getPrototypeOf(cell))
+        && typeof cell.text === 'string' ? { ...cell, text: trim(cell.text) } : cell) : trim(cell)));
+  }
   // The one normalization of runs, links, line breaks and formats.
   const trace = o.autoPage ? [] : undefined;
   const table = tableObject(rows, o, size, trace);
@@ -167,13 +175,15 @@ export function tablePages(rows, input, size) {
   // src/gen-objects.ts:965-982. Each page is an ordinary table: a skeleton
   // with the page's spans goes through tableObject for the frame, grid,
   // rowH and span checks, then takes the normalized rows.
+  // The layout's margin, TRBL inches (src/gen-tables.ts:243-246).
+  const [top, , foot] = size.margin ?? [0.5, 0.5, 0.5, 0.5];
   function finish() {
     let part = null;
     if (page.length) {
       const skeleton = page.map(({ cells }) => cells.map(({ colspan, rowspan }) =>
         ({ text: '', options: { ...colspan && { colspan }, ...rowspan && { rowspan } } })));
       part = tableObject(skeleton, {
-        ...o, autoPage: false, y: pages.length ? inches(start || 0.5) : o.y,
+        ...o, autoPage: false, y: pages.length ? inches(start || top) : o.y,
         // src/gen-objects.ts:981-982, src/gen-xml.ts:259-268. Each page
         // restarts at index zero. A repeated header can add an extra row.
         rowH: Array.isArray(o.rowH)
@@ -194,12 +204,12 @@ export function tablePages(rows, input, size) {
   const y = table.rect.y;
   function capacity() {
     const bottom = h || size.cy;
-    if (pages.length === 0) return bottom - (y || EMU / 2) - EMU / 2;
+    if (pages.length === 0) return bottom - (y || inches(top)) - inches(foot);
     if (pages.length > 1) {
-      if (start !== undefined) return bottom - inches(start + 0.5);
-      if (y) return Math.max(h, bottom - inches(Math.min(y / EMU, 0.5) + 0.5));
+      if (start !== undefined) return bottom - inches(start + foot);
+      if (y) return Math.max(h, bottom - inches(Math.min(y / EMU, top) + foot));
     }
-    return bottom - inches(start || 0.5) - EMU / 2;
+    return bottom - inches(start || top) - inches(foot);
   }
 
   // src/gen-tables.ts:258-295,358-364. The upstream colspan filter

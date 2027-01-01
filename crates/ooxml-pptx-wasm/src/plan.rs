@@ -410,6 +410,10 @@ pub struct Slot {
     pub kind: String,
     pub rect: BoxRect,
     pub prompt: Option<String>,
+    /// The formatted prompt paragraphs (PptxGenJS placeholder style options);
+    /// empty keeps `prompt` as plain text.
+    #[serde(default)]
+    pub paragraphs: Vec<Paragraph>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]

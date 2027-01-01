@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { compare, dropEmptyTextBody, expectedRefusal, milestoneOf, upstreamHandling } from './scoreboard.mjs';
+import { compare, dropEmptyTextBody, expectedRefusal, milestoneOf, outputIds, upstreamHandling } from './scoreboard.mjs';
 import { contracts } from '../../pptxgenjs-option-contracts.mjs';
 import { coveredOptions, decks } from './cases/index.mjs';
 
@@ -367,6 +367,38 @@ test('harness known differences: empty link tooltip and run link action', () => 
     ['slides.*.shapes.*.paragraphs.*.runs.*.link.action']);
 });
 
+// ADR-0037 M2 setup unit: the known differences of the demo_master and demo_table slides.
+test('harness known differences: master placeholders, table cell links and autoPage word runs', () => {
+  // src/gen-objects.ts:76-83,1029-1032: upstream's layout placeholder keeps the default `Text N` name.
+  const ph = (type, layoutName) => slide({ placeholder: { type, layoutName } });
+  assert.deepEqual(differs(ph(2, 'Text 2'), ph(2, 'header')), []);
+  assert.deepEqual(differs(ph(2, 'Title 1'), ph(2, 'header')), ['slides.*.shapes.*.placeholder.layoutName']);
+  // src/gen-xml.ts:1359-1366: an omitted type is OBJECT (7) upstream, body (2) ours; nothing else.
+  assert.deepEqual(differs(ph(7, 'Text 1'), ph(2, 'footer')), []);
+  assert.deepEqual(differs(ph(7, 'Text 1'), ph(1, 'footer')), ['slides.*.shapes.*.placeholder.type']);
+  assert.deepEqual(differs(ph(2, 'Text 1'), ph(7, 'footer')), ['slides.*.shapes.*.placeholder.type']);
+  // src/gen-xml.ts:1008,1011 in table cells: only the empty tooltip and action are known.
+  const cellLink = (tooltip, action) => slide({ rows: [{ cells: [{ paragraphs: [{ runs: [{ text: 'a', link: { tooltip, action } }] }] }] }] });
+  const runLink = 'slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.link';
+  assert.deepEqual(differs(cellLink('', ''), cellLink(null, null)), []);
+  assert.deepEqual(differs(cellLink('Go', ''), cellLink(null, null)), [runLink + '.tooltip']);
+  assert.deepEqual(differs(cellLink('', 'ppaction://hlinksldjump'), cellLink(null, null)), [runLink + '.action']);
+  // src/gen-tables.ts:117-128: one run per word; equal adjacent runs are joined on both sides.
+  const run = (text, extra = {}) => ({ text, sz: 1200, color: { srgb: '000000' }, link: null, ...extra });
+  const cell = (...runs) => slide({ rows: [{ cells: [{ paragraphs: [{ marL: 0, runs }] }] }] });
+  assert.deepEqual(differs(cell(run('First '), run('Name')), cell(run('First Name'))), []);
+  assert.deepEqual(differs(cell(run('First '), run('Name')), cell(run('First '), run('Name'))), []);
+  // The joined text is compared: a leading or lost space still fails.
+  assert.deepEqual(differs(cell(run('First '), run('Name')), cell(run(' First Name'))), ['slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.text']);
+  // Runs that differ in another field are not joined.
+  assert.deepEqual(differs(cell(run('First '), run('Name', { b: true })), cell(run('First Name'))),
+    ['slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs', 'slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.text']);
+  // Outside table cells runs are compared one by one.
+  const text = (...runs) => slide({ paragraphs: [{ runs }] });
+  assert.deepEqual(differs(text(run('First '), run('Name')), text(run('First Name'))),
+    ['slides.*.shapes.*.paragraphs.*.runs', 'slides.*.shapes.*.paragraphs.*.runs.*.text']);
+});
+
 // The same two rules on hand-edited upstream output read by dump.py.
 test('dump.py: link tooltip and action edits are still differences', { skip: !process.env.PYTHON && 'PYTHON not set' }, async () => {
   const { execFileSync } = await import('node:child_process');
@@ -435,7 +467,10 @@ test('dump.py compares table merges on the demo_table output', { skip: !process.
     assert.ok(edited > 0, 'ours writes merges in demo_table');
     writeFileSync(join(dir, 'unmerged.pptx'), await zip.generateAsync({ type: 'nodebuffer' }));
     const [up, ours, unmerged] = ['upstream', 'ours', 'unmerged'].map(n => dumpOf(join(dir, `${n}.pptx`)));
-    const fields = (a, b) => new Set(a.slides.flatMap((s, i) => b.slides[i] ? compare(s, b.slides[i], `slides.${i}`, 'slides.*') : [])
+    // Slides are paired by harness id, as the scoreboard does (a refused slide shifts positions).
+    const [upIds, oursIds] = ['upstream', 'ours'].map(lib => outputIds(JSON.parse(readFileSync(join(dir, `${lib}.json`), 'utf8'))));
+    const pairs = [...upIds].filter(([id]) => oursIds.has(id)).map(([id, i]) => [i, oursIds.get(id)]);
+    const fields = (a, b) => new Set(pairs.flatMap(([i, j]) => a.slides[i] && b.slides[j] ? compare(a.slides[i], b.slides[j], `slides.${i}`, 'slides.*') : [])
       .map(d => d.generic.replace(/^slides\.\*\.shapes\.\*\.rows\.\*\.cells\.\*\./, '')));
     const merge = ['gridSpan', 'rowSpan', 'hMerge', 'vMerge'];
     // Against upstream, ours has no merge-field difference; without its merges it has.

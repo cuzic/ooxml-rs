@@ -1855,6 +1855,13 @@
             "string",
             "null"
           ]
+        },
+        "paragraphs": {
+          "description": "The formatted prompt paragraphs (PptxGenJS placeholder style options);\nempty keeps `prompt` as plain text.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Paragraph"
+          }
         }
       },
       "additionalProperties": false,

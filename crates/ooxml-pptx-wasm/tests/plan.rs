@@ -290,11 +290,12 @@ fn placeholder_ambiguous() {
 
 #[test]
 fn unsupported_in_unit() {
-    for key in ["rect","fill","line","geometry","textBox"] {
-        let mut p = ph(1, json!({"type":"title"}));
-        p.pointer_mut(OBJ).unwrap()[key] = shape()[key].take();
-        reject(p, "UnsupportedInUnit", &format!("{OBJ}/{key}"));
-    }
+    let mut p = ph(1, json!({"type":"title"}));
+    p.pointer_mut(OBJ).unwrap()["textBox"] = json!(true);
+    reject(p, "UnsupportedInUnit", &format!("{OBJ}/textBox"));
+    let mut p = ph(1, json!({"type":"title"}));
+    p.pointer_mut(OBJ).unwrap()["geometry"] = json!({"preset":"roundRect","adj":[["adj",1]]});
+    reject(p, "UnsupportedInUnit", &format!("{OBJ}/geometry/adj"));
     for (key, value) in [("rot", json!(1)), ("flipH", json!(true)), ("flipV", json!(false)),
         ("shadow", json!({"outer":shadow_body()}))] {
         let mut p = ph(1, json!({"type":"title"}));
@@ -302,6 +303,25 @@ fn unsupported_in_unit() {
         reject(p, "UnsupportedInUnit", &format!("{OBJ}/{key}"));
     }
     reject(ph(1, json!({"type":"dt"})), "UnsupportedInUnit", &format!("{OBJ}/placeholder"));
+}
+
+// PptxGenJS writes text in a defineSlideMaster placeholder as an ordinary shape with
+// its own xfrm, prstGeom, fill and line (src/gen-objects.ts:1021-1026): the plan may restate them.
+#[test]
+fn placeholder_restated_as_shape() {
+    let mut p = ph(3, json!({"idx":2}));
+    let obj = p.pointer_mut(OBJ).unwrap();
+    for key in ["rect","fill","line","geometry"] {
+        obj[key] = shape()[key].take();
+    }
+    obj["rect"] = json!({"x":12345,"y":23456,"cx":345678,"cy":456789});
+    let xml = slide_xml(&build(Some(&BASE), &p.to_string(), None).unwrap(), "ppt/slides/slide1.xml");
+    let at = xml.find("A title").unwrap();
+    let sp = &xml[xml[..at].rfind("<p:sp>").unwrap()..at];
+    for token in ["idx=\"2\"", "<a:off x=\"12345\" y=\"23456\"/>", "<a:ext cx=\"345678\" cy=\"456789\"/>",
+        "prst=\"rect\"", "<a:noFill/>", "<a:ln w=\"12700\">"] {
+        assert!(sp.contains(token), "{token}: {sp}");
+    }
 }
 
 #[test]
@@ -1137,6 +1157,29 @@ fn defined_layout_and_refusals() {
     p["slides"] = json!([]);
     let bytes = build(Some(&BASE), &p.to_string(), None).unwrap();
     assert_eq!(inspect(&bytes).unwrap().masters[0].layouts.len(), 12);
+}
+
+// PptxGenJS placeholder style options: the prompt is written with the given
+// paragraph and run format (src/gen-xml.ts:1174 also puts it in lstStyle; ours does not).
+#[test]
+fn defined_layout_formatted_prompt() {
+    let mut p = ph(6, json!({"name":"topic"}));
+    p["layouts"] = json!([{"name":"Custom","objects":[],"placeholders":[{
+        "name":"topic","kind":"body","rect":{"x":0,"y":0,"cx":100,"cy":200},"prompt":"Prompt",
+        "paragraphs":[{"align":"ctr","runs":[{"text":"Prompt","sz":2800,"color":{"rgb":"404040"},"font":"Arial"}]}]
+    }]}]);
+    p["slides"][0]["layout"] = json!({"defined":0});
+    let xml = slide_xml(&build(Some(&BASE), &p.to_string(), None).unwrap(), "ppt/slideLayouts/slideLayout12.xml");
+    for token in ["hasCustomPrompt=\"1\"", "algn=\"ctr\"", "sz=\"2800\"", "404040", "typeface=\"Arial\"", ">Prompt<"] {
+        assert!(xml.contains(token), "{token}: {xml}");
+    }
+    assert_eq!(xml.matches(">Prompt<").count(), 1, "{xml}");
+    let mut bad = p.clone();
+    bad["layouts"][0]["placeholders"][0]["paragraphs"][0]["runs"][0]["link"] = json!({"url":"https://example.com/"});
+    reject(bad, "InvalidPlan", "/layouts/0/placeholders/0/paragraphs/0/runs/0/link");
+    let mut bad = p.clone();
+    bad["layouts"][0]["placeholders"][0]["paragraphs"][0]["runs"][0]["sz"] = json!(50);
+    reject(bad, "ValueOutOfRange", "/layouts/0/placeholders/0/paragraphs/0/runs/0/sz");
 }
 
 #[test]

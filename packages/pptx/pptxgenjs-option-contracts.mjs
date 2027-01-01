@@ -7,10 +7,10 @@ const cellStyle = [...tableStyle, 'margin', 'align', 'border', 'fill', 'valign']
 
 export const contracts = {
   'pres.defineLayout': ['name', 'width', 'height'],
-  'pres.defineSlideMaster': ['title', 'objects', 'background', 'slideNumber'],
+  'pres.defineSlideMaster': ['title', 'objects', 'background', 'slideNumber', 'margin'],
   'pres.defineSlideMaster.object': ['image', 'line', 'rect', 'text', 'placeholder'],
   'pres.defineSlideMaster.text': ['text', 'options'],
-  'pres.defineSlideMaster.placeholder': ['name', 'type', 'x', 'y', 'w', 'h'],
+  'pres.defineSlideMaster.placeholder': ['name', 'type', 'x', 'y', 'w', 'h', 'align', 'valign', 'margin', 'color', 'fontSize', 'fontFace'],
   'pres.addSlide.defined': ['masterName', 'sectionTitle'],
   'pres.addSection': ['title', 'order'],
   'pres.addSlide': ['sectionTitle'],
