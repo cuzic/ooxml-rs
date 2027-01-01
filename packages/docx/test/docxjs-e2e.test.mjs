@@ -235,6 +235,26 @@ test('link refusals from Rust: unknown anchor, duplicate bookmark, no scheme, fi
   await rejects(para([new ExternalHyperlink({ link: 'example.com', children: [new TextRun('x')] })]), 'InvalidValue', '/sections/0/blocks/0/inlines/0');
 });
 
+test('#959: links and page references cross the body and the notes', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bm = id => new Bookmark({ id, children: [new TextRun('x')] });
+  const make = (body, note) => new Document({
+    sections: [{ children: [new Paragraph({ children: [new TextRun('a'), new FootnoteReferenceRun(1)] }), new Paragraph({ children: body })] }],
+    footnotes: { 1: { children: [new Paragraph({ children: note })] } },
+  });
+  const file = join(dir, 'a.docx');
+  await writeFile(file, await Packer.toBuffer(make(
+    [new TextRun('t'), new InternalHyperlink({ anchor: 'inNote', children: [new TextRun('go')] }), new TextRun('u'), new PageReference('inNote'), bm('inBody')],
+    [new TextRun('n'), bm('inNote'), new TextRun('m'), new InternalHyperlink({ anchor: 'inBody', children: [new TextRun('back')] })])));
+  const xml = name => execFileSync('unzip', ['-p', file, name]).toString();
+  assert.ok(xml('word/document.xml').includes('w:anchor="inNote"') && xml('word/document.xml').includes('PAGEREF "inNote"'));
+  assert.ok(xml('word/footnotes.xml').includes('w:name="inNote"') && xml('word/footnotes.xml').includes('w:anchor="inBody"'));
+  const rejects = (doc, path) => assert.rejects(Packer.toBuffer(doc), e => e.code === 'BOOKMARK_EXISTS' && e.path === path);
+  await rejects(make([bm('d')], [bm('D')]), '/footnotes/0/blocks/0/inlines/0/name');
+  await assert.rejects(Packer.toBuffer(make([new PageReference('nope')], [new TextRun('y')])), e => e.code === 'UNKNOWN_BOOKMARK');
+});
+
 test('du4: run and paragraph formats read back through python-docx, the rest through the XML', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

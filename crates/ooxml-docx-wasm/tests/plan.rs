@@ -1515,7 +1515,8 @@ fn a_note_keeps_its_hyperlink_field_and_bookmark() {
     // a link to a bookmark of the body, and a bookmark name the body already has
     let mut p = plan.clone();
     p["sections"][0]["blocks"].as_array_mut().unwrap().push(para(json!(null), json!([{"kind":"bookmark","name":"inNote","inlines":[run("b", json!({}))]}])));
-    refused(&p, "BookmarkExists", "/sections/0/blocks/1/inlines/0/name");
+    // refused at the later copy in document order: the note's (#959 n1)
+    refused(&p, "BookmarkExists", "/footnotes/0/blocks/0/inlines/3/name");
 }
 
 #[test]

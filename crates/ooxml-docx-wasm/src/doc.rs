@@ -399,8 +399,9 @@ fn prepare(plan: &Plan) -> Result<Prepared<'_>> {
     check_note_styles(plan)?;
     let mut names = std::collections::HashSet::new();
     let base = plan.base.is_some();
-    let notes = Notes { foot: prepare_notes("footnotes", &plan.footnotes, base, &mut names)?, end: prepare_notes("endnotes", &plan.endnotes, base, &mut names)? };
+    // Body first, so a name used in the body and in a note is refused at the note copy (#959 n1).
     let mut prepared = prepare_body(plan, &mut names)?;
+    let notes = Notes { foot: prepare_notes("footnotes", &plan.footnotes, base, &mut names)?, end: prepare_notes("endnotes", &plan.endnotes, base, &mut names)? };
     let mut items: Vec<&Item> = prepared.paragraphs.iter().filter_map(|p| p.3.as_ref()).flatten().collect();
     if let Some(nodes) = &prepared.nodes {
         tree_items(nodes, &mut items);
@@ -749,7 +750,10 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
     let ends: Vec<ParaRef> = prepared.ends.iter().map(|o| ParaRef::new(docx::StoryIndex::MAIN, start + o)).collect();
     finish_sections(&mut doc, &prepared.sections, &ends, needs_section.then_some(tail.as_ref()), &media, base.is_none())?;
     write_pages(&mut doc, &w.pages)?;
-    apply_later(&mut doc, &w.later, base.is_none())?;
+    // #959: the notes' paragraphs go in before the deferred items, so a link or PAGEREF resolves across stories.
+    let mut later = std::mem::take(&mut w.later);
+    later.extend(write_notes(&mut doc, &prepared.notes, &w.noted, &media, base.is_none())?);
+    apply_later(&mut doc, &later, base.is_none())?;
     // G10 scans the finished body. Keep the next paragraph as the anchor across
     // adjacent TOCs, accounting for any SDT paragraphs added to the index.
     let mut count = prepared.paragraphs.len();
@@ -767,7 +771,6 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
         let place = if trailing { docx::Place::After(anchor) } else { docx::Place::Before(anchor) };
         at(doc.insert_table_of_contents(place, &spec), &path)?;
     }
-    write_notes(&mut doc, &prepared.notes, &w.noted, &media, base.is_none())?;
     at(doc.to_bytes(), "")
 }
 
@@ -1135,7 +1138,9 @@ fn write_tree<'a>(doc: &mut Document, nodes: &'a [Node], notes: &'a Notes<'a>, m
     // Section breaks and formats first: a structure edit refuses neighbours that hold fields.
     finish_sections(doc, sections, &w.ends, needs_section, media, blank)?;
     write_pages(doc, &w.pages)?;
-    apply_later(doc, &w.later, blank)?;
+    let mut later = std::mem::take(&mut w.later);
+    later.extend(write_notes(doc, notes, &w.noted, media, blank)?);
+    apply_later(doc, &later, blank)?;
     // G10 scans the finished body. Several TOCs after the same paragraph go in last first.
     let mut i = 0;
     while i < w.tocs.len() {
@@ -1153,14 +1158,15 @@ fn write_tree<'a>(doc: &mut Document, nodes: &'a [Node], notes: &'a Notes<'a>, m
         }
         i = j;
     }
-    write_notes(doc, notes, &w.noted, media, blank)
+    Ok(())
 }
 
 /// What a note's paragraphs need once the note exists (`add_*_blocks` takes runs only): their items and lists.
 /// Done last, so no story is added after a note story's index is looked up.
-fn write_notes(doc: &mut Document, notes: &Notes, noted: &[(bool, usize, docx::NoteId)], media: &[&[u8]], blank: bool) -> Result<()> {
+/// Returns the notes' deferred items, for `apply_later` together with the body's.
+fn write_notes<'a>(doc: &mut Document, notes: &'a Notes<'a>, noted: &[(bool, usize, docx::NoteId)], media: &[&[u8]], blank: bool) -> Result<Vec<Later<'a>>> {
     if noted.iter().all(|(e, i, _)| notes.of(*e)[*i].nodes.iter().all(|n| matches!(n, Node::Para { items: None, new, .. } if new.list.is_none()))) {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut paragraphs: std::collections::HashMap<(bool, String), Vec<ParaRef>> = std::collections::HashMap::new();
     for story in doc.stories().filter(|s| matches!(s.id().kind(), StoryKind::Footnotes | StoryKind::Endnotes)) {
@@ -1170,8 +1176,7 @@ fn write_notes(doc: &mut Document, notes: &Notes, noted: &[(bool, usize, docx::N
             }
         }
     }
-    let none = Notes::default();
-    let mut w = Written::new(&none);
+    let mut w = Written::new(notes);
     for &(endnote, index, id) in noted {
         let def = &notes.of(endnote)[index];
         let refs = &paragraphs[&(endnote, id.0.to_string())];
@@ -1186,7 +1191,7 @@ fn write_notes(doc: &mut Document, notes: &Notes, noted: &[(bool, usize, docx::N
             }
         }
     }
-    apply_later(doc, &w.later, blank)
+    Ok(w.later)
 }
 
 /// Keep one empty paragraph as the next insertion point (`anchor`). A paragraph consumes it, while a
@@ -2056,6 +2061,43 @@ mod tests {
         let base = build(None, &links_plan(json!([bm("have", "x")]))).unwrap();
         let again = links_plan(json!([bm("Have", "y")])).replacen("\"base\":null", &format!("\"base\":{{\"sha256\":\"{}\"}}", digest(&base)), 1);
         assert_eq!(build(Some(&base), &again).unwrap_err().code, "BookmarkExists");
+    }
+
+    /// #959: names resolve across the body and the notes, both ways; duplicates and unknown names are refused.
+    #[test]
+    fn links_cross_body_and_notes() {
+        let bm = |name: &str, t: &str| json!({"kind":"bookmark","name":name,"inlines":[text_run(t)]});
+        let link = |a: &str| json!({"kind":"hyperlink","anchor":a,"inlines":[text_run("go")]});
+        let pageref = |a: &str| json!({"kind":"field","field":"pageRef","bookmark":a});
+        let with = |body: Value, foot: Value, end: Value| {
+            let mut p: Value = serde_json::from_str(&plan(json!([
+                {"kind":"paragraph","inlines":[text_run("a"), {"kind":"footnoteRef","key":"f"}, text_run("b"), {"kind":"endnoteRef","key":"e"}, text_run("c")]},
+                {"kind":"paragraph","inlines":body},
+            ]))).unwrap();
+            p["footnotes"] = json!([{"key":"f","blocks":[{"kind":"paragraph","inlines":foot}]}]);
+            p["endnotes"] = json!([{"key":"e","blocks":[{"kind":"paragraph","inlines":end}]}]);
+            p.to_string()
+        };
+        let parts = |text: &str| {
+            let b = build(None, text).unwrap();
+            assert_eq!(b, build_with(None, text, &[], false).unwrap(), "batch and loop agree");
+            (part(&b, "word/document.xml"), part(&b, "word/footnotes.xml"), part(&b, "word/endnotes.xml"))
+        };
+        // body -> note bookmark (link and PAGEREF), in both kinds of note
+        let (doc, foot, end) = parts(&with(json!([link("nf"), pageref("ne")]), json!([bm("nf", "x")]), json!([bm("ne", "y")])));
+        assert!(doc.contains(r#"w:anchor="nf""#) && doc.contains(r#"PAGEREF "ne""#), "{doc}");
+        assert!(foot.contains(r#"w:name="nf""#) && end.contains(r#"w:name="ne""#), "{foot}{end}");
+        // note -> body bookmark, and note -> other note
+        let (_, foot, end) = parts(&with(json!([bm("b", "z")]), json!([link("b"), pageref("b")]), json!([link("b")])));
+        assert!(foot.contains(r#"w:anchor="b""#) && foot.contains(r#"PAGEREF "b""#) && end.contains(r#"w:anchor="b""#), "{foot}{end}");
+        let (_, foot, end) = parts(&with(json!([text_run("t")]), json!([link("ne")]), json!([bm("ne", "y")])));
+        assert!(foot.contains(r#"w:anchor="ne""#) && end.contains(r#"w:name="ne""#), "{foot}{end}");
+        // refusals: no bytes, at the later copy (body first, then footnotes, then endnotes)
+        let code = |text: String| { let e = build(None, &text).unwrap_err(); (e.code, e.path) };
+        assert_eq!(code(with(json!([bm("d", "x")]), json!([bm("D", "y")]), json!([text_run("e")]))), ("BookmarkExists", "/footnotes/0/blocks/0/inlines/0/name".into()));
+        assert_eq!(code(with(json!([text_run("t")]), json!([bm("d", "y")]), json!([bm("d", "z")]))), ("BookmarkExists", "/endnotes/0/blocks/0/inlines/0/name".into()));
+        assert_eq!(code(with(json!([link("nope")]), json!([bm("a", "y")]), json!([text_run("e")]))), ("UnknownBookmark", "/sections/0/blocks/1/inlines/0".into()));
+        assert_eq!(code(with(json!([text_run("t")]), json!([pageref("nope")]), json!([text_run("e")]))).0, "UnknownBookmark");
     }
 
     /// #859: 4 times the plan must not take 16 times as long. The best of three runs per size, and a

@@ -1436,3 +1436,17 @@ contracts `Document.load` (the twelve options of § 4) and `Document.load.styles
   headers, footers, notes); tables in text boxes, in `w:customXml` or named only in `w:tblPrChange` are not seen (no
   current golden has one). Attributes of `w:lvl` (`tentative`, `tplc`) are not dumped: docx 9.21.0 writes
   `tentative="1"` only on its default bullet list, we write the same, it is a Word UI hint, and neither side writes `tplc`.
+
+### Links across the body and the notes (#959, 2027-01-01)
+
+- Upstream docx 9.21.0 does not check a bookmark name at all (`InternalHyperlink` and `PageReference` just write the
+  name), so a link to a bookmark inside a footnote or endnote is valid there. Here the deferred hyperlinks and fields of the
+  body and of every note are now resolved together, after the note paragraphs are written (`write_notes` returns its deferred
+  items; `apply_later` gets the body's and the notes' in one list). A body link or PAGEREF to a bookmark in a note, a note
+  link to a body bookmark, and a link from one note to another all resolve; the unknown-name check (`UnknownBookmark`, at
+  the link, no bytes) runs over every story's names.
+- n1: a name used in two stories is `BookmarkExists` at the later copy in document order: body, then footnotes, then
+  endnotes (the body is now prepared before the notes). A name the base has is still refused at the plan's copy.
+- A deferred link or field in a note keeps the du11 restrictions (no page field, no note reference in a note). Bytes of plans
+  without a link that crosses stories are unchanged; the batch (#942/#993) and the one-by-one path give the same bytes
+  (tested).
