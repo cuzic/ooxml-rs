@@ -1,6 +1,6 @@
 import { DocxJSCompatError, ENUMS } from './contract.mjs';
 import {
-  bookmark, column, convertInchesToTwip, convertMillimetersToTwip, document, hyperlink, imageRun, pageReference, paragraph, record, sequentialIdentifier,
+  bookmark, column, convertInchesToTwip, convertMillimetersToTwip, document, hyperlink, imageRun, noteReferenceRun, pageReference, paragraph, record, sequentialIdentifier,
   story, styleLevel, table, tableCell, tableOfContents, tableRow, textRun,
 } from './normalize.mjs';
 
@@ -27,6 +27,14 @@ export class Tab {
 // src/file/paragraph/formatting/break.ts:65-70
 export class PageBreak {
   constructor() { record(this, { kind: 'runs', inlines: [{ kind: 'break', type: 'page' }] }); }
+}
+
+// src/file/footnotes/footnote/run/reference-run.ts:117-125 and src/file/endnotes/endnote/run/reference-run.ts:48-56
+export class FootnoteReferenceRun {
+  constructor(id) { record(this, noteReferenceRun(id, false)); }
+}
+export class EndnoteReferenceRun {
+  constructor(id) { record(this, noteReferenceRun(id, true)); }
 }
 
 // src/file/paragraph/links/hyperlink.ts

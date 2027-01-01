@@ -33,5 +33,20 @@
     "code": "REUSED_PARAGRAPH_SECTION_BREAK",
     "option": "Document.sections",
     "reason": "When one Paragraph object ends a section and starts the next, docx 9.21.0 adds a separate empty paragraph for the sectPr; the plan holds copies, so this build writes none (ADR-0038 du9)."
+  },
+  {
+    "code": "UNSUPPORTED_OPTION",
+    "option": "Document.footnotes, Document.endnotes",
+    "reason": "A note exists in ooxml-docx only with its one reference, so a note nobody references and a note referenced twice are refused (owner decision 2026-12-31); docx 9.21.0 writes both. A note holds paragraphs (with links, bookmarks, fields, lists and images): a table, a TOC, a page field and a reference to another note are refused (ADR-0038 du11). w:id values follow the reference order, not the keys."
+  },
+  {
+    "code": "UNSUPPORTED_OPTION",
+    "option": "Header.children, Footer.children",
+    "reason": "A note reference in a header or footer is refused; docx 9.21.0 does not support one there either, and ooxml-docx writes a note only from a body paragraph (ADR-0038 du11)."
+  },
+  {
+    "code": "UnsupportedInUnit",
+    "option": "styles.characterStyles",
+    "reason": "A style with id FootnoteReference or EndnoteReference that changes the name or type is refused when the document has notes of that kind: ooxml-docx finds the reference style by name and would add FootnoteReference1 beside it, while docx 9.21.0 uses the id (ADR-0038 du11)."
   }
 ]

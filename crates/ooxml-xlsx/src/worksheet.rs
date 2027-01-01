@@ -795,7 +795,13 @@ impl<'wb> Worksheet<'wb> {
     }
 
     pub(crate) fn cells_in_range(&self, range: CellRange) -> impl Iterator<Item = Result<CellRef<'_>>> + '_ {
-        self.cells_in_index(self.index(), range.first.row..range.last.row + 1, range.first.col..range.last.col + 1)
+        // an inverted range is empty (#926)
+        let (rows, cols) = if !range.is_inverted() {
+            (range.first.row..range.last.row + 1, range.first.col..range.last.col + 1)
+        } else {
+            (0..0, 0..0)
+        };
+        self.cells_in_index(self.index(), rows, cols)
     }
 
     fn cells_in_index<'s>(
@@ -1147,7 +1153,7 @@ impl Worksheet<'_> {
     /// it).
     pub(crate) fn clear_targets(&mut self, range: CellRange, mut mask: Option<&mut StripMask<'_>>) -> Result<Vec<CellIndex>> {
         self.wb.check_editable()?;
-        let range = crate::read_range::normalized(range)?;
+        let Some(range) = crate::read_range::ordered(range)? else { return Ok(Vec::new()) };
         let mut string_count = None;
         // (cell, has formula, content read as it stands), in row-major order
         let mut seen: Vec<(CellIndex, bool, Result<bool>)> = Vec::new();
@@ -1585,6 +1591,7 @@ impl Worksheet<'_> {
     /// Clears an exact one-row static array formula and its stored results.
     /// Styles remain, and normal dependent-cache invalidation applies.
     pub fn clear_static_array_row(&mut self, range: CellRange) -> Result<()> {
+        range.ensure_ordered("clear_static_array_row")?;
         self.wb.clear_static_array_row(self.sheet, range)
     }
 
@@ -1745,6 +1752,7 @@ impl Worksheet<'_> {
 
     /// Writes an entire shared formula group in row-major order, with its optional cached results.
     pub fn set_shared_formula(&mut self, range: CellRange, text: &str, results: Vec<CellValue>) -> Result<()> {
+        range.ensure_ordered("set_shared_formula")?;
         self.wb.check_editable()?;
         let first = range.first;
         let last = range.last;
@@ -1812,6 +1820,7 @@ impl Worksheet<'_> {
     /// Creates a shared formula master without changing other cells in its range.
     pub fn set_shared_formula_master(&mut self, range: CellRange, text: &str, result: CellValue) -> Result<()> {
         use crate::census::FKind;
+        range.ensure_ordered("set_shared_formula_master")?;
         let at = range.first;
         CellIndex::new(range.last.row, range.last.col)?;
         if !range.contains(at) {

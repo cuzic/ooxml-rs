@@ -536,6 +536,87 @@ function sectionProperties(input, api, root) {
   return section;
 }
 
+// src/file/footnotes/footnote/run/reference-run.ts:117-125 (FootnoteReferenceRun) and
+// src/file/endnotes/endnote/run/reference-run.ts:48-56 (EndnoteReferenceRun): a number is the note's id, an object is a
+// note the run brings with it (`NoteContent`), which ooxml-docx cannot write (refused, not dropped).
+// Ids 0 and -1 are the separators; the id is a w:id (ST_DecimalNumber, here 32-bit).
+const MAX_NOTE_ID = 2_147_483_647;
+function noteId(id, api, key) {
+  if (id !== null && typeof id === 'object') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, key, id);
+  check(Number.isInteger(id) && id >= 1 && id <= MAX_NOTE_ID, api, key, id);
+  return id;
+}
+export const noteReferenceRun = (id, endnote) => {
+  const api = endnote ? 'EndnoteReferenceRun' : 'FootnoteReferenceRun';
+  return { kind: 'runs', inlines: [{ kind: endnote ? 'endnoteRef' : 'footnoteRef', key: String(noteId(id, api, 'id')) }] };
+};
+
+const NOTE_REFS = { footnoteRef: 'footnotes', endnoteRef: 'endnotes' };
+const holdsRef = inlines => inlines.some(n => n.kind in NOTE_REFS || (n.kind === 'bookmark' && holdsRef(n.inlines)));
+
+// src/file/file.ts:340-352: `for (const key in options.footnotes)` makes a note of `parseFloat(key)` with the
+// supplied children (src/file/footnotes/footnotes.ts:135-141). The mark precedes the first paragraph's text
+// (src/file/footnotes/footnote/note-paragraph.ts:34-37,51-56).
+// Written in key order (the order of for...in), whether referenced or not.
+function notes(input, api, name) {
+  const out = new Map();
+  if (input === undefined) return out;
+  const o = input;
+  check(o && typeof o === 'object' && !Array.isArray(o), api, name, input);
+  const proto = Object.getPrototypeOf(o);
+  check(proto === Object.prototype || proto === null, api, name, input);
+  for (const key of Object.keys(o)) {
+    const at = name + '.' + key;
+    const id = parseFloat(key);
+    check(Number.isInteger(id) && id >= 1 && id <= MAX_NOTE_ID, api, at, key);
+    const normalized = String(id);
+    check(!out.has(normalized), api, at, key); // "1" and "01" are the same w:id
+    const value = o[key];
+    const content = options(api, value, 'Document.' + name, at + '.');
+    check(Array.isArray(content.children), api, at + '.children', content.children);
+    // An empty note has no paragraph to hold the number; ooxml-docx refuses it too.
+    if (content.children.length === 0) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, at + '.children', content.children);
+    const blocks = Array.from(content.children, (child, i) => {
+      const rec = records.get(child);
+      if (rec?.kind !== 'paragraph') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, at + '.children[' + i + ']', child);
+      // Word has no note inside a note.
+      if (holdsRef(rec.inlines)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, at + '.children[' + i + ']', child);
+      return rec;
+    });
+    out.set(normalized, { at, value, blocks });
+  }
+  return out;
+}
+
+// A reference needs its note (upstream writes a dangling w:id; Word then drops the run), and ooxml-docx writes a note
+// with its one reference, so a note is referenced once and a note nobody references is refused. A reference may sit
+// in a table cell or a bookmark of any section (a header or footer takes none: `plainBlock`).
+function checkReferences(sections, noteLists, api) {
+  const used = { footnotes: new Set(), endnotes: new Set() };
+  const visit = (blocks, option) => blocks.forEach((b, i) => {
+    const here = option(i);
+    if (b.kind === 'table') return b.rows.forEach(r => r.cells.forEach(c => visit(c.blocks, () => here)));
+    if (b.kind !== 'paragraph') return;
+    const walk = inlines => {
+      for (const n of inlines) {
+        if (n.kind === 'bookmark') { walk(n.inlines); continue; }
+        const name = NOTE_REFS[n.kind];
+        if (!name) continue;
+        if (!noteLists[name].has(n.key)) throw new DocxJSCompatError('UNKNOWN_FOOTNOTE', api, here, Number(n.key));
+        if (used[name].has(n.key)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, here, Number(n.key));
+        used[name].add(n.key);
+      }
+    };
+    walk(b.inlines);
+  });
+  sections.forEach((s, n) => visit(s.blocks, i => 'sections[' + n + '].children[' + i + ']'));
+  const checkedNotes = name => Array.from(noteLists[name], ([key, { at, value, blocks }]) => {
+    if (!used[name].has(key)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, at, value);
+    return { key, blocks };
+  });
+  return { footnotes: checkedNotes('footnotes'), endnotes: checkedNotes('endnotes') };
+}
+
 const text = (val, api, key) => (val === undefined ? undefined : check(typeof val === 'string', api, key, val));
 
 // A header or footer holds paragraphs and tables of runs, tabs, breaks, images and page fields
@@ -602,10 +683,14 @@ export function document(input) {
     if (v !== '') props[k] = v;
   }
   for (const k of ['title', 'subject', 'keywords', 'description']) if (o[k] != null) { const v = text(o[k], api, k); if (v !== '') props[k] = v; }
+  const noteLists = { footnotes: notes(o.footnotes, api, 'footnotes'), endnotes: notes(o.endnotes, api, 'endnotes') };
+  const { footnotes, endnotes } = checkReferences(sections, noteLists, api);
   const bodies = sections.map(s => s.blocks);
   if (copiesTables(bodies.flat())) countBreaks(bodies.flat());
-  const lists = resolveLists(o.numbering, bodies, { paragraph: paragraphProperties, run: runProperties });
-  return { props, lists, updateFields, evenAndOddHeaders, ...(o.styles === undefined ? {} : { styles: normalizeStyles(o.styles) }), sections };
+  // A note's paragraphs take lists like a body's; its blocks are resolved in place, named by the note's option path.
+  const noted = [['footnotes', footnotes], ['endnotes', endnotes]].flatMap(([name, list]) => list.map(n => [name + '.' + n.key + '.children', n.blocks]));
+  const lists = resolveLists(o.numbering, [...bodies, ...noted.map(([, blocks]) => blocks)], { paragraph: paragraphProperties, run: runProperties }, [...bodies.map(() => undefined), ...noted.map(([prefix]) => prefix)]);
+  return { props, lists, updateFields, evenAndOddHeaders, footnotes, endnotes, ...(o.styles === undefined ? {} : { styles: normalizeStyles(o.styles) }), sections };
 }
 
 // Lower bound on serialized bytes before resolveBlocks allocates repeated subtrees.
@@ -677,11 +762,12 @@ const expand = inlines => inlines.flatMap(i => i.kind === 'breaks' ? Array.from(
 
 // The document plan (plan.schema.json). `created` is `YYYY-MM-DDTHH:MM:SSZ`, supplied by the Packer.
 export function toPlan(doc, created, base = null) {
-  const { props, updateFields, evenAndOddHeaders, sections, styles, lists } = recordOf(doc, 'Document');
+  const { props, updateFields, evenAndOddHeaders, sections, styles, lists, footnotes, endnotes } = recordOf(doc, 'Document');
+  const noted = [...footnotes, ...endnotes].flatMap(n => n.blocks);
   const storiesOf = s => [s.headers, s.footers].flatMap(group => Object.values(group ?? {}));
   // m2: a copy, so changing the returned plan never changes the record behind the next toPlan
-  countBreaks(sections.flatMap(s => [...s.blocks, ...storiesOf(s).flatMap(x => x.blocks)]));
-  const { media, lengths } = mediaOf(allBlocks(sections));
+  countBreaks([...sections.flatMap(s => [...s.blocks, ...storiesOf(s).flatMap(x => x.blocks)]), ...noted]);
+  const { media, lengths } = mediaOf([...allBlocks(sections), ...noted]);
   const settings = { ...(updateFields ? { updateFields } : {}), ...(evenAndOddHeaders === undefined ? {} : { evenAndOddHeaders }) };
   const planned = sections.map(section => {
     const { w, margin } = section.page;
@@ -693,7 +779,8 @@ export function toPlan(doc, created, base = null) {
     }
     return out;
   });
-  return structuredClone({ version: 1, base, created, props, ...lists, ...(lengths.length ? { media: lengths } : {}), ...(Object.keys(settings).length ? { settings } : {}), ...(styles && { styles }), sections: planned });
+  const noteList = list => list.map(n => ({ key: n.key, blocks: resolveBlocks(n.blocks, 0, null, media) }));
+  return structuredClone({ version: 1, base, created, props, ...lists, ...(footnotes.length ? { footnotes: noteList(footnotes) } : {}), ...(endnotes.length ? { endnotes: noteList(endnotes) } : {}), ...(lengths.length ? { media: lengths } : {}), ...(Object.keys(settings).length ? { settings } : {}), ...(styles && { styles }), sections: planned });
 }
 
 // Body blocks, then the blocks of the headers and footers, of every section.
@@ -724,8 +811,8 @@ const MAX_MEDIA_TOTAL = 64 * 1024 * 1024; // plan.rs MAX_MEDIA_BYTES
 
 // The media bytes `toPlan` lists, back to back (one buffer crosses into Wasm).
 export function toMedia(doc) {
-  const { sections } = recordOf(doc, 'Document');
-  const parts = [...mediaOf(allBlocks(sections)).media.keys()];
+  const { sections, footnotes, endnotes } = recordOf(doc, 'Document');
+  const parts = [...mediaOf([...allBlocks(sections), ...[...footnotes, ...endnotes].flatMap(n => n.blocks)]).media.keys()];
   const total = parts.reduce((n, p) => n + p.length, 0);
   // Over the limit, copy nothing: Rust refuses the listed lengths first (PlanTooLarge).
   if (total > MAX_MEDIA_TOTAL) return new Uint8Array(0);

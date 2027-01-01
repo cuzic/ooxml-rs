@@ -1,8 +1,8 @@
 {
  "counts": {
-  "M1": 48,
-  "M2": 3,
-  "later": 97,
+  "M1": 51,
+  "M2": 4,
+  "later": 93,
   "not planned": 34
  },
  "demos": {
@@ -449,43 +449,24 @@
    }
   },
   "footnotes-and-endnotes__endnotes": {
-   "class": "later",
-   "reasons": {
-    "later": [
-     "EndnoteReferenceRun not in contract",
-     "option endnotes not in contract"
-    ]
-   }
+   "class": "M1",
+   "reasons": {}
   },
   "footnotes-and-endnotes__footnotes": {
    "class": "later",
    "reasons": {
     "later": [
-     "FootnoteReferenceRun not in contract",
-     "option footnotes not in contract",
      "AlignmentType.START not in contract"
     ]
    }
   },
   "footnotes-and-endnotes__notes-with-their-content": {
-   "class": "later",
-   "reasons": {
-    "later": [
-     "EndnoteReferenceRun not in contract",
-     "FootnoteReferenceRun not in contract",
-     "option footnotes not in contract"
-    ]
-   }
+   "class": "M1",
+   "reasons": {}
   },
   "footnotes-and-endnotes__tables-in-notes": {
-   "class": "later",
-   "reasons": {
-    "later": [
-     "EndnoteReferenceRun not in contract",
-     "FootnoteReferenceRun not in contract",
-     "option footnotes not in contract"
-    ]
-   }
+   "class": "M1",
+   "reasons": {}
   },
   "getting-started__basic-document": {
    "class": "M1",
@@ -757,10 +738,6 @@
   "layout__footnotes-and-endnotes": {
    "class": "not planned",
    "reasons": {
-    "later": [
-     "EndnoteReferenceRun not in contract",
-     "FootnoteReferenceRun not in contract"
-    ],
     "not planned": [
      "import estimatePageNumbers from docx/layout"
     ]
@@ -769,9 +746,6 @@
   "layout__footnotes-in-columns": {
    "class": "not planned",
    "reasons": {
-    "later": [
-     "FootnoteReferenceRun not in contract"
-    ],
     "not planned": [
      "import estimatePageNumbers from docx/layout"
     ]
@@ -942,8 +916,6 @@
    "class": "later",
    "reasons": {
     "later": [
-     "FootnoteReferenceRun not in contract",
-     "option footnotes not in contract",
      "option tooltip not in contract"
     ]
    }
@@ -1791,17 +1763,11 @@
    }
   },
   "templates__footnotes-and-endnotes": {
-   "class": "later",
+   "class": "M2",
    "reasons": {
-    "later": [
-     "EndnoteReferenceRun not in contract",
-     "FootnoteReferenceRun not in contract"
-    ],
     "M2": [
      "patchDocument",
      "PatchType",
-     "patchDocument option endnotes",
-     "patchDocument option footnotes",
      "patchDocument option outputType",
      "patchDocument option patches"
     ]
@@ -2119,11 +2085,9 @@
    "reasons": {
     "later": [
      "DeletedTextRun not in contract",
-     "FootnoteReferenceRun not in contract",
      "InsertedTextRun not in contract",
      "option author not in contract",
      "option date not in contract",
-     "option footnotes not in contract",
      "option revision not in contract",
      "option trackRevisions not in contract"
     ]

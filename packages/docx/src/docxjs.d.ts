@@ -19,7 +19,7 @@ export function convertMillimetersToTwip(millimeters: number): number;
 export type Measure = number | `${number}` | `${number}${'mm' | 'cm' | 'in' | 'pt' | 'pc' | 'pi'}`;
 
 export class DocxJSCompatError extends Error {
-  code: 'UNSUPPORTED_OPTION' | 'INVALID_VALUE' | 'UNKNOWN_NUMBERING';
+  code: 'UNSUPPORTED_OPTION' | 'INVALID_VALUE' | 'UNKNOWN_NUMBERING' | 'UNKNOWN_FOOTNOTE';
   api: string;
   option: string;
   value: unknown;
@@ -56,6 +56,9 @@ export interface ITextRunOptions {
 export class TextRun { private readonly _brandTextRun: never; constructor(options: string | ITextRunOptions); }
 export class Tab { private readonly _brandTab: never; constructor(); }
 export class PageBreak { private readonly _brandPageBreak: never; constructor(); }
+/** The id of a note in `footnotes` / `endnotes` (an integer from 1). A note object in its place is refused (UNSUPPORTED_OPTION). */
+export class FootnoteReferenceRun { private readonly _brandFootnoteReferenceRun: never; constructor(id: number); }
+export class EndnoteReferenceRun { private readonly _brandEndnoteReferenceRun: never; constructor(id: number); }
 
 export interface IExternalHyperlinkOptions { children: TextRun[]; link: string }
 export interface IInternalHyperlinkOptions { children: TextRun[]; anchor: string }
@@ -76,7 +79,7 @@ export class Bookmark { private readonly _brandBookmark: never; constructor(opti
 export class PageReference { private readonly _brandPageReference: never; constructor(bookmarkId: string, options?: { hyperlink?: boolean }); }
 /** Written dirty. */
 export class SequentialIdentifier { private readonly _brandSequentialIdentifier: never; constructor(identifier: string); }
-export type ParagraphChild = TextRun | PageBreak | ImageRun | ExternalHyperlink | InternalHyperlink | Bookmark | PageReference | SequentialIdentifier;
+export type ParagraphChild = TextRun | PageBreak | FootnoteReferenceRun | EndnoteReferenceRun | ImageRun | ExternalHyperlink | InternalHyperlink | Bookmark | PageReference | SequentialIdentifier;
 
 export interface IParagraphOptions {
   numbering?: { reference: string; level: number; instance?: number; restart?: boolean; custom?: boolean };
@@ -160,6 +163,9 @@ export interface IDocumentOptions {
     };
     children: (Paragraph | Table | TableOfContents)[];
   }[];
+  /** Keyed by the id a reference names; each must be referenced once, in the body (not a header or footer). Paragraphs only. */
+  footnotes?: Record<number, { children: Paragraph[] }>;
+  endnotes?: Record<number, { children: Paragraph[] }>;
   features?: { updateFields?: boolean };
   title?: string;
   subject?: string;

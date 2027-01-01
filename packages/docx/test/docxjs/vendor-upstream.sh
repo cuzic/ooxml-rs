@@ -22,6 +22,10 @@ sed -i \
   -e 's|www\.[a-z]*\.bio|www.example.com|' \
   -e 's|"Dr\. [^"]*Director of Postgraduate Studies[^"]*"|"Dr. Referee Name Director of Postgraduate Studies Department of Computer Science, Example University 1 Example Street, Example City EX1 1AA referee@example.com"|' \
   "$DST/demo/getting-started/cv.ts"
+# Each replacement must have applied: a pattern that no longer matches would leave personal data in.
+for p in '+44 0000 000000' 'www.example.com/in/jane-doe' 'text: "Jane Doe"' 'website www.example.com' 'referee@example.com'; do
+  grep -qF -- "$p" "$DST/demo/getting-started/cv.ts" || { echo "vendor-upstream: replacement not applied: $p" >&2; exit 1; }
+done
 # Every image is replaced by a generated one of the same format and pixel size.
 "$PY" -I "$HERE/../../../../spikes/0038-docxjs/make-images.py" "$DST/demo/assets" > "$DST/replacements.txt"
 # The same 128x128 PNG is inlined as base64 in three demos: replace it too.

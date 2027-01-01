@@ -32,6 +32,8 @@ export const CONTRACTS = {
   'TableRow.height': ['value', 'rule'],
   'TableCell.shading': ['type', 'color', 'fill'],
   'Document.features': ['updateFields'],
+  'Document.footnotes': ['children'],
+  'Document.endnotes': ['children'],
   TableOfContents: [
     'captionLabel', 'entriesFromBookmark', 'captionLabelIncludingNumbers', 'sequenceAndPageNumbersSeparator',
     'tcFieldIdentifier', 'hyperlink', 'tcFieldLevelRange', 'pageNumbersEntryLevelsRange', 'headingStyleRange',
@@ -49,7 +51,7 @@ export const CONTRACTS = {
   'numbering.config[].levels[].style.run': ['bold', 'italics', 'underline', 'strike', 'color', 'size', 'font', 'highlight'],
   'Paragraph.numbering': ['reference', 'level', 'instance', 'restart', 'custom'],
   'Paragraph.bullet': ['level'],
-  Document: ['numbering', 'styles', 'sections', 'features', 'evenAndOddHeaderAndFooters', 'title', 'subject', 'creator', 'keywords', 'description', 'lastModifiedBy'],
+  Document: ['numbering', 'styles', 'sections', 'footnotes', 'endnotes', 'features', 'evenAndOddHeaderAndFooters', 'title', 'subject', 'creator', 'keywords', 'description', 'lastModifiedBy'],
   styles: ['default', 'paragraphStyles', 'characterStyles'],
   'styles.default': ['document', 'title', 'heading1', 'heading2', 'heading3', 'heading4', 'heading5', 'heading6',
     'strong', 'listParagraph', 'caption', 'bibliography', 'hyperlink', 'footnoteReference', 'footnoteText',
@@ -97,6 +99,8 @@ export const CONTRACTS = {
   'ImageRun.altText': ['name', 'description', 'title'],
   Tab: [],
   PageBreak: [],
+  FootnoteReferenceRun: [],
+  EndnoteReferenceRun: [],
   // links/hyperlink.ts:33-61 (`tooltip` has no ooxml-docx API: refused)
   ExternalHyperlink: ['children', 'link'],
   InternalHyperlink: ['children', 'anchor'],

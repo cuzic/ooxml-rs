@@ -23,6 +23,19 @@
     "created": {
       "type": "string"
     },
+    "endnotes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Note"
+      }
+    },
+    "footnotes": {
+      "description": "Notes by key (ADR-0038 §1); a body reference names one by `key`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Note"
+      }
+    },
     "media": {
       "description": "The images' bytes: this lists their lengths; the bytes follow in one buffer (`build_media`).",
       "type": "array",
@@ -1076,6 +1089,42 @@
             "cx",
             "cy"
           ]
+        },
+        {
+          "description": "A reference to a note of the same kind.",
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "footnoteRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key"
+          ]
+        },
+        {
+          "description": "A reference to a note of the same kind.",
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "endnoteRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key"
+          ]
         }
       ]
     },
@@ -1371,6 +1420,26 @@
       "enum": [
         "restart",
         "continue"
+      ]
+    },
+    "Note": {
+      "description": "A note's content: paragraphs (and their hyperlinks, fields, bookmarks and lists), no tables or TOC.",
+      "type": "object",
+      "properties": {
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Block"
+          }
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "blocks"
       ]
     },
     "Num": {

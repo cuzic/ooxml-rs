@@ -6,9 +6,9 @@ import {
   Bookmark, ExternalHyperlink, InternalHyperlink, PageReference, SequentialIdentifier,
   PageBreak, Paragraph, Tab, TextRun, UnderlineType, PageOrientation, LineRuleType, SectionType,
   BorderStyle, ShadingType, TabStopType, LeaderType, TabStopPosition, TableOfContents, StyleLevel,
-  Header, Footer, Column, NumberFormat, PageNumber, LevelFormat,
+  Header, Footer, Column, NumberFormat, PageNumber, LevelFormat, EndnoteReferenceRun, FootnoteReferenceRun, ImageRun,
 } from '../src/docxjs/index.mjs';
-import { toPlan } from '../src/docxjs/normalize.mjs';
+import { toMedia, toPlan } from '../src/docxjs/normalize.mjs';
 import { CONTRACTS, ENUMS } from '../src/docxjs/contract.mjs';
 import { render } from '../scripts/gen-contracts.mjs';
 
@@ -265,7 +265,7 @@ test('options outside the contract are UNSUPPORTED_OPTION and record nothing (AD
 test('every contracted option is accepted and every other key refused', () => {
   const ok = {
     Header: { children: [] }, Footer: { children: [] }, Column: { width: 100, space: 0 },
-    Document: { numbering: { config: [] }, styles: { default: {} }, features: {}, evenAndOddHeaderAndFooters: true, title: 't', subject: 's', creator: 'c', keywords: 'k', description: 'd', lastModifiedBy: 'l', sections: [{ children: [] }] },
+    Document: { numbering: { config: [] }, styles: { default: {} }, features: {}, evenAndOddHeaderAndFooters: true, title: 't', subject: 's', creator: 'c', keywords: 'k', description: 'd', lastModifiedBy: 'l', sections: [{ children: [] }], footnotes: {}, endnotes: {} },
     Paragraph: { bullet: undefined, numbering: { reference: 'a', level: 0 }, text: 'x', children: [], heading: 'Heading1', style: 's', alignment: 'left', spacing: {}, indent: {}, keepNext: true, keepLines: true, pageBreakBefore: true,
       border: {}, shading: {}, tabStops: [], leftTabStop: 1, rightTabStop: 2, outlineLevel: 0, widowControl: true, bidirectional: false, thematicBreak: false },
     TextRun: { text: 'x', children: ['x'], break: 1, bold: true, italics: true, underline: {}, strike: true, color: 'auto', size: 2, font: 'F', highlight: 'red',
@@ -1071,4 +1071,139 @@ test('a header or footer holds only what its writer can place', () => {
   refused(() => p([new TextRun('a'), new TextRun({ children: [PageNumber.CURRENT] }), new ExternalHyperlink({ link: 'https://a.b', children: [run] })]), 'UNSUPPORTED_OPTION', 'children[1]');
   // an image or a bookmark may share a paragraph with a page field
   assert.equal(body([p([new TextRun({ children: [PageNumber.CURRENT] }), new Bookmark({ id: 'b', children: [run] })])])[0].inlines.length, 2);
+});
+
+// ---- du11: FootnoteReferenceRun, EndnoteReferenceRun, footnotes, endnotes
+const para = (...children) => new Paragraph({ children });
+const withNotes = (children, extra) => plan(new Document({ sections: [{ children }], ...extra }));
+
+test('du11: notes and references reach the plan, keys in for...in order (file.ts:340-352)', () => {
+  const p = withNotes(
+    [para(new TextRun('a'), new FootnoteReferenceRun(10), new EndnoteReferenceRun(1), new FootnoteReferenceRun(2))],
+    { footnotes: { 10: { children: [new Paragraph('ten')] }, 2: { children: [new Paragraph({ text: 'two', alignment: 'right' }), new Paragraph('more')] } }, endnotes: { 1: { children: [new Paragraph('end')] } } },
+  );
+  assert.deepEqual(p.sections[0].blocks[0].inlines.map(i => [i.kind, i.key]),
+    [['run'], ['footnoteRef', '10'], ['endnoteRef', '1'], ['footnoteRef', '2']].map(([k, key]) => [k, key]));
+  // integer keys ascend, as for...in does; a note's paragraphs are plan blocks
+  assert.deepEqual(p.footnotes.map(n => [n.key, n.blocks.length]), [['2', 2], ['10', 1]]);
+  assert.equal(p.footnotes[0].blocks[0].pPr.jc, 'right');
+  assert.deepEqual(p.endnotes, [{ key: '1', blocks: [{ kind: 'paragraph', inlines: [{ kind: 'run', text: 'end' }] }] }]);
+  // a document without notes has no note fields
+  assert.ok(!('footnotes' in plan(one([new Paragraph('x')]))) && !('endnotes' in plan(one([new Paragraph('x')]))));
+  // a note's breaks are expanded like the body's
+  const b = withNotes([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [new Paragraph({ children: [new TextRun({ text: 'x', break: 2 })] })] } } });
+  assert.equal(b.footnotes[0].blocks[0].inlines.filter(i => i.kind === 'break').length, 2);
+});
+
+test('du11: a note keeps its list numbering and its links (resolved like a body paragraph)', () => {
+  const numbering = { config: [{ reference: 'n', levels: [{ level: 0, format: NumberFormat.DECIMAL, text: '%1.' }] }] };
+  const p = withNotes([para(new FootnoteReferenceRun(1))], {
+    numbering,
+    footnotes: { 1: { children: [
+      new Paragraph({ numbering: { reference: 'n', level: 0 }, text: 'item' }),
+      para(new ExternalHyperlink({ link: 'https://a.b', children: [new TextRun('l')] }), new Bookmark({ id: 'b', children: [new TextRun('m')] })),
+    ] } },
+  });
+  assert.deepEqual(p.footnotes[0].blocks[0].pPr.numbering, { num: 0, ilvl: 0 });
+  assert.deepEqual(p.footnotes[0].blocks[1].inlines.map(i => i.kind), ['hyperlink', 'bookmark']);
+  // an unknown list names the note's path
+  refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [new Paragraph({ numbering: { reference: 'zz', level: 0 }, text: 'x' })] } } }),
+    'UNKNOWN_NUMBERING', 'footnotes.1.children[0].numbering.reference');
+});
+
+test('du11: a reference in a table cell, a bookmark and a later section is counted; one in a header is refused', () => {
+  const note = { children: [new Paragraph('x')] };
+  const cell = ref => new Table({ rows: [new TableRow({ children: [new TableCell({ children: [para(ref)] })] })] });
+  const fn = id => new FootnoteReferenceRun(id);
+  assert.equal(plan(new Document({ sections: [{ children: [cell(fn(1))] }], footnotes: { 1: note } })).footnotes.length, 1);
+  refused(() => new Document({ sections: [{ children: [cell(fn(7))] }] }), 'UNKNOWN_FOOTNOTE', 'sections[0].children[0]');
+  // a note referenced in two sections, or in a cell and in the body, is referenced twice
+  refused(() => new Document({ sections: [{ children: [cell(fn(1))] }, { children: [para(fn(1))] }], footnotes: { 1: note } }), 'UNSUPPORTED_OPTION', 'sections[1].children[0]');
+  refused(() => new Document({ sections: [{ children: [] }, { children: [para(fn(9))] }] }), 'UNKNOWN_FOOTNOTE', 'sections[1].children[0]');
+  const inMark = new Document({ sections: [{ children: [para(new Bookmark({ id: 'b', children: [fn(1)] }))] }], footnotes: { 1: note } });
+  assert.equal(plan(inMark).sections[0].blocks[0].inlines[0].inlines[0].kind, 'footnoteRef');
+  refused(() => new Header({ children: [para(fn(1))] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Footer({ children: [cell(new EndnoteReferenceRun(1))] }), 'UNSUPPORTED_OPTION', 'children[0]');
+});
+
+test('du11: UNKNOWN_FOOTNOTE for a reference with no note (upstream writes a dangling id)', () => {
+  refused(() => one([para(new FootnoteReferenceRun(3))]), 'UNKNOWN_FOOTNOTE', 'sections[0].children[0]');
+  refused(() => one([para(new EndnoteReferenceRun(3))]), 'UNKNOWN_FOOTNOTE', 'sections[0].children[0]');
+  // the two kinds have their own ids
+  refused(() => one([para(new EndnoteReferenceRun(1))], { footnotes: { 1: { children: [new Paragraph('x')] } } }), 'UNKNOWN_FOOTNOTE');
+  assert.throws(() => one([para(new FootnoteReferenceRun(3))]), e => e.value === 3);
+});
+
+test('du11: unreferenced notes expose only the original input and preserve shared paragraphs', () => {
+  const shared = new Paragraph('original');
+  const doc = one([shared]);
+  const before = structuredClone(plan(doc));
+  for (const name of ['footnotes', 'endnotes']) {
+    const note = { children: [shared] };
+    assert.throws(() => one([], { [name]: { '01': note } }), e => {
+      if (e.value.blocks) e.value.blocks[0].inlines[0].text = 'changed';
+      assert.deepEqual(plan(doc), before);
+      assert.equal(e.option, name + '.01');
+      assert.equal(e.value, note);
+      return e.code === 'UNSUPPORTED_OPTION';
+    });
+  }
+});
+
+test('du11: what ooxml-docx cannot write is refused, never dropped', () => {
+  const note = { children: [new Paragraph('x')] };
+  // a note nobody references, and one referenced twice (a note is written with its one reference)
+  refused(() => one([para(new TextRun('a'))], { footnotes: { 1: note } }), 'UNSUPPORTED_OPTION', 'footnotes.1');
+  refused(() => one([], { endnotes: { 1: note } }), 'UNSUPPORTED_OPTION', 'endnotes.1');
+  refused(() => one([para(new FootnoteReferenceRun(1)), para(new FootnoteReferenceRun(1))], { footnotes: { 1: note } }), 'UNSUPPORTED_OPTION', 'sections[0].children[1]');
+  const ref = new FootnoteReferenceRun(1);
+  refused(() => one([para(ref, ref)], { footnotes: { 1: note } }), 'UNSUPPORTED_OPTION', 'sections[0].children[0]');
+  // an object in place of the id: a note the run brings along (reference-run.ts:44-52)
+  refused(() => new FootnoteReferenceRun({ children: [new Paragraph('x')] }), 'UNSUPPORTED_OPTION', 'id');
+  refused(() => new EndnoteReferenceRun({ children: [] }), 'UNSUPPORTED_OPTION', 'id');
+  // empty note, a note in a note, a table-like child, bad content options
+  refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [] } } }), 'UNSUPPORTED_OPTION', 'footnotes.1.children');
+  refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [{ not: 'a paragraph' }] } } }), 'UNSUPPORTED_OPTION', 'footnotes.1.children[0]');
+  refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [para(new FootnoteReferenceRun(1))] } } }), 'UNSUPPORTED_OPTION', 'footnotes.1.children[0]');
+  refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [para(new Bookmark({ id: 'b', children: [new FootnoteReferenceRun(1)] }))] } } }), 'UNSUPPORTED_OPTION', 'footnotes.1.children[0]');
+  refused(() => one([], { footnotes: { 1: { children: [], extra: 1 } } }), 'UNSUPPORTED_OPTION', 'footnotes.1.extra');
+  refused(() => one([], { footnotes: { 1: { } } }), 'INVALID_VALUE', 'footnotes.1.children');
+  refused(() => one([], { footnotes: [] }), 'INVALID_VALUE', 'footnotes');
+  refused(() => one([], { endnotes: 'x' }), 'INVALID_VALUE', 'endnotes');
+});
+
+test('du11: ids are positive 32-bit integers (0 and -1 are the separators)', () => {
+  for (const id of [0, -1, 1.5, NaN, '1', undefined, null, 2 ** 31]) {
+    refused(() => new FootnoteReferenceRun(id), 'INVALID_VALUE', 'id');
+    refused(() => new EndnoteReferenceRun(id), 'INVALID_VALUE', 'id');
+  }
+  for (const key of ['0', '-1', '1.5', 'x', '']) {
+    refused(() => one([], { footnotes: { [key]: { children: [new Paragraph('x')] } } }), 'INVALID_VALUE', 'footnotes.' + key);
+  }
+  // "1" and "01" are one w:id
+  refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [new Paragraph('x')] }, '01': { children: [new Paragraph('y')] } } }), 'INVALID_VALUE', 'footnotes.01');
+  new FootnoteReferenceRun(2 ** 31 - 1);
+});
+
+test('du11: parseFloat keys are scoped to each note kind and missing children fail immediately', () => {
+  const body = [para(new FootnoteReferenceRun(10), new EndnoteReferenceRun(10))];
+  const p = withNotes(body, {
+    footnotes: { '1e1': { children: [new Paragraph('foot')] } },
+    endnotes: { '010': { children: [new Paragraph('end')] } },
+  });
+  assert.equal(p.footnotes[0].key, '10');
+  assert.equal(p.endnotes[0].key, '10');
+  refused(() => one([], { endnotes: { 1: { children: Array(1) } } }),
+    'UNSUPPORTED_OPTION', 'endnotes.1.children[0]');
+});
+
+test('du11: an image in a note is in the plan media and the media buffer', () => {
+  const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC', 'base64'));
+  const doc = one([para(new TextRun('a'), new FootnoteReferenceRun(1))], {
+    footnotes: { 1: { children: [para(new ImageRun({ type: 'png', data: png, transformation: { width: 10, height: 10 } }))] } },
+  });
+  const p = plan(doc);
+  assert.deepEqual(p.media, [{ len: png.length }]);
+  assert.equal(p.footnotes[0].blocks[0].inlines[0].media, 0);
+  assert.equal(toMedia(doc).length, png.length);
 });

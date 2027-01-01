@@ -765,6 +765,13 @@ A body with a table is written block by block (du7), and each block re-walks the
 one-by-one loop. Measured: 4,000 paragraphs plus one table took 9 s, and a 1,000 x 4 table took
 11 s. A body with no table keeps the linear batch. The follow-up is #945 (batch block API).
 
+Known limit (du11, owner decision 2027-01-01): a build with notes is quadratic in the number of notes.
+`add_footnote_blocks` / `add_endnote_blocks` write one note per call, and each call scans every part for
+the highest note id, clones `document.xml` and re-indexes the stories; a paragraph with a reference also
+takes the one-by-one loop (an item, like a hyperlink). Measured (Node, Wasm, one paragraph and one note
+each): 100 notes 110 ms (6 ms for the same body with no notes), 400 notes 978 ms (16 ms), 1,600 notes 14.1 s
+(51 ms). The follow-up is #942 (a batch note API in ooxml-docx).
+
 ### M1 unit du3 (entry, `Packer`, Wasm, e2e)
 
 `@ooxml-rs/docx/docxjs` is now importable: `exports["./docxjs"]` maps `node` to `src/docxjs-node.js`
@@ -1134,6 +1141,42 @@ existing restrictions on formatting a base with several sections or no trailing 
   `a_section_break_after_a_table_or_toc_gets_a_paragraph`, `page_fields_keep_their_instructions_in_order`
   (Rust); the model tests for m1, m4 and the story rules; two e2e read-backs.
 
+### M1 unit du11 (footnotes and endnotes)
+
+`FootnoteReferenceRun(id)` and `EndnoteReferenceRun(id)` (`src/file/footnotes/footnote/run/reference-run.ts:117-125`,
+`src/file/endnotes/endnote/run/reference-run.ts:48-56`) and the `Document` options `footnotes` / `endnotes`
+(`src/file/file.ts:340-352`: one note per key, `parseFloat(key)` as its id, written in `for...in` order).
+
+- **Plan fields**: `footnotes[]` and `endnotes[]` (`{ key, blocks[] }`, `key` the id as a decimal string, `blocks`
+  paragraphs) and the inlines `{ kind: "footnoteRef" | "endnoteRef", key }`. The reference is an `Item::NoteRef` of du10's
+  item model: a paragraph holding one is built item by item (the whole plan then takes the one-by-one loop, as with a
+  hyperlink). Rust writes the note with `add_footnote_blocks` / `add_endnote_blocks` (G9) at the end of the paragraph so
+  far, so the order inside the paragraph is the plan's. A reference has no text, so it is placed like an image: a field
+  or a link to a later bookmark at the same offset, and a bookmark that begins or ends on it, are refused
+  (`UnsupportedInUnit`). `write_notes` then finishes the note paragraphs last, once all notes exist (no story is added
+  after a note story's index is looked up): their hyperlinks, fields, bookmarks and images are applied item by item, and
+  their `numPr` with `apply_list` (`add_note` refuses a list in a block), so a note paragraph keeps everything a body
+  paragraph keeps. Ids are allocated by ooxml-docx in the order the references are written; in a body with a table the
+  cells are written last to first (du7), so ids then need not follow the document order (Word numbers by position).
+- **Refusals**: JS `UNKNOWN_FOOTNOTE` (option `sections[n].children[i]`, any section, cell or bookmark) for a missing
+  footnote or endnote; `INVALID_VALUE` for an id that is not an integer in `1..=2147483647` (0 and -1 are the separators)
+  and for two keys with one id (`"1"`, `"01"`); `UNSUPPORTED_OPTION` for a note object in place of the id
+  (`FootnoteReferenceRun({ children })`), an empty note, a missing or non-paragraph child, a note reference inside a note,
+  a note reference in a header or footer (upstream does not support it either), an unreferenced note (reported with its
+  original input path and value) and a note referenced twice. Rust: `UnknownFootnote` / `UnknownEndnote` (at the reference),
+  `UnsupportedInUnit` (the cases above, and a TOC, a table or a page field in a note, at the path of the block or inline), `InvalidPlan`
+  (duplicate key), and ooxml-docx's own kinds at the reference that writes the note (for example `UnknownStyle`).
+- **Style**: the reference run and the note's mark use the style named `footnote reference` / `endnote reference`
+  (`FootnoteReference`), found by name. A du5 style that replaces `FootnoteReference` under another name or type would make
+  ooxml-docx add `FootnoteReference1` next to it; that plan is refused (`UnsupportedInUnit`, `/styles/replace/N/name`) when the
+  plan has notes of that kind. A replacement that keeps the name (any case) is used as it is.
+- **Known differences**: ooxml-docx allocates note ids in reference order (high water + 1), so the `w:id`s are 1, 2, …
+  and not the keys; the numbers Word shows are the same. Upstream writes a note nobody references, and a
+  reference twice to one note; ooxml-docx has no way to write either (a note exists only with its one reference),
+  so both remain refused by owner decision (2026-12-31). No new Rust API is planned for either case.
+  A page field, a TOC and a table in a note are refused.
+- **Not covered here**: LibreOffice's crash on endnotes (S1 note) concerns the rendering skip set only.
+
 ### Vendored demos and golden dumps (du14 part 1, 2027-01-01)
 
 - **Owner approval (2027-01-01).** The upstream demos were run to make the golden dumps, in the S1 sandbox
@@ -1161,11 +1204,11 @@ existing restrictions on formatting a base with several sections or no trailing 
   `dump.py` (python-docx 1.2.0, `python3 -I`) into `packages/docx/test/docxjs/golden/<topic>__<name>.json`.
   The `.docx` outputs are not committed.
 - **Classification.** `classify.py` now reads the generated contract (`docxjs-option-contracts.mjs`) instead of
-  S1's draft list, and upstream's `src/` for its option names and enum values: M1 48, M2 3, later 97, not
-  planned 34 (`classification.json`). Against S1's draft (70 / 9 / 69 / 34): 26 draft-M1 demos are later,
-  mostly because the contract does not yet hold footnotes/endnotes, `AlignmentType.START` and
+  S1's draft list, and upstream's `src/` for its option names and enum values: M1 51, M2 4, later 93, not
+  planned 34 (`classification.json`). Against S1's draft (70 / 9 / 69 / 34): 23 draft-M1 demos are later,
+  mostly because the contract does not yet hold `AlignmentType.START` and
   `THAI_DISTRIBUTE` (`enumValuesNotInPlan`), `tooltip`, `defaultTabStop`, `textDirection` or run effects;
-  4 are M1 that the draft was not (columns, multiple sections, page number format, from du9). 13 of the
+  4 are M1 that the draft was not (columns, multiple sections, page number format, from du9). 12 of the
   16 `patchDocument` demos are later or not planned because they also use names or options outside the contract. The option check matches
   key names only, so demo data keys that share a name with an upstream option (`items`, `fields`, `city`)
   push a few demos to later; the list changes with the contract.

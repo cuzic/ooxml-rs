@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   Table, TableCell, TableRow, AlignmentType, BorderStyle, Bookmark, convertInchesToTwip, Document, DocxJSCompatError, ExternalHyperlink, HeadingLevel, InternalHyperlink, LeaderType, LevelFormat, Packer, PageOrientation, PageReference, Paragraph,
   SequentialIdentifier, ShadingType, TabStopPosition, TabStopType, TextRun, TableOfContents, StyleLevel,
-  Header, Footer, PageNumber, SectionType, NumberFormat,
+  Header, Footer, PageNumber, SectionType, NumberFormat, FootnoteReferenceRun, EndnoteReferenceRun,
 } from '@ooxml-rs/docx/docxjs';
 
 const reader = fileURLToPath(new URL('./docxjs-readback.py', import.meta.url));
@@ -534,4 +534,93 @@ test('lists, links, bookmarks, a table and a TOC work in a later section and a l
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('du11: footnotes and endnotes: bodies and reference positions read back from the XML and python-docx', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const doc = new Document({
+    sections: [{ children: [
+      new Paragraph({ children: [new TextRun('Before'), new FootnoteReferenceRun(5), new TextRun(' middle'), new EndnoteReferenceRun(2), new TextRun(' after')] }),
+      new Paragraph({ children: [new FootnoteReferenceRun(1)] }),
+    ] }],
+    // keys ascend and reference ids follow the order of the references, whatever the keys are
+    footnotes: {
+      5: { children: [new Paragraph({ children: [new TextRun({ text: 'Five', bold: true })] }), new Paragraph('Five, second paragraph')] },
+      1: { children: [new Paragraph('One')] },
+    },
+    endnotes: { 2: { children: [new Paragraph({ text: 'Two', alignment: AlignmentType.RIGHT })] } },
+  });
+  const out = await readback(await Packer.toBuffer(doc), dir);
+  assert.deepEqual(out.paragraphs.map(p => p.refs), [
+    ['Before', ['footnote', '1'], ' middle', ['endnote', '1'], ' after'],
+    [['footnote', '2']],
+  ]);
+  // the note named by key 5 is the first reference, so it is w:id 1; the number's run starts its first paragraph
+  const pick = ({ id, paragraphs, mark, markFirst, bold, align }) => ({ id, paragraphs, mark, markFirst, bold, align });
+  assert.deepEqual(out.footnotes.map(pick), [
+    { id: '1', paragraphs: ['Five', 'Five, second paragraph'], mark: 1, markFirst: true, bold: ['Five'], align: null },
+    { id: '2', paragraphs: ['One'], mark: 1, markFirst: true, bold: [], align: null },
+  ]);
+  assert.deepEqual(out.endnotes.map(pick), [{ id: '1', paragraphs: ['Two'], mark: 1, markFirst: true, bold: [], align: 'RIGHT' }]);
+  // not a body paragraph's text: python-docx's paragraph text has no note text in it
+  assert.deepEqual(out.paragraphs.map(p => p.text), ['Before middle after', '']);
+});
+
+test('du11: a note paragraph keeps its link, bookmark, field and list; the reference sits in a cell and in a later section', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const doc = new Document({
+    numbering: { config: [{ reference: 'n', levels: [{ level: 0, format: LevelFormat.DECIMAL, text: '%1.' }] }] },
+    sections: [
+      { children: [new Table({ rows: [new TableRow({ children: [new TableCell({ children: [new Paragraph({ children: [new TextRun('cell'), new FootnoteReferenceRun(1)] })] })] })] })] },
+      { children: [new Paragraph({ children: [new TextRun('second'), new EndnoteReferenceRun(1)] })] },
+    ],
+    footnotes: { 1: { children: [
+      new Paragraph({ children: [
+        new TextRun('see '), new ExternalHyperlink({ link: 'https://example.com/n', children: [new TextRun('site')] }),
+        new Bookmark({ id: 'inNote', children: [new TextRun('marked')] }), new SequentialIdentifier('Fig'),
+      ] }),
+      new Paragraph({ numbering: { reference: 'n', level: 0 }, text: 'listed' }),
+    ] } },
+    endnotes: { 1: { children: [new Paragraph('end')] } },
+  });
+  const out = await readback(await Packer.toBuffer(doc), dir);
+  assert.deepEqual(out.footnotes.map(n => [n.id, n.paragraphs, n.hyperlinks, n.bookmarks, n.fields.map(f => f.instr), n.numbered]),
+    [['1', ['see sitemarked', 'listed'], ['site'], ['inNote'], ['SEQ "Fig"'], [false, true]]]);
+  assert.deepEqual(out.endnotes.map(n => n.paragraphs), [['end']]);
+  // d.paragraphs has the body's own paragraphs only: the cell's reference is read from the XML
+  assert.deepEqual(out.paragraphs.flatMap(p => p.refs.filter(Array.isArray)), [['endnote', '1']]);
+  assert.match(out.body, /<w:tc>.*<w:footnoteReference w:id="1"\/>.*<\/w:tc>/s);
+  assert.deepEqual(out.tables.map(t => t.cells), [[['cell']]]);
+});
+
+test('du11: the Rust refusals of notes carry code and path; a reference in a header is refused', async () => {
+  assert.throws(() => new Document({ sections: [{ children: [new Paragraph({ children: [new FootnoteReferenceRun(9)] })] }] }),
+    e => e instanceof DocxJSCompatError && e.code === 'UNKNOWN_FOOTNOTE');
+  // a note whose paragraph style the blank base lacks: Rust refuses, at the reference that writes the note
+  const bad = new Document({
+    sections: [{ children: [new Paragraph({ children: [new FootnoteReferenceRun(1)] })] }],
+    footnotes: { 1: { children: [new Paragraph({ text: 'x', style: 'NoSuchStyle' })] } },
+  });
+  await assert.rejects(Packer.toBuffer(bad), e => e.code === 'UnknownStyle' && e.path === '/sections/0/blocks/0/inlines/0');
+  // upstream does not put a note reference in a header either
+  assert.throws(() => new Header({ children: [new Paragraph({ children: [new FootnoteReferenceRun(1)] })] }), e => e.code === 'UNSUPPORTED_OPTION');
+});
+
+test('du11: a style that renames the note reference style is refused, not duplicated as FootnoteReference1', async () => {
+  const doc = name => new Document({
+    styles: { characterStyles: [{ id: 'FootnoteReference', name, run: { bold: true } }] },
+    sections: [{ children: [new Paragraph({ children: [new FootnoteReferenceRun(1)] })] }],
+    footnotes: { 1: { children: [new Paragraph('x')] } },
+  });
+  await assert.rejects(Packer.toBuffer(doc('my ref')), e => e.code === 'UnsupportedInUnit' && e.path.startsWith('/styles/replace/'));
+  const ok = await Packer.toBuffer(doc('footnote reference'));
+  assert.ok(ok.length > 0);
+});
+
+test('n1: the reader handles a loaded document with no footnotes.xml and no numbering part', () => {
+  const fixture = fileURLToPath(new URL('../../../reference/fixtures/docx/poi-61745.docx', import.meta.url));
+  const out = JSON.parse(execFileSync('python3', ['-I', reader, fixture]));
+  assert.deepEqual([out.footnotes, out.endnotes], [[], []]);
 });

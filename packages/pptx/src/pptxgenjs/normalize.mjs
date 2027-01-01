@@ -650,7 +650,9 @@ function cellDefaults(o, prefix, parent = {}) {
 }
 
 // src/gen-objects.ts:774-790,829-835,1211-1228; src/gen-xml.ts:965-998,1237-1305.
-function tableCell(input, base, defaults) {
+// `trace`, when given, records where each paragraph and run starts in the
+// input as [item index, offset in String(raw)], for autoPage (auto-page.mjs).
+function tableCell(input, base, defaults, trace) {
   // A plain number is stringified up front (so 0 stays "0"); an object cell's 0 is falsy upstream
   // (src/gen-objects.ts:782, gen-xml.ts:1202) and becomes empty below.
   if (typeof input === 'number') check(Number.isFinite(input), tableApi, base, input);
@@ -665,6 +667,7 @@ function tableCell(input, base, defaults) {
     if (n !== undefined) check(Number.isInteger(n) && n >= 1 && n <= 1000, tableApi, prefix + key, n);
   }
   const paragraphs = [];
+  if (trace) Object.assign(trace, { align, paragraphs: [] });
   const indents = new Map();
   let paragraph;
   let previous;
@@ -689,15 +692,21 @@ function tableCell(input, base, defaults) {
     // src/gen-xml.ts:1214-1222: a trailing newline is neither split nor given breakLine; drop it
     // (Rust refuses line breaks inside a run).
     // Internal newlines still become paragraphs (upstream would emit them raw; Rust refuses that).
-    const lines = String(raw || '').replace(/\r*\n$/, '').split(/\r*\n|\r/);
+    const stripped = String(raw || '').replace(/\r*\n$/, '');
+    const lines = stripped.split(/\r*\n|\r/);
+    const starts = [0, ...Array.from(stripped.matchAll(/\r*\n|\r/g), m => m.index + m[0].length)];
     for (const [j, line] of lines.entries()) {
       if (j || !paragraph) {
         paragraph = { align: token, runs: [] };
         paragraphs.push(paragraph);
+        trace?.paragraphs.push({ at: [i, starts[j]], runs: [] });
       }
       adoptParagraph(paragraph, {}, own, r, key, indents, tableApi);
       // Keep empty links for completed-deck validation, as in addText.
-      if (line || run.link !== undefined) paragraph.runs.push({ ...run, text: line });
+      if (line || run.link !== undefined) {
+        paragraph.runs.push({ ...run, text: line });
+        trace?.paragraphs.at(-1).runs.push([i, starts[j]]);
+      }
     }
     // src/gen-xml.ts:1214-1222,1246-1253. Every split line gets breakLine, including the last.
     if (r.breakLine || lines.length > 1) paragraph = undefined;
@@ -715,7 +724,7 @@ function sameBorder(a, b) {
 }
 
 // src/slide.ts:231-234; src/gen-objects.ts:731-770 (addTableDefinition).
-export function tableObject(rows, input, size) {
+export function tableObject(rows, input, size, trace) {
   if (!Array.isArray(rows)) throw new PptxGenJSCompatError('UNSUPPORTED_API', tableApi, undefined, rows);
   check(rows.length > 0 && rows.length <= 1000, tableApi, 'rows', rows);
   const o = options(tableApi, input);
@@ -733,7 +742,9 @@ export function tableObject(rows, input, size) {
     let c = 0;
     for (const [i, item] of row.entries()) {
       const base = path + '[' + i + ']';
-      const cell = tableCell(item, base, defaults);
+      const cellTrace = trace && {};
+      const cell = tableCell(item, base, defaults, cellTrace);
+      if (trace) (trace[r] ??= []).push(cellTrace);
       const start = c;
       while (until[c] > r) c++;
       const end = c + (cell.colspan ?? 1);

@@ -954,6 +954,16 @@ texts are kept below for the record.
   upstream's number (`count of the sheet's standard rules + 1`, or the rule's own) moved to the next number no rule (x14
   included) uses, and set on the rule. Differences are in § 10 (c100-c105, u45-u54).
 
+- **Inverted `CellRange` (#926, 2026-12-31; owner: "match openpyxl").** `CellRange::parse` orders its corners, so only a
+  range built by hand (`first` after `last`) is inverted. openpyxl's `CellRange(...)`, `merge_cells`, `unmerge_cells` and
+  `move_range` raise `ValueError` for one; `ws["C3:A1"]` is `()` and `iter_rows(min_row > max_row)` is `[]`. So: edit APIs
+  (`unmerge_intersecting`, `reset_merge_follower_styles`, `remove_cell_hyperlinks`, `clear_static_array_row`,
+  `set_shared_formula`, `set_shared_formula_master`, Journal `merge`/`unmerge`) refuse with `InvalidArgument` before any
+  mutation or log entry (`Err` is byte-identical; `move_range` refused since #907, `set_array_formula` refuses as before);
+  reads (`Workbook`/`Worksheet::read_range`, `filled_cells`, Journal `declared_rich_text`, `cell_styles`, `read_range`)
+  return empty, `clear_range` (both) clears nothing and changes no bytes. Behaviour change: `read_range`, `clear_range`
+  and `cell_styles` used to normalise an inverted range to the same rectangle. `cells_in_range` no longer panics.
+
 ## Sources
 
 - openpyxl 3.1.5, installed from PyPI (`pip install openpyxl==3.1.5`); line numbers above refer to
