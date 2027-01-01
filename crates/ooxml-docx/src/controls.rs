@@ -10,6 +10,7 @@ pub use wrap::{ControlLock, ControlSpec, NewControlKind, WrapTarget};
 use std::collections::BTreeMap;
 
 use chrono::NaiveDateTime;
+use ooxml_core::value::parse_i32;
 use ooxml_core::{
     ChildOf, Detached, ElementSpec, LensMut, QName, RawNode, RegistryPlan, XmlDocument,
 };
@@ -334,7 +335,7 @@ impl Document {
                             story: story.index,
                             index,
                         },
-                        id: val(pr, w("id")).and_then(|id| id.parse().ok()).map(SdtId),
+                        id: val(pr, w("id")).and_then(parse_i32).map(SdtId),
                         kind: kind(pr),
                         tag: val(pr, w("tag")),
                         properties: pr,
