@@ -6,8 +6,7 @@ from openpyxl.comments import Comment
 
 OUT = os.environ["OUT"]
 
-# ADR-0041 D4, known difference: a note added since the last save makes every move on its sheet refuse
-# (PartNotEditable: the comments part is new); upstream moves
+# a note added since the last save does not block a move (ADR-0041 D4 limit c121, lifted by #958)
 wb = openpyxl.Workbook()
 ws = wb.active
 ws["Z9"].comment = Comment("n", "me")

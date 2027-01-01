@@ -144,7 +144,7 @@ def test_a_refusal_keeps_the_touched_records_and_the_rich_record():  # PR 909 M1
     assert (ws.dimensions, ws.max_row) == (twin.dimensions, twin.max_row)
 
 
-def test_a_note_added_since_the_last_save_refuses_every_move_unchanged():  # PR 909 m1
+def test_a_note_added_since_the_last_save_does_not_block_a_move():  # PR 909 m1, lifted by #958 (c121)
     def build():
         wb = Workbook()
         ws = wb.active
@@ -152,14 +152,13 @@ def test_a_note_added_since_the_last_save_refuses_every_move_unchanged():  # PR 
         ws["A1"] = 1
         return wb, ws
 
-    (wb, ws), (twin, _) = build(), build()
-    with pytest.raises(RefusedError) as e:
-        ws.move_range("A1", rows=2)
-    assert (e.value.crate, e.value.kind) == ("xlsx", "PartNotEditable")
-    assert _bytes(wb) == _bytes(twin)
-    wb.save(io.BytesIO())  # after a save the same move works
+    (wb, ws), (twin, tws) = build(), build()
     ws.move_range("A1", rows=2)
-    assert ws["A3"].value == 1
+    assert ws["A3"].value == 1 and ws["A1"].value is None
+    assert ws["Z9"].comment.text == "n"
+    twin.save(io.BytesIO())  # the same move after a save gives the same bytes
+    tws.move_range("A1", rows=2)
+    assert _bytes(wb) == _bytes(twin)
 
 
 def test_off_sheet_direction_by_the_offsets_signs():  # PR 909 m2

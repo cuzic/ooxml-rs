@@ -669,3 +669,50 @@ fn copying_a_sheet_without_vml_ignores_another_sheets_unparsable_vml() {
     wb.copy_sheet(SheetRef::Name("Other"), "Copy", 2).unwrap();
     assert_eq!(text(&wb.to_bytes().unwrap(), VML), text(&input, VML));
 }
+
+/// #958 m2: a grid edit beside a note added since the last save gives what it gives after a save.
+#[test]
+fn a_row_and_column_delete_outside_a_session_note_do_not_depend_on_a_save() {
+    let run = |saved: bool| {
+        let mut book = Workbook::new().unwrap();
+        book.worksheet()
+            .unwrap()
+            .add_note(CellIndex::parse("F9").unwrap(), ooxml_xlsx::Note::new("text"))
+            .unwrap();
+        if saved {
+            book = Workbook::from_bytes(book.to_bytes().unwrap()).unwrap();
+        }
+        let mut sheet = book.worksheet().unwrap();
+        sheet.delete_rows(0, 2).unwrap();
+        sheet.delete_cols(0, 2).unwrap();
+        let mut reopened = Workbook::from_bytes(book.to_bytes().unwrap()).unwrap();
+        reopened.worksheet().unwrap().note_positions().unwrap()
+    };
+    assert_eq!(run(false), vec![CellIndex::parse("D7").unwrap()]);
+    assert_eq!(run(false), run(true));
+}
+
+/// #958 m1: a new note replaces the sheet's VML; a grid edit that rewrites a control's `FmlaLink`
+/// in it is staged from the current bytes, as after a save.
+#[test]
+fn a_fmlalink_in_the_vml_of_a_session_note_is_rewritten_as_after_a_save() {
+    let control = "<v:shape id='_x0000_s1030'><x:ClientData ObjectType='Checkbox'><x:FmlaLink>Data!$A$5</x:FmlaLink></x:ClientData></v:shape>";
+    let input = book(&comments("C3", false), &(shape(2, 2, ANCHOR, "Note", 1025) + control), false);
+    let run = |saved: bool| {
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        wb.worksheet_mut("Data")
+            .unwrap()
+            .add_note(CellIndex::parse("H9").unwrap(), ooxml_xlsx::Note::new("new"))
+            .unwrap();
+        if saved {
+            wb = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
+        }
+        let r = wb.worksheet_mut("Data").unwrap().insert_rows(0, 1).map(drop).map_err(|e| format!("{e:?}"));
+        (r, text(&wb.to_bytes().unwrap(), VML))
+    };
+    let (fresh, saved) = (run(false), run(true));
+    assert_eq!(fresh, saved);
+    if fresh.0.is_ok() {
+        assert!(fresh.1.contains("Data!$A$6"), "{}", fresh.1);
+    }
+}
