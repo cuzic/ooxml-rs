@@ -118,10 +118,14 @@ function scoreModule(name, records, dumps) {
     const recorded = oursById.get(origin) ?? upById.get(origin);
     const features = [...new Set([...ours.module_.features, ...recorded.features])].sort();
     const { milestone, because } = classify(features);
-    const refusals = [...ours.module_.refusals, ...(oursById.get(origin)?.refusals ?? [])];
+    const refusals = oursById.get(origin)?.refusals ?? [];
     const slide = { module: name, id, milestone, because, features };
     const fail = reason => ({ ...slide, pass: false, reason });
-    if (ours.module_.refusals.length) return fail('setup refused: ' + refusalText(ours.module_.refusals[0]));
+    // Presentation-level refusals fail every slide of the module (§ "Matching").
+    const phase = p => ours.module_.refusals.find(r => r.phase === p);
+    if (phase('setup')) return fail('setup refused: ' + refusalText(phase('setup')));
+    if (phase('demo')) return fail('presentation call refused: ' + refusalText(phase('demo')));
+    if (phase('exception')) return fail('demo threw: ' + refusalText(phase('exception')));
     if (refusals.length) return fail('refused: ' + refusalText(refusals[0]));
     if (ours.write) return fail('write refused: ' + refusalText(ours.write));
     if (up.module_.refusals.length || up.slides.some(s => s.refusals.length) || !upDump) {

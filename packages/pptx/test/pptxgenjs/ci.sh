@@ -13,5 +13,5 @@ bash "$package_dir/build.sh"
 python3 -m venv "$scratch_dir/venv"
 "$scratch_dir/venv/bin/python" -m pip install --no-cache-dir -r \
     "$package_dir/../../crates/ooxml-pptx/tests/oracle/requirements.txt"
-node --test "$harness_dir/harness.test.mjs"
+PYTHON="$scratch_dir/venv/bin/python" node --test "$harness_dir/harness.test.mjs"
 PYTHON="$scratch_dir/venv/bin/python" node "$harness_dir/scoreboard.mjs" --check

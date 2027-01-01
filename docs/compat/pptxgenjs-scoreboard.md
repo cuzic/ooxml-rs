@@ -34,14 +34,14 @@ Milestone `—` means the slide uses something outside the contract (listed).
 | `demo_text` | 2 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.text[5].options.strike | `runOptions.highlight`, `runOptions.strike`, `underline.color` |
 | `demo_text` | 3 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.bullet.numberStartAt | `bullet.numberStartAt`, `runOptions.softBreakBefore` |
 | `demo_text` | 4 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.outline | `slide.addText.glow`, `slide.addText.outline` |
-| `demo_text` | 5 | M1 | fail | differs (64 fields) |  |
-| `demo_text` | 6 | M1 | fail | differs (57 fields) |  |
+| `demo_text` | 5 | M1 | fail | differs (84 fields) |  |
+| `demo_text` | 6 | M1 | fail | differs (77 fields) |  |
 | `demo_shape` | 1 | — | fail | refused: UNSUPPORTED_API at pres.shapes | `fill.type`, `line.type`, `pres.shapes`, `slide.addShape.angleRange`, `slide.addShape.lineHead`, `slide.addShape.lineSize`, `slide.addShape.points`, `slide.addShape.shapeName` |
 | `demo_shape` | 2 | — | fail | refused: UNSUPPORTED_API at pres.shapes | `fill.alpha`, `fill.type`, `line.size`, `line.transparency`, `pres.shapes`, `slide.addText.angleRange`, `slide.addText.points` |
 | `demo_image` | 1 | M1 | fail | refused: UNSUPPORTED_OPTION at slide.addImage.transparency |  |
 | `demo_image` | 2 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.border | `slide.addText.border` |
 | `demo_image` | 3 | — | fail | refused: UNSUPPORTED_API at pres.shapes | `pres.shapes` |
-| `demo_image` | 4 | M1 | fail | differs (42 fields) |  |
+| `demo_image` | 4 | M1 | fail | differs (65 fields) |  |
 | `demo_image` | 5 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.border | `slide.addText.border` |
 | `demo_master` | 1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes` |
 | `demo_master` | 2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes` |
@@ -118,14 +118,24 @@ Milestone `—` means the slide uses something outside the contract (listed).
 
 - `deck.core.lastModifiedBy: "Brent Ely" != ""`
 - `slides.*.shapes.*.rows.*.cells.*.borders.l.w: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.l.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.l.cmpd: "sng" != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.borders.r.w: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.r.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.r.cmpd: "sng" != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.borders.t.w: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.t.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.t.cmpd: "sng" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.cmpd: "sng" != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.borders.b.dash: "solid" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.head: {"type":"none","w":"med","len":"med"} != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.tail: {"type":"none","w":"med","len":"med"} != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.marL: 0 != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.indent: 0 != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.bullet: {"type":"none"} != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara: {"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"color":null,"highlight":null,"font":null,"link":null} != null` (2×)
-- `slides.*.shapes.*.line: {"type":"default","w":null,"dash":null} != null` (7×)
+- `slides.*.shapes.*.line: {"fill":{"type":"default"},"w":null,"cap":null,"cmpd":null,"dash":null,"head":null,"tail":null} != null` (7×)
 - `slides.*.shapes.*.paragraphs.*.marL: 0 != null` (10×)
 - `slides.*.shapes.*.paragraphs.*.indent: 0 != null` (10×)
 - `slides.*.shapes.*.paragraphs.*.bullet: {"type":"none"} != null` (10×)
@@ -136,14 +146,24 @@ Milestone `—` means the slide uses something outside the contract (listed).
 
 - `deck.core.lastModifiedBy: "Brent Ely" != ""`
 - `slides.*.shapes.*.rows.*.cells.*.borders.l.w: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.l.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.l.cmpd: "sng" != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.borders.r.w: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.r.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.r.cmpd: "sng" != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.borders.t.w: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.t.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.t.cmpd: "sng" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.cmpd: "sng" != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.borders.b.dash: "solid" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.head: {"type":"none","w":"med","len":"med"} != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.tail: {"type":"none","w":"med","len":"med"} != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.marL: 0 != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.indent: 0 != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.bullet: {"type":"none"} != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara: {"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"color":null,"highlight":null,"font":null,"link":null} != null` (2×)
-- `slides.*.shapes.*.line: {"type":"default","w":null,"dash":null} != null` (8×)
+- `slides.*.shapes.*.line: {"fill":{"type":"default"},"w":null,"cap":null,"cmpd":null,"dash":null,"head":null,"tail":null} != null` (8×)
 - `slides.*.shapes.*.paragraphs.*.marL: 0 != null` (8×)
 - `slides.*.shapes.*.paragraphs.*.indent: 0 != null` (8×)
 - `slides.*.shapes.*.paragraphs.*.bullet: {"type":"none"} != null` (8×)
@@ -153,14 +173,24 @@ Milestone `—` means the slide uses something outside the contract (listed).
 
 - `deck.core.lastModifiedBy: "Brent Ely" != ""`
 - `slides.*.shapes.*.rows.*.cells.*.borders.l.w: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.l.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.l.cmpd: "sng" != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.borders.r.w: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.r.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.r.cmpd: "sng" != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.borders.t.w: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.t.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.t.cmpd: "sng" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.cmpd: "sng" != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.borders.b.dash: "solid" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.head: {"type":"none","w":"med","len":"med"} != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.tail: {"type":"none","w":"med","len":"med"} != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.marL: 0 != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.indent: 0 != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.bullet: {"type":"none"} != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara: {"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"color":null,"highlight":null,"font":null,"link":null} != null` (2×)
-- `slides.*.shapes.*.line: {"type":"default","w":null,"dash":null} != null` (3×)
+- `slides.*.shapes.*.line: {"fill":{"type":"default"},"w":null,"cap":null,"cmpd":null,"dash":null,"head":null,"tail":null} != null` (3×)
 - `slides.*.shapes.*.paragraphs.*.marL: 0 != null` (3×)
 - `slides.*.shapes.*.paragraphs.*.indent: 0 != null` (3×)
 - `slides.*.shapes.*.paragraphs.*.bullet: {"type":"none"} != null` (3×)
@@ -170,6 +200,9 @@ Milestone `—` means the slide uses something outside the contract (listed).
 - `slides.*.shapes.*.name: "Slide Number Placeholder 0" != "Slide Number Placeholder 8"`
 - `slides.*.shapes.*.placeholder.layoutName: "Slide Number Placeholder 0" != "Slide Number Placeholder 3"`
 - `slides.*.shapes.*.geometry: {"preset":"rect","adj":null} != null`
+- `slides.*.shapes.*.listStyle: [{"level":"lvl1pPr","align":null,"marL":null,"indent":null,"rtl":null,"defRPr":{"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"color":{"srgb":"0088CC","alpha":null,"mods":null},"highlight":null,"font":null,"link":null}}] != null`
+- `slides.*.shapes.*.paragraphs.*.runs.*.sz: null != 1200`
+- `slides.*.shapes.*.paragraphs.*.runs.*.color: null != {"srgb":"0088CC","alpha":null,"mods":null}`
 - `slides.*.shapes.*.paragraphs.*.endPara: {"sz":null,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"color":null,"highlight":null,"font":null,"link":null} != null`
 
 ## Option coverage against `types/index.d.ts`

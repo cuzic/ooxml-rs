@@ -52,9 +52,24 @@ const MODULES = {
 // § "Running a demo", Setup table: the M1 modules skip createMasterSlides.
 const M1_MODULES = ['demo_text', 'demo_shape', 'demo_image'];
 
-const PptxGenJS = lib === 'upstream'
-  ? (await import('pptxgenjs')).default
-  : (await import('../../src/pptxgenjs-node.js')).default;
+// Slide count of the deck being built, read at each addSlide and at the end.
+// Upstream has a `slides` getter; ours is built like src/pptxgenjs.js and
+// src/pptxgenjs-node.js with the test-only `probe` of createPptxGenJS, so
+// slides ours adds itself (autoPage) are counted too.
+let slideCount;
+let PptxGenJS;
+if (lib === 'upstream') {
+  PptxGenJS = (await import('pptxgenjs')).default;
+} else {
+  const { readFile } = await import('node:fs/promises');
+  const { default: init, build, inspect } = await import('../../wasm/ooxml_pptx_wasm.js');
+  const { createPptxGenJS } = await import('../../src/pptxgenjs/index.mjs');
+  await init({ module_or_path: await readFile(new URL('../../wasm/ooxml_pptx_wasm_bg.wasm', import.meta.url)) });
+  const blankDeckInfo = JSON.parse(inspect(build(null, JSON.stringify({
+    version: 1, base: null, created: '2000-01-01T00:00:00Z', presentation: {}, slides: [],
+  }))));
+  PptxGenJS = createPptxGenJS({ build, inspect, blankDeckInfo }, undefined, count => { slideCount = count; });
+}
 const demo = await import(new URL(moduleName + '.mjs', upstreamDir).href);
 const { CUST_NAME } = await import(new URL('enums.mjs', upstreamDir).href);
 
@@ -63,10 +78,13 @@ const { CUST_NAME } = await import(new URL('enums.mjs', upstreamDir).href);
 const moduleRecord = { features: new Set(), refusals: [] };
 const slides = []; // harness id order: { id, index, features, refusals }
 let current = moduleRecord;
-let produced = 0; // slides ours has actually added (ours has no `slides` getter)
+// Refusals on the module are tagged with the phase: `setup` (docProps, layout,
+// createMasterSlides), `demo` (presentation-level calls of the module) or
+// `exception` (an error the demo function itself did not survive).
+let phase = 'setup';
 
 function refusal(error) {
-  return { code: error?.code ?? 'ERROR', api: error?.api, option: error?.option, message: String(error?.message ?? error) };
+  return { phase, code: error?.code ?? 'ERROR', api: error?.api, option: error?.option, message: String(error?.message ?? error) };
 }
 
 // Anything: absorbs property reads and calls after a refusal.
@@ -148,7 +166,15 @@ function attempt(record, thunk, fallback) {
 function wrapSlide(slide, record) {
   const proxy = new Proxy(slide, {
     get(target, key) {
-      const value = attempt(record, () => Reflect.get(target, key), inert);
+      let value;
+      try {
+        value = Reflect.get(target, key);
+      } catch (error) {
+        // A refused read (e.g. an unsupported slide property) is a feature too.
+        if (typeof key === 'string') record.features.add('slide.' + key);
+        record.refusals.push(refusal(error));
+        value = inert;
+      }
       if (typeof key !== 'string' || typeof value !== 'function') return value;
       return (...args) => {
         describe(record, 'slide.' + key, args);
@@ -174,12 +200,11 @@ function wrapPres(pres) {
           slides.push(record);
           current = record;
           describe(record, 'pres.addSlide', args);
-          const index = lib === 'upstream' ? target.slides.length : produced;
+          const index = lib === 'upstream' ? target.slides.length : slideCount();
           const slide = attempt(record, () => target.addSlide(...args), null);
           // A refused addSlide still records what the demo does with the slide.
           if (!slide) return wrapSlide(inert, record);
           record.index = index;
-          produced++;
           return wrapSlide(slide, record);
         };
       }
@@ -226,7 +251,13 @@ if (!M1_MODULES.includes(moduleName)) {
   const { createMasterSlides } = await import(new URL('masters.mjs', upstreamDir).href);
   attempt(moduleRecord, () => createMasterSlides(pres));
 }
-attempt(moduleRecord, () => demo[MODULES[moduleName]](pres));
+phase = 'demo';
+try {
+  demo[MODULES[moduleName]](pres);
+} catch (error) {
+  phase = 'exception';
+  moduleRecord.refusals.push(refusal(error));
+}
 
 let write = null;
 const bytes = await raw.write({ outputType: 'nodebuffer' }).catch(error => {
@@ -235,7 +266,7 @@ const bytes = await raw.write({ outputType: 'nodebuffer' }).catch(error => {
 });
 if (bytes) writeFileSync(outPptx, bytes);
 // Upstream adds autoPage slides inside addTable; they follow their table's slide.
-const total = lib === 'upstream' ? raw.slides.length : produced;
+const total = lib === 'upstream' ? raw.slides.length : slideCount();
 const sorted = (set) => [...set].sort();
 writeFileSync(outJson, JSON.stringify({
   lib, module: moduleName, slideCount: bytes ? total : 0, write,

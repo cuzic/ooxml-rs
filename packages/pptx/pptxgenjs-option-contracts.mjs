@@ -17,6 +17,8 @@ export const contracts = {
   // Extension options of a deck made by `load` (ADR-0037 §4).
   'pres.addSlide.loaded': ['sectionTitle', 'masterName', 'layoutPart'],
   'pres.write': ['outputType', 'compression'],
+  // index.mjs checks the same keys (themeKeys); listed here for the compat table and the harness.
+  'pres.theme': ['headFontFace', 'bodyFontFace'],
   'slide.background': ['color', 'transparency', 'data', 'path'],
   'slide.addImage': ['x', 'y', 'w', 'h', 'data', 'path', 'altText', 'objectName', 'rotate', 'flipH', 'flipV', 'transparency', 'shadow', 'hyperlink', 'sizing', 'rounding'],
   sizing: ['type', 'w', 'h', 'x', 'y'],

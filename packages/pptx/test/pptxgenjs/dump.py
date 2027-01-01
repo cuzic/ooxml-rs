@@ -102,6 +102,10 @@ def color_of(el):
         return None
     alpha = one(clr, "./a:alpha")
     val["alpha"] = opt_int(alpha.get("val")) if alpha is not None else None
+    # lumMod, lumOff, tint, shade, ... in document order (alpha is above).
+    mods = [[etree.QName(m).localname, m.get("val")] for m in clr
+            if isinstance(m.tag, str) and etree.QName(m).localname != "alpha"]
+    val["mods"] = mods or None
     return val
 
 
@@ -138,26 +142,31 @@ def fill_of(parent, part=None, media=None):
     return None
 
 
-def line_of(parent):
-    """Dump an a:ln child of a parent (spPr, tcPr...), or None."""
-    ln = one(parent, "./a:ln") if parent is not None else None
+def end_of(el):
+    """An a:headEnd/a:tailEnd arrowhead, or None."""
+    if el is None:
+        return None
+    return {"type": el.get("type"), "w": el.get("w"), "len": el.get("len")}
+
+
+def stroke_of(ln):
+    """Dump a line element (a:ln, a:lnL, ...): fill kind, width, dash, ends."""
     if ln is None:
         return None
-    if one(ln, "./a:noFill") is not None:
-        return {"type": "none"}
-    solid = one(ln, "./a:solidFill")
-    if solid is None and one(ln, "./a:gradFill") is None and one(ln, "./a:pattFill") is None:
-        # No fill child at all (upstream writes bare <a:ln/> for
-        # `line: { type: 'none' }`): the theme default line applies.
-        return {"type": "default", "w": opt_int(ln.get("w")),
-                "dash": ((lambda d: d.get("val"))(one(ln, "./a:prstDash"))
-                          if one(ln, "./a:prstDash") is not None else None)}
     dash = one(ln, "./a:prstDash")
-    cust = one(ln, "./a:custDash")
-    return {"type": "solid", "w": opt_int(ln.get("w")),
-            "cap": ln.get("cap"), "cmpd": ln.get("cmpd"),
-            "dash": dash.get("val") if dash is not None else ("custom" if cust is not None else None),
-            "color": color_of(solid)}
+    # No fill child at all: the theme default line applies (upstream writes
+    # a bare <a:ln/> for `line: { type: 'none' }`).
+    return {"fill": fill_of(ln) or {"type": "default"},
+            "w": opt_int(ln.get("w")), "cap": ln.get("cap"), "cmpd": ln.get("cmpd"),
+            "dash": dash.get("val") if dash is not None else (
+                "custom" if one(ln, "./a:custDash") is not None else None),
+            "head": end_of(one(ln, "./a:headEnd")),
+            "tail": end_of(one(ln, "./a:tailEnd"))}
+
+
+def line_of(parent):
+    """Dump the a:ln child of a parent (spPr), or None."""
+    return stroke_of(one(parent, "./a:ln") if parent is not None else None)
 
 
 def shadow_of(parent):
@@ -270,8 +279,10 @@ def paragraph_of(p, part):
         elif tag == "br":
             runs.append({"break": True})
         elif tag == "fld":
-            runs.append({"field": {"type": child.get("type"),
-                                   "text": "".join(child.itertext())}})
+            t = one(child, "./a:t")
+            rec = {"field": child.get("type"), "text": t.text if t is not None and t.text else ""}
+            rec.update(run_props_of(one(child, "./a:rPr"), part))
+            runs.append(rec)
     end = one(p, "./a:endParaRPr")
     return {
         "align": ppr.get("algn") if ppr is not None else None,
@@ -279,6 +290,7 @@ def paragraph_of(p, part):
         "marL": opt_int(ppr.get("marL")) if ppr is not None else None,
         "marR": opt_int(ppr.get("marR")) if ppr is not None else None,
         "indent": opt_int(ppr.get("indent")) if ppr is not None else None,
+        "rtl": opt_bool(ppr.get("rtl")) if ppr is not None else None,
         "spaceBefore": spacing_of(ppr, "spcBef"),
         "spaceAfter": spacing_of(ppr, "spcAft"),
         "lineSpacing": spacing_of(ppr, "lnSpc"),
@@ -309,6 +321,22 @@ def body_pr_of(txBody):
                        "r": opt_int(bpr.get("rIns")), "b": opt_int(bpr.get("bIns"))},
             "wrap": bpr.get("wrap"), "vert": bpr.get("vert"),
             "autofit": autofit}
+
+
+def list_style_of(txBody, part):
+    """a:lstStyle levels (upstream writes slide-number run formatting here)."""
+    lst = one(txBody, "./a:lstStyle") if txBody is not None else None
+    if lst is None or len(lst) == 0:
+        return None
+    out = []
+    for lvl in lst:
+        if not isinstance(lvl.tag, str):
+            continue
+        out.append({"level": etree.QName(lvl).localname, "align": lvl.get("algn"),
+                    "marL": opt_int(lvl.get("marL")), "indent": opt_int(lvl.get("indent")),
+                    "rtl": opt_bool(lvl.get("rtl")),
+                    "defRPr": run_props_of(one(lvl, "./a:defRPr"), part)})
+    return out
 
 
 def paragraphs_of(txBody, part):
@@ -390,6 +418,7 @@ def sp_of(shape, part, media):
             "fill": fill_of(spPr, part, media), "line": line_of(spPr),
             "shadow": shadow_of(spPr),
             "bodyPr": body_pr_of(txBody),
+            "listStyle": list_style_of(txBody, part),
             "paragraphs": paragraphs_of(txBody, part)}
 
 
@@ -435,7 +464,7 @@ def pic_of(shape, part, media):
             "stretch": stretch,
             "alphaMod": opt_int(alphaMod.get("amt")) if alphaMod is not None else None,
             "altText": cnv_pr_of(el)["descr"],
-            "geometry": geometry_of(spPr),
+            "geometry": geometry_of(spPr), "fill": fill_of(spPr, part, media),
             "line": line_of(spPr), "shadow": shadow_of(spPr)}
 
 
@@ -448,12 +477,7 @@ def cell_of(tc, part):
     borders = {}
     if tcPr is not None:
         for key, tag in BORDER_TAGS:
-            ln = one(tcPr, f"./{tag}")
-            prst = one(ln, "./a:prstDash") if ln is not None else None
-            borders[key] = ({"w": opt_int(ln.get("w")),
-                             "dash": prst.get("val") if prst is not None else None,
-                             "color": color_of(one(ln, "./a:solidFill"))}
-                            if ln is not None else None)
+            borders[key] = stroke_of(one(tcPr, f"./{tag}"))
     txBody = one(tc, "./a:txBody")
     return {
         "gridSpan": opt_int(tcPr.get("gridSpan")) if tcPr is not None else None,
@@ -466,6 +490,7 @@ def cell_of(tc, part):
         "vert": tcPr.get("vert") if tcPr is not None else None,
         "fill": fill_of(tcPr), "borders": borders,
         "bodyPr": body_pr_of(txBody),
+        "listStyle": list_style_of(txBody, part),
         "paragraphs": paragraphs_of(txBody, part),
     }
 
@@ -483,6 +508,8 @@ def table_of(shape, part):
                      "cells": [cell_of(tc, part) for tc in xp(tr, "./a:tc")]})
     return {"firstRow": opt_bool(tblPr.get("firstRow")) if tblPr is not None else None,
             "bandRow": opt_bool(tblPr.get("bandRow")) if tblPr is not None else None,
+            "styleId": (lambda e: e.text if e is not None else None)(
+                one(tblPr, "./a:tableStyleId") if tblPr is not None else None),
             "grid": grid, "rows": rows}
 
 
@@ -657,11 +684,36 @@ def slide_of(slide, section_name, media):
 
 
 def refuse_dtd(path):
-    """Refuse a package whose XML parts carry a DTD (AGENTS.md safety rules)."""
+    """Refuse a package with a DTD in any XML part (AGENTS.md safety rules).
+
+    Every part is checked whatever its name or content type: a part is XML to
+    this check when it starts with `<` after optional BOM and whitespace
+    (UTF-16 parts are decoded first).
+    """
     with zipfile.ZipFile(path) as zf:
         for name in zf.namelist():
-            if name.endswith((".xml", ".rels")) and b"<!DOCTYPE" in zf.read(name).upper():
+            data = zf.read(name)
+            if data[:2] in (b"\xff\xfe", b"\xfe\xff"):  # UTF-16 XML
+                data = data.decode("utf-16", "replace").encode("utf-8")
+            head = data.lstrip(b"\xef\xbb\xbf \t\r\n")
+            if head.startswith(b"<") and b"<!DOCTYPE" in data.upper():
                 raise SystemExit(f"{path}: {name} has a DTD; refusing to read it")
+
+
+def theme_fonts_of(pres):
+    """Major/minor Latin, East Asian and complex-script faces of master 1's theme."""
+    try:
+        theme = pres.slide_masters[0].part.part_related_by(RT.THEME)
+    except (IndexError, KeyError):
+        return None
+    root = etree.fromstring(theme.blob, parser=SAFE_PARSER)
+    out = {}
+    for kind in ("major", "minor"):
+        font = one(root, f".//a:fontScheme/a:{kind}Font")
+        out[kind] = None if font is None else {
+            tag: (lambda e: e.get("typeface") if e is not None else None)(one(font, f"./a:{tag}"))
+            for tag in ("latin", "ea", "cs")}
+    return out
 
 
 def dump(path):
@@ -673,6 +725,8 @@ def dump(path):
                                    "cy": int(pres.slide_height)},
                      "core": core_of(pres),
                      "company": company_of(path),
+                     "rtl": opt_bool(pres.part._element.get("rtl")),
+                     "themeFonts": theme_fonts_of(pres),
                      "sections": sections},
             "slides": [slide_of(s, owner.get(s.slide_id), media)
                        for s in pres.slides]}
