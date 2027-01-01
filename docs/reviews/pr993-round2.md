@@ -5,7 +5,7 @@
 ## 結論（先に）
 round 1 の M1・m1・nit はすべて直っている。`note_batchable` は、参照の直前の run がテキスト・tab・line 区切りだけでないとき（ページ区切り・段区切り）に逐次処理へ回す。
 wasm の plan から作れる run はテキスト（rPr つき）・tab・区切りの 3 種だけなので、`After` の `check_text_only` で拒否される形は他に無い。
-一括処理と逐次処理を 3,888 通りの計画（base 17 種 × run 18 種 × 形 8 種）で比べ、食い違いは 0 件だった。converged: yes。
+一括処理と逐次処理を 3,888 通りの計画（base 27 種 × run 18 種 × 形 8 種）で比べ、食い違いは 0 件だった。converged: yes。
 
 ## 前ラウンドの解消状況
 - M1: 直った。`["r","pb","#","r"]` と `["r","cb","#","r"]` は逐次処理に回り、main と同じバイトになる。
@@ -19,7 +19,7 @@ wasm の plan から作れる run はテキスト（rPr つき）・tab・区切
 
 ## 確認したこと（問題なし）
 - 一時プローブ（wasm の tests に追加し、コミットはしていない）で、`build_with(batch=true)` と `build_with(batch=false)`（main と同じ逐次処理）を比べた。
-  - base: なし（blank）と `reference/fixtures/docx/*.docx` の全 16 件（`Document.load` 経路。既存の注記がある `sdk-ftEdNote` を含む）。
+  - base: なし（blank）と `reference/fixtures/docx/*.docx` の全 26 件（`Document.load` 経路。既存の注記がある `sdk-ftEdNote` を含む）。
   - 参照の直前・直後に置く run: 書式のみ（b/i/u/color/sz/highlight/vertAlign）、右から左（bCs/szCs/lang bidi/font cs）、`a\nb`、`a\tb`、`a\t`、`\t`、`\n`、`a\r\nb`、
     ソフトハイフン U+00AD、改行しないハイフン U+2011、記号と補助面の文字、前後の空白、`&<>"'`、`tab`、line・page・column の区切り。
   - 形: 段落中の参照、段落先頭の run の直後、段落末尾、参照の後ろに区切りの run、足注と文末脚注の連続（末尾）、1 段落に複数の参照、同じ run が並ぶ後ろの参照。
