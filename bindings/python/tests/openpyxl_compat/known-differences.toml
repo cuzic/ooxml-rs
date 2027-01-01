@@ -691,3 +691,12 @@ upstream = "formula/translate.py L72-87"
 "formulas|Sheet|cells|C1|dt" = "<absent>"
 "formulas|Sheet|cells|C1|nf" = "<absent>"
 "formulas|Sheet|cells|C1|v" = "<absent>"
+
+[[difference]]
+case = "c123_delete_cols_kept_row"
+reason = "a row emptied by delete_cols is kept when it carries attributes (ht, s, hidden) and still counts in max_row and dimensions; upstream computes both from the cells alone, so the row is gone (ADR-0018 note, #934)"
+upstream = "worksheet/worksheet.py L343-351 (max_row) and L378-392 (calculate_dimension): both read _cells only"
+
+[difference.expect]
+"record|0|max_row" = 3
+"record|1|dimensions" = "A1:A3"
