@@ -1018,5 +1018,7 @@ Known differences from upstream (du12):
 - **Known differences** (PR #941 round 2): `UnsupportedInUnit` for an image right after a field or a link to a later bookmark with
   no text between (`text, field, image`; `text, field, text, image` is written), and for an image at the start or end of a bookmark or
   alone in one (a bookmark is a text range; upstream writes these).
+- **Known differences** (PR #941 round 3): `UnsupportedContext` for a field after a link to a later bookmark even with images around it
+  (`text, image, link, field, text, image`), as for `text, link, field, text`; upstream writes these.
 - **Known differences**: `docPr/@id` is allocated
   by Rust in plan order. Images in table cells, headers/footers and footnotes wait for those containers' units.

@@ -804,6 +804,29 @@ fn image_keeps_plan_order_around_fields_and_links_to_later_bookmarks() {
     }
 }
 
+/// M1 of PR #941 round 3: after a link to a later bookmark the field has no anchor, and later images must not become one.
+#[test]
+fn field_after_a_link_is_refused_even_with_images_around() {
+    let seq = json!({"kind":"field","field":"seq","identifier":"F"});
+    let fwd = json!({"kind":"hyperlink","anchor":"later","inlines":[run("jump", json!({}))]});
+    let later = para(json!({}), json!([{"kind":"bookmark","name":"later","inlines":[run("x", json!({}))]}]));
+    let (a, b) = (run("a", json!({})), run("b", json!({})));
+    let check = |inlines: Value, numbered: bool, at: &str| {
+        let mut plan = with_media(inlines, &[PNG.len()]);
+        plan["sections"][0]["blocks"][0]["pPr"] = if numbered { json!({"numbering":{"num":0,"ilvl":0}}) } else { json!({}) };
+        if numbered {
+            plan["abstractNums"] = json!([{"ref":"a","levels":[{"ilvl":0,"fmt":"decimal","text":"%1","start":1,"jc":"left"}]}]);
+            plan["nums"] = json!([{"abstract":0,"startOverrides":[]}]);
+        }
+        plan["sections"][0]["blocks"].as_array_mut().unwrap().push(later.clone());
+        refused_media(&plan, PNG, "UnsupportedContext", at);
+    };
+    let at = "/sections/0/blocks/0/inlines/3";
+    check(json!([a.clone(), image(json!({})), fwd.clone(), seq.clone(), b.clone(), image(json!({}))]), false, at);
+    check(json!([a.clone(), image(json!({})), fwd.clone(), seq.clone(), b.clone(), image(json!({}))]), true, at);
+    check(json!([image(json!({})), fwd.clone(), seq.clone(), b.clone(), image(json!({}))]), false, "/sections/0/blocks/0/inlines/2");
+}
+
 /// M1/m2 of PR #941: a bookmark is a text range, so an image on its edge or alone in it is refused.
 #[test]
 fn image_on_a_bookmark_edge_is_refused() {

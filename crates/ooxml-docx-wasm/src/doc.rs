@@ -751,7 +751,7 @@ fn apply_later(doc: &mut Document, later: &[Later], blank: bool) -> Result<()> {
                         anchor = Some(run.run_ref());
                         skip = l.imgs_before;
                         past = true;
-                    } else if past && len == 0 && skip > 0 {
+                    } else if past && len == 0 && skip > 0 && end <= offset {
                         anchor = Some(run.run_ref());
                         skip -= 1;
                     }
