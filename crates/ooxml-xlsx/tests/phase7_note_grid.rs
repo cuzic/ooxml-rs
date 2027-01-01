@@ -692,13 +692,13 @@ fn a_row_and_column_delete_outside_a_session_note_do_not_depend_on_a_save() {
     assert_eq!(run(false), run(true));
 }
 
-/// #958 m1: a new note replaces the sheet's VML; a grid edit that rewrites a control's `FmlaLink`
-/// in it is staged from the current bytes, as after a save.
+/// #958 m1/m4: a new note replaces the sheet's VML. An edit that would rewrite a control's `FmlaLink`
+/// in it is refused (`StructureBlocked`), changes nothing, and is refused the same way after a save.
 #[test]
-fn a_fmlalink_in_the_vml_of_a_session_note_is_rewritten_as_after_a_save() {
+fn a_fmlalink_edit_is_refused_the_same_with_or_without_a_session_note_save() {
     let control = "<v:shape id='_x0000_s1030'><x:ClientData ObjectType='Checkbox'><x:FmlaLink>Data!$A$5</x:FmlaLink></x:ClientData></v:shape>";
     let input = book(&comments("C3", false), &(shape(2, 2, ANCHOR, "Note", 1025) + control), false);
-    let run = |saved: bool| {
+    let run = |saved: bool, moving: bool| {
         let mut wb = Workbook::from_bytes(input.clone()).unwrap();
         wb.worksheet_mut("Data")
             .unwrap()
@@ -707,12 +707,21 @@ fn a_fmlalink_in_the_vml_of_a_session_note_is_rewritten_as_after_a_save() {
         if saved {
             wb = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
         }
-        let r = wb.worksheet_mut("Data").unwrap().insert_rows(0, 1).map(drop).map_err(|e| format!("{e:?}"));
-        (r, text(&wb.to_bytes().unwrap(), VML))
+        let before = wb.to_bytes().unwrap();
+        let mut sheet = wb.worksheet_mut("Data").unwrap();
+        let r = if moving {
+            sheet.move_range(ooxml_xlsx::CellRange::parse("A5").unwrap(), 2, 0, false).map(drop)
+        } else {
+            sheet.insert_rows(0, 1).map(drop)
+        };
+        let err = r.expect_err("refused");
+        assert_eq!(wb.to_bytes().unwrap(), before, "Err => byte-identical");
+        format!("{err:?}")
     };
-    let (fresh, saved) = (run(false), run(true));
-    assert_eq!(fresh, saved);
-    if fresh.0.is_ok() {
-        assert!(fresh.1.contains("Data!$A$6"), "{}", fresh.1);
+    for moving in [false, true] {
+        let (fresh, saved) = (run(false, moving), run(true, moving));
+        assert_eq!(fresh, saved);
+        assert!(fresh.contains("FmlaLink"), "{fresh}");
+        assert!(fresh.contains("StructureBlocked"), "{fresh}");
     }
 }
