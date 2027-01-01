@@ -1403,11 +1403,11 @@ fn replace_doc_defaults_existing() {
     let output = xml(&doc, "word/styles.xml");
     assert!(!output.contains("<w:b"), "{output}");
     assert!(output.contains("<w:caps"), "{output}");
-    // Clearing everything keeps the emptied containers.
+    // Clearing everything keeps the emptied containers, without an empty rPr/pPr inside (docx-js writes them bare).
     doc.replace_doc_defaults(&RunFormat::default(), &ParagraphFormat::default()).unwrap();
     let output = xml(&doc, "word/styles.xml");
-    assert!(output.contains("<w:rPrDefault><w:rPr/></w:rPrDefault>"), "{output}");
-    assert!(output.contains("<w:pPrDefault><w:pPr/></w:pPrDefault>"), "{output}");
+    assert!(output.contains("<w:rPrDefault></w:rPrDefault>"), "{output}");
+    assert!(output.contains("<w:pPrDefault/>"), "{output}");
 }
 
 #[test]

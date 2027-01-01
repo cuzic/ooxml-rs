@@ -732,7 +732,9 @@ value rules, each citing upstream `src/<file>:<line>`) and `index.mjs` (`Documen
 - **Paragraph**: `style` wins over `heading`; `text` becomes the first run, then `children`
   (`TextRun`, `PageBreak`); in a `TextRun`, `children` wins over `text`.
 - **Known differences** (beyond du1's empty-run refusal): an empty `text` or child string writes no
-  run; `break: n` and `Tab` become plan inlines without the run's `rPr`; `bCs`/`iCs` follow whatever
+  run; a `Tab` and the strings of one `TextRun` are one run with its `rPr`, and so is a `break` followed by a
+  string of the same `TextRun` (M1 fixes B and D below); a `break` with no string after it in the `TextRun`
+  (`children` starting with a field, or a break-only `TextRun`) is still a plan inline without the run's `rPr`; `bCs`/`iCs` follow whatever
   Rust does for `b`/`i`. Refused where upstream accepts: `alignment` values without a plan `jc`
   (`start`, `end`, kashida…), `LineRuleType.EXACTLY`, `lineRule` without `line`, a measure string for
   `line` under `auto`, `firstLine` together with `hanging`, `underline.color`, font `name`/`hint`/
@@ -1283,3 +1285,23 @@ existing restrictions on formatting a base with several sections or no trailing 
   here; wrap the run in `systemd-run --user --scope` locally if that matters. Other limits: the environment is
   `PATH` and `HOME` only; Python dumps run with a 120 s SIGKILL timeout. CI pins `python-docx==1.2.0` and `lxml==6.1.3`.
 - **Score.** M1: 23 of 43 demos pass (18 fail, 2 refused); all demos 26 of 182. The M1 denominator fell from 51 to 43 (classifier), and the pass count rose from 18 because of the normalization (endnotes, new-headers-in-new-section, multiple-columns, page-sizes, different-width-columns, footnotes); `styles__paragraph-style-with-shading-and-borders` was a pass and is now a fail on the style's shading (`fill` "auto" in ours); `text__languages` now fails on `doc_defaults.pPrDefault` only (the colour case is normalized).
+- **M1 fixes (2027-01-01).** M1: 41 of 43 demos pass (0 fail, 2 refused); all demos 44 of 182. M1 is not complete: the two ragged-row refusals remain.
+  Fixed in ours, to match upstream: (A) a table without `width` is `auto` with `w:w="100"` (`table.ts:142`), and an
+  `auto` width keeps its size (`TableWidth::AutoSized`); (B) the strings and `Tab`s of one `TextRun`'s `children` are one
+  run that keeps its `rPr`; (C) a page field is four runs (begin, instruction, separate, end) with no anchor run and no
+  cached result (`Document::replace_run_with_page_field`); (D) a `break` and the text of the same `TextRun` are one run
+  (leading line breaks); (E) `replace_doc_defaults` writes no empty `w:rPr`/`w:pPr` inside `w:rPrDefault`/`w:pPrDefault`.
+  Harness: a bare `w:vMerge` equals `w:vMerge w:val="continue"` and `w:shd` `fill="auto"` equals no fill (spellings, both
+  dumps); the known difference `EMPTY_RUN` (upstream's run with an empty `w:t`, du1/du2 above) is applied to upstream's dump.
+  `replace_run_with_page_field` refuses an anchor run that holds anything but `w:rPr` and `w:t` (`RunNotTextOnly`),
+  and the refusal writes nothing (PR #969 round 1, M1); ADR-0015 §7 has the note.
+  Left: the two ragged-row refusals. `fields__sequential-captions` is a known difference now (owner decision taken
+  as recommended, PR #969): see `SEQ_FIELD_SHAPE` below.
+
+- **Known difference `SEQ_FIELD_SHAPE` (PR #969).** docx 9.21.0 writes a `SEQ` field as a single run holding the
+  begin, instruction, separate and end markers, with the identifier unquoted (`SEQ Figure`). Ours follows ADR-0015 §7
+  (arguments are quoted with straight quotes) and D3e (one run per part), so it writes `SEQ "Figure"` in separate runs.
+  Word and LibreOffice read both as the same field; our identifiers are letters, digits and `_` only, so the unquoted
+  form is never ambiguous either. The harness joins the runs and unquotes the instruction of a `SEQ` field only, on
+  both sides; every other field and every other instruction is compared as written. Not implemented: a single-run
+  mode (it would add an exception to both rules and a second shape for the W2 scanner).

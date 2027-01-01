@@ -9,6 +9,8 @@ refused nothing and the dumps are equal. A slide is M1 when every API and option
 
 M1: 10 of 10 M1 slides pass. All slides: 10 of 81 pass.
 
+Cases compared with upstream: 341 of 352 M1 cases pass. Cases where ours refuses the call: 475 of 475 refused as expected (upstream accepts 382 of them silently). 833 cases in all; § "Our own cases".
+
 ## Per module
 
 The rendering comparison (ADR-0037 criterion 6) has not run yet: no rendering job exists.
@@ -113,6 +115,937 @@ Milestone `—` means the slide uses something outside the contract (listed).
 | `demo_media` | 2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `slide.addMedia`, `slide.addMedia.cover`, `slide.addMedia.h`, `slide.addMedia.path`, `slide.addMedia.type`, `slide.addMedia.w`, `slide.addMedia.x`, `slide.addMedia.y` |
 
 ## Differences of failing M1 slides
+
+## Our own cases
+
+ADR-0037 § Conformance "Inputs" (m5): `packages/pptx/test/pptxgenjs/cases/index.mjs` generates one case per M1 option of
+the contract, its accepted values at and around each boundary side by side on one slide (one slide per value for
+slide-wide options), and one case per value ours refuses at the call; hand-written cases combine options the demos
+do not. Each deck runs like a demo module, with the M1 setup. A case that expects a refusal passes when ours refuses
+that one call with the expected code and option (nothing is compared); the Upstream column shows what PptxGenJS
+4.0.1 did with the same call.
+
+Expected refusals: 475 of 475 pass. Upstream accepts 382 of them silently, warns on 57, throws on 11 and fails to write 25.
+
+| Deck | Cases | M1 cases | Pass (M1) | Expected refusals (pass) |
+| --- | --- | --- | --- | --- |
+| `case_slide.addText` | 156 | 154 | 154 | 113 (113) |
+| `case_defect_1` | 1 | 1 | 0 | 0 (0) |
+| `case_defect_2` | 1 | 1 | 0 | 0 (0) |
+| `case_slide.addShape` | 48 | 46 | 46 | 35 (35) |
+| `case_defect_3` | 1 | 1 | 0 | 0 (0) |
+| `case_runOptions` | 92 | 92 | 92 | 67 (67) |
+| `case_defect_4` | 1 | 1 | 0 | 0 (0) |
+| `case_fill` | 12 | 12 | 12 | 9 (9) |
+| `case_line` | 14 | 14 | 14 | 9 (9) |
+| `case_shadow` | 75 | 75 | 75 | 57 (57) |
+| `case_defect_5` | 1 | 1 | 0 | 0 (0) |
+| `case_defect_6` | 1 | 1 | 0 | 0 (0) |
+| `case_defect_7` | 1 | 1 | 0 | 0 (0) |
+| `case_hyperlink` | 27 | 27 | 27 | 19 (19) |
+| `case_defect_8` | 1 | 1 | 0 | 0 (0) |
+| `case_underline` | 10 | 10 | 10 | 6 (6) |
+| `case_bullet` | 58 | 58 | 58 | 44 (44) |
+| `case_tabStop` | 8 | 8 | 8 | 6 (6) |
+| `case_slide.addImage` | 66 | 66 | 66 | 45 (45) |
+| `case_defect_9` | 1 | 1 | 0 | 0 (0) |
+| `case_slide.addTable` | 82 | 82 | 82 | 20 (20) |
+| `case_slide.background` | 21 | 21 | 21 | 8 (8) |
+| `case_slide.slideNumber` | 53 | 53 | 53 | 14 (14) |
+| `case_slide` | 18 | 17 | 17 | 6 (6) |
+| `case_pres.title_1` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.title_2` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.subject_1` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.subject_2` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.author_1` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.author_2` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.company_1` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.company_2` | 1 | 1 | 0 | 0 (0) |
+| `case_pres.revision_1` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.revision_2` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.revision_3` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.layout_1` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.layout_2` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.layout_3` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.layout_4` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.defineLayout.width_1` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.defineLayout.width_2` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.defineLayout.width_3` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.defineLayout.width_4` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.defineLayout.height_1` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.defineLayout.height_2` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.defineLayout.height_3` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.defineLayout.name_1` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.rtlMode_1` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.rtlMode_2` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.theme.headFontFace_1` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.theme.bodyFontFace_1` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.theme.headFontFace_2` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.theme.bodyFontFace_2` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.theme.headFontFace_3` | 1 | 1 | 1 | 0 (0) |
+| `case_pres.theme.bodyFontFace_3` | 1 | 1 | 1 | 0 (0) |
+| `case_pres_refused` | 16 | 15 | 15 | 16 (16) |
+| `case_pres.addSection` | 13 | 13 | 13 | 7 (7) |
+| `case_defect_sections` | 1 | 1 | 0 | 0 (0) |
+| `case_combinations` | 23 | 23 | 23 | 0 (0) |
+
+### Per case
+
+| Deck | Slide | Case | Milestone | Result | Reason | Upstream |
+| --- | --- | --- | --- | --- | --- | --- |
+| `case_slide.addText` | 1 | slide.addText.x | M1 | pass |  | accepts |
+| `case_slide.addText` | 5 | slide.addText.y | M1 | pass |  | accepts |
+| `case_slide.addText` | 9 | slide.addText.w | M1 | pass |  | accepts |
+| `case_slide.addText` | 12 | slide.addText.h | M1 | pass |  | accepts |
+| `case_slide.addText` | 15 | slide.addText.objectName | M1 | pass |  | accepts |
+| `case_slide.addText` | 17 | slide.addText.fill | M1 | pass |  | accepts |
+| `case_slide.addText` | 21 | slide.addText.rotate | M1 | pass |  | accepts |
+| `case_slide.addText` | 25 | slide.addText.flipH | M1 | pass |  | accepts |
+| `case_slide.addText` | 28 | slide.addText.flipV | M1 | pass |  | accepts |
+| `case_slide.addText` | 31 | slide.addText.shadow | M1 | pass |  | accepts |
+| `case_slide.addText` | 35 | slide.addText.hyperlink | M1 | pass |  | accepts |
+| `case_slide.addText` | 41 | slide.addText.rectRadius | M1 | pass |  | accepts |
+| `case_slide.addText` | 45 | slide.addText.line | M1 | pass |  | accepts |
+| `case_slide.addText` | 50 | slide.addText.fontSize | M1 | pass |  | accepts |
+| `case_slide.addText` | 55 | slide.addText.fontFace | M1 | pass |  | accepts |
+| `case_slide.addText` | 57 | slide.addText.bold | M1 | pass |  | accepts |
+| `case_slide.addText` | 60 | slide.addText.italic | M1 | pass |  | accepts |
+| `case_slide.addText` | 63 | slide.addText.underline | M1 | pass |  | accepts |
+| `case_slide.addText` | 67 | slide.addText.color | M1 | pass |  | accepts |
+| `case_slide.addText` | 72 | slide.addText.transparency | M1 | pass |  | accepts |
+| `case_slide.addText` | 76 | slide.addText.align | M1 | pass |  | accepts |
+| `case_slide.addText` | 79 | slide.addText.strike | M1 | pass |  | accepts |
+| `case_slide.addText` | 82 | slide.addText.highlight | M1 | pass |  | accepts |
+| `case_slide.addText` | 85 | slide.addText.charSpacing | M1 | pass |  | accepts |
+| `case_slide.addText` | 90 | slide.addText.subscript | M1 | pass |  | accepts |
+| `case_slide.addText` | 93 | slide.addText.superscript | M1 | pass |  | accepts |
+| `case_slide.addText` | 96 | slide.addText.bullet | M1 | pass |  | accepts |
+| `case_slide.addText` | 100 | slide.addText.paraSpaceBefore | M1 | pass |  | accepts |
+| `case_slide.addText` | 103 | slide.addText.paraSpaceAfter | M1 | pass |  | accepts |
+| `case_slide.addText` | 106 | slide.addText.lineSpacing | M1 | pass |  | accepts |
+| `case_slide.addText` | 109 | slide.addText.lineSpacingMultiple | M1 | pass |  | accepts |
+| `case_slide.addText` | 112 | slide.addText.tabStops | M1 | pass |  | accepts |
+| `case_slide.addText` | 116 | slide.addText.indentLevel | M1 | pass |  | accepts |
+| `case_slide.addText` | 121 | slide.addText.valign | M1 | pass |  | accepts |
+| `case_slide.addText` | 124 | slide.addText.margin | M1 | pass |  | accepts |
+| `case_slide.addText` | 129 | slide.addText.shape | M1 | pass |  | accepts |
+| `case_slide.addText` | 134 | slide.addText.fit | M1 | pass |  | accepts |
+| `case_slide.addText` | 137 | slide.addText.wrap | M1 | pass |  | accepts |
+| `case_slide.addText` | 140 | slide.addText.isTextBox | M1 | pass |  | accepts |
+| `case_slide.addText` | 143 | slide.addText.border | M1 | pass |  | accepts |
+| `case_slide.addText` | 150 | textBorder.type | M1 | pass |  | accepts |
+| `case_slide.addText` | 152 | textBorder.color | M1 | pass |  | accepts |
+| `case_slide.addText` | 154 | textBorder.pt | M1 | pass |  | accepts |
+| `case_slide.addText` | 2 | slide.addText.x = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 3 | slide.addText.x = true | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 4 | slide.addText.x = 27273042316901 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 6 | slide.addText.y = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 7 | slide.addText.y = true | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 8 | slide.addText.y = 27273042316901 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 10 | slide.addText.w = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 11 | slide.addText.w = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 13 | slide.addText.h = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 14 | slide.addText.h = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 16 | slide.addText.objectName = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 18 | slide.addText.fill = "bogus" | M1 | pass | refused as expected | warns: "bogus" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeCo |
+| `case_slide.addText` | 19 | slide.addText.fill = {"transparency":50} | M1 | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
+| `case_slide.addText` | 20 | slide.addText.fill = {"color":"FF0000","type":"solid"} | — | pass | refused as expected | accepts |
+| `case_slide.addText` | 22 | slide.addText.rotate = "90" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 23 | slide.addText.rotate = NaN | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 24 | slide.addText.rotate = Infinity | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 26 | slide.addText.flipH = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 27 | slide.addText.flipH = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 29 | slide.addText.flipV = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 30 | slide.addText.flipV = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 32 | slide.addText.shadow = {"type":"glow"} | M1 | pass | refused as expected | warns: Warning: shadow.type options are `outer`, `inner` or `none`. |
+| `case_slide.addText` | 33 | slide.addText.shadow = {} | M1 | pass | refused as expected | warns: Warning: shadow.type options are `outer`, `inner` or `none`. |
+| `case_slide.addText` | 34 | slide.addText.shadow = "outer" | M1 | pass | refused as expected | write throws: Cannot create property 'type' on string 'outer' |
+| `case_slide.addText` | 36 | slide.addText.hyperlink = {"url":""} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
+| `case_slide.addText` | 37 | slide.addText.hyperlink = {"url":"https://example.com/","slide":1} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 38 | slide.addText.hyperlink = {"slide":0} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
+| `case_slide.addText` | 39 | slide.addText.hyperlink = {"tooltip":"t"} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
+| `case_slide.addText` | 40 | slide.addText.hyperlink = "https://example.com/" | M1 | pass | refused as expected | write throws: ERROR: text `hyperlink` option should be an object. Ex: `hyperlink:{url:'https://github.com'}`  |
+| `case_slide.addText` | 42 | slide.addText.rectRadius = -0.1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 43 | slide.addText.rectRadius = "0.2" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 44 | slide.addText.rectRadius = NaN | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 46 | slide.addText.line = {"width":1} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 47 | slide.addText.line = {"color":"FF0000"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 48 | slide.addText.line = {"dashType":"dash"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 49 | slide.addText.line = "FF0000" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 51 | slide.addText.fontSize = 0.99 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 52 | slide.addText.fontSize = 4000.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 53 | slide.addText.fontSize = -12 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 54 | slide.addText.fontSize = "x" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 56 | slide.addText.fontFace = 12 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 58 | slide.addText.bold = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 59 | slide.addText.bold = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 61 | slide.addText.italic = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 62 | slide.addText.italic = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 64 | slide.addText.underline = "sng" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 65 | slide.addText.underline = {"style":"bogus"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 66 | slide.addText.underline = {} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 68 | slide.addText.color = "F00" | M1 | pass | refused as expected | warns: "F00" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
+| `case_slide.addText` | 69 | slide.addText.color = "accent7" | M1 | pass | refused as expected | warns: "accent7" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.Scheme |
+| `case_slide.addText` | 70 | slide.addText.color = "red" | M1 | pass | refused as expected | warns: "red" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
+| `case_slide.addText` | 71 | slide.addText.color = 1 | M1 | pass | refused as expected | write throws: (colorStr \|\| "").replace is not a function |
+| `case_slide.addText` | 73 | slide.addText.transparency = -0.5 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 74 | slide.addText.transparency = 100.5 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 75 | slide.addText.transparency = "50" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 77 | slide.addText.align = "middle" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 78 | slide.addText.align = "ctr" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 80 | slide.addText.strike = "noStrike" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 81 | slide.addText.strike = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 83 | slide.addText.highlight = "yellow" | M1 | pass | refused as expected | warns: "yellow" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeC |
+| `case_slide.addText` | 84 | slide.addText.highlight = 1 | M1 | pass | refused as expected | write throws: (colorStr \|\| "").replace is not a function |
+| `case_slide.addText` | 86 | slide.addText.charSpacing = 4000.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 87 | slide.addText.charSpacing = -4000.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 88 | slide.addText.charSpacing = "2" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 89 | slide.addText.charSpacing = NaN | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 91 | slide.addText.subscript = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 92 | slide.addText.subscript = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 94 | slide.addText.superscript = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 95 | slide.addText.superscript = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 97 | slide.addText.bullet = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 98 | slide.addText.bullet = {"type":"letter"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 99 | slide.addText.bullet = {"code":"25BA","characterCode":"2605"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 101 | slide.addText.paraSpaceBefore = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 102 | slide.addText.paraSpaceBefore = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 104 | slide.addText.paraSpaceAfter = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 105 | slide.addText.paraSpaceAfter = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 107 | slide.addText.lineSpacing = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 108 | slide.addText.lineSpacing = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 110 | slide.addText.lineSpacingMultiple = 132.00001 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 111 | slide.addText.lineSpacingMultiple = -0.5 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 113 | slide.addText.tabStops = [{"position":1},{"position":2},{"position":3},{"position":4} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 114 | slide.addText.tabStops = "x" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 115 | slide.addText.tabStops = [1] | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 117 | slide.addText.indentLevel = 9 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 118 | slide.addText.indentLevel = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 119 | slide.addText.indentLevel = 1.5 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 120 | slide.addText.indentLevel = "" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 122 | slide.addText.valign = "center" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 123 | slide.addText.valign = "t" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 125 | slide.addText.margin = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 126 | slide.addText.margin = 169094 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 127 | slide.addText.margin = [1,2,3,4,5] | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 128 | slide.addText.margin = "5" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 130 | slide.addText.shape = "custGeom" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 131 | slide.addText.shape = "folderCorner" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 132 | slide.addText.shape = "bogus" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 133 | slide.addText.shape = "RECTANGLE" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 135 | slide.addText.fit = "auto" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 136 | slide.addText.fit = true | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 138 | slide.addText.wrap = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 139 | slide.addText.wrap = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 141 | slide.addText.isTextBox = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 142 | slide.addText.isTextBox = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 144 | slide.addText.border = "solid" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 145 | slide.addText.border = {"width":1} | — | pass | refused as expected | accepts |
+| `case_slide.addText` | 146 | slide.addText.placeholder = "body" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 147 | slide.addText.placeholder = {"type":"body"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 148 | slide.addText.placeholder = {"type":"sldNum"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 149 | slide.addText.placeholder = {"idx":99} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 151 | textBorder.type = "double" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 153 | textBorder.color = "bogus" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 155 | textBorder.pt = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 156 | textBorder.pt = "x" | M1 | pass | refused as expected | accepts |
+| `case_defect_1` | 1 | slide.addText.objectName = "<&>\"" | M1 | fail | upstream defect, no golden dump: addText escapes objectName twice, the name reads "&lt;&amp;…" (src/gen-objects.ts:1030-1032, src/gen-xml.ts:412) (1 fields) | accepts |
+| `case_defect_2` | 1 | slide.addText.shadow = {"type":"inner"} | M1 | fail | upstream defect, no golden dump: a:innerShdw closed with </a:outerShdw>, malformed XML (src/gen-xml.ts:528, 531) | accepts |
+| `case_slide.addShape` | 1 | slide.addShape.x | M1 | pass |  | accepts |
+| `case_slide.addShape` | 5 | slide.addShape.y | M1 | pass |  | accepts |
+| `case_slide.addShape` | 9 | slide.addShape.w | M1 | pass |  | accepts |
+| `case_slide.addShape` | 12 | slide.addShape.h | M1 | pass |  | accepts |
+| `case_slide.addShape` | 15 | slide.addShape.objectName | M1 | pass |  | accepts |
+| `case_slide.addShape` | 17 | slide.addShape.fill | M1 | pass |  | accepts |
+| `case_slide.addShape` | 21 | slide.addShape.rotate | M1 | pass |  | accepts |
+| `case_slide.addShape` | 25 | slide.addShape.flipH | M1 | pass |  | accepts |
+| `case_slide.addShape` | 28 | slide.addShape.flipV | M1 | pass |  | accepts |
+| `case_slide.addShape` | 31 | slide.addShape.shadow | M1 | pass |  | accepts |
+| `case_slide.addShape` | 35 | slide.addShape.hyperlink | M1 | pass |  | accepts |
+| `case_slide.addShape` | 41 | slide.addShape.rectRadius | M1 | pass |  | accepts |
+| `case_slide.addShape` | 46 | slide.addShape.line | M1 | pass |  | accepts |
+| `case_slide.addShape` | 2 | slide.addShape.x = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 3 | slide.addShape.x = true | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 4 | slide.addShape.x = 27273042316901 | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 6 | slide.addShape.y = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 7 | slide.addShape.y = true | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 8 | slide.addShape.y = 27273042316901 | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 10 | slide.addShape.w = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 11 | slide.addShape.w = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 13 | slide.addShape.h = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 14 | slide.addShape.h = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 16 | slide.addShape.objectName = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 18 | slide.addShape.fill = "bogus" | M1 | pass | refused as expected | warns: "bogus" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeCo |
+| `case_slide.addShape` | 19 | slide.addShape.fill = {"transparency":50} | M1 | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
+| `case_slide.addShape` | 20 | slide.addShape.fill = {"color":"FF0000","type":"solid"} | — | pass | refused as expected | accepts |
+| `case_slide.addShape` | 22 | slide.addShape.rotate = "90" | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 23 | slide.addShape.rotate = NaN | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 24 | slide.addShape.rotate = Infinity | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 26 | slide.addShape.flipH = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 27 | slide.addShape.flipH = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 29 | slide.addShape.flipV = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 30 | slide.addShape.flipV = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 32 | slide.addShape.shadow = {"type":"glow"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 33 | slide.addShape.shadow = {} | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 34 | slide.addShape.shadow = "outer" | M1 | pass | refused as expected | write throws: Cannot create property 'type' on string 'outer' |
+| `case_slide.addShape` | 36 | slide.addShape.hyperlink = {"url":""} | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 37 | slide.addShape.hyperlink = {"url":"https://example.com/","slide":1} | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 38 | slide.addShape.hyperlink = {"slide":0} | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 39 | slide.addShape.hyperlink = {"tooltip":"t"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 40 | slide.addShape.hyperlink = "https://example.com/" | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 42 | slide.addShape.rectRadius = -0.1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 43 | slide.addShape.rectRadius = "0.2" | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 44 | slide.addShape.rectRadius = NaN | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 45 | slide.addShape.rectRadius on rect = 0.2 | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 47 | slide.addShape.line = "FF0000" | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 48 | slide.addShape.line = {"type":"solid"} | — | pass | refused as expected | accepts |
+| `case_defect_3` | 1 | slide.addShape.shadow = {"type":"inner"} | M1 | fail | upstream defect, no golden dump: a:innerShdw closed with </a:outerShdw>, malformed XML (src/gen-xml.ts:528, 531) | accepts |
+| `case_runOptions` | 1 | runOptions.fontSize | M1 | pass |  | accepts |
+| `case_runOptions` | 6 | runOptions.fontFace | M1 | pass |  | accepts |
+| `case_runOptions` | 8 | runOptions.bold | M1 | pass |  | accepts |
+| `case_runOptions` | 11 | runOptions.italic | M1 | pass |  | accepts |
+| `case_runOptions` | 14 | runOptions.underline | M1 | pass |  | accepts |
+| `case_runOptions` | 18 | runOptions.color | M1 | pass |  | accepts |
+| `case_runOptions` | 23 | runOptions.transparency | M1 | pass |  | accepts |
+| `case_runOptions` | 27 | runOptions.align | M1 | pass |  | accepts |
+| `case_runOptions` | 30 | runOptions.strike | M1 | pass |  | accepts |
+| `case_runOptions` | 33 | runOptions.highlight | M1 | pass |  | accepts |
+| `case_runOptions` | 36 | runOptions.charSpacing | M1 | pass |  | accepts |
+| `case_runOptions` | 41 | runOptions.subscript | M1 | pass |  | accepts |
+| `case_runOptions` | 44 | runOptions.superscript | M1 | pass |  | accepts |
+| `case_runOptions` | 47 | runOptions.bullet | M1 | pass |  | accepts |
+| `case_runOptions` | 51 | runOptions.paraSpaceBefore | M1 | pass |  | accepts |
+| `case_runOptions` | 54 | runOptions.paraSpaceAfter | M1 | pass |  | accepts |
+| `case_runOptions` | 57 | runOptions.lineSpacing | M1 | pass |  | accepts |
+| `case_runOptions` | 60 | runOptions.lineSpacingMultiple | M1 | pass |  | accepts |
+| `case_runOptions` | 63 | runOptions.tabStops | M1 | pass |  | accepts |
+| `case_runOptions` | 67 | runOptions.indentLevel | M1 | pass |  | accepts |
+| `case_runOptions` | 72 | runOptions.breakLine | M1 | pass |  | accepts |
+| `case_runOptions` | 75 | runOptions.softBreakBefore | M1 | pass |  | accepts |
+| `case_runOptions` | 78 | runOptions.hyperlink | M1 | pass |  | accepts |
+| `case_runOptions` | 84 | run.text | M1 | pass |  | accepts |
+| `case_runOptions` | 90 | run.options | M1 | pass |  | accepts |
+| `case_runOptions` | 2 | runOptions.fontSize = 0.99 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 3 | runOptions.fontSize = 4000.01 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 4 | runOptions.fontSize = -12 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 5 | runOptions.fontSize = "x" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 7 | runOptions.fontFace = 12 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 9 | runOptions.bold = "yes" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 10 | runOptions.bold = 1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 12 | runOptions.italic = "yes" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 13 | runOptions.italic = 1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 15 | runOptions.underline = "sng" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 16 | runOptions.underline = {"style":"bogus"} | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 17 | runOptions.underline = {} | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 19 | runOptions.color = "F00" | M1 | pass | refused as expected | warns: "F00" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
+| `case_runOptions` | 20 | runOptions.color = "accent7" | M1 | pass | refused as expected | warns: "accent7" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.Scheme |
+| `case_runOptions` | 21 | runOptions.color = "red" | M1 | pass | refused as expected | warns: "red" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
+| `case_runOptions` | 22 | runOptions.color = 1 | M1 | pass | refused as expected | write throws: (colorStr \|\| "").replace is not a function |
+| `case_runOptions` | 24 | runOptions.transparency = -0.5 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 25 | runOptions.transparency = 100.5 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 26 | runOptions.transparency = "50" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 28 | runOptions.align = "middle" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 29 | runOptions.align = "ctr" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 31 | runOptions.strike = "noStrike" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 32 | runOptions.strike = 1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 34 | runOptions.highlight = "yellow" | M1 | pass | refused as expected | warns: "yellow" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeC |
+| `case_runOptions` | 35 | runOptions.highlight = 1 | M1 | pass | refused as expected | write throws: (colorStr \|\| "").replace is not a function |
+| `case_runOptions` | 37 | runOptions.charSpacing = 4000.01 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 38 | runOptions.charSpacing = -4000.01 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 39 | runOptions.charSpacing = "2" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 40 | runOptions.charSpacing = NaN | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 42 | runOptions.subscript = "yes" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 43 | runOptions.subscript = 1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 45 | runOptions.superscript = "yes" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 46 | runOptions.superscript = 1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 48 | runOptions.bullet = "yes" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 49 | runOptions.bullet = {"type":"letter"} | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 50 | runOptions.bullet = {"code":"25BA","characterCode":"2605"} | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 52 | runOptions.paraSpaceBefore = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 53 | runOptions.paraSpaceBefore = -1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 55 | runOptions.paraSpaceAfter = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 56 | runOptions.paraSpaceAfter = -1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 58 | runOptions.lineSpacing = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 59 | runOptions.lineSpacing = -1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 61 | runOptions.lineSpacingMultiple = 132.00001 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 62 | runOptions.lineSpacingMultiple = -0.5 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 64 | runOptions.tabStops = [{"position":1},{"position":2},{"position":3},{"position":4} | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 65 | runOptions.tabStops = "x" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 66 | runOptions.tabStops = [1] | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 68 | runOptions.indentLevel = 9 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 69 | runOptions.indentLevel = -1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 70 | runOptions.indentLevel = 1.5 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 71 | runOptions.indentLevel = "" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 73 | runOptions.breakLine = "yes" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 74 | runOptions.breakLine = 1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 76 | runOptions.softBreakBefore = "yes" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 77 | runOptions.softBreakBefore = 1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 79 | runOptions.hyperlink = {"url":""} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
+| `case_runOptions` | 80 | runOptions.hyperlink = {"url":"https://example.com/","slide":1} | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 81 | runOptions.hyperlink = {"slide":0} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
+| `case_runOptions` | 82 | runOptions.hyperlink = {"tooltip":"t"} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
+| `case_runOptions` | 83 | runOptions.hyperlink = "https://example.com/" | M1 | pass | refused as expected | write throws: ERROR: text `hyperlink` option should be an object. Ex: `hyperlink:{url:'https://github.com'}`  |
+| `case_runOptions` | 85 | run.text = "trailing\n" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 86 | run.text = "a\nb\r\n" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 87 | run.text = null | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 88 | run.text = {} | M1 | pass | refused as expected | write throws: itext.text.includes is not a function |
+| `case_runOptions` | 89 | run.text = true | M1 | pass | refused as expected | write throws: itext.text.includes is not a function |
+| `case_runOptions` | 91 | run.options = "x" | M1 | pass | refused as expected | throws: Cannot create property 'color' on string 'x' |
+| `case_runOptions` | 92 | run.options = [] | M1 | pass | refused as expected | accepts |
+| `case_defect_4` | 1 | slide.addText.shape = "line" | M1 | fail | reference failed: ERROR at Cannot read properties of undefined (reading 'type') | throws: Cannot read properties of undefined (reading 'type') |
+| `case_fill` | 1 | fill.color (slide.addShape) | M1 | pass |  | accepts |
+| `case_fill` | 5 | fill.color (slide.addText) | M1 | pass |  | accepts |
+| `case_fill` | 9 | fill.transparency (slide.addShape) | M1 | pass |  | accepts |
+| `case_fill` | 2 | fill.color (slide.addShape) = "red" | M1 | pass | refused as expected | warns: "red" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
+| `case_fill` | 3 | fill.color (slide.addShape) = "accent0" | M1 | pass | refused as expected | warns: "accent0" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.Scheme |
+| `case_fill` | 4 | fill.color (slide.addShape) = undefined | M1 | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
+| `case_fill` | 6 | fill.color (slide.addText) = "red" | M1 | pass | refused as expected | warns: "red" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
+| `case_fill` | 7 | fill.color (slide.addText) = "accent0" | M1 | pass | refused as expected | warns: "accent0" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.Scheme |
+| `case_fill` | 8 | fill.color (slide.addText) = undefined | M1 | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
+| `case_fill` | 10 | fill.transparency (slide.addShape) = -0.5 | M1 | pass | refused as expected | accepts |
+| `case_fill` | 11 | fill.transparency (slide.addShape) = 100.5 | M1 | pass | refused as expected | accepts |
+| `case_fill` | 12 | fill.transparency (slide.addShape) = "50" | M1 | pass | refused as expected | accepts |
+| `case_line` | 1 | line.color (slide.addShape) | M1 | pass |  | accepts |
+| `case_line` | 3 | line.width (slide.addShape) | M1 | pass |  | accepts |
+| `case_line` | 7 | line.dashType (slide.addShape) | M1 | pass |  | accepts |
+| `case_line` | 11 | line.beginArrowType (slide.addShape) | M1 | pass |  | accepts |
+| `case_line` | 13 | line.endArrowType (slide.addShape) | M1 | pass |  | accepts |
+| `case_line` | 2 | line.color (slide.addShape) = "bogus" | M1 | pass | refused as expected | warns: "bogus" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeCo |
+| `case_line` | 4 | line.width (slide.addShape) = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_line` | 5 | line.width (slide.addShape) = -1 | M1 | pass | refused as expected | accepts |
+| `case_line` | 6 | line.width (slide.addShape) = "x" | M1 | pass | refused as expected | accepts |
+| `case_line` | 8 | line.dashType (slide.addShape) = "dot" | M1 | pass | refused as expected | accepts |
+| `case_line` | 9 | line.dashType (slide.addShape) = "sysDashDot" | M1 | pass | refused as expected | accepts |
+| `case_line` | 10 | line.dashType (slide.addShape) = "bogus" | M1 | pass | refused as expected | accepts |
+| `case_line` | 12 | line.beginArrowType (slide.addShape) = "bogus" | M1 | pass | refused as expected | accepts |
+| `case_line` | 14 | line.endArrowType (slide.addShape) = "bogus" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 1 | shadow.type (slide.addShape) | M1 | pass |  | accepts |
+| `case_shadow` | 4 | shadow.type (slide.addText) | M1 | pass |  | accepts |
+| `case_shadow` | 7 | shadow.type (slide.addImage) | M1 | pass |  | accepts |
+| `case_shadow` | 10 | shadow.blur (slide.addShape) | M1 | pass |  | accepts |
+| `case_shadow` | 15 | shadow.blur (slide.addText) | M1 | pass |  | accepts |
+| `case_shadow` | 20 | shadow.blur (slide.addImage) | M1 | pass |  | accepts |
+| `case_shadow` | 25 | shadow.offset (slide.addShape) | M1 | pass |  | accepts |
+| `case_shadow` | 30 | shadow.offset (slide.addText) | M1 | pass |  | accepts |
+| `case_shadow` | 35 | shadow.offset (slide.addImage) | M1 | pass |  | accepts |
+| `case_shadow` | 40 | shadow.angle (slide.addShape) | M1 | pass |  | accepts |
+| `case_shadow` | 44 | shadow.angle (slide.addText) | M1 | pass |  | accepts |
+| `case_shadow` | 48 | shadow.angle (slide.addImage) | M1 | pass |  | accepts |
+| `case_shadow` | 52 | shadow.opacity (slide.addShape) | M1 | pass |  | accepts |
+| `case_shadow` | 56 | shadow.opacity (slide.addText) | M1 | pass |  | accepts |
+| `case_shadow` | 60 | shadow.opacity (slide.addImage) | M1 | pass |  | accepts |
+| `case_shadow` | 64 | shadow.color (slide.addShape) | M1 | pass |  | accepts |
+| `case_shadow` | 68 | shadow.color (slide.addText) | M1 | pass |  | warns: Warning: shadow.color should not include hash (#) character, , e.g. "FF0000" |
+| `case_shadow` | 72 | shadow.color (slide.addImage) | M1 | pass |  | warns: Warning: shadow.color should not include hash (#) character, , e.g. "FF0000" |
+| `case_shadow` | 2 | shadow.type (slide.addShape) = "glow" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 3 | shadow.type (slide.addShape) = undefined | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 5 | shadow.type (slide.addText) = "glow" | M1 | pass | refused as expected | warns: Warning: shadow.type options are `outer`, `inner` or `none`. |
+| `case_shadow` | 6 | shadow.type (slide.addText) = undefined | M1 | pass | refused as expected | warns: Warning: shadow.type options are `outer`, `inner` or `none`. |
+| `case_shadow` | 8 | shadow.type (slide.addImage) = "glow" | M1 | pass | refused as expected | warns: Warning: shadow.type options are `outer`, `inner` or `none`. |
+| `case_shadow` | 9 | shadow.type (slide.addImage) = undefined | M1 | pass | refused as expected | warns: Warning: shadow.type options are `outer`, `inner` or `none`. |
+| `case_shadow` | 11 | shadow.blur (slide.addShape) = -1 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 12 | shadow.blur (slide.addShape) = "8" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 13 | shadow.blur (slide.addShape) = NaN | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 14 | shadow.blur (slide.addShape) = 2147483648 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 16 | shadow.blur (slide.addText) = -1 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 17 | shadow.blur (slide.addText) = "8" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 18 | shadow.blur (slide.addText) = NaN | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 19 | shadow.blur (slide.addText) = 2147483648 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 21 | shadow.blur (slide.addImage) = -1 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 22 | shadow.blur (slide.addImage) = "8" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 23 | shadow.blur (slide.addImage) = NaN | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 24 | shadow.blur (slide.addImage) = 2147483648 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 26 | shadow.offset (slide.addShape) = -1 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 27 | shadow.offset (slide.addShape) = "8" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 28 | shadow.offset (slide.addShape) = NaN | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 29 | shadow.offset (slide.addShape) = 2147483648 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 31 | shadow.offset (slide.addText) = -1 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 32 | shadow.offset (slide.addText) = "8" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 33 | shadow.offset (slide.addText) = NaN | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 34 | shadow.offset (slide.addText) = 2147483648 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 36 | shadow.offset (slide.addImage) = -1 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 37 | shadow.offset (slide.addImage) = "8" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 38 | shadow.offset (slide.addImage) = NaN | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 39 | shadow.offset (slide.addImage) = 2147483648 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 41 | shadow.angle (slide.addShape) = 359.01 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 42 | shadow.angle (slide.addShape) = -1 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 43 | shadow.angle (slide.addShape) = "45" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 45 | shadow.angle (slide.addText) = 359.01 | M1 | pass | refused as expected | warns: Warning: shadow.angle can only be 0-359 |
+| `case_shadow` | 46 | shadow.angle (slide.addText) = -1 | M1 | pass | refused as expected | warns: Warning: shadow.angle can only be 0-359 |
+| `case_shadow` | 47 | shadow.angle (slide.addText) = "45" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 49 | shadow.angle (slide.addImage) = 359.01 | M1 | pass | refused as expected | warns: Warning: shadow.angle can only be 0-359 |
+| `case_shadow` | 50 | shadow.angle (slide.addImage) = -1 | M1 | pass | refused as expected | warns: Warning: shadow.angle can only be 0-359 |
+| `case_shadow` | 51 | shadow.angle (slide.addImage) = "45" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 53 | shadow.opacity (slide.addShape) = 1.01 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 54 | shadow.opacity (slide.addShape) = -0.01 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 55 | shadow.opacity (slide.addShape) = "0.5" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 57 | shadow.opacity (slide.addText) = 1.01 | M1 | pass | refused as expected | warns: Warning: shadow.opacity can only be 0-1 |
+| `case_shadow` | 58 | shadow.opacity (slide.addText) = -0.01 | M1 | pass | refused as expected | warns: Warning: shadow.opacity can only be 0-1 |
+| `case_shadow` | 59 | shadow.opacity (slide.addText) = "0.5" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 61 | shadow.opacity (slide.addImage) = 1.01 | M1 | pass | refused as expected | warns: Warning: shadow.opacity can only be 0-1 |
+| `case_shadow` | 62 | shadow.opacity (slide.addImage) = -0.01 | M1 | pass | refused as expected | warns: Warning: shadow.opacity can only be 0-1 |
+| `case_shadow` | 63 | shadow.opacity (slide.addImage) = "0.5" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 65 | shadow.color (slide.addShape) = "accent1" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 66 | shadow.color (slide.addShape) = "F00" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 67 | shadow.color (slide.addShape) = 1 | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 69 | shadow.color (slide.addText) = "accent1" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 70 | shadow.color (slide.addText) = "F00" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 71 | shadow.color (slide.addText) = 1 | M1 | pass | refused as expected | throws: ShadowProps.color.startsWith is not a function |
+| `case_shadow` | 73 | shadow.color (slide.addImage) = "accent1" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 74 | shadow.color (slide.addImage) = "F00" | M1 | pass | refused as expected | accepts |
+| `case_shadow` | 75 | shadow.color (slide.addImage) = 1 | M1 | pass | refused as expected | throws: ShadowProps.color.startsWith is not a function |
+| `case_defect_5` | 1 | shadow.type (slide.addShape) = "inner" | M1 | fail | upstream defect, no golden dump: a:innerShdw closed with </a:outerShdw>, malformed XML (src/gen-xml.ts:528, 531) | accepts |
+| `case_defect_6` | 1 | shadow.type (slide.addText) = "inner" | M1 | fail | upstream defect, no golden dump: a:innerShdw closed with </a:outerShdw>, malformed XML (src/gen-xml.ts:528, 531) | accepts |
+| `case_defect_7` | 1 | shadow.color (slide.addShape) = "#FF0000" | M1 | fail | upstream defect, no golden dump: addShape keeps the "#" in the shadow srgbClr val, schema-invalid (src/gen-xml.ts:529) (1 fields) | accepts |
+| `case_hyperlink` | 1 | hyperlink.url (slide.addShape) | M1 | pass |  | accepts |
+| `case_hyperlink` | 4 | hyperlink.url (slide.addImage) | M1 | pass |  | accepts |
+| `case_hyperlink` | 7 | hyperlink.url (runOptions) | M1 | pass |  | accepts |
+| `case_hyperlink` | 10 | hyperlink.slide (slide.addShape) | M1 | pass |  | accepts |
+| `case_hyperlink` | 14 | hyperlink.slide (slide.addImage) | M1 | pass |  | accepts |
+| `case_hyperlink` | 18 | hyperlink.slide (runOptions) | M1 | pass |  | accepts |
+| `case_hyperlink` | 22 | hyperlink.tooltip (slide.addShape) | M1 | pass |  | accepts |
+| `case_hyperlink` | 24 | hyperlink.tooltip (runOptions) | M1 | pass |  | accepts |
+| `case_hyperlink` | 2 | hyperlink.url (slide.addShape) = "" | M1 | pass | refused as expected | accepts |
+| `case_hyperlink` | 3 | hyperlink.url (slide.addShape) = 1 | M1 | pass | refused as expected | accepts |
+| `case_hyperlink` | 5 | hyperlink.url (slide.addImage) = "" | M1 | pass | refused as expected | throws: ERROR: `hyperlink` option requires either: `url` or `slide` |
+| `case_hyperlink` | 6 | hyperlink.url (slide.addImage) = 1 | M1 | pass | refused as expected | accepts |
+| `case_hyperlink` | 8 | hyperlink.url (runOptions) = "" | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
+| `case_hyperlink` | 9 | hyperlink.url (runOptions) = 1 | M1 | pass | refused as expected | accepts |
+| `case_hyperlink` | 11 | hyperlink.slide (slide.addShape) = 0 | M1 | pass | refused as expected | accepts |
+| `case_hyperlink` | 12 | hyperlink.slide (slide.addShape) = 1.5 | M1 | pass | refused as expected | accepts |
+| `case_hyperlink` | 13 | hyperlink.slide (slide.addShape) = "1" | M1 | pass | refused as expected | accepts |
+| `case_hyperlink` | 15 | hyperlink.slide (slide.addImage) = 0 | M1 | pass | refused as expected | throws: ERROR: `hyperlink` option requires either: `url` or `slide` |
+| `case_hyperlink` | 16 | hyperlink.slide (slide.addImage) = 1.5 | M1 | pass | refused as expected | accepts |
+| `case_hyperlink` | 17 | hyperlink.slide (slide.addImage) = "1" | M1 | pass | refused as expected | accepts |
+| `case_hyperlink` | 19 | hyperlink.slide (runOptions) = 0 | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
+| `case_hyperlink` | 20 | hyperlink.slide (runOptions) = 1.5 | M1 | pass | refused as expected | accepts |
+| `case_hyperlink` | 21 | hyperlink.slide (runOptions) = "1" | M1 | pass | refused as expected | accepts |
+| `case_hyperlink` | 23 | hyperlink.tooltip (slide.addShape) = 1 | M1 | pass | refused as expected | accepts |
+| `case_hyperlink` | 25 | hyperlink.tooltip (runOptions) = 1 | M1 | pass | refused as expected | accepts |
+| `case_hyperlink` | 26 | hyperlink.slide = 2 on a one-slide deck | M1 | pass | refused as expected | accepts |
+| `case_hyperlink` | 27 | hyperlink.url = "javascript:..." | M1 | pass | refused as expected | accepts |
+| `case_defect_8` | 1 | hyperlink.url (slide.addImage) = "https://example.com/?a=1&b=2" | M1 | fail | upstream defect, no golden dump: addImage leaves "&" unescaped in the relationship target, malformed XML (src/gen-objects.ts:515, src/gen-xml.ts:778) | accepts |
+| `case_underline` | 1 | underline.style (runOptions) | M1 | pass |  | accepts |
+| `case_underline` | 4 | underline.style (slide.addText) | M1 | pass |  | accepts |
+| `case_underline` | 7 | underline.color (runOptions) | M1 | pass |  | accepts |
+| `case_underline` | 9 | underline.color (slide.addText) | M1 | pass |  | accepts |
+| `case_underline` | 2 | underline.style (runOptions) = "bogus" | M1 | pass | refused as expected | accepts |
+| `case_underline` | 3 | underline.style (runOptions) = undefined | M1 | pass | refused as expected | accepts |
+| `case_underline` | 5 | underline.style (slide.addText) = "bogus" | M1 | pass | refused as expected | accepts |
+| `case_underline` | 6 | underline.style (slide.addText) = undefined | M1 | pass | refused as expected | accepts |
+| `case_underline` | 8 | underline.color (runOptions) = "bogus" | M1 | pass | refused as expected | warns: "bogus" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeCo |
+| `case_underline` | 10 | underline.color (slide.addText) = "bogus" | M1 | pass | refused as expected | warns: "bogus" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeCo |
+| `case_bullet` | 1 | bullet.type (slide.addText) | M1 | pass |  | accepts |
+| `case_bullet` | 4 | bullet.type (runOptions) | M1 | pass |  | accepts |
+| `case_bullet` | 7 | bullet.style (slide.addText) | M1 | pass |  | accepts |
+| `case_bullet` | 9 | bullet.style (runOptions) | M1 | pass |  | accepts |
+| `case_bullet` | 11 | bullet.startAt (slide.addText) | M1 | pass |  | accepts |
+| `case_bullet` | 16 | bullet.startAt (runOptions) | M1 | pass |  | accepts |
+| `case_bullet` | 21 | bullet.numberStartAt (slide.addText) | M1 | pass |  | accepts |
+| `case_bullet` | 26 | bullet.numberStartAt (runOptions) | M1 | pass |  | accepts |
+| `case_bullet` | 31 | bullet.code (slide.addText) | M1 | pass |  | accepts |
+| `case_bullet` | 36 | bullet.code (runOptions) | M1 | pass |  | accepts |
+| `case_bullet` | 41 | bullet.characterCode (slide.addText) | M1 | pass |  | accepts |
+| `case_bullet` | 46 | bullet.characterCode (runOptions) | M1 | pass |  | accepts |
+| `case_bullet` | 51 | bullet.indent (slide.addText) | M1 | pass |  | accepts |
+| `case_bullet` | 55 | bullet.indent (runOptions) | M1 | pass |  | accepts |
+| `case_bullet` | 2 | bullet.type (slide.addText) = "bullet" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 3 | bullet.type (slide.addText) = 1 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 5 | bullet.type (runOptions) = "bullet" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 6 | bullet.type (runOptions) = 1 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 8 | bullet.style (slide.addText) = "bogus" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 10 | bullet.style (runOptions) = "bogus" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 12 | bullet.startAt (slide.addText) = 32768 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 13 | bullet.startAt (slide.addText) = -1 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 14 | bullet.startAt (slide.addText) = 1.5 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 15 | bullet.startAt (slide.addText) = "" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 17 | bullet.startAt (runOptions) = 32768 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 18 | bullet.startAt (runOptions) = -1 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 19 | bullet.startAt (runOptions) = 1.5 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 20 | bullet.startAt (runOptions) = "" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 22 | bullet.numberStartAt (slide.addText) = 32768 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 23 | bullet.numberStartAt (slide.addText) = -1 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 24 | bullet.numberStartAt (slide.addText) = 1.5 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 25 | bullet.numberStartAt (slide.addText) = "" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 27 | bullet.numberStartAt (runOptions) = 32768 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 28 | bullet.numberStartAt (runOptions) = -1 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 29 | bullet.numberStartAt (runOptions) = 1.5 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 30 | bullet.numberStartAt (runOptions) = "" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 32 | bullet.code (slide.addText) = "FFFE" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 33 | bullet.code (slide.addText) = "D800" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 34 | bullet.code (slide.addText) = "123" | M1 | pass | refused as expected | warns: Warning: `bullet.code should be a 4-digit hex code (ex: 22AB)`! |
+| `case_bullet` | 35 | bullet.code (slide.addText) = "0008" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 37 | bullet.code (runOptions) = "FFFE" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 38 | bullet.code (runOptions) = "D800" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 39 | bullet.code (runOptions) = "123" | M1 | pass | refused as expected | warns: Warning: `bullet.code should be a 4-digit hex code (ex: 22AB)`! |
+| `case_bullet` | 40 | bullet.code (runOptions) = "0008" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 42 | bullet.characterCode (slide.addText) = "FFFE" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 43 | bullet.characterCode (slide.addText) = "D800" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 44 | bullet.characterCode (slide.addText) = "123" | M1 | pass | refused as expected | warns: Warning: `bullet.characterCode should be a 4-digit unicode charatcer (ex: 22AB)`! |
+| `case_bullet` | 45 | bullet.characterCode (slide.addText) = "0008" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 47 | bullet.characterCode (runOptions) = "FFFE" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 48 | bullet.characterCode (runOptions) = "D800" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 49 | bullet.characterCode (runOptions) = "123" | M1 | pass | refused as expected | warns: Warning: `bullet.characterCode should be a 4-digit unicode charatcer (ex: 22AB)`! |
+| `case_bullet` | 50 | bullet.characterCode (runOptions) = "0008" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 52 | bullet.indent (slide.addText) = 4032.01 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 53 | bullet.indent (slide.addText) = -1 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 54 | bullet.indent (slide.addText) = "x" | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 56 | bullet.indent (runOptions) = 4032.01 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 57 | bullet.indent (runOptions) = -1 | M1 | pass | refused as expected | accepts |
+| `case_bullet` | 58 | bullet.indent (runOptions) = "x" | M1 | pass | refused as expected | accepts |
+| `case_tabStop` | 1 | tabStop.position | M1 | pass |  | accepts |
+| `case_tabStop` | 6 | tabStop.alignment | M1 | pass |  | accepts |
+| `case_tabStop` | 2 | tabStop.position = -1 | M1 | pass | refused as expected | accepts |
+| `case_tabStop` | 3 | tabStop.position = "1" | M1 | pass | refused as expected | accepts |
+| `case_tabStop` | 4 | tabStop.position = 2147483648 | M1 | pass | refused as expected | accepts |
+| `case_tabStop` | 5 | tabStop.position = 2348.43 | M1 | pass | refused as expected | accepts |
+| `case_tabStop` | 7 | tabStop.alignment = "left" | M1 | pass | refused as expected | accepts |
+| `case_tabStop` | 8 | tabStop.alignment = "center" | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 1 | slide.addImage.x | M1 | pass |  | accepts |
+| `case_slide.addImage` | 5 | slide.addImage.y | M1 | pass |  | accepts |
+| `case_slide.addImage` | 9 | slide.addImage.w | M1 | pass |  | accepts |
+| `case_slide.addImage` | 12 | slide.addImage.h | M1 | pass |  | accepts |
+| `case_slide.addImage` | 15 | slide.addImage.objectName | M1 | pass |  | accepts |
+| `case_slide.addImage` | 17 | slide.addImage.rotate | M1 | pass |  | accepts |
+| `case_slide.addImage` | 21 | slide.addImage.flipH | M1 | pass |  | accepts |
+| `case_slide.addImage` | 24 | slide.addImage.flipV | M1 | pass |  | accepts |
+| `case_slide.addImage` | 27 | slide.addImage.shadow | M1 | pass |  | accepts |
+| `case_slide.addImage` | 31 | slide.addImage.hyperlink | M1 | pass |  | accepts |
+| `case_slide.addImage` | 37 | slide.addImage.transparency | M1 | pass |  | accepts |
+| `case_slide.addImage` | 41 | slide.addImage.altText | M1 | pass |  | accepts |
+| `case_slide.addImage` | 43 | slide.addImage.rounding | M1 | pass |  | accepts |
+| `case_slide.addImage` | 46 | slide.addImage.sizing | M1 | pass |  | accepts |
+| `case_slide.addImage` | 49 | slide.addImage.data | M1 | pass |  | accepts |
+| `case_slide.addImage` | 53 | slide.addImage.path | M1 | pass |  | accepts |
+| `case_slide.addImage` | 57 | sizing.type | M1 | pass |  | accepts |
+| `case_slide.addImage` | 59 | sizing.w | M1 | pass |  | accepts |
+| `case_slide.addImage` | 61 | sizing.h | M1 | pass |  | accepts |
+| `case_slide.addImage` | 63 | sizing.x | M1 | pass |  | accepts |
+| `case_slide.addImage` | 65 | sizing.y | M1 | pass |  | accepts |
+| `case_slide.addImage` | 2 | slide.addImage.x = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 3 | slide.addImage.x = true | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 4 | slide.addImage.x = 27273042316901 | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 6 | slide.addImage.y = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 7 | slide.addImage.y = true | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 8 | slide.addImage.y = 27273042316901 | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 10 | slide.addImage.w = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 11 | slide.addImage.w = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 13 | slide.addImage.h = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 14 | slide.addImage.h = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 16 | slide.addImage.objectName = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 18 | slide.addImage.rotate = "90" | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 19 | slide.addImage.rotate = NaN | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 20 | slide.addImage.rotate = Infinity | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 22 | slide.addImage.flipH = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 23 | slide.addImage.flipH = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 25 | slide.addImage.flipV = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 26 | slide.addImage.flipV = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 28 | slide.addImage.shadow = {"type":"glow"} | M1 | pass | refused as expected | warns: Warning: shadow.type options are `outer`, `inner` or `none`. |
+| `case_slide.addImage` | 29 | slide.addImage.shadow = {} | M1 | pass | refused as expected | warns: Warning: shadow.type options are `outer`, `inner` or `none`. |
+| `case_slide.addImage` | 30 | slide.addImage.shadow = "outer" | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 32 | slide.addImage.hyperlink = {"url":""} | M1 | pass | refused as expected | throws: ERROR: `hyperlink` option requires either: `url` or `slide` |
+| `case_slide.addImage` | 33 | slide.addImage.hyperlink = {"url":"https://example.com/","slide":1} | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 34 | slide.addImage.hyperlink = {"slide":0} | M1 | pass | refused as expected | throws: ERROR: `hyperlink` option requires either: `url` or `slide` |
+| `case_slide.addImage` | 35 | slide.addImage.hyperlink = {"tooltip":"t"} | M1 | pass | refused as expected | throws: ERROR: `hyperlink` option requires either: `url` or `slide` |
+| `case_slide.addImage` | 36 | slide.addImage.hyperlink = "https://example.com/" | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 38 | slide.addImage.transparency = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 39 | slide.addImage.transparency = 100.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 40 | slide.addImage.transparency = "50" | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 42 | slide.addImage.altText = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 44 | slide.addImage.rounding = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 45 | slide.addImage.rounding = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 47 | slide.addImage.sizing = "crop" | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 48 | slide.addImage.sizing = {"type":"fill"} | M1 | pass | refused as expected | write throws: ImageSizingXml[sizing.type] is not a function |
+| `case_slide.addImage` | 50 | slide.addImage.data = "image/png;base64,@@@" | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 51 | slide.addImage.data = "iVBORw0KGgo=" | M1 | pass | refused as expected | warns: ERROR: Image `data` value lacks a base64 header! Ex: 'image/png;base64,NMP[...]') |
+| `case_slide.addImage` | 52 | slide.addImage.data = 1 | M1 | pass | refused as expected | warns: ERROR: addImage() 'data' should be a string, ex: {data:'image/png;base64,NMP[...]'} - you sent 1 |
+| `case_slide.addImage` | 54 | slide.addImage.path = "http://example.com/a.png" | M1 | pass | refused as expected | write throws: Protocol "http:" not supported. Expected "https:" |
+| `case_slide.addImage` | 55 | slide.addImage.path = 1 | M1 | pass | refused as expected | warns: ERROR: addImage() 'path' should be a string, ex: {path:'/img/sample.png'} - you sent 1 |
+| `case_slide.addImage` | 56 | slide.addImage.path = "images/peace4.bmp" | M1 | pass | refused as expected | write throws: ERROR: Unable to read media: "upstream/images/peace4.bmp" Error: ENOENT: no such file or directory, open ' |
+| `case_slide.addImage` | 58 | sizing.type = "fill" | M1 | pass | refused as expected | write throws: ImageSizingXml[sizing.type] is not a function |
+| `case_slide.addImage` | 60 | sizing.w = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 62 | sizing.h = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 64 | sizing.x = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.addImage` | 66 | sizing.y = "abc" | M1 | pass | refused as expected | accepts |
+| `case_defect_9` | 1 | slide.addImage.hyperlink = {"url":"https://example.com/?a=1&b=2"} | M1 | fail | upstream defect, no golden dump: addImage leaves "&" unescaped in the relationship target, malformed XML (src/gen-objects.ts:515, src/gen-xml.ts:778) | accepts |
+| `case_slide.addTable` | 1 | slide.addTable.x = 0 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 2 | slide.addTable.x = 0.00001 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 3 | slide.addTable.x = 0.0001 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 4 | slide.addTable.x = 0.5 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 5 | slide.addTable.x = 19.99 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 6 | slide.addTable.x = 20 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 7 | slide.addTable.x = 99.99 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 8 | slide.addTable.x = 100 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 9 | slide.addTable.x = 150 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 10 | slide.addTable.x = "10%" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 13 | slide.addTable.y = 0 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 14 | slide.addTable.y = 0.00001 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 15 | slide.addTable.y = 0.0001 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 16 | slide.addTable.y = 0.5 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 17 | slide.addTable.y = 19.99 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 18 | slide.addTable.y = 20 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 19 | slide.addTable.y = 99.99 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 20 | slide.addTable.y = 100 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 21 | slide.addTable.y = 150 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 22 | slide.addTable.y = "10%" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 24 | slide.addTable.colW = [6,3] | M1 | pass |  | accepts |
+| `case_slide.addTable` | 25 | slide.addTable.colW = [0.5,0.5] | M1 | pass |  | accepts |
+| `case_slide.addTable` | 26 | slide.addTable.colW = [100,150] | M1 | pass |  | accepts |
+| `case_slide.addTable` | 27 | slide.addTable.colW = [150,100] | M1 | pass |  | accepts |
+| `case_slide.addTable` | 28 | slide.addTable.colW = [3.33] | M1 | pass |  | accepts |
+| `case_slide.addTable` | 29 | slide.addTable.colW = [30] | M1 | pass |  | accepts |
+| `case_slide.addTable` | 30 | slide.addTable.colW = [0.00001,1] | M1 | pass |  | accepts |
+| `case_slide.addTable` | 31 | slide.addTable.colW = 3 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 36 | tableCell.text = "" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 37 | tableCell.text = "a" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 38 | tableCell.text = "<&>\"" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 40 | tableCell.options = {} | M1 | pass |  | accepts |
+| `case_slide.addTable` | 42 | tableCellOptions.color = "FF0000" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 43 | tableCellOptions.color = "#00ff00" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 44 | tableCellOptions.color = "0088CC" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 45 | tableCellOptions.color = "accent1" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 46 | tableCellOptions.color = "accent6" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 47 | tableCellOptions.color = "tx1" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 48 | tableCellOptions.color = "bg2" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 53 | tableCellOptions.margin = 0 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 54 | tableCellOptions.margin = 0.5 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 55 | tableCellOptions.margin = 0.99 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 56 | tableCellOptions.margin = 1 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 57 | tableCellOptions.margin = 5 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 58 | tableCellOptions.margin = 100 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 60 | tableCellOptions.align = "left" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 61 | tableCellOptions.align = "center" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 62 | tableCellOptions.align = "right" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 64 | tableCellOptions.border = [null,null,null,null] | M1 | pass |  | accepts |
+| `case_slide.addTable` | 65 | tableCellOptions.border = [0,0,0,0] | M1 | pass |  | accepts |
+| `case_slide.addTable` | 66 | tableCellOptions.border = [{"pt":1,"color":"FF0000"},null,{"pt":"1","color":"00FF00"}, | M1 | pass |  | accepts |
+| `case_slide.addTable` | 67 | tableCellOptions.border = [{"pt":0,"color":"000000"},{"pt":2,"color":"accent1"},{"pt": | M1 | pass |  | accepts |
+| `case_slide.addTable` | 68 | tableCellOptions.border = {"pt":1,"color":"FF0000"} | M1 | pass |  | accepts |
+| `case_slide.addTable` | 71 | tableBorder.pt = 0 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 72 | tableBorder.pt = 0.5 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 73 | tableBorder.pt = 1 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 74 | tableBorder.pt = "1" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 75 | tableBorder.pt = "x" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 76 | tableBorder.pt = 1584 | M1 | pass |  | accepts |
+| `case_slide.addTable` | 79 | tableBorder.color = "FF0000" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 80 | tableBorder.color = "accent1" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 81 | tableBorder.color = "#00ff00" | M1 | pass |  | accepts |
+| `case_slide.addTable` | 11 | slide.addTable.x = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.addTable` | 12 | slide.addTable.x = -27273042329601 | M1 | pass | refused as expected | accepts |
+| `case_slide.addTable` | 23 | slide.addTable.y = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.addTable` | 32 | slide.addTable.colW = [1,2,3] | M1 | pass | refused as expected | warns: addTable: mismatch: (colW.length != data.length) Therefore, defaulting to evenly distributed col widths. |
+| `case_slide.addTable` | 33 | slide.addTable.colW = "3" | M1 | pass | refused as expected | accepts |
+| `case_slide.addTable` | 34 | slide.addTable.colW = [-1,1] | M1 | pass | refused as expected | accepts |
+| `case_slide.addTable` | 35 | slide.addTable.colW = 0 | M1 | pass | refused as expected | accepts |
+| `case_slide.addTable` | 39 | tableCell.text = null | M1 | pass | refused as expected | accepts |
+| `case_slide.addTable` | 41 | tableCell.options = "x" | M1 | pass | refused as expected | throws: Cannot create property 'border' on string 'x' |
+| `case_slide.addTable` | 49 | tableCellOptions.color = "F00" | M1 | pass | refused as expected | warns: "F00" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
+| `case_slide.addTable` | 50 | tableCellOptions.color = "accent7" | M1 | pass | refused as expected | warns: "accent7" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.Scheme |
+| `case_slide.addTable` | 51 | tableCellOptions.color = "red" | M1 | pass | refused as expected | warns: "red" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
+| `case_slide.addTable` | 52 | tableCellOptions.color = 1 | M1 | pass | refused as expected | write throws: (colorStr \|\| "").replace is not a function |
+| `case_slide.addTable` | 59 | tableCellOptions.margin = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addTable` | 63 | tableCellOptions.align = "middle" | M1 | pass | refused as expected | accepts |
+| `case_slide.addTable` | 69 | tableCellOptions.border = [null,null,null] | M1 | pass | refused as expected | accepts |
+| `case_slide.addTable` | 70 | tableCellOptions.border = "x" | M1 | pass | refused as expected | throws: Cannot create property '1' on string 'x' |
+| `case_slide.addTable` | 77 | tableBorder.pt = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addTable` | 78 | tableBorder.pt = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addTable` | 82 | tableBorder.color = "bogus" | M1 | pass | refused as expected | warns: "bogus" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeCo |
+| `case_slide.background` | 1 | slide.background.color = "FF0000" | M1 | pass |  | accepts |
+| `case_slide.background` | 2 | slide.background.color = "#00ff00" | M1 | pass |  | accepts |
+| `case_slide.background` | 3 | slide.background.color = "accent1" | M1 | pass |  | accepts |
+| `case_slide.background` | 4 | slide.background.color = "bg2" | M1 | pass |  | accepts |
+| `case_slide.background` | 7 | slide.background.transparency = 0 | M1 | pass |  | accepts |
+| `case_slide.background` | 8 | slide.background.transparency = 0.5 | M1 | pass |  | accepts |
+| `case_slide.background` | 9 | slide.background.transparency = 50 | M1 | pass |  | accepts |
+| `case_slide.background` | 10 | slide.background.transparency = 100 | M1 | pass |  | accepts |
+| `case_slide.background` | 13 | slide.background.data = "image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" | M1 | pass |  | accepts |
+| `case_slide.background` | 14 | slide.background.data = "image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCALQA8ADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDlndpHZ3YszHJYnJJrS0jXrnSn28zQYx5TNgD3Hpz+ddJrPhmG/wB09pthuWbLEk7X9c+h75H49c1xk8EtrO8E6FJEOGU9q7qVaji4ctvkfRYPHYDOsO6bV+8XuvT9GvwZ6NY6hbajAJbaUNwCy5+ZPYjt0NWq8xtLy4sZxPbSmOTBGRzke4PWu20bxDBqm2Fx5V1tyV/hb12/zx/PGa8jF4CVH3oax/I+Hznhutgr1qPvU/xXr5ef32NiiiivNPlAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAqnqWl22qwCK4U/Kcq68Mv0NXKKqMpQfNF2ZrSrVKM1Upu0ls0edapo11pUn71d0JbCSjo3+B9vY9aoV6jLFHPGY5Y1kQ9VcZB/CuQ1nwtJbbriwDTRluYQMsg9vUfr9eTXv4TMI1PcqaP8z9KybienibUcXaM+j6P/J/h6bEujeKym231JsoFws+CW/4F6/X8/WurR1kRXRgysMhgcgivLa09I1650p9vM0GMeUzYA9x6c/nU4vLlP36Wj7Gec8LwrXrYNWl1j0fp2f4eh6DRVWx1C21GAS20obgFlz8yexHboatV4MouLs1qfnFSnOlNwqKzW6YUUUUjMKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAwtZ8Mw3+6e02w3LNliSdr+ufQ98j8eua4yeCW1neCdCkiHDKe1eoVT1LS7bVYBFcKflOVdeGX6GvTwmYSpe7U1X5H1+TcS1cJajibyh36r/NeX3djz20vLixnE9tKY5MEZHOR7g9a7bRvEMGqbYXHlXW3JX+FvXb/PH88ZrktU0a60qT96u6EthJR0b/A+3setUK9ath6OLhzJ+jPs8dluCzqgqkWr9JL8n39Ht5HqlFclo3isptt9SbKBcLPglv8AgXr9fz9a6tHWRFdGDKwyGByCK+dr4epQlaaPy/McsxOX1OSstOj6P0/y3HUUUVgeaFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAMlijnjMcsayIequMg/hXIaz4Wktt1xYBpoy3MIGWQe3qP1+vJrsqK6MPialCV47dj1MtzXE5dU5qT0e6ez/AOD5nldaeka9c6U+3maDGPKZsAe49OfzrpNZ8Mw3+6e02w3LNliSdr+ufQ98j8eua4yeCW1neCdCkiHDKe1fQ0q1HFw5WvVf1+Z+n4THYHO8O6clfvF7rz/ya/Bno1jqFtqMAltpQ3ALLn5k9iO3Q1arzG0vLixnE9tKY5MEZHOR7g9a7bRvEMGqbYXHlXW3JX+FvXb/ADx/PGa8jF4CVH3oax/I+Hznhutgr1qPvU/xXr5ef32NiiiivNPlAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAqnqWl22qwCK4U/Kcq68Mv0NXKKqMpQfNF2ZrSrVKM1Upu0ls0edapo11pUn71d0JbCSjo3+B9vY9aoV6jLFHPGY5Y1kQ9VcZB/CuQ1nwtJbbriwDTRluYQMsg9vUfr9eTXv4TMI1PcqaP8AM/Ssm4np4m1HF2jPo+j/AMn+HpsS6N4rKbbfUmygXCz4Jb/gXr9fz9a6tHWRFdGDKwyGByCK8trT0jXrnSn28zQYx5TNgD3Hpz+dTi8uU/fpaPsZ5zwvCtetg1aXWPR+nZ/h6HoNFVbHULbUYBLbShuAWXPzJ7Ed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xWXeNzSKFzwMDIP9KlbUHe4kkZRsck7BgdfXjn8RXD6N4rKbbfUmygXCz4Jb/gXr9fz9a6tHWRFdGDKwyGByCK+fr0atCVpH5nmGCxmXVOStt0fR/P57PX8CxJdyPcNMuFJAXBAIwABz2PSkF1MpYh+WOckA4PqPT8Kiorn5meZ7Sd73JPtMuxU3DC4x8o7dM+o9qGuJWBDPnIwSRzjOev1qOii7Fzy7kguJFh8kbdmScFAefrjNEk8kqhXbIHsBn6+tR0UXYueVrXCiiikSFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFAF/RP+QvB/wL/wBBNdbXJaJ/yF4P+Bf+gmutr0cL8D9T6nJv93fr+iCuDrvK4Os8X9k587/5d/P9AoooriPngooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAK7yuDrvK7cJ9o+hyT/AJefL9Qrktb/AOQvP/wH/wBBFdbXJa3/AMhef/gP/oIrTFfAvU6M5/3dev6MoUUUV5x8sFFFFADJYo54zHLGsiHqrjIP4VyGs+FpLbdcWAaaMtzCBlkHt6j9frya7KiujD4mpQleO3Y9TLc1xOXVOak9Huns/wDg+Z5XWnpGvXOlPt5mgxjymbAHuPTn866TWfDMN/untNsNyzZYkna/rn0PfI/HrmuMngltZ3gnQpIhwyntX0NKtRxcOVr1X9fmfp+Ex2BzvDunJX7xe68/8mvwZ6NY6hbajAJbaUNwCy5+ZPYjt0NWq8xtLy4sZxPbSmOTBGRzke4PWu20bxDBqm2Fx5V1tyV/hb12/wA8fzxmvIxeAlR96GsfyPh854brYK9aj71P8V6+Xn99jYooorzT5QKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAv6J/yF4P8AgX/oJrra5LRP+QvB/wAC/wDQTXW16OF+B+p9Tk3+7v1/RBXB13lcHWeL+yc+d/8ALv5/oFFFFcR88FFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABXeVwdd5XbhPtH0OSf8vPl+oVyWt/8hef/AID/AOgiutrktb/5C8//AAH/ANBFaYr4F6nRnP8Au69f0ZQooorzj5YKKKKACiiigAqnqWl22qwCK4U/Kcq68Mv0NXKKqMpQfNF2ZrSrVKM1Upu0ls0edapo11pUn71d0JbCSjo3+B9vY9aoV6jLFHPGY5Y1kQ9VcZB/CuQ1nwtJbbriwDTRluYQMsg9vUfr9eTXv4TMI1PcqaP8z9KybienibUcXaM+j6P/ACf4emxLo3isptt9SbKBcLPglv8AgXr9fz9a6tHWRFdGDKwyGByCK8trT0jXrnSn28zQYx5TNgD3Hpz+dTi8uU/fpaPsZ5zwvCtetg1aXWPR+nZ/h6HoNFVbHULbUYBLbShuAWXPzJ7Eduhq1Xgyi4uzWp+cVKc6U3CorNbphRRRSMwooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAv6J/yF4P+Bf+gmutrktE/wCQvB/wL/0E11tejhfgfqfU5N/u79f0QVwdd5XB1ni/snPnf/Lv5/oFFFFcR88FFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABXeVwdd5XbhPtH0OSf8ALz5fqFclrf8AyF5/+A/+giutrktb/wCQvP8A8B/9BFaYr4F6nRnP+7r1/RlCiiivOPlgooooAKKKKACiiigAooooAwtZ8Mw3+6e02w3LNliSdr+ufQ98j8eua4yeCW1neCdCkiHDKe1eoVT1LS7bVYBFcKflOVdeGX6GvTwmYSpe7U1X5H1+TcS1cJajibyh36r/ADXl93Y89tLy4sZxPbSmOTBGRzke4PWu20bxDBqm2Fx5V1tyV/hb12/zx/PGa5LVNGutKk/eruhLYSUdG/wPt7HrVCvWrYeji4cyfoz7PHZbgs6oKpFq/SS/J9/R7eR6pRXJaN4rKbbfUmygXCz4Jb/gXr9fz9a6tHWRFdGDKwyGByCK+dr4epQlaaPy/McsxOX1OSstOj6P0/y3HUUUVgeaFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAX9E/5C8H/Av/AEE11tclon/IXg/4F/6Ca62vRwvwP1Pqcm/3d+v6IK4Ou8rg6zxf2Tnzv/l38/0CiiiuI+eCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigArvK4Ou8rtwn2j6HJP8Al58v1CuS1v8A5C8//Af/AEEV1tclrf8AyF5/+A/+gitMV8C9Tozn/d16/oyhRRRXnHywUUUUAFFFFABRRRQAUUUUAFFFFADJYo54zHLGsiHqrjIP4VyGs+FpLbdcWAaaMtzCBlkHt6j9frya7KiujD4mpQleO3Y9TLc1xOXVOak9Huns/wDg+Z5XWnpGvXOlPt5mgxjymbAHuPTn866TWfDMN/untNsNyzZYkna/rn0PfI/HrmuMngltZ3gnQpIhwyntX0NKtRxcOVr1X9fmfp+Ex2BzvDunJX7xe68/8mvwZ6NY6hbajAJbaUNwCy5+ZPYjt0NWq8xtLy4sZxPbSmOTBGRzke4PWu20bxDBqm2Fx5V1tyV/hb12/wA8fzxmvIxeAlR96GsfyPh854brYK9aj71P8V6+Xn99jYooorzT5QKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigC/on/IXg/wCBf+gmutrktE/5C8H/AAL/ANBNdbXo4X4H6n1OTf7u/X9EFcHXeVwdZ4v7Jz53/wAu/n+gUUUVxHzwUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFd5XB13lduE+0fQ5J/y8+X6hXJa3/yF5/8AgP8A6CK62uS1v/kLz/8AAf8A0EVpivgXqdGc/wC7r1/RlCiiivOPlgooooAKKKKACiiigAooooAKKKKACiiigAqnqWl22qwCK4U/Kcq68Mv0NXKKqMpQfNF2ZrSrVKM1Upu0ls0edapo11pUn71d0JbCSjo3+B9vY9aoV6jLFHPGY5Y1kQ9VcZB/CuQ1nwtJbbriwDTRluYQMsg9vUfr9eTXv4TMI1PcqaP8z9KybienibUcXaM+j6P/ACf4emxLo3isptt9SbKBcLPglv8AgXr9fz9a6tHWRFdGDKwyGByCK8trT0jXrnSn28zQYx5TNgD3Hpz+dTi8uU/fpaPsZ5zwvCtetg1aXWPR+nZ/h6HoNFVbHULbUYBLbShuAWXPzJ7Eduhq1Xgyi4uzWp+cVKc6U3CorNbphRRRSMwooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigC/on/IXg/4F/6Ca62uS0T/AJC8H/Av/QTXW16OF+B+p9Tk3+7v1/RBXB13lcHWeL+yc+d/8u/n+gUUUVxHzwUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFd5XB13lduE+0fQ5J/wAvPl+oVyWt/wDIXn/4D/6CK62uS1v/AJC8/wDwH/0EVpivgXqdGc/7uvX9GUKKKK84+WCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAwtZ8Mw3+6e02w3LNliSdr+ufQ98j8eua4yeCW1neCdCkiHDKe1eoVT1LS7bVYBFcKflOVdeGX6GvTwmYSpe7U1X5H1+TcS1cJajibyh36r/ADXl93Y89tLy4sZxPbSmOTBGRzke4PWu20bxDBqm2Fx5V1tyV/hb12/zx/PGa5LVNGutKk/eruhLYSUdG/wPt7HrVCvWrYeji4cyfoz7PHZbgs6oKpFq/SS/J9/R7eR6pRXJaN4rKbbfUmygXCz4Jb/gXr9fz9a6tHWRFdGDKwyGByCK+dr4epQlaaPy/McsxOX1OSstOj6P0/y3HUUUVgeaFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQBf0T/kLwf8C/8AQTXW1yWif8heD/gX/oJrra9HC/A/U+pyb/d36/ogrg67yuDrPF/ZOfO/+Xfz/QKKKK4j54KKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACu8rg67yu3CfaPock/wCXny/UK5LW/wDkLz/8B/8AQRXW1yWt/wDIXn/4D/6CK0xXwL1OjOf93Xr+jKFFFFecfLBRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFADJYo54zHLGsiHqrjIP4VyGs+FpLbdcWAaaMtzCBlkHt6j9frya7KiujD4mpQleO3Y9TLc1xOXVOak9Huns/wDg+Z5XWnpGvXOlPt5mgxjymbAHuPTn866TWfDMN/untNsNyzZYkna/rn0PfI/HrmuMngltZ3gnQpIhwyntX0NKtRxcOVr1X9fmfp+Ex2BzvDunJX7xe68/8mvwZ6NY6hbajAJbaUNwCy5+ZPYjt0NWq8xtLy4sZxPbSmOTBGRzke4PWu20bxDBqm2Fx5V1tyV/hb12/wA8fzxmvIxeAlR96GsfyPh854brYK9aj71P8V6+Xn99jYooorzT5QKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAL+if8heD/AIF/6Ca62uS0T/kLwf8AAv8A0E11tejhfgfqfU5N/u79f0QVwdd5XB1ni/snPnf/AC7+f6BRRRXEfPBRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAV3lcHXeV24T7R9Dkn/Lz5fqFclrf/IXn/wCA/wDoIrra5LW/+QvP/wAB/wDQRWmK+Bep0Zz/ALuvX9GUKKKK84+WCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAqnqWl22qwCK4U/Kcq68Mv0NXKKqMpQfNF2ZrSrVKM1Upu0ls0edapo11pUn71d0JbCSjo3+B9vY9aoV6jLFHPGY5Y1kQ9VcZB/CuQ1nwtJbbriwDTRluYQMsg9vUfr9eTXv4TMI1PcqaP8z9KybienibUcXaM+j6P/ACf4emxLo3isptt9SbKBcLPglv8AgXr9fz9a6tHWRFdGDKwyGByCK8trT0jXrnSn28zQYx5TNgD3Hpz+dTi8uU/fpaPsZ5zwvCtetg1aXWPR+nZ/h6HoNFVbHULbUYBLbShuAWXPzJ7Eduhq1Xgyi4uzWp+cVKc6U3CorNbphRRRSMwooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAL+if8heD/gX/oJrra5LRP8AkLwf8C/9BNdbXo4X4H6n1OTf7u/X9EFcHXeVwdZ4v7Jz53/y7+f6BRRRXEfPBRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAV3lcHXeV24T7R9Dkn/AC8+X6hXJa3/AMhef/gP/oIrra5LW/8AkLz/APAf/QRWmK+Bep0Zz/u69f0ZQooorzj5YKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAwtZ8Mw3+6e02w3LNliSdr+ufQ98j8eua4yeCW1neCdCkiHDKe1eoVT1LS7bVYBFcKflOVdeGX6GvTwmYSpe7U1X5H1+TcS1cJajibyh36r/ADXl93Y89tLy4sZxPbSmOTBGRzke4PWu20bxDBqm2Fx5V1tyV/hb12/zx/PGa5LVNGutKk/eruhLYSUdG/wPt7HrVCvWrYeji4cyfoz7PHZbgs6oKpFq/SS/J9/R7eR6pRXJaN4rKbbfUmygXCz4Jb/gXr9fz9a6tHWRFdGDKwyGByCK+dr4epQlaaPy/McsxOX1OSstOj6P0/y3HUUUVgeaFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFAF/RP+QvB/wL/wBBNdbXJaJ/yF4P+Bf+gmutr0cL8D9T6nJv93fr+iCuDrvK4Os8X9k587/5d/P9AoooriPngooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAK7yuDrvK7cJ9o+hyT/AJefL9Qrktb/AOQvP/wH/wBBFdbXJa3/AMhef/gP/oIrTFfAvU6M5/3dev6MoUUUV5x8sFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFADJYo54zHLGsiHqrjIP4VyGs+FpLbdcWAaaMtzCBlkHt6j9frya7KiujD4mpQleO3Y9TLc1xOXVOak9Huns/wDg+Z5XWnpGvXOlPt5mgxjymbAHuPTn866TWfDMN/untNsNyzZYkna/rn0PfI/HrmuMngltZ3gnQpIhwyntX0NKtRxcOVr1X9fmfp+Ex2BzvDunJX7xe68/8mvwZ6NY6hbajAJbaUNwCy5+ZPYjt0NWq8xtLy4sZxPbSmOTBGRzke4PWu20bxDBqm2Fx5V1tyV/hb12/wA8fzxmvIxeAlR96GsfyPh854brYK9aj71P8V6+Xn99jYooorzT5QKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAv6J/yF4P8AgX/oJrra5LRP+QvB/wAC/wDQTXW16OF+B+p9Tk3+7v1/RBXB13lcHWeL+yc+d/8ALv5/oFFFFcR88FFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABXeVwdd5XbhPtH0OSf8vPl+oVyWt/8hef/AID/AOgiutrktb/5C8//AAH/ANBFaYr4F6nRnP8Au69f0ZQooorzj5YKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAqnqWl22qwCK4U/Kcq68Mv0NXKKqMpQfNF2ZrSrVKM1Upu0ls0edapo11pUn71d0JbCSjo3+B9vY9aoV6jLFHPGY5Y1kQ9VcZB/CuQ1nwtJbbriwDTRluYQMsg9vUfr9eTXv4TMI1PcqaP8z9KybienibUcXaM+j6P/ACf4emxLo3isptt9SbKBcLPglv8AgXr9fz9a6tHWRFdGDKwyGByCK8trT0jXrnSn28zQYx5TNgD3Hpz+dTi8uU/fpaPsZ5zwvCtetg1aXWPR+nZ/h6HoNFVbHULbUYBLbShuAWXPzJ7Eduhq1Xgyi4uzWp+cVKc6U3CorNbphRRRSMwooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAv6J/yF4P+Bf+gmutrktE/wCQvB/wL/0E11tejhfgfqfU5N/u79f0QVwdd5XB1ni/snPnf/Lv5/oFFFFcR88FFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABXeVwdd5XbhPtH0OSf8ALz5fqFclrf8AyF5/+A/+giutrktb/wCQvP8A8B/9BFaYr4F6nRnP+7r1/RlCiiivOPlgooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAwtZ8Mw3+6e02w3LNliSdr+ufQ98j8eua4yeCW1neCdCkiHDKe1eoVT1LS7bVYBFcKflOVdeGX6GvTwmYSpe7U1X5H1+TcS1cJajibyh36r/ADXl93Y89tLy4sZxPbSmOTBGRzke4PWu20bxDBqm2Fx5V1tyV/hb12/zx/PGa5LVNGutKk/eruhLYSUdG/wPt7HrVCvWrYeji4cyfoz7PHZbgs6oKpFq/SS/J9/R7eR6pRXJaN4rKbbfUmygXCz4Jb/gXr9fz9a6tHWRFdGDKwyGByCK+dr4epQlaaPy/McsxOX1OSstOj6P0/y3HUUUVgeaFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAX9E/5C8H/Av/AEE11tclon/IXg/4F/6Ca62vRwvwP1Pqcm/3d+v6IK4Ou8rg6zxf2Tnzv/l38/0CiiiuI+eCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigArvK4Ou8rtwn2j6HJP8Al58v1CuS1v8A5C8//Af/AEEV1tclrf8AyF5/+A/+gitMV8C9Tozn/d16/oyhRRRXnHywUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFADJYo54zHLGsiHqrjIP4VyGs+FpLbdcWAaaMtzCBlkHt6j9frya7KiujD4mpQleO3Y9TLc1xOXVOak9Huns/wDg+Z5XWnpGvXOlPt5mgxjymbAHuPTn866TWfDMN/untNsNyzZYkna/rn0PfI/HrmuMngltZ3gnQpIhwyntX0NKtRxcOVr1X9fmfp+Ex2BzvDunJX7xe68/8mvwZ6NY6hbajAJbaUNwCy5+ZPYjt0NWq8xtLy4sZxPbSmOTBGRzke4PWu20bxDBqm2Fx5V1tyV/hb12/wA8fzxmvIxeAlR96GsfyPh854brYK9aj71P8V6+Xn99jYooorzT5QKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigC/on/IXg/wCBf+gmutrktE/5C8H/AAL/ANBNdbXo4X4H6n1OTf7u/X9EFcHXeVwdZ4v7Jz53/wAu/n+gUUUVxHzwUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFd5XB13lduE+0fQ5J/y8+X6hXJa3/yF5/8AgP8A6CK62uS1v/kLz/8AAf8A0EVpivgXqdGc/wC7r1/RlCiiivOPlgooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAqnqWl22qwCK4U/Kcq68Mv0NXKKqMpQfNF2ZrSrVKM1Upu0ls0edapo11pUn71d0JbCSjo3+B9vY9aoV6jLFHPGY5Y1kQ9VcZB/CuR1fwpLAWn08GWMkkxfxIMdv738+nWvfwuYxn7tXR9+h+lZNxRTxFqWLajPv0f+T/D02H6R4saILBqOXQABZlGWHP8AF68dxzx3zXWI6yIrowZWGQwOQRXltaOk63c6S5EeJInILRt0+o9DilisujP3qWj7E5xwvTr3rYP3Zduj9O35eh6HRVTT9StdThMlrJu243KRhlJ9R/kcVbrwJRcXaSsz82q0qlGbhUTTXRhRRRSMwooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigC/on/IXg/wCBf+gmutrktE/5C8H/AAL/ANBNdbXo4X4H6n1OTf7u/X9EFcHXeVwdZ4v7Jz53/wAu/n+gUUUVxHzwUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFd5XB13lduE+0fQ5J/y8+X6hXJa3/yF5/8AgP8A6CK62uS1v/kLz/8AAf8A0EVpivgXqdGc/wC7r1/RlCiiivOPlgooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAMTWfDcGo/voNtvcckkL8snfnHfPf+dcXc2s9nMYbiJonHZh17ZHqPevT6qahptrqcIjuo923O1gcMpPof8jivSwuPlS92esfyPrcm4lq4O1LEXlT/FendeT+R53bXU9nMJreVonHdT174PqPau00bxJBqP7mfbb3HAALfLJ24z3z2/nXL6tolzpLgyYkickLIvT6H0OKzq9erQo4uHMvkz7bGZdgc6oKpF+kl/Wvo9vI9Uorj9G8VvD+51JmkTgLKBll7c+o756/WuuR1kRXRgysMhgcgivnq+HqUJWmfl+Y5XicuqclZaPZrZjqKKK5zzAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAL+if8heD/gX/oJrra5LRP8AkLwf8C/9BNdbXo4X4H6n1OTf7u/X9EFcHXeVwdZ4v7Jz53/y7+f6BRRRXEfPBRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAV3lcHXeV24T7R9Dkn/AC8+X6hXJa3/AMhef/gP/oIrra5LW/8AkLz/APAf/QRWmK+Bep0Zz/u69f0ZQooorzj5YKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAa6LIjI6hlYYKkZBFcjrPhR4f32mq0icloicsvfj1HbHX612FFdFDEVKErwPTy7NMTl1TnovR7p7M8rrR0nW7nSXIjxJE5BaNun1HocV1Gs+G4NR/fQbbe45JIX5ZO/OO+e/864u5tZ7OYw3ETROOzDr2yPUe9fQ0q9HFw5X80fqGDzHA51QdOS9Yv8ArX1X4Homn6la6nCZLWTdtxuUjDKT6j/I4q3XmFtdT2cwmt5Wicd1PXvg+o9q7TRvEkGo/uZ9tvccAAt8snbjPfPb+deRisBKl70NY/kfE5zw1Vwd6uHvKn+K9e6818zbooorzT5IKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAL+if8heD/gX/oJrra5LRP8AkLwf8C/9BNdbXo4X4H6n1OTf7u/X9EFcHXeVwdZ4v7Jz53/y7+f6BRRRXEfPBRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAV3lcHXeV24T7R9Dkn/AC8+X6hXJa3/AMhef/gP/oIrra5LW/8AkLz/APAf/QRWmK+Bep0Zz/u69f0ZQooorzj5YKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACqmoaba6nCI7qPdtztYHDKT6H/ACOKt0U4ycXeLszSlVqUZqdNtNdUeeatolzpLgyYkickLIvT6H0OKzq9SdFkRkdQysMFSMgiuR1nwo8P77TVaROS0ROWXvx6jtjr9a9/C5ip+7V0fc/Scm4op4i1HF2jLv0fr2f4PyDRvFbw/udSZpE4CygZZe3PqO+ev1rrkdZEV0YMrDIYHIIry2tHSdbudJciPEkTkFo26fUehxRisuU/epaPsGc8L08RethLRl26P07P8H5HodFVNP1K11OEyWsm7bjcpGGUn1H+RxVuvAlFxdpKzPzarSqUZuFRNNdGFFFFIzCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAv6J/wAheD/gX/oJrra5LRP+QvB/wL/0E11tejhfgfqfU5N/u79f0QVwdd5XB1ni/snPnf8Ay7+f6BRRRXEfPBRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAV3lcHXeV24T7R9Dkn/Lz5fqFclrf/ACF5/wDgP/oIrra5LW/+QvP/AMB/9BFaYr4F6nRnP+7r1/RlCiiivOPlgooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigDE1nw3BqP76Dbb3HJJC/LJ35x3z3/nXF3NrPZzGG4iaJx2Yde2R6j3r0+qmoaba6nCI7qPdtztYHDKT6H/I4r0sLj5UvdnrH8j63JuJauDtSxF5U/wAV6d15P5HndtdT2cwmt5Wicd1PXvg+o9q7TRvEkGo/uZ9tvccAAt8snbjPfPb+dcvq2iXOkuDJiSJyQsi9PofQ4rOr16tCji4cy+TPtsZl2BzqgqkX6SX9a+j28j1SiuP0bxW8P7nUmaROAsoGWXtz6jvnr9a65HWRFdGDKwyGByCK+er4epQlaZ+X5jleJy6pyVlo9mtmOooornPMCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigC/on/IXg/4F/wCgmutrktE/5C8H/Av/AEE11tejhfgfqfU5N/u79f0QVwdd5XB1ni/snPnf/Lv5/oFFFFcR88FFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABXeVwdd5XbhPtH0OSf8vPl+oVyWt/8hef/gP/AKCK62uS1v8A5C8//Af/AEEVpivgXqdGc/7uvX9GUKKKK84+WCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigBrosiMjqGVhgqRkEVyOs+FHh/faarSJyWiJyy9+PUdsdfrXYUV0UMRUoSvA9PLs0xOXVOei9HunszyutHSdbudJciPEkTkFo26fUehxXUaz4bg1H99Btt7jkkhflk784757/zri7m1ns5jDcRNE47MOvbI9R719DSr0cXDlfzR+oYPMcDnVB05L1i/619V+B6Jp+pWupwmS1k3bcblIwyk+o/yOKt15hbXU9nMJreVonHdT174PqPau00bxJBqP7mfbb3HAALfLJ24z3z2/nXkYrASpe9DWP5HxOc8NVcHerh7yp/ivXuvNfM26KKK80+SCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAL+if8heD/gX/AKCa62uS0T/kLwf8C/8AQTXW16OF+B+p9Tk3+7v1/RBXB13lcHWeL+yc+d/8u/n+gUUUVxHzwUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFd5XB13lduE+0fQ5J/y8+X6hXJa3/yF5/+A/8AoIrra5LW/wDkLz/8B/8AQRWmK+Bep0Zz/u69f0ZQooorzj5YKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAqpqGm2upwiO6j3bc7WBwyk+h/yOKt0U4ycXeLszSlVqUZqdNtNdUeeatolzpLgyYkickLIvT6H0OKzq9SdFkRkdQysMFSMgiuR1nwo8P77TVaROS0ROWXvx6jtjr9a9/C5ip+7V0fc/Scm4op4i1HF2jLv0fr2f4PyDRvFbw/udSZpE4CygZZe3PqO+ev1rrkdZEV0YMrDIYHIIry2tHSdbudJciPEkTkFo26fUehxRisuU/epaPsGc8L08RethLRl26P07P8H5HodFVNP1K11OEyWsm7bjcpGGUn1H+RxVuvAlFxdpKzPzarSqUZuFRNNdGFFFFIzCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigC/on/IXg/4F/6Ca62uS0T/AJC8H/Av/QTXW16OF+B+p9Tk3+7v1/RBXB13lcHWeL+yc+d/8u/n+gUUUVxHzwUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFd5XB13lduE+0fQ5J/wAvPl+oVyWt/wDIXn/4D/6CK62uS1v/AJC8/wDwH/0EVpivgXqdGc/7uvX9GUKKKK84+WCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigDE1nw3BqP76Dbb3HJJC/LJ35x3z3/AJ1xdzaz2cxhuImicdmHXtkeo969PqpqGm2upwiO6j3bc7WBwyk+h/yOK9LC4+VL3Z6x/I+tybiWrg7UsReVP8V6d15P5HndtdT2cwmt5Wicd1PXvg+o9q7TRvEkGo/uZ9tvccAAt8snbjPfPb+dcvq2iXOkuDJiSJyQsi9PofQ4rOr16tCji4cy+TPtsZl2BzqgqkX6SX9a+j28j1SiuP0bxW8P7nUmaROAsoGWXtz6jvnr9a65HWRFdGDKwyGByCK+er4epQlaZ+X5jleJy6pyVlo9mtmOooornPMCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAL+if8heD/AIF/6Ca62uS0T/kLwf8AAv8A0E11tejhfgfqfU5N/u79f0QVwdd5XB1ni/snPnf/AC7+f6BRRRXEfPBRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAV3lcHXeV24T7R9Dkn/Lz5fqFclrf/IXn/wCA/wDoIrra5LW/+QvP/wAB/wDQRWmK+Bep0Zz/ALuvX9GUKKKK84+WCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAa6LIjI6hlYYKkZBFcjrPhR4f32mq0icloicsvfj1HbHX612FFdFDEVKErwPTy7NMTl1TnovR7p7M8rrR0nW7nSXIjxJE5BaNun1HocV1Gs+G4NR/fQbbe45JIX5ZO/OO+e/8AOuLubWezmMNxE0Tjsw69sj1HvX0NKvRxcOV/NH6hg8xwOdUHTkvWL/rX1X4Homn6la6nCZLWTdtxuUjDKT6j/I4q3XmFtdT2cwmt5Wicd1PXvg+o9q7TRvEkGo/uZ9tvccAAt8snbjPfPb+deRisBKl70NY/kfE5zw1Vwd6uHvKn+K9e6818zbooorzT5IKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigC/on/IXg/wCBf+gmutrktE/5C8H/AAL/ANBNdbXo4X4H6n1OTf7u/X9EFcHXeVwdZ4v7Jz53/wAu/n+gUUUVxHzwUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFd5XB13lduE+0fQ5J/y8+X6hXJa3/yF5/8AgP8A6CK62uS1v/kLz/8AAf8A0EVpivgXqdGc/wC7r1/RlCiiivOPlgooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAqpqGm2upwiO6j3bc7WBwyk+h/yOKt0U4ycXeLszSlVqUZqdNtNdUeeatolzpLgyYkickLIvT6H0OKzq9SdFkRkdQysMFSMgiuR1nwo8P77TVaROS0ROWXvx6jtjr9a9/C5ip+7V0fc/Scm4op4i1HF2jLv0fr2f4PyDRvFbw/udSZpE4CygZZe3PqO+ev1rrkdZEV0YMrDIYHIIry2tHSdbudJciPEkTkFo26fUehxRisuU/epaPsGc8L08RethLRl26P07P8AB+R6HRVTT9StdThMlrJu243KRhlJ9R/kcVbrwJRcXaSsz82q0qlGbhUTTXRhRRRSMwooooAKKKKACiiigAooooAKKKKACiiigC/on/IXg/4F/wCgmutrktE/5C8H/Av/AEE11tejhfgfqfU5N/u79f0QVwdd5XB1ni/snPnf/Lv5/oFFFFcR88FFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABXeVwdd5XbhPtH0OSf8vPl+oVyWt/8hef/gP/AKCK62uS1v8A5C8//Af/AEEVpivgXqdGc/7uvX9GUKKKK84+WCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAxNZ8Nwaj++g229xySQvyyd+cd89/51xdzaz2cxhuImicdmHXtkeo969PqpqGm2upwiO6j3bc7WBwyk+h/wAjivSwuPlS92esfyPrcm4lq4O1LEXlT/FendeT+R53bXU9nMJreVonHdT174PqPau00bxJBqP7mfbb3HAALfLJ24z3z2/nXL6tolzpLgyYkickLIvT6H0OKzq9erQo4uHMvkz7bGZdgc6oKpF+kl/Wvo9vI9Uorj9G8VvD+51JmkTgLKBll7c+o756/WuuR1kRXRgysMhgcgivnq+HqUJWmfl+Y5XicuqclZaPZrZjqKKK5zzAooooAKKKKACiiigAooooAKKKKAL+if8AIXg/4F/6Ca62uS0T/kLwf8C/9BNdbXo4X4H6n1OTf7u/X9EFcHXeVwdZ4v7Jz53/AMu/n+gUUUVxHzwUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFd5XB13lduE+0fQ5J/y8+X6hXJa3/wAhef8A4D/6CK62uS1v/kLz/wDAf/QRWmK+Bep0Zz/u69f0ZQooorzj5YKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAa6LIjI6hlYYKkZBFcjrPhR4f32mq0icloicsvfj1HbHX612FFdFDEVKErwPTy7NMTl1TnovR7p7M8rrR0nW7nSXIjxJE5BaNun1HocV1Gs+G4NR/fQbbe45JIX5ZO/OO+e/wDOuLubWezmMNxE0Tjsw69sj1HvX0NKvRxcOV/NH6hg8xwOdUHTkvWL/rX1X4Homn6la6nCZLWTdtxuUjDKT6j/ACOKt15hbXU9nMJreVonHdT174PqPau00bxJBqP7mfbb3HAALfLJ24z3z2/nXkYrASpe9DWP5HxOc8NVcHerh7yp/ivXuvNfM26KKK80+SCiiigAooooAKKKKACiiigC/on/ACF4P+Bf+gmutrktE/5C8H/Av/QTXW16OF+B+p9Tk3+7v1/RBXB13lcHWeL+yc+d/wDLv5/oFFFFcR88FFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABXeVwdd5XbhPtH0OSf8vPl+oVyWt/8AIXn/AOA/+giutrktb/5C8/8AwH/0EVpivgXqdGc/7uvX9GUKKKK84+WCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAqpqGm2upwiO6j3bc7WBwyk+h/yOKt0U4ycXeLszSlVqUZqdNtNdUeeatolzpLgyYkickLIvT6H0OKzq9SdFkRkdQysMFSMgiuR1nwo8P77TVaROS0ROWXvx6jtjr9a9/C5ip+7V0fc/Scm4op4i1HF2jLv0fr2f4PyDRvFbw/udSZpE4CygZZe3PqO+ev1rrkdZEV0YMrDIYHIIry2tHSdbudJciPEkTkFo26fUehxRisuU/epaPsGc8L08RethLRl26P07P8H5HodFVNP1K11OEyWsm7bjcpGGUn1H+RxVuvAlFxdpKzPzarSqUZuFRNNdGFFFFIzCiiigAooooAv6J/yF4P8AgX/oJrra5LRP+QvB/wAC/wDQTXW16OF+B+p9Tk3+7v1/RBXB13lcHWeL+yc+d/8ALv5/oFFFFcR88FFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABXeVwdd5XbhPtH0OSf8vPl+oVyWt/8hef/AID/AOgiutrktb/5C8//AAH/ANBFaYr4F6nRnP8Au69f0ZQooorzj5YKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAxNZ8Nwaj++g229xySQvyyd+cd89/51xdzaz2cxhuImicdmHXtkeo969PqpqGm2upwiO6j3bc7WBwyk+h/yOK9LC4+VL3Z6x/I+tybiWrg7UsReVP8V6d15P5HndtdT2cwmt5Wicd1PXvg+o9q7TRvEkGo/uZ9tvccAAt8snbjPfPb+dcvq2iXOkuDJiSJyQsi9PofQ4rOr16tCji4cy+TPtsZl2BzqgqkX6SX9a+j28j1SiuP0bxW8P7nUmaROAsoGWXtz6jvnr9a65HWRFdGDKwyGByCK+er4epQlaZ+X5jleJy6pyVlo9mtmOooornPMCiiigC/on/IXg/4F/6Ca62uS0T/AJC8H/Av/QTXW16OF+B+p9Tk3+7v1/RBXB13lcHWeL+yc+d/8u/n+gUUUVxHzwUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFd5XB13lduE+0fQ5J/wAvPl+oVyWt/wDIXn/4D/6CK62uS1v/AJC8/wDwH/0EVpivgXqdGc/7uvX9GUKKKK84+WCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigBrosiMjqGVhgqRkEVyOs+FHh/faarSJyWiJyy9+PUdsdfrXYUV0UMRUoSvA9PLs0xOXVOei9HunszyutHSdbudJciPEkTkFo26fUehxXUaz4bg1H99Btt7jkkhflk784757/zri7m1ns5jDcRNE47MOvbI9R719DSr0cXDlfzR+oYPMcDnVB05L1i/wCtfVfgeiafqVrqcJktZN23G5SMMpPqP8jirdeYW11PZzCa3laJx3U9e+D6j2rtNG8SQaj+5n229xwAC3yyduM989v515GKwEqXvQ1j+R8TnPDVXB3q4e8qf4r17rzXzNuiiivNPki/on/IXg/4F/6Ca62uS0T/AJC8H/Av/QTXW16OF+B+p9Tk3+7v1/RBXB13lcHWeL+yc+d/8u/n+gUUUVxHzwUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFFFFABRRRQAUUUUAFd5XB13lduE+0fQ5J/wAvPl+oVyWt/wDIXn/4D/6CK62uS1v/AJC8/wDwH/0EVpivgXqdGc/7uvX9GUKKKK84+WCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKqahptrqcIjuo923O1gcMpPof8AI4q3RTjJxd4uzNKVWpRmp02011R55q2iXOkuDJiSJyQsi9PofQ4rOr1J0WRGR1DKwwVIyCK5HWfCjw/vtNVpE5LRE5Ze/HqO2Ov1r38LmKn7tXR9z9JybiiniLUcXaMu/R+vZ/g/ING8VvD+51JmkTgLKBll7c+o756/WuuR1kRXRgysMhgcgivLa0dJ1u50lyI8SROQWjbp9R6HFGKy5T96lo+wZzwvTxF62EtGXbo/Ts/wfkepaJ/yF4P+Bf8AoJrra4fwpqVrqeowyWsm7bncpGGUlT1H+RxXcVw4eLjFqSs7nz+V0qlGlKFRNNS2fogrg67yuDrLF/ZOPO/+Xfz/AECiiiuI+eCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigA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x/zOt/tvTv8An4/8cb/Cj+29O/5+P/HG/wAK5Kij61Psg/tnEdl+P+Z1v9t6d/z8f+ON/hR/benf8/H/AI43+FclRR9an2Qf2ziOy/H/ADOqk1fSponillWSN1KsjRsQwPUEY5FeZeKPCFpbsLnw/M88RJMlu2d0fU/KSBkdscnp1zx0dFaU8fVg7qx1YbiPGYeXNBL011/E8rrR0nW7nSXIjxJE5BaNun1HocV1Gs+G4NR/fQbbe45JIX5ZO/OO+e/864u5tZ7OYw3ETROOzDr2yPUe9e3Sr0cXDlfzR+g4PMcDnVB05L1i/wCtfVfgeiafqVrqcJktZN23G5SMMpPqP8jirdeYW11PZzCa3laJx3U9e+D6j2rtNG8SQaj+5n229xwAC3yyduM989v515GKwEqXvQ1j+R8TnPDVXB3q4e8qf4r17rzXzNuiiivNPkgooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAqpqGm2upwiO6j3bc7WBwyk+h/yOKt0U4ycXeLszSlVqUZqdNtNdUeeatolzpLgyYkickLIvT6H0OKzq9SdFkRkdQysMFSMgiuR1nwo8P77TVaROS0ROWXvx6jtjr9a9/C5ip+7V0fc/Scm4op4i1HF2jLv0fr2f4PyDRvFbw/udSZpE4CygZZe3PqO+ev1rrkdZEV0YMrDIYHIIry2tHSdbudJciPEkTkFo26fUehxRisuU/epaPsGc8L08RethLRl26P07P8H5HodFVNP1K11OEyWsm7bjcpGGUn1H+RxVuvAlFxdpKzPzarSqUZuFRNNdGFFFFIzCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAMTWfDcGo/voNtvcckkL8snfnHfPf+dcXc2s9nMYbiJonHZh17ZHqPevT6qahptrqcIjuo923O1gcMpPof8AI4r0sLj5UvdnrH8j63JuJauDtSxF5U/xXp3Xk/ked211PZzCa3laJx3U9e+D6j2rtNG8SQaj+5n229xwAC3yyduM989v51y+raJc6S4MmJInJCyL0+h9Dis6vXq0KOLhzL5M+2xmXYHOqCqRfpJf1r6PbyPVKK4/RvFbw/udSZpE4CygZZe3PqO+ev1rrkdZEV0YMrDIYHIIr56vh6lCVpn5fmOV4nLqnJWWj2a2Y6iiiuc8wKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAa6LIjI6hlYYKkZBFcjrPhR4f32mq0icloicsvfj1HbHX612FFdFDEVKErwPTy7NMTl1TnovR7p7M8rrR0nW7nSXIjxJE5BaNun1HocV1Gs+G4NR/fQbbe45JIX5ZO/OO+e/864u5tZ7OYw3ETROOzDr2yPUe9fQ0q9HFw5X80fqGDzHA51QdOS9Yv8ArX1X4Homn6la6nCZLWTdtxuUjDKT6j/I4q3XmFtdT2cwmt5Wicd1PXvg+o9q7TRvEkGo/uZ9tvccAAt8snbjPfPb+deRisBKl70NY/kfE5zw1Vwd6uHvKn+K9e6818zbooorzT5IKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKqahptrqcIjuo923O1gcMpPof8jirdFOMnF3i7M0pValGanTbTXVHnmraJc6S4MmJInJCyL0+h9Dis6vUnRZEZHUMrDBUjIIrkdZ8KPD++01WkTktETll78eo7Y6/WvfwuYqfu1dH3P0nJuKKeItRxdoy79H69n+D8g0bxW8P7nUmaROAsoGWXtz6jvnr9a65HWRFdGDKwyGByCK8trR0nW7nSXIjxJE5BaNun1HocUYrLlP3qWj7BnPC9PEXrYS0Zduj9Oz/B+R6HRVTT9StdThMlrJu243KRhlJ9R/kcVbrwJRcXaSsz82q0qlGbhUTTXRhRRRSMwooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigDE1nw3BqP76Dbb3HJJC/LJ35x3z3/nXF3NrPZzGG4iaJx2Yde2R6j3r0+qmoaba6nCI7qPdtztYHDKT6H/ACOK9LC4+VL3Z6x/I+tybiWrg7UsReVP8V6d15P5HndtdT2cwmt5Wicd1PXvg+o9q7TRvEkGo/uZ9tvccAAt8snbjPfPb+dcvq2iXOkuDJiSJyQsi9PofQ4rOr16tCji4cy+TPtsZl2BzqgqkX6SX9a+j28j/9k=" | M1 | pass |  | accepts |
+| `case_slide.background` | 17 | slide.background.path = "images/peace4.png" | M1 | pass |  | accepts |
+| `case_slide.background` | 18 | slide.background.path = "images/starlabs_bkgd.jpg" | M1 | pass |  | accepts |
+| `case_slide.background` | 19 | slide.background.path = "images/cc_copyremix.gif" | M1 | pass |  | accepts |
+| `case_slide.background` | 5 | slide.background.color = "bogus" | M1 | pass | refused as expected | warns: "bogus" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeCo |
+| `case_slide.background` | 6 | slide.background.color = 1 | M1 | pass | refused as expected | write throws: (colorStr \|\| "").replace is not a function |
+| `case_slide.background` | 11 | slide.background.transparency = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.background` | 12 | slide.background.transparency = 101 | M1 | pass | refused as expected | accepts |
+| `case_slide.background` | 15 | slide.background.data = "nobase64" | M1 | pass | refused as expected | accepts |
+| `case_slide.background` | 16 | slide.background.data = "image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MDAiIGhlaWdodD0iNDk5Ljk5OTk3IiB2aWV3Qm94PSItMC44MTEgLTAuNzMyIDE3MDggMTcwOCI+PHJlY3QgeD0iMCIgeT0iMCIgd2lkdGg9IjEwMCUiIGhlaWdodD0iMTAwJSIgZmlsbD0iI0M5MTNFQyIvPjwvc3ZnPg==" | M1 | pass | refused as expected | accepts |
+| `case_slide.background` | 20 | slide.background.path = "http://example.com/a.png" | M1 | pass | refused as expected | write throws: Protocol "http:" not supported. Expected "https:" |
+| `case_slide.background` | 21 | slide.background.path = "images/lock-green.svg" | M1 | pass | refused as expected | accepts |
+| `case_slide.slideNumber` | 1 | slide.slideNumber.x = 0 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 2 | slide.slideNumber.x = 0.5 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 3 | slide.slideNumber.x = 99.99 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 4 | slide.slideNumber.x = 100 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 5 | slide.slideNumber.x = "50%" | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 7 | slide.slideNumber.y = 0 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 8 | slide.slideNumber.y = 0.5 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 9 | slide.slideNumber.y = 99.99 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 10 | slide.slideNumber.y = 100 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 11 | slide.slideNumber.y = "50%" | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 13 | slide.slideNumber.w = 0 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 14 | slide.slideNumber.w = "" | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 15 | slide.slideNumber.w = 0.5 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 16 | slide.slideNumber.w = 2 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 17 | slide.slideNumber.w = "10%" | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 19 | slide.slideNumber.h = 0 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 20 | slide.slideNumber.h = "" | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 21 | slide.slideNumber.h = 0.2 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 22 | slide.slideNumber.h = 1 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 23 | slide.slideNumber.h = "10%" | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 25 | slide.slideNumber.align = "left" | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 26 | slide.slideNumber.align = "center" | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 27 | slide.slideNumber.align = "right" | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 29 | slide.slideNumber.bold = true | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 30 | slide.slideNumber.bold = false | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 33 | slide.slideNumber.color = "FF0000" | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 34 | slide.slideNumber.color = "accent1" | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 36 | slide.slideNumber.fontFace = "Arial" | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 37 | slide.slideNumber.fontFace = "" | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 39 | slide.slideNumber.fontSize = 0 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 40 | slide.slideNumber.fontSize = 1 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 41 | slide.slideNumber.fontSize = 12 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 42 | slide.slideNumber.fontSize = 4000 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 45 | slide.slideNumber.margin = 0 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 46 | slide.slideNumber.margin = 5 | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 47 | slide.slideNumber.margin = [1,2,3,4] | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 50 | slide.slideNumber.valign = "top" | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 51 | slide.slideNumber.valign = "middle" | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 52 | slide.slideNumber.valign = "bottom" | M1 | pass |  | accepts |
+| `case_slide.slideNumber` | 6 | slide.slideNumber.x = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.slideNumber` | 12 | slide.slideNumber.y = "abc" | M1 | pass | refused as expected | accepts |
+| `case_slide.slideNumber` | 18 | slide.slideNumber.w = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.slideNumber` | 24 | slide.slideNumber.h = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.slideNumber` | 28 | slide.slideNumber.align = "justify" | M1 | pass | refused as expected | accepts |
+| `case_slide.slideNumber` | 31 | slide.slideNumber.bold = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.slideNumber` | 32 | slide.slideNumber.bold = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.slideNumber` | 35 | slide.slideNumber.color = "bogus" | M1 | pass | refused as expected | warns: "bogus" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeCo |
+| `case_slide.slideNumber` | 38 | slide.slideNumber.fontFace = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.slideNumber` | 43 | slide.slideNumber.fontSize = 0.99 | M1 | pass | refused as expected | accepts |
+| `case_slide.slideNumber` | 44 | slide.slideNumber.fontSize = 4000.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.slideNumber` | 48 | slide.slideNumber.margin = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.slideNumber` | 49 | slide.slideNumber.margin = [1,2,3,4,5] | M1 | pass | refused as expected | accepts |
+| `case_slide.slideNumber` | 53 | slide.slideNumber.valign = "center" | M1 | pass | refused as expected | accepts |
+| `case_slide` | 1 | slide.hidden = true | M1 | pass |  | accepts |
+| `case_slide` | 2 | slide.hidden = false | M1 | pass |  | accepts |
+| `case_slide` | 5 | slide.bkgd = "FF0000" | M1 | pass |  | accepts |
+| `case_slide` | 6 | slide.bkgd = "#00ff00" | M1 | pass |  | accepts |
+| `case_slide` | 7 | slide.bkgd = "accent1" | M1 | pass |  | accepts |
+| `case_slide` | 10 | slide.color = "FF0000" | M1 | pass |  | accepts |
+| `case_slide` | 11 | slide.color = "accent1" | M1 | pass |  | accepts |
+| `case_slide` | 12 | slide.color = null | M1 | pass |  | accepts |
+| `case_slide` | 14 | slide.addNotes = "Notes" | M1 | pass |  | accepts |
+| `case_slide` | 15 | slide.addNotes = "" | M1 | pass |  | accepts |
+| `case_slide` | 16 | slide.addNotes = "a\nb" | M1 | pass |  | accepts |
+| `case_slide` | 17 | slide.addNotes = "<&>\"" | M1 | pass |  | accepts |
+| `case_slide` | 3 | slide.hidden = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide` | 4 | slide.hidden = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide` | 8 | slide.bkgd = "bogus" | M1 | pass | refused as expected | warns: "bogus" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeCo |
+| `case_slide` | 9 | slide.bkgd = {"color":"FF0000"} | — | pass | refused as expected | accepts |
+| `case_slide` | 13 | slide.color = "bogus" | M1 | pass | refused as expected | accepts |
+| `case_slide` | 18 | slide.addNotes = 1 | M1 | pass | refused as expected | accepts |
+| `case_pres.title_1` | 1 | pres.title = "" | M1 | pass |  | accepts |
+| `case_pres.title_2` | 1 | pres.title = "<&>\"' ü" | M1 | pass |  | accepts |
+| `case_pres.subject_1` | 1 | pres.subject = "" | M1 | pass |  | accepts |
+| `case_pres.subject_2` | 1 | pres.subject = "<&>\"' ü" | M1 | pass |  | accepts |
+| `case_pres.author_1` | 1 | pres.author = "" | M1 | pass |  | accepts |
+| `case_pres.author_2` | 1 | pres.author = "<&>\"' ü" | M1 | pass |  | accepts |
+| `case_pres.company_1` | 1 | pres.company = "" | M1 | pass |  | accepts |
+| `case_pres.company_2` | 1 | pres.company = "<&>\"' ü" | M1 | fail | upstream defect, no golden dump: unescaped Company text, malformed docProps/app.xml (src/gen-xml.ts:1498) (1 fields) | accepts |
+| `case_pres.revision_1` | 1 | pres.revision = "1" | M1 | pass |  | accepts |
+| `case_pres.revision_2` | 1 | pres.revision = "0" | M1 | pass |  | accepts |
+| `case_pres.revision_3` | 1 | pres.revision = "2147483647" | M1 | pass |  | accepts |
+| `case_pres.layout_1` | 1 | pres.layout = "LAYOUT_16x9" | M1 | pass |  | accepts |
+| `case_pres.layout_2` | 1 | pres.layout = "LAYOUT_16x10" | M1 | pass |  | accepts |
+| `case_pres.layout_3` | 1 | pres.layout = "LAYOUT_4x3" | M1 | pass |  | accepts |
+| `case_pres.layout_4` | 1 | pres.layout = "LAYOUT_WIDE" | M1 | pass |  | accepts |
+| `case_pres.defineLayout.width_1` | 1 | pres.defineLayout.width = 1 | M1 | pass |  | accepts |
+| `case_pres.defineLayout.width_2` | 1 | pres.defineLayout.width = 1.0001 | M1 | pass |  | accepts |
+| `case_pres.defineLayout.width_3` | 1 | pres.defineLayout.width = 55.9999 | M1 | pass |  | accepts |
+| `case_pres.defineLayout.width_4` | 1 | pres.defineLayout.width = 56 | M1 | pass |  | accepts |
+| `case_pres.defineLayout.height_1` | 1 | pres.defineLayout.height = 1 | M1 | pass |  | accepts |
+| `case_pres.defineLayout.height_2` | 1 | pres.defineLayout.height = 56 | M1 | pass |  | accepts |
+| `case_pres.defineLayout.height_3` | 1 | pres.defineLayout.height = 7.5 | M1 | pass |  | accepts |
+| `case_pres.defineLayout.name_1` | 1 | pres.defineLayout.name = "Layout <&>" | M1 | pass |  | accepts |
+| `case_pres.rtlMode_1` | 1 | pres.rtlMode = true | M1 | pass |  | accepts |
+| `case_pres.rtlMode_2` | 1 | pres.rtlMode = false | M1 | pass |  | accepts |
+| `case_pres.theme.headFontFace_1` | 1 | pres.theme.headFontFace = "Arial" | M1 | pass |  | accepts |
+| `case_pres.theme.bodyFontFace_1` | 1 | pres.theme.bodyFontFace = "Arial" | M1 | pass |  | accepts |
+| `case_pres.theme.headFontFace_2` | 1 | pres.theme.headFontFace = "Noto Sans JP" | M1 | pass |  | accepts |
+| `case_pres.theme.bodyFontFace_2` | 1 | pres.theme.bodyFontFace = "Noto Sans JP" | M1 | pass |  | accepts |
+| `case_pres.theme.headFontFace_3` | 1 | pres.theme.headFontFace = "" | M1 | pass |  | accepts |
+| `case_pres.theme.bodyFontFace_3` | 1 | pres.theme.bodyFontFace = "" | M1 | pass |  | accepts |
+| `case_pres_refused` | 1 | pres.title = 1 | M1 | pass | refused as expected | accepts |
+| `case_pres_refused` | 2 | pres.subject = 1 | M1 | pass | refused as expected | accepts |
+| `case_pres_refused` | 3 | pres.author = 1 | M1 | pass | refused as expected | accepts |
+| `case_pres_refused` | 4 | pres.company = 1 | M1 | pass | refused as expected | accepts |
+| `case_pres_refused` | 5 | pres.revision = 1 | M1 | pass | refused as expected | accepts |
+| `case_pres_refused` | 6 | pres.layout = "LAYOUT_BOGUS" | M1 | pass | refused as expected | throws: UNKNOWN-LAYOUT |
+| `case_pres_refused` | 7 | pres.defineLayout.width = 0.99 | M1 | pass | refused as expected | accepts |
+| `case_pres_refused` | 8 | pres.defineLayout.width = 56.01 | M1 | pass | refused as expected | accepts |
+| `case_pres_refused` | 9 | pres.defineLayout.height = 0.99 | M1 | pass | refused as expected | accepts |
+| `case_pres_refused` | 10 | pres.defineLayout.height = 56.01 | M1 | pass | refused as expected | accepts |
+| `case_pres_refused` | 11 | pres.defineLayout.width = "10" | M1 | pass | refused as expected | warns: defineLayout `width` should be a number (inches) |
+| `case_pres_refused` | 12 | pres.defineLayout.name = "" | M1 | pass | refused as expected | warns: defineLayout requires `name` |
+| `case_pres_refused` | 13 | pres.rtlMode = "yes" | M1 | pass | refused as expected | accepts |
+| `case_pres_refused` | 14 | pres.theme.headFontFace = 1 | M1 | pass | refused as expected | accepts |
+| `case_pres_refused` | 15 | pres.theme.bodyFontFace = 1 | M1 | pass | refused as expected | accepts |
+| `case_pres_refused` | 16 | pres.theme = {"titleFontFace":"Arial"} | — | pass | refused as expected | accepts |
+| `case_pres.addSection` | 1 | pres.addSection.title = "A" | M1 | pass |  | accepts |
+| `case_pres.addSection` | 2 | pres.addSlide.sectionTitle = "A" again | M1 | pass |  | accepts |
+| `case_pres.addSection` | 3 | pres.addSection.order = 0 | M1 | pass |  | accepts |
+| `case_pres.addSection` | 4 | pres.addSection.order = 1 (before C, empty) | M1 | pass |  | accepts |
+| `case_pres.addSection` | 5 | pres.addSlide.sectionTitle = "" | M1 | pass |  | accepts |
+| `case_pres.addSection` | 6 | pres.addSection.order = 99 (past the end) | M1 | pass |  | accepts |
+| `case_pres.addSection` | 7 | pres.addSlide.sectionTitle = "C" (not last) | M1 | pass | refused as expected | accepts |
+| `case_pres.addSection` | 8 | pres.addSection.title = "A" (duplicate) | M1 | pass | refused as expected | accepts |
+| `case_pres.addSection` | 9 | pres.addSlide.sectionTitle = "nope" | M1 | pass | refused as expected | warns: addSlide: unable to find section with title: "nope" |
+| `case_pres.addSection` | 10 | pres.addSlide.sectionTitle = 1 | M1 | pass | refused as expected | warns: addSlide: unable to find section with title: "1" |
+| `case_pres.addSection` | 11 | pres.addSection.title = "" | M1 | pass | refused as expected | warns: addSection requires a title |
+| `case_pres.addSection` | 12 | pres.addSection.order = -1 | M1 | pass | refused as expected | accepts |
+| `case_pres.addSection` | 13 | pres.addSection.order = 1.5 | M1 | pass | refused as expected | accepts |
+| `case_defect_sections` | 1 | pres.addSlide before the first pres.addSection | M1 | fail | upstream defect, no golden dump: slides before the first section are in no section (src/pptxgen.ts:693-710) (3 fields) | accepts |
+| `case_combinations` | 1 | every preset 1-48 | M1 | pass |  | accepts |
+| `case_combinations` | 2 | every preset 49-96 | M1 | pass |  | accepts |
+| `case_combinations` | 3 | every preset 97-144 | M1 | pass |  | accepts |
+| `case_combinations` | 4 | every preset 145-177 | M1 | pass |  | accepts |
+| `case_combinations` | 5 | subscript and superscript together (subscript wins) | M1 | pass |  | accepts |
+| `case_combinations` | 6 | run options inherit falsy values from the shape | M1 | pass |  | accepts |
+| `case_combinations` | 7 | numbered bullets with indent levels and numberStartAt | M1 | pass |  | accepts |
+| `case_combinations` | 8 | shape bullet reaches only the first array item | M1 | pass |  | accepts |
+| `case_combinations` | 9 | linked runs: colour, explicit underline false, tooltip, slide link | M1 | pass |  | accepts |
+| `case_combinations` | 10 | slide.color: before black, after run and shape colours | M1 | pass |  | accepts |
+| `case_combinations` | 11 | slide.bkgd, then cleared, then an image background | M1 | pass |  | accepts |
+| `case_combinations` | 12 | lineSpacing wins over lineSpacingMultiple | M1 | pass |  | accepts |
+| `case_combinations` | 13 | paragraph breaks: align changes, breakLine, softBreakBefore | M1 | pass |  | accepts |
+| `case_combinations` | 14 | tabStops on a string apply to every line | M1 | pass |  | accepts |
+| `case_combinations` | 15 | body: fit shrink, no wrap, bottom, margins | M1 | pass |  | accepts |
+| `case_combinations` | 16 | shape formatting together | M1 | pass |  | accepts |
+| `case_combinations` | 17 | image formatting together | M1 | pass |  | accepts |
+| `case_combinations` | 18 | run formatting together | M1 | pass |  | accepts |
+| `case_combinations` | 19 | hidden slide with notes and a slide number | M1 | pass |  | accepts |
+| `case_combinations` | 20 | addText with shape line and a line | M1 | pass |  | accepts |
+| `case_combinations` | 21 | top-level hyperlink on empty, zero and blank-line text | M1 | pass |  | accepts |
+| `case_combinations` | 22 | percent coordinates on every side | M1 | pass |  | accepts |
+| `case_combinations` | 23 | heading table as in the demos with an image background | M1 | pass |  | accepts |
+
+### Differences of failing M1 cases
+
+#### case_defect_1 1: slide.addText.objectName = "<&>\""
+
+- `slides.*.shapes.*.name: "&lt;&amp;&gt;&quot;" != "<&>\""`
+
+#### case_defect_7 1: shadow.color (slide.addShape) = "#FF0000"
+
+- `slides.*.shapes.*.shadow.color.srgb: "#FF0000" != "FF0000"`
+
+#### case_pres.company_2 1: pres.company = "<&>\"' ü"
+
+- `deck.company: null != "<&>\"' ü"`
+
+#### case_defect_sections 1: pres.addSlide before the first pres.addSection
+
+- `deck.sections: 1 items != 2 items`
+- `deck.sections.*: "A" != "Default Section"`
+- `slides.*.section: null != "Default Section"`
 
 ## Option coverage against `types/index.d.ts`
 

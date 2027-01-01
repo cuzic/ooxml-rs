@@ -41,11 +41,73 @@ export function withoutExtraEmptyParagraph(up, ours) {
   return { ...ours, body, pyd_paragraph_format: ours.pyd_paragraph_format?.toSpliced(row, 1) };
 }
 
+// EMPTY_RUN (known-differences.json): upstream writes a run whose only content is an empty w:t (`new Paragraph("")`,
+// `new TextRun("")`); a plan run cannot be empty, so ours has none. Returns `up` without those runs, or null when
+// there are none.
+const isEmptyRun = c => c?.run && !c.run.props && !c.run.style && c.run.items?.length === 1 && c.run.items[0] === '';
+export function withoutEmptyRuns(up) {
+  let found = false;
+  const strip = v => {
+    if (Array.isArray(v)) return v.map(strip);
+    if (!v || typeof v !== 'object') return v;
+    const out = {};
+    for (const [k, x] of Object.entries(v)) {
+      out[k] = k === 'content' && Array.isArray(x) ? x.filter(c => !(isEmptyRun(c) && (found = true))).map(strip) : strip(x);
+    }
+    return out;
+  };
+  const out = strip(up);
+  return found ? out : null;
+}
+
+// SEQ_FIELD_SHAPE (known-differences.json): docx 9.21.0 writes a SEQ field as one run holding begin, instruction,
+// separate and end with the identifier unquoted; ours writes one run per part with a quoted identifier (ADR-0015
+// §7, D3e). Applied to both dumps, to SEQ instructions only: the four runs of a SEQ field (same props and style)
+// are joined and `SEQ "X"` reads `SEQ X`. Returns the value, and whether a run was joined or an instruction unquoted.
+const only = (r, kind) => r?.run?.items?.length === 1 && r.run.items[0]?.fldChar === kind;
+const isSeq = r => r?.run?.items?.length === 1 && /^SEQ\s/.test(r.run.items[0]?.instr ?? '');
+export function joinSeqFields(v) {
+  let changed = false;
+  const walk = v => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== 'object') return v;
+    const out = {};
+    for (const [k, x] of Object.entries(v)) {
+      if (k !== 'content' || !Array.isArray(x)) { out[k] = walk(x); continue; }
+      const runs = [];
+      for (let i = 0; i < x.length; i++) {
+        const [b, n, s, e] = x.slice(i, i + 4);
+        const same = [n, s, e].every(r => JSON.stringify({ ...r?.run, items: 0 }) === JSON.stringify({ ...b?.run, items: 0 }));
+        if (only(b, 'begin') && isSeq(n) && only(s, 'separate') && only(e, 'end') && same) {
+          runs.push({ run: { ...b.run, items: [b, n, s, e].map(r => r.run.items[0]) } });
+          i += 3;
+          changed = true;
+        } else runs.push(walk(x[i]));
+      }
+      out[k] = runs;
+    }
+    return out;
+  };
+  const unquote = v => {
+    if (Array.isArray(v)) return v.map(unquote);
+    if (!v || typeof v !== 'object') return v;
+    const out = {};
+    for (const [k, x] of Object.entries(v)) {
+      const m = k === 'instr' && typeof x === 'string' && /^SEQ "([^"]*)"(.*)$/.exec(x);
+      if (m) { out[k] = `SEQ ${m[1]}${m[2]}`; changed = true; } else out[k] = unquote(x);
+    }
+    return out;
+  };
+  const out = unquote(walk(v));
+  return { value: out, changed };
+}
+
 // Spellings of one value (review of #963, ADR-0038 note "Comparison normalization"): applied to both dumps.
 //  - CT_Border/@w:space "0" is the schema default: same as absent.
 //  - sectPr/type nextPage: same as no w:type element.
 //  - ST_OnOff "1"/"0" on cols equalWidth and sep: "true"/"false". An absent equalWidth is "true" when w:cols has no w:col.
 //  - hex colours (color, fill) are case-insensitive.
+//  - w:shd fill "auto" is the same as no fill; a bare w:vMerge is w:vMerge w:val="continue" (CT_VMerge default).
 const HEX = /^[0-9a-fA-F]{6}$/;
 export function normalizeSpellings(v, key = '') {
   if (Array.isArray(v)) return v.map(x => normalizeSpellings(x, key));
@@ -54,6 +116,8 @@ export function normalizeSpellings(v, key = '') {
   const out = {};
   for (const [k, x] of Object.entries(v)) {
     if (k === 'space' && x === '0' && 'val' in v) continue;
+    if (key === 'shd' && k === 'fill' && x === 'auto') continue;
+    if (k === 'vMerge' && x === true) { out[k] = { val: 'continue' }; continue; }
     if (k === 'type' && x && typeof x === 'object' && x.val === 'nextPage' && Object.keys(x).length === 1) continue;
     out[k] = normalizeSpellings(x, k === 'val' ? key : k);
   }
@@ -90,6 +154,13 @@ export function compare(up, ours) {
   const applied = [];
   up = normalizeSpellings(up);
   ours = normalizeSpellings(ours);
+  const stripped = withoutEmptyRuns(up);
+  if (stripped) { up = stripped; applied.push('EMPTY_RUN'); }
+  const seqUp = joinSeqFields(up);
+  const seqOurs = joinSeqFields(ours);
+  up = seqUp.value;
+  ours = seqOurs.value;
+  if (seqOurs.changed) applied.push('SEQ_FIELD_SHAPE');
   const extra = withoutExtraEmptyParagraph(up, ours);
   if (extra) { ours = extra; applied.push('TRAILING_EMPTY_PARAGRAPH'); }
   const diffs = [];

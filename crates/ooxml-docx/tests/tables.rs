@@ -890,6 +890,20 @@ fn decorated_table() -> TableSpec {
 }
 
 #[test]
+fn auto_width_with_a_size_writes_it() {
+    let mut d = open("<w:p/>");
+    let mut spec = rectangle(1, 1);
+    spec.width = Some(TableWidth::AutoSized(100));
+    d.insert_table(Place::Before(ParaRef::new(MAIN, 0)), &spec).unwrap();
+    let body = body_of(&d);
+    assert!(body.contains("w:type=\"auto\"") && body.contains("w:w=\"100\""), "{body}");
+    spec.width = Some(TableWidth::Auto);
+    let mut d = open("<w:p/>");
+    d.insert_table(Place::Before(ParaRef::new(MAIN, 0)), &spec).unwrap();
+    assert!(body_of(&d).contains("w:w=\"0\""));
+}
+
+#[test]
 fn decorated_table_round_trip_and_locality() {
     let before = document_xml("<!--keep--><w:p/>");
     let pos = before.find("<w:p/>").unwrap();

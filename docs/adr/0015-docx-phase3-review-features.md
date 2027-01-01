@@ -1389,3 +1389,23 @@ return `InvalidValue`. The settings part is unchanged.
 Word may prompt before recalculating. Owner verification of dirty-only TOC
 and PAGEREF in Word is pending under ADR-0038 criterion 9. If Word fails to
 update them, `load` will not use this mode.
+
+## Post-acceptance note — pagination field in place of a run (ADR-0038 M1 fix C, PR #969)
+
+`Document::replace_run_with_page_field(anchor, spec)` replaces one run with a PAGE, NUMPAGES or SECTIONPAGES field
+made of four runs (begin, instruction, separate, end) in the anchor's `rPr`. It makes one exception to §7
+"Cached result": it writes **no result run and no cached number**, as docx 9.21.0 does. Word and LibreOffice compute
+these three fields at layout time, so they show the number anyway (not checked in a real Word by this PR). A reader
+that does not recalculate sees an empty result (python-docx reads `Page / in ` where the cached `1` gave `Page 1/1 in 1`).
+No `w:dirty` is set, and the W2 freshness rule is unchanged, because page fields are outside W2.
+`insert_field_with_page_cache` is unchanged and still writes the caller's number.
+
+Refusals, each leaving the saved bytes identical to the input (`Err ⇒ byte-identical`):
+
+- a spec that is not Page, NumPages or SectionPages: `InvalidValue`;
+- no such run: `NoSuchRun`;
+- a run inside a wrapper (`w:hyperlink`, `w:sdt`, ...): `UnsupportedContext`; a revised run or a paragraph in a
+  revision range: `InsideRevision` and the revision errors;
+- a paragraph inside a field: `InsideField`;
+- an anchor run that holds anything besides `w:rPr` and `w:t` (field characters, `w:instrText`, footnote, endnote and
+  comment references, `w:tab`, `w:br`, `w:sym`, ...): `RunNotTextOnly`, because the anchor is dropped whole.

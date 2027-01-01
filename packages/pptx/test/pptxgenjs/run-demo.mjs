@@ -3,6 +3,9 @@
 //
 // Usage: node run-demo.mjs upstream|ours MODULE OUT.pptx OUT.json
 //
+// MODULE is a vendored demo module (`demo_text`, ...) or a deck of our own
+// cases (`case_...`, cases/index.mjs; ADR-0037 § Conformance "Inputs", m5).
+//
 // One process per library and module, so neither library sees option objects
 // the other one mutated (upstream rewrites some options in place at export).
 // The recording proxy below is the test-only hook: the package exports nothing
@@ -70,7 +73,11 @@ if (lib === 'upstream') {
   }))));
   PptxGenJS = createPptxGenJS({ build, inspect, blankDeckInfo }, undefined, count => { slideCount = count; });
 }
-const demo = await import(new URL(moduleName + '.mjs', upstreamDir).href);
+const deck = moduleName.startsWith('case_')
+  ? (await import('./cases/index.mjs')).decks.find(d => d.name === moduleName)
+  : null;
+if (moduleName.startsWith('case_') && !deck) throw new Error('unknown case deck ' + moduleName);
+const demo = deck ? null : await import(new URL(moduleName + '.mjs', upstreamDir).href);
 const { CUST_NAME } = await import(new URL('enums.mjs', upstreamDir).href);
 
 // ----------------------------------------------------------------- recording
@@ -84,7 +91,18 @@ let current = moduleRecord;
 let phase = 'setup';
 
 function refusal(error) {
-  return { phase, code: error?.code ?? 'ERROR', api: error?.api, option: error?.option, message: String(error?.message ?? error) };
+  return { phase, code: error?.code ?? 'ERROR', api: error?.api, option: error?.option, rust: error?.rustCode, message: String(error?.message ?? error) };
+}
+
+// Presentation-level calls belong to the module, except in a case deck, where
+// a case adds its slide first and its presentation calls are its own (so an
+// expected refusal there fails only that case).
+const presRecord = () => (deck && current !== moduleRecord ? current : moduleRecord);
+
+// What upstream says about a value it drops or replaces (console.warn/error),
+// kept per slide so the scoreboard can show how upstream treated a case.
+for (const level of ['warn', 'error']) {
+  console[level] = (...args) => (current.warnings ??= []).push(args.map(String).join(' '));
 }
 
 // Anything: absorbs property reads and calls after a refusal.
@@ -223,16 +241,18 @@ function wrapPres(pres) {
       }
       if (typeof value === 'function') {
         return (...args) => {
-          describe(moduleRecord, 'pres.' + key, args);
-          return attempt(moduleRecord, () => value.apply(target, args), inert);
+          const record = presRecord();
+          describe(record, 'pres.' + key, args);
+          return attempt(record, () => value.apply(target, args), inert);
         };
       }
       current.features.add('pres.' + key);
       return value;
     },
     set(target, key, value) {
-      describe(moduleRecord, 'pres.' + String(key), [value]);
-      attempt(moduleRecord, () => { target[key] = value; });
+      const record = presRecord();
+      describe(record, 'pres.' + String(key), [value]);
+      attempt(record, () => { target[key] = value; });
       return true;
     },
   });
@@ -240,26 +260,76 @@ function wrapPres(pres) {
 
 // ----------------------------------------------------------------- run
 
+// What a written one-slide deck holds beyond an empty slide: shapes, a
+// background, the hidden flag, notes (a deck without slides holds nothing).
+async function leftover(bytes) {
+  const { default: JSZip } = await import('jszip');
+  const zip = await JSZip.loadAsync(bytes);
+  const slide = await zip.file('ppt/slides/slide1.xml')?.async('string');
+  if (slide === undefined) return [];
+  const rels = await zip.file('ppt/slides/_rels/slide1.xml.rels')?.async('string') ?? '';
+  return [
+    [/<p:(sp|pic|graphicFrame|cxnSp|grpSp)[ >]/, 'a shape'], [/<p:bg[ >]/, 'a background'], [/<p:sld [^>]*show="0"/, 'the hidden flag'],
+  ].filter(([pattern]) => pattern.test(slide)).map(([, what]) => what).concat(/notesSlide/.test(rels) ? ['notes'] : []);
+}
+
 // Setup per § "Running a demo": the docProps assignments and layout of
 // demos.mjs:31-69 (`execGenSlidesFuncs`), then createMasterSlides for M2+ modules.
+function setup(pres) {
+  pres.title = 'PptxGenJS Test Suite Presentation';
+  pres.subject = 'PptxGenJS Test Suite Export';
+  pres.author = 'Brent Ely';
+  pres.company = CUST_NAME;
+  pres.revision = '15';
+  pres.layout = 'LAYOUT_WIDE';
+}
 const raw = new PptxGenJS();
 const pres = wrapPres(raw);
-pres.title = 'PptxGenJS Test Suite Presentation';
-pres.subject = 'PptxGenJS Test Suite Export';
-pres.author = 'Brent Ely';
-pres.company = CUST_NAME;
-pres.revision = '15';
-pres.layout = 'LAYOUT_WIDE';
-if (!M1_MODULES.includes(moduleName)) {
+setup(pres);
+if (!deck && !M1_MODULES.includes(moduleName)) {
   const { createMasterSlides } = await import(new URL('masters.mjs', upstreamDir).href);
   attempt(moduleRecord, () => createMasterSlides(pres));
 }
 phase = 'demo';
-try {
-  demo[MODULES[moduleName]](pres);
-} catch (error) {
-  phase = 'exception';
-  moduleRecord.refusals.push(refusal(error));
+if (deck) {
+  // One slide per case; an error the case itself did not expect is its own failure.
+  // A case that expects a refusal runs on a deck of its own (with the same
+  // setup), which is then written: a value upstream writes as malformed XML or
+  // fails to write must not spoil the other cases' reference, and a refusal at
+  // write belongs to its case.
+  for (const { run, ...about } of deck.cases) {
+    const isolated = Boolean(about.expect);
+    const mainCount = slideCount;
+    const instance = isolated ? new PptxGenJS() : raw;
+    const target = isolated ? wrapPres(instance) : pres;
+    if (isolated) { phase = 'setup'; setup(target); phase = 'demo'; }
+    const before = slides.length;
+    try {
+      run(target);
+    } catch (error) {
+      current.refusals.push({ ...refusal(error), phase: 'exception' });
+    }
+    if (slides.length !== before + 1) throw new Error(`case ${about.name} of ${moduleName} must add exactly one slide`);
+    const record = slides.at(-1);
+    record.case = about;
+    if (isolated) {
+      phase = 'write';
+      const bytes = await instance.write({ outputType: 'nodebuffer' }).catch(error => { record.write = refusal(error); });
+      // A refusal records nothing: ours' slide carries no trace of the refused call (m5 of PR #975).
+      if (bytes && lib === 'ours') record.leftover = await leftover(bytes);
+      phase = 'demo';
+      record.index = null;
+      slideCount = mainCount;
+    }
+    current = moduleRecord;
+  }
+} else {
+  try {
+    demo[MODULES[moduleName]](pres);
+  } catch (error) {
+    phase = 'exception';
+    moduleRecord.refusals.push(refusal(error));
+  }
 }
 
 let write = null;
@@ -273,6 +343,6 @@ const total = lib === 'upstream' ? raw.slides.length : slideCount();
 const sorted = (set) => [...set].sort();
 writeFileSync(outJson, JSON.stringify({
   lib, module: moduleName, slideCount: bytes ? total : 0, write,
-  module_: { features: sorted(moduleRecord.features), refusals: moduleRecord.refusals },
+  module_: { features: sorted(moduleRecord.features), refusals: moduleRecord.refusals, warnings: moduleRecord.warnings },
   slides: slides.map(s => ({ ...s, features: sorted(s.features) })),
 }, null, 1) + '\n');

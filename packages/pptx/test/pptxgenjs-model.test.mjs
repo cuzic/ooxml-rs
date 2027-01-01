@@ -244,9 +244,19 @@ test('body, alignment, and newlines', async () => {
   assert.deepEqual(obj.geometry, { preset: 'ellipse' });
   assert.deepEqual(obj.body, { anchor: 't', wrap: 'none', autofit: 'normal' });
   assert.deepEqual(obj.paragraphs.map(p => [p.align, p.runs.length]), [['ctr', 1], ['ctr', 0], ['ctr', 1]]);
-  const trailing = await text({ fit: 'resize' }, 'a\n');
-  assert.equal(trailing.body.autofit, 'shape');
-  assert.equal(trailing.paragraphs[0].runs[0].text, 'a\r\n');
+  assert.equal((await text({ fit: 'resize' }, 'a')).body.autofit, 'shape');
+});
+
+// src/gen-xml.ts:1214-1222: text ending in a newline is written unsplit, its
+// line breaks inside one a:t, which Rust refuses at build ("line break in
+// run"); ours refuses it at the call and records nothing (M1 cases).
+test('text ending in a newline is refused at the call', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  assert.throws(() => slide.addText('a\n', { fit: 'resize' }), refusal('INVALID_VALUE', 'slide.addText', 'text[0].text'));
+  assert.throws(() => slide.addText([{ text: 'a' }, { text: 'b\nc\r\n' }]), refusal('INVALID_VALUE', 'slide.addText', 'text[1].text'));
+  slide.addText('a\nb');
+  assert.deepEqual((await plan()).slides[0].objects.map(o => o.paragraphs.map(p => p.runs.map(r => r.text))), [[['a'], ['b']]]);
 });
 
 // src/pptxgen.ts:119-131,315-332,720-736; src/slide.ts:135,202; src/gen-xml.ts:1579-1582
@@ -1465,7 +1475,7 @@ test('paragraph spacing converts points and refuses the rest', async () => {
   for (const key of ['spaceBefore', 'spaceAfter', 'lineSpacing']) assert.ok(!Object.hasOwn(zero, key));
   for (const [key, value] of [
     ['paraSpaceBefore', -1], ['paraSpaceBefore', 1584.01],
-    ['paraSpaceBefore', 0.001], ['paraSpaceBefore', 'x'], ['paraSpaceBefore', true],
+    ['paraSpaceBefore', 'x'], ['paraSpaceBefore', true],
     ['paraSpaceAfter', NaN],
   ]) {
     assert.throws(() => fixture().pres.addSlide().addText('x', { [key]: value }),
@@ -2538,14 +2548,24 @@ test('run hyperlinks default to single underline', async () => {
   assert.deepEqual(runs[2].color, { rgb: 'EE40EE' });
 });
 
-// src/gen-xml.ts:414-419. Runs do not inherit the shape link (known
-// difference: upstream's scalar form links the run too, its array form
-// writes a corrupt rIdundefined).
-test('top-level addText hyperlink is a shape link only', async () => {
+// src/gen-xml.ts:414-419; src/slide.ts:242. A top-level addText hyperlink is
+// the shape's link; string text takes the top-level options as its run
+// options, so its run is linked and underlined too (src/gen-xml.ts:975-977,
+// 1003-1012). Array items do not inherit it (upstream writes a corrupt
+// rIdundefined there).
+test('top-level addText hyperlink links the shape and a string text run', async () => {
   const obj = await text({ hyperlink: { slide: 1, tooltip: 'Top' } }, 'Title');
   assert.deepEqual(obj.link, { slide: 1, tooltip: 'Top' });
-  assert.ok(!Object.hasOwn(obj.paragraphs[0].runs[0], 'link'));
-  assert.ok(!Object.hasOwn(obj.paragraphs[0].runs[0], 'u'));
+  assert.deepEqual(obj.paragraphs[0].runs[0].link, { slide: 1, tooltip: 'Top' });
+  assert.equal(obj.paragraphs[0].runs[0].u, 'sng');
+  const styled = await text({ hyperlink: { url: 'https://example.com/' }, underline: { style: 'dbl' } }, 7);
+  assert.deepEqual(styled.paragraphs[0].runs.map(r => [r.text, r.link, r.u]), [['7', { url: 'https://example.com/' }, 'dbl']]);
+  // m2 of PR #975: empty text writes no run, also with the inherited link (src/gen-xml.ts:1065,1211-1222).
+  for (const value of ['', 0]) assert.deepEqual((await text({ hyperlink: { url: 'https://example.com/' } }, value)).paragraphs[0].runs, []);
+  assert.deepEqual((await text({ hyperlink: { slide: 1 } }, 'a\n\nb')).paragraphs.map(p => p.runs.map(r => r.text)), [['a'], [], ['b']]);
+  const array = await text({ hyperlink: { slide: 1 } }, [{ text: 'a' }, { text: 'b', options: { bold: true } }]);
+  assert.deepEqual(array.link, { slide: 1 });
+  assert.ok(array.paragraphs[0].runs.every(r => !Object.hasOwn(r, 'link') && !r.u));
 });
 
 // src/slide.ts:242; src/gen-xml.ts:1065,1211-1222. Empty text and numeric
@@ -3328,4 +3348,16 @@ test('the plan schema takes breakBefore true only', async () => {
   validatePlan(plan);
   runs[1].breakBefore = false;
   assert.throws(() => validatePlan(plan));
+});
+
+// m3 of PR #975: a nonzero spacing that rounds to 0 writes val="0", as upstream
+// (src/gen-xml.ts:860-868); exactly 0 is omitted, a negative value is refused.
+test('spacing values that round to zero are written as zero', async () => {
+  const para = async opts => (await text(opts, 'x')).paragraphs[0];
+  const p = await para({ paraSpaceBefore: 0.004, paraSpaceAfter: -0.004, lineSpacingMultiple: 0.000001 });
+  assert.deepEqual([p.spaceBefore, p.spaceAfter, p.lineSpacing], [{ points: 0 }, { points: 0 }, { percent: 0 }]);
+  assert.deepEqual((await para({ lineSpacing: 0.004 })).lineSpacing, { points: 0 });
+  assert.equal((await para({ paraSpaceBefore: 0 })).spaceBefore, undefined);
+  const { pres } = fixture();
+  assert.throws(() => pres.addSlide().addText('x', { paraSpaceBefore: -0.01 }), refusal('INVALID_VALUE', 'slide.addText', 'paraSpaceBefore'));
 });
