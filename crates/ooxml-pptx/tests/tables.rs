@@ -460,13 +460,21 @@ fn merged_borders_go_on_the_origin() {
     // (case, input, r, c, edge, cells that must get a line)
     type Lines<'a> = &'a [(usize, usize, &'a str)];
     type Case<'a> = (&'a str, &'a [u8], usize, usize, Edge, Lines<'a>, Lines<'a>);
-    let cases: [Case; 6] = [
+    let cases: [Case; 9] = [
         // horizontal (1, 3) gridSpan=2, asked on covered (1, 4): origin + (1, 5)
         ("h border", &src, 1, 4, Edge::Right, &[(1, 3, "lnR"), (1, 5, "lnL")], &[(1, 3, "lnR")]),
         // horizontal, neighbour is a covered cell: its range's origin (1, 1) gets it
         ("h neighbour", &src, 1, 3, Edge::Left, &[(1, 3, "lnL"), (1, 1, "lnR")], &[(1, 3, "lnL")]),
-        // vertical (2, 3) rowSpan=3, bottom asked on covered (4, 3)
-        ("v border", &src, 4, 3, Edge::Bottom, &[(2, 3, "lnB"), (5, 3, "lnT")], &[(2, 3, "lnB")]),
+        // vertical (2, 3) rowSpan=3, bottom asked on covered (4, 3); (5, 3)
+        // gridSpan=2 runs past the one-column edge, so it is not paired
+        ("v border", &src, 4, 3, Edge::Bottom, &[(2, 3, "lnB")], &[(2, 3, "lnB")]),
+        // a plain cell whose neighbour range is longer than its edge (PR #986
+        // M1): (3, 3) is covered by (2, 3) rowSpan=3, (2, 1) gridSpan=2 is
+        // above (3, 1); neither origin gets a line
+        ("long right", &src, 3, 2, Edge::Right, &[(3, 2, "lnR")], &[(3, 2, "lnR")]),
+        ("long top", &src, 3, 1, Edge::Top, &[(3, 1, "lnT")], &[(3, 1, "lnT")]),
+        // same length: (1, 1)-(1, 2) beside (1, 3)-(1, 4), both one row
+        ("same length", &src, 1, 1, Edge::Right, &[(1, 1, "lnR"), (1, 3, "lnL")], &[(1, 1, "lnR")]),
         // vertical, left: neighbour (2, 2) is covered by (2, 1), (3, 2) and (4, 2) are plain
         ("v left", &src, 3, 3, Edge::Left, &[(2, 3, "lnL"), (2, 1, "lnR"), (3, 2, "lnR"), (4, 2, "lnR")], &[(2, 3, "lnL")]),
         // both directions, asked on covered (6, 2)

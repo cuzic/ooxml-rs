@@ -1228,8 +1228,9 @@ impl TableMut<'_> {
 }
 
 /// Every (cell, line) a border write touches: the range's origin, then the
-/// origin of each neighbour range across the edge (PowerPoint reads a merged
-/// range's outline from its origin; `table_test2.pptx`, issue #977).
+/// origin of each neighbour range across the edge that lies within it
+/// (PowerPoint reads a merged range's outline from its origin;
+/// `table_test2.pptx`, issue #977).
 fn border_cells(g: &Grid, r: usize, c: usize, edge: Edge) -> Vec<(usize, usize, Edge)> {
     let m = g.merge_at(r, c).copied().unwrap_or(Merge { r0: r, c0: c, nr: 1, nc: 1, edge: true });
     let rows = m.r0..m.r0 + m.nr;
@@ -1249,6 +1250,17 @@ fn border_cells(g: &Grid, r: usize, c: usize, edge: Edge) -> Vec<(usize, usize, 
     };
     let mut out = vec![(m.r0, m.c0, edge)];
     for (rr, cc) in across {
+        // a neighbour range longer than this edge is skipped: its origin's
+        // line would run past the edge asked for (PR #986 M1)
+        if let Some(n) = g.merge_at(rr, cc) {
+            let fits = match edge {
+                Edge::Left | Edge::Right => n.r0 >= m.r0 && n.r0 + n.nr <= m.r0 + m.nr,
+                Edge::Top | Edge::Bottom => n.c0 >= m.c0 && n.c0 + n.nc <= m.c0 + m.nc,
+            };
+            if !fits {
+                continue;
+            }
+        }
         let (r0, c0) = g.origin(rr, cc);
         if !out.contains(&(r0, c0, paired)) {
             out.push((r0, c0, paired));

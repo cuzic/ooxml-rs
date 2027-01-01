@@ -155,7 +155,12 @@
   range's **origin cell only**, no longer on every cell along the edge
   (covered cells included); `set_border` writes the paired line of each
   neighbour on that neighbour's merged-range origin (once per range), or
-  on the neighbour itself when it is not merged. This is the rule of
+  on the neighbour itself when it is not merged. A neighbour range that
+  runs past the edge asked for (e.g. a `rowSpan="3"` range beside one
+  plain cell) gets no paired line: its origin's line would cover the
+  whole range, longer than the edge asked for, and break §3's "a shared
+  edge never differs" outside it (PR #986 M1); a neighbour range of the
+  same length or shorter is paired as before. This is the rule of
   `set_cell_edge_full` (ADR-0012, #973) and the way PowerPoint saved
   `reference/fixtures/pptx/poi/table_test2.pptx`: (1, 1) and (1, 3) with
   `gridSpan="2"` carry `a:lnR` while the covered (1, 2) and (1, 4) carry
@@ -166,10 +171,15 @@
   (`rowSpan`) or 2-D range; those follow the same rule (origin), as
   PptxGenJS 4.0.1 writes them. **Output change for existing callers:** on a
   merged range the lines previously written on covered cells (and on
-  covered neighbours) are no longer written; with `gridSpan` the right
-  edge used to be only on a covered cell, which PowerPoint ignores, so
-  that edge was not drawn. Lines already on covered cells in the input
-  are left as found. Unmerged cells are unchanged. `set_borders` is
+  covered neighbours) are no longer written. Edges that used to be
+  written only on covered cells, which PowerPoint ignores, and so were
+  not drawn, are now drawn: the right edge of a `gridSpan` range, the
+  bottom edge of a `rowSpan` range, and the right and bottom edges of a
+  2-D range. On an unmerged cell the own line is unchanged; its paired
+  line on a merged neighbour moves from the covered cell to the
+  neighbour's origin, or is not written when that range runs past the
+  edge. Lines already on covered cells in the input are left as found.
+  `set_borders` is
   unchanged (it writes every edge of every cell).
 
 - **Post-acceptance note (G2, table creation — the §1 "creating tables"
