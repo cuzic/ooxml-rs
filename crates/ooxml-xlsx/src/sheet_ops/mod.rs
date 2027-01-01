@@ -32,6 +32,8 @@ mod delete_prefilter_tests;
 mod select_tab_tests;
 #[cfg(test)]
 mod copy_sheet_tests;
+#[cfg(test)]
+mod drop_emptied_rows_tests;
 
 /// The one sheet-prefix quoting rule (ADR-0009 §6 "Quoting"), shared by
 /// every writer of `Sheet!` prefixes (issue #112).

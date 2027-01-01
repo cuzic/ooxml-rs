@@ -3,6 +3,8 @@
 共通の規則は docs/tasks/du-common.md。du1–du3（plan v1・JS モデル・入口）の上に足す。plan・正規化・互換表・e2e・ADR note の 5 か所に同じ形で足すこと。
 
 ## スコープ
+- 表だけの新しい本文は、upstream と同じく表から始まる（先頭の空段落は無い。owner 決定 2027-01-01、2026-12-31 の決定を置き換える）。
+  末尾の空段落は G3 の規則のまま。
 - upstream `src/file/table/` の M1 契約: width（`WidthType` の dxa/pct/auto/nil）、columnWidths、layout、borders、
   margins、alignment、indent、rows（height と `HeightRule`、tableHeader、cantSplit）、cells（width、columnSpan、rowSpan →
   vMerge の展開、shading、verticalAlign、margins、borders、children）。セルの中の表（入れ子）も。

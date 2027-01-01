@@ -1,18 +1,23 @@
 // Types for the M1 contract (docxjs-option-contracts.mjs). Options outside it are refused at run time.
 export const HeadingLevel: Readonly<Record<'HEADING_1' | 'HEADING_2' | 'HEADING_3' | 'HEADING_4' | 'HEADING_5' | 'HEADING_6' | 'TITLE', string>>;
+export const LevelFormat: Readonly<Record<string, string>>;
 export const AlignmentType: Readonly<Record<string, string>>;
 export const UnderlineType: Readonly<Record<string, string>>;
 export const LineRuleType: Readonly<Record<string, string>>;
 export const HighlightColor: Readonly<Record<string, string>>;
 export const PageOrientation: Readonly<{ PORTRAIT: 'portrait'; LANDSCAPE: 'landscape' }>;
 export const SectionType: Readonly<Record<string, string>>;
+export const BorderStyle: Readonly<Record<string, string>>;
+export const ShadingType: Readonly<Record<string, string>>;
+export const TabStopType: Readonly<Record<'LEFT' | 'RIGHT' | 'CENTER' | 'BAR' | 'CLEAR' | 'DECIMAL' | 'END' | 'NUM' | 'START', string>>;
+export const TabStopPosition: Readonly<{ MAX: 9026 }>;
 export function convertInchesToTwip(inches: number): number;
 export function convertMillimetersToTwip(millimeters: number): number;
 
 export type Measure = number | `${number}` | `${number}${'mm' | 'cm' | 'in' | 'pt' | 'pc' | 'pi'}`;
 
 export class DocxJSCompatError extends Error {
-  code: 'UNSUPPORTED_OPTION' | 'INVALID_VALUE';
+  code: 'UNSUPPORTED_OPTION' | 'INVALID_VALUE' | 'UNKNOWN_NUMBERING';
   api: string;
   option: string;
   value: unknown;
@@ -20,6 +25,8 @@ export class DocxJSCompatError extends Error {
 /** A refusal raised by the Rust side, with ooxml-docx-wasm's `{ code, path, message }`. */
 export interface BuildError extends Error { code: string; path: string; message: string }
 
+export interface IBorderOptions { style: string; color?: string; size?: number; space?: number }
+export interface IShadingOptions { fill?: string; color?: string; type?: string }
 export interface ITextRunOptions {
   text?: string;
   children?: (string | Tab)[];
@@ -32,14 +39,40 @@ export interface ITextRunOptions {
   size?: Measure;
   font?: string | { ascii?: string; hAnsi?: string; eastAsia?: string; cs?: string };
   highlight?: string;
+  allCaps?: boolean;
+  smallCaps?: boolean;
+  doubleStrike?: boolean;
+  characterSpacing?: Measure;
+  kern?: Measure;
+  language?: { value?: string; eastAsia?: string; bidirectional?: string };
+  border?: IBorderOptions;
+  shading?: IShadingOptions;
+  superScript?: boolean;
+  subScript?: boolean;
+  sizeComplexScript?: boolean | Measure;
 }
 export class TextRun { private readonly _brandTextRun: never; constructor(options: string | ITextRunOptions); }
 export class Tab { private readonly _brandTab: never; constructor(); }
 export class PageBreak { private readonly _brandPageBreak: never; constructor(); }
 
+export interface IExternalHyperlinkOptions { children: TextRun[]; link: string }
+export interface IInternalHyperlinkOptions { children: TextRun[]; anchor: string }
+/** The hyperlink must hold exactly one TextRun with text; `tooltip` is outside the contract. */
+export class ExternalHyperlink { private readonly _brandExternalHyperlink: never; constructor(options: IExternalHyperlinkOptions); }
+export class InternalHyperlink { private readonly _brandInternalHyperlink: never; constructor(options: IInternalHyperlinkOptions); }
+export interface IBookmarkOptions { id: string; children: ParagraphChild[] }
+export class Bookmark { private readonly _brandBookmark: never; constructor(options: IBookmarkOptions); }
+/** Written dirty. `useRelativePosition` is outside the contract. */
+export class PageReference { private readonly _brandPageReference: never; constructor(bookmarkId: string, options?: { hyperlink?: boolean }); }
+/** Written dirty. */
+export class SequentialIdentifier { private readonly _brandSequentialIdentifier: never; constructor(identifier: string); }
+export type ParagraphChild = TextRun | PageBreak | ExternalHyperlink | InternalHyperlink | Bookmark | PageReference | SequentialIdentifier;
+
 export interface IParagraphOptions {
+  numbering?: { reference: string; level: number; instance?: number; restart?: boolean; custom?: boolean };
+  bullet?: { level: number };
   text?: string;
-  children?: (TextRun | PageBreak)[];
+  children?: ParagraphChild[];
   heading?: string;
   style?: string;
   alignment?: string;
@@ -48,10 +81,54 @@ export interface IParagraphOptions {
   keepNext?: boolean;
   keepLines?: boolean;
   pageBreakBefore?: boolean;
+  border?: Partial<Record<'top' | 'bottom' | 'left' | 'right' | 'between', IBorderOptions>>;
+  shading?: IShadingOptions;
+  tabStops?: { type: string; position: Measure; leader?: string }[];
+  leftTabStop?: Measure;
+  rightTabStop?: Measure;
+  outlineLevel?: number;
+  widowControl?: boolean;
+  bidirectional?: boolean;
+  thematicBreak?: boolean;
 }
 export class Paragraph { private readonly _brandParagraph: never; constructor(options: string | IParagraphOptions); }
 
+export interface ILevelOptions {
+  level: number;
+  format?: string;
+  text?: string;
+  start?: number;
+  alignment?: string;
+  style?: {
+    paragraph?: Pick<IParagraphOptions, 'alignment' | 'spacing' | 'indent' | 'keepNext' | 'keepLines' | 'pageBreakBefore'>;
+    run?: Omit<ITextRunOptions, 'text' | 'children' | 'break'>;
+  };
+}
+
+type StyleRun = Omit<ITextRunOptions, 'text' | 'children' | 'break'>;
+type StyleParagraph = Omit<IParagraphOptions, 'text' | 'children' | 'heading' | 'style' | 'numbering' | 'bullet'>;
+interface CharacterStyle {
+  name?: string;
+  basedOn?: string;
+  next?: string;
+  link?: string;
+  quickFormat?: boolean;
+  run?: StyleRun;
+}
+interface ParagraphStyle extends CharacterStyle { paragraph?: StyleParagraph }
+export interface IStylesOptions {
+  default?: { document?: { run?: StyleRun; paragraph?: StyleParagraph } }
+    & Partial<Record<'title' | 'heading1' | 'heading2' | 'heading3' | 'heading4' | 'heading5' | 'heading6'
+      | 'strong' | 'listParagraph' | 'caption' | 'bibliography' | 'footnoteText' | 'endnoteText', ParagraphStyle>>
+    & Partial<Record<'hyperlink' | 'footnoteReference' | 'endnoteReference' | 'footnoteTextChar'
+      | 'endnoteTextChar' | 'lineNumber', CharacterStyle>>;
+  paragraphStyles?: (ParagraphStyle & { id: string })[];
+  characterStyles?: (CharacterStyle & { id: string })[];
+}
+
 export interface IDocumentOptions {
+  styles?: IStylesOptions;
+  numbering?: { config: readonly { reference: string; levels: readonly ILevelOptions[] }[] };
   sections: {
     properties?: {
       page?: {
@@ -61,8 +138,9 @@ export interface IDocumentOptions {
       type?: string;
       titlePage?: boolean;
     };
-    children: (Paragraph | Table)[];
+    children: (Paragraph | Table | TableOfContents)[];
   }[];
+  features?: { updateFields?: boolean };
   title?: string;
   subject?: string;
   creator?: string;
@@ -92,8 +170,6 @@ export const TableLayoutType: Readonly<{ AUTOFIT: 'autofit'; FIXED: 'fixed' }>;
 export const HeightRule: Readonly<{ AUTO: 'auto'; ATLEAST: 'atLeast'; EXACT: 'exact' }>;
 export const VerticalAlignTable: Readonly<{ TOP: 'top'; CENTER: 'center'; BOTTOM: 'bottom' }>;
 export const VerticalAlign: typeof VerticalAlignTable & Readonly<{ BOTH: 'both' }>;
-export const BorderStyle: Readonly<Record<string, string>>;
-export const ShadingType: Readonly<Record<string, string>>;
 export interface ITableWidthProperties { type?: string; size: Measure | `${number}%` }
 export interface IBorderOptions { style: string; size?: number; space?: number; color?: string }
 type Sides<K extends string, V> = Partial<Record<'top' | 'bottom' | 'left' | 'right' | K, V>>;
@@ -127,3 +203,35 @@ export interface ITableOptions {
 export class TableCell { private readonly _brandCell: never; constructor(options: ITableCellOptions); }
 export class TableRow { private readonly _brandRow: never; constructor(options: ITableRowOptions); }
 export class Table { private readonly _brandTable: never; constructor(options: ITableOptions); }
+
+export const LeaderType: Readonly<{ DOT: 'dot'; HYPHEN: 'hyphen'; MIDDLE_DOT: 'middleDot'; NONE: 'none'; UNDERSCORE: 'underscore' }>;
+export class StyleLevel {
+  readonly styleName: string;
+  readonly level: number;
+  constructor(styleName: string, level: number);
+}
+export interface ITableOfContentsOptions {
+  captionLabel?: string;
+  entriesFromBookmark?: string;
+  captionLabelIncludingNumbers?: string;
+  sequenceAndPageNumbersSeparator?: string;
+  tcFieldIdentifier?: string;
+  hyperlink?: boolean;
+  tcFieldLevelRange?: string;
+  pageNumbersEntryLevelsRange?: string;
+  headingStyleRange?: string;
+  entryAndPageNumberSeparator?: string;
+  seqFieldIdentifierForPrefix?: string;
+  stylesWithLevels?: readonly StyleLevel[];
+  useAppliedParagraphOutlineLevel?: boolean;
+  preserveTabInEntries?: boolean;
+  preserveNewLineInEntries?: boolean;
+  hideTabAndPageNumbersInWebView?: boolean;
+  beginDirty?: boolean;
+  tabLeader?: (typeof LeaderType)[keyof typeof LeaderType];
+  cachedEntries?: readonly { title: string; level: number; page?: number; href?: string }[];
+}
+export class TableOfContents {
+  private readonly _brandTableOfContents: never;
+  constructor(alias?: string, options?: ITableOfContentsOptions);
+}

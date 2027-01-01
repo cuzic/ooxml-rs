@@ -17,6 +17,10 @@ ooxml-core = { workspace = true }
 ooxml-schema = { workspace = true, features = ["wml", "dml"] }
 thiserror = { workspace = true }
 
+[features]
+# Test-only: exposes the story-walk counter of document.rs to dependent crates' tests.
+work-counter = []
+
 [dev-dependencies]
 # T5 independent read-back oracle (ADR-0004 §7). Exact version: the oracle's
 # behaviour is part of the test's meaning.

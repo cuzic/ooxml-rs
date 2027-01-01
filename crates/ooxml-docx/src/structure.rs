@@ -70,6 +70,9 @@ pub struct NewParagraph {
     pub format: ParagraphFormat,
     /// Runs in document order.
     pub runs: Vec<NewRun>,
+    /// Existing list instance and zero-based level (0 through 8), written like
+    /// [`Document::apply_list`] after the runs.
+    pub list: Option<(crate::NumId, u8)>,
 }
 
 enum Content {
@@ -139,6 +142,8 @@ pub enum BatchStep {
     Style,
     Format,
     Runs,
+    /// The list of the item (the `apply_list` call).
+    List,
 }
 
 /// A refusal of [`Document::append_paragraphs_at`]: the item and the step that refuse.
@@ -209,7 +214,13 @@ impl Document {
 
     /// Inserts a formatted paragraph with the placement and structural
     /// checks of [Self::insert_paragraph]. An empty paragraph is allowed.
+    ///
+    /// `p.list` is not written here (only [`Self::append_paragraphs_at`] numbers a paragraph):
+    /// `Some` is refused with [`Error::InvalidValue`] before any change.
     pub fn insert_paragraph_with(&mut self, place: Place, p: &NewParagraph) -> Result<ParaRef> {
+        if p.list.is_some() {
+            return Err(Error::InvalidValue { what: "list", value: "numbering is written only by append_paragraphs".into() });
+        }
         let spec = p.style.clone().map_or(ParagraphSpec::Plain, ParagraphSpec::Style);
         self.insert_paragraph_inner(place, "", &spec, Some(p))
     }
@@ -263,6 +274,8 @@ impl Document {
         }
         let limit = self.pkg.parse_options().max_depth;
         let mut plans = Vec::with_capacity(items.len());
+        let mut known_num = None;
+        let mut num_part = None;
         for (i, item) in items.iter().enumerate() {
             if let Some(id) = &item.style {
                 let style = || -> Result<()> {
@@ -292,7 +305,21 @@ impl Document {
             let runs = self.plan_new_runs(&item.runs).map_err(|e| fail(i, runs_step, e))?;
             self.check_new_content(StoryIndex::MAIN, &[b], &runs, Some(&format)).map_err(|e| fail(i, runs_step, e))?;
             let spec = item.style.clone().map_or(ParagraphSpec::Plain, ParagraphSpec::Style);
-            plans.push((spec, ParagraphPlan { format, runs }));
+            if let Some((num, level)) = item.list {
+                let mut list = || -> Result<()> {
+                    self.check_batch_list(num, level, &mut known_num, &mut num_part)?;
+                    // The position check of `apply_list`: the new paragraph lands in an open range.
+                    if self.stories[0].index.in_revision_range_at_end {
+                        return Err(Error::InsideRevision { context: crate::RunContext::Direct });
+                    }
+                    if !crate::format::wml_prefix_in_scope(self.story_root_node(StoryIndex::MAIN), &[b]) {
+                        return Err(Error::Core(ooxml_core::Error::NamespaceNotInScope(NS_W.into())));
+                    }
+                    Ok(())
+                };
+                list().map_err(|e| fail(i, BatchStep::List, e))?;
+            }
+            plans.push((spec, ParagraphPlan { format, runs }, item.list));
         }
         let part = self.main_part_name().to_owned();
         let mut write = || -> Result<()> {
@@ -301,7 +328,7 @@ impl Document {
             // follows it by item index. No alternate content and the neighbours of the first
             // insert are the neighbours of every next one, so only the first can refuse.
             let mut next = None;
-            for (spec, plan) in &plans {
+            for (spec, plan, list) in &plans {
                 let mut p = match next {
                     None => body.insert::<P>()?,
                     Some(index) => body.insert_at::<P>(index)?,
@@ -309,6 +336,9 @@ impl Document {
                 next = p.path().last().map(|i| i + 1);
                 write_paragraph_properties(&mut p, spec, None)?;
                 plan.write(&mut p)?;
+                if let Some((num, level)) = *list {
+                    crate::numbering::write_num_props(&mut p, num, Some(level))?;
+                }
             }
             Ok(())
         };
@@ -1815,4 +1845,22 @@ fn bulk_insert_walks_the_story_a_constant_number_of_times() {
     };
     assert_eq!(walks(10), (1, 1));
     assert_eq!(walks(1000), (1, 1));
+}
+
+/// dg15: numbered items need a constant number of re-indexes, like plain ones.
+#[test]
+fn bulk_numbered_insert_walks_the_story_a_constant_number_of_times() {
+    use crate::document::REINDEXES;
+    let walks = |n: usize| {
+        let mut doc = Document::from_bytes(crate::test_package::docx("<w:p/>", None)).unwrap();
+        let level = crate::LevelSpec { level: 0, format: crate::NumberFormat::Decimal, text: "%1.".into(), start: None, alignment: None, suffix: None, is_legal: false, paragraph: Default::default(), run: Default::default() };
+        let abs = doc.add_abstract_numbering(&[level]).unwrap();
+        let num = doc.add_numbering_instance(abs, &[]).unwrap();
+        let items: Vec<NewParagraph> = (0..n).map(|_| NewParagraph { list: Some((num, 0)), ..Default::default() }).collect();
+        let before = REINDEXES.with(|c| c.get());
+        doc.append_paragraphs_at(&items).unwrap();
+        REINDEXES.with(|c| c.get()) - before
+    };
+    assert_eq!(walks(10), 1);
+    assert_eq!(walks(1000), 1);
 }

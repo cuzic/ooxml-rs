@@ -64,7 +64,7 @@ const MAX_COLS: u32 = 1 << 14;
 /// generator stay in the first rows, and the cost of 2^20 entries per op is
 /// what bounded the case count in a debug build). A position past the window
 /// of a touched axis panics instead of answering.
-const ROW_WINDOW: u32 = 1 << 14;
+pub(crate) const ROW_WINDOW: u32 = 1 << 14;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Axis {
@@ -232,6 +232,11 @@ impl Model {
             }
         }
         self.axes.insert(key, v);
+    }
+
+    /// Does the model track the rows of `sheet` only up to `ROW_WINDOW`, with `row` past it?
+    pub(crate) fn past_row_window(&self, sheet: usize, row: i64) -> bool {
+        self.axes.contains_key(&(self.sheet_id(sheet), false)) && row >= i64::from(ROW_WINDOW)
     }
 
     fn line(&self, sheet: usize, axis: Axis, pos: u32) -> u32 {

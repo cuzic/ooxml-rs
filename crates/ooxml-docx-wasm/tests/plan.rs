@@ -180,9 +180,9 @@ fn refusals() {
     refused(&p, "InvalidPlan", "/created");
     refused(&json!({"version":1,"base":null,"created":CREATED,"sections":[]}), "InvalidPlan", "/sections");
     refused(&json!({"version":1,"base":null,"created":CREATED,"sections":[{"blocks":[]},{"blocks":[]}]}), "UnsupportedInUnit", "/sections/1");
-    refused(&with_blocks(json!([{"kind":"toc"}])), "UnsupportedInUnit", "/sections/0/blocks/0/kind");
+    refused(&with_blocks(json!([{"kind":"image"}])), "UnsupportedInUnit", "/sections/0/blocks/0/kind");
     refused(&with_blocks(json!([{"kind":"nope","inlines":[]}])), "UnsupportedInUnit", "/sections/0/blocks/0/kind");
-    refused(&with_blocks(json!([para(json!({"numbering":{"num":0,"ilvl":0}}), json!([]))])), "UnsupportedInUnit", "/sections/0/blocks/0/pPr/numbering");
+    refused(&with_blocks(json!([para(json!({"numbering":{"num":0,"ilvl":0}}), json!([]))])), "InvalidPlan", "/sections/0/blocks/0/pPr/numbering/num");
     refused(&with_blocks(json!([para(json!({"jc":"middle"}), json!([]))])), "InvalidPlan", "/sections/0/blocks/0/pPr/jc");
     refused(&with_blocks(json!([para(json!({"jc":{"left":null}}), json!([]))])), "InvalidPlan", "/sections/0/blocks/0/pPr/jc");
     refused(&with_blocks(json!([para(json!(null), json!([{"kind":"image"}]))])), "UnsupportedInUnit", "/sections/0/blocks/0/inlines/0/kind");
@@ -283,13 +283,13 @@ fn schema_accepts_null_base_and_requires_the_key() {
 #[test]
 fn later_unit_payloads_are_unsupported_not_malformed() {
     let mut p = empty();
-    p["nums"] = json!([]);
-    refused(&p, "UnsupportedInUnit", "/nums");
+    p["nums"] = json!([{"abstract":0,"startOverrides":[]}]);
+    refused(&p, "InvalidPlan", "/nums/0/abstract");
     let mut p = empty();
     p["footnotes"] = json!([]);
     refused(&p, "UnsupportedInUnit", "/footnotes");
     refused(
-        &with_blocks(json!([{"kind":"toc","rows":[{"cells":[]}]}])),
+        &with_blocks(json!([{"kind":"image","rows":[{"cells":[]}]}])),
         "UnsupportedInUnit",
         "/sections/0/blocks/0/kind",
     );
@@ -407,6 +407,273 @@ fn version_is_checked_before_unknown_fields() {
 }
 
 #[test]
+fn numbering_indices_formats_and_refusals() {
+    let mut p = with_blocks(json!([para(json!({"numbering":{"num":0,"ilvl":2}}), json!([]))]));
+    p["abstractNums"] = json!([{"ref":"a","levels":[
+        {"ilvl":2,"fmt":"upperRoman","text":"%3","start":4,"jc":"right","rPr":{"b":true}}
+    ]}]);
+    p["nums"] = json!([{"abstract":0,"startOverrides":[[2,4]]}]);
+    let bytes = make(&p);
+    assert_eq!(bytes, make(&p));
+    let xml = part(&bytes, "word/numbering.xml");
+    assert!(xml.contains("upperRoman") && xml.contains("startOverride w:val=\"4\""));
+    assert!(body(&bytes).contains("ilvl w:val=\"2\""));
+    for (pointer, value, code) in [
+        ("/abstractNums/0/ref", json!(""), "InvalidPlan"),
+        ("/abstractNums/0/levels/0/fmt", json!("bad"), "InvalidPlan"),
+        ("/abstractNums/0/levels/0/jc", json!("both"), "InvalidPlan"),
+        ("/abstractNums/0/levels/0/jc", json!("distribute"), "InvalidPlan"),
+        ("/abstractNums/0/levels/0/start", json!(-1), "ValueOutOfRange"),
+        ("/abstractNums/0/levels/0/ilvl", json!(9), "ValueOutOfRange"),
+        ("/nums/0/startOverrides/0/0", json!(1), "InvalidPlan"),
+        ("/nums/0/startOverrides/0/1", json!(2147483648_i64), "ValueOutOfRange"),
+        ("/sections/0/blocks/0/pPr/numbering/ilvl", json!(1), "InvalidPlan"),
+    ] {
+        let mut bad = p.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        refused(&bad, code, pointer);
+    }
+    let mut duplicate = p.clone();
+    duplicate["abstractNums"].as_array_mut().unwrap().push(p["abstractNums"][0].clone());
+    refused(&duplicate, "InvalidPlan", "/abstractNums/1/ref");
+    let mut highlighted = p.clone();
+    highlighted["abstractNums"][0]["levels"][0]["rPr"]["highlight"] = json!("yellow");
+    refused(&highlighted, "UnsupportedInUnit", "/abstractNums/0/levels/0/rPr/highlight");
+    p["abstractNums"][0]["levels"][0]["pPr"] = json!({"numbering":{"num":0,"ilvl":2}});
+    refused(&p, "UnsupportedInUnit", "/abstractNums/0/levels/0/pPr/numbering");
+}
+
+#[test]
+fn style_plan_resolves_forward_links_and_preserves_default_marks() {
+    let mut p = empty();
+    p["styles"] = json!({
+        "docDefaults":{"rPr":{"sz":30},"pPr":{"keepNext":true}},
+        "replace":[{"id":"Normal","type":"paragraph","name":"Body"},
+                   {"id":"DefaultParagraphFont","type":"character","name":"Base font"}],
+        "remove":["TOC1"],
+        "add":[{"id":"Entry","type":"paragraph","name":"TOC 1","link":"Char","basedOn":"Normal"},
+               {"id":"Char","type":"character","name":"Glyph","link":"Entry"}]
+    });
+    let bytes = make(&p);
+    assert_eq!(bytes, make(&p));
+    let xml = part(&bytes, "word/styles.xml");
+    assert!(xml.contains("w:sz w:val=\"30\""));
+    assert!(xml.contains("w:keepNext"));
+    assert!(!xml.contains("w:styleId=\"TOC1\""));
+    for id in ["Entry", "Char"] {
+        assert!(xml.contains(&format!("w:link w:val=\"{id}\"")));
+    }
+    for id in ["Normal", "DefaultParagraphFont", "TableNormal"] {
+        let tag = xml.split("<w:style ").find(|s| s.starts_with("w:type") && s.split('>').next().unwrap().contains(id)).unwrap();
+        assert!(tag.split('>').next().unwrap().contains("w:default="));
+    }
+}
+
+#[test]
+fn invalid_style_operations_return_no_bytes_and_load_is_gated() {
+    let base = make(&empty());
+    let before = base.clone();
+    for (styles, code, path) in [
+        (json!({"remove":["Normal"]}), "InvalidPlan", "/styles/remove/0"),
+        (json!({"remove":["TOC1"]}), "InvalidPlan", "/styles/remove/0"),
+        (json!({"remove":["TOC1","TOC1"],"add":[{"id":"E","name":"toc 1","type":"paragraph"}]}), "InvalidPlan", "/styles/remove/1"),
+        (json!({"add":[{"id":"A","name":"normal","type":"paragraph"}]}), "DUPLICATE_STYLE_NAME", "/styles/add/0/name"),
+        (json!({"add":[{"id":"A","name":"A","type":"paragraph","basedOn":"Missing"}]}), "UnknownStyle", "/styles/add/0"),
+        (json!({"docDefaults":{"rPr":{"color":"xxx"}}}), "InvalidPlan", "/styles/docDefaults/rPr/color"),
+        (json!({"add":[{"id":"A","name":"A","type":"paragraph"},{"id":"A","name":"B","type":"paragraph"}]}), "InvalidPlan", "/styles/add/1/id"),
+    ] {
+        let mut p = empty();
+        p["styles"] = styles;
+        let e = build(None, &p.to_string()).expect_err("blank refusal");
+        assert_eq!((e.code, e.path.as_str()), (code, path));
+        p["base"] = json!({"sha256": inspect(&base).unwrap().sha256});
+        let e = build(Some(&base), &p.to_string()).expect_err("loaded refusal");
+        assert_eq!((e.code, e.path.as_str()), ("UnsupportedInUnit", "/styles"));
+        assert_eq!(before, base);
+    }
+}
+
+#[test]
+fn du4_run_and_paragraph_formats_reach_the_xml() {
+    let r_pr = json!({
+        "b":true,"bCs":true,"i":false,"iCs":false,"caps":true,"smallCaps":false,"dstrike":true,"spacing":-20,"kern":16,"szCs":28,"sz":24,"vertAlign":"superscript",
+        "lang":{"val":"en-US","eastAsia":"ja-JP","bidi":"ar-SA"},
+        "bdr":{"val":"single","sz":4,"space":1,"color":"00ff00"},
+        "shd":{"val":"pct25","color":"auto","fill":"ffff00"},
+        "font":{"ascii":"A","hAnsi":"B","eastAsia":"C","cs":"D"},
+    });
+    let p_pr = json!({
+        "widowControl":false,"bidi":true,"outlineLvl":2,
+        "pBdr":{"top":{"val":"double","sz":6,"space":2,"color":"ff0000"},"bottom":{"val":"single"},"between":{"val":"dotted","sz":2}},
+        "shd":{"val":"solid","fill":"cccccc"},
+        "tabs":[{"val":"right","pos":9026,"leader":"dot"},{"val":"clear","pos":-720},{"val":"decimal","pos":100,"leader":"none"}],
+    });
+    let xml = body(&make(&with_blocks(json!([para(p_pr, json!([run("x", r_pr)]))]))));
+    for needle in [
+        "<w:b/>", "<w:bCs/>", r#"<w:i w:val="0"/>"#, r#"<w:iCs w:val="0"/>"#,
+        "<w:caps/>", r#"<w:smallCaps w:val="0"/>"#, "<w:dstrike/>", r#"<w:spacing w:val="-20"/>"#, r#"<w:kern w:val="16"/>"#,
+        r#"<w:sz w:val="24"/>"#, r#"<w:szCs w:val="28"/>"#, r#"<w:vertAlign w:val="superscript"/>"#,
+        r#"w:val="en-US""#, r#"w:eastAsia="ja-JP""#, r#"w:bidi="ar-SA""#,
+        r#"<w:bdr w:val="single" w:sz="4" w:space="1" w:color="00FF00"/>"#,
+        r#"w:val="pct25""#, r#"w:fill="FFFF00""#, r#"w:hAnsi="B""#, r#"w:cs="D""#,
+        r#"<w:widowControl w:val="0"/>"#, "<w:bidi/>", r#"<w:outlineLvl w:val="2"/>"#,
+        r#"<w:top w:val="double" w:sz="6" w:space="2" w:color="FF0000"/>"#,
+        r#"<w:bottom w:val="single" w:sz="0" w:space="0" w:color="auto"/>"#, r#"<w:between w:val="dotted" w:sz="2""#,
+        r#"w:val="solid""#, r#"w:fill="CCCCCC""#,
+        r#"<w:tab w:val="right" w:pos="9026" w:leader="dot"/>"#, r#"<w:tab w:val="clear" w:pos="-720"/>"#,
+        r#"<w:tab w:val="decimal" w:pos="100" w:leader="none"/>"#,
+    ] {
+        assert!(xml.contains(needle), "missing {needle} in {xml}");
+    }
+    // schema order inside pPr and rPr is the library's, not the plan's
+    assert!(xml.find("<w:pBdr>").unwrap() < xml.find("<w:tabs>").unwrap());
+}
+
+#[test]
+fn du4_every_enum_value_is_accepted() {
+    for v in ["single","dashDotStroked","dashed","dashSmallGap","dotDash","dotDotDash","dotted","double","doubleWave","inset","nil","none","outset",
+        "thick","thickThinLargeGap","thickThinMediumGap","thickThinSmallGap","thinThickLargeGap","thinThickMediumGap","thinThickSmallGap",
+        "thinThickThinLargeGap","thinThickThinMediumGap","thinThickThinSmallGap","threeDEmboss","threeDEngrave","triple","wave"] {
+        make(&with_blocks(json!([para(json!(null), json!([run("x", json!({"bdr":{"val":v}}))]))])));
+    }
+    for v in ["clear","diagCross","diagStripe","horzCross","horzStripe","nil","pct5","pct10","pct12","pct15","pct20","pct25","pct30","pct35","pct37",
+        "pct40","pct45","pct50","pct55","pct60","pct62","pct65","pct70","pct75","pct80","pct85","pct87","pct90","pct95","reverseDiagStripe",
+        "solid","thinDiagCross","thinDiagStripe","thinHorzCross","thinReverseDiagStripe","thinVertStripe","vertStripe"] {
+        make(&with_blocks(json!([para(json!({"shd":{"val":v}}), json!([]))])));
+    }
+    for v in ["left","right","center","bar","clear","decimal","end","num","start"] {
+        make(&with_blocks(json!([para(json!({"tabs":[{"val":v,"pos":0}]}), json!([]))])));
+    }
+    for v in ["dot","hyphen","middleDot","none","underscore"] {
+        make(&with_blocks(json!([para(json!({"tabs":[{"val":"left","pos":0,"leader":v}]}), json!([]))])));
+    }
+    make(&with_blocks(json!([para(json!(null), json!([run("x", json!({"vertAlign":"subscript"}))]))])));
+}
+
+#[test]
+fn du4_refusals_and_both_sides_of_each_range() {
+    const R: &str = "/sections/0/blocks/0/inlines/0/rPr";
+    const P: &str = "/sections/0/blocks/0/pPr";
+    let in_run = |r: Value| with_blocks(json!([para(json!(null), json!([run("x", r)]))]));
+    let in_para = |p: Value| with_blocks(json!([para(p, json!([]))]));
+    // (value that is accepted, value that is refused) per range field
+    for (field, ok, bad) in [
+        ("spacing", -31_680, -31_681), ("spacing", 31_680, 31_681), ("kern", 1, 0), ("kern", 3_276, 3_277),
+        ("szCs", 1, 0), ("szCs", 3_276, 3_277),
+    ] {
+        make(&in_run(json!({field: ok})));
+        refused(&in_run(json!({field: bad})), "ValueOutOfRange", &format!("{R}/{field}"));
+    }
+    for (key, ok, bad) in [("sz", 0, -1), ("sz", 96, 97), ("space", 0, -1), ("space", 31, 32)] {
+        make(&in_run(json!({"bdr":{"val":"single", key: ok}})));
+        refused(&in_run(json!({"bdr":{"val":"single", key: bad}})), "ValueOutOfRange", &format!("{R}/bdr/{key}"));
+        make(&in_para(json!({"pBdr":{"left":{"val":"single", key: ok}}})));
+        refused(&in_para(json!({"pBdr":{"left":{"val":"single", key: bad}}})), "ValueOutOfRange", &format!("{P}/pBdr/left/{key}"));
+    }
+    for (ok, bad) in [(0, -1), (9, 10)] {
+        make(&in_para(json!({"outlineLvl": ok})));
+        refused(&in_para(json!({"outlineLvl": bad})), "ValueOutOfRange", &format!("{P}/outlineLvl"));
+    }
+    for (ok, bad) in [(-31_680, -31_681), (31_680, 31_681)] {
+        make(&in_para(json!({"tabs":[{"val":"left","pos":ok}]})));
+        refused(&in_para(json!({"tabs":[{"val":"left","pos":bad}]})), "ValueOutOfRange", &format!("{P}/tabs/0/pos"));
+    }
+    // shape and value refusals
+    refused(&in_para(json!({"tabs":[]})), "InvalidPlan", &format!("{P}/tabs"));
+    refused(&in_para(json!({"tabs":{"val":"left","pos":0}})), "InvalidPlan", &format!("{P}/tabs"));
+    refused(&in_para(json!({"tabs":[{"val":"left"}]})), "InvalidPlan", &format!("{P}/tabs/0"));
+    refused(&in_para(json!({"tabs":[{"val":"middle","pos":0}]})), "InvalidPlan", &format!("{P}/tabs/0/val"));
+    refused(&in_para(json!({"tabs":[{"val":"left","pos":0,"leader":"dash"}]})), "InvalidPlan", &format!("{P}/tabs/0/leader"));
+    refused(&in_para(json!({"tabs":[{"val":{"a":1},"pos":0}]})), "InvalidPlan", &format!("{P}/tabs/0/val"));
+    refused(&in_para(json!({"pBdr":{}})), "InvalidPlan", &format!("{P}/pBdr"));
+    refused(&in_para(json!({"pBdr":{"bar":{"val":"single"}}})), "UnsupportedInUnit", &format!("{P}/pBdr/bar"));
+    refused(&in_para(json!({"pBdr":{"top":{"sz":4}}})), "InvalidPlan", &format!("{P}/pBdr/top"));
+    refused(&in_para(json!({"pBdr":{"top":{"val":"wavy"}}})), "InvalidPlan", &format!("{P}/pBdr/top/val"));
+    refused(&in_para(json!({"pBdr":{"top":{"val":"single","color":"red"}}})), "InvalidPlan", &format!("{P}/pBdr/top/color"));
+    refused(&in_para(json!({"shd":{"fill":"zzzzzz"}})), "InvalidPlan", &format!("{P}/shd/fill"));
+    refused(&in_para(json!({"shd":{"color":"12"}})), "InvalidPlan", &format!("{P}/shd/color"));
+    refused(&in_para(json!({"shd":{"val":"pct7"}})), "InvalidPlan", &format!("{P}/shd/val"));
+    refused(&in_para(json!({"widowControl":1})), "InvalidPlan", &format!("{P}/widowControl"));
+    refused(&in_para(json!({"bidi":"yes"})), "InvalidPlan", &format!("{P}/bidi"));
+    refused(&in_para(json!({"outlineLvl":1.5})), "InvalidPlan", &format!("{P}/outlineLvl"));
+    refused(&in_para(json!({"contextualSpacing":true})), "UnsupportedInUnit", &format!("{P}/contextualSpacing"));
+    refused(&in_para(json!({"ind":{"start":1}})), "UnsupportedInUnit", &format!("{P}/ind/start"));
+    refused(&in_run(json!({"lang":{}})), "InvalidPlan", &format!("{R}/lang"));
+    refused(&in_run(json!({"lang":{"val":""}})), "InvalidPlan", &format!("{R}/lang/val"));
+    refused(&in_run(json!({"lang":{"eastAsia":"ja JP"}})), "InvalidPlan", &format!("{R}/lang/eastAsia"));
+    refused(&in_run(json!({"lang":{"bidi":"ar_SA"}})), "InvalidPlan", &format!("{R}/lang/bidi"));
+    refused(&in_run(json!({"lang":{"x":"y"}})), "UnsupportedInUnit", &format!("{R}/lang/x"));
+    refused(&in_run(json!({"vertAlign":"baseline"})), "InvalidPlan", &format!("{R}/vertAlign"));
+    refused(&in_run(json!({"bdr":{"val":"single","color":"#ff0000"}})), "InvalidPlan", &format!("{R}/bdr/color"));
+    refused(&in_run(json!({"shd":{"fill":1}})), "InvalidPlan", &format!("{R}/shd/fill"));
+    refused(&in_run(json!({"caps":"yes"})), "InvalidPlan", &format!("{R}/caps"));
+    refused(&in_run(json!({"emphasisMark":{"type":"dot"}})), "UnsupportedInUnit", &format!("{R}/emphasisMark"));
+    refused(&in_run(json!({"kern":[1]})), "InvalidPlan", &format!("{R}/kern"));
+    // `tabs` is no longer a later-unit field, but is still not accepted in a run
+    refused(&in_run(json!({"tabs":[]})), "UnsupportedInUnit", &format!("{R}/tabs"));
+}
+
+#[test]
+fn toc_fill_and_ranges() {
+    let toc = json!({"kind":"toc","alias":"Contents","switches":{},"fill":"cached","cachedEntries":[]});
+    let mut bad = toc.clone();
+    bad["fill"] = json!("empty");
+    refused(&with_blocks(json!([bad])), "InvalidPlan", "/sections/0/blocks/0/fill");
+    for range in ["0-2","1-10","4-3","2"] {
+        let mut bad = toc.clone();
+        bad["switches"]["headingStyleRange"] = json!(range);
+        refused(&with_blocks(json!([bad])), "InvalidPlan", "/sections/0/blocks/0/switches/headingStyleRange");
+    }
+    let mut bad = toc.clone();
+    bad["cachedEntries"] = json!([{"title":"bad","level":10}]);
+    refused(&with_blocks(json!([bad])), "InvalidValue", "/sections/0/blocks/0");
+    let mut bad = toc.clone();
+    bad["beginDirty"] = json!(false);
+    refused(&with_blocks(json!([bad])), "StaleFieldRisk", "/sections/0/blocks/0");
+
+    let heading = json!({"kind":"paragraph","style":"Heading1","inlines":[run("Chapter", json!({}))]});
+    let blank = with_blocks(json!([toc, heading]));
+    let base = make(&with_blocks(json!([heading])));
+    assert!(!body(&make(&blank)).contains("_Toc"));
+    let mut load = with_blocks(json!([{"kind":"toc","alias":"","switches":{},"fill":"empty"}]));
+    load["base"] = json!({"sha256":inspect(&base).unwrap().sha256});
+    let xml = body(&build(Some(&base), &load.to_string()).unwrap());
+    assert!(xml.contains("<w:sdt>") && !xml.contains("_Toc"));
+    let before = base.clone();
+    load["sections"][0]["blocks"][0]["fill"] = json!("fromHeadings");
+    let err = build(Some(&base), &load.to_string()).unwrap_err();
+    assert_eq!((err.code, err.path.as_str()), ("InvalidPlan", "/sections/0/blocks/0/fill"));
+    assert_eq!(base, before);
+}
+
+#[test]
+fn adjacent_trailing_tocs_keep_plan_order() {
+    let toc = |alias: &str| json!({"kind":"toc","alias":alias,"switches":{},"fill":"fromHeadings"});
+    let heading = json!({"kind":"paragraph","style":"Heading1","inlines":[run("Chapter", json!({}))]});
+    let plan = with_blocks(json!([heading, toc("Alpha"), toc("Beta")]));
+    let bytes = make(&plan);
+    assert_eq!(bytes, make(&plan));
+    let xml = body(&bytes);
+    assert!(xml.find("Alpha").unwrap() < xml.find("Beta").unwrap());
+    assert_eq!(xml.matches("PAGEREF").count(), 2);
+}
+
+/// m4: entry style falls back to the id `TOC{level}` (docx `entryStyleOf`) when no style is named `toc N`.
+#[test]
+fn toc_entry_style_follows_replaced_toc_styles() {
+    let heading = json!({"kind":"paragraph","style":"Heading2","inlines":[run("Sub", json!({}))]});
+    let toc = json!({"kind":"toc","alias":"","switches":{},"fill":"fromHeadings"});
+    let mut p = with_blocks(json!([heading, toc]));
+    // TOC2 loses its `toc 2` name, so the id fallback applies.
+    p["styles"] = json!({"replace":[{"id":"TOC2","type":"paragraph","name":"TOC2","rPr":{"b":true}}]});
+    assert!(body(&make(&p)).contains("<w:pStyle w:val=\"TOC2\"/>"));
+    // TOC2 replaced by another id named `TOC 2`: the name wins.
+    p["styles"] = json!({"remove":["TOC2"],"add":[{"id":"Entry2","type":"paragraph","name":"TOC 2"}]});
+    let xml = body(&make(&p));
+    assert!(xml.contains("<w:pStyle w:val=\"Entry2\"/>") && !xml.contains("w:val=\"TOC2\""));
+}
+
+#[test]
 fn table_plan_grid_and_nested_paths() {
     let mut table = json!({"kind":"table","columnWidths":[1200,800],"rows":[
         {"header":true,"cantSplit":true,"cells":[{"span":2,"vMerge":"restart","blocks":[
@@ -445,4 +712,71 @@ fn restart_requires_matching_continuation() {
         let plan = with_blocks(json!([{"kind":"table","columnWidths":[500,500],"rows":rows}]));
         refused(&plan, "InvalidPlan", "/sections/0/blocks/0/rows/0/cells/0/vMerge");
     }
+}
+
+/// M2 of PR #940: every table, row and cell format reaches `word/document.xml`, a continuation cell
+/// included. Dropping any one mapping in `table.rs` fails one of these.
+#[test]
+fn table_formats_reach_the_xml() {
+    let bd = |style: &str, color: &str| json!({"style":style,"size":12,"space":3,"color":color});
+    let w = |n: u32| json!({"type":"dxa","size":n});
+    let cell = |merge: Value| json!({"width":w(3000),"span":1,"vMerge":merge,"shading":{"type":"solid","color":"00FF00","fill":"0000FF"},
+        "vAlign":"bottom","margins":{"top":w(11),"left":w(22),"bottom":w(33),"right":w(44)},
+        "borders":{"top":bd("dashed","112233"),"diagonalDown":bd("dotted","445566")},"blocks":[]});
+    let table = json!({"kind":"table","width":w(7000),"columnWidths":[3000,4000],"layout":"fixed","alignment":"center","indent":w(120),
+        "margins":{"top":w(1),"left":w(2),"bottom":w(3),"right":w(4)},
+        "borders":{"top":bd("double","FF0000"),"insideVertical":bd("single","00FF00")},
+        "rows":[{"height":{"value":300,"rule":"exact"},"header":true,"cantSplit":true,"cells":[cell(json!("restart")),{"span":1,"blocks":[]}]},
+                {"height":{"value":200,"rule":"atLeast"},"header":false,"cantSplit":false,"cells":[cell(json!("continue")),{"span":1,"blocks":[]}]}]});
+    let xml = body(&make(&with_blocks(json!([table]))));
+    for (token, count) in [
+        (r#"<w:tblW w:type="dxa" w:w="7000"/>"#, 1),
+        (r#"<w:jc w:val="center"/>"#, 1),
+        (r#"<w:tblInd w:type="dxa" w:w="120"/>"#, 1),
+        (r#"<w:tblLayout w:type="fixed"/>"#, 1),
+        (r#"<w:tblBorders><w:top w:val="double" w:sz="12" w:space="3" w:color="FF0000"/><w:insideV w:val="single" w:sz="12" w:space="3" w:color="00FF00"/></w:tblBorders>"#, 1),
+        (r#"<w:tblCellMar><w:top w:type="dxa" w:w="1"/><w:left w:type="dxa" w:w="2"/><w:bottom w:type="dxa" w:w="3"/><w:right w:type="dxa" w:w="4"/></w:tblCellMar>"#, 1),
+        (r#"<w:trHeight w:val="300" w:hRule="exact"/>"#, 1),
+        (r#"<w:trHeight w:val="200" w:hRule="atLeast"/>"#, 1),
+        ("<w:cantSplit/>", 1),
+        ("<w:tblHeader/>", 1),
+        (r#"<w:tcW w:type="dxa" w:w="3000"/>"#, 2),
+        (r#"<w:vAlign w:val="bottom"/>"#, 2),
+        (r#"<w:shd w:val="solid" w:color="00FF00" w:fill="0000FF"/>"#, 2),
+        (r#"<w:tcMar><w:top w:type="dxa" w:w="11"/><w:left w:type="dxa" w:w="22"/><w:bottom w:type="dxa" w:w="33"/><w:right w:type="dxa" w:w="44"/></w:tcMar>"#, 2),
+        (r#"<w:tcBorders><w:top w:val="dashed" w:sz="12" w:space="3" w:color="112233"/><w:tl2br w:val="dotted" w:sz="12" w:space="3" w:color="445566"/></w:tcBorders>"#, 2),
+        (r#"<w:vMerge w:val="restart"/>"#, 1),
+        ("<w:vMerge/>", 1),
+    ] {
+        assert_eq!(xml.matches(token).count(), count, "{token}: {xml}");
+    }
+}
+
+/// m3 of PR #940: a new body of tables alone starts with the table (upstream has no leading paragraph).
+#[test]
+fn a_table_only_body_has_no_leading_paragraph() {
+    let table = json!({"kind":"table","columnWidths":[1000],"rows":[{"header":false,"cantSplit":false,"cells":[{"span":1,"blocks":[]}]}]});
+    for blocks in [json!([table]), json!([table, table])] {
+        let xml = body(&make(&with_blocks(blocks.clone())));
+        assert!(xml.starts_with("<w:body><w:tbl>"), "{xml}");
+        assert_eq!(xml.matches("<w:tbl>").count(), blocks.as_array().unwrap().len());
+        assert!(xml.contains("</w:tbl><w:p/><w:sectPr>"), "{xml}");
+    }
+}
+
+/// m4 of PR #940: cells are filled last to first, so an earlier cell's paragraph index is still right
+/// after a later cell gained paragraphs and a nested table.
+#[test]
+fn cells_keep_their_own_content_in_order() {
+    let p = |t: &str| para(json!({}), json!([run(t, json!({}))]));
+    let inner = json!({"kind":"table","columnWidths":[500],"rows":[{"header":false,"cantSplit":false,"cells":[{"span":1,"blocks":[p("inner")]}]}]});
+    let outer = json!({"kind":"table","columnWidths":[500,500,500],"rows":[{"header":false,"cantSplit":false,"cells":[
+        {"span":1,"blocks":[p("a1"), p("a2"), inner]}, {"span":1,"blocks":[p("b1"), p("b2")]}, {"span":1,"blocks":[p("c")]}]}]});
+    let xml = body(&make(&with_blocks(json!([p("before"), outer, p("after")]))));
+    let text = |s: &str| s.split("<w:t>").skip(1).map(|t| &t[..t.find("</w:t>").unwrap()]).collect::<Vec<_>>().join(",");
+    assert_eq!(text(&xml), "before,a1,a2,inner,b1,b2,c,after");
+    // the nested table holds only its own paragraph
+    let nested = &xml[xml.rfind("<w:tbl>").unwrap()..xml.find("</w:tbl>").unwrap()];
+    assert_eq!(text(nested), "inner");
+    assert_eq!(xml.matches("<w:tc>").count(), 4, "{xml}");
 }

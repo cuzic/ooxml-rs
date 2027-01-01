@@ -535,7 +535,7 @@ impl Document {
     /// run's ruby). Paragraphs and runs keep their indices: nothing is
     /// added to or removed from the flow.
     pub(crate) fn reindex(&mut self, story: StoryIndex) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "work-counter"))]
         REINDEXES.with(|c| c.set(c.get() + 1));
         let root = self.story_root_node(story);
         let kind = self.stories[story.0].id.kind;
@@ -600,7 +600,7 @@ impl Document {
 
     /// Re-walks a story whose paragraph count changed.
     pub(crate) fn reindex_counted(&mut self, story: StoryIndex) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "work-counter"))]
         REINDEXES.with(|c| c.set(c.get() + 1));
         let root = self.story_root_node(story);
         let kind = self.stories[story.0].id.kind;
@@ -1268,8 +1268,15 @@ impl Document {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "work-counter"))]
 thread_local! {
     /// Story walks done on this thread: the work counter for the #859 linear-build tests.
     pub(crate) static REINDEXES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Story walks done on this thread (feature `work-counter`, for the wasm crate's linear-build test).
+#[cfg(feature = "work-counter")]
+#[doc(hidden)]
+pub fn reindex_count() -> usize {
+    REINDEXES.with(|c| c.get())
 }
