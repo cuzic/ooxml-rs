@@ -16,7 +16,7 @@ M2: 40 of 40 M2 slides pass.
 
 Cases compared with upstream: 346 of 356 M1 cases pass. Cases where ours refuses the call: 489 of 489 refused as expected (upstream accepts 394 of them silently). 1469 cases in all; § "Our own cases".
 
-M2 cases compared with upstream: 397 of 414 M2 cases pass. M2 cases where ours refuses the call: 197 of 197 refused as expected (upstream accepts 154 of them silently).
+M2 cases compared with upstream: 406 of 414 M2 cases pass. M2 cases where ours refuses the call: 197 of 197 refused as expected (upstream accepts 154 of them silently).
 
 ## Per module
 
@@ -163,9 +163,9 @@ M2: expected refusals 197 of 197 pass. Upstream accepts 154 of them silently, wa
 | `case_slide.background` | 21 | 21 | 21 | 0 | 0 | 8 (8) |
 | `case_slide.slideNumber` | 53 | 53 | 53 | 0 | 0 | 14 (14) |
 | `case_slide` | 18 | 17 | 17 | 0 | 0 | 6 (6) |
-| `case_m2_slide.addTable` | 198 | 0 | 0 | 197 | 188 | 56 (56) |
-| `case_m2_tableCellOptions` | 89 | 0 | 0 | 88 | 87 | 35 (35) |
-| `case_m2_tableRun` | 76 | 0 | 0 | 76 | 75 | 28 (28) |
+| `case_m2_slide.addTable` | 198 | 0 | 0 | 197 | 195 | 56 (56) |
+| `case_m2_tableCellOptions` | 89 | 0 | 0 | 88 | 88 | 35 (35) |
+| `case_m2_tableRun` | 76 | 0 | 0 | 76 | 76 | 28 (28) |
 | `case_m2_tableFill` | 44 | 0 | 0 | 44 | 44 | 16 (16) |
 | `case_m2_tableBorder` | 8 | 0 | 0 | 8 | 8 | 3 (3) |
 | `case_m2_pres.defineSlideMaster` | 38 | 0 | 0 | 36 | 36 | 14 (14) |
@@ -1074,9 +1074,9 @@ M2: expected refusals 197 of 197 pass. Upstream accepts 154 of them silently, wa
 | `case_m2_slide.addTable` | 87 | slide.addTable.fontFace = "" | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 89 | slide.addTable.bold = true | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 90 | slide.addTable.bold = false | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 93 | slide.addTable.italic = true | M2 | fail | differs (4 fields) | accepts |
+| `case_m2_slide.addTable` | 93 | slide.addTable.italic = true | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 94 | slide.addTable.italic = false | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 97 | slide.addTable.underline = true | M2 | fail | differs (4 fields) | accepts |
+| `case_m2_slide.addTable` | 97 | slide.addTable.underline = true | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 98 | slide.addTable.underline = false | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 99 | slide.addTable.underline = {"style":"sng"} | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 100 | slide.addTable.underline = {"style":"dbl"} | M2 | pass |  | accepts |
@@ -1090,11 +1090,11 @@ M2: expected refusals 197 of 197 pass. Upstream accepts 154 of them silently, wa
 | `case_m2_slide.addTable` | 111 | slide.addTable.color = "accent6" | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 112 | slide.addTable.color = "tx1" | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 113 | slide.addTable.color = "bg2" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 118 | slide.addTable.hyperlink = {"url":"https://example.com/"} | M2 | fail | differs (8 fields) | accepts |
-| `case_m2_slide.addTable` | 119 | slide.addTable.hyperlink = {"url":"https://example.com/","tooltip":"Tip <&>"} | M2 | fail | differs (8 fields) | accepts |
-| `case_m2_slide.addTable` | 120 | slide.addTable.hyperlink = {"url":"https://example.com/?a=1&b=2"} | M2 | fail | differs (8 fields) | accepts |
-| `case_m2_slide.addTable` | 121 | slide.addTable.hyperlink = {"slide":1} | M2 | fail | differs (8 fields) | accepts |
-| `case_m2_slide.addTable` | 122 | slide.addTable.hyperlink = {"slide":2,"tooltip":""} | M2 | fail | differs (8 fields) | accepts |
+| `case_m2_slide.addTable` | 118 | slide.addTable.hyperlink = {"url":"https://example.com/"} | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 119 | slide.addTable.hyperlink = {"url":"https://example.com/","tooltip":"Tip <&>"} | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 120 | slide.addTable.hyperlink = {"url":"https://example.com/?a=1&b=2"} | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 121 | slide.addTable.hyperlink = {"slide":1} | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 122 | slide.addTable.hyperlink = {"slide":2,"tooltip":""} | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 128 | slide.addTable.margin = 0 | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 129 | slide.addTable.margin = 0.5 | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 130 | slide.addTable.margin = 0.99 | M2 | pass |  | accepts |
@@ -1199,7 +1199,7 @@ M2: expected refusals 197 of 197 pass. Upstream accepts 154 of them silently, wa
 | `case_m2_tableCellOptions` | 19 | tableCellOptions.bold = false | M2 | pass |  | accepts |
 | `case_m2_tableCellOptions` | 22 | tableCellOptions.italic = true | M2 | pass |  | accepts |
 | `case_m2_tableCellOptions` | 23 | tableCellOptions.italic = false | M2 | pass |  | accepts |
-| `case_m2_tableCellOptions` | 26 | tableCellOptions.underline = true | M2 | fail | differs (1 fields) | accepts |
+| `case_m2_tableCellOptions` | 26 | tableCellOptions.underline = true | M2 | pass |  | accepts |
 | `case_m2_tableCellOptions` | 27 | tableCellOptions.underline = false | M2 | pass |  | accepts |
 | `case_m2_tableCellOptions` | 28 | tableCellOptions.underline = {"style":"sng"} | M2 | pass |  | accepts |
 | `case_m2_tableCellOptions` | 29 | tableCellOptions.underline = {"style":"dbl"} | M2 | pass |  | accepts |
@@ -1288,7 +1288,7 @@ M2: expected refusals 197 of 197 pass. Upstream accepts 154 of them silently, wa
 | `case_m2_tableRun` | 19 | tableRun.bold = false | M2 | pass |  | accepts |
 | `case_m2_tableRun` | 22 | tableRun.italic = true | M2 | pass |  | accepts |
 | `case_m2_tableRun` | 23 | tableRun.italic = false | M2 | pass |  | accepts |
-| `case_m2_tableRun` | 26 | tableRun.underline = true | M2 | fail | differs (3 fields) | accepts |
+| `case_m2_tableRun` | 26 | tableRun.underline = true | M2 | pass |  | accepts |
 | `case_m2_tableRun` | 27 | tableRun.underline = false | M2 | pass |  | accepts |
 | `case_m2_tableRun` | 28 | tableRun.underline = {"style":"sng"} | M2 | pass |  | accepts |
 | `case_m2_tableRun` | 29 | tableRun.underline = {"style":"dbl"} | M2 | pass |  | accepts |
@@ -1719,49 +1719,6 @@ M2: expected refusals 197 of 197 pass. Upstream accepts 154 of them silently, wa
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.indent: null != 0`
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.bullet: null != {"type":"none"}`
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara.sz: null != 1200`
-
-#### case_m2_slide.addTable 93: slide.addTable.italic = true
-
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.i: null != true` (4×)
-
-#### case_m2_slide.addTable 97: slide.addTable.underline = true
-
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.u: null != "sng"` (4×)
-
-#### case_m2_slide.addTable 118: slide.addTable.hyperlink = {"url":"https://example.com/"}
-
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.u: null != "sng"` (4×)
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.link: null != {"target":{"url":"https://example.com/"},"tooltip":null,"action":null}` (4×)
-
-#### case_m2_slide.addTable 119: slide.addTable.hyperlink = {"url":"https://example.com/","tooltip":"Tip <&>"}
-
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.u: null != "sng"` (4×)
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.link: null != {"target":{"url":"https://example.com/"},"tooltip":"Tip <&>","action":null}` (4×)
-
-#### case_m2_slide.addTable 120: slide.addTable.hyperlink = {"url":"https://example.com/?a=1&b=2"}
-
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.u: null != "sng"` (4×)
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.link: null != {"target":{"url":"https://example.com/?a=1&b=2"},"tooltip":null,"action":null}` (4×)
-
-#### case_m2_slide.addTable 121: slide.addTable.hyperlink = {"slide":1}
-
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.u: null != "sng"` (4×)
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.link: null != {"target":{"part":"slide1.xml"},"tooltip":null,"action":"ppaction://hlinksldjump"}` (4×)
-
-#### case_m2_slide.addTable 122: slide.addTable.hyperlink = {"slide":2,"tooltip":""}
-
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.u: null != "sng"` (4×)
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.link: null != {"target":{"part":"slide2.xml"},"tooltip":"","action":"ppaction://hlinksldjump"}` (4×)
-
-#### case_m2_tableCellOptions 26: tableCellOptions.underline = true
-
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.u: null != "sng"`
-
-#### case_m2_tableRun 26: tableRun.underline = true
-
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs: 1 items != 2 items`
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.text: "underline: true next" != "underline: true"`
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.u: null != "sng"`
 
 #### case_m2_pres.defineSlideMaster.placeholder 7: pres.defineSlideMaster.placeholder.type = "pic"
 
