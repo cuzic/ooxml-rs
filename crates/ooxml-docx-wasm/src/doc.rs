@@ -778,12 +778,14 @@ fn note_batchable(items: &[Item]) -> bool {
         return false;
     }
     let total = items.iter().filter(|i| matches!(i, Item::Run(..))).count();
-    let (mut runs, mut last) = (0, None);
+    let (mut runs, mut last, mut prev) = (0, None, None::<&docx::NewRun>);
     for item in items {
         match item {
-            Item::Run(..) => runs += 1,
+            Item::Run(r, _) => (runs, prev) = (runs + 1, Some(r)),
             _ if runs == 0 => return false,
             _ if runs < total && last == Some(runs) => return false,
+            // `After` refuses a run that is not text only (page and column breaks, M1 of PR #993).
+            _ if runs < total && !prev.is_some_and(|r| r.pieces.iter().all(|p| matches!(p, docx::RunPiece::Text(_) | docx::RunPiece::Tab | docx::RunPiece::Break(docx::BreakKind::Line)))) => return false,
             _ => last = Some(runs),
         }
     }
@@ -1762,7 +1764,14 @@ mod tests {
             let key = i.to_string();
             let refs = json!([{"kind": if endnote { "endnoteRef" } else { "footnoteRef" }, "key": key}]);
             (if endnote { &mut endnotes } else { &mut footnotes }).push(json!({"key":key,"blocks":[{"kind":"paragraph","inlines":[run(i)]}, {"kind":"paragraph","style":"Heading1","inlines":[run(i + 1)]}]}));
-            let inlines: Vec<Value> = shape.iter().enumerate().flat_map(|(j, s)| if *s == "#" { refs.as_array().unwrap().clone() } else { vec![run(j)] }).collect();
+            let inlines: Vec<Value> = shape.iter().enumerate().flat_map(|(j, s)| match *s {
+                "#" => refs.as_array().unwrap().clone(),
+                "pb" => vec![json!({"kind":"break","type":"page"})],
+                "cb" => vec![json!({"kind":"break","type":"column"})],
+                "tab" => vec![json!({"kind":"tab"})],
+                "lb" => vec![json!({"kind":"break","type":"line"})],
+                _ => vec![run(j)],
+            }).collect();
             json!({"kind":"paragraph","inlines":inlines})
         }).collect();
         let mut p: Value = serde_json::from_str(&plan(Value::Array(paragraphs))).unwrap();
@@ -1778,7 +1787,7 @@ mod tests {
     /// rest (first in the paragraph, two after one run); both write the same bytes and refuse at the same path.
     #[test]
     fn notes_batch_matches_one_by_one() {
-        for shape in [&["r", "#"][..], &["r", "#", "r"], &["r", "r", "#", "r", "#", "r"], &["r", "#", "#"], &["#", "r"], &["r", "#", "#", "r"], &["r", "#", "r", "#"]] {
+        for shape in [&["r", "#"][..], &["r", "#", "r"], &["r", "r", "#", "r", "#", "r"], &["r", "#", "#"], &["#", "r"], &["r", "#", "#", "r"], &["r", "#", "r", "#"], &["r", "pb", "#", "r"], &["r", "cb", "#", "r"], &["r", "tab", "#", "r"], &["r", "lb", "#", "r"], &["pb", "#", "r"], &["r", "pb", "#"], &["r", "pb", "r", "#", "r"]] {
             for bad in [Value::Null, json!("NoSuchStyle")] {
                 let text = noted_plan(7, shape, bad);
                 match (build_with(None, &text, &[], true), build_with(None, &text, &[], false)) {

@@ -195,6 +195,7 @@ export class Document {
  */
 type Prettify = false | '';
 type Overrides = readonly [];
+/** When a plan has several problems, which refusal is reported is not specified. */
 export const Packer: {
   toBuffer(doc: Document, prettify?: Prettify, overrides?: Overrides): Promise<Uint8Array>;
   toBlob(doc: Document, prettify?: Prettify, overrides?: Overrides): Promise<Blob>;

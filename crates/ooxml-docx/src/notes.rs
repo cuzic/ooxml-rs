@@ -1,6 +1,6 @@
 //! Atomic insertion of footnotes and endnotes (ADR-0015 §4).
 
-use std::{collections::BTreeSet, fmt::NumBuffer};
+use std::{collections::{BTreeSet, HashSet}, fmt::NumBuffer};
 
 use ooxml_core::value::parse_i32;
 use ooxml_core::{
@@ -367,10 +367,11 @@ impl Document {
             return Ok(Vec::new());
         }
         let mut jobs: Vec<NoteJob<'_>> = Vec::with_capacity(inputs.len());
+        let mut seen = HashSet::new();
         for (i, (at, input, endnote)) in inputs.into_iter().enumerate() {
             *cur = i;
             let job = self.prepare_note(at, input, endnote)?;
-            if job.after.is_some() && jobs.iter().any(|j| j.para == job.para && j.after == job.after) {
+            if job.after.is_some() && !seen.insert((job.para, job.after)) {
                 return Err(Error::InvalidValue { what: "note position", value: "two notes after the same run".into() });
             }
             jobs.push(job);

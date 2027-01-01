@@ -790,7 +790,7 @@ before the notes); each refusal is still byte-neutral. Measured (release, Rust `
 note each, main and PR alternated three times): 1,600 notes 7.8 to 8.2 s before, 0.14 s after; 5,000 notes more than
 115 s before, 0.83 s after; 10,000 notes 2.8 s after. Not yet linear: each item still runs the structure check of
 its paragraph (`revisions::check_path` scans the siblings of every ancestor, here the body), so the time is
-near-linear with a small quadratic term. The body with a table (du7) is the separate limit of #945.
+near-linear with a small quadratic term (the duplicate-`After` check is a hash set, linear). The wasm classifier sends a reference after a run that is not text, tab or line break only (a page or column break, which `After` refuses with `RunNotTextOnly`) to the loop (PR #993 M1). The body with a table (du7) is the separate limit of #945.
 
 ### M1 unit du3 (entry, `Packer`, Wasm, e2e)
 
