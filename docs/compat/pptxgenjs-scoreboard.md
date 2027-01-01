@@ -9,7 +9,7 @@ refused nothing and the dumps are equal. A slide is M1 when every API and option
 
 M1: 10 of 10 M1 slides pass. All slides: 10 of 81 pass.
 
-Cases compared with upstream: 341 of 352 M1 cases pass. Cases where ours refuses the call: 475 of 475 refused as expected (upstream accepts 382 of them silently). 833 cases in all; § "Our own cases".
+Cases compared with upstream: 343 of 354 M1 cases pass. Cases where ours refuses the call: 489 of 489 refused as expected (upstream accepts 394 of them silently). 850 cases in all; § "Our own cases".
 
 ## Per module
 
@@ -38,8 +38,8 @@ Milestone `—` means the slide uses something outside the contract (listed).
 | `demo_text` | 4 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.outline | `slide.addText.glow`, `slide.addText.outline` |
 | `demo_text` | 5 | M1 | pass |  |  |
 | `demo_text` | 6 | M1 | pass |  |  |
-| `demo_shape` | 1 | — | fail | refused: UNSUPPORTED_OPTION at slide.addShape.line.type | `fill.type`, `line.type`, `slide.addShape.angleRange`, `slide.addShape.lineHead`, `slide.addShape.lineSize`, `slide.addShape.points`, `slide.addShape.shapeName` |
-| `demo_shape` | 2 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.fill.type | `fill.alpha`, `fill.type`, `line.size`, `line.transparency`, `slide.addText.angleRange`, `slide.addText.points` |
+| `demo_shape` | 1 | — | fail | refused: UNSUPPORTED_OPTION at slide.addShape.line.type | `line.type`, `slide.addShape.angleRange`, `slide.addShape.lineHead`, `slide.addShape.lineSize`, `slide.addShape.points`, `slide.addShape.shapeName` |
+| `demo_shape` | 2 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.points | `fill.alpha`, `line.size`, `line.transparency`, `slide.addText.angleRange`, `slide.addText.points` |
 | `demo_image` | 1 | M1 | pass |  |  |
 | `demo_image` | 2 | M1 | pass |  |  |
 | `demo_image` | 3 | M1 | pass |  |  |
@@ -125,18 +125,18 @@ do not. Each deck runs like a demo module, with the M1 setup. A case that expect
 that one call with the expected code and option (nothing is compared); the Upstream column shows what PptxGenJS
 4.0.1 did with the same call.
 
-Expected refusals: 475 of 475 pass. Upstream accepts 382 of them silently, warns on 57, throws on 11 and fails to write 25.
+Expected refusals: 489 of 489 pass. Upstream accepts 394 of them silently, warns on 59, throws on 11 and fails to write 25.
 
 | Deck | Cases | M1 cases | Pass (M1) | Expected refusals (pass) |
 | --- | --- | --- | --- | --- |
-| `case_slide.addText` | 156 | 154 | 154 | 113 (113) |
+| `case_slide.addText` | 159 | 157 | 157 | 116 (116) |
 | `case_defect_1` | 1 | 1 | 0 | 0 (0) |
 | `case_defect_2` | 1 | 1 | 0 | 0 (0) |
-| `case_slide.addShape` | 48 | 46 | 46 | 35 (35) |
+| `case_slide.addShape` | 51 | 49 | 49 | 38 (38) |
 | `case_defect_3` | 1 | 1 | 0 | 0 (0) |
 | `case_runOptions` | 92 | 92 | 92 | 67 (67) |
 | `case_defect_4` | 1 | 1 | 0 | 0 (0) |
-| `case_fill` | 12 | 12 | 12 | 9 (9) |
+| `case_fill` | 22 | 22 | 22 | 17 (17) |
 | `case_line` | 14 | 14 | 14 | 9 (9) |
 | `case_shadow` | 75 | 75 | 75 | 57 (57) |
 | `case_defect_5` | 1 | 1 | 0 | 0 (0) |
@@ -187,7 +187,7 @@ Expected refusals: 475 of 475 pass. Upstream accepts 382 of them silently, warns
 | `case_pres_refused` | 16 | 15 | 15 | 16 (16) |
 | `case_pres.addSection` | 13 | 13 | 13 | 7 (7) |
 | `case_defect_sections` | 1 | 1 | 0 | 0 (0) |
-| `case_combinations` | 23 | 23 | 23 | 0 (0) |
+| `case_combinations` | 24 | 23 | 23 | 0 (0) |
 
 ### Per case
 
@@ -199,43 +199,43 @@ Expected refusals: 475 of 475 pass. Upstream accepts 382 of them silently, warns
 | `case_slide.addText` | 12 | slide.addText.h | M1 | pass |  | accepts |
 | `case_slide.addText` | 15 | slide.addText.objectName | M1 | pass |  | accepts |
 | `case_slide.addText` | 17 | slide.addText.fill | M1 | pass |  | accepts |
-| `case_slide.addText` | 21 | slide.addText.rotate | M1 | pass |  | accepts |
-| `case_slide.addText` | 25 | slide.addText.flipH | M1 | pass |  | accepts |
-| `case_slide.addText` | 28 | slide.addText.flipV | M1 | pass |  | accepts |
-| `case_slide.addText` | 31 | slide.addText.shadow | M1 | pass |  | accepts |
-| `case_slide.addText` | 35 | slide.addText.hyperlink | M1 | pass |  | accepts |
-| `case_slide.addText` | 41 | slide.addText.rectRadius | M1 | pass |  | accepts |
-| `case_slide.addText` | 45 | slide.addText.line | M1 | pass |  | accepts |
-| `case_slide.addText` | 50 | slide.addText.fontSize | M1 | pass |  | accepts |
-| `case_slide.addText` | 55 | slide.addText.fontFace | M1 | pass |  | accepts |
-| `case_slide.addText` | 57 | slide.addText.bold | M1 | pass |  | accepts |
-| `case_slide.addText` | 60 | slide.addText.italic | M1 | pass |  | accepts |
-| `case_slide.addText` | 63 | slide.addText.underline | M1 | pass |  | accepts |
-| `case_slide.addText` | 67 | slide.addText.color | M1 | pass |  | accepts |
-| `case_slide.addText` | 72 | slide.addText.transparency | M1 | pass |  | accepts |
-| `case_slide.addText` | 76 | slide.addText.align | M1 | pass |  | accepts |
-| `case_slide.addText` | 79 | slide.addText.strike | M1 | pass |  | accepts |
-| `case_slide.addText` | 82 | slide.addText.highlight | M1 | pass |  | accepts |
-| `case_slide.addText` | 85 | slide.addText.charSpacing | M1 | pass |  | accepts |
-| `case_slide.addText` | 90 | slide.addText.subscript | M1 | pass |  | accepts |
-| `case_slide.addText` | 93 | slide.addText.superscript | M1 | pass |  | accepts |
-| `case_slide.addText` | 96 | slide.addText.bullet | M1 | pass |  | accepts |
-| `case_slide.addText` | 100 | slide.addText.paraSpaceBefore | M1 | pass |  | accepts |
-| `case_slide.addText` | 103 | slide.addText.paraSpaceAfter | M1 | pass |  | accepts |
-| `case_slide.addText` | 106 | slide.addText.lineSpacing | M1 | pass |  | accepts |
-| `case_slide.addText` | 109 | slide.addText.lineSpacingMultiple | M1 | pass |  | accepts |
-| `case_slide.addText` | 112 | slide.addText.tabStops | M1 | pass |  | accepts |
-| `case_slide.addText` | 116 | slide.addText.indentLevel | M1 | pass |  | accepts |
-| `case_slide.addText` | 121 | slide.addText.valign | M1 | pass |  | accepts |
-| `case_slide.addText` | 124 | slide.addText.margin | M1 | pass |  | accepts |
-| `case_slide.addText` | 129 | slide.addText.shape | M1 | pass |  | accepts |
-| `case_slide.addText` | 134 | slide.addText.fit | M1 | pass |  | accepts |
-| `case_slide.addText` | 137 | slide.addText.wrap | M1 | pass |  | accepts |
-| `case_slide.addText` | 140 | slide.addText.isTextBox | M1 | pass |  | accepts |
-| `case_slide.addText` | 143 | slide.addText.border | M1 | pass |  | accepts |
-| `case_slide.addText` | 150 | textBorder.type | M1 | pass |  | accepts |
-| `case_slide.addText` | 152 | textBorder.color | M1 | pass |  | accepts |
-| `case_slide.addText` | 154 | textBorder.pt | M1 | pass |  | accepts |
+| `case_slide.addText` | 24 | slide.addText.rotate | M1 | pass |  | accepts |
+| `case_slide.addText` | 28 | slide.addText.flipH | M1 | pass |  | accepts |
+| `case_slide.addText` | 31 | slide.addText.flipV | M1 | pass |  | accepts |
+| `case_slide.addText` | 34 | slide.addText.shadow | M1 | pass |  | accepts |
+| `case_slide.addText` | 38 | slide.addText.hyperlink | M1 | pass |  | accepts |
+| `case_slide.addText` | 44 | slide.addText.rectRadius | M1 | pass |  | accepts |
+| `case_slide.addText` | 48 | slide.addText.line | M1 | pass |  | accepts |
+| `case_slide.addText` | 53 | slide.addText.fontSize | M1 | pass |  | accepts |
+| `case_slide.addText` | 58 | slide.addText.fontFace | M1 | pass |  | accepts |
+| `case_slide.addText` | 60 | slide.addText.bold | M1 | pass |  | accepts |
+| `case_slide.addText` | 63 | slide.addText.italic | M1 | pass |  | accepts |
+| `case_slide.addText` | 66 | slide.addText.underline | M1 | pass |  | accepts |
+| `case_slide.addText` | 70 | slide.addText.color | M1 | pass |  | accepts |
+| `case_slide.addText` | 75 | slide.addText.transparency | M1 | pass |  | accepts |
+| `case_slide.addText` | 79 | slide.addText.align | M1 | pass |  | accepts |
+| `case_slide.addText` | 82 | slide.addText.strike | M1 | pass |  | accepts |
+| `case_slide.addText` | 85 | slide.addText.highlight | M1 | pass |  | accepts |
+| `case_slide.addText` | 88 | slide.addText.charSpacing | M1 | pass |  | accepts |
+| `case_slide.addText` | 93 | slide.addText.subscript | M1 | pass |  | accepts |
+| `case_slide.addText` | 96 | slide.addText.superscript | M1 | pass |  | accepts |
+| `case_slide.addText` | 99 | slide.addText.bullet | M1 | pass |  | accepts |
+| `case_slide.addText` | 103 | slide.addText.paraSpaceBefore | M1 | pass |  | accepts |
+| `case_slide.addText` | 106 | slide.addText.paraSpaceAfter | M1 | pass |  | accepts |
+| `case_slide.addText` | 109 | slide.addText.lineSpacing | M1 | pass |  | accepts |
+| `case_slide.addText` | 112 | slide.addText.lineSpacingMultiple | M1 | pass |  | accepts |
+| `case_slide.addText` | 115 | slide.addText.tabStops | M1 | pass |  | accepts |
+| `case_slide.addText` | 119 | slide.addText.indentLevel | M1 | pass |  | accepts |
+| `case_slide.addText` | 124 | slide.addText.valign | M1 | pass |  | accepts |
+| `case_slide.addText` | 127 | slide.addText.margin | M1 | pass |  | accepts |
+| `case_slide.addText` | 132 | slide.addText.shape | M1 | pass |  | accepts |
+| `case_slide.addText` | 137 | slide.addText.fit | M1 | pass |  | accepts |
+| `case_slide.addText` | 140 | slide.addText.wrap | M1 | pass |  | accepts |
+| `case_slide.addText` | 143 | slide.addText.isTextBox | M1 | pass |  | accepts |
+| `case_slide.addText` | 146 | slide.addText.border | M1 | pass |  | accepts |
+| `case_slide.addText` | 153 | textBorder.type | M1 | pass |  | accepts |
+| `case_slide.addText` | 155 | textBorder.color | M1 | pass |  | accepts |
+| `case_slide.addText` | 157 | textBorder.pt | M1 | pass |  | accepts |
 | `case_slide.addText` | 2 | slide.addText.x = "abc" | M1 | pass | refused as expected | accepts |
 | `case_slide.addText` | 3 | slide.addText.x = true | M1 | pass | refused as expected | accepts |
 | `case_slide.addText` | 4 | slide.addText.x = 27273042316901 | M1 | pass | refused as expected | accepts |
@@ -249,106 +249,109 @@ Expected refusals: 475 of 475 pass. Upstream accepts 382 of them silently, warns
 | `case_slide.addText` | 16 | slide.addText.objectName = 1 | M1 | pass | refused as expected | accepts |
 | `case_slide.addText` | 18 | slide.addText.fill = "bogus" | M1 | pass | refused as expected | warns: "bogus" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeCo |
 | `case_slide.addText` | 19 | slide.addText.fill = {"transparency":50} | M1 | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
-| `case_slide.addText` | 20 | slide.addText.fill = {"color":"FF0000","type":"solid"} | — | pass | refused as expected | accepts |
-| `case_slide.addText` | 22 | slide.addText.rotate = "90" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 23 | slide.addText.rotate = NaN | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 24 | slide.addText.rotate = Infinity | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 26 | slide.addText.flipH = "yes" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 27 | slide.addText.flipH = 1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 29 | slide.addText.flipV = "yes" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 30 | slide.addText.flipV = 1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 32 | slide.addText.shadow = {"type":"glow"} | M1 | pass | refused as expected | warns: Warning: shadow.type options are `outer`, `inner` or `none`. |
-| `case_slide.addText` | 33 | slide.addText.shadow = {} | M1 | pass | refused as expected | warns: Warning: shadow.type options are `outer`, `inner` or `none`. |
-| `case_slide.addText` | 34 | slide.addText.shadow = "outer" | M1 | pass | refused as expected | write throws: Cannot create property 'type' on string 'outer' |
-| `case_slide.addText` | 36 | slide.addText.hyperlink = {"url":""} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
-| `case_slide.addText` | 37 | slide.addText.hyperlink = {"url":"https://example.com/","slide":1} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 38 | slide.addText.hyperlink = {"slide":0} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
-| `case_slide.addText` | 39 | slide.addText.hyperlink = {"tooltip":"t"} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
-| `case_slide.addText` | 40 | slide.addText.hyperlink = "https://example.com/" | M1 | pass | refused as expected | write throws: ERROR: text `hyperlink` option should be an object. Ex: `hyperlink:{url:'https://github.com'}`  |
-| `case_slide.addText` | 42 | slide.addText.rectRadius = -0.1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 43 | slide.addText.rectRadius = "0.2" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 44 | slide.addText.rectRadius = NaN | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 46 | slide.addText.line = {"width":1} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 47 | slide.addText.line = {"color":"FF0000"} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 48 | slide.addText.line = {"dashType":"dash"} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 49 | slide.addText.line = "FF0000" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 51 | slide.addText.fontSize = 0.99 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 52 | slide.addText.fontSize = 4000.01 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 53 | slide.addText.fontSize = -12 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 54 | slide.addText.fontSize = "x" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 56 | slide.addText.fontFace = 12 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 58 | slide.addText.bold = "yes" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 59 | slide.addText.bold = 1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 61 | slide.addText.italic = "yes" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 62 | slide.addText.italic = 1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 64 | slide.addText.underline = "sng" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 65 | slide.addText.underline = {"style":"bogus"} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 66 | slide.addText.underline = {} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 68 | slide.addText.color = "F00" | M1 | pass | refused as expected | warns: "F00" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
-| `case_slide.addText` | 69 | slide.addText.color = "accent7" | M1 | pass | refused as expected | warns: "accent7" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.Scheme |
-| `case_slide.addText` | 70 | slide.addText.color = "red" | M1 | pass | refused as expected | warns: "red" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
-| `case_slide.addText` | 71 | slide.addText.color = 1 | M1 | pass | refused as expected | write throws: (colorStr \|\| "").replace is not a function |
-| `case_slide.addText` | 73 | slide.addText.transparency = -0.5 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 74 | slide.addText.transparency = 100.5 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 75 | slide.addText.transparency = "50" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 77 | slide.addText.align = "middle" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 78 | slide.addText.align = "ctr" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 80 | slide.addText.strike = "noStrike" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 81 | slide.addText.strike = 1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 83 | slide.addText.highlight = "yellow" | M1 | pass | refused as expected | warns: "yellow" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeC |
-| `case_slide.addText` | 84 | slide.addText.highlight = 1 | M1 | pass | refused as expected | write throws: (colorStr \|\| "").replace is not a function |
-| `case_slide.addText` | 86 | slide.addText.charSpacing = 4000.01 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 87 | slide.addText.charSpacing = -4000.01 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 88 | slide.addText.charSpacing = "2" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 89 | slide.addText.charSpacing = NaN | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 91 | slide.addText.subscript = "yes" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 92 | slide.addText.subscript = 1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 94 | slide.addText.superscript = "yes" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 95 | slide.addText.superscript = 1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 97 | slide.addText.bullet = "yes" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 98 | slide.addText.bullet = {"type":"letter"} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 99 | slide.addText.bullet = {"code":"25BA","characterCode":"2605"} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 101 | slide.addText.paraSpaceBefore = 1584.01 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 102 | slide.addText.paraSpaceBefore = -1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 104 | slide.addText.paraSpaceAfter = 1584.01 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 105 | slide.addText.paraSpaceAfter = -1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 107 | slide.addText.lineSpacing = 1584.01 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 108 | slide.addText.lineSpacing = -1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 110 | slide.addText.lineSpacingMultiple = 132.00001 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 111 | slide.addText.lineSpacingMultiple = -0.5 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 113 | slide.addText.tabStops = [{"position":1},{"position":2},{"position":3},{"position":4} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 114 | slide.addText.tabStops = "x" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 115 | slide.addText.tabStops = [1] | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 117 | slide.addText.indentLevel = 9 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 118 | slide.addText.indentLevel = -1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 119 | slide.addText.indentLevel = 1.5 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 120 | slide.addText.indentLevel = "" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 122 | slide.addText.valign = "center" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 123 | slide.addText.valign = "t" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 125 | slide.addText.margin = -1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 126 | slide.addText.margin = 169094 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 127 | slide.addText.margin = [1,2,3,4,5] | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 128 | slide.addText.margin = "5" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 130 | slide.addText.shape = "custGeom" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 131 | slide.addText.shape = "folderCorner" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 132 | slide.addText.shape = "bogus" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 133 | slide.addText.shape = "RECTANGLE" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 135 | slide.addText.fit = "auto" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 136 | slide.addText.fit = true | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 138 | slide.addText.wrap = "yes" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 139 | slide.addText.wrap = 1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 141 | slide.addText.isTextBox = "yes" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 142 | slide.addText.isTextBox = 1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 144 | slide.addText.border = "solid" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 145 | slide.addText.border = {"width":1} | — | pass | refused as expected | accepts |
-| `case_slide.addText` | 146 | slide.addText.placeholder = "body" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 147 | slide.addText.placeholder = {"type":"body"} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 148 | slide.addText.placeholder = {"type":"sldNum"} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 149 | slide.addText.placeholder = {"idx":99} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 151 | textBorder.type = "double" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 153 | textBorder.color = "bogus" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 155 | textBorder.pt = -1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 156 | textBorder.pt = "x" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 20 | slide.addText.fill = {"type":"solid"} | M1 | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
+| `case_slide.addText` | 21 | slide.addText.fill = {"type":"gradient","color":"FF0000"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 22 | slide.addText.fill = {"type":"none","color":"bogus"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 23 | slide.addText.fill = {"glow":1} | — | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
+| `case_slide.addText` | 25 | slide.addText.rotate = "90" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 26 | slide.addText.rotate = NaN | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 27 | slide.addText.rotate = Infinity | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 29 | slide.addText.flipH = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 30 | slide.addText.flipH = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 32 | slide.addText.flipV = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 33 | slide.addText.flipV = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 35 | slide.addText.shadow = {"type":"glow"} | M1 | pass | refused as expected | warns: Warning: shadow.type options are `outer`, `inner` or `none`. |
+| `case_slide.addText` | 36 | slide.addText.shadow = {} | M1 | pass | refused as expected | warns: Warning: shadow.type options are `outer`, `inner` or `none`. |
+| `case_slide.addText` | 37 | slide.addText.shadow = "outer" | M1 | pass | refused as expected | write throws: Cannot create property 'type' on string 'outer' |
+| `case_slide.addText` | 39 | slide.addText.hyperlink = {"url":""} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
+| `case_slide.addText` | 40 | slide.addText.hyperlink = {"url":"https://example.com/","slide":1} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 41 | slide.addText.hyperlink = {"slide":0} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
+| `case_slide.addText` | 42 | slide.addText.hyperlink = {"tooltip":"t"} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
+| `case_slide.addText` | 43 | slide.addText.hyperlink = "https://example.com/" | M1 | pass | refused as expected | write throws: ERROR: text `hyperlink` option should be an object. Ex: `hyperlink:{url:'https://github.com'}`  |
+| `case_slide.addText` | 45 | slide.addText.rectRadius = -0.1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 46 | slide.addText.rectRadius = "0.2" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 47 | slide.addText.rectRadius = NaN | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 49 | slide.addText.line = {"width":1} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 50 | slide.addText.line = {"color":"FF0000"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 51 | slide.addText.line = {"dashType":"dash"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 52 | slide.addText.line = "FF0000" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 54 | slide.addText.fontSize = 0.99 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 55 | slide.addText.fontSize = 4000.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 56 | slide.addText.fontSize = -12 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 57 | slide.addText.fontSize = "x" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 59 | slide.addText.fontFace = 12 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 61 | slide.addText.bold = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 62 | slide.addText.bold = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 64 | slide.addText.italic = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 65 | slide.addText.italic = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 67 | slide.addText.underline = "sng" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 68 | slide.addText.underline = {"style":"bogus"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 69 | slide.addText.underline = {} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 71 | slide.addText.color = "F00" | M1 | pass | refused as expected | warns: "F00" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
+| `case_slide.addText` | 72 | slide.addText.color = "accent7" | M1 | pass | refused as expected | warns: "accent7" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.Scheme |
+| `case_slide.addText` | 73 | slide.addText.color = "red" | M1 | pass | refused as expected | warns: "red" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
+| `case_slide.addText` | 74 | slide.addText.color = 1 | M1 | pass | refused as expected | write throws: (colorStr \|\| "").replace is not a function |
+| `case_slide.addText` | 76 | slide.addText.transparency = -0.5 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 77 | slide.addText.transparency = 100.5 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 78 | slide.addText.transparency = "50" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 80 | slide.addText.align = "middle" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 81 | slide.addText.align = "ctr" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 83 | slide.addText.strike = "noStrike" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 84 | slide.addText.strike = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 86 | slide.addText.highlight = "yellow" | M1 | pass | refused as expected | warns: "yellow" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeC |
+| `case_slide.addText` | 87 | slide.addText.highlight = 1 | M1 | pass | refused as expected | write throws: (colorStr \|\| "").replace is not a function |
+| `case_slide.addText` | 89 | slide.addText.charSpacing = 4000.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 90 | slide.addText.charSpacing = -4000.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 91 | slide.addText.charSpacing = "2" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 92 | slide.addText.charSpacing = NaN | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 94 | slide.addText.subscript = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 95 | slide.addText.subscript = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 97 | slide.addText.superscript = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 98 | slide.addText.superscript = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 100 | slide.addText.bullet = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 101 | slide.addText.bullet = {"type":"letter"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 102 | slide.addText.bullet = {"code":"25BA","characterCode":"2605"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 104 | slide.addText.paraSpaceBefore = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 105 | slide.addText.paraSpaceBefore = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 107 | slide.addText.paraSpaceAfter = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 108 | slide.addText.paraSpaceAfter = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 110 | slide.addText.lineSpacing = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 111 | slide.addText.lineSpacing = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 113 | slide.addText.lineSpacingMultiple = 132.00001 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 114 | slide.addText.lineSpacingMultiple = -0.5 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 116 | slide.addText.tabStops = [{"position":1},{"position":2},{"position":3},{"position":4} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 117 | slide.addText.tabStops = "x" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 118 | slide.addText.tabStops = [1] | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 120 | slide.addText.indentLevel = 9 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 121 | slide.addText.indentLevel = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 122 | slide.addText.indentLevel = 1.5 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 123 | slide.addText.indentLevel = "" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 125 | slide.addText.valign = "center" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 126 | slide.addText.valign = "t" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 128 | slide.addText.margin = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 129 | slide.addText.margin = 169094 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 130 | slide.addText.margin = [1,2,3,4,5] | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 131 | slide.addText.margin = "5" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 133 | slide.addText.shape = "custGeom" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 134 | slide.addText.shape = "folderCorner" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 135 | slide.addText.shape = "bogus" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 136 | slide.addText.shape = "RECTANGLE" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 138 | slide.addText.fit = "auto" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 139 | slide.addText.fit = true | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 141 | slide.addText.wrap = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 142 | slide.addText.wrap = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 144 | slide.addText.isTextBox = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 145 | slide.addText.isTextBox = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 147 | slide.addText.border = "solid" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 148 | slide.addText.border = {"width":1} | — | pass | refused as expected | accepts |
+| `case_slide.addText` | 149 | slide.addText.placeholder = "body" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 150 | slide.addText.placeholder = {"type":"body"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 151 | slide.addText.placeholder = {"type":"sldNum"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 152 | slide.addText.placeholder = {"idx":99} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 154 | textBorder.type = "double" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 156 | textBorder.color = "bogus" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 158 | textBorder.pt = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 159 | textBorder.pt = "x" | M1 | pass | refused as expected | accepts |
 | `case_defect_1` | 1 | slide.addText.objectName = "<&>\"" | M1 | fail | upstream defect, no golden dump: addText escapes objectName twice, the name reads "&lt;&amp;…" (src/gen-objects.ts:1030-1032, src/gen-xml.ts:412) (1 fields) | accepts |
 | `case_defect_2` | 1 | slide.addText.shadow = {"type":"inner"} | M1 | fail | upstream defect, no golden dump: a:innerShdw closed with </a:outerShdw>, malformed XML (src/gen-xml.ts:528, 531) | accepts |
 | `case_slide.addShape` | 1 | slide.addShape.x | M1 | pass |  | accepts |
@@ -357,13 +360,13 @@ Expected refusals: 475 of 475 pass. Upstream accepts 382 of them silently, warns
 | `case_slide.addShape` | 12 | slide.addShape.h | M1 | pass |  | accepts |
 | `case_slide.addShape` | 15 | slide.addShape.objectName | M1 | pass |  | accepts |
 | `case_slide.addShape` | 17 | slide.addShape.fill | M1 | pass |  | accepts |
-| `case_slide.addShape` | 21 | slide.addShape.rotate | M1 | pass |  | accepts |
-| `case_slide.addShape` | 25 | slide.addShape.flipH | M1 | pass |  | accepts |
-| `case_slide.addShape` | 28 | slide.addShape.flipV | M1 | pass |  | accepts |
-| `case_slide.addShape` | 31 | slide.addShape.shadow | M1 | pass |  | accepts |
-| `case_slide.addShape` | 35 | slide.addShape.hyperlink | M1 | pass |  | accepts |
-| `case_slide.addShape` | 41 | slide.addShape.rectRadius | M1 | pass |  | accepts |
-| `case_slide.addShape` | 46 | slide.addShape.line | M1 | pass |  | accepts |
+| `case_slide.addShape` | 24 | slide.addShape.rotate | M1 | pass |  | accepts |
+| `case_slide.addShape` | 28 | slide.addShape.flipH | M1 | pass |  | accepts |
+| `case_slide.addShape` | 31 | slide.addShape.flipV | M1 | pass |  | accepts |
+| `case_slide.addShape` | 34 | slide.addShape.shadow | M1 | pass |  | accepts |
+| `case_slide.addShape` | 38 | slide.addShape.hyperlink | M1 | pass |  | accepts |
+| `case_slide.addShape` | 44 | slide.addShape.rectRadius | M1 | pass |  | accepts |
+| `case_slide.addShape` | 49 | slide.addShape.line | M1 | pass |  | accepts |
 | `case_slide.addShape` | 2 | slide.addShape.x = "abc" | M1 | pass | refused as expected | accepts |
 | `case_slide.addShape` | 3 | slide.addShape.x = true | M1 | pass | refused as expected | accepts |
 | `case_slide.addShape` | 4 | slide.addShape.x = 27273042316901 | M1 | pass | refused as expected | accepts |
@@ -377,28 +380,31 @@ Expected refusals: 475 of 475 pass. Upstream accepts 382 of them silently, warns
 | `case_slide.addShape` | 16 | slide.addShape.objectName = 1 | M1 | pass | refused as expected | accepts |
 | `case_slide.addShape` | 18 | slide.addShape.fill = "bogus" | M1 | pass | refused as expected | warns: "bogus" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeCo |
 | `case_slide.addShape` | 19 | slide.addShape.fill = {"transparency":50} | M1 | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
-| `case_slide.addShape` | 20 | slide.addShape.fill = {"color":"FF0000","type":"solid"} | — | pass | refused as expected | accepts |
-| `case_slide.addShape` | 22 | slide.addShape.rotate = "90" | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 23 | slide.addShape.rotate = NaN | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 24 | slide.addShape.rotate = Infinity | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 26 | slide.addShape.flipH = "yes" | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 27 | slide.addShape.flipH = 1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 29 | slide.addShape.flipV = "yes" | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 30 | slide.addShape.flipV = 1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 32 | slide.addShape.shadow = {"type":"glow"} | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 33 | slide.addShape.shadow = {} | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 34 | slide.addShape.shadow = "outer" | M1 | pass | refused as expected | write throws: Cannot create property 'type' on string 'outer' |
-| `case_slide.addShape` | 36 | slide.addShape.hyperlink = {"url":""} | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 37 | slide.addShape.hyperlink = {"url":"https://example.com/","slide":1} | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 38 | slide.addShape.hyperlink = {"slide":0} | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 39 | slide.addShape.hyperlink = {"tooltip":"t"} | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 40 | slide.addShape.hyperlink = "https://example.com/" | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 42 | slide.addShape.rectRadius = -0.1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 43 | slide.addShape.rectRadius = "0.2" | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 44 | slide.addShape.rectRadius = NaN | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 45 | slide.addShape.rectRadius on rect = 0.2 | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 47 | slide.addShape.line = "FF0000" | M1 | pass | refused as expected | accepts |
-| `case_slide.addShape` | 48 | slide.addShape.line = {"type":"solid"} | — | pass | refused as expected | accepts |
+| `case_slide.addShape` | 20 | slide.addShape.fill = {"type":"solid"} | M1 | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
+| `case_slide.addShape` | 21 | slide.addShape.fill = {"type":"gradient","color":"FF0000"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 22 | slide.addShape.fill = {"type":"none","color":"bogus"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 23 | slide.addShape.fill = {"glow":1} | — | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
+| `case_slide.addShape` | 25 | slide.addShape.rotate = "90" | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 26 | slide.addShape.rotate = NaN | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 27 | slide.addShape.rotate = Infinity | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 29 | slide.addShape.flipH = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 30 | slide.addShape.flipH = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 32 | slide.addShape.flipV = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 33 | slide.addShape.flipV = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 35 | slide.addShape.shadow = {"type":"glow"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 36 | slide.addShape.shadow = {} | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 37 | slide.addShape.shadow = "outer" | M1 | pass | refused as expected | write throws: Cannot create property 'type' on string 'outer' |
+| `case_slide.addShape` | 39 | slide.addShape.hyperlink = {"url":""} | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 40 | slide.addShape.hyperlink = {"url":"https://example.com/","slide":1} | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 41 | slide.addShape.hyperlink = {"slide":0} | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 42 | slide.addShape.hyperlink = {"tooltip":"t"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 43 | slide.addShape.hyperlink = "https://example.com/" | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 45 | slide.addShape.rectRadius = -0.1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 46 | slide.addShape.rectRadius = "0.2" | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 47 | slide.addShape.rectRadius = NaN | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 48 | slide.addShape.rectRadius on rect = 0.2 | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 50 | slide.addShape.line = "FF0000" | M1 | pass | refused as expected | accepts |
+| `case_slide.addShape` | 51 | slide.addShape.line = {"type":"solid"} | — | pass | refused as expected | accepts |
 | `case_defect_3` | 1 | slide.addShape.shadow = {"type":"inner"} | M1 | fail | upstream defect, no golden dump: a:innerShdw closed with </a:outerShdw>, malformed XML (src/gen-xml.ts:528, 531) | accepts |
 | `case_runOptions` | 1 | runOptions.fontSize | M1 | pass |  | accepts |
 | `case_runOptions` | 6 | runOptions.fontFace | M1 | pass |  | accepts |
@@ -496,6 +502,8 @@ Expected refusals: 475 of 475 pass. Upstream accepts 382 of them silently, warns
 | `case_fill` | 1 | fill.color (slide.addShape) | M1 | pass |  | accepts |
 | `case_fill` | 5 | fill.color (slide.addText) | M1 | pass |  | accepts |
 | `case_fill` | 9 | fill.transparency (slide.addShape) | M1 | pass |  | accepts |
+| `case_fill` | 13 | fill.type (slide.addShape) | M1 | pass |  | accepts |
+| `case_fill` | 18 | fill.type (slide.addText) | M1 | pass |  | accepts |
 | `case_fill` | 2 | fill.color (slide.addShape) = "red" | M1 | pass | refused as expected | warns: "red" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
 | `case_fill` | 3 | fill.color (slide.addShape) = "accent0" | M1 | pass | refused as expected | warns: "accent0" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.Scheme |
 | `case_fill` | 4 | fill.color (slide.addShape) = undefined | M1 | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
@@ -505,6 +513,14 @@ Expected refusals: 475 of 475 pass. Upstream accepts 382 of them silently, warns
 | `case_fill` | 10 | fill.transparency (slide.addShape) = -0.5 | M1 | pass | refused as expected | accepts |
 | `case_fill` | 11 | fill.transparency (slide.addShape) = 100.5 | M1 | pass | refused as expected | accepts |
 | `case_fill` | 12 | fill.transparency (slide.addShape) = "50" | M1 | pass | refused as expected | accepts |
+| `case_fill` | 14 | fill.type (slide.addShape) = "gradient" | M1 | pass | refused as expected | accepts |
+| `case_fill` | 15 | fill.type (slide.addShape) = "" | M1 | pass | refused as expected | accepts |
+| `case_fill` | 16 | fill.type (slide.addShape) = "None" | M1 | pass | refused as expected | accepts |
+| `case_fill` | 17 | fill.type (slide.addShape) = null | M1 | pass | refused as expected | accepts |
+| `case_fill` | 19 | fill.type (slide.addText) = "gradient" | M1 | pass | refused as expected | accepts |
+| `case_fill` | 20 | fill.type (slide.addText) = "" | M1 | pass | refused as expected | accepts |
+| `case_fill` | 21 | fill.type (slide.addText) = "None" | M1 | pass | refused as expected | accepts |
+| `case_fill` | 22 | fill.type (slide.addText) = null | M1 | pass | refused as expected | accepts |
 | `case_line` | 1 | line.color (slide.addShape) | M1 | pass |  | accepts |
 | `case_line` | 3 | line.width (slide.addShape) | M1 | pass |  | accepts |
 | `case_line` | 7 | line.dashType (slide.addShape) | M1 | pass |  | accepts |
@@ -1025,7 +1041,8 @@ Expected refusals: 475 of 475 pass. Upstream accepts 382 of them silently, warns
 | `case_combinations` | 20 | addText with shape line and a line | M1 | pass |  | accepts |
 | `case_combinations` | 21 | top-level hyperlink on empty, zero and blank-line text | M1 | pass |  | accepts |
 | `case_combinations` | 22 | percent coordinates on every side | M1 | pass |  | accepts |
-| `case_combinations` | 23 | heading table as in the demos with an image background | M1 | pass |  | accepts |
+| `case_combinations` | 23 | table fill.type none on the table and on a cell | M2 | pass |  | accepts |
+| `case_combinations` | 24 | heading table as in the demos with an image background | M1 | pass |  | accepts |
 
 ### Differences of failing M1 cases
 
@@ -1067,6 +1084,6 @@ Keys PptxGenJS 4.0.1 declares for each API that our contract accepts; the rest i
 | `pres.write` | `WriteProps` | 2 of 2 |  |
 | `shadow` | `ShadowProps` | 6 of 7 | `rotateWithShape` |
 | `hyperlink` | `HyperlinkProps` | 3 of 3 |  |
-| `fill` | `ShapeFillProps` | 2 of 4 | `type`, `alpha` |
+| `fill` | `ShapeFillProps` | 3 of 4 | `alpha` |
 | `line` | `ShapeLineProps` | 5 of 13 | `transparency`, `type`, `alpha`, `lineDash`, `lineHead`, `lineTail`, `pt`, `size` |
 | `tableBorder` | `BorderProps` | 3 of 3 |  |

@@ -33,7 +33,7 @@ These rows list the option keys each API accepts. A listed key can have value re
 | `tableCell` | `text`, `options` | `UNSUPPORTED_OPTION` |
 | `tableCellOptions` | `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `hyperlink`, `margin`, `align`, `border`, `fill`, `valign`, `colspan`, `rowspan` | `UNSUPPORTED_OPTION` |
 | `tableRun` | `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `hyperlink`, `breakLine`, `align`, `bullet` | `UNSUPPORTED_OPTION` |
-| `tableFill` | `color`, `transparency` | `UNSUPPORTED_OPTION` |
+| `tableFill` | `color`, `transparency`, `type` | `UNSUPPORTED_OPTION` |
 | `tableBorder` | `pt`, `color`, `type` | `UNSUPPORTED_OPTION` |
 | `slide.addText` | `x`, `y`, `w`, `h`, `objectName`, `fill`, `line`, `rectRadius`, `rotate`, `flipH`, `flipV`, `shadow`, `hyperlink`, `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `transparency`, `align`, `strike`, `highlight`, `charSpacing`, `subscript`, `superscript`, `valign`, `margin`, `shape`, `fit`, `wrap`, `placeholder`, `isTextBox`, `border`, `bullet`, `paraSpaceBefore`, `paraSpaceAfter`, `lineSpacing`, `lineSpacingMultiple`, `tabStops`, `indentLevel` | `UNSUPPORTED_OPTION` |
 | `textBorder` | `type`, `color`, `pt` | `UNSUPPORTED_OPTION` |
@@ -41,7 +41,7 @@ These rows list the option keys each API accepts. A listed key can have value re
 | `runOptions` | `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `transparency`, `align`, `strike`, `highlight`, `charSpacing`, `subscript`, `superscript`, `breakLine`, `softBreakBefore`, `bullet`, `paraSpaceBefore`, `paraSpaceAfter`, `lineSpacing`, `lineSpacingMultiple`, `tabStops`, `indentLevel`, `hyperlink` | `UNSUPPORTED_OPTION` |
 | `hyperlink` | `url`, `slide`, `tooltip` | `UNSUPPORTED_OPTION` |
 | `underline` | `style`, `color` | `UNSUPPORTED_OPTION` |
-| `fill` | `color`, `transparency` | `UNSUPPORTED_OPTION` |
+| `fill` | `color`, `transparency`, `type` | `UNSUPPORTED_OPTION` |
 | `line` | `color`, `width`, `dashType`, `beginArrowType`, `endArrowType` | `UNSUPPORTED_OPTION` |
 | `shadow` | `type`, `blur`, `offset`, `angle`, `opacity`, `color` | `UNSUPPORTED_OPTION` |
 | `bullet` | `type`, `style`, `startAt`, `numberStartAt`, `code`, `characterCode`, `indent` | `UNSUPPORTED_OPTION` |
