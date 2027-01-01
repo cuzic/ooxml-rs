@@ -48,6 +48,7 @@ _TIME_FORMATS = (  # styles/numbers.py; datetime before date (subclass)
 _STRIP_RE = re.compile(r'".*?"|\[(?!hh?\]|mm?\]|ss?\])[^\]]*\]')
 _TITLE_BAD = re.compile(r"[\\*?:/\[\]]")
 _PREFETCH_CHUNK = 500  # rows read per native call by iter_rows
+_STRIP = 16  # cells read per native call on a Cell.value miss
 _PREFETCH_MAX = 500_000  # shortcut: the prefetch is dropped wholesale past this size, no LRU
 
 
@@ -566,7 +567,10 @@ class Worksheet:
             return self._rich[(r, c)]
         cache = self._cache
         if (r, c) not in cache:
-            cache[(r, c)] = self._read_native(((r, c), (r, c)))[0][0]
+            try:  # a miss reads the rest of the row strip too: a script walking cells costs one native call per strip
+                self._prefetch(r, c, r, c + _STRIP - 1)
+            except Exception:  # a neighbour the script did not ask for must not raise: read only this cell
+                cache[(r, c)] = self._read_native(((r, c), (r, c)))[0][0]
         return cache[(r, c)]
 
     def _read_native(self, ref):

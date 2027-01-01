@@ -377,3 +377,19 @@ def test_high_is_rebuilt_after_a_structural_op():  # #914 m1: the reviewer's seq
         got.append((before, ws._current_row, ws.dimensions))
     assert got[0] == got[1]
     assert got[0][0] == 5
+
+
+def test_cell_reads_after_far_move_use_strips_not_single_cells(monkeypatch):  # #928: counts native reads, not time
+    import ooxml_rs.openpyxl as compat
+    from ooxml_rs.openpyxl import _core
+
+    ws = compat.Workbook().active
+    for r in range(1, 101):
+        ws.append(list(range(10)))
+    ws.move_range("A1:J100", rows=100)
+    calls = []
+    orig = _core.Worksheet._read_native
+    monkeypatch.setattr(_core.Worksheet, "_read_native", lambda self, ref: calls.append(ref) or orig(self, ref))
+    got = [[ws.cell(r, c).value for c in range(1, 11)] for r in range(101, 201)]
+    assert got == [list(range(10))] * 100
+    assert len(calls) <= 100  # one strip per row (10 cells), not one call per cell
