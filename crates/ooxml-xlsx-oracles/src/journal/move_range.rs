@@ -442,3 +442,32 @@ fn a_fault_in_a_move_is_undone_by_replay() {
         assert!(reached.iter().any(|&(w, _)| w == which), "no fault reached move {which}: {reached:?}");
     }
 }
+
+/// #944 round 1 M1: Sheet2!A1 is a Base array (`A1:C1`, no result cells, `dimension` A1:A2) that a move
+/// rewrites without the session writing it; neither the Journal nor a copy of the sheet widens
+/// `dimension` to its corner, as the sequential path does not.
+fn base_array_workbook() -> Vec<u8> {
+    let bytes = move_workbook();
+    super::fixed::rezip_replace(
+        &bytes,
+        "xl/worksheets/sheet2.xml",
+        r#"<c r="A1"><f>Sheet1!B2+Sheet1!C3</f><v>50</v></c>"#,
+        r#"<c r="A1"><f t="array" ref="A1:C1">Sheet1!B2+1</f><v>11</v></c>"#,
+    )
+}
+
+#[test]
+fn a_move_rewriting_a_base_array_leaves_its_dimension_alone() {
+    let mut pair = Pair::new(&base_array_workbook());
+    pair.step(mv(0, "B2:C3", 0, 3, false)).unwrap();
+    pair.finish();
+}
+
+#[test]
+fn a_copy_of_a_sheet_whose_base_array_a_move_rewrote_leaves_its_dimension_alone() {
+    let mut pair = Pair::new(&base_array_workbook());
+    pair.step(mv(0, "B2:C3", 0, 3, false)).unwrap();
+    let copy = crate::lib_journal::op::SheetCall::Copy { source: 1, new_name: "Cb".into(), position: 2 };
+    pair.step(OpInput::ts_new(0, OpKind::Sheet(copy))).unwrap();
+    pair.finish();
+}

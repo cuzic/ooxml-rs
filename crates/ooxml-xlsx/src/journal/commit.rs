@@ -695,15 +695,16 @@ impl Journal {
                 by.entry(s).or_default().push(last.last);
             }
         }
-        // a sheet copy carries the source's pending array extension (ADR-0031 §6.2, #944): its
-        // inherited content marks sit on the copy's anchors, which no log entry names
+        // a sheet copy carries the source's pending array extension (ADR-0031 §6.2, #944): the
+        // anchors it inherited from an array this session wrote, which no log entry names (a Base
+        // array a move or an epoch close marked is not one, M1 of PR #967)
         #[cfg(any(test, feature = "test-support"))]
         let ignores = self.is_mutant(SaveMutant::DimensionIgnoresArrayRange);
         #[cfg(not(any(test, feature = "test-support")))]
         let ignores = false;
         if !ignores {
-            for (key, carry) in &self.carried {
-                if carry.content_seq.is_none() {
+            for key in &self.copy_arrays {
+                if !self.tracked.get(key).is_some_and(|t| t.differs) && !self.carried.contains_key(key) {
                     continue;
                 }
                 if let Some((s, at)) = self.cell_index(key)
@@ -1157,6 +1158,7 @@ impl Journal {
         // a save clears every mark and starts epoch 0 (§10.1); ids keep their
         // names, so the vectors stay, and are the maps a replay starts from
         self.carried.clear();
+        self.copy_arrays.clear();
         self.rename_tags.clear();
         self.rename_row_tags.clear();
         self.rename_col_tags.clear();

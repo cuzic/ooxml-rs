@@ -30,6 +30,8 @@ pub(super) struct CopyInputs {
     pub(super) fx_changed: bool,
     /// The source's recorded strips (round 1 B1), every position (round 2 M1).
     pub(super) pending: BTreeSet<CellIndex>,
+    /// The marked source cells that are an array this session wrote (or a copy's inherited one).
+    pub(super) arrays: BTreeSet<CellIndex>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -102,6 +104,13 @@ impl Journal {
                     out.fx_changed = p_content(&self.shadow, source, at, &cur).is_formula() != base_formula;
                 }
                 out.marks.insert(at, (content, style, base_formula));
+                let written = self.log.iter().any(|l| {
+                    matches!(&l.op, super::op::Op::Cell { sheet, row, col, call: super::op::CellCall::ArrayFormula { .. } }
+                        if (*sheet, *row, *col) == (k.sheet, k.row, k.col))
+                });
+                if content && (written || self.copy_arrays.contains(&k)) {
+                    out.arrays.insert(at);
+                }
             }
         }
         // the records logged before the copy (round 2 m1), read without any cell state
@@ -121,7 +130,7 @@ impl Journal {
 
     /// After the call and the copy's vectors: the inherited marks on the copy at `position`
     /// (§6.2, m6's `Carry` fields; `base_formula` is the source cell's base one, #783).
-    pub(super) fn copy_marks(&mut self, position: usize, marks: &BTreeMap<CellIndex, (bool, bool, bool)>, seq: u64) {
+    pub(super) fn copy_marks(&mut self, position: usize, marks: &BTreeMap<CellIndex, (bool, bool, bool)>, arrays: &BTreeSet<CellIndex>, seq: u64) {
         #[cfg(any(test, feature = "test-support"))]
         COPIES.with(|c| {
             let (n, p, m) = c.get();
@@ -129,6 +138,9 @@ impl Journal {
         });
         for (&at, &(content, style, base_formula)) in marks {
             let key = self.cell_key(position, at);
+            if arrays.contains(&at) {
+                self.copy_arrays.insert(key);
+            }
             self.carried.insert(
                 key,
                 Carry { content_seq: content.then_some(seq), base_formula, style_seq: style.then_some(seq), base_s: None },
