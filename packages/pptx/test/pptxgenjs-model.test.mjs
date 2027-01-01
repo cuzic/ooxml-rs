@@ -2901,7 +2901,8 @@ test('defineSlideMaster on a loaded deck without a master raises a compat error 
 });
 
 // src/gen-xml.ts:168-171,204 (grid from w and colspans), 226-255 (span merge cells), 259-268 (rowH,
-// else h split over rows; src/gen-utils.ts:25,77 treat values of 100 or more as EMU), 302-304 (cell
+// else h split over rows; getSmartParseNumber takes 100 or more as EMU for the frame, src/gen-utils.ts:25-29,
+// but inch2Emu only above 100, src/gen-utils.ts:77, so h: 100 splits as 100 inches), 302-304 (cell
 // inherits table style), 306-308 (valign), 320-335 (margin of 1 or more is points), 1292-1296 (runs
 // inherit cell options); src/gen-xml.ts:975-976 (a link underlines). Known difference: the linked run
 // keeps the table colour, which upstream filters (src/gen-xml.ts:1292).

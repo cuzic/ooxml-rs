@@ -2236,7 +2236,7 @@ upstream has no counterpart for them, and `addText(…, { placeholder })` there 
 Three sentences of this ADR still say S1 has not run: the header's "Spike" line (updated above, as
 ADR-0039 did), § "Open questions"' "The numbers of § 8 (spike S1) are not decided yet; they remain
 acceptance criterion 1", and § "Acceptance (owner, 2026-12-26)"'s "Spike S1 has not run. Its
-numbers (§8) are still open". Both body sentences are left as written and are superseded here: S1a
+numbers (§8) are still open". The other two are left as written and are superseded here: S1a
 (#693) and S1b (#724) ran on 2026-12-26/27, and § "Spike S1b results (note)" fixed the § 8 numbers
 there, the rendering threshold above all ("Rendering threshold (fixed)": mean pixel difference
 ≤ 0.01 and changed-pixel fraction ≤ 0.03, LibreOffice 25.2.7.2, 1281×720), with § 8 items 1–5
