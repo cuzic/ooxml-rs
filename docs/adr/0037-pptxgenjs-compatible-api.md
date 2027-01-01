@@ -1706,8 +1706,8 @@ The JS facade now accepts `autoPage`, `autoPageRepeatHeader`,
 `autoPageSlideStartY`. No plan fields or Rust errors change: a call
 expands into ordinary v1 tables and slides before anything is recorded.
 Following slides are reused in order. Additional slides use the source
-layout and the default section rules. The facade does not expose
-references to generated slides.
+layout and the default section rules. References to the slides are
+returned by `slide.newAutoPagedSlides` (note "M2 unit 3 follow-up" below).
 
 Rebuilt outside the loop after m2u3 failed (PR #946). The split uses
 the upstream line estimate only (src/gen-tables.ts:16-171,194-214,
@@ -1743,6 +1743,9 @@ Known differences from upstream:
   but unlike upstream they keep their text and link, with the text
   before them (or on the cell's first page). Their links are
   validated, so an unknown slide gives `LinkSlideNotFound` and no output.
+  Their links also count for the page's default black: a page whose only
+  link is on a numeric run gets no black here, while upstream (which
+  drops the run) gives it `000000` (PR #948 round 3 nit1).
 - Text keeps its normalized spaces: upstream rebuilds runs word by word
   from trimmed text.
 - A cell with no line on a page (upstream pads it with an empty run) is
@@ -1764,6 +1767,40 @@ Refused here (`INVALID_VALUE` unless noted; nothing is recorded):
   later page when the only line that fits is one without words (an
   oversized first word, src/gen-tables.ts:146-151). Without `autoPage`
   these stay ordinary tables.
+
+### M2 unit 3 follow-up — `newAutoPagedSlides` (#955, 2027-01-01)
+
+`slide.newAutoPagedSlides` is a read-only getter with the v4.0.1 meaning.
+Upstream's `addTable` assigns it the return value of `addTableDefinition`
+on every call (src/slide.ts:156-158,231). That value lists the slides that
+received pages 2..n, in page order (src/gen-objects.ts:947,965-989): new
+slides and reused following slides alike (`:967,974,985`). So:
+
+- before the slide's first `addTable` it is `undefined` (the field has no
+  initializer, src/slide.ts:48);
+- each `addTable` replaces it (not cumulative); a call that fits one page,
+  or has no `autoPage`, sets `[]`;
+- every slide that received a page gets `[]` from the page's own
+  `addTable` (`:982`), replacing whatever it held;
+- a refused `addTable` leaves it unchanged (upstream throws before the
+  assignment; ours refuses before recording).
+
+The entries are the slide objects themselves: a reused slide is the
+object `addSlide` returned, and a new slide is a full slide object on the
+source layout (its own placeholders, no `slide.color`), so `addText` and
+the other calls on it are recorded on that slide. It is also an ordinary
+slide for its own `addTable`, including `autoPage`. The table is still
+normalized once and the pages are distributed from that result; only the
+slide objects are new. The section of added slides is unchanged: the
+default rule of `addSlide()`, and a later `addSlide({ sectionTitle })` for
+an earlier section stays `SECTION_ORDER` (§4b, a known difference).
+
+Decided without the owner (recommended options): the getter returns the
+same array each time, as upstream, and the array is not frozen (changing
+it has no effect on the output, as upstream); assignment is
+`UNSUPPORTED_API` (upstream has only a getter). The TypeScript property is
+`readonly newAutoPagedSlides: Slide[]`, like upstream's `PresSlide[]`
+(without `undefined`).
 
 ### ハーネスの差の仕分け
 
