@@ -1,6 +1,6 @@
 # ADR-0042 — An append-only row writer for new workbooks (`RowWriter`)
 
-- Status: **Proposed** (revision 3)
+- Status: **Accepted** (2027-01-01; revision 4; owner decisions of 2027-01-01 in §13; Opus review converged in [round 3](0042-opus-review-round3.md))
 - Date: 2027-01-01
 - Repository baseline: `bbe92e78`
 - Tracks [#1000](https://github.com/cuzic/ooxml-rs/issues/1000) candidate 5. Owner decision (2027-01-01,
@@ -50,7 +50,8 @@ the existing `Workbook` code, so the element order is the schema's), M3 (§8 ref
 writer), and m1–m9, n1, n2. Revision 3 addresses the [round 2 review](0042-opus-review-round2.md):
 M1 (§4 and §8 count the shared-string text built at finish), M2 (OQ1 rested on a wrong fact about
 openpyxl; the owner answered again, §13), m1–m5 and the nit. §13 records the owner's answers of
-2027-01-01.
+2027-01-01. Revision 4 takes up the Minors and nits of the converged [round 3](0042-opus-review-round3.md)
+(cited as "round 3 m1" and so on).
 
 ### 1. A separate type, not a mode of `Workbook`
 
@@ -83,8 +84,15 @@ let bytes: Vec<u8> = w.finish()?;                  // or finish_to(impl Write + 
   link text (the cell shows what the caller wrote to it), and a merge does not check or clear the
   covered cells: the caller's rows are written as given, as rust_xlsxwriter and openpyxl `write_only`
   do. This is the one refusal of the existing `merge` that the writer does not have.
-- A panic in the private workbook poisons it; the writer then returns `Err(Poisoned)` for every later
-  call, as for a panic of its own (§5, round 2 m4).
+- Whenever the private workbook poisons itself (a panic, or any failure while it applies a call: the
+  existing calls poison on a failure after planning), the writer is poisoned too and returns
+  `Err(Poisoned)` for every later call (§5, round 2 m4, round 3 m2).
+- Merged ranges and hyperlinks are kept by the writer and validated when the call is made (a range
+  inside the sheet, no overlap with an earlier merge, a valid URL), and handed to the private workbook
+  in one batch at finish. The existing `merge` and `set_hyperlink` re-read every earlier range on each
+  call, which would make one call per row quadratic (round 3 m4). The batch uses the same existing
+  calls, so the serialized XML is theirs; a refusal the writer's own check missed at call time would
+  surface at finish as a bug (`Err(Poisoned)`), and the §11 round-trip test covers both checks.
 - Rejected alternative: a `Workbook` method that streams one sheet of a caller's workbook
   (templates, charts, everything else through the existing API). It needs every existing op that reads
   or rewrites a worksheet to handle a sheet whose rows are only compressed bytes. It can be a later
@@ -125,7 +133,8 @@ Rows and columns are 0-based in the API, as in the rest of the Rust API (round 1
 - The last row is 1,048,575; a larger row number is refused.
 - Column settings, sheet settings, merged ranges, hyperlinks, defined names and properties may be set
   at any time before `finish`; they do not depend on which rows exist. Their refusals are those of the
-  existing calls (a merged range that overlaps an earlier one is refused as `merge_cells` does).
+  existing calls (a merged range that overlaps an earlier one is refused as `merge` does; unlike `merge`, covered cells are not checked,
+  §1).
 - Hiding a sheet is refused when it would leave no visible sheet (round 1 m4), as the existing
   `set_sheet_state` does.
 
@@ -137,8 +146,11 @@ Rows and columns are 0-based in the API, as in the rest of the Rust API (round 1
   ordinary part of the private workbook, so its bytes are what `Package` writes for that text (one
   stream, or D1 chunks if a chunk rule is ever registered for it). The whole table's XML is built
   once at finish and counted in §8 (round 2 M1; about 4.5 MB for the 100k distinct strings of the #1000
-  workload). Memory grows with the **distinct** strings. This is what Excel writes and gives the
-  smallest file.
+  workload). Memory grows with the **distinct** strings. This is what Excel writes and the
+  file Excel itself writes. It is not always smaller: with the #1000 workload's all-distinct strings it
+  was about 3% larger than Inline (Appendix A, round 3 m3).
+- With `Inline`, the template's empty shared-string part is removed
+  (`prune_empty_template_shared_strings`), so no empty table is written (round 3 n2).
 - `Inline` writes `t="inlineStr"` and keeps no table. rust_xlsxwriter `constant_memory` always writes
   inline strings.
 
@@ -209,6 +221,8 @@ outline level above 7. Each refusal has a test of §5.
   `</sheetData>` plus the text after that element. The header's `<dimension>` is written with §7's ref
   (added if the serialized part has none). The serializer writes `sheetPr`, `dimension`, `sheetViews`, `sheetFormatPr`,
   `cols` before and `autoFilter`, `mergeCells`, `hyperlinks`, `pageMargins` after, in schema order.
+  Finish checks that the element is empty; anything else is a bug and returns `Err(Poisoned)`
+  (round 3 n1).
 - `<dimension ref>` is the smallest range holding every cell written to the sheet, including empty
   styled cells; rows with options and no cell, merged ranges and hyperlinks do not widen it. A sheet
   with no cell keeps `A1`, as Excel writes it (round 1 m6).
@@ -222,13 +236,17 @@ outline level above 7. Each refusal has a test of §5.
 ### 8. Limits and memory
 
 **Limit (round 1 M3, round 2 m2).** A row whose text would bring its sheet's row text to
-`u32::MAX − 64 MiB` bytes or more is refused with `Err(InvalidArgument)` and the writer unchanged; a
+`u32::MAX − 256 MiB` bytes or more is refused with `Err(InvalidArgument)` and the writer unchanged; a
 row that `SharedTextWriter` already interned is rolled back the same way (round 2 m5: the limit is
-checked before the row is committed, and a refusal drains the strings it added). The 64 MiB reserve
-is for the header and footer written at finish: a column, merge or hyperlink call that would bring a
-sheet's header plus footer text past 64 MiB is refused too. So the whole text stays below
-`u32::MAX`; its compressed size does too, because DEFLATE's stored-block worst case adds 5 bytes per
-64 KiB plus 5 per chunk, far less than the reserve. So no worksheet entry needs
+checked before the row is committed, and a refusal drains the strings it added). The reserve covers
+the header and footer written at finish and the compression overhead (round 3 m1). The writer keeps,
+per sheet, an upper bound of the header and footer text: each column, merge, hyperlink, pane or
+autofilter call adds a fixed maximum for its element (for example 256 bytes for a `<col>`, 64 for a
+`<mergeCell>`, 128 plus the reference for a `<hyperlink>`), checked **before** the call is applied, so
+nothing is re-serialized; a call that would bring the bound past 128 MiB is refused with the writer
+unchanged. The other 128 MiB is far more than DEFLATE's worst-case overhead (5 bytes per stored 64 KiB
+block, about 330 KB at 4 GiB, plus 5 bytes per chunk). So the entry's text and compressed size stay
+below `u32::MAX`, and `one_entry_zip`'s 32-bit sizes hold. So no worksheet entry needs
 ZIP64; the archive's offsets still may, and `zip` writes ZIP64 for those as it does for any package.
 The limit is a crate-internal parameter so a test can use a small value. (Adding ZIP64 entries to the
 one-entry helper is a later option.)
@@ -264,8 +282,9 @@ each run (owner rule 2026-12-27), on the #1000 workload (100k rows × 10 columns
   The design adds the 1 MiB hold, D1's full flush per group (about 0.8% more size) and the checks of
   §6; it removes the per-row `String` (about 0.2 s).
 - **Memory:** with Inline strings, peak allocation at 1M cells is at most **24 MiB**: 3.8 MB of spools,
-  the output `Vec` with slack up to twice its size, and about 1 MB of pending text and scratch, against
-  the spike's 10.1 MiB without the second copy. With Shared strings it may grow further by the table
+  the output `Vec` with slack up to twice its size, the second copy of one sheet while §7 assembles it
+  (3.8 MB), and about 1 MB of pending text and scratch: about 16 MiB, against the spike's 10.1 MiB
+  without the copies (round 3 n2). With Shared strings it may grow further by the table
   of §8.
 - These are W1's acceptance conditions. A new baseline entry `xlsx/write-new/row-writer` in
   `benches/baseline.rs` records both, and `docs/testing/performance-*.md` reports it the next time it is
@@ -319,8 +338,8 @@ The owner answered these on 2027-01-01, each with the recommended option.
 - **OQ1 — string default of `Workbook(write_only=True)`** (round 1 OQ1, asked again after round 2 M2).
   (A, recommended; **chosen**) Inline: upstream openpyxl 3.1.5, which CI pins, writes every string as
   `t="inlineStr"` in both modes and writes no shared-string part, so the file has the shape upstream
-  writes and memory stays flat; (B) Shared, as the normal compatible path writes: a file about 3%
-  smaller in the spike, memory growing with distinct strings. The native `RowWriter` keeps `Shared` as
+  writes and memory stays flat; (B) Shared, as the normal compatible path writes: smaller when strings
+  repeat (about 3% larger with the spike's all-distinct strings), memory growing with distinct strings. The native `RowWriter` keeps `Shared` as
   its default (§4); only the openpyxl surface chooses Inline.
 - **OQ2 — worker threads between calls.** (A, recommended; **chosen**) no: M1 deflates each completed
   group on the calling thread, inside the call that completes it, and starts no thread. The spike met
