@@ -1384,3 +1384,10 @@ contracts `Document.load` (the twelve options of § 4) and `Document.load.styles
   and a row wider than explicit `columnWidths` (upstream writes it as given). Both are `INVALID_VALUE` at
   `rows[i].children`; no demo needs them. du13 (`Document.load`, PR #978) is merged.
   Score (regenerated scoreboard): M1 43 of 43 demos pass; all demos 46 of 182.
+
+- **TOC `cachedEntries[].href` accepts a leading `_` (2027-01-01, #935; owner asleep, recommended option taken: match upstream).**
+  Word's TOC links point to `_Toc…` bookmarks and docx 9.21.0's own tests use them, so copying an existing TOC into
+  `cachedEntries` must work. `insert_table_of_contents` (ooxml-docx) and `normalize.mjs` now accept
+  `^[\p{L}_][\p{L}\p{N}_]{0,39}$` for a hyperlinked entry's href; the target bookmark is still not required to exist.
+  `add_bookmark` and every other bookmark name keep the ADR-0011 rule (letter first). Still refused with `INVALID_VALUE`,
+  output byte-identical: empty, a digit first, a space or punctuation, longer than 40 characters.

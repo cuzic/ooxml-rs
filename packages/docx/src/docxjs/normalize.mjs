@@ -1252,9 +1252,9 @@ export function tableOfContents(alias = 'Table of Contents', input = {}) {
       check(typeof entry.title === 'string', api, prefix + 'title', entry.title);
       tocLevel(entry.level, api, prefix + 'level');
       text(entry.href, api, prefix + 'href');
-      // upstream reads href only for hyperlinks; G10 requires a bookmark name (ADR-0011 syntax)
+      // upstream reads href only for hyperlinks; G10 requires a bookmark name (ADR-0011 syntax, leading _ allowed for _Toc…; #935)
       if (!switches.hyperlink) delete entry.href;
-      else if (entry.href !== undefined) check(/^\p{L}[\p{L}\p{N}_]{0,39}$/u.test(entry.href), api, prefix + 'href', entry.href);
+      else if (entry.href !== undefined) check(/^[\p{L}_][\p{L}\p{N}_]{0,39}$/u.test(entry.href), api, prefix + 'href', entry.href);
       const page = entry.page;
       if (page !== undefined) check(Number.isInteger(page) && page >= 0 && page <= 0xffffffff, api, prefix + 'page', page);
       return { ...entry };

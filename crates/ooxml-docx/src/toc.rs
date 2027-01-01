@@ -227,9 +227,9 @@ impl Document {
             check_level(entry.level)?;
             map_text(&entry.title)?;
             if !from_headings && let Some(name) = &entry.href {
-                // ADR-0011 add_bookmark syntax, without requiring an existing target.
+                // ADR-0011 add_bookmark syntax plus a leading `_` (Word's `_Toc…`, ADR-0038), no existing target needed.
                 let mut chars = name.chars();
-                if !chars.next().is_some_and(char::is_alphabetic)
+                if !chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
                     || !chars.all(|c| c.is_alphanumeric() || c == '_')
                     || name.chars().count() > 40
                 {
