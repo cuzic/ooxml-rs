@@ -384,6 +384,35 @@ fn the_census_walks_clean_trees() {
     assert!(fast == old, "the parts differ from the text scan's");
 }
 
+/// Perf (Phase6 read): an open walks the first visible sheet's tree for the census (it is parsed for
+/// `load_context` anyway) instead of scanning its text again; the census and the block are the text
+/// scan's (`OOXML_CENSUS_TREE_OFF`), on a book with formulas and on one whose sheet does not parse.
+#[test]
+fn open_walks_the_first_sheets_tree() {
+    let dump = |off: bool, input: Vec<u8>| {
+        CENSUS_TREE_OFF.set(off);
+        let (tree, original) = (CENSUS_FROM_TREE.get(), CENSUS_FROM_ORIGINAL.get());
+        let r = Workbook::from_bytes(input).map(|wb| crate::workbook::census_dump(&wb.census));
+        let walked = (CENSUS_FROM_TREE.get() - tree, CENSUS_FROM_ORIGINAL.get() - original);
+        CENSUS_TREE_OFF.set(false);
+        (r.map_err(|e| e.to_string()), walked)
+    };
+    let (fast, (tree, original)) = dump(false, book());
+    let (old, none) = dump(true, book());
+    assert!(tree == 1 && original == 1, "the open did not walk the sheet's tree ({tree}, {original})");
+    assert_eq!(none, (0, 0));
+    assert!(fast.as_ref().is_ok_and(|d| d.contains("->")), "the census has the formulas: {fast:?}");
+    assert_eq!(fast, old);
+    // a sheet that does not parse: the same error, and no walk
+    let mut pkg = ooxml_core::Package::from_bytes(book()).unwrap();
+    pkg.set_part("xl/worksheets/sheet1.xml", b"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row>".to_vec()).unwrap();
+    let broken = pkg.to_bytes().unwrap();
+    let (fast, (tree, _)) = dump(false, broken.clone());
+    let (old, _) = dump(true, broken);
+    assert!(fast.is_err() && tree == 0, "{fast:?} {tree}");
+    assert_eq!(fast, old);
+}
+
 /// `CensusTreeDropsText` (the walk drops the cells' `f` text): the verification panics.
 #[test]
 fn mutant_census_tree_dropping_text_is_killed() {
