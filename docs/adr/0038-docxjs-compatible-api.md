@@ -1432,3 +1432,7 @@ contracts `Document.load` (the twelve options of § 4) and `Document.load.styles
 - 15 goldens were made again in the S1 sandbox (`node:26-slim` digest `sha256:a74d6378…`, `--network none`, `--read-only`,
   source read-only, tsx 4.23.16); they differ only by the added level keys. M1 stays 43 of 43 (all demos 46 of 182): no
   demo hid a difference.
+- Limits (review round 1, m1/n1): `styles_used` takes table styles only from tables the dump walks (body, cells,
+  headers, footers, notes); tables in text boxes, in `w:customXml` or named only in `w:tblPrChange` are not seen (no
+  current golden has one). Attributes of `w:lvl` (`tentative`, `tplc`) are not dumped: docx 9.21.0 writes
+  `tentative="1"` only on its default bullet list, we write the same, it is a Word UI hint, and neither side writes `tplc`.
