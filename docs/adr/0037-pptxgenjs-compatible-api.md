@@ -1984,7 +1984,7 @@ v4.0.1 (`src/…`, tag v4.0.1).
   | text ending in a newline: upstream writes its line breaks inside one `a:t`; ours' build refused it (`line break in run`), failing the whole deck | refused at the call (`INVALID_VALUE` at `text[N].text`, nothing recorded) | `src/gen-xml.ts:1214-1222` |
   | empty-string or `0` text (and blank lines) with a top-level `hyperlink`: upstream writes no run; ours wrote an empty linked run | fixed: only a run's own link keeps an empty run (review m2) | `src/gen-xml.ts:1065, 1211-1222` |
   | a nonzero spacing that rounds to 0 (`paraSpaceBefore: 0.004`, `lineSpacingMultiple: 0.000001`): upstream writes `val="0"`; ours refused it | fixed: written as `val="0"`; exactly 0 is still omitted (review m3) | `src/gen-xml.ts:860-868` |
-  | `prstDash solid` on a shape line without `dashType` | left to #973 (its scope); the cases fail until it lands | `src/gen-xml.ts:511` |
+  | `prstDash solid` on a shape line without `dashType` | fixed by #973 (PR #976); the five cases pass | `src/gen-xml.ts:511` |
 
   Upstream defects, left failing without a golden dump: `a:innerShdw` closed with `</a:outerShdw>` on
   addText/addShape (`src/gen-xml.ts:528, 531`); addText escaping `objectName` twice
@@ -1994,8 +1994,8 @@ v4.0.1 (`src/…`, tag v4.0.1).
   (`src/pptxgen.ts:693-710`); addText with `shape: 'line'` and no `line` throwing a TypeError
   (`src/gen-objects.ts:1035-1045`).
 - **Result** (2027-01-01, after review round 1): M1 demo slides 10 of 10. The scoreboard reports the
-  cases compared with upstream apart from the expected refusals (review m1): compared M1 cases 336 of 352;
+  cases compared with upstream apart from the expected refusals (review m1): compared M1 cases 341 of 352;
   expected refusals 475 of 475 (833 cases in all). Upstream accepts 382 of the refusals silently, warns on
   57, throws on 11 and fails to write 25. An expected refusal passes only when ours' slide for that case
-  holds no shape, background, hidden flag or notes (review m5). The 16 failing cases are the five
-  `prstDash` cases and the eleven upstream defects above.
+  holds no shape, background, hidden flag or notes (review m5). The 11 failing cases are the
+  upstream defects above.

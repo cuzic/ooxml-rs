@@ -307,6 +307,7 @@ impl Journal {
         self.calcs.clear();
         self.epoch = super::ids::Epoch(0);
         self.carried.clear();
+        self.copy_arrays.clear();
         self.rename_tags.clear();
         self.rename_row_tags.clear();
         self.rename_col_tags.clear();

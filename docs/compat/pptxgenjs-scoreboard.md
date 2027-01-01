@@ -9,7 +9,7 @@ refused nothing and the dumps are equal. A slide is M1 when every API and option
 
 M1: 10 of 10 M1 slides pass. All slides: 10 of 81 pass.
 
-Cases compared with upstream: 336 of 352 M1 cases pass. Cases where ours refuses the call: 475 of 475 refused as expected (upstream accepts 382 of them silently). 833 cases in all; § "Our own cases".
+Cases compared with upstream: 341 of 352 M1 cases pass. Cases where ours refuses the call: 475 of 475 refused as expected (upstream accepts 382 of them silently). 833 cases in all; § "Our own cases".
 
 ## Per module
 
@@ -132,12 +132,12 @@ Expected refusals: 475 of 475 pass. Upstream accepts 382 of them silently, warns
 | `case_slide.addText` | 156 | 154 | 154 | 113 (113) |
 | `case_defect_1` | 1 | 1 | 0 | 0 (0) |
 | `case_defect_2` | 1 | 1 | 0 | 0 (0) |
-| `case_slide.addShape` | 48 | 46 | 45 | 35 (35) |
+| `case_slide.addShape` | 48 | 46 | 46 | 35 (35) |
 | `case_defect_3` | 1 | 1 | 0 | 0 (0) |
 | `case_runOptions` | 92 | 92 | 92 | 67 (67) |
 | `case_defect_4` | 1 | 1 | 0 | 0 (0) |
 | `case_fill` | 12 | 12 | 12 | 9 (9) |
-| `case_line` | 14 | 14 | 10 | 9 (9) |
+| `case_line` | 14 | 14 | 14 | 9 (9) |
 | `case_shadow` | 75 | 75 | 75 | 57 (57) |
 | `case_defect_5` | 1 | 1 | 0 | 0 (0) |
 | `case_defect_6` | 1 | 1 | 0 | 0 (0) |
@@ -363,7 +363,7 @@ Expected refusals: 475 of 475 pass. Upstream accepts 382 of them silently, warns
 | `case_slide.addShape` | 31 | slide.addShape.shadow | M1 | pass |  | accepts |
 | `case_slide.addShape` | 35 | slide.addShape.hyperlink | M1 | pass |  | accepts |
 | `case_slide.addShape` | 41 | slide.addShape.rectRadius | M1 | pass |  | accepts |
-| `case_slide.addShape` | 46 | slide.addShape.line | M1 | fail | differs (4 fields) | accepts |
+| `case_slide.addShape` | 46 | slide.addShape.line | M1 | pass |  | accepts |
 | `case_slide.addShape` | 2 | slide.addShape.x = "abc" | M1 | pass | refused as expected | accepts |
 | `case_slide.addShape` | 3 | slide.addShape.x = true | M1 | pass | refused as expected | accepts |
 | `case_slide.addShape` | 4 | slide.addShape.x = 27273042316901 | M1 | pass | refused as expected | accepts |
@@ -505,11 +505,11 @@ Expected refusals: 475 of 475 pass. Upstream accepts 382 of them silently, warns
 | `case_fill` | 10 | fill.transparency (slide.addShape) = -0.5 | M1 | pass | refused as expected | accepts |
 | `case_fill` | 11 | fill.transparency (slide.addShape) = 100.5 | M1 | pass | refused as expected | accepts |
 | `case_fill` | 12 | fill.transparency (slide.addShape) = "50" | M1 | pass | refused as expected | accepts |
-| `case_line` | 1 | line.color (slide.addShape) | M1 | fail | differs (3 fields) | accepts |
-| `case_line` | 3 | line.width (slide.addShape) | M1 | fail | differs (6 fields) | accepts |
+| `case_line` | 1 | line.color (slide.addShape) | M1 | pass |  | accepts |
+| `case_line` | 3 | line.width (slide.addShape) | M1 | pass |  | accepts |
 | `case_line` | 7 | line.dashType (slide.addShape) | M1 | pass |  | accepts |
-| `case_line` | 11 | line.beginArrowType (slide.addShape) | M1 | fail | differs (6 fields) | accepts |
-| `case_line` | 13 | line.endArrowType (slide.addShape) | M1 | fail | differs (6 fields) | accepts |
+| `case_line` | 11 | line.beginArrowType (slide.addShape) | M1 | pass |  | accepts |
+| `case_line` | 13 | line.endArrowType (slide.addShape) | M1 | pass |  | accepts |
 | `case_line` | 2 | line.color (slide.addShape) = "bogus" | M1 | pass | refused as expected | warns: "bogus" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeCo |
 | `case_line` | 4 | line.width (slide.addShape) = 1584.01 | M1 | pass | refused as expected | accepts |
 | `case_line` | 5 | line.width (slide.addShape) = -1 | M1 | pass | refused as expected | accepts |
@@ -1032,26 +1032,6 @@ Expected refusals: 475 of 475 pass. Upstream accepts 382 of them silently, warns
 #### case_defect_1 1: slide.addText.objectName = "<&>\""
 
 - `slides.*.shapes.*.name: "&lt;&amp;&gt;&quot;" != "<&>\""`
-
-#### case_slide.addShape 46: slide.addShape.line
-
-- `slides.*.shapes.*.line.dash: "solid" != null` (4×)
-
-#### case_line 1: line.color (slide.addShape)
-
-- `slides.*.shapes.*.line.dash: "solid" != null` (3×)
-
-#### case_line 3: line.width (slide.addShape)
-
-- `slides.*.shapes.*.line.dash: "solid" != null` (6×)
-
-#### case_line 11: line.beginArrowType (slide.addShape)
-
-- `slides.*.shapes.*.line.dash: "solid" != null` (6×)
-
-#### case_line 13: line.endArrowType (slide.addShape)
-
-- `slides.*.shapes.*.line.dash: "solid" != null` (6×)
 
 #### case_defect_7 1: shadow.color (slide.addShape) = "#FF0000"
 

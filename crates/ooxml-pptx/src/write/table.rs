@@ -1194,14 +1194,17 @@ impl TableMut<'_> {
     /// [`Line::None`], and on a drawn line an explicit `a:prstDash`
     /// (`solid` or `sysDash`) and `a:headEnd`/`a:tailEnd` of type `none`
     /// with `w`/`len` `med`. Upstream's `a:round` join is not written.
+    /// On a merged range the whole edge goes on the range's origin and the
+    /// covered cells get no line, as upstream (`src/gen-xml.ts:291-293`
+    /// writes `<a:tcPr/>` for them) and PowerPoint write it (issue #973).
     pub fn set_cell_edge_full(&mut self, r: usize, c: usize, edge: Edge, line: &Line) -> Result<()> {
         check_line(line)?;
         let g = self.grid()?;
         if r >= g.nrows || c >= g.ncols {
             return Err(Error::CellNotFound { row: r, col: c });
         }
-        let writes: Vec<_> = border_cells(&g, r, c, edge).into_iter().filter(|w| w.2 == edge).collect();
-        self.edit(|doc, _, tbl| write_lines(doc, tbl, &writes, line, true))
+        let origin = g.merge_at(r, c).map_or((r, c), |m| (m.r0, m.c0));
+        self.edit(|doc, _, tbl| write_lines(doc, tbl, &[(origin.0, origin.1, edge)], line, true))
     }
 
     /// Sets every edge of every cell to `line`.
