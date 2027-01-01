@@ -1539,7 +1539,10 @@ impl Workbook {
         if let Some(sp) = extra.string {
             let reg = self.registries.strings.as_ref().expect("reserved");
             let doc = self.pkg.xml_part(&reg.part)?;
-            crate::worksheet::check_insertable::<sml::SharedStringTable>(doc.root().elements(), sml::SharedStringItem::QNAME)?;
+            if !reg.insertable.get() {
+                crate::worksheet::check_insertable::<sml::SharedStringTable>(doc.root().elements(), sml::SharedStringItem::QNAME)?;
+                reg.insertable.set(true);
+            }
             if sp.will_append() {
                 registry.strings.push(sp);
             }

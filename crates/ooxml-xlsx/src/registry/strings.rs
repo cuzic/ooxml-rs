@@ -34,6 +34,8 @@ pub struct SharedStrings {
     pub(crate) refs: i64,
     has_count: bool,
     has_unique: bool,
+    /// `check_insertable` passed for this table; apply only appends `si`, so it stays true (#984).
+    pub(crate) insertable: std::cell::Cell<bool>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -93,8 +95,31 @@ impl StringPlan {
     }
 }
 
+/// Where `insert::<si>()` would place a new `si`, found from the tail (the first listed child
+/// after the last `si`), or `None` when the tail is not simple (then the lens scans).
+fn append_index(table: &RawNode) -> Option<usize> {
+    use ooxml_core::Content;
+    let Content::Slots(slots) = <sml::SharedStringTable as ElementSpec>::CONTENT else { return None };
+    let slot = slots.iter().position(|s| s.names.contains(&sml::SharedStringItem::QNAME))?;
+    let mut at = table.children().len();
+    for (i, item) in table.children().iter().enumerate().rev() {
+        let Some(n) = item.as_element() else { continue };
+        let ranks: Vec<usize> = slots.iter().enumerate().filter(|(_, s)| s.names.iter().any(|x| n.is(*x))).map(|(i, _)| i).collect();
+        match ranks[..] {
+            [r] if r == slot => return Some(at),
+            [r] if r > slot => at = i,
+            [] if slots.iter().all(|s| s.wildcard.is_none()) => {}
+            _ => return None,
+        }
+    }
+    Some(at)
+}
+
 fn build_si(parent: &mut LensMut<'_, sml::SharedStringTable>, content: &SiContent) -> Result<()> {
-    let mut si = parent.insert::<sml::SharedStringItem>()?;
+    let mut si = match append_index(parent.node()) {
+        Some(at) => parent.insert_at::<sml::SharedStringItem>(at)?,
+        None => parent.insert::<sml::SharedStringItem>()?,
+    };
     match content {
         SiContent::Plain(escaped) => {
             si.insert::<sml::Text>()?.set_text(escaped)?;
@@ -276,6 +301,7 @@ impl SharedStrings {
             refs,
             has_count: root.attr(QName::new("", "count")).is_some(),
             has_unique: root.attr(QName::new("", "uniqueCount")).is_some(),
+            insertable: std::cell::Cell::new(false),
             part,
         }))
     }
@@ -1705,5 +1731,62 @@ impl SharedStrings {
     #[doc(hidden)]
     pub fn ts_refs_mut(&mut self) -> &mut i64 {
         &mut self.refs
+    }
+}
+
+#[cfg(test)]
+mod append_tests {
+    use super::*;
+
+    const NS: &str = "xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"";
+
+    /// The lens's own append (`insert`, the reference) against `build_si`'s tail fast path (#984).
+    fn both(tables: &[&str]) {
+        for body in tables {
+            let xml = format!("<sst {NS} count=\"2\" uniqueCount=\"2\">{body}</sst>");
+            let run = |fast: bool| -> Result<String> {
+                let mut doc = XmlDocument::parse(xml.as_bytes())?;
+                let mut sst = doc.lens_mut::<sml::SharedStringTable>()?;
+                for c in [SiContent::Plain("a".into()), SiContent::Rich(vec![RichRun { font: None, fields: Default::default(), escaped: "r".into() }]), SiContent::Plain("b".into())] {
+                    if fast {
+                        build_si(&mut sst, &c)?;
+                    } else {
+                        let mut si = sst.insert::<sml::SharedStringItem>()?;
+                        match &c {
+                            SiContent::Plain(t) => si.insert::<sml::Text>()?.set_text(t)?,
+                            SiContent::Rich(runs) => runs.iter().try_for_each(|r| build_run(&mut si, r))?,
+                        }
+                    }
+                }
+                Ok(doc.serialize())
+            };
+            let (a, b) = (run(true), run(false));
+            assert_eq!(a.as_ref().map_err(|e| e.to_string()), b.as_ref().map_err(|e| e.to_string()), "{body}");
+        }
+    }
+
+    #[test]
+    fn tail_append_matches_lens_insert() {
+        both(&[
+            "",
+            "<si><t>x</t></si>",
+            "<si><t>x</t></si>\n  <si><t>y</t></si>\n",
+            "<si><t>x</t></si><extLst/>",
+            "<si><t>x</t></si><extLst/>\n",
+            "<si><t>x</t></si><unknown xmlns=\"urn:u\"/><extLst/>",
+            "<si><t>x</t></si><unknown xmlns=\"urn:u\"/>",
+            "<extLst/>",
+        ]);
+        // an empty (self-closing) table
+        let mut doc = XmlDocument::parse(format!("<sst {NS}/>").as_bytes()).unwrap();
+        build_si(&mut doc.lens_mut::<sml::SharedStringTable>().unwrap(), &SiContent::Plain("a".into())).unwrap();
+        assert!(doc.serialize().contains("<si><t>a</t></si>"));
+    }
+
+    #[test]
+    fn tail_after_extlst_goes_before_it() {
+        let mut doc = XmlDocument::parse(format!("<sst {NS}><si><t>x</t></si><extLst/></sst>").as_bytes()).unwrap();
+        build_si(&mut doc.lens_mut::<sml::SharedStringTable>().unwrap(), &SiContent::Plain("a".into())).unwrap();
+        assert!(doc.serialize().ends_with("<si><t>a</t></si><extLst/></sst>"), "{}", doc.serialize());
     }
 }
