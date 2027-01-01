@@ -8,7 +8,7 @@
 //   --check   fail when the committed scoreboard differs from the regenerated one
 //   --keep    keep the outputs, results and dumps in DIR (default: a temporary directory)
 // Needs the built package (packages/docx/build.sh) and PYTHON (default python3) with python-docx 1.2.0.
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,19 +28,40 @@ const STATUSES = ['pass', 'fail', 'refused', 'error', 'skipped'];
 
 const isEmptyParagraph = x => x?.t === 'p' && !x.content?.length && !x.style && (!x.props || !Object.keys(x.props).length);
 
-// TRAILING_EMPTY_PARAGRAPH and REUSED_PARAGRAPH_SECTION_BREAK (known-differences.json): ours holds one body
-// paragraph upstream does not write. Returns `ours` without the first empty body paragraph whose removal
-// makes the bodies equal, or null. The python-docx paragraph-format row of that paragraph goes with it.
+// TRAILING_EMPTY_PARAGRAPH (known-differences.json): ours ends the body with one empty paragraph that upstream
+// does not write, right after a table (review M2 of #963). Returns `ours` without that paragraph when the bodies
+// are then equal, or null. The python-docx paragraph-format row of that paragraph goes with it.
 export function withoutExtraEmptyParagraph(up, ours) {
   if (!Array.isArray(up?.body) || !Array.isArray(ours?.body) || ours.body.length !== up.body.length + 1) return null;
-  for (let i = 0; i < ours.body.length; i++) {
-    if (!isEmptyParagraph(ours.body[i])) continue;
-    const body = ours.body.toSpliced(i, 1);
-    if (JSON.stringify(body) !== JSON.stringify(up.body)) continue;
-    const row = ours.body.slice(0, i).filter(x => x.t === 'p').length;
-    return { ...ours, body, pyd_paragraph_format: ours.pyd_paragraph_format?.toSpliced(row, 1) };
+  const i = ours.body.length - 2; // the last element is the body's sectPr
+  if (ours.body.at(-1)?.t !== 'sectPr' || !isEmptyParagraph(ours.body[i]) || ours.body[i - 1]?.t !== 'tbl') return null;
+  const body = ours.body.toSpliced(i, 1);
+  if (JSON.stringify(body) !== JSON.stringify(up.body)) return null;
+  const row = ours.body.slice(0, i).filter(x => x.t === 'p').length;
+  return { ...ours, body, pyd_paragraph_format: ours.pyd_paragraph_format?.toSpliced(row, 1) };
+}
+
+// Spellings of one value (review of #963, ADR-0038 note "Comparison normalization"): applied to both dumps.
+//  - CT_Border/@w:space "0" is the schema default: same as absent.
+//  - sectPr/type nextPage: same as no w:type element.
+//  - ST_OnOff "1"/"0" on cols equalWidth and sep: "true"/"false". An absent equalWidth is "true" when w:cols has no w:col.
+//  - hex colours (color, fill) are case-insensitive.
+const HEX = /^[0-9a-fA-F]{6}$/;
+export function normalizeSpellings(v, key = '') {
+  if (Array.isArray(v)) return v.map(x => normalizeSpellings(x, key));
+  if (typeof v === 'string') return (key === 'color' || key === 'fill') && HEX.test(v) ? v.toUpperCase() : v;
+  if (!v || typeof v !== 'object') return v;
+  const out = {};
+  for (const [k, x] of Object.entries(v)) {
+    if (k === 'space' && x === '0' && 'val' in v) continue;
+    if (k === 'type' && x && typeof x === 'object' && x.val === 'nextPage' && Object.keys(x).length === 1) continue;
+    out[k] = normalizeSpellings(x, k === 'val' ? key : k);
   }
-  return null;
+  if (key === 'cols') {
+    for (const k of ['equalWidth', 'sep']) if (k in out) out[k] = { 1: 'true', 0: 'false' }[out[k]] ?? out[k];
+    if (!('equalWidth' in out) && !('_' in out)) out.equalWidth = 'true';
+  }
+  return out;
 }
 
 // ADR-0038 § Semantic comparison: relationship ids are excluded. The dump keeps the `id` of a header/footer reference.
@@ -59,13 +80,16 @@ function diff(up, ours, path, generic, out) {
     for (let i = 0; i < common; i++) diff(up[i], ours[i], `${path}.${i}`, `${generic}.*`, out);
     if (up.length !== ours.length) out.push({ path: `${path}.length`.slice(1), generic: `${generic}.length`.slice(1), up: up.length, ours: ours.length });
   } else {
-    if (!EXCLUDED.test(generic)) out.push({ path: path.slice(1), generic: generic.slice(1), up, ours });
+    const excluded = EXCLUDED.test(generic) && typeof up === 'string' && typeof ours === 'string'; // an id must be present on both sides
+    if (!excluded) out.push({ path: path.slice(1), generic: generic.slice(1), up, ours });
   }
 }
 
 // Compare two dumps with the known differences applied. Returns { diffs, applied } (applied: the entries used).
 export function compare(up, ours) {
   const applied = [];
+  up = normalizeSpellings(up);
+  ours = normalizeSpellings(ours);
   const extra = withoutExtraEmptyParagraph(up, ours);
   if (extra) { ours = extra; applied.push('TRAILING_EMPTY_PARAGRAPH'); }
   const diffs = [];
@@ -89,6 +113,18 @@ const short = (v, n = 60) => {
 };
 const inline = s => s.replaceAll('|', '\\|').replaceAll('\n', ' ');
 
+// Runs a command in its own process group and kills the whole group with SIGKILL after `timeout` ms (a demo that
+// ignores SIGTERM, or leaves children behind, cannot hold the harness; review m1 of #963). Resolves to { timedOut }.
+export function runGroup(cmd, args, { cwd, env, timeout }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { cwd, env, stdio: 'ignore', detached: true });
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; try { process.kill(-child.pid, 'SIGKILL'); } catch {} }, timeout);
+    child.on('error', reject);
+    child.on('close', () => { clearTimeout(timer); try { process.kill(-child.pid, 'SIGKILL'); } catch {} resolve({ timedOut }); });
+  });
+}
+
 async function runOne(id, dir, python) {
   const scratch = join(dir, id);
   mkdirSync(scratch, { recursive: true });
@@ -102,12 +138,8 @@ async function runOne(id, dir, python) {
   const args = ['--permission', `--allow-fs-read=${packageDir}`, `--allow-fs-read=${upstream}`, `--allow-fs-read=${here}`, `--allow-fs-read=${scratch}`,
     `--allow-fs-write=${scratch}`, `--allow-fs-write=${resultFile}`,
     join(here, 'run-demo.mjs'), join(upstream, topic + '.ts'), resultFile];
-  let result;
-  try {
-    await run(process.execPath, args, { cwd: scratch, timeout: 120_000, env: { PATH: process.env.PATH, HOME: scratch }, maxBuffer: 1 << 24 });
-  } catch (err) {
-    if (err.killed) result = { status: 'error', code: 'Timeout', message: 'no result within 120 s' };
-  }
+  const { timedOut } = await runGroup(process.execPath, args, { cwd: scratch, timeout: 120_000, env: { PATH: process.env.PATH, HOME: scratch } });
+  let result = timedOut ? { status: 'error', code: 'Timeout', message: 'no result within 120 s' } : undefined;
   result ??= existsSync(resultFile) ? JSON.parse(readFileSync(resultFile, 'utf8'))
     : { status: 'error', code: 'NoResult', message: 'the runner exited without a result' };
   const docx = join(scratch, 'My Document.docx');
@@ -118,7 +150,7 @@ async function runOne(id, dir, python) {
   const repo = fileURLToPath(new URL('../../../../', import.meta.url)).replace(/\/$/, '');
   if (result.message) result.message = result.message.replaceAll(repo, '<repo>').replaceAll(scratch, '<scratch>').replaceAll(dir, '<run>');
   if (result.status !== 'ok') return { id, ...result };
-  const { stdout } = await run(python, ['-I', join(here, 'dump-docx.py'), docx], { maxBuffer: 1 << 28 });
+  const { stdout } = await run(python, ['-I', join(here, 'dump-docx.py'), docx], { maxBuffer: 1 << 28, timeout: 120_000, killSignal: 'SIGKILL' });
   const golden = JSON.parse(readFileSync(join(here, 'golden', id + '.json'), 'utf8'));
   const { diffs, applied } = compare(golden, JSON.parse(stdout));
   writeFileSync(join(dir, id + '.dump.json'), stdout);

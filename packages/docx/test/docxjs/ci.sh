@@ -10,7 +10,7 @@ trap 'rm -rf -- "$scratch_dir"' EXIT
 
 bash "$package_dir/build.sh"
 python3 -m venv "$scratch_dir/venv"
-"$scratch_dir/venv/bin/python" -m pip install --no-cache-dir python-docx==1.2.0
+"$scratch_dir/venv/bin/python" -m pip install --no-cache-dir python-docx==1.2.0 lxml==6.1.3
 export PYTHON="$scratch_dir/venv/bin/python"
 node --test "$harness_dir/harness.test.mjs"
 node "$package_dir/scripts/gen-contracts.mjs" --check

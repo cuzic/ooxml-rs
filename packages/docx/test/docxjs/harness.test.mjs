@@ -1,12 +1,12 @@
 // Unit checks of the ADR-0038 harness: normalization, known-differences application, classification.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { compare, knownRefusal, reason } from './scoreboard.mjs';
+import { compare, knownRefusal, reason, runGroup } from './scoreboard.mjs';
 
 const python = process.env.PYTHON ?? 'python3';
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -38,6 +38,13 @@ test('known differences: one extra empty paragraph in ours is applied, a second 
   assert.deepEqual(compare(up, withEmpty), { diffs: [], applied: ['TRAILING_EMPTY_PARAGRAPH'] });
   assert.notEqual(compare(up, dump([para([text('a')]), { t: 'tbl' }, para([text('x')]), sect])).diffs.length, 0);
   assert.notEqual(compare(up, dump([para([text('a')]), { t: 'tbl' }, para([]), para([]), sect])).diffs.length, 0);
+  // review M2 of #963: anywhere else it is a difference
+  const b = [para([text('a')]), para([text('b')])];
+  const upTwo = dump([...b, sect]);
+  assert.notEqual(compare(upTwo, dump([b[0], para([]), b[1], sect])).diffs.length, 0); // in the middle
+  assert.notEqual(compare(upTwo, dump([para([]), ...b, sect])).diffs.length, 0); // at the start
+  assert.notEqual(compare(upTwo, dump([...b, para([]), sect])).diffs.length, 0); // at the end, no table before it
+  assert.notEqual(compare(up, dump([para([text('a')]), para([]), { t: 'tbl' }, sect])).diffs.length, 0); // before the table
   // the extra paragraph must be the only difference
   assert.notEqual(compare(up, dump([para([text('b')]), { t: 'tbl' }, para([]), sect])).diffs.length, 0);
 });
@@ -47,6 +54,45 @@ test('relationship ids of header and footer references are excluded, other ids a
   assert.deepEqual(compare(ref('rId7'), ref('rId9')).diffs, []);
   const type = t => dump([{ t: 'sectPr', props: { footerReference: [{ type: t, id: 'rId7' }] } }]);
   assert.equal(compare(type('default'), type('first')).diffs.length, 1);
+  // an id present on one side only is a difference (review n2 of #963)
+  const none = dump([{ t: 'sectPr', props: { footerReference: [{ type: 'default' }] } }]);
+  assert.equal(compare(ref('rId7'), none).diffs.length, 1);
+});
+
+// Review of #963: spellings of one value are not differences; a different value still is.
+test('comparison normalization: each spelling of one value is equal, another value is not', () => {
+  const same = (a, b) => assert.deepEqual(compare(dump(a), dump(b)).diffs, []);
+  const differ = (a, b) => assert.notEqual(compare(dump(a), dump(b)).diffs.length, 0);
+  const tbl = border => [{ t: 'tbl', props: { tblBorders: { top: border } } }];
+  same(tbl({ val: 'single', space: '0' }), tbl({ val: 'single' }));
+  differ(tbl({ val: 'single', space: '4' }), tbl({ val: 'single' }));
+  const sec = props => [{ t: 'sectPr', props }];
+  same(sec({ type: { val: 'nextPage' }, pgSz: { w: '1' } }), sec({ pgSz: { w: '1' } }));
+  differ(sec({ type: { val: 'continuous' } }), sec({}));
+  same(sec({ cols: { equalWidth: '0', sep: '1' } }), sec({ cols: { equalWidth: 'false', sep: 'true' } }));
+  differ(sec({ cols: { equalWidth: '0' } }), sec({ cols: { equalWidth: 'true' } }));
+  same(sec({ cols: { num: '2' } }), sec({ cols: { num: '2', equalWidth: '1' } }));
+  differ(sec({ cols: { num: '2', _: { col: { w: '1' } } } }), sec({ cols: { num: '2', equalWidth: '1', _: { col: { w: '1' } } } }));
+  const run = props => [para([{ run: { eff: { color: props.color }, items: [], props: { color: { val: props.color }, shd: { fill: props.fill } }, style: null } }])];
+  same(run({ color: 'ff0000', fill: 'aabbcc' }), run({ color: 'FF0000', fill: 'AABBCC' }));
+  differ(run({ color: 'ff0000', fill: 'aabbcc' }), run({ color: 'FF0001', fill: 'AABBCC' }));
+});
+
+test('runGroup: a demo that ignores SIGTERM is killed with its children (review m1 of #963)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'docxjs-kill-'));
+  try {
+    const probe = `process.on('SIGTERM', () => {}); const c = require('node:child_process').spawn('sleep', ['60'], { stdio: 'ignore' });
+      require('node:fs').writeFileSync(${JSON.stringify(join(dir, 'pid'))}, String(c.pid)); setInterval(() => {}, 1000);`;
+    const t0 = Date.now();
+    const { timedOut } = await runGroup(process.execPath, ['-e', probe], { cwd: dir, env: { PATH: process.env.PATH }, timeout: 1500 });
+    assert.equal(timedOut, true);
+    assert.ok(Date.now() - t0 < 10_000);
+    const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'));
+    await new Promise(r => setTimeout(r, 300));
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('a refusal is explained only by an entry with its code that names its option', () => {
@@ -100,6 +146,8 @@ test('classify.py: the contract decides M1; an option upstream declares outside 
   const head = 'import { Paragraph } from "docx";\n';
   assert.equal(classifyDemo(head + 'new Paragraph({ text: "a" });'), 'M1');
   assert.equal(classifyDemo(head + 'new Paragraph({ text: "a", width: 1 });'), 'later');
+  assert.equal(classifyDemo(head + 'const width = 1; new Paragraph({ text: "a", width });'), 'later'); // shorthand property (review m2 of #963)
+  assert.equal(classifyDemo(head + 'const width = 1; new Paragraph({ text: "a" }); f([1, width, 2]); g(1, width, 2);'), 'M1'); // not an object
   assert.equal(classifyDemo(head + 'new Paragraph({ text: "a" }); const d = { items: 1 };'), 'M1'); // review m1 of #956
   assert.equal(classifyDemo(head + 'import { Chart } from "docx/charts";\nnew Paragraph({ text: "a" });'), 'later');
   assert.equal(classifyDemo(head + 'import { X } from "docx/layout";'), 'not planned');
