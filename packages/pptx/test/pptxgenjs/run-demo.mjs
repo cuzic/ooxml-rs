@@ -95,8 +95,8 @@ function refusal(error) {
 }
 
 // Presentation-level calls belong to the module, except in a case deck, where
-// a case adds its slide first and its presentation calls are its own (so an
-// expected refusal there fails only that case).
+// a case's presentation calls are its own, also those before its addSlide (so
+// an expected refusal there fails only that case).
 const presRecord = () => (deck && current !== moduleRecord ? current : moduleRecord);
 
 // What upstream says about a value it drops or replaces (console.warn/error),
@@ -217,7 +217,10 @@ function wrapPres(pres) {
     get(target, key) {
       if (key === 'addSlide') {
         return (...args) => {
-          const record = { id: slides.length + 1, index: null, features: new Set(), refusals: [] };
+          // A case's calls before its addSlide (e.g. the defineSlideMaster its slide uses) are its own.
+          const prior = current.pending ? current : null;
+          const record = { id: slides.length + 1, index: null, features: new Set(prior?.features), refusals: [...(prior?.refusals ?? [])],
+            ...(prior?.warnings && { warnings: prior.warnings }) };
           slides.push(record);
           current = record;
           describe(record, 'pres.addSlide', args);
@@ -304,6 +307,8 @@ if (deck) {
     const target = isolated ? wrapPres(instance) : pres;
     if (isolated) { phase = 'setup'; setup(target); phase = 'demo'; }
     const before = slides.length;
+    // Presentation calls before the case's addSlide are recorded here and move onto its slide.
+    current = { features: new Set(), refusals: [], pending: true };
     try {
       run(target);
     } catch (error) {

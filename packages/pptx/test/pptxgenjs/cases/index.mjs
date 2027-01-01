@@ -15,6 +15,8 @@
 import { readFileSync } from 'node:fs';
 import { IMAGE_PATHS } from '../upstream/enums.mjs';
 import { ShapeType } from '../../../src/pptxgenjs/presets.mjs';
+import { contracts } from '../../../pptxgenjs-option-contracts.mjs';
+import { optionsOf } from '../milestones.mjs';
 
 // ----------------------------------------------------------------- helpers
 
@@ -22,7 +24,7 @@ const INVALID = 'INVALID_VALUE', UNSUPPORTED = 'UNSUPPORTED_OPTION', NOT_FOUND =
 // Image paths are shown relative to upstream/, so names do not depend on the checkout.
 const upstreamDir = decodeURIComponent(new URL('../upstream/', import.meta.url).pathname);
 const show = v => (typeof v === 'number' && !Number.isFinite(v)) || v === undefined ? String(v)
-  : typeof v === 'string' ? JSON.stringify(v.replace(upstreamDir, '')) : JSON.stringify(v).slice(0, 60);
+  : typeof v === 'string' ? JSON.stringify(v.replace(upstreamDir, '')) : JSON.stringify(v).replaceAll(upstreamDir, '').slice(0, 60);
 // A 6 × 8 grid on LAYOUT_WIDE (13.33 × 7.5 in).
 const box = i => ({ x: 0.15 + (i % 6) * 2.2, y: 0.15 + Math.floor(i / 6) * 0.9, w: 2.1, h: 0.8 });
 const label = (key, v) => `${key}: ${show(v)}`;
@@ -40,6 +42,8 @@ const URL_AMP = ['addImage leaves "&" unescaped in the relationship target, malf
 const NAME_TWICE = 'addText escapes objectName twice, the name reads "&lt;&amp;…" (src/gen-objects.ts:1030-1032, src/gen-xml.ts:412)';
 const HASH_SHADOW = 'addShape keeps the "#" in the shadow srgbClr val, schema-invalid (src/gen-xml.ts:529)';
 const COMPANY = 'unescaped Company text, malformed docProps/app.xml (src/gen-xml.ts:1498)';
+// src/gen-xml.ts:86 writes a layout's name (the master title) into p:cSld@name unescaped.
+const CSLD_NAME = 'unescaped defineSlideMaster title in the layout\'s p:cSld@name, malformed XML (src/gen-xml.ts:86)';
 const PNG = 'image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 // ----------------------------------------------------------------- calls
@@ -261,10 +265,13 @@ add('tableCell', 'text', [['', 'a', '<&>"'], [[null, INVALID]]], (s, v) => s.add
 add('tableCell', 'options', [[{}], [['x', INVALID]]], (s, v) => s.addTable([[{ text: 'a', options: v }]], { x: 0.5, y: 0.5, colW: [6] }), { perSlide: true, deck: 'case_slide.addTable', path: 'rows[0][0].options' });
 add('tableCellOptions', 'color', [hexOrScheme[0], hexOrScheme[1]], cell('color'), { perSlide: true, deck: 'case_slide.addTable', path: 'rows[0][0].options.color' });
 // src/gen-xml.ts:320-329: a top margin ≥ 1 means points, below 1 inches.
-add('tableCellOptions', 'margin', [[0, 0.5, 0.99, 1, 5, 100], [[-1, INVALID]]], cell('margin'), { perSlide: true, deck: 'case_slide.addTable', path: 'rows[0][0].options.margin' });
-add('tableCellOptions', 'align', [['left', 'center', 'right'], [['middle', INVALID]]], cell('align'), { perSlide: true, deck: 'case_slide.addTable', path: 'rows[0][0].options.align' });
-add('tableCellOptions', 'border', [[[null, null, null, null], [0, 0, 0, 0], [{ pt: 1, color: 'FF0000' }, null, { pt: '1', color: '00FF00' }, null], [{ pt: 0, color: '000000' }, { pt: 2, color: 'accent1' }, { pt: 3, color: '0000FF' }, { pt: 4, color: 'FFFF00' }], { pt: 1, color: 'FF0000' }],
-  [[[null, null, null], UNSUPPORTED], ['x', INVALID]]], cell('border'), { perSlide: true, deck: 'case_slide.addTable', path: 'rows[0][0].options.border' });
+const cellMargin = [[0, 0.5, 0.99, 1, 5, 100], [[-1, INVALID]]];
+add('tableCellOptions', 'margin', cellMargin, cell('margin'), { perSlide: true, deck: 'case_slide.addTable', path: 'rows[0][0].options.margin' });
+const cellAlign = [['left', 'center', 'right'], [['middle', INVALID]]];
+add('tableCellOptions', 'align', cellAlign, cell('align'), { perSlide: true, deck: 'case_slide.addTable', path: 'rows[0][0].options.align' });
+const cellBorder = [[[null, null, null, null], [0, 0, 0, 0], [{ pt: 1, color: 'FF0000' }, null, { pt: '1', color: '00FF00' }, null], [{ pt: 0, color: '000000' }, { pt: 2, color: 'accent1' }, { pt: 3, color: '0000FF' }, { pt: 4, color: 'FFFF00' }], { pt: 1, color: 'FF0000' }],
+  [[[null, null, null], UNSUPPORTED], ['x', INVALID]]];
+add('tableCellOptions', 'border', cellBorder, cell('border'), { perSlide: true, deck: 'case_slide.addTable', path: 'rows[0][0].options.border' });
 // src/gen-objects.ts:810: a pt that is not a number is 1 pt (the § Milestones exception).
 add('tableBorder', 'pt', [[0, 0.5, 1, '1', 'x', 1584], [[-1, INVALID], [1584.01, INVALID]]], border('pt'), { perSlide: true, deck: 'case_slide.addTable', path: 'rows[0][0].options.border[0].pt' });
 add('tableBorder', 'color', [['FF0000', 'accent1', '#00ff00'], [['bogus', INVALID]]], border('color'), { perSlide: true, deck: 'case_slide.addTable', path: 'rows[0][0].options.border[0].color' });
@@ -293,36 +300,223 @@ add('slide', 'bkgd', [['FF0000', '#00ff00', 'accent1'], [['bogus', INVALID], [{ 
 add('slide', 'color', [['FF0000', 'accent1', null], [['bogus', INVALID]]], slideProp('color'), { perSlide: true, path: null });
 add('slide', 'addNotes', [['Notes', '', 'a\nb', '<&>"'], [[1, INVALID]]], (s, v) => { s.addNotes(v); }, { perSlide: true, path: 'text' });
 
+// ----------------------------------------------------------------- M2
+
+// One generated case per M2 option of the contract (`optionsOf('M2')`: the keys
+// `milestones` marks M2 per § Milestones, M2 units 1-3 and the M2 setup unit),
+// each value on a slide of its own, in decks of their own (`case_m2_…`). The
+// values are those of the rule each key goes through: table, cell and run style
+// keys go through addText's `style` (normalize.mjs), so they take the M1 sets;
+// the other keys state their M2 rule and its upstream source. A key without a set
+// throws, so the cases follow the contract (ADR-0037 note "M2 の生成ケースと golden の仕組み").
+const text2 = (t, options = {}) => ({ text: t, options });
+const grid = t => [[text2(t), text2('b')], [text2('c'), text2('d')]];
+// A table that autoPage splits on LAYOUT_WIDE: a header row and 29 rows.
+const longRows = t => [[text2(t, { bold: true }), text2('header')], ...Array.from({ length: 29 }, (_, r) => [text2(`row ${r + 1}`), text2('text')])];
+const at = { x: 0.5, y: 0.5 };
+
+// src/gen-xml.ts:307: the valign tokens upstream maps, and those it writes through.
+const valign = [['top', 'middle', 'center', 'bottom', 'btm', 'c', 'm', 'C', 'M', 't', 'b', 'ctr'], [['bogus', INVALID], ['Top', INVALID], [1, INVALID]]];
+const m2Values = {
+  // src/gen-xml.ts:302-335,965-998: the table, cell and run style keys (the addText rules).
+  ...Object.fromEntries(['fontSize', 'fontFace', 'underline', 'color'].map(key => [key, style[key]])),
+  bold: flag, italic: flag, hyperlink: link, breakLine: flag, bullet: paragraph.bullet,
+  margin: cellMargin, align: cellAlign, border: cellBorder, valign,
+  // As the table's border, a value with four different sides makes adjacent cells' shared edges differ,
+  // which ours refuses (M2 unit 1 known difference; the 2 × 2 grid's first shared edge).
+  'slide.addTable.border': [cellBorder[0].filter(v => !sidesDiffer(v)),
+    [...cellBorder[1], ...cellBorder[0].filter(sidesDiffer).map(v => [v, INVALID, 'rows[0][1].options.border[3]'])]],
+  // src/gen-utils.ts:195-213, src/gen-xml.ts:317-318: a cell fill is a shape fill.
+  fill: frame.fill,
+  'tableRun.align': style.align,
+  // src/gen-objects.ts:774-790, src/gen-xml.ts:216-258: spans 1-1000 that fit the grid.
+  colspan: [[1, 2, 3], [[0, INVALID], [1.5, INVALID], ['2', INVALID], [1001, INVALID]]],
+  rowspan: [[1, 2, 3], [[0, INVALID], [1.5, INVALID], [4, INVALID], [1001, INVALID]]],
+  // src/gen-objects.ts:900-910, src/gen-xml.ts:138,180,203-210: the 100 rule, then the 20 test on the stored value.
+  'slide.addTable.w': [[0.5, 2, 19.99, 20, 99.99, 100, 150, 914400, '50%'], [[0, INVALID], [-1, INVALID], ['abc', INVALID]]],
+  'slide.addTable.h': [[0.5, 2, 19.99, 20, 100, 914400, '50%'], [[0, INVALID], [-1, INVALID], ['abc', INVALID]]],
+  // src/gen-xml.ts:259-268: rowH in inches (inch2Emu), one value or one per row.
+  'slide.addTable.rowH': [[0, 0.25, 1, 19.99, 100, 150, [0.5, 1], [0, 1]], [[[0.5], INVALID], [-1, INVALID], ['x', INVALID]]],
+  // src/gen-tables.ts:189-505, src/gen-objects.ts:947-989 (M2 unit 3).
+  'slide.addTable.autoPage': [[true, false], [['yes', UNSUPPORTED]]],
+  'slide.addTable.autoPageRepeatHeader': [[true, false], [['yes', UNSUPPORTED]]],
+  'slide.addTable.autoPageHeaderRows': [[0, 1, 2], [[-1, INVALID], [1.5, INVALID]]],
+  'slide.addTable.autoPageLineWeight': [[-1, -0.5, 0, 0.5, 1], [[NaN, INVALID], ['0.5', INVALID]]],
+  'slide.addTable.autoPageCharWeight': [[-1, -0.5, 0, 0.5, 1], [[NaN, INVALID], ['0.5', INVALID]]],
+  'slide.addTable.autoPageSlideStartY': [[0, 0.5, 1.5, 100, 914400], [[-1, INVALID], [NaN, INVALID]]],
+  // src/gen-tables.ts:64-163 only logs (M2 "verbose" unit).
+  'slide.addTable.verbose': [[false], [[true, UNSUPPORTED], ['no', UNSUPPORTED]]],
+  // src/gen-utils.ts:195-213 (#979).
+  'tableFill.color': [hexOrScheme[0], [['bogus', INVALID], [undefined, INVALID]]],
+  'tableFill.transparency': transparency,
+  'tableFill.type': [['solid', 'none'], [['gradient', INVALID], ['', INVALID], [null, INVALID]]],
+  // src/gen-xml.ts:349-358: solid and none on a cell; dash only as the table's border.
+  'tableBorder.type': [['solid', 'none'], [['dash', UNSUPPORTED], ['double', UNSUPPORTED]]],
+  // src/pptxgen.ts:742-772 (M2 unit 2, M2 setup unit).
+  'pres.defineSlideMaster.title': [['T', defect('Title <&>"\' ü', CSLD_NAME), 'Title ü'], [['', INVALID], [1, INVALID]]],
+  'pres.defineSlideMaster.objects': [[[], [{ rect: { x: 0, y: 6.9, w: '100%', h: 0.6, fill: { color: '003B75' } } }, { text: { text: 'footer', options: { x: 0, y: 6.9, w: '100%', h: 0.6, color: 'FFFFFF' } } }]],
+    [['x', INVALID], [[{ rect: { x: 1, y: 1, w: 1, h: 1 }, line: { x: 1, y: 1, w: 1, h: 0 } }], INVALID], [[{ chart: {} }], UNSUPPORTED, 'chart']]],
+  // src/gen-objects.ts:1154: the deprecated `fill` is the colour.
+  'pres.defineSlideMaster.background': [[{ color: 'FF0000' }, { color: 'accent1' }, { color: 'FF0000', transparency: 50 }, { fill: '00FF00' }, { path: image('peace4') }, { data: PNG }],
+    // The background is checked as slide.background (normalize.mjs backgroundProp), so its errors name that API's keys.
+    [[{ color: 'bogus' }, INVALID, 'color'], [{ fill: 'FF0000', color: '00FF00' }, INVALID], [{ path: image('wikimedia_svg') }, UNSUPPORTED, 'path']]],
+  'pres.defineSlideMaster.slideNumber': [[{ x: 0.5, y: 6.8 }, { x: 12, y: 7, w: 1, h: 0.4, color: 'FF0000', fontFace: 'Arial', fontSize: 14, bold: true, align: 'right' }], [[{ x: 'abc', y: 1 }, INVALID, 'x']]],
+  // src/pptxgen.ts:748, src/core-enums.ts:30: TRBL inches; a falsy margin is the default upstream.
+  'pres.defineSlideMaster.margin': [[0.25, 1, 56, [0, 0, 0, 0], [0.5, 0.25, 1, 0.25], [2, 0, 2, 0]], [[0, INVALID], [-1, INVALID], [56.01, INVALID], [[1, 2, 3], INVALID], ['1', INVALID]]],
+  'pres.defineSlideMaster.object.image': [[{ x: 1, y: 2, w: 2, h: 1, path: image('peace4') }, { x: 1, y: 2, w: 2, h: 1, data: PNG }, { x: 1, y: 2, w: 2, h: 2, path: image('wikimedia_svg') }],
+    [[{ x: 1, y: 2, w: 2, h: 1 }, INVALID, null], [{ x: 1, y: 2, w: 2, h: 1, path: image('peace4'), hyperlink: { url: 'https://example.com/' } }, UNSUPPORTED, 'hyperlink']]],
+  'pres.defineSlideMaster.object.line': [[{ x: 1, y: 2, w: 4, h: 0, line: { color: 'FF0000', width: 2 } }, { x: 1, y: 2, w: 4, h: 0 }], [[{ x: 1, y: 2, w: 4, h: 0, line: 'FF0000' }, INVALID, 'line']]],
+  'pres.defineSlideMaster.object.rect': [[{ x: 0, y: 6.9, w: '100%', h: 0.6, fill: { color: 'F1F1F1' } }, { x: 1, y: 2, w: 2, h: 1, line: { color: '0088CC', width: 1 } }],
+    [[{ x: 'abc', y: 1, w: 1, h: 1 }, INVALID, 'x'], [{ x: 1, y: 1, w: 1, h: 1, hyperlink: { slide: 1 } }, UNSUPPORTED, 'hyperlink']]],
+  'pres.defineSlideMaster.object.text': [[{ text: 'fixed', options: { x: 1, y: 2, w: 6, h: 1 } }, { text: 'styled', options: { x: 1, y: 2, w: 6, h: 1, fontSize: 20, color: 'FF0000', align: 'center', valign: 'middle', margin: 0 } }],
+    [[{ text: 'a', options: { x: 1, y: 2, w: 6, h: 1, placeholder: 'x' } }, UNSUPPORTED, 'placeholder']]],
+  'pres.defineSlideMaster.object.placeholder': [[{ text: 'prompt', options: { name: 'slot', x: 1, y: 2, w: 6, h: 2 } }, { text: '', options: { name: 'slot', type: 'title', x: 1, y: 2, w: 6, h: 1 } }],
+    [[{ text: 'prompt', options: { x: 1, y: 2, w: 6, h: 2 } }, INVALID, 'name']]],
+  'pres.defineSlideMaster.text.text': [['', 'a', 'a\nb', '<&>"'], [[1, INVALID]]],
+  'pres.defineSlideMaster.text.options': [[{}, { x: 1, y: 2, w: 6, h: 1, fontSize: 20, color: 'FF0000' }], [['x', INVALID, null]]],
+  'pres.defineSlideMaster.placeholder.name': [['slot', 'Name <&>"'], [['', INVALID], [1, INVALID]]],
+  'pres.defineSlideMaster.placeholder.type': [['body', 'title', 'pic', 'chart', 'tbl', 'media'], [['bogus', INVALID], ['obj', INVALID]]],
+  ...Object.fromEntries(['x', 'y'].map(key => [`pres.defineSlideMaster.placeholder.${key}`, position])),
+  ...Object.fromEntries(['w', 'h'].map(key => [`pres.defineSlideMaster.placeholder.${key}`, extent])),
+  'pres.defineSlideMaster.placeholder.align': style.align,
+  'pres.defineSlideMaster.placeholder.valign': [['top', 'middle', 'bottom'], [['center', INVALID]]],
+  'pres.defineSlideMaster.placeholder.margin': margin,
+  // src/gen-objects.ts:66-84,1121-1133; src/pptxgen.ts:372-420.
+  // A name that is no master's is NOT_FOUND, whatever its type (index.mjs addSlide).
+  'pres.addSlide.defined.masterName': [['Named', defect('Named <&>"', CSLD_NAME), 'Named ü'], [['nope', NOT_FOUND], [1, NOT_FOUND]]],
+  'pres.addSlide.defined.sectionTitle': [['S'], [['nope', NOT_FOUND]]],
+};
+function sidesDiffer(v) {
+  return Array.isArray(v) && JSON.stringify(v[1]) !== JSON.stringify(v[3]);
+}
+const valuesOf = (contract, key) => m2Values[`${contract}.${key}`] ?? m2Values[key]
+  ?? (() => { throw new Error(`no M2 values for ${contract}.${key}`); })();
+
+// Makers by contract. Table options put a 2 × 2 table on the slide; autoPage
+// options a table that splits; cell options a one-column table of two rows.
+const tableMakers = {
+  'slide.addTable': key => key.startsWith('autoPage') || key === 'verbose'
+    ? (s, v) => s.addTable(longRows(label(key, v)), { ...at, colW: [4, 4], ...key !== 'autoPage' && { autoPage: true }, ...key === 'autoPageHeaderRows' && { autoPageRepeatHeader: true }, [key]: v })
+    // Without colW the stored width sets the grid too (src/gen-xml.ts:203-210).
+    : key === 'w' ? (s, v) => s.addTable(grid(label(key, v)), { ...at, [key]: v })
+      : (s, v) => s.addTable(grid(label(key, v)), { ...at, colW: [4, 4], [key]: v }),
+  tableCellOptions: key => key === 'colspan'
+    // Row 0: the spanned cell and the cells after it; row 1: three cells.
+    ? (s, v) => s.addTable([[text2(label(key, v), { colspan: v }), ...Array.from({ length: Math.max(3 - v, 0) }, () => text2('x'))], [text2('1'), text2('2'), text2('3')]], { ...at, colW: [2, 2, 2] })
+    : key === 'rowspan'
+      ? (s, v) => s.addTable([0, 1, 2].map(r => r === 0 ? [text2(label(key, v), { rowspan: v }), text2('b')] : r < v ? [text2('covered')] : [text2('a'), text2('b')]), { ...at, colW: [3, 3] })
+      : (s, v) => s.addTable([[text2(label(key, v), { [key]: v })], [text2('below')]], { ...at, colW: [6] }),
+  tableRun: key => (s, v) => s.addTable([[{ text: [text2(label(key, v), { [key]: v }), text2(' next')], options: {} }]], { ...at, colW: [6] }),
+};
+const m2Deck = contract => 'case_m2_' + contract;
+const paths = { tableCellOptions: 'rows[0][0].options.', tableRun: 'rows[0][0].text[0].options.' };
+for (const contract of ['slide.addTable', 'tableCellOptions', 'tableRun']) {
+  for (const key of contracts[contract].filter(k => optionsOf('M2').includes(`${contract}.${k}`))) {
+    add(contract, key, valuesOf(contract, key), tableMakers[contract](key), { perSlide: true, deck: m2Deck(contract), path: (paths[contract] ?? '') + key });
+  }
+}
+// tableFill on a cell and on the table (src/gen-xml.ts:303-305,317-318).
+for (const key of contracts.tableFill) {
+  const base = key === 'color' ? {} : { color: 'FF0000' };
+  add('tableFill', key, valuesOf('tableFill', key), (s, v) => s.addTable([[text2(label(key, v), { fill: { ...base, [key]: v } })], [text2('below')]], { ...at, colW: [6] }),
+    { perSlide: true, deck: m2Deck('tableFill'), name: `tableFill.${key} (cell)`, path: `rows[0][0].options.fill.${key}` });
+  add('tableFill', key, valuesOf('tableFill', key), (s, v) => s.addTable(grid(label(key, v)), { ...at, colW: [4, 4], fill: { ...base, [key]: v } }),
+    { perSlide: true, deck: m2Deck('tableFill'), name: `tableFill.${key} (table)`, path: `fill.${key}` });
+}
+add('tableBorder', 'type', valuesOf('tableBorder', 'type'), (s, v) => s.addTable([[text2(label('type', v), { border: [{ type: v, pt: 2, color: 'FF0000' }, null, null, null] })], [text2('below')]], { ...at, colW: [6] }),
+  { perSlide: true, deck: m2Deck('tableBorder'), name: 'tableBorder.type (cell)', path: 'rows[0][0].options.border[0].type' });
+add('tableBorder', 'type', [['solid', 'none', 'dash'], [['double', UNSUPPORTED]]], (s, v) => s.addTable(grid(label('type', v)), { ...at, colW: [4, 4], border: { type: v, pt: 2, color: 'FF0000' } }),
+  { perSlide: true, deck: m2Deck('tableBorder'), name: 'tableBorder.type (table)', path: 'border[0].type' });
+
+// defineSlideMaster: each value defines a master of its own and adds a slide on
+// it (`own`), so the definition is the case's call (run-demo.mjs records the
+// calls before a case's addSlide on its slide). A refused definition is
+// followed by a plain addSlide. `fill` puts the slide's content.
+let masters = 0;
+const master = (key, props, fill) => (pres, v, refused) => {
+  const definition = { title: `M2 case ${++masters}`, ...props(v) };
+  pres.defineSlideMaster(definition);
+  if (refused) return pres.addSlide();
+  const s = pres.addSlide({ masterName: definition.title });
+  s.addText(label(key, v), { x: 0.2, y: 0.2, w: 6, h: 0.5 });
+  fill?.(s, v);
+};
+const slot = options => ({ placeholder: { text: 'prompt', options: { name: 'slot', x: 1, y: 2, w: 6, h: 2, ...options } } });
+const masterMakers = {
+  'pres.defineSlideMaster': key => master(key, v => ({ [key]: v }), key === 'margin'
+    // autoPage reads the margin (src/gen-tables.ts:189-214,243-246); an oversized margin leaves no room.
+    ? (s, v) => [v].flat().every(m => m <= 2) && s.addTable(longRows('margin'), { ...at, colW: [4, 4], autoPage: true }) : undefined),
+  'pres.defineSlideMaster.object': key => master(key, v => ({ objects: [{ [key]: v }] }), key === 'placeholder'
+    ? (s, v) => s.addText('filled', { placeholder: v.options.name }) : undefined),
+  'pres.defineSlideMaster.text': key => master(key, v => ({ objects: [{ text: { text: 'fixed', options: { x: 1, y: 2, w: 6, h: 1 }, [key]: v } }] })),
+  'pres.defineSlideMaster.placeholder': key => master(key, v => ({ objects: [slot({ [key]: v })] }),
+    // Text goes into text slots; a pic, chart, tbl or media slot stays empty (addText refuses it).
+    (s, v) => (key !== 'type' || ['body', 'title'].includes(v)) && s.addText('filled', { placeholder: key === 'name' ? v : 'slot' })),
+};
+for (const [contract, maker] of Object.entries(masterMakers)) {
+  for (const key of contracts[contract].filter(k => optionsOf('M2').includes(`${contract}.${k}`))) {
+    const make = key === 'title' ? master(key, v => ({ title: v })) : maker(key);
+    add(contract, key, valuesOf(contract, key), make, { own: true, deck: m2Deck(contract) });
+  }
+}
+// addSlide({ masterName }): the value names a master the case defined before (or not).
+add('pres.addSlide.defined', 'masterName', valuesOf('pres.addSlide.defined', 'masterName'), (pres, v, refused) => {
+  const title = refused ? `Defined ${++masters}` : v;
+  pres.defineSlideMaster({ title, objects: [slot({})] });
+  const s = pres.addSlide({ masterName: v });
+  if (!refused) s.addText('filled', { placeholder: 'slot' });
+}, { own: true, deck: m2Deck('pres.addSlide.defined') });
+// A section before every slide of its deck: a slide outside every section is an upstream defect (case_defect_sections).
+add('pres.addSlide.defined', 'sectionTitle', valuesOf('pres.addSlide.defined', 'sectionTitle'), (pres, v) => {
+  pres.defineSlideMaster({ title: `Section ${++masters}`, objects: [slot({})] });
+  pres.addSection({ title: 'S' });
+  pres.addSlide({ masterName: `Section ${masters}`, sectionTitle: v }).addText('in S', { placeholder: 'slot' });
+}, { own: true, deck: 'case_m2_pres.addSlide.defined.sectionTitle' });
+
+// Call shapes (`milestones`): several rows, plain string and number cells, run arrays.
+add('slide.addTable:rows', 'rows', [[2, 3, 20], [[0, INVALID]]], (s, n) => s.addTable(Array.from({ length: n }, (_, r) => [text2(`row ${r + 1} of ${n}`)]), { ...at, colW: [6] }),
+  { perSlide: true, deck: m2Deck('tableShapes'), option: 'slide.addTable:rows', path: 'rows' });
+add('tableCell:string', 'text', [['a', '', 0, 12.5, '<&>"', 'a\nb'], [[NaN, INVALID, 'rows[0][0]']]], (s, v) => s.addTable([[v, 'b'], ['c', 'd']], { ...at, colW: [4, 4] }),
+  { perSlide: true, deck: m2Deck('tableShapes'), option: 'tableCell:string', path: 'rows[0][0]' });
+add('tableCell.text:runs', 'runs', [[[], [text2('a')], [text2('a'), text2('b', { bold: true })], [text2('a\nb')], [text2(0)]], [[[{ text: null }], INVALID, 'rows[0][0].text[0]']]],
+  (s, v) => s.addTable([[{ text: v, options: {} }], [text2('below')]], { ...at, colW: [6] }),
+  { perSlide: true, deck: m2Deck('tableShapes'), option: 'tableCell.text:runs' });
+
 // ----------------------------------------------------------------- generation
 
 function generated() {
   const decks = new Map();
   const deckOf = name => decks.get(name) ?? decks.set(name, { name, cases: [] }).get(name);
   let defects = 0;
-  for (const { contract, key, ok: values, refused, make, perSlide, deck, path = key, name, api = contract } of table_) {
-    const option = `${contract}.${key}`;
+  for (const { contract, key, ok: values, refused, make, perSlide, own, deck, path = key, name, api = contract, option = `${contract}.${key}` } of table_) {
     const cases = deckOf(deck ?? 'case_' + contract).cases;
     const title = name ?? option;
     const bad = v => v?.[DEFECT] && (!v[DEFECT].apis || v[DEFECT].apis.includes(api));
+    // `own`: the maker adds the case's slide itself, after the presentation calls it needs.
+    const one = (pres, v, refused) => (own ? make(pres, v, refused) : make(pres.addSlide(), v, 0, pres, refused));
     for (const v of values.filter(bad)) {
       deckOf(`case_defect_${++defects}`).cases.push({
         name: `${title} = ${show(v.value)}`, option, defect: v[DEFECT].why,
-        run: pres => make(pres.addSlide(), v.value, 0, pres),
+        run: pres => one(pres, v.value),
       });
     }
     const ok = values.filter(v => !bad(v)).map(v => (v?.[DEFECT] ? v.value : v));
-    const groups = perSlide ? ok.map(v => [v]) : ok.length ? [ok] : [];
+    const groups = perSlide || own ? ok.map(v => [v]) : ok.length ? [ok] : [];
     for (const values of groups) {
       cases.push({
-        name: perSlide ? `${title} = ${show(values[0])}` : title, option,
-        run: pres => { const s = pres.addSlide(); values.forEach((v, i) => make(s, v, i, pres)); },
+        name: perSlide || own ? `${title} = ${show(values[0])}` : title, option,
+        run: pres => {
+          if (own) return one(pres, values[0]);
+          const s = pres.addSlide();
+          values.forEach((v, i) => make(s, v, i, pres));
+        },
       });
     }
     // A refused entry may name its own option path as a third item.
     for (const [value, code, at = path] of refused) {
       cases.push({
         name: `${title} = ${show(value)}`, option, expect: { code, ...(at === null ? {} : { option: at }) },
-        run: pres => make(pres.addSlide(), value, 0, pres, true),
+        run: pres => one(pres, value, true),
       });
     }
   }
@@ -543,7 +737,24 @@ const tableDefaultWidth = [
     } }] },
 ];
 
-const all = [...generated(), ...presDecks(), sections, sectionless, handWritten, ...tableDefaultWidth];
+// M2 combinations the generated cases do not reach.
+const m2HandWritten = {
+  name: 'case_m2_combinations',
+  cases: [
+    // src/gen-xml.ts:302-303,1302-1305,1340-1342.
+    { name: 'cell fontSize 0 under a table fontSize 0, a run size, empty run arrays', option: 'tableCellOptions.fontSize', run: pres => pres.addSlide().addTable([
+      [text2('zero', { fontSize: 0 }), { text: [], options: {} }],
+      [{ text: [text2('own', { fontSize: 20 }), text2(' inherits')], options: { fontSize: 0 } }, { text: [text2('')], options: {} }],
+    ], { x: 1, y: 1, colW: [3, 3], fontSize: 0 }) },
+    { name: 'spans, fills, borders and valign together', option: 'tableCellOptions.colspan', run: pres => pres.addSlide().addTable([
+      [text2('span 2 × 2', { colspan: 2, rowspan: 2, fill: { color: 'DDEEFF' }, valign: 'middle', align: 'center' }), text2('c', { color: 'FF0000' })],
+      [text2('d', { fill: 'accent2', bold: true })],
+      [text2('e'), text2('f', { italic: true }), text2('g', { fontFace: 'Arial', fontSize: 18 })],
+    ], { x: 1, y: 1, colW: [2, 2, 2], rowH: [0.5, 0.5, 0.8], fill: { color: 'F4F4F4' }, border: { type: 'dash', pt: 1, color: '999999' }, valign: 'bottom' }) },
+  ],
+};
+
+const all = [...generated(), ...presDecks(), sections, sectionless, handWritten, ...tableDefaultWidth, m2HandWritten];
 all.find(deck => deck.name === 'case_hyperlink').cases.push(...atWrite);
 export const decks = all;
 

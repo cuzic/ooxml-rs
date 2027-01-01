@@ -703,6 +703,10 @@ function cellBorder(border, prefix) {
 // an override cannot hide an unsupported or invalid table default.
 function cellDefaults(o, prefix, parent = {}) {
   const result = { ...parent, format: style(o, prefix, parent.format ?? { sz: 1200 }, true, tableApi) };
+  // src/gen-xml.ts:302-303: a cell's own `fontSize: 0` keeps the table's size out, and 0 writes
+  // no sz on its runs or endParaRPr (:965, 1311-1326); the table's own 0 is the 12 pt default
+  // (src/gen-objects.ts:829).
+  if (prefix && o.fontSize === 0) result.format = { ...result.format, sz: undefined };
   for (const [key, field, tokens] of [
     ['align', 'align', alignments],
     // src/gen-xml.ts:307 maps these and writes 't'/'b'/'ctr' through unchanged.
@@ -748,6 +752,7 @@ function tableCell(input, base, defaults, trace) {
   const indents = new Map();
   let paragraph;
   let previous;
+  let ends = format.sz;
   const items = Array.isArray(text) ? (text.length ? text : [{ text: '' }]) : [{ text }];
   for (const [i, item] of items.entries()) {
     const path = base + '.text' + (Array.isArray(text) ? '[' + i + ']' : '');
@@ -755,7 +760,8 @@ function tableCell(input, base, defaults, trace) {
     check(typeof raw === 'string' || Number.isFinite(raw), tableApi, path, raw);
     const key = path + '.options.';
     const r = options(tableApi, props, 'tableRun', key);
-    const run = style(r, key, format, true, tableApi);
+    // With a cell's own `fontSize: 0`, a run's size sticks to the cell options for later runs (src/gen-xml.ts:1288-1305).
+    const run = style(r, key, { ...format, sz: ends }, true, tableApi);
     run.link = r.hyperlink === undefined ? target : link(r.hyperlink, tableApi, key + 'hyperlink');
     if (run.link) run.u ??= 'sng';
     // src/gen-xml.ts:1237,1280-1284. Start a paragraph on bullet or alignment change.
@@ -780,8 +786,10 @@ function tableCell(input, base, defaults, trace) {
       }
       adoptParagraph(paragraph, {}, own, r, key, indents, tableApi);
       // src/gen-objects.ts:829 gives every table a font size, so src/gen-xml.ts:1311-1319
-      // always writes the cell's size (and its face when set) into endParaRPr.
-      paragraph.endPara = endPara(format.sz, format.font);
+      // writes the cell's size (and its face when set) into endParaRPr. Only a cell's own
+      // `fontSize: 0` leaves it without one; then the first run with a size sets it (:1302-1305).
+      ends ??= run.sz;
+      paragraph.endPara = endPara(ends, format.font);
       // Keep empty links for completed-deck validation, as in addText.
       if (line || run.link !== undefined) {
         paragraph.runs.push({ ...run, text: line });
@@ -792,6 +800,10 @@ function tableCell(input, base, defaults, trace) {
     if (r.breakLine || lines.length > 1) paragraph = undefined;
   }
   for (const p of paragraphs) finishBullet(p);
+  // src/gen-xml.ts:1340-1342: a cell whose text is an empty run array writes `<a:p><a:endParaRPr/></a:p>`:
+  // no paragraph properties and an end run without a size (the empty line takes the default size).
+  // Not under autoPage (`trace`), which rebuilds the cell as a blank line (src/gen-tables.ts:56-62,473-476).
+  if (!trace && Array.isArray(text) && !text.length && !paragraphs[0].runs.length) paragraphs[0] = { runs: [], endPara: { lang: 'en-US' } };
   return { paragraphs, margins, borders, anchor, fill, colspan: o.colspan, rowspan: o.rowspan };
 }
 
