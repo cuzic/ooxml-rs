@@ -675,6 +675,10 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
     set_lists(&mut prepared, &plan, &nums)?;
     // G11: the setting goes in before any edit, so a base with fields passes the stale-field gate.
     if plan.settings.as_ref().and_then(|s| s.update_fields) == Some(true) {
+        // Tracked changes and protection are refused at /base with or without the opt-in (#981 n3); it answers the stale-field gate only.
+        if let Some(e) = doc.write_gates().into_iter().find(|e| e.kind() != "StaleFieldRisk") {
+            return at(Err(e), "/base");
+        }
         at(doc.enable_update_fields_on_open(), "/settings/updateFields")?;
     }
     if let Some(on) = plan.settings.as_ref().and_then(|s| s.even_and_odd_headers) {

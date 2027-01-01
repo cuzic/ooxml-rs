@@ -1838,7 +1838,7 @@ impl Document {
         let root = self.story_root_node(StoryIndex::MAIN);
         let Some((_, body)) = root.indexed_elements().find(|(_, e)| is::<Body>(e)) else { return false };
         body.elements()
-            .filter(|e| !is::<SectionProperties>(e) && !(crate::names::ANCHORS.contains(&e.name().local()) || is_w(e, "proofErr")))
+            .filter(|e| !is::<SectionProperties>(e) && !(crate::names::ANCHORS.iter().any(|a| is_w(e, a)) || is_w(e, "proofErr")))
             .last()
             .is_some_and(is::<P>)
     }
@@ -2059,6 +2059,6 @@ fn bulk_numbered_insert_walks_the_story_a_constant_number_of_times() {
     assert_eq!(walks(1000), 1);
 }
 
-fn is_w(e: &RawNode, local: &str) -> bool {
-    e.name().local() == local
+fn is_w(e: &RawNode, local: &'static str) -> bool {
+    e.is(crate::names::w(local))
 }
