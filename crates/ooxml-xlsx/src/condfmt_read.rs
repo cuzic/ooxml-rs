@@ -430,4 +430,74 @@ mod tests {
         assert_eq!(cs.cfvo.iter().map(|c| c.kind.as_str()).collect::<Vec<_>>(), ["min", "max"]);
         assert_eq!(cs.colors, [Some(Color::Rgb(0xFFAA_0000)), Some(Color::Rgb(0xFF00_AA00))]);
     }
+
+    /// A copy of `bytes` with `xl/styles.xml` run through `f`.
+    fn with_styles(bytes: Vec<u8>, f: impl Fn(String) -> String) -> Vec<u8> {
+        use std::io::{Read, Write};
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for i in 0..z.len() {
+            let mut file = z.by_index(i).unwrap();
+            let mut b = Vec::new();
+            file.read_to_end(&mut b).unwrap();
+            let name = file.name().unwrap().into_owned();
+            if name == "xl/styles.xml" {
+                b = f(String::from_utf8(b).unwrap()).into_bytes();
+            }
+            out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            out.write_all(&b).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    }
+
+    fn styles_xml(bytes: &[u8]) -> String {
+        use std::io::Read;
+        let mut s = String::new();
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap().by_name("xl/styles.xml").unwrap().read_to_string(&mut s).unwrap();
+        s
+    }
+
+    fn dxf_border(j: &mut Journal) -> crate::Border {
+        let read = j.conditional_formats(SheetRef::Index(0)).unwrap();
+        match read.blocks[0].rules[0].dxf.as_ref().unwrap().border.clone() {
+            Some(crate::GroupRead::Value(b)) => b,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// #1001 m2: a differential-format border with vertical/horizontal is
+    /// written in schema order (after `diagonal`) and reads back.
+    #[test]
+    fn a_dxf_border_with_vertical_and_horizontal_round_trips() {
+        use crate::{Border, Color, Side};
+        let side = |style: &str, c: u32| Some(Side { style: style.into(), color: Some(Color::rgb(c)) });
+        let b = Border { left: side("thin", 0xFF0000), diagonal: side("thin", 0x0000FF), vertical: side("dashed", 0x112233), horizontal: side("", 0x00FF00), ..Border::default() };
+        let mut j = Journal::new().unwrap();
+        let dxf = DxfFormat { border: Some(b.clone()), ..DxfFormat::new() };
+        j.add_conditional_format(SheetRef::Index(0), "A1:B2", &cell_is(1, "1"), Some(dxf)).unwrap();
+        let bytes = j.to_bytes().unwrap();
+        let styles = styles_xml(&bytes);
+        let at = |t: &str| styles.find(t).unwrap_or_else(|| panic!("{t} in {styles}"));
+        assert!(at("<diagonal") < at("<vertical style=\"dashed\"") && at("<vertical") < at("<horizontal><color"), "{styles}");
+        assert_eq!(dxf_border(&mut reopened(&mut j)), b);
+    }
+
+    /// #1001 m3: foreign forms. `style="none"` with a colour reads as a
+    /// colour-only side; Excel's empty `<vertical/><horizontal/>` read as
+    /// unset; a save without edits leaves `styles.xml` untouched.
+    #[test]
+    fn foreign_dxf_borders_read_as_pinned_and_save_untouched() {
+        let mut j = Journal::new().unwrap();
+        j.add_conditional_format(SheetRef::Index(0), "A1", &cell_is(1, "1"), Some(DxfFormat::new().set_bold())).unwrap();
+        let foreign = with_styles(j.to_bytes().unwrap(), |s| {
+            let (a, rest) = s.split_once("<dxfs").unwrap();
+            let end = rest.find("</dxfs>").unwrap() + 7;
+            format!("{a}<dxfs count=\"1\"><dxf><border><left style=\"none\"><color rgb=\"FFFF0000\"/></left><right/><vertical/><horizontal/></border></dxf></dxfs>{}", &rest[end..])
+        });
+        let mut opened = Journal::from_bytes(foreign.clone()).unwrap();
+        let b = dxf_border(&mut opened);
+        assert_eq!(b.left, Some(crate::Side { style: String::new(), color: Some(crate::Color::rgb(0xFF0000)) }));
+        assert_eq!((b.right, b.vertical, b.horizontal), (None, None, None));
+        assert_eq!(styles_xml(&opened.to_bytes().unwrap()), styles_xml(&foreign));
+    }
 }
