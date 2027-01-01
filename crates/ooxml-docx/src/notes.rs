@@ -134,6 +134,23 @@ where
     Ok(())
 }
 
+/// Switches the batch path cache on; clears it on drop (also on unwind) and un-poisons the lock.
+struct PathCacheGuard<'a>(&'a std::sync::Mutex<Option<crate::revisions::PathCache>>);
+
+impl<'a> PathCacheGuard<'a> {
+    fn new(m: &'a std::sync::Mutex<Option<crate::revisions::PathCache>>) -> Self {
+        *m.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Default::default());
+        Self(m)
+    }
+}
+
+impl Drop for PathCacheGuard<'_> {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.0.clear_poison();
+    }
+}
+
 impl Document {
     /// Adds a footnote in the document body at a paragraph boundary or after a direct text run.
     pub fn add_footnote(&mut self, at: RunPosition, paragraphs: Vec<String>) -> Result<NoteId> {
@@ -368,14 +385,20 @@ impl Document {
         }
         let mut jobs: Vec<NoteJob<'_>> = Vec::with_capacity(inputs.len());
         let mut seen = HashSet::new();
-        for (i, (at, input, endnote)) in inputs.into_iter().enumerate() {
-            *cur = i;
-            let job = self.prepare_note(at, input, endnote)?;
-            if job.after.is_some() && !seen.insert((job.para, job.after)) {
-                return Err(Error::InvalidValue { what: "note position", value: "two notes after the same run".into() });
+        let _guard = PathCacheGuard::new(&self.path_cache);
+        let prepared = (|| {
+            for (i, (at, input, endnote)) in inputs.into_iter().enumerate() {
+                *cur = i;
+                let job = self.prepare_note(at, input, endnote)?;
+                if job.after.is_some() && !seen.insert((job.para, job.after)) {
+                    return Err(Error::InvalidValue { what: "note position", value: "two notes after the same run".into() });
+                }
+                jobs.push(job);
             }
-            jobs.push(job);
-        }
+            Ok(())
+        })();
+        drop(_guard);
+        prepared?;
         *cur = 0;
         let target = self.stories[crate::StoryIndex::MAIN.0].id.part.clone();
         let mut source = self.pkg.xml_part(&target)?.clone();
@@ -829,5 +852,102 @@ mod tests {
         assert_eq!(walks(200, true), walks(5, true));
         assert_eq!(walks(5, true), 1);
         assert_eq!(walks(200, false), 200);
+    }
+
+    /// Each ancestor's property revisions are scanned once per batch, not once per note (#997).
+    #[test]
+    fn batch_path_check_is_linear() {
+        use crate::revisions::SIBLINGS_SCANNED;
+        let block = [text("n")];
+        let scanned = |n: usize| {
+            let mut d = doc(n);
+            let items: Vec<_> = (0..n).map(|i| NoteItem { at: RunPosition::After(RunRef::new(para(i), 1)), endnote: false, blocks: &block }).collect();
+            let before = SIBLINGS_SCANNED.with(|c| c.get());
+            d.add_notes(&items).unwrap();
+            SIBLINGS_SCANNED.with(|c| c.get()) - before
+        };
+        let (small, large) = (scanned(100), scanned(400));
+        assert!(large < small * 5, "{small} -> {large}");
+    }
+
+    /// Notes in paragraphs inside every wrapper kind: the batch refuses the item, with the error, that the
+    /// single call does, and the cached check answers as `check_path` for every paragraph.
+    #[test]
+    fn cached_path_check_matches_the_plain_check() {
+        let a = r#"w:id="1" w:author="a" w:date="2020-01-01T00:00:00Z""#;
+        let run = "<w:r><w:t>x</w:t></w:r>";
+        let mut body = String::new();
+        for w in ["ins", "del", "moveFrom", "moveTo"] {
+            body += &format!("<w:p><w:{w} {a}>{run}</w:{w}></w:p>");
+        }
+        body += &format!("<w:p><w:pPr><w:rPr><w:ins {a}/></w:rPr></w:pPr>{run}</w:p>");
+        body += &format!("<w:p><w:pPr><w:pPrChange {a}><w:pPr/></w:pPrChange></w:pPr>{run}</w:p>");
+        body += &format!("<w:sdt><w:sdtContent><w:p>{run}</w:p></w:sdtContent></w:sdt>");
+        body += &format!("<w:customXml w:element=\"e\"><w:p>{run}</w:p></w:customXml>");
+        body += &format!("<w:p><w:hyperlink w:anchor=\"b\">{run}</w:hyperlink></w:p>");
+        body += &format!("<w:p><w:fldSimple w:instr=\" PAGE \">{run}</w:fldSimple></w:p>");
+        body += &format!("<w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>{run}<w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p>");
+        body += &format!("<w:tbl><w:tr><w:tc><w:p>{run}</w:p></w:tc></w:tr></w:tbl>");
+        body += &format!("<w:tbl><w:tr><w:trPr><w:ins {a}/></w:trPr><w:tc><w:p>{run}</w:p></w:tc></w:tr></w:tbl>");
+        body += &format!("<w:tbl><w:tr><w:tc><w:tcPr><w:cellIns {a}/></w:tcPr><w:p>{run}</w:p></w:tc></w:tr></w:tbl>");
+        body += &format!("<w:p>{run}{run}</w:p>");
+        let mk = || Document::from_bytes(crate::test_package::docx(&body, None)).unwrap();
+        let probe = mk();
+        let count = probe.stories[0].index.paragraphs.len();
+        assert!(count >= 14, "{count}");
+        // The cached verdict equals the plain one, asked twice and in any order.
+        let mut cache = Default::default();
+        for pass in 0..2 {
+            for i in (0..count).rev() {
+                let info = &probe.stories[0].index.paragraphs[i];
+                let path = probe.stories[0].index.path(info.frame);
+                let root = probe.story_root_node(StoryIndex::MAIN);
+                let plain = crate::revisions::check_path(root, &path).map_err(|e| format!("{e:?}"));
+                let cached = crate::revisions::check_path_cached(root, 0, &path, &mut cache).map_err(|e| format!("{e:?}"));
+                assert_eq!(plain, cached, "paragraph {i}, pass {pass}");
+            }
+        }
+        let block = [text("n")];
+        let item = |i: usize, after: bool| NoteItem { at: if after { RunPosition::After(RunRef::new(para(i), 0)) } else { RunPosition::EndOf(para(i)) }, endnote: false, blocks: &block };
+        let (mut ok, mut refused) = (0, 0);
+        for after in [false, true] {
+            let singles: Vec<_> = (0..count).map(|i| mk().add_notes_at(&[item(i, after)]).map(|_| ()).map_err(|e| format!("{:?}", e.error))).collect();
+            ok += singles.iter().filter(|r| r.is_ok()).count();
+            refused += singles.iter().filter(|r| r.is_err()).count();
+            // Batch of every item: stops at the first refusal, with that item's single-call error.
+            let items: Vec<_> = (0..count).map(|i| item(i, after)).collect();
+            let mut d = mk();
+            let before = d.to_bytes().unwrap();
+            match (singles.iter().position(Result::is_err), d.add_notes_at(&items)) {
+                (None, Ok(_)) => {}
+                (Some(first), Err(e)) => {
+                    assert_eq!((e.index, format!("{:?}", e.error)), (first, singles[first].clone().unwrap_err()));
+                    assert_eq!(d.to_bytes().unwrap(), before);
+                }
+                (first, r) => panic!("{first:?} vs {:?}", r.map(|_| ())),
+            }
+            // Each ok item alone, as a batch of the ok items: same bytes as one-by-one.
+            let oks: Vec<_> = (0..count).filter(|i| singles[*i].is_ok()).collect();
+            let (mut x, mut y) = (mk(), mk());
+            x.add_notes(&oks.iter().map(|i| item(*i, after)).collect::<Vec<_>>()).unwrap();
+            for i in &oks {
+                y.add_notes(&[item(*i, after)]).unwrap();
+            }
+            assert_eq!(x.to_bytes().unwrap(), y.to_bytes().unwrap());
+        }
+        assert!(ok > 0 && refused > 5, "{ok} ok, {refused} refused");
+    }
+
+    /// The path cache is off after a batch, Ok or Err (a stale cache would misjudge later edits).
+    #[test]
+    fn path_cache_is_cleared_after_a_batch() {
+        let block = [text("n")];
+        let mut d = doc(3);
+        let ok = NoteItem { at: RunPosition::EndOf(para(0)), endnote: false, blocks: &block };
+        d.add_notes_at(&[ok]).unwrap();
+        assert!(d.path_cache.lock().unwrap().is_none());
+        let bad = NoteItem { at: RunPosition::EndOf(para(99)), endnote: false, blocks: &block };
+        assert!(d.add_notes_at(&[ok, bad]).is_err());
+        assert!(d.path_cache.lock().unwrap().is_none());
     }
 }

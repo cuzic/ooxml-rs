@@ -430,7 +430,7 @@ body anchor checks, id allocation and atomic registry transaction described abov
 
 `Document::add_notes_at(&[NoteItem { at, endnote, blocks }])` returns `Result<Vec<NoteId>, Box<NoteBatchError>>`
 (`add_notes` drops the item index). It writes the notes and references of all items with one id scan per
-kind and one re-index, so N notes cost O(N) plus the per-item structure check. Ids follow item order; the
+kind and one re-index, so N notes cost O(N): the per-item structure check memoises each ancestor's verdict for the batch (#997), so the body's siblings are scanned once, not once per note. Ids follow item order; the
 bytes and the refusals are those of the one-by-one calls (which are a batch of one), and `Err` writes nothing.
 Positions refer to the document before the batch: several `EndOf` in one paragraph keep item order, and
 `After` must name distinct runs per paragraph (else `InvalidValue`, `what: "note position"`).
