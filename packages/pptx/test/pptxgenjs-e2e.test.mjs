@@ -709,15 +709,15 @@ test('defineSlideMaster creates a layout on blank and loaded decks', async () =>
 // defineSlideMaster placeholder gets upstream's buNone and zero indents, and
 // an existing placeholder of the loaded deck keeps inheriting the bullet.
 test('defineSlideMaster placeholders write buNone, loaded placeholders inherit bullets', async () => {
-  const { default: JSZip } = await import('jszip');
-  const zip = await JSZip.loadAsync(await new PptxGenJS().write('uint8array'));
+  const { default: PizZip } = await import('pizzip');
+  const zip = new PizZip(await new PptxGenJS().write('uint8array'));
   const master = 'ppt/slideMasters/slideMaster1.xml';
-  const xml = await zip.file(master).async('string');
+  const xml = zip.file(master).asText();
   const bulleted = xml.replace(/(<p:bodyStyle><a:lvl1pPr)(.*?)<a:buNone\/>/s,
     '$1 marL="228600" indent="-228600"$2<a:buFont typeface="Arial"/><a:buChar char="&#8226;"/>');
   assert.notEqual(bulleted, xml);
   zip.file(master, bulleted);
-  const pres = await PptxGenJS.load(await zip.generateAsync({ type: 'uint8array' }));
+  const pres = await PptxGenJS.load(zip.generate({ type: 'uint8array' }));
   pres.addSlide({ layoutPart: '/ppt/slideLayouts/slideLayout2.xml' }).addText('Kept', { placeholder: { idx: 1 } });
   pres.defineSlideMaster({ title: 'Custom', objects: [{ placeholder: { options: { name: 'topic', type: 'body', w: '50%', h: 1 } } }] });
   pres.addSlide({ masterName: 'Custom' }).addText('Defined', { placeholder: 'topic' });
