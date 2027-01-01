@@ -791,7 +791,7 @@ note each, main and PR alternated three times): 1,600 notes 7.8 to 8.2 s before,
 115 s before, 0.83 s after; 10,000 notes 2.8 s after. Linear since #997: each item's structure check
 (`revisions::check_path`, which scans the siblings of every ancestor, here the body) reads a per-batch cache of each
 ancestor's verdict (`Document::check_path_at`), so the body is scanned once for the batch (the duplicate-`After`
-check is a hash set, linear). Measurements of #997 are in its PR. The wasm classifier sends a reference after a run that is not text, tab or line break only (a page or column break, which `After` refuses with `RunNotTextOnly`) to the loop (PR #993 M1). The body with a table (du7) is the separate limit of #945.
+check is a hash set, linear). Measured for #997 (release, `add_notes` only, not the wasm/`build` path; 10,000 notes): main 0.58 s, PR 0.25 s. The 2.8 s above is #993's whole Rust `build` (document build plus notes), so the two numbers do not compare. The wasm classifier sends a reference after a run that is not text, tab or line break only (a page or column break, which `After` refuses with `RunNotTextOnly`) to the loop (PR #993 M1). The body with a table (du7) is the separate limit of #945.
 
 Post-acceptance note (#945, 2027-01-01, decisions taken as recommended while the owner was away): ooxml-docx has
 `Document::append_blocks(&[NewBlock])`, with `NewBlock::Paragraph(NewParagraph)` and

@@ -134,6 +134,23 @@ where
     Ok(())
 }
 
+/// Switches the batch path cache on; clears it on drop (also on unwind) and un-poisons the lock.
+struct PathCacheGuard<'a>(&'a std::sync::Mutex<Option<crate::revisions::PathCache>>);
+
+impl<'a> PathCacheGuard<'a> {
+    fn new(m: &'a std::sync::Mutex<Option<crate::revisions::PathCache>>) -> Self {
+        *m.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Default::default());
+        Self(m)
+    }
+}
+
+impl Drop for PathCacheGuard<'_> {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.0.clear_poison();
+    }
+}
+
 impl Document {
     /// Adds a footnote in the document body at a paragraph boundary or after a direct text run.
     pub fn add_footnote(&mut self, at: RunPosition, paragraphs: Vec<String>) -> Result<NoteId> {
@@ -368,7 +385,7 @@ impl Document {
         }
         let mut jobs: Vec<NoteJob<'_>> = Vec::with_capacity(inputs.len());
         let mut seen = HashSet::new();
-        *self.path_cache.lock().expect("path cache") = Some(Default::default());
+        let _guard = PathCacheGuard::new(&self.path_cache);
         let prepared = (|| {
             for (i, (at, input, endnote)) in inputs.into_iter().enumerate() {
                 *cur = i;
@@ -380,7 +397,7 @@ impl Document {
             }
             Ok(())
         })();
-        *self.path_cache.lock().expect("path cache") = None;
+        drop(_guard);
         prepared?;
         *cur = 0;
         let target = self.stories[crate::StoryIndex::MAIN.0].id.part.clone();
@@ -919,5 +936,18 @@ mod tests {
             assert_eq!(x.to_bytes().unwrap(), y.to_bytes().unwrap());
         }
         assert!(ok > 0 && refused > 5, "{ok} ok, {refused} refused");
+    }
+
+    /// The path cache is off after a batch, Ok or Err (a stale cache would misjudge later edits).
+    #[test]
+    fn path_cache_is_cleared_after_a_batch() {
+        let block = [text("n")];
+        let mut d = doc(3);
+        let ok = NoteItem { at: RunPosition::EndOf(para(0)), endnote: false, blocks: &block };
+        d.add_notes_at(&[ok]).unwrap();
+        assert!(d.path_cache.lock().unwrap().is_none());
+        let bad = NoteItem { at: RunPosition::EndOf(para(99)), endnote: false, blocks: &block };
+        assert!(d.add_notes_at(&[ok, bad]).is_err());
+        assert!(d.path_cache.lock().unwrap().is_none());
     }
 }
