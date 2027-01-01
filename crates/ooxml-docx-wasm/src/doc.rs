@@ -1727,6 +1727,22 @@ mod tests {
         }
     }
 
+    /// du11: a link in a note is held to the same Hyperlink-style rule as one in the body (an ambiguous base is refused, at the link).
+    #[test]
+    fn a_link_in_a_note_follows_the_hyperlink_style_rule() {
+        let two = base_with_part("word/styles.xml", |x| {
+            let at = x.find("<w:style w:type=\"character\" w:styleId=\"Hyperlink\"").unwrap();
+            let end = at + x[at..].find("</w:style>").unwrap() + "</w:style>".len();
+            let copy = x[at..end].replacen("w:styleId=\"Hyperlink\"", "w:styleId=\"Copy\"", 1);
+            format!("{}{}", &x[..end], x[end..].replacen("</w:styles>", &format!("{copy}</w:styles>"), 1))
+        });
+        let mut p: Value = serde_json::from_str(&plan(json!([{"kind":"paragraph","inlines":[run(0), {"kind":"footnoteRef","key":"a"}]}]))).unwrap();
+        p["footnotes"] = json!([{"key":"a","blocks":[{"kind":"paragraph","inlines":[{"kind":"hyperlink","url":"https://example.com/","inlines":[run(1)]}]}]}]);
+        p["base"] = json!({"sha256": digest(&two)});
+        let e = build(Some(&two), &p.to_string()).unwrap_err();
+        assert_eq!((e.code, e.path), ("AmbiguousStyle", "/footnotes/0/blocks/0/inlines/0".into()));
+    }
+
     /// #931 M2 (R2): a link's run keeps its formatting, whether added in order or later.
     #[test]
     fn link_run_keeps_its_format() {
