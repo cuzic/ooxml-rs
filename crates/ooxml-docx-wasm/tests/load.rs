@@ -108,10 +108,10 @@ fn load(base: &[u8], plan: &Value) -> Vec<u8> {
 /// Criterion 3 and test (d): the refusal has the code and path, returns no bytes, and leaves the base as it was.
 #[track_caller]
 fn refused(base: &[u8], plan: &Value, code: &str, path: &str) {
-    let before = base.to_vec();
+    // `build` takes the base by shared reference and returns no bytes on `Err`, so there is nothing to compare;
+    // the byte-level "base is unchanged" checks are the e2e tests' (they hand over a buffer and re-read it).
     let e = build(Some(base), &plan.to_string()).err().unwrap_or_else(|| panic!("expected {code}, got bytes"));
     assert_eq!((e.code, e.path.as_str()), (code, path), "{}", e.message);
-    assert_eq!(base, before.as_slice(), "the base is untouched");
 }
 
 fn body(bytes: &[u8]) -> String {
@@ -247,6 +247,52 @@ fn a_base_whose_last_paragraph_ends_a_section_gets_a_carrier() {
     assert_eq!(sects.len(), 3, "{body}");
     assert!(sects[0].contains("continuous"), "the base's own break is untouched");
     assert_eq!(paragraphs(&body), 4, "{body}");
+}
+
+const ALT_CHUNK: &str = "<w:altChunk xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId77\"/>";
+const ALT_CONTENT: &str = "<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\"><mc:Choice Requires=\"w14\"><w:p><w:r><w:t>choice</w:t></w:r></w:p></mc:Choice><mc:Fallback><w:p><w:r><w:t>fallback</w:t></w:r></w:p></mc:Fallback></mc:AlternateContent>";
+
+/// PR #978 M1: a non-paragraph last block keeps everything before it in the base's section.
+#[track_caller]
+fn assert_carried_after(last: &str) {
+    let prefix = format!("{}{}{last}", p("first"), p("last"));
+    let bytes = base(&format!("{prefix}{}", body_sect("")), false);
+    let out = load(&bytes, &one(&bytes, json!([plan_para("new")])));
+    let body = body(&out);
+    // the base's paragraphs and the last block are byte-identical and no section break precedes the block
+    assert!(body.starts_with(&format!("<w:body>{prefix}<w:p><w:pPr><w:sectPr>{SECT}</w:sectPr></w:pPr></w:p>")), "{body}");
+    assert_eq!(sect_prs(&body).len(), 2, "{body}");
+}
+
+#[test]
+fn a_base_ending_in_an_alt_chunk_gets_a_carrier_after_it() {
+    assert_carried_after(ALT_CHUNK);
+}
+
+#[test]
+fn a_base_ending_in_alternate_content_gets_a_carrier_after_it() {
+    assert_carried_after(ALT_CONTENT);
+}
+
+#[test]
+fn a_range_marker_after_the_last_paragraph_does_not_force_a_carrier() {
+    let bytes = base(&format!("{}<w:bookmarkEnd w:id=\"1\"/>{}", p("last"), body_sect("")), false);
+    let body = body(&load(&bytes, &one(&bytes, json!([plan_para("new")]))));
+    assert_eq!(paragraphs(&body), 2, "{body}");
+}
+
+/// PR #978 m1: a last paragraph that cannot take the break is not a refusal; an empty paragraph carries it.
+#[test]
+fn a_last_paragraph_with_a_field_or_a_tracked_change_gets_a_carrier() {
+    let field = "<w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText> DATE </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>today</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p>";
+    let ins = "<w:p><w:pPr><w:rPr><w:ins w:id=\"90\" w:author=\"a\" w:date=\"2024-01-01T00:00:00Z\"/></w:rPr></w:pPr><w:r><w:t>tracked</w:t></w:r></w:p>";
+    let change = "<w:p><w:pPr><w:jc w:val=\"center\"/><w:pPrChange w:id=\"91\" w:author=\"a\" w:date=\"2024-01-01T00:00:00Z\"><w:pPr/></w:pPrChange></w:pPr><w:r><w:t>changed</w:t></w:r></w:p>";
+    for last in [field, ins, change] {
+        let bytes = base(&format!("{}{last}{}", p("first"), body_sect("")), false);
+        let body = body(&load(&bytes, &one(&bytes, json!([plan_para("new")]))));
+        assert!(body.starts_with(&format!("<w:body>{}{last}<w:p><w:pPr><w:sectPr>{SECT}</w:sectPr></w:pPr></w:p>", p("first"))), "{body}");
+        assert_eq!(sect_prs(&body).len(), 2, "{body}");
+    }
 }
 
 #[test]
@@ -512,6 +558,47 @@ fn numbering_and_note_ids_start_above_the_bases() {
     let body = body(&out);
     let num: i64 = body.split("<w:numId w:val=\"").nth(1).unwrap().split('"').next().unwrap().parse().unwrap();
     assert!(num > 9, "{body}");
+}
+
+/// PR #978 m3: note ids of appended notes are above the base's.
+#[test]
+fn footnote_and_endnote_ids_start_above_the_bases() {
+    let bytes = base(&format!("{}{}", p("a"), body_sect("")), false);
+    let bytes = with_part(&bytes, "word/footnotes.xml", |x| x.replace("</w:footnotes>", "<w:footnote w:id=\"40\"><w:p><w:r><w:t>old</w:t></w:r></w:p></w:footnote></w:footnotes>"));
+    let bytes = with_part(&bytes, "word/endnotes.xml", |x| x.replace("</w:endnotes>", "<w:endnote w:id=\"30\"><w:p><w:r><w:t>old</w:t></w:r></w:p></w:endnote></w:endnotes>"));
+    let mut pl = one(&bytes, json!([{"kind":"paragraph","inlines":[{"kind":"footnoteRef","key":"f"},{"kind":"endnoteRef","key":"e"}]}]));
+    pl["footnotes"] = json!([{"key":"f","blocks":[plan_para("new foot")]}]);
+    pl["endnotes"] = json!([{"key":"e","blocks":[plan_para("new end")]}]);
+    let out = load(&bytes, &pl);
+    let id_after = |xml: &str, tag: &str| -> i64 { xml.split(tag).nth(1).unwrap().split('"').next().unwrap().parse().unwrap() };
+    let b = body(&out);
+    assert!(id_after(&b, "<w:footnoteReference w:id=\"") > 40, "{b}");
+    assert!(id_after(&b, "<w:endnoteReference w:id=\"") > 30, "{b}");
+    assert!(part(&out, "word/footnotes.xml").contains("w:id=\"40\""));
+    assert!(part(&out, "word/endnotes.xml").contains("w:id=\"30\""));
+}
+
+/// PR #978 m3: an appended image's `wp:docPr` id differs from the drawings the base already has.
+#[test]
+fn image_doc_pr_ids_are_unique_against_a_base_with_drawings() {
+    const PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41,
+        0x54, 0x78, 0x9c, 0x63, 0x60, 0x60, 0x60, 0x00, 0x00, 0x00, 0x04, 0x00, 0x01, 0xf6, 0x17, 0x38, 0x55, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let drawing = |id: u32| format!("<w:r><w:drawing><wp:inline xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><wp:extent cx=\"1\" cy=\"1\"/><wp:docPr id=\"{id}\" name=\"old\"/></wp:inline></w:drawing></w:r>");
+    let bytes = base(&format!("<w:p>{}</w:p>{}", drawing(5), body_sect("")), true);
+    let bytes = with_part(&bytes, "word/header1.xml", |x| x.replacen("<w:r>", &format!("{}<w:r>", drawing(11)), 1));
+    let mut pl = one(&bytes, json!([{"kind":"paragraph","inlines":[{"kind":"image","media":0,"type":"png","cx":1905000,"cy":952500}]}]));
+    pl["media"] = json!([{"len": PNG.len()}]);
+    let out = ooxml_docx_wasm::build_media(Some(&bytes), &pl.to_string(), PNG).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut ids = Vec::new();
+    for name in ["word/document.xml", "word/header1.xml"] {
+        ids.extend(part(&out, name).split("<wp:docPr id=\"").skip(1).map(|s| s.split('"').next().unwrap().to_owned()));
+    }
+    let unique: std::collections::BTreeSet<_> = ids.iter().collect();
+    assert_eq!((ids.len(), unique.len()), (3, 3), "{ids:?}");
 }
 
 // ---- out-of-range base values (PR #857 review n2) ------------------------------------------------

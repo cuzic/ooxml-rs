@@ -1208,10 +1208,11 @@ contracts `Document.load` (the twelve options of § 4) and `Document.load.styles
 - **Sections** (`section_tail`, `finish_sections`): a loaded base always takes the section path, so the appended content is
   always a new section (a break of type `nextPage` before it; `type` given replaces it). The base's last section moves into
   a break at the end of the base: after its last paragraph when that is a body paragraph that ends no section, else after
-  one empty paragraph written in front of the appended content (the base ends in a table or a block content control, or in a
-  paragraph that already ends a section, or has no paragraph). Which of the two applies is asked of ooxml-docx itself
-  (`insert_section_break` on a scratch copy of the base with one paragraph appended; `UnsupportedContext` and
-  `AlreadySectionEnd` mean "carrier"), so a later change in its rules cannot drift. A base with no body-level `w:sectPr` is
+  one empty paragraph written in front of the appended content (the base ends, before its `w:sectPr`, in anything but a paragraph: a table, a block content control, `w:altChunk`,
+  `mc:AlternateContent`; or in a paragraph that already ends a section, holds a complex field or carries a tracked
+  paragraph mark or `w:pPrChange`; or has no paragraph). Which of the two applies is asked of ooxml-docx itself
+  (`Document::body_ends_in_paragraph`, then `insert_section_break` on a scratch copy of the base with one paragraph appended; `UnsupportedContext`,
+  `AlreadySectionEnd`, `InsideField`, `InsideRevision` and `TrackedPropertyChange` mean "carrier"), so a later change in its rules cannot drift. A base with no body-level `w:sectPr` is
   refused, whatever the plan sets (`NO_SECTION_PROPERTIES`, `/base`; this replaces the m1 behaviour of PR #846 for a
   loaded base). Restarts, `w:titlePg`, footnote numbering and the header and footer references follow
   `insert_section_break` (§ 4 rule 3 as written). An appended section that ends in a table, has no children or (the last one)

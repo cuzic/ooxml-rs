@@ -196,8 +196,8 @@ impl Prepared<'_> {
 struct Tail {
     /// The base's section count: the index of the first appended section once the break is in.
     sections: usize,
-    /// No base paragraph can carry the break (the base ends in a table or a content control, or in a
-    /// paragraph that ends a section), so an empty one is written in front of the appended content.
+    /// No base paragraph can carry the break (the base ends in something other than a paragraph, or in a
+    /// paragraph that ends a section, holds a complex field or carries a tracked change), so an empty one is written in front of the appended content.
     carrier: bool,
     /// The main story's paragraph count before anything is written.
     start: usize,
@@ -218,7 +218,8 @@ fn section_tail(doc: &mut Document, bytes: &[u8], update_fields: bool) -> Result
     let start = doc.paragraph_count();
     // The break goes after the base's last paragraph when that is a body paragraph that ends no section.
     // A scratch copy asks ooxml-docx itself, so the answer is the one the real edit will get.
-    let carrier = if start == 0 {
+    let carrier = if start == 0 || !doc.body_ends_in_paragraph() {
+        // Nothing after the last paragraph may move into the appended section: altChunk, mc:AlternateContent, ...
         true
     } else {
         let mut scratch = at(Document::from_bytes(Arc::<[u8]>::from(bytes)), "/base")?;
@@ -228,7 +229,7 @@ fn section_tail(doc: &mut Document, bytes: &[u8], update_fields: bool) -> Result
         at(scratch.append_paragraph(""), "/base")?;
         match scratch.insert_section_break(ParaRef::new(docx::StoryIndex::MAIN, start - 1), docx::SectionBreak::NextPage) {
             Ok(()) => false,
-            Err(e) if matches!(e.kind(), "UnsupportedContext" | "AlreadySectionEnd") => true,
+            Err(e) if matches!(e.kind(), "UnsupportedContext" | "AlreadySectionEnd" | "InsideField" | "InsideRevision" | "TrackedPropertyChange") => true,
             Err(e) => return at(Err(e), "/base"),
         }
     };
