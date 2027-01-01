@@ -383,3 +383,14 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn the_shared_string_table_counts_cells_and_distinct_strings() {
+    let mut w = writer(RowStrings::Shared);
+    let s = w.add_sheet("A").unwrap();
+    w.append_row(s, ["x".into(), "y".into(), 1.0.into()]).unwrap();
+    w.append_row(s, ["x".into(), "x".into()]).unwrap();
+    let bytes = w.finish().unwrap();
+    let sst = String::from_utf8(inflated(&bytes, SST_PART)).unwrap();
+    assert!(sst.contains(r#"count="4" uniqueCount="2">"#), "{sst}");
+}
