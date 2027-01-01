@@ -592,10 +592,14 @@ function storedWidth(stored, ncols, slideWidth) {
 // (src/gen-xml.ts:195). Any length mismatch other than a one-item array
 // warns and drops colW upstream (:895-898), which M1 refuses instead
 // (known difference).
-function tableGrid(opts, ncols, slideWidth, margin = DEF_SLIDE_MARGIN) {
+function tableGrid(opts, ncols, slideWidth, margin = DEF_SLIDE_MARGIN, named = false) {
   // src/core-enums.ts:30, src/gen-objects.ts:859-864,903,909. Without
   // colW, subtract the layout's right and left margins before flooring.
   if (!Object.hasOwn(opts, 'colW')) {
+    // src/gen-objects.ts:903 on a named layout (no _sizeW) stores NaN, which
+    // src/gen-utils.ts:41 writes as a 0 EMU frame and src/gen-xml.ts:203 as
+    // 914,400 EMU columns (#990).
+    if (opts.w === undefined && named) return { frameCx: 0, grid: Array(ncols).fill(914400), unsized: true };
     const w = opts.w === undefined ? Math.floor(slideWidth / 914400 - margin[1] - margin[3]) : coordinate(opts.w, slideWidth, tableApi, 'w');
     return storedWidth(w, ncols, slideWidth);
   }
@@ -845,8 +849,8 @@ export function tableObject(rows, input, size, trace) {
       for (const { runs } of paragraphs) for (const run of runs) run.color ??= { rgb: '000000' };
     }
   }
-  const { frameCx: cx = Math.round(0.75 * size.cx), grid } = tableGrid(o, until.length, size.cx, size.margin);
-  check(cx >= grid.length, tableApi, 'w', cx);
+  const { frameCx: cx = Math.round(0.75 * size.cx), grid, unsized } = tableGrid(o, until.length, size.cx, size.margin, size.named);
+  check(unsized || cx >= grid.length, tableApi, 'w', cx);
   // src/gen-objects.ts:828,910; src/gen-xml.ts:139,259-268.
   const h = o.h === undefined ? undefined : storedCoordinate(o.h, size.cy, 'h');
   const cy = h === undefined ? 914400 : coordinate(h, size.cy, tableApi, 'h');

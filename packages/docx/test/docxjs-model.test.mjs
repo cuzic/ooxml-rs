@@ -817,6 +817,10 @@ test('TOC switches and caches (src/file/table-of-contents/field-instruction.ts:5
   const bad = { title: 't', level: 1, href: 'bad name' };
   assert.equal(block(new TableOfContents('', { cachedEntries: [bad] })).cachedEntries[0].href, undefined);
   assert.throws(() => new TableOfContents('', { hyperlink: true, cachedEntries: [bad] }), { code: 'INVALID_VALUE' });
+  // #935: Word's _Toc… bookmark names are accepted; other bad names stay refused
+  const tocHref = (href) => new TableOfContents('', { hyperlink: true, cachedEntries: [{ title: 't', level: 1, href }] });
+  assert.equal(block(tocHref('_Toc001')).cachedEntries[0].href, '_Toc001');
+  for (const href of ['1bad', '_bad name', '', 'a'.repeat(41)]) assert.throws(() => tocHref(href), { code: 'INVALID_VALUE' });
   // m4: a non-enumerable own key is not copied away
   const hidden = { styleName: 'S', level: 1 };
   Object.defineProperty(hidden, 'x', { value: 1, enumerable: false });

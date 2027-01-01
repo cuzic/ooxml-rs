@@ -822,7 +822,11 @@ test('strip leading hash before matching scheme colors', async () => {
 
 // src/gen-objects.ts:859,903,909 and src/gen-xml.ts:203-210
 test('omitting colW divides the inch-floored default width across cells', async () => {
-  const wide = await table(headingRows(), {});
+  const { pres: defined, plan: definedPlan } = fixture();
+  defined.defineLayout({ name: 'W', width: 13.333, height: 7.5 });
+  defined.layout = 'W';
+  defined.addSlide().addTable(headingRows());
+  const wide = (await definedPlan()).slides[0].objects[0];
   assert.equal(wide.rect.cx, 10972800);
   assert.deepEqual(wide.grid, [5486400, 5486400]);
   const { pres, plan } = fixture();
@@ -832,6 +836,39 @@ test('omitting colW divides the inch-floored default width across cells', async 
   const captured = (await plan()).slides[0].objects[0];
   assert.equal(captured.rect.cx, 8229600);
   assert.deepEqual(captured.grid, [4114800, 4114800]);
+});
+
+// #990: src/pptxgen.ts:119-128,315-325 give a layout assigned by name no _sizeW, so
+// src/gen-objects.ts:903 stores NaN: src/gen-utils.ts:41 writes a 0 EMU frame and
+// src/gen-xml.ts:203-207 914,400 EMU per column. defineLayout (:731) and the default (:336) have _sizeW.
+test('omitting w and colW on a named layout writes a zero frame over one-inch columns', async () => {
+  for (const name of ['LAYOUT_16x9', 'LAYOUT_16x10', 'LAYOUT_4x3', 'LAYOUT_WIDE']) {
+    const named = await table(headingRows(), {}, name);
+    assert.equal(named.rect.cx, 0, name);
+    assert.deepEqual(named.grid, [914400, 914400], name);
+  }
+  // A defineLayout that reuses a built-in name replaces it and carries _sizeW.
+  const { pres, plan } = fixture();
+  pres.defineLayout({ name: 'LAYOUT_WIDE', width: 13.333, height: 7.5 });
+  pres.layout = 'LAYOUT_WIDE';
+  pres.addSlide().addTable(headingRows());
+  assert.equal((await plan()).slides[0].objects[0].rect.cx, 10972800);
+  // An explicit w is unaffected.
+  assert.equal((await table(headingRows(), { w: 4 })).rect.cx, 3657600);
+});
+
+// src/gen-tables.ts:275,293 size autoPage columns from x and the margins on a
+// named layout; not implemented, so refused with nothing recorded.
+test('autoPage without w or colW on a named layout is refused before recording', async () => {
+  const { pres, plan } = fixture();
+  pres.layout = 'LAYOUT_WIDE';
+  const slide = pres.addSlide();
+  const before = await plan();
+  assert.throws(() => slide.addTable(headingRows(), { autoPage: true }),
+    { constructor: PptxGenJSCompatError, code: 'UNSUPPORTED_OPTION', option: 'autoPage' });
+  assert.deepEqual(await plan(), before);
+  slide.addTable(headingRows(), { autoPage: true, w: 4 });
+  assert.equal((await plan()).slides[0].objects.length, 1);
 });
 
 test('addTable respects the add_table limit of 1000 columns before recording', async () => {

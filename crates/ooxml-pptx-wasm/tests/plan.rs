@@ -625,6 +625,20 @@ fn table_even_split() {
     assert_eq!(xml.matches("w=\"8229600\"").count(), 2);
 }
 
+// PptxGenJS v4.0.1 on a named layout: a 0 EMU frame over a grid of 914,400 EMU columns (#990).
+#[test]
+fn table_zero_frame_keeps_grid() {
+    let mut t = table();
+    t["rect"]["cx"] = json!(0);
+    t["grid"] = json!([914400, 914400]);
+    let mut p = table_plan();
+    p["slides"][0]["objects"] = json!([t]);
+    let xml = slide_xml(&build(Some(&BASE), &p.to_string(), None).unwrap(), "ppt/slides/slide1.xml");
+    let frame = &xml[xml.find("<p:graphicFrame").unwrap()..];
+    assert!(frame.contains("<a:ext cx=\"0\""), "{frame}");
+    assert_eq!(frame.matches("w=\"914400\"").count(), 2);
+}
+
 fn table_change(path: &str, value: Value, code: &str) {
     let mut p = table_plan();
     let (parent, key) = path.rsplit_once('/').unwrap();

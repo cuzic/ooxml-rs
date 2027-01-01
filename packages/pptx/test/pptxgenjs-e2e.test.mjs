@@ -374,7 +374,8 @@ test('heading frame and grid are independent in slide XML', async () => {
     [45720000, 9144000, 914400, [8229600, 3044952]],
     [150, 9144000, 914400, [91440000, 150]],
     [457200, 300, 914400, [150, 150]],
-    [457200, 10972800, 914400, [5486400, 5486400]],
+    // #990: LAYOUT_WIDE has no _sizeW upstream (src/gen-objects.ts:903, src/gen-utils.ts:41).
+    [457200, 0, 914400, [914400, 914400]],
   ]);
   assert.deepEqual(values(frames[0], 'lnB', 'w'), [12700, 25400]);
 });
