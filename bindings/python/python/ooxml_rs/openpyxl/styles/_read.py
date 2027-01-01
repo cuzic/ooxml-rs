@@ -30,11 +30,13 @@ def _fill(d):
 
 
 def _side(d):
-    return Side() if d is None else Side(style=d["style"], color=Color._read(d["color"]))
+    return Side() if d is None else Side(style=d["style"] or None, color=Color._read(d["color"]))
 
 
 def _border(d):  # an absent side is upstream's empty Side() (what Excel's `<left/>` loads as)
+    # vertical/horizontal: upstream loads an absent element as None (Excel writes them in no cell border)
     return Border(**{k: _side(d[k]) for k in ("left", "right", "top", "bottom", "diagonal")},
+                  **{k: None if d[k] is None else _side(d[k]) for k in ("vertical", "horizontal")},
                   diagonalUp=d["diagonal_up"], diagonalDown=d["diagonal_down"])
 
 

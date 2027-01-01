@@ -3424,6 +3424,13 @@ where
 {
     let mut e = b.insert::<S>()?;
     if let Some(s) = s {
+        if s.style.is_empty() {
+            // colour-only side: the colour alone, no style attribute and no default colour
+            if let Some(c) = &s.color {
+                color(&mut e.insert::<sml::Color>()?, c)?;
+            }
+            return Ok(());
+        }
         e.set_attr(QName::new("", "style"), &s.style)?;
         color(&mut e.insert::<sml::Color>()?, s.color.as_ref().unwrap_or(&Color::Auto))?;
     }
@@ -3443,6 +3450,12 @@ pub(crate) fn build_border(p: &mut LensMut<'_, sml::Borders>, b: &Border) -> Res
     side::<sml::TopBorder>(&mut n, &b.top)?;
     side::<sml::BottomBorder>(&mut n, &b.bottom)?;
     side::<sml::DiagonalBorder>(&mut n, &b.diagonal)?;
+    if b.vertical.is_some() {
+        side::<sml::VerticalBorder>(&mut n, &b.vertical)?;
+    }
+    if b.horizontal.is_some() {
+        side::<sml::HorizontalBorder>(&mut n, &b.horizontal)?;
+    }
     Ok(())
 }
 
@@ -3551,6 +3564,12 @@ pub(crate) fn build_dxf(p: &mut LensMut<'_, sml::DifferentialFormats>, d: &DxfFo
         }
         if b.diagonal.is_some() {
             side::<sml::DiagonalBorder>(&mut n, &b.diagonal)?;
+        }
+        if b.vertical.is_some() {
+            side::<sml::VerticalBorder>(&mut n, &b.vertical)?;
+        }
+        if b.horizontal.is_some() {
+            side::<sml::HorizontalBorder>(&mut n, &b.horizontal)?;
         }
     }
     if let Some(pr) = &d.protection {
@@ -5089,6 +5108,36 @@ mod compact_styles_tests {
         let out_l = l.to_bytes().unwrap();
         assert_eq!(styles_of(&out_f), styles_of(&out_l));
         assert_eq!(sheet_of(&out_f, "xl/worksheets/sheet1.xml"), sheet_of(&out_l, "xl/worksheets/sheet1.xml"));
+    }
+
+    /// #1001: `vertical`/`horizontal` are written (after `diagonal`, only when
+    /// set) and a colour-only side (empty `style`) has the colour and no
+    /// `style` attribute and no default colour; both read back unchanged.
+    #[test]
+    fn border_vertical_horizontal_and_colour_only_side() {
+        let mut wb = Workbook::new().unwrap();
+        let side = |style: &str, color| Some(crate::Side { style: style.into(), color });
+        let b = crate::Border {
+            left: side("", Some(crate::Color::rgb(0xFF0000))),
+            diagonal: side("thin", Some(crate::Color::rgb(0x0000FF))),
+            vertical: side("dashed", Some(crate::Color::rgb(0x112233))),
+            horizontal: side("", Some(crate::Color::rgb(0x00FF00))),
+            ..crate::Border::default()
+        };
+        wb.worksheet_by_index(0).unwrap().cell_mut(0, 0).unwrap().set_border(&b).unwrap();
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        let borders = entry_bytes(&styles, "borders", sml::Border::QNAME);
+        let mine = borders.iter().find(|x| x.contains("vertical")).unwrap();
+        let at = |t: &str| mine.find(t).unwrap_or_else(|| panic!("{t} in {mine}"));
+        assert!(at("<diagonal") < at("<vertical") && at("<vertical") < at("<horizontal"), "{mine}");
+        assert!(mine.contains("<left><color rgb=\"FFFF0000\"/></left>"), "{mine}");
+        assert!(mine.contains("<horizontal><color"), "{mine}");
+        assert!(!mine.contains("style=\"\"") && !mine.contains("auto"), "{mine}");
+        // no vertical/horizontal element unless set
+        assert!(!borders[0].contains("vertical") && !borders[0].contains("horizontal"), "{styles}");
+        let mut again = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
+        let Some(crate::FormatRead::Expressible(g)) = again.worksheet_by_index(0).unwrap().format(0, 0).unwrap() else { panic!("{styles}") };
+        assert_eq!(g.border, Some(b));
     }
 
     /// m1: with a single Base fill (`none`), the reserved gray125 pins at

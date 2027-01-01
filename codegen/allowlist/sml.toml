@@ -86,6 +86,8 @@ names = [
     "x:CT_BorderPr/x:top",
     "x:CT_BorderPr/x:bottom",
     "x:CT_BorderPr/x:diagonal",
+    "x:CT_BorderPr/x:vertical",
+    "x:CT_BorderPr/x:horizontal",
     "x:CT_CellXfs/x:cellXfs",
     "x:CT_Xf/x:xf",
     "x:CT_CellAlignment/x:alignment",

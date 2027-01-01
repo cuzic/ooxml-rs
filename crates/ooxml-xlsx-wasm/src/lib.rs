@@ -490,7 +490,7 @@ fn decode_border(values: Vec<String>) -> Result<ooxml_xlsx::Border, JsError> {
     }
     let side = |index: usize| -> Result<Option<Side>, JsError> {
         let style = &values[index];
-        if style.is_empty() {
+        if style.is_empty() && values[index + 1].is_empty() {
             return Ok(None);
         }
         Ok(Some(Side {
@@ -504,6 +504,8 @@ fn decode_border(values: Vec<String>) -> Result<ooxml_xlsx::Border, JsError> {
         bottom: side(6)?,
         right: side(8)?,
         diagonal: side(10)?,
+        vertical: None,
+        horizontal: None,
         diagonal_up: values[0] == "true",
         diagonal_down: values[1] == "true",
     })

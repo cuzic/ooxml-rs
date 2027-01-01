@@ -518,7 +518,7 @@ impl Workbook {
         self.on_sheet(py, &sheet, |j| j.set_fill(sheet.as_ref(), &cells, &fill))
     }
 
-    /// Sets the border of `cells`: `left`, `right`, `top`, `bottom`, `diagonal` each a style
+    /// Sets the border of `cells`: `left`, `right`, `top`, `bottom`, `diagonal`, `vertical`, `horizontal` each a style
     /// string or a `(style, colour)` pair, and `diagonal_up`, `diagonal_down` flags.
     #[pyo3(signature = (sheet, cells, **fields))]
     fn set_border(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cells: &Bound<'_, PyAny>, fields: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
@@ -1521,13 +1521,15 @@ pub(crate) fn border_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Border>
         Ok(Some(Side { style, color }))
     };
     let mut b = Border::default();
-    for (k, v) in fields_of(fields, &["left", "right", "top", "bottom", "diagonal", "diagonal_up", "diagonal_down"])? {
+    for (k, v) in fields_of(fields, &["left", "right", "top", "bottom", "diagonal", "vertical", "horizontal", "diagonal_up", "diagonal_down"])? {
         match k.as_str() {
             "left" => b.left = side(&v)?,
             "right" => b.right = side(&v)?,
             "top" => b.top = side(&v)?,
             "bottom" => b.bottom = side(&v)?,
             "diagonal" => b.diagonal = side(&v)?,
+            "vertical" => b.vertical = side(&v)?,
+            "horizontal" => b.horizontal = side(&v)?,
             "diagonal_up" => b.diagonal_up = v.extract()?,
             _ => b.diagonal_down = v.extract()?,
         }

@@ -90,7 +90,7 @@ class Workbook:
     def set_font(self, sheet: _Sheet, cells: Any, *, name: str, size: float, bold: bool = ..., italic: bool = ..., strike: bool = ..., underline: str | bool | None = ..., color: str | None = ...) -> None: ...
     def set_declared_font(self, sheet: _Sheet, cells: Any, *, name: str | None = ..., size: float | None = ..., bold: bool = ..., italic: bool = ..., strike: bool = ..., underline: str | bool | None = ..., color: _Color | None = ..., family: int | None = ..., scheme: str | None = ..., charset: int | None = ..., vert_align: str | None = ..., condense: bool = ..., extend: bool = ..., off: tuple[str, ...] = ...) -> None: ...  # ADR-0039 G-W5, M2 C; u11: off names strike/condense/extend written as val="0"
     def set_fill(self, sheet: _Sheet, cells: Any, *, pattern: str = ..., fg: _Color | None = ..., bg: _Color | None = ..., gradient: dict[str, Any] = ...) -> None: ...  # gradient: ADR-0039 G {degree: int | path: (l, t, r, b), stops: [(pos, _Color)]}
-    def set_border(self, sheet: _Sheet, cells: Any, *, left: Any = ..., right: Any = ..., top: Any = ..., bottom: Any = ..., diagonal: Any = ..., diagonal_up: bool = ..., diagonal_down: bool = ...) -> None: ...
+    def set_border(self, sheet: _Sheet, cells: Any, *, left: Any = ..., right: Any = ..., top: Any = ..., bottom: Any = ..., diagonal: Any = ..., vertical: Any = ..., horizontal: Any = ..., diagonal_up: bool = ..., diagonal_down: bool = ...) -> None: ...  # a side style "" is a colour-only side (#1001)
     def set_number_format(self, sheet: _Sheet, cells: Any, code: str) -> None: ...
     def merge_cells(self, sheet: _Sheet, range: Any, clearing: bool = ...) -> None: ...
     def unmerge_cells(self, sheet: _Sheet, range: Any) -> None: ...
@@ -104,7 +104,7 @@ class Workbook:
     # table for ids without a numFmts entry; "not_expressible" for an id with no code),
     # font {name|None, size|None, underline, color, family, scheme, charset, vert_align; and bold, italic, strike,
     # outline, shadow, condense, extend as bool|None: None absent, True element without val}, fill {type: none|pattern|gradient, ...},
-    # border {left, right, top, bottom, diagonal: {style, color}|None, diagonal_up, diagonal_down},
+    # border {left, right, top, bottom, diagonal, vertical, horizontal: {style ("" = colour only), color}|None, diagonal_up, diagonal_down},
     # alignment {horizontal, vertical, text_rotation, wrap_text|None, indent, shrink_to_fit|None, reading_order}.
     # A group the Rust types cannot represent is the string "not_expressible". colors:
     # {"rgb": "AARRGGBB"} | {"theme": int, "tint": float} | {"indexed": int} | {"auto": True}.
