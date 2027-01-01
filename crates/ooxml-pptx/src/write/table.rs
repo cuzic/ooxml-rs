@@ -1170,7 +1170,7 @@ impl TableMut<'_> {
             return Err(Error::CellNotFound { row: r, col: c });
         }
         let writes = border_cells(&g, r, c, edge);
-        self.edit(|doc, _, tbl| write_lines(doc, tbl, &writes, line))
+        self.edit(|doc, _, tbl| write_lines(doc, tbl, &writes, line, false))
     }
 
     /// Sets one edge of cell (r, c) — of its merged range, if any — only on
@@ -1185,7 +1185,23 @@ impl TableMut<'_> {
         }
         // border_cells lists each cell's own edge and the neighbour's paired edge.
         let writes: Vec<_> = border_cells(&g, r, c, edge).into_iter().filter(|w| w.2 == edge).collect();
-        self.edit(|doc, _, tbl| write_lines(doc, tbl, &writes, line))
+        self.edit(|doc, _, tbl| write_lines(doc, tbl, &writes, line, false))
+    }
+
+    /// [`Self::set_cell_edge`] with the outline written in full, as
+    /// PptxGenJS 4.0.1 does for every `addTable` cell (`src/gen-xml.ts:354-362`):
+    /// `cap="flat" cmpd="sng" algn="ctr"` on every line, `w="0"` on
+    /// [`Line::None`], and on a drawn line an explicit `a:prstDash`
+    /// (`solid` or `sysDash`) and `a:headEnd`/`a:tailEnd` of type `none`
+    /// with `w`/`len` `med`. Upstream's `a:round` join is not written.
+    pub fn set_cell_edge_full(&mut self, r: usize, c: usize, edge: Edge, line: &Line) -> Result<()> {
+        check_line(line)?;
+        let g = self.grid()?;
+        if r >= g.nrows || c >= g.ncols {
+            return Err(Error::CellNotFound { row: r, col: c });
+        }
+        let writes: Vec<_> = border_cells(&g, r, c, edge).into_iter().filter(|w| w.2 == edge).collect();
+        self.edit(|doc, _, tbl| write_lines(doc, tbl, &writes, line, true))
     }
 
     /// Sets every edge of every cell to `line`.
@@ -1200,7 +1216,7 @@ impl TableMut<'_> {
                 }
             }
         }
-        self.edit(|doc, _, tbl| write_lines(doc, tbl, &writes, line))
+        self.edit(|doc, _, tbl| write_lines(doc, tbl, &writes, line, false))
     }
 }
 
@@ -1259,7 +1275,7 @@ fn check_line(line: &Line) -> Result<()> {
     Ok(())
 }
 
-fn write_lines(doc: &mut XmlDocument, tbl: &[usize], writes: &[(usize, usize, Edge)], line: &Line) -> Result<()> {
+fn write_lines(doc: &mut XmlDocument, tbl: &[usize], writes: &[(usize, usize, Edge)], line: &Line, full: bool) -> Result<()> {
     for &(r, c, e) in writes {
         let mut t = tbl_lens(doc, tbl)?;
         let mut tr = t.nth_child_mut::<TableRow>(r).ok_or(Error::NotATable)?;
@@ -1268,41 +1284,71 @@ fn write_lines(doc: &mut XmlDocument, tbl: &[usize], writes: &[(usize, usize, Ed
         match e {
             Edge::Left => {
                 pr.remove::<LeftBorderLineProperties>();
-                fill_line(&mut pr.insert::<LeftBorderLineProperties>()?, line)?;
+                fill_line(&mut pr.insert::<LeftBorderLineProperties>()?, line, full)?;
             }
             Edge::Right => {
                 pr.remove::<RightBorderLineProperties>();
-                fill_line(&mut pr.insert::<RightBorderLineProperties>()?, line)?;
+                fill_line(&mut pr.insert::<RightBorderLineProperties>()?, line, full)?;
             }
             Edge::Top => {
                 pr.remove::<TopBorderLineProperties>();
-                fill_line(&mut pr.insert::<TopBorderLineProperties>()?, line)?;
+                fill_line(&mut pr.insert::<TopBorderLineProperties>()?, line, full)?;
             }
             Edge::Bottom => {
                 pr.remove::<BottomBorderLineProperties>();
-                fill_line(&mut pr.insert::<BottomBorderLineProperties>()?, line)?;
+                fill_line(&mut pr.insert::<BottomBorderLineProperties>()?, line, full)?;
             }
         }
     }
     Ok(())
 }
 
-fn fill_line<L: ooxml_core::ElementSpec>(l: &mut LensMut<'_, L>, line: &Line) -> Result<()>
+fn fill_line<L: ooxml_core::ElementSpec>(l: &mut LensMut<'_, L>, line: &Line, full: bool) -> Result<()>
 where
     SolidFill: ooxml_core::ChildOf<L>,
     NoFill: ooxml_core::ChildOf<L>,
     dml::PresetDash: ooxml_core::ChildOf<L>,
+    dml::HeadEnd: ooxml_core::ChildOf<L>,
+    dml::TailEnd: ooxml_core::ChildOf<L>,
 {
+    let attr = |l: &mut LensMut<'_, L>, name, value: &str| l.set_attr(QName::new("", name), value);
     match line {
         Line::Solid { width, color } | Line::SysDash { width, color } => {
-            l.set_attr(QName::new("", "w"), &width.to_string())?;
+            attr(l, "w", &width.to_string())?;
+            if full {
+                for (name, value) in [("cap", "flat"), ("cmpd", "sng"), ("algn", "ctr")] {
+                    attr(l, name, value)?;
+                }
+            }
             write_color(&mut l.insert::<SolidFill>()?, color)?;
-            if matches!(line, Line::SysDash { .. }) {
-                l.insert::<dml::PresetDash>()?.set_attr(dml::PresetDash::ATTR_VAL, "sysDash")?;
+            let dash = match line {
+                Line::SysDash { .. } => Some("sysDash"),
+                _ => full.then_some("solid"),
+            };
+            if let Some(dash) = dash {
+                l.insert::<dml::PresetDash>()?.set_attr(dml::PresetDash::ATTR_VAL, dash)?;
+            }
+            if full {
+                let ends = [("type", "none"), ("w", "med"), ("len", "med")];
+                let mut head = l.insert::<dml::HeadEnd>()?;
+                for (name, value) in ends {
+                    head.set_attr(QName::new("", name), value)?;
+                }
+                let mut tail = l.insert::<dml::TailEnd>()?;
+                for (name, value) in ends {
+                    tail.set_attr(QName::new("", name), value)?;
+                }
             }
             Ok(())
         }
-        Line::None => l.insert::<NoFill>().map(drop).map_err(Into::into),
+        Line::None => {
+            if full {
+                for (name, value) in [("w", "0"), ("cap", "flat"), ("cmpd", "sng"), ("algn", "ctr")] {
+                    attr(l, name, value)?;
+                }
+            }
+            l.insert::<NoFill>().map(drop).map_err(Into::into)
+        }
     }
 }
 
