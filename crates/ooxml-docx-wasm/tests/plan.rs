@@ -86,6 +86,7 @@ fn paragraph_and_run_fields_reach_the_xml() {
             json!([
                 run("Hello", json!({"b":true,"i":true,"u":"double","strike":true,"color":"ff0000","sz":24,
                     "font":{"ascii":"Arial","eastAsia":"MS Gothic"},"highlight":"yellow"})),
+                run("Mixed", json!({"color":"aB12cD"})),
                 {"kind":"break","type":"page"}, {"kind":"tab"}, {"kind":"break","type":"line"},
                 run("plain", json!(null)),
             ]),
@@ -96,10 +97,10 @@ fn paragraph_and_run_fields_reach_the_xml() {
     for needle in [
         r#"<w:jc w:val="both"/>"#, r#"w:before="120""#, r#"w:after="240""#, r#"w:line="360""#, r#"w:lineRule="exact""#,
         r#"w:left="720""#, r#"w:right="-10""#, r#"w:hanging="360""#, "<w:keepNext/>", "<w:keepLines/>", "<w:pageBreakBefore/>",
-        "<w:b/>", "<w:i/>", r#"<w:u w:val="double"/>"#, "<w:strike/>", r#"<w:color w:val="FF0000"/>"#,
+        "<w:b/>", "<w:i/>", r#"<w:u w:val="double"/>"#, "<w:strike/>", r#"<w:color w:val="ff0000"/>"#,
         r#"<w:sz w:val="24"/>"#, r#"w:ascii="Arial""#, r#"w:eastAsia="MS Gothic""#, r#"<w:highlight w:val="yellow"/>"#,
         r#"<w:br w:type="page"/>"#, "<w:tab/>", "<w:br/>", "<w:t>Hello</w:t>", "<w:t>plain</w:t>",
-        r#"<w:pStyle w:val="Heading1"/>"#, r#"<w:color w:val="auto"/>"#,
+        r#"<w:pStyle w:val="Heading1"/>"#, r#"<w:color w:val="auto"/>"#, r#"<w:color w:val="aB12cD"/>"#,
     ] {
         assert!(xml.contains(needle), "missing {needle} in {xml}");
     }
@@ -523,12 +524,12 @@ fn du4_run_and_paragraph_formats_reach_the_xml() {
         "<w:caps/>", r#"<w:smallCaps w:val="0"/>"#, "<w:dstrike/>", r#"<w:spacing w:val="-20"/>"#, r#"<w:kern w:val="16"/>"#,
         r#"<w:sz w:val="24"/>"#, r#"<w:szCs w:val="28"/>"#, r#"<w:vertAlign w:val="superscript"/>"#,
         r#"w:val="en-US""#, r#"w:eastAsia="ja-JP""#, r#"w:bidi="ar-SA""#,
-        r#"<w:bdr w:val="single" w:sz="4" w:space="1" w:color="00FF00"/>"#,
-        r#"w:val="pct25""#, r#"w:fill="FFFF00""#, r#"w:hAnsi="B""#, r#"w:cs="D""#,
+        r#"<w:bdr w:val="single" w:sz="4" w:space="1" w:color="00ff00"/>"#,
+        r#"w:val="pct25""#, r#"w:fill="ffff00""#, r#"w:hAnsi="B""#, r#"w:cs="D""#,
         r#"<w:widowControl w:val="0"/>"#, "<w:bidi/>", r#"<w:outlineLvl w:val="2"/>"#,
-        r#"<w:top w:val="double" w:sz="6" w:space="2" w:color="FF0000"/>"#,
+        r#"<w:top w:val="double" w:sz="6" w:space="2" w:color="ff0000"/>"#,
         r#"<w:bottom w:val="single" w:sz="0" w:space="0" w:color="auto"/>"#, r#"<w:between w:val="dotted" w:sz="2""#,
-        r#"w:val="solid""#, r#"w:fill="CCCCCC""#,
+        r#"w:val="solid""#, r#"w:fill="cccccc""#,
         r#"<w:tab w:val="right" w:pos="9026" w:leader="dot"/>"#, r#"<w:tab w:val="clear" w:pos="-720"/>"#,
         r#"<w:tab w:val="decimal" w:pos="100" w:leader="none"/>"#,
     ] {
@@ -729,12 +730,12 @@ fn restart_requires_matching_continuation() {
 fn table_formats_reach_the_xml() {
     let bd = |style: &str, color: &str| json!({"style":style,"size":12,"space":3,"color":color});
     let w = |n: u32| json!({"type":"dxa","size":n});
-    let cell = |merge: Value| json!({"width":w(3000),"span":1,"vMerge":merge,"shading":{"type":"solid","color":"00FF00","fill":"0000FF"},
+    let cell = |merge: Value| json!({"width":w(3000),"span":1,"vMerge":merge,"shading":{"type":"solid","color":"00ff00","fill":"00aaFF"},
         "vAlign":"bottom","margins":{"top":w(11),"left":w(22),"bottom":w(33),"right":w(44)},
-        "borders":{"top":bd("dashed","112233"),"diagonalDown":bd("dotted","445566")},"blocks":[]});
+        "borders":{"top":bd("dashed","1122aa"),"diagonalDown":bd("dotted","4455Bb")},"blocks":[]});
     let table = json!({"kind":"table","width":w(7000),"columnWidths":[3000,4000],"layout":"fixed","alignment":"center","indent":w(120),
         "margins":{"top":w(1),"left":w(2),"bottom":w(3),"right":w(4)},
-        "borders":{"top":bd("double","FF0000"),"insideVertical":bd("single","00FF00")},
+        "borders":{"top":bd("double","ff0000"),"insideVertical":bd("single","00fF00")},
         "rows":[{"height":{"value":300,"rule":"exact"},"header":true,"cantSplit":true,"cells":[cell(json!("restart")),{"span":1,"blocks":[]}]},
                 {"height":{"value":200,"rule":"atLeast"},"header":false,"cantSplit":false,"cells":[cell(json!("continue")),{"span":1,"blocks":[]}]}]});
     let xml = body(&make(&with_blocks(json!([table]))));
@@ -743,7 +744,7 @@ fn table_formats_reach_the_xml() {
         (r#"<w:jc w:val="center"/>"#, 1),
         (r#"<w:tblInd w:type="dxa" w:w="120"/>"#, 1),
         (r#"<w:tblLayout w:type="fixed"/>"#, 1),
-        (r#"<w:tblBorders><w:top w:val="double" w:sz="12" w:space="3" w:color="FF0000"/><w:insideV w:val="single" w:sz="12" w:space="3" w:color="00FF00"/></w:tblBorders>"#, 1),
+        (r#"<w:tblBorders><w:top w:val="double" w:sz="12" w:space="3" w:color="ff0000"/><w:insideV w:val="single" w:sz="12" w:space="3" w:color="00fF00"/></w:tblBorders>"#, 1),
         (r#"<w:tblCellMar><w:top w:type="dxa" w:w="1"/><w:left w:type="dxa" w:w="2"/><w:bottom w:type="dxa" w:w="3"/><w:right w:type="dxa" w:w="4"/></w:tblCellMar>"#, 1),
         (r#"<w:trHeight w:val="300" w:hRule="exact"/>"#, 1),
         (r#"<w:trHeight w:val="200" w:hRule="atLeast"/>"#, 1),
@@ -751,9 +752,9 @@ fn table_formats_reach_the_xml() {
         ("<w:tblHeader/>", 1),
         (r#"<w:tcW w:type="dxa" w:w="3000"/>"#, 2),
         (r#"<w:vAlign w:val="bottom"/>"#, 2),
-        (r#"<w:shd w:val="solid" w:color="00FF00" w:fill="0000FF"/>"#, 2),
+        (r#"<w:shd w:val="solid" w:color="00ff00" w:fill="00aaFF"/>"#, 2),
         (r#"<w:tcMar><w:top w:type="dxa" w:w="11"/><w:left w:type="dxa" w:w="22"/><w:bottom w:type="dxa" w:w="33"/><w:right w:type="dxa" w:w="44"/></w:tcMar>"#, 2),
-        (r#"<w:tcBorders><w:top w:val="dashed" w:sz="12" w:space="3" w:color="112233"/><w:tl2br w:val="dotted" w:sz="12" w:space="3" w:color="445566"/></w:tcBorders>"#, 2),
+        (r#"<w:tcBorders><w:top w:val="dashed" w:sz="12" w:space="3" w:color="1122aa"/><w:tl2br w:val="dotted" w:sz="12" w:space="3" w:color="4455Bb"/></w:tcBorders>"#, 2),
         (r#"<w:vMerge w:val="restart"/>"#, 1),
         ("<w:vMerge/>", 1),
     ] {

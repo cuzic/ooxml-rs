@@ -39,19 +39,48 @@ pub enum Prop<T> {
 }
 
 /// `w:color/@w:val`.
+///
+/// `#[non_exhaustive]`: `Hex` was added later. Equality compares the representation, so
+/// `Hex(ff0000)`, `Hex(FF0000)` and `Rgb(255, 0, 0)` are all unequal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Color {
     /// `auto`.
     Auto,
     /// `RRGGBB`.
     Rgb(u8, u8, u8),
+    /// Six ASCII hex digits, case kept as given. Only [`Color::hex`] creates one.
+    Hex(HexColor),
+}
+
+/// Six validated ASCII hex digits. The field is private, so a value cannot hold anything else:
+///
+/// ```compile_fail
+/// let _ = ooxml_docx::HexColor([b'G'; 6]);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HexColor([u8; 6]);
+
+impl HexColor {
+    /// The digits as written.
+    pub fn as_str(&self) -> &str {
+        // Only ASCII hex digits are stored (see `Color::hex`).
+        std::str::from_utf8(&self.0).unwrap_or_default()
+    }
 }
 
 impl Color {
+    /// `RRGGBB` text written as given (no upper-casing); `None` unless six ASCII hex digits.
+    pub fn hex(s: &str) -> Option<Self> {
+        let b: [u8; 6] = s.as_bytes().try_into().ok()?;
+        b.iter().all(u8::is_ascii_hexdigit).then_some(Color::Hex(HexColor(b)))
+    }
+
     fn lexical(self) -> String {
         match self {
             Color::Auto => "auto".into(),
             Color::Rgb(r, g, b) => format!("{r:02X}{g:02X}{b:02X}"),
+            Color::Hex(h) => h.as_str().into(),
         }
     }
 }
