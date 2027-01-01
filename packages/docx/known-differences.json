@@ -48,5 +48,15 @@
     "code": "UnsupportedInUnit",
     "option": "styles.characterStyles",
     "reason": "A style with id FootnoteReference or EndnoteReference that changes the name or type is refused when the document has notes of that kind: ooxml-docx finds the reference style by name and would add FootnoteReference1 beside it, while docx 9.21.0 uses the id (ADR-0038 du11)."
+  },
+  {
+    "code": "EMPTY_RUN",
+    "option": "TextRun.text, TextRun.children, Paragraph.text",
+    "reason": "A plan run cannot be empty, so an empty text or child string writes no run; docx 9.21.0 writes a run holding an empty w:t (ADR-0038, known differences of the run units du1 and du2). The run shows no text in any consumer."
+  },
+  {
+    "code": "SEQ_FIELD_SHAPE",
+    "option": "SequentialIdentifier",
+    "reason": "docx 9.21.0 writes a SEQ field as one run holding the begin, instruction, separate and end markers, with the identifier unquoted (SEQ Figure). Ours writes one run per part (ADR-0015 D3e) and quotes the argument (ADR-0015 §7): SEQ \"Figure\". Word and LibreOffice read both as the same field. The harness joins the runs and unquotes the instruction of SEQ fields only (ADR-0038, known difference SEQ_FIELD_SHAPE)."
   }
 ]

@@ -47,6 +47,8 @@ function validate(value, s, path = '') {
   }
 }
 const plan = doc => { const p = toPlan(doc, created); validate(p, schema); return p; };
+// line breaks of an inline list: break inlines, and the leading newlines of a run that a TextRun's break joined (D)
+const breaksOf = inlines => inlines.reduce((n, i) => n + (i.kind === 'break') + (i.text?.match(/\n/g)?.length ?? 0), 0);
 const one = (children, extra = {}) => new Document({ sections: [{ children }], ...extra });
 const body = children => plan(one(children)).sections[0].blocks;
 const refused = (fn, code, option) => {
@@ -97,7 +99,7 @@ test('break count is capped before any loop (M1) and enums are frozen (n1)', () 
   refused(() => toPlan(new Document({ sections: [{ children: six.map(r => para([r])) }] }), created), 'INVALID_VALUE', 'break');
   assert.ok(Date.now() - t1 < 1000);
   const five = toPlan(new Document({ sections: [{ children: [para(six.slice(0, 5))] }] }), created);
-  assert.equal(five.sections[0].blocks[0].inlines.filter(i => i.kind === 'break').length, 500_000);
+  assert.equal(five.sections[0].blocks[0].inlines.length, 5); assert.equal(breaksOf(five.sections[0].blocks[0].inlines), 500_000);
   assert.ok(Object.isFrozen(AlignmentType));
   assert.throws(() => { 'use strict'; AlignmentType.FOO = 'weird'; }, TypeError);
 });
@@ -189,9 +191,9 @@ test('text, children and break in a run (run.ts:200-249)', () => {
   assert.deepEqual(inl('plain'), [{ kind: 'run', text: 'plain' }]);
   // children wins over text (run.ts:247 `else if`)
   assert.deepEqual(inl({ text: 'ignored', children: ['a', new Tab(), 'b'], bold: true }), [
-    { kind: 'run', text: 'a', rPr: { b: true, bCs: true } }, { kind: 'tab' }, { kind: 'run', text: 'b', rPr: { b: true, bCs: true } },
+    { kind: 'run', text: 'a\tb', rPr: { b: true, bCs: true } }, // B: one run
   ]);
-  assert.deepEqual(inl({ text: 'x', break: 2 }), [{ kind: 'break', type: 'line' }, { kind: 'break', type: 'line' }, { kind: 'run', text: 'x' }]);
+  assert.deepEqual(inl({ text: 'x', break: 2 }), [{ kind: 'run', text: '\n\nx' }]); // D: one run, as upstream
   assert.deepEqual(inl({ text: '' }), []); // an empty plan run is refused by Rust (du1 known difference)
   assert.deepEqual(inl({}), []);
   refused(() => new TextRun({ children: [new PageBreak()] }), 'UNSUPPORTED_OPTION', 'children[0]');
@@ -350,9 +352,9 @@ test('m2: toPlan returns a deep copy', () => {
 test('m4: values upstream accepts through JS coercion are accepted', () => {
   assert.deepEqual(plan(one([], { creator: null, lastModifiedBy: null, title: null })).props, { creator: 'Un-named', lastModifiedBy: 'Un-named' });
   const inl = o => body([new Paragraph({ children: [new TextRun(o)] })])[0].inlines;
-  assert.equal(inl({ text: 'x', break: true }).filter(i => i.kind === 'break').length, 1); // run.ts:200-204 `i < true`
-  assert.equal(inl({ text: 'x', break: '2' }).filter(i => i.kind === 'break').length, 2);
-  assert.equal(inl({ text: 'x', break: 1.5 }).filter(i => i.kind === 'break').length, 2);
+  assert.equal(breaksOf(inl({ text: 'x', break: true })), 1); // run.ts:200-204 `i < true`
+  assert.equal(breaksOf(inl({ text: 'x', break: '2' })), 2);
+  assert.equal(breaksOf(inl({ text: 'x', break: 1.5 })), 2);
   refused(() => new TextRun({ text: 'x', break: 'many' }), 'INVALID_VALUE', 'break');
   refused(() => new TextRun({ text: 'x', break: {} }), 'INVALID_VALUE', 'break');
   assert.deepEqual(inl({ text: 'x', underline: true })[0].rPr, { u: 'single' });
@@ -482,7 +484,7 @@ test('hyperlinks, bookmarks and fields become plan inlines (links/hyperlink.ts:1
   assert.deepEqual(p.inlines, [
     { kind: 'bookmark', name: 'top', inlines: [
       { kind: 'run', text: 'a' },
-      { kind: 'bookmark', name: 'in', inlines: [{ kind: 'break', type: 'line' }, { kind: 'break', type: 'line' }, { kind: 'run', text: 'b' }] },
+      { kind: 'bookmark', name: 'in', inlines: [{ kind: 'run', text: '\n\nb' }] },
     ] },
     { kind: 'hyperlink', url: 'https://example.com/#x', inlines: [{ kind: 'run', text: 'site', rPr: { b: true, bCs: true } }] },
     { kind: 'hyperlink', anchor: 'in', inlines: [{ kind: 'run', text: 'go' }] },
@@ -525,7 +527,8 @@ test('a break inside a bookmark counts toward the document total and expands at 
   const nest = (n, inner) => { let c = inner; for (let i = 0; i < n; i++) c = new Bookmark({ id: 'b' + i, children: [c] }); return c; };
   const six = Array.from({ length: 6 }, () => nest(1, new TextRun({ text: 'a', break: 100_000 })));
   refused(() => body([new Paragraph({ children: six })]), 'INVALID_VALUE', 'break');
-  assert.equal(body([new Paragraph({ children: [nest(3, new TextRun({ text: 'a', break: 2 }))] })])[0].inlines[0].inlines[0].inlines[0].inlines.length, 3);
+  assert.equal(body([new Paragraph({ children: [nest(3, new TextRun({ text: 'a', break: 2 }))] })])[0].inlines[0].inlines[0].inlines[0].inlines.length, 1);
+  assert.equal(breaksOf(body([new Paragraph({ children: [nest(3, new TextRun({ text: 'a', break: 2 }))] })])[0].inlines[0].inlines[0].inlines[0].inlines), 2);
 });
 
 test('features.updateFields: only updateFields, boolean, and only true reaches the plan (file.ts:279)', () => {
@@ -1092,7 +1095,7 @@ test('du11: notes and references reach the plan, keys in for...in order (file.ts
   assert.ok(!('footnotes' in plan(one([new Paragraph('x')]))) && !('endnotes' in plan(one([new Paragraph('x')]))));
   // a note's breaks are expanded like the body's
   const b = withNotes([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [new Paragraph({ children: [new TextRun({ text: 'x', break: 2 })] })] } } });
-  assert.equal(b.footnotes[0].blocks[0].inlines.filter(i => i.kind === 'break').length, 2);
+  assert.equal(breaksOf(b.footnotes[0].blocks[0].inlines), 2);
 });
 
 test('du11: a note keeps its list numbering and its links (resolved like a body paragraph)', () => {
@@ -1206,4 +1209,29 @@ test('du11: an image in a note is in the plan media and the media buffer', () =>
   assert.deepEqual(p.media, [{ len: png.length }]);
   assert.equal(p.footnotes[0].blocks[0].inlines[0].media, 0);
   assert.equal(toMedia(doc).length, png.length);
+});
+
+// ADR-0038 criterion 5 (M1 harness fixes)
+test('A: a table without a width is auto with size 100, as upstream (table.ts:142); an auto size is kept', () => {
+  const cell = () => new TableCell({ children: [new Paragraph('x')] });
+  const [t] = body([new Table({ rows: [new TableRow({ children: [cell()] })] })]);
+  assert.deepEqual(t.width, { type: 'auto', size: 100 });
+  const [u] = body([new Table({ width: { size: 7, type: 'auto' }, rows: [new TableRow({ children: [cell()] })] })]);
+  assert.deepEqual(u.width, { type: 'auto', size: 7 });
+  const [v] = body([new Table({ width: { size: 0, type: 'auto' }, rows: [new TableRow({ children: [cell()] })] })]);
+  assert.deepEqual(v.width, { type: 'auto' });
+});
+
+test('B: the strings and tabs of one TextRun are one plan run that keeps the run format', () => {
+  const [p] = body([new Paragraph({ children: [new TextRun({ children: [new Tab(), 'Bar'], bold: true })] })]);
+  assert.deepEqual(p.inlines, [{ kind: 'run', text: '\tBar', rPr: { b: true, bCs: true } }]);
+  const [q] = body([new Paragraph({ children: [new TextRun({ children: ['a', new Tab()], bold: true })] })]);
+  assert.deepEqual(q.inlines, [{ kind: 'run', text: 'a\t', rPr: { b: true, bCs: true } }]);
+});
+
+test('D: a break and the text of one TextRun are one plan run; a break in its own TextRun stays a break', () => {
+  const [p] = body([new Paragraph({ children: [new TextRun({ break: 1, text: 'Address' })] })]);
+  assert.deepEqual(p.inlines, [{ kind: 'run', text: '\nAddress' }]);
+  const [q] = body([new Paragraph({ children: [new TextRun({ break: 1 }), new TextRun('x')] })]);
+  assert.deepEqual(q.inlines, [{ kind: 'break', type: 'line' }, { kind: 'run', text: 'x' }]);
 });

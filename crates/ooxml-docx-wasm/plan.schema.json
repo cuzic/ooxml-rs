@@ -2821,6 +2821,14 @@
         {
           "type": "object",
           "properties": {
+            "size": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
             "type": {
               "type": "string",
               "const": "auto"
