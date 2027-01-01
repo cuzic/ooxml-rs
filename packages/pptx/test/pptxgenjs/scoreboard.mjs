@@ -74,12 +74,17 @@ export function liftListStyle(up, ours, fields) {
 
 // `empty-text-body`: upstream writes no p:txBody for a shape without text
 // (src/gen-objects.ts:676, src/gen-xml.ts:1160); ours writes a body with one
-// empty paragraph (`<a:bodyPr/><a:lstStyle/><a:p/>`). When upstream has no
-// body and ours' body is exactly that (the listed `bodyPr`, no list style, one
-// paragraph with no runs and every other field null), ours' body is dropped
-// before comparing.
+// empty paragraph (`<a:bodyPr/><a:lstStyle/><a:p/>`); so for a table cell
+// covered by a merge (src/gen-xml.ts:291-293). When upstream has no body and
+// ours' body is exactly that (the listed `bodyPr`, whose `other` is null: no
+// bodyPr attribute or child beyond the read ones; no list style, one paragraph
+// with no runs and every other field null; for a table cell, both cells are
+// covered), ours' body is dropped before comparing.
 // Otherwise the shape is unchanged and every field is compared.
+const covered = cell => cell.hMerge === true || cell.vMerge === true;
 export function dropEmptyTextBody(up, ours, bodyPr) {
+  // A table cell: only a cell covered by a merge on both sides (PR #976 round 1 M1).
+  if ('hMerge' in ours && !(covered(up) && covered(ours))) return ours;
   if (up.bodyPr !== null || up.listStyle !== null || up.paragraphs?.length !== 0) return ours;
   if (ours.listStyle !== null || ours.paragraphs?.length !== 1) return ours;
   if (JSON.stringify(ours.bodyPr) !== JSON.stringify(bodyPr)) return ours;
@@ -88,11 +93,20 @@ export function dropEmptyTextBody(up, ours, bodyPr) {
   return { ...ours, bodyPr: null, paragraphs: [] };
 }
 
+// Dump values are JSON; dump.py writes object keys in a fixed order.
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
 // Differences between two dump values as `path: upstream != ours` lines.
-function diff(up, ours, path, generic, parents, out) {
+// `when` (optional) lists shape fields that must hold these values on both
+// sides for the rule to apply (PR #976 round 1 n1).
+const holds = (rule, shape) => !rule.when
+  || (shape && Object.entries(rule.when).every(([k, v]) => same(shape[0][k] ?? null, v) && same(shape[1][k] ?? null, v)));
+function diff(up, ours, path, generic, parents, out, shape = null) {
+  if (generic === 'slides.*.shapes.*') shape = [up, ours];
   for (const rule of rulesFor(generic)) {
+    if (!holds(rule, shape)) continue;
     if (rule.rule === 'ignore') return;
-    if (rule.rule === 'equivalent' && up === rule.upstream && ours === rule.ours) return;
+    if (rule.rule === 'equivalent' && same(up, rule.upstream) && same(ours, rule.ours)) return;
     if (rule.rule === 'ignore-when-upstream-matches' && typeof up === 'string' && new RegExp(rule.pattern).test(up)) return;
     if (rule.rule === 'ignore-when-svg' && parents[0]?.svg && parents[1]?.svg) return;
   }
@@ -101,7 +115,7 @@ function diff(up, ours, path, generic, parents, out) {
   if (Array.isArray(up) && Array.isArray(ours)) {
     if (up.length !== ours.length) out.push({ generic, text: `${up.length} items != ${ours.length} items` });
     for (let i = 0; i < Math.min(up.length, ours.length); i++) {
-      diff(up[i], ours[i], `${path}.${i}`, `${generic}.*`, [up, ours], out);
+      diff(up[i], ours[i], `${path}.${i}`, `${generic}.*`, [up, ours], out, shape);
     }
     return;
   }
@@ -113,7 +127,7 @@ function diff(up, ours, path, generic, parents, out) {
       if (rule.rule === 'empty-text-body') ours = dropEmptyTextBody(up, ours, rule.bodyPr);
     }
     for (const key of new Set([...Object.keys(up), ...Object.keys(ours)])) {
-      diff(up[key] ?? null, ours[key] ?? null, `${path}.${key}`, `${generic}.${key}`, [up, ours], out);
+      diff(up[key] ?? null, ours[key] ?? null, `${path}.${key}`, `${generic}.${key}`, [up, ours], out, shape);
     }
     return;
   }
