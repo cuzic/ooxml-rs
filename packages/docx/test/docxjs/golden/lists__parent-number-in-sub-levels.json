@@ -41,13 +41,28 @@
    "numbering": {
     "fmt": "decimal",
     "level": 0,
-    "pPr": {
-     "ind": {
-      "hanging": "260",
-      "left": "720"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "%1"
+     },
+     "numFmt": {
+      "val": "decimal"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "260",
+        "left": "720"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "%1"
@@ -86,13 +101,28 @@
    "numbering": {
     "fmt": "decimal",
     "level": 0,
-    "pPr": {
-     "ind": {
-      "hanging": "260",
-      "left": "720"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "%1"
+     },
+     "numFmt": {
+      "val": "decimal"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "260",
+        "left": "720"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "%1"
@@ -131,26 +161,44 @@
    "numbering": {
     "fmt": "decimal",
     "level": 1,
-    "pPr": {
-     "ind": {
-      "hanging": "325",
-      "left": "900"
-     }
-    },
-    "rPr": {
-     "b": true,
-     "bCs": true,
-     "rFonts": {
-      "ascii": "Times New Roman",
-      "cs": "Times New Roman",
-      "eastAsia": "Times New Roman",
-      "hAnsi": "Times New Roman"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
      },
-     "sz": {
-      "val": "18"
+     "lvlText": {
+      "val": "%1.%2"
      },
-     "szCs": {
-      "val": "18"
+     "numFmt": {
+      "val": "decimal"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "325",
+        "left": "900"
+       }
+      }
+     },
+     "rPr": {
+      "_": {
+       "b": true,
+       "bCs": true,
+       "rFonts": {
+        "ascii": "Times New Roman",
+        "cs": "Times New Roman",
+        "eastAsia": "Times New Roman",
+        "hAnsi": "Times New Roman"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
     "start": "1",
@@ -191,13 +239,28 @@
    "numbering": {
     "fmt": "decimal",
     "level": 0,
-    "pPr": {
-     "ind": {
-      "hanging": "260",
-      "left": "720"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "%1"
+     },
+     "numFmt": {
+      "val": "decimal"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "260",
+        "left": "720"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "%1"
