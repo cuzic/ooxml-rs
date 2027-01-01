@@ -5,7 +5,9 @@ use ooxml_pptx::{
     LineSpec, LinkEvent, LinkSpec, LinkTarget, NewOptions, PictureCrop, PictureGeometry, PictureOptions,
     PlaceholderKind, Presentation, Rect, RunFill, RunFormat, ShadowKind, ShadowSpec, ShapeFill, ShapeMut,
     ShapeRef, Side, SlideBackground, SlideMut, TabStop, TextBodyMut, TextStyleKind, ThemeColor, ThemeColorSlot,
+    UnderlineFill,
 };
+use ooxml_core::value::DmlPercent;
 use std::collections::HashMap;
 use ooxml_schema::pml::PlaceholderShape;
 use serde::Serialize;
@@ -526,8 +528,10 @@ fn validate_paragraphs(paragraphs: &[Paragraph], total: usize, path: &str) -> Re
             if run.text.contains(['\r', '\n']) {
                 return Err(invalid(&format!("{p}/runs/{j}/text"), "line break in run"));
             }
-            if let Some(c) = &run.color {
-                c.spec(&format!("{p}/runs/{j}/color"))?;
+            for (c, key) in [(&run.color, "color"), (&run.highlight, "highlight"), (&run.u_fill, "uFill")] {
+                if let Some(c) = c {
+                    c.spec(&format!("{p}/runs/{j}/{key}"))?;
+                }
             }
             if let Some(link) = &run.link {
                 link.check(total, &format!("{p}/runs/{j}/link"))?;
@@ -575,25 +579,42 @@ fn write_paragraphs(body: &mut TextBodyMut<'_>, paragraphs: &[Paragraph], target
         if let Some(v) = para.indent {
             out.indent(v.0 as i32).at(&format!("{p}/indent"))?;
         }
+        // Index of the next written `a:r`: an empty unlinked run with a break writes no run.
+        let mut written = 0;
         for (j, run) in para.runs.iter().enumerate() {
             let r = format!("{p}/runs/{j}");
+            if run.break_before.is_some() {
+                out.add_break().at(&format!("{r}/breakBefore"))?;
+                if run.text.is_empty() && run.link.is_none() {
+                    continue;
+                }
+            }
             out.add_run(&run.text).at(&format!("{r}/text"))?;
             let color = run.color.as_ref().map(|c| c.spec(&r)).transpose()?;
-            out.run_mut(j).at(&r)?.format(&RunFormat {
+            let highlight = run.highlight.as_ref().map(|c| c.spec(&format!("{r}/highlight"))).transpose()?;
+            let u_fill = run.u_fill.as_ref().map(|c| c.spec(&format!("{r}/uFill"))).transpose()?;
+            out.run_mut(written).at(&r)?.format(&RunFormat {
                 size: run.sz.map(|v| Set(v.0 as i32)),
                 bold: run.b.map(Set), italic: run.i.map(Set), underline: run.u.map(|v| Set(v.0)),
+                strike: run.strike.map(|v| Set(v.0)),
+                baseline: run.baseline.map(|v| Set(DmlPercent::Thousandths(v.0 as i32))),
+                spacing: run.spc.map(|v| Set(v.0 as i32)),
+                kerning: run.kern.map(|v| Set(v.0 as i32)),
                 // PptxGenJS v4.0.1 src/gen-xml.ts:996-999 writes fontFace to all three scripts.
                 latin: run.font.clone().map(|s| Set(FontRef::Typeface(s))),
                 east_asian: run.font.clone().map(|s| Set(FontRef::Typeface(s))),
                 complex_script: run.font.clone().map(|s| Set(FontRef::Typeface(s))),
                 fill: color.map(|c| Set(RunFill::Solid(c))),
+                highlight: highlight.map(Set),
+                underline_fill: u_fill.map(|c| Set(UnderlineFill::Solid(c))),
                 ..RunFormat::default()
             }).at(&r)?;
             if let Some(link) = &run.link {
                 let p = format!("{r}/link");
                 let spec = link.spec(targets, &p, true)?;
-                out.run_mut(j).at(&r)?.set_link(LinkEvent::Click, Some(&spec)).at(&p)?;
+                out.run_mut(written).at(&r)?.set_link(LinkEvent::Click, Some(&spec)).at(&p)?;
             }
+            written += 1;
         }
         if let Some(end) = &para.end_para {
             let font = || end.font.clone().map(|s| Set(FontRef::Typeface(s)));

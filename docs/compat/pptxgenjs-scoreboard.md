@@ -7,7 +7,7 @@ Each vendored demo module (`packages/pptx/test/pptxgenjs/upstream/`) runs on Ppt
 refused nothing and the dumps are equal. A slide is M1 when every API and option it used is M1 in
 `pptxgenjs-option-contracts.mjs` (`milestones`); the denominator is every slide of every module.
 
-M1: 4 of 7 M1 slides pass. All slides: 4 of 81 pass.
+M1: 7 of 10 M1 slides pass. All slides: 7 of 81 pass.
 
 ## Per module
 
@@ -15,7 +15,7 @@ The rendering comparison (ADR-0037 criterion 6) has not run yet: no rendering jo
 
 | Module | Slides | M1 slides | Semantic pass (all) | Semantic pass (M1) | Rendering |
 | --- | --- | --- | --- | --- | --- |
-| `demo_text` | 6 | 2 | 2 | 2 | not run |
+| `demo_text` | 6 | 5 | 5 | 5 | not run |
 | `demo_shape` | 2 | 0 | 0 | 0 | not run |
 | `demo_image` | 5 | 5 | 2 | 2 | not run |
 | `demo_master` | 6 | 0 | 0 | 0 | not run |
@@ -30,9 +30,9 @@ Milestone `—` means the slide uses something outside the contract (listed).
 
 | Module | Slide | Milestone | Semantic | Reason | Not M1 |
 | --- | --- | --- | --- | --- | --- |
-| `demo_text` | 1 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.text[1].options.charSpacing | `runOptions.charSpacing`, `runOptions.subscript`, `runOptions.superscript` |
-| `demo_text` | 2 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.text[5].options.strike | `runOptions.highlight`, `runOptions.strike`, `underline.color` |
-| `demo_text` | 3 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.bullet.numberStartAt | `bullet.numberStartAt`, `runOptions.softBreakBefore` |
+| `demo_text` | 1 | M1 | pass |  |  |
+| `demo_text` | 2 | M1 | pass |  |  |
+| `demo_text` | 3 | M1 | pass |  |  |
 | `demo_text` | 4 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.outline | `slide.addText.glow`, `slide.addText.outline` |
 | `demo_text` | 5 | M1 | pass |  |  |
 | `demo_text` | 6 | M1 | pass |  |  |
@@ -132,7 +132,7 @@ Keys PptxGenJS 4.0.1 declares for each API that our contract accepts; the rest i
 
 | Contract | Declaration | Accepted | Declared keys not accepted |
 | --- | --- | --- | --- |
-| `slide.addText` | `TextPropsOptions` | 35 of 58 | `path`, `data`, `breakLine`, `highlight`, `lang`, `softBreakBefore`, `textDirection`, `baseline`, `charSpacing`, `glow`, `outline`, `rtlMode`, `strike`, `subscript`, `superscript`, `vert`, `autoFit`, `shrinkText`, `inset`, `lineDash`, `lineHead`, `lineSize`, `lineTail` |
+| `slide.addText` | `TextPropsOptions` | 40 of 58 | `path`, `data`, `breakLine`, `lang`, `softBreakBefore`, `textDirection`, `baseline`, `glow`, `outline`, `rtlMode`, `vert`, `autoFit`, `shrinkText`, `inset`, `lineDash`, `lineHead`, `lineSize`, `lineTail` |
 | `slide.addShape` | `ShapeProps` | 13 of 22 | `align`, `angleRange`, `arcThicknessRatio`, `points`, `lineSize`, `lineDash`, `lineHead`, `lineTail`, `shapeName` |
 | `slide.addImage` | `ImageProps` | 16 of 17 | `placeholder` |
 | `slide.addTable` | `TableProps` | 23 of 34 | `breakLine`, `bullet`, `highlight`, `lang`, `softBreakBefore`, `tabStops`, `textDirection`, `transparency`, `objectName`, `verbose`, `newSlideStartY` |

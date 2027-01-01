@@ -780,7 +780,8 @@ section, notes text; per shape in z-order: kind (`sp`, `pic`, table frame), plac
 layout placeholder name (not `idx`), position and size (±1 EMU), rotation and flips, preset and
 adjustments, fill and line (type, colour, alpha, width, dash), shadow, body properties
 (anchor, insets, wrap, vert, autofit), paragraphs (alignment, level, bullet, spacing) and runs
-(text, size, bold, italic, underline, strike, baseline, colour, font, link target), table cells
+(text, size, bold, italic, underline and its colour, strike, baseline, spacing and kerning,
+highlight, colour, font, link target; breaks), table cells
 (text with runs, spans, fills, borders, margins), picture SHA-256, crop and alt text. Where
 python-pptx has no accessor (alpha, shadow, bullets) the script reads the shape's XML with lxml.
 Per deck: slide size, core properties, section list.
@@ -1031,7 +1032,9 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   `src/gen-xml.ts` conversions (points × 100, multiples × 100000, `valToPts`,
   `inch2Emu`) and defaults (•, 27 pt, 1 in, `l`, `arabicPeriod`, start 1).
   `indentLevel: 0` is omitted like upstream. Out-of-contract keys
-  (`numberType`, `numberStartAt`, `marginPt`) are `UNSUPPORTED_OPTION`;
+  (`numberType`, `marginPt`) are `UNSUPPORTED_OPTION`; `numberStartAt` was
+  refused here too until the owner decision of 2027-01-01, which moved it into M1
+  (see "M1 additional unit A");
   warned-about or corrupt values are `INVALID_VALUE`; runs that specify
   different values for one paragraph are `INVALID_VALUE`, because upstream
   would emit one `a:pPr` per run there. A run with a bullet starts a
@@ -1805,6 +1808,54 @@ change what is drawn are fixed in ours. Sources are PptxGenJS v4.0.1 (`src/…`,
 - **Result.** 3 of the 4 M1 slides pass (`demo_text` 05, 06, `demo_image` 04; all slides 3 of 81).
   `demo_image` 01 is still refused at `addImage.transparency`, a separate unit.
 
+### M1 additional unit A (runs and paragraphs) (2027-01-01)
+
+Owner decision (2027-01-01): the M1 table of § Milestones is not narrowed; options that the
+M1 demos use but the contract lacked are implemented as M1 (review of PR #950, classification
+table: `demo_text` 01–03).
+
+- **JS contract.** `slide.addText` and run options gain `strike`, `highlight`, `charSpacing`,
+  `subscript`, `superscript`; run options gain `softBreakBefore`; `underline` gains `color`;
+  `bullet` gains `numberStartAt`. Table cells take `underline.color` through the shared
+  `underline` contract (the same `genXmlTextRunProperties` writes it upstream). Rules, all from
+  `src/gen-xml.ts` of v4.0.1:
+  - `strike` (:969): `true` is `sngStrike`, `'sngStrike'`/`'dblStrike'` are written as given.
+  - `subscript`/`superscript` (:978-984): `baseline` −40000 / 30000; on the merged shape and
+    run options subscript wins.
+  - `charSpacing` (:985): `spc` = round(value × 100) with `kern="0"`; only zero is omitted
+    (the test is on the value before rounding, so 0.004 writes `spc="0" kern="0"`, review n1).
+  - `highlight` (:988,993): `a:highlight` with a hex or scheme colour, written only when the
+    run has a colour, a font or an underline colour (placeholder runs may have none).
+  - `underline.color` (:970-971,994): `a:uFill` solid colour. The underline object is inherited
+    whole, so a run's own `underline: true` drops the shape's colour.
+  - `softBreakBefore` (:1274-1276): an `a:br` before every fragment of a paragraph but the
+    first, even an empty fragment. Only runs take it: upstream reads it before the shape options
+    are inherited, so the shape-level key stays `UNSUPPORTED_OPTION`.
+  - `numberStartAt` (:894): `numberStartAt || startAt || 1`, validated like `startAt`.
+  - Falsy run values inherit the shape's, as for the existing run options (:1285-1289).
+- **Plan.** `run` gains `strike` (`ST_TextStrikeType`), `baseline` (−400000..400000),
+  `spc` (−400000..400000), `kern` (0..400000), `highlight` and `uFill` (colour), and
+  `breakBefore` (`true` only). Rust applies them through
+  the existing ADR-0016 API (`RunFormat` `strike`/`baseline`/`spacing`/`kerning`/`highlight`/
+  `underline_fill`, `ParagraphMut::add_break`); no `ooxml-pptx` change.
+  An empty unlinked run with `breakBefore` writes only the break. Range violations are
+  `ValueOutOfRange`, bad tokens, colours and `breakBefore: false` are `InvalidPlan`, with the
+  field path; the plan schema has `breakBefore` as `const: true` to match (review m2).
+  `dump.py` reads `u` and `strike` as `a:rPr` attributes (review m1; they were read as child
+  elements and never compared).
+- **Value forms the demos need.** To let `demo_text` 02 and 03 reach the comparison, two value
+  forms of existing M1 keys are accepted: a string `fill` is the solid colour (`fill: "F2F2F2"`,
+  `src/gen-utils.ts:195`, `src/gen-xml.ts:505`), on `addText` and `addShape` alike; a numeric
+  string `line.width` is its number (`width: "2"`, `valToPts`, `src/gen-utils.ts:87-89`). Upstream
+  tests the option before converting it (`width || 1`, `line.width ?`), so the string `"0"` writes
+  `w="0"` on shapes and text, while numeric 0 stays the 1 pt shape default (and a refused text line,
+  unit 8) (review M1). Other strings stay `INVALID_VALUE`.
+- **Refused** (`INVALID_VALUE`, nothing recorded): `strike` other than a boolean or the two
+  strings (upstream's type has no `noStrike`), non-boolean `subscript`/`superscript`/
+  `softBreakBefore`, non-number or non-finite `charSpacing` (upstream coerces strings),
+  `charSpacing` beyond ±4000 pt, `highlight` and `underline.color` that are not hex or scheme
+  colours, and `numberStartAt` outside 1–32767 (except zero, which falls through).
+
 ### M1 追加 unit B（スライドと text box）
 
 Owner decision (2027-01-01): the M1 table of § Milestones is not narrowed; the options the M1
@@ -1851,8 +1902,7 @@ No plan field, schema or Rust change: each option maps onto the existing plan v1
   recording walks `border` sub-keys under `textBorder`; `dump.py` also reads `cNvSpPr@txBox` per
   `sp`, so `isTextBox` is compared.
 - **Result** (harness, 2027-01-01): none of these options is refused on `demo_text` 01 or
-  `demo_image` 02, 03, 05. `demo_image` 02 passes. `demo_text` 01 stops at the run options of the
-  parallel unit (`charSpacing`, PR #964). `demo_image` 03 differs only in the text body ours writes
+  `demo_image` 02, 03, 05. With unit A (PR #964) merged, `demo_text` 01 and `demo_image` 02 pass
+  (M1: 7 of 10; all slides: 7 of 81). `demo_image` 03 differs only in the text body ours writes
   on an `addShape` rectangle (upstream writes none, `src/gen-objects.ts:676`, `src/gen-xml.ts:1160`)
   and `demo_image` 05 only in the image shadow's `sx`/`sy`/`kx`/`ky`; neither comes from this unit.
-

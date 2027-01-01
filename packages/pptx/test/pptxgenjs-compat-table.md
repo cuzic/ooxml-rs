@@ -35,16 +35,16 @@ These rows list the option keys each API accepts. A listed key can have value re
 | `tableRun` | `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `hyperlink`, `breakLine`, `align`, `bullet` | `UNSUPPORTED_OPTION` |
 | `tableFill` | `color`, `transparency` | `UNSUPPORTED_OPTION` |
 | `tableBorder` | `pt`, `color`, `type` | `UNSUPPORTED_OPTION` |
-| `slide.addText` | `x`, `y`, `w`, `h`, `objectName`, `fill`, `line`, `rectRadius`, `rotate`, `flipH`, `flipV`, `shadow`, `hyperlink`, `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `transparency`, `align`, `valign`, `margin`, `shape`, `fit`, `wrap`, `placeholder`, `isTextBox`, `border`, `bullet`, `paraSpaceBefore`, `paraSpaceAfter`, `lineSpacing`, `lineSpacingMultiple`, `tabStops`, `indentLevel` | `UNSUPPORTED_OPTION` |
+| `slide.addText` | `x`, `y`, `w`, `h`, `objectName`, `fill`, `line`, `rectRadius`, `rotate`, `flipH`, `flipV`, `shadow`, `hyperlink`, `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `transparency`, `align`, `strike`, `highlight`, `charSpacing`, `subscript`, `superscript`, `valign`, `margin`, `shape`, `fit`, `wrap`, `placeholder`, `isTextBox`, `border`, `bullet`, `paraSpaceBefore`, `paraSpaceAfter`, `lineSpacing`, `lineSpacingMultiple`, `tabStops`, `indentLevel` | `UNSUPPORTED_OPTION` |
 | `textBorder` | `type`, `color`, `pt` | `UNSUPPORTED_OPTION` |
 | `run` | `text`, `options` | `UNSUPPORTED_OPTION` |
-| `runOptions` | `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `transparency`, `align`, `breakLine`, `bullet`, `paraSpaceBefore`, `paraSpaceAfter`, `lineSpacing`, `lineSpacingMultiple`, `tabStops`, `indentLevel`, `hyperlink` | `UNSUPPORTED_OPTION` |
+| `runOptions` | `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `transparency`, `align`, `strike`, `highlight`, `charSpacing`, `subscript`, `superscript`, `breakLine`, `softBreakBefore`, `bullet`, `paraSpaceBefore`, `paraSpaceAfter`, `lineSpacing`, `lineSpacingMultiple`, `tabStops`, `indentLevel`, `hyperlink` | `UNSUPPORTED_OPTION` |
 | `hyperlink` | `url`, `slide`, `tooltip` | `UNSUPPORTED_OPTION` |
-| `underline` | `style` | `UNSUPPORTED_OPTION` |
+| `underline` | `style`, `color` | `UNSUPPORTED_OPTION` |
 | `fill` | `color`, `transparency` | `UNSUPPORTED_OPTION` |
 | `line` | `color`, `width`, `dashType`, `beginArrowType`, `endArrowType` | `UNSUPPORTED_OPTION` |
 | `shadow` | `type`, `blur`, `offset`, `angle`, `opacity`, `color` | `UNSUPPORTED_OPTION` |
-| `bullet` | `type`, `style`, `startAt`, `code`, `characterCode`, `indent` | `UNSUPPORTED_OPTION` |
+| `bullet` | `type`, `style`, `startAt`, `numberStartAt`, `code`, `characterCode`, `indent` | `UNSUPPORTED_OPTION` |
 | `tabStop` | `position`, `alignment` | `UNSUPPORTED_OPTION` |
 
 </details>

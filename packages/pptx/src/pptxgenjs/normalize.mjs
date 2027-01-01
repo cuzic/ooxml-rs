@@ -61,11 +61,11 @@ function alpha(t, api, key) {
 }
 
 // src/gen-utils.ts:136-159, src/core-enums.ts:305-315
-function color(value, api, prefix) {
-  check(typeof value === 'string', api, prefix + 'color', value);
+function color(value, api, prefix, key = prefix + 'color') {
+  check(typeof value === 'string', api, key, value);
   const token = value.replace(/^#/, '');
   if (/^[\da-f]{6}$/i.test(token)) return { rgb: token.toUpperCase() };
-  check(/^(tx[12]|bg[12]|accent[1-6])$/.test(token), api, prefix + 'color', value);
+  check(/^(tx[12]|bg[12]|accent[1-6])$/.test(token), api, key, value);
   return { scheme: token };
 }
 
@@ -91,7 +91,12 @@ function insets(margin, api) {
 // for any line object, its width and color only when set.
 function outline(api, input) {
   if (input === undefined) return {};
-  const { width, color: ink, dashType, beginArrowType, endArrowType } = options(api, input, 'line', 'line.');
+  const { width: raw, color: ink, dashType, beginArrowType, endArrowType } = options(api, input, 'line', 'line.');
+  // src/gen-utils.ts:87-89 (valToPts): a numeric string is its number (demo_text.mjs:182 `width: "2"`).
+  const width = typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(Number(raw)) ? Number(raw) : raw;
+  // Upstream tests the option before converting it (`width || 1`, src/gen-objects.ts:684-692;
+  // `line.width ?`, src/gen-xml.ts:508): the string "0" is truthy and writes w="0" (review M1).
+  const unset = width === undefined || (width === 0 && typeof raw !== 'string');
   // src/gen-xml.ts:511-513 writes dash and arrowheads verbatim when present.
   const dashes = ['solid', 'dash', 'dashDot', 'lgDash', 'lgDashDot', 'lgDashDotDot', 'sysDash', 'sysDot'];
   const arrows = ['none', 'arrow', 'diamond', 'oval', 'stealth', 'triangle'];
@@ -102,15 +107,15 @@ function outline(api, input) {
   };
   // src/gen-objects.ts:684-692 supplies both defaults only for addShape here.
   if (api === 'slide.addShape') {
-    const w = points(width === undefined || width === 0 ? 1 : width, api, 'line.width', 20116800);
+    const w = points(unset ? 1 : width, api, 'line.width', 20116800);
     return { w, solid: color(ink === undefined ? '333333' : ink, api, 'line.'), ...extras };
   }
   // src/gen-objects.ts:1062 and src/gen-xml.ts:508-511 omit width and
   // color independently. Plan v1 requires both for every recorded text line.
-  const bare = (width === undefined || width === 0) && ink === undefined
+  const bare = unset && ink === undefined
     && extras.dash === undefined && extras.head === undefined && extras.tail === undefined;
   if (bare) return {};
-  if (width === undefined || width === 0 || ink === undefined) {
+  if (unset || ink === undefined) {
     throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, 'line', input);
   }
   return { w: points(width, api, 'line.width', 20116800), solid: color(ink, api, 'line.'), ...extras };
@@ -208,7 +213,10 @@ function frame(api, preset, o, size, index) {
     cx: coordinate(w, size.cx, api, 'w'), cy: coordinate(h, size.cy, api, 'h'),
   };
   let fill = { none: true };
-  if (o.fill !== undefined) {
+  if (typeof o.fill === 'string') {
+    // src/gen-utils.ts:195 (genXmlColorSelection), src/gen-xml.ts:505: a string is the solid colour.
+    fill = { solid: color(o.fill, api, '', 'fill') };
+  } else if (o.fill !== undefined) {
     const f = options(api, o.fill, 'fill', 'fill.');
     const solid = color(f.color, api, 'fill.');
     if (f.transparency !== undefined) solid.alpha = alpha(f.transparency, api, 'fill.transparency');
@@ -462,18 +470,37 @@ function body(o, inherit = false) {
   };
 }
 
-// src/gen-objects.ts:1083; src/gen-xml.ts:970-974
+// src/gen-objects.ts:1083; src/gen-xml.ts:970-974,988,994. Returns { u, uFill }:
+// `underline.color` is written as `a:uFill` (src/gen-xml.ts:994).
 function underline(value, key, apiName = api) {
-  if (typeof value === 'boolean') return value ? 'sng' : undefined;
-  const { style } = options(apiName, value, 'underline', key + '.');
+  if (typeof value === 'boolean') return { u: value ? 'sng' : undefined };
+  const { style, color: c } = options(apiName, value, 'underline', key + '.');
   const styles = 'none words sng dbl heavy dotted dottedHeavy dash dashHeavy dashLong dashLongHeavy dotDash dotDashHeavy dotDotDash dotDotDashHeavy wavy wavyHeavy wavyDbl';
-  return check(styles.split(' ').includes(style), apiName, key + '.style', style);
+  return {
+    u: check(styles.split(' ').includes(style), apiName, key + '.style', style),
+    uFill: c === undefined ? undefined : color(c, apiName, key + '.'),
+  };
+}
+
+// src/gen-xml.ts:969: `true` is sngStrike, a string is written as given.
+function strike(value, key, apiName) {
+  check(typeof value === 'boolean' || value === 'sngStrike' || value === 'dblStrike', apiName, key, value);
+  return value === true ? 'sngStrike' : value || undefined;
+}
+
+// src/gen-xml.ts:985: `spc` is charSpacing × 100 and kerning is disabled. Upstream tests the
+// value before rounding, so only zero is omitted; 0.004 writes spc="0" (review n1).
+function charSpacing(value, key, apiName) {
+  check(typeof value === 'number' && Number.isFinite(value), apiName, key, value);
+  const spc = Math.round(value * 100) || 0;
+  check(spc >= -400000 && spc <= 400000, apiName, key, value);
+  return value ? spc : undefined;
 }
 
 // src/gen-objects.ts:1013; src/gen-xml.ts:846-857,965-998,1292-1305.
 // Upstream inherits falsy run options, including false flags and zero transparency.
 function style(o, prefix, defaults = {}, inherit = false, apiName = api) {
-  for (const key of ['bold', 'italic', 'breakLine']) {
+  for (const key of ['bold', 'italic', 'breakLine', 'subscript', 'superscript', 'softBreakBefore']) {
     if (o[key] !== undefined) check(typeof o[key] === 'boolean', apiName, prefix + key, o[key]);
   }
   if (o.fontFace !== undefined) check(typeof o.fontFace === 'string', apiName, prefix + 'fontFace', o.fontFace);
@@ -481,12 +508,29 @@ function style(o, prefix, defaults = {}, inherit = false, apiName = api) {
   const ink = o.color === undefined ? defaults.color || (inherit ? undefined : { rgb: '000000' }) : color(o.color, apiName, prefix);
   const opacity = o.transparency === undefined ? undefined : alpha(o.transparency, apiName, prefix + 'transparency');
   if (ink === undefined) check(opacity === undefined, apiName, prefix + 'transparency', o.transparency);
+  // The underline object is inherited whole (src/gen-xml.ts:1285-1289), so `u` and `uFill` travel together.
+  const own = o.underline === undefined ? {} : underline(o.underline, prefix + 'underline', apiName);
+  const line = own.u ? own : { u: defaults.u, uFill: defaults.uFill };
+  // src/gen-xml.ts:978-984: subscript wins over superscript on the merged options.
+  const sub = o.subscript || defaults.baseline === -40000;
+  const sup = o.superscript || defaults.baseline === 30000;
+  const spc = o.charSpacing === undefined ? undefined : charSpacing(o.charSpacing, prefix + 'charSpacing', apiName);
+  // src/gen-xml.ts:993, src/gen-utils.ts:136-159 (createColorElement: hex or scheme name).
+  const highlight = o.highlight === undefined ? defaults.highlight : color(o.highlight, apiName, prefix, prefix + 'highlight');
+  const font = o.fontFace || defaults.font;
+  const fill = ink && { ...ink, alpha: opacity ?? defaults.color?.alpha };
   return {
-    color: ink && { ...ink, alpha: opacity ?? defaults.color?.alpha },
+    color: fill,
     sz: o.fontSize === undefined || o.fontSize === 0 ? defaults.sz : fontSize(o.fontSize, apiName, prefix + 'fontSize'),
-    font: o.fontFace || defaults.font,
+    font,
     b: o.bold || defaults.b, i: o.italic || defaults.i,
-    u: o.underline === undefined ? defaults.u : underline(o.underline, prefix + 'underline', apiName) || defaults.u,
+    ...line,
+    strike: (o.strike === undefined ? undefined : strike(o.strike, prefix + 'strike', apiName)) || defaults.strike,
+    baseline: sub ? -40000 : sup ? 30000 : undefined,
+    spc: spc ?? defaults.spc,
+    kern: (spc ?? defaults.spc) === undefined ? undefined : 0,
+    // src/gen-xml.ts:988,993: a:highlight is written only inside the colour/font/underline-colour branch.
+    highlight: fill || font || line.uFill ? highlight : undefined,
   };
 }
 
@@ -892,14 +936,19 @@ function bullet(value, prefix, api = 'slide.addText') {
     check(b.code === undefined, api, key + '.code', b.code);
     const style = b.style === undefined ? 'arabicPeriod' : b.style;
     check(typeof style === 'string' && schemes.includes(style), api, key + '.style', b.style);
-    const startAt = typeof b.startAt === 'string' ? (b.startAt === '' ? NaN : Number(b.startAt)) : b.startAt;
-    check(startAt === undefined || startAt === 0 || (Number.isInteger(startAt) && startAt >= 1 && startAt <= 32767),
-      api, key + '.startAt', b.startAt);
-    // `startAt || '1'`: numeric zero is 1.
-    return pack({ autoNum: { scheme: style, startAt: startAt || 1 } });
+    const start = name => {
+      const v = typeof b[name] === 'string' ? (b[name] === '' ? NaN : Number(b[name])) : b[name];
+      check(v === undefined || v === 0 || (Number.isInteger(v) && v >= 1 && v <= 32767), api, key + '.' + name, b[name]);
+      return v;
+    };
+    const numberStartAt = start('numberStartAt');
+    const startAt = start('startAt');
+    // src/gen-xml.ts:894 `numberStartAt || startAt || '1'`: numeric zero falls through.
+    return pack({ autoNum: { scheme: style, startAt: numberStartAt || startAt || 1 } });
   }
   check(b.style === undefined, api, key + '.style', b.style);
   check(b.startAt === undefined, api, key + '.startAt', b.startAt);
+  check(b.numberStartAt === undefined, api, key + '.numberStartAt', b.numberStartAt);
   check(b.characterCode === undefined || b.code === undefined, api, key + '.code', b.code);
   const which = b.characterCode === undefined ? 'code' : 'characterCode';
   if (b[which] !== undefined) {
@@ -1096,7 +1145,7 @@ export function textObject(text, input, size, index, layout, slideInk) {
   check(scalar || Array.isArray(text), api, 'text', text);
   const items = scalar ? [{ text }] : text.length ? text : [{ text: '' }];
   const indents = new Map();
-  let paragraph, previous;
+  let paragraph, previous, lineIdx;
   for (const [i, item] of items.entries()) {
     const path = 'text[' + i + '].';
     const { text: raw, options: opts = {} } = options(api, item, 'run', path);
@@ -1139,15 +1188,19 @@ export function textObject(text, input, size, index, layout, slideInk) {
       if (!paragraph) {
         paragraph = { align: token, runs: [] };
         object.paragraphs.push(paragraph);
+        lineIdx = 0;
       }
       adoptParagraph(paragraph, itemDefaults, rPara, r, prefix, indents);
+      // src/gen-xml.ts:1274-1276: a soft break before every fragment but the paragraph's first,
+      // written even when the fragment itself is empty (Rust then writes the break only).
+      const breakBefore = lineIdx++ > 0 && r.softBreakBefore ? true : undefined;
       // src/gen-xml.ts:1296-1299,1320-1326: once a run (or the shape) has a font
       // size it sticks to the shape options, and every later endParaRPr carries it.
       paragraph.endPara = endPara(defaults.sz);
       // src/slide.ts:242, src/gen-xml.ts:1065: empty fragments are dropped.
       // A linked empty run is kept anyway so Rust validates the target
       // (LinkSlideNotFound); dropping it would discard the link (fail closed).
-      if (line || run.link !== undefined) paragraph.runs.push({ text: line, ...run });
+      if (line || run.link !== undefined || breakBefore) paragraph.runs.push({ text: line, ...run, breakBefore });
       if (r.breakLine || lines.length > 1) paragraph = undefined;
     }
   }
