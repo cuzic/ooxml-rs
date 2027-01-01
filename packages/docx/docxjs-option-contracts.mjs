@@ -21,6 +21,12 @@ export const contracts = {
       "children",
       "link"
     ],
+    "ImageRun": [
+      "type",
+      "data",
+      "transformation",
+      "altText"
+    ],
     "InternalHyperlink": [
       "children",
       "anchor"
@@ -323,6 +329,21 @@ export const contracts = {
       "hAnsi",
       "eastAsia",
       "cs"
+    ],
+    "ImageRun.transformation": [
+      "width",
+      "height",
+      "rotation",
+      "flip"
+    ],
+    "ImageRun.transformation.flip": [
+      "horizontal",
+      "vertical"
+    ],
+    "ImageRun.altText": [
+      "name",
+      "description",
+      "title"
     ],
     "styles.default.character": [
       "name",

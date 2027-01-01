@@ -60,13 +60,21 @@ export interface IInternalHyperlinkOptions { children: TextRun[]; anchor: string
 /** The hyperlink must hold exactly one TextRun with text; `tooltip` is outside the contract. */
 export class ExternalHyperlink { private readonly _brandExternalHyperlink: never; constructor(options: IExternalHyperlinkOptions); }
 export class InternalHyperlink { private readonly _brandInternalHyperlink: never; constructor(options: IInternalHyperlinkOptions); }
+/** `data` is bytes or a base64 string (a data URI too); `width` and `height` are pixels at 96 to the inch. */
+export interface IImageOptions {
+  type?: 'png' | 'jpg' | 'gif' | 'bmp';
+  data: Uint8Array | ArrayBuffer | string;
+  transformation: { width: number; height: number; rotation?: number; flip?: { horizontal?: boolean; vertical?: boolean } };
+  altText?: { name?: string; description?: string; title?: string };
+}
+export class ImageRun { private readonly _brandImageRun: never; constructor(options: IImageOptions); }
 export interface IBookmarkOptions { id: string; children: ParagraphChild[] }
 export class Bookmark { private readonly _brandBookmark: never; constructor(options: IBookmarkOptions); }
 /** Written dirty. `useRelativePosition` is outside the contract. */
 export class PageReference { private readonly _brandPageReference: never; constructor(bookmarkId: string, options?: { hyperlink?: boolean }); }
 /** Written dirty. */
 export class SequentialIdentifier { private readonly _brandSequentialIdentifier: never; constructor(identifier: string); }
-export type ParagraphChild = TextRun | PageBreak | ExternalHyperlink | InternalHyperlink | Bookmark | PageReference | SequentialIdentifier;
+export type ParagraphChild = TextRun | PageBreak | ImageRun | ExternalHyperlink | InternalHyperlink | Bookmark | PageReference | SequentialIdentifier;
 
 export interface IParagraphOptions {
   numbering?: { reference: string; level: number; instance?: number; restart?: boolean; custom?: boolean };

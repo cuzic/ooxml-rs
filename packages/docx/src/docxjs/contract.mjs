@@ -74,6 +74,10 @@ export const CONTRACTS = {
   'numbering.config[].levels[].style.run.underline': ['type'],
   'TextRun.font': ['ascii', 'hAnsi', 'eastAsia', 'cs'],
   'numbering.config[].levels[].style.run.font': ['ascii', 'hAnsi', 'eastAsia', 'cs'],
+  ImageRun: ['type', 'data', 'transformation', 'altText'],
+  'ImageRun.transformation': ['width', 'height', 'rotation', 'flip'],
+  'ImageRun.transformation.flip': ['horizontal', 'vertical'],
+  'ImageRun.altText': ['name', 'description', 'title'],
   Tab: [],
   PageBreak: [],
   // links/hyperlink.ts:33-61 (`tooltip` has no ooxml-docx API: refused)

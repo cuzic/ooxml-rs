@@ -994,3 +994,31 @@ Known differences from upstream (du12):
   `numbering.reference` give `UNSUPPORTED_OPTION`. `numbering` and `bullet` are not paragraph
   style options (`UNSUPPORTED_OPTION` under `styles`). An explicit reference to
   `default-bullet-numbering` works with or without a `bullet` paragraph.
+
+### M1 unit du8 (ImageRun)
+
+- **Plan**: `media: [{ "len": n }]` (optional) lists the byte lengths; the bytes cross in one buffer, back to back, as the
+  third argument of the Wasm `build(base, plan, media)` (Rust: `build_media`). Inline `{ "kind": "image", "media", "type":
+  "png"|"jpg"|"gif"|"bmp", "cx", "cy" (EMU), "rotation"? (60,000ths), "flipH"?, "flipV"?, "alt"?: { name, description, title } }`.
+  One `ImageRun` used twice is one media entry; ooxml-docx also reuses a part with equal bytes.
+- **JS** (`new ImageRun({ type?, data, transformation: { width, height, rotation, flip }, altText })`): px → EMU
+  `Math.round(px * 9525)`, degrees → `Math.round(deg * 60000)` (image-run.ts:68-82). `data` is `Uint8Array`/`Buffer`/`ArrayBuffer` or a base64
+  string or data URI, copied at the constructor; a missing `type` is read from the signature (image-data.ts). Refused with
+  `UNSUPPORTED_OPTION`: `floating`, `outline`, `solidFill`, `crop`, `locks`, `run`, `insertion`, `deletion`, `link`, `decorative`,
+  `type: "svg"`, `transformation.offset`, `altText.id`.
+- **Rust refusals**: `MediaKindMismatch` (`…/type`), `DanglingReference` (`…/media`), `PlanTooLarge` (`/media`, 64 MiB in total,
+  provisional), `ValueOutOfRange` (`cx`, `cy`, `rotation`, a media `len`), `InvalidPlan` (`/media` when the lengths do not add up
+  to the buffer), `UnsupportedInUnit` (any other key, e.g. `floating`, `alt/id`), `UnsupportedImage` (bytes ooxml-docx cannot read).
+- **Name and title** (dg14's `ImageOptions::{name, title}`): `alt.name` and `alt.title` reach `wp:docPr`; with no `alt.name` the name
+  is empty, as upstream's. Rust passes `name: Some("")`.
+- **Integration with du10/du12/du6**: an image is an `Item::Image` of du10's item-by-item path, so a paragraph holding one is built like one
+  with a hyperlink (the whole plan then takes the one-by-one loop), before du12's TOC insertion and after du6's `numPr`. An image has no text, so a field or a link to a
+  later bookmark at the same text offset goes after the images that precede it in the plan (after `text, image`, the item comes
+  after the image).
+- **Known differences** (PR #941 round 2): `UnsupportedInUnit` for an image right after a field or a link to a later bookmark with
+  no text between (`text, field, image`; `text, field, text, image` is written), and for an image at the start or end of a bookmark or
+  alone in one (a bookmark is a text range; upstream writes these).
+- **Known differences** (PR #941 round 3): `UnsupportedContext` for a field after a link to a later bookmark even with images around it
+  (`text, image, link, field, text, image`), as for `text, link, field, text`; upstream writes these.
+- **Known differences**: `docPr/@id` is allocated
+  by Rust in plan order. Images in table cells, headers/footers and footnotes wait for those containers' units.
