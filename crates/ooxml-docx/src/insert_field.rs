@@ -681,6 +681,8 @@ mod tests {
             ("<w:r><w:t>a</w:t><w:tab/></w:r>", "w:tab"),
             ("<w:r><w:t>a</w:t><w:br/></w:r>", "w:br"),
             ("<w:r><w:sym w:font='Symbol' w:char='F0B7'/></w:r>", "w:sym"),
+            // #980 m1 review: only the WordprocessingML lastRenderedPageBreak is dropped
+            ("<w:r><x:lastRenderedPageBreak xmlns:x='urn:x'/><w:t>a</w:t></w:r>", "x:lastRenderedPageBreak"),
         ];
         for (run, name) in anchors {
             let source = crate::test_package::docx(&format!("<w:p><w:r><w:t>a</w:t></w:r>{run}<w:r><w:t>z</w:t></w:r></w:p>"), None);
