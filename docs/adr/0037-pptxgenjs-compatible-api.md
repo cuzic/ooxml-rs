@@ -1791,7 +1791,8 @@ change what is drawn are fixed in ours. Sources are PptxGenJS v4.0.1 (`src/…`,
   ends), which Rust writes as a bare `a:ln`; a line with only one of `w` and `solid`, or an empty
   line with a dash or an end, is refused with `InvalidPlan` at `…/line`. JS records `{}` for every
   addText line without width and colour and for addShape without `line`. A plan paragraph without
-  a bullet is recorded as `bullet: { none: true }, marL: 0, indent: 0`. Rust writes a run's `font`
+  a bullet (autoPage's padding paragraph included) is recorded as
+  `bullet: { none: true }, marL: 0, indent: 0`. Rust writes a run's `font`
   to `latin`, `ea` and `cs` (as the slide number already did), gives every slide number (slide or
   defined layout) `prstGeom rect`, and writes table edges with `TableMut::set_cell_edge_full`
   (ADR-0012 note): upstream's `a:round` join is not written.
