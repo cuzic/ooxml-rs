@@ -894,6 +894,9 @@ test('unsupported table options refuse at construction', () => {
   // Ragged rows are written as given; the grid is the widest row (upstream countGridColumns).
   const [r] = body([new Table({ rows: [row(cell(), cell(), cell()), row(cell()), row(cell(), cell({ columnSpan: 2 }))] })]);
   assert.deepEqual(r.rows.map(x => x.cells.length), [3, 1, 2]);
+  // A table with 130,000 rows must not overflow the call stack (no spread of a row-sized array).
+  const big = row(cell());
+  assert.equal(body([new Table({ rows: Array(130000).fill(big) })])[0].rows.length, 130000);
   // A row wider than explicit columnWidths is still refused.
   refused(() => new Table({ rows: [row(cell(), cell())], columnWidths: [100] }), 'INVALID_VALUE', 'rows[0].children');
 });

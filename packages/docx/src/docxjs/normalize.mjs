@@ -735,7 +735,7 @@ export function countBreaks(blocks) {
       const { rows, columnWidths, ...props } = block;
       bytes = JSON.stringify(props).length;
       // At least one digit and a separator per column, including the opening '['.
-      bytes += 2 * Math.max(...rows.map(r => r.cells.reduce((n, cell) => n + cell.span, 0)));
+      bytes += 2 * rows.reduce((m, r) => Math.max(m, r.cells.reduce((n, cell) => n + cell.span, 0)), 0);
       for (const row of rows) {
         for (const { blocks, ...cell } of row.cells) {
           const nested = sum(blocks);
@@ -1196,7 +1196,7 @@ function preferred(w, available) {
 }
 
 function grid(rows, total) {
-  const n = Math.max(...rows.map(r => r.cells.reduce((sum, c) => sum + c.span, 0)));
+  const n = rows.reduce((m, r) => Math.max(m, r.cells.reduce((sum, c) => sum + c.span, 0)), 0);
   const widths = Array(n).fill(undefined);
   const spans = [];
   for (const row of rows) {

@@ -804,8 +804,9 @@ fn create_table_refusals_are_atomic() {
     let check = |s: &TableSpec| {
         assert_matches!(refused(&mut open("<w:p/>"), |d| d.insert_table(place, s)), Error::InconsistentGrid);
     };
-    spec.rows[1].cells.push(CellSpec::default());
+    spec.rows[1].cells = vec![CellSpec::default(); 3]; // wider than the 2-column grid
     check(&spec);
+    spec.rows[1].cells.truncate(1);
     spec.rows[1].cells[0].span = 2;
     spec.rows[1].cells[0].v_merge = Some(CellMerge::Continue);
     check(&spec);
@@ -968,10 +969,26 @@ fn ragged_rows_are_written_as_given_and_wider_rows_refused() {
 }
 
 #[test]
+fn ragged_table_is_refused_by_later_grid_edits() {
+    let mut spec = rectangle(2, 3);
+    spec.rows[1].cells.truncate(1);
+    let mut d = open("<w:p/>");
+    d.insert_table(Place::After(ParaRef::new(MAIN, 0)), &spec).unwrap();
+    let mut d = Document::from_bytes(d.to_bytes().unwrap()).unwrap();
+    let rows = |d: &mut Document| refused(d, |d| d.insert_rows(t0(), 0, 1, RowTemplate::Below));
+    assert_matches!(rows(&mut d), Error::InconsistentGrid);
+    assert_matches!(refused(&mut d, |d| d.delete_rows(t0(), 0..1)), Error::InconsistentGrid);
+    assert_matches!(refused(&mut d, |d| d.insert_column(t0(), 0, 500)), Error::InconsistentGrid);
+    assert_matches!(refused(&mut d, |d| d.delete_column(t0(), 0)), Error::InconsistentGrid);
+    assert_matches!(refused(&mut d, |d| d.merge_cells(t0(), 0..1, 0..2)), Error::InconsistentGrid);
+}
+
+#[test]
 fn decorated_table_atomic_refusals() {
     let place = Place::Before(ParaRef::new(MAIN, 0));
     let mut spec = decorated_table();
-    spec.column_widths.pop();
+    let extra = spec.rows[0].cells[0].clone();
+    spec.rows[0].cells.push(extra); // one cell wider than the grid
     assert_matches!(refused(&mut open("<w:p/>"), |d| d.insert_table(place, &spec)), Error::InconsistentGrid);
     let body = (0..83).fold("<w:p/>".to_owned(), |inner, _| {
         table(&[100], &[format!("<w:tr><w:tc>{inner}</w:tc></w:tr>")])
