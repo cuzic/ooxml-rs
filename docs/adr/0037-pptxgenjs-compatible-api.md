@@ -1945,3 +1945,52 @@ v4.0.1 (`src/…`, tag v4.0.1).
 - **Result** (harness, with M1 unit B merged): `demo_image` 01, 03 and 05 pass; M1 10 of 10,
   all slides 10 of 81. 03 differed only in the empty text bodies, 05 only in the shadow scale
   and skew, both now known.
+
+### M1 の生成ケース
+
+§ Conformance "Inputs" (m5) is implemented for M1. Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1).
+
+- **Cases.** `packages/pptx/test/pptxgenjs/cases/index.mjs` holds a table of the contract's M1 options
+  (`pptxgenjs-option-contracts.mjs`, the § Milestones M1 row and the options of M1 units A, B and C) with
+  values at and around each boundary, and generates one case per option: the accepted values side by side on
+  one slide (one slide per value for slide-wide options such as `slide.background`, `slide.slideNumber`, the
+  heading table's options, and one deck per value for presentation settings), plus one case per value that
+  ours refuses at the call. Hand-written cases (`case_combinations`) cover combinations the demos do not:
+  every preset, subscript with superscript, falsy run values inheriting the shape's, numbered bullets with
+  levels, linked runs, `slide.color` order, `bkgd` cleared then an image, `lineSpacing` over
+  `lineSpacingMultiple`, paragraph breaks, shape and picture formatting together, a hidden slide with notes
+  and a slide number, `"%"` coordinates and the demos' heading table. Every M1 contract key has a case except
+  the loaded deck's `addSlide` options (upstream has no `load`) and `write`'s `outputType`/`compression`
+  (nothing reaches the dump); a harness test keeps that list exact.
+- **Running.** `run-demo.mjs` runs a case deck like a demo module, with the M1 setup, and checks that each
+  case adds exactly one slide. A case that expects a refusal runs on a deck of its own with the same setup,
+  which is then written, so a value upstream writes badly spoils no other case and a refusal at build
+  (`LinkSlideNotFound`, `UnsafeLinkScheme`) belongs to its case. Upstream's `console.warn`/`console.error`
+  are recorded per slide. An accepted value for which upstream writes defective output runs on a deck of its
+  own too and fails, named as an upstream defect, while it has no golden dump.
+- **Scoring.** `scoreboard.mjs` scores the case decks in their own row (`Cases: …` under the M1 row, and the
+  section "Our own cases"). An expected refusal passes when ours refused exactly that one call with the
+  expected code and with the option under test or a field inside it (`shadow` covers `shadow.type`), or, for
+  a refusal at build, with the expected Rust code; the Upstream column records what upstream did with the
+  same call (accepts, warns, throws, or fails to write), so values upstream accepts and ours refuses are
+  recorded with both behaviours. Other cases are compared like demo slides.
+- **Differences found and how they were sorted** (owner rule of "ハーネスの差の仕分け"):
+
+  | Difference | Decision | Upstream source |
+  |---|---|---|
+  | `tooltip=""` on every link; ours writes no attribute | known `link-empty-tooltip` (only `""` against absent) | `src/gen-xml.ts:415, 418, 563, 567, 1008, 1011` |
+  | `action=""` on a run's URL link; ours writes none | known `run-link-empty-action` (only `""` against absent) | `src/gen-xml.ts:1008` |
+  | a top-level `hyperlink` on `addText` with string or number text also links and underlines the run | fixed: the run takes the shape's link and `u="sng"` unless it has its own underline; array items still do not (upstream writes `rIdundefined`). Supersedes the known difference of M1 unit 9 | `src/slide.ts:242`, `src/gen-xml.ts:975-977, 1003-1012` |
+  | text ending in a newline: upstream writes its line breaks inside one `a:t`; ours' build refused it (`line break in run`), failing the whole deck | refused at the call (`INVALID_VALUE` at `text[N].text`, nothing recorded) | `src/gen-xml.ts:1214-1222` |
+  | `prstDash solid` on a shape line without `dashType` | left to #973 (its scope); the cases fail until it lands | `src/gen-xml.ts:511` |
+
+  Upstream defects, left failing without a golden dump: `a:innerShdw` closed with `</a:outerShdw>` on
+  addText/addShape (`src/gen-xml.ts:528, 531`); addText escaping `objectName` twice
+  (`src/gen-objects.ts:1030-1032`); addShape keeping `#` in the shadow colour (`src/gen-xml.ts:529`);
+  addImage leaving `&` unescaped in a link target (`src/gen-objects.ts:515`); unescaped `Company`
+  (`src/gen-xml.ts:1498`); a slide added before the first section left outside every section
+  (`src/pptxgen.ts:693-710`); addText with `shape: 'line'` and no `line` throwing a TypeError
+  (`src/gen-objects.ts:1035-1045`).
+- **Result** (2027-01-01): M1 demo slides 10 of 10; M1 cases 818 of 834 (840 cases in all, 483 expected
+  refusals, all passing; upstream accepts 389 of those silently, warns on 58, throws on 11 and fails to
+  write 25). The 16 failing cases are the five `prstDash` cases and the eleven upstream defects above.

@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { compare, dropEmptyTextBody, milestoneOf } from './scoreboard.mjs';
+import { compare, dropEmptyTextBody, expectedRefusal, milestoneOf, upstreamHandling } from './scoreboard.mjs';
+import { contracts } from '../../pptxgenjs-option-contracts.mjs';
+import { coveredOptions, decks } from './cases/index.mjs';
 
 test('features are classified from the contract and its milestones', () => {
   assert.equal(milestoneOf('slide.addText'), 'M1');
@@ -196,6 +198,112 @@ test('dump.py sees slide-number run formatting, border fills, line ends, underli
     assert.deepEqual(await changed(body('<a:p><a:pPr algn="ctr"/></a:p>')), ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
     // src/gen-xml.ts:422: `isTextBox` is compared (M1 unit B).
     assert.deepEqual(await changed(xml => xml.replace('<p:cNvSpPr/>', '<p:cNvSpPr txBox="1"/>')), ['slides.*.shapes.*.txBox']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ADR-0037 § Conformance "Inputs" (m5): one generated case per M1 option of the contract.
+test('the cases cover every M1 option of the contract', () => {
+  // Not exercisable by the harness: a loaded deck's addSlide options (upstream has no
+  // `load`) and write's output form (the harness writes a nodebuffer; nothing reaches the dump).
+  const outside = ['pres.addSlide.loaded.sectionTitle', 'pres.addSlide.loaded.masterName', 'pres.addSlide.loaded.layoutPart',
+    'pres.write.outputType', 'pres.write.compression'];
+  const m1 = Object.entries(contracts).flatMap(([api, keys]) => keys.map(key => `${api}.${key}`)).filter(f => milestoneOf(f) === 'M1');
+  assert.deepEqual(m1.filter(f => !coveredOptions.has(f) && !outside.includes(f)), []);
+  assert.deepEqual(outside.filter(f => !m1.includes(f) || coveredOptions.has(f)), []);
+  // The settings of the § Milestones M1 row that are not contract keys.
+  for (const api of ['pres.title', 'pres.subject', 'pres.author', 'pres.company', 'pres.revision', 'pres.layout', 'pres.rtlMode',
+    'slide.hidden', 'slide.bkgd', 'slide.color', 'slide.addNotes']) assert.ok(coveredOptions.has(api), api);
+  const names = decks.map(d => d.name);
+  assert.equal(new Set(names).size, names.length);
+  for (const deck of decks) {
+    assert.match(deck.name, /^case_/);
+    for (const c of deck.cases) assert.ok(typeof c.run === 'function' && c.name && c.option, `${deck.name}: ${c.name}`);
+  }
+});
+
+test('an expected refusal passes only with its code, option and Rust code', () => {
+  const at = (code, option, extra = {}) => ({ phase: 'demo', code, api: 'slide.addText', option, ...extra });
+  const shadow = { code: 'INVALID_VALUE', option: 'shadow' };
+  assert.equal(expectedRefusal(shadow, [at('INVALID_VALUE', 'shadow')]), null);
+  // The option under test or a field inside it.
+  assert.equal(expectedRefusal(shadow, [at('INVALID_VALUE', 'shadow.type')]), null);
+  assert.equal(expectedRefusal(shadow, [at('INVALID_VALUE', 'shadow.')]), null);
+  assert.equal(expectedRefusal({ code: 'INVALID_VALUE', option: 'tabStops' }, [at('INVALID_VALUE', 'tabStops[0]')]), null);
+  assert.match(expectedRefusal(shadow, [at('INVALID_VALUE', 'shadowColor')]), /expected refusal INVALID_VALUE at shadow, got INVALID_VALUE at slide.addText.shadowColor/);
+  assert.match(expectedRefusal(shadow, [at('UNSUPPORTED_OPTION', 'shadow')]), /got UNSUPPORTED_OPTION/);
+  assert.match(expectedRefusal(shadow, [at('INVALID_VALUE', 'x')]), /got INVALID_VALUE at slide.addText.x/);
+  assert.match(expectedRefusal(shadow, []), /got accepted/);
+  // One refused call: a second refusal or an exception of the case itself fails.
+  assert.match(expectedRefusal(shadow, [at('INVALID_VALUE', 'shadow'), at('INVALID_VALUE', 'shadow')]), /expected refusal/);
+  assert.match(expectedRefusal(shadow, [at('INVALID_VALUE', 'shadow', { phase: 'exception' })]), /expected refusal/);
+  assert.equal(expectedRefusal({ code: 'NOT_FOUND' }, [at('NOT_FOUND', undefined)]), null);
+  // At write: the build's refusal with its Rust code.
+  const write = { code: 'BUILD', at: 'write', rust: 'LinkSlideNotFound' };
+  assert.equal(expectedRefusal(write, [], { phase: 'write', code: 'BUILD', rust: 'LinkSlideNotFound' }), null);
+  assert.match(expectedRefusal(write, [], { phase: 'write', code: 'BUILD', rust: 'InvalidPlan' }), /got BUILD at .*InvalidPlan/);
+  assert.match(expectedRefusal(write, [], undefined), /no write refusal/);
+  assert.match(expectedRefusal(write, [at('BUILD', undefined)], undefined), /no write refusal/);
+});
+
+test('upstream handling names what upstream threw, warned or wrote', () => {
+  assert.equal(upstreamHandling({ refusals: [{ message: 'boom' }], warnings: ['w'] }), 'throws: boom');
+  assert.equal(upstreamHandling({ refusals: [], warnings: ['careful'] }, { message: 'x' }), 'warns: careful');
+  assert.equal(upstreamHandling({ refusals: [] }, { message: 'bad zip' }), 'write throws: bad zip');
+  assert.equal(upstreamHandling({ refusals: [], warnings: [] }), 'accepts');
+});
+
+// M1 cases: upstream writes tooltip="" on every link and action="" on a run's URL link
+// (src/gen-xml.ts:415, 418, 563, 567, 1008, 1011); only those empty values are known.
+test('harness known differences: empty link tooltip and run link action', () => {
+  const link = (extra = {}) => ({ target: { url: 'https://example.com/' }, tooltip: '', action: '', ...extra });
+  const shape = (shapeLink, runLink) => slide({ link: shapeLink, paragraphs: [{ runs: [{ text: 'a', link: runLink }] }] });
+  assert.deepEqual(differs(shape(link(), link()), shape(link({ tooltip: null, action: null }), link({ tooltip: null, action: null }))),
+    ['slides.*.shapes.*.link.action']);
+  assert.deepEqual(differs(shape({ tooltip: '' }, link()), shape({ tooltip: null }, link({ tooltip: null, action: null }))), []);
+  assert.deepEqual(differs(shape({ tooltip: 'Go' }, link({ tooltip: 'Go' })), shape({ tooltip: null }, link({ tooltip: null, action: null }))),
+    ['slides.*.shapes.*.link.tooltip', 'slides.*.shapes.*.paragraphs.*.runs.*.link.tooltip']);
+  assert.deepEqual(differs(shape({ tooltip: '' }, link()), shape({ tooltip: 'Go' }, link({ tooltip: 'Go', action: null }))),
+    ['slides.*.shapes.*.link.tooltip', 'slides.*.shapes.*.paragraphs.*.runs.*.link.tooltip']);
+  const jump = 'ppaction://hlinksldjump';
+  assert.deepEqual(differs(shape({ tooltip: '' }, link({ action: jump })), shape({ tooltip: null }, link({ tooltip: null, action: null }))),
+    ['slides.*.shapes.*.paragraphs.*.runs.*.link.action']);
+  assert.deepEqual(differs(shape({ tooltip: '' }, link()), shape({ tooltip: null }, link({ tooltip: null, action: jump }))),
+    ['slides.*.shapes.*.paragraphs.*.runs.*.link.action']);
+});
+
+// The same two rules on hand-edited upstream output read by dump.py.
+test('dump.py: link tooltip and action edits are still differences', { skip: !process.env.PYTHON && 'PYTHON not set' }, async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { default: PptxGenJS } = await import('pptxgenjs');
+  const { default: JSZip } = await import('jszip');
+  const pres = new PptxGenJS();
+  const s = pres.addSlide();
+  s.addShape('rect', { x: 1, y: 1, w: 1, h: 1, hyperlink: { url: 'https://example.com/shape' } });
+  s.addText([{ text: 'run', options: { hyperlink: { url: 'https://example.com/run' } } }], { x: 1, y: 3, w: 3, h: 1 });
+  const original = await pres.write({ outputType: 'nodebuffer' });
+  const dir = mkdtempSync(join(tmpdir(), 'pptxgenjs-links-'));
+  const dumpOf = async edit => {
+    const zip = await JSZip.loadAsync(original);
+    const xml = await zip.file('ppt/slides/slide1.xml').async('string');
+    const edited = edit(xml);
+    assert.notEqual(edited, xml, 'the edit applies');
+    const file = join(dir, 'edited.pptx');
+    writeFileSync(file, await zip.file('ppt/slides/slide1.xml', edited).generateAsync({ type: 'nodebuffer' }));
+    return JSON.parse(execFileSync(process.env.PYTHON, ['-I', new URL('dump.py', import.meta.url).pathname, file], { encoding: 'utf8' }))[0];
+  };
+  try {
+    const base = await dumpOf(xml => xml + ' ');
+    const changed = async edit => [...new Set(compare(base.slides[0], (await dumpOf(edit)).slides[0], 'slides.0', 'slides.*').map(d => d.generic))];
+    // Ours' form: no tooltip and no action attribute.
+    assert.deepEqual(await changed(xml => xml.replaceAll(' tooltip=""', '').replace(' action=""', '')), []);
+    assert.deepEqual(await changed(xml => xml.replace(/(<p:cNvPr[^>]*><a:hlinkClick [^>]*)tooltip=""/, '$1tooltip="Shape"')), ['slides.*.shapes.*.link.tooltip']);
+    assert.deepEqual(await changed(xml => xml.replace('tgtFrame="" tooltip=""', 'tgtFrame="" tooltip="Run"')), ['slides.*.shapes.*.paragraphs.*.runs.*.link.tooltip']);
+    assert.deepEqual(await changed(xml => xml.replace(' action=""', ' action="ppaction://hlinkshowjump?jump=nextslide"')), ['slides.*.shapes.*.paragraphs.*.runs.*.link.action']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

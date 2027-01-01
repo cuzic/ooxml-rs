@@ -2,6 +2,24 @@
   "about": "ADR-0037 § Conformance \"Semantic comparison\": fields excluded from the comparison of the two dumps, each with its reason and the PptxGenJS 4.0.1 source it comes from (tag v4.0.1, commit 3c9ec1b6). A new entry needs review like code and an owner decision (ADR-0037 note of 2026-12-28). `path` uses the dump's keys with `*` for list positions; a list of paths applies one decision to each. Rules: `ignore` skips the field; `equivalent` accepts the upstream value `upstream` against our `ours`; `ignore-when-upstream-matches` skips the field when the upstream value matches `pattern`; `ignore-when-svg` skips the field of a picture that carries an svgBlip on both sides; `run-format-in-list-style` accepts upstream's level-1 `defRPr` of a slide number's list style when ours has no list style and every field in `fields` of the defRPr equals the same field of ours' field runs (the defRPr values are compared as the field runs' own); `empty-text-body` drops ours' text body from a shape for which upstream writes none, when ours' body is `bodyPr` as listed, no list style and one paragraph without runs or other fields; `not-dumped` documents a difference outside what dump.py reads.",
   "entries": [
     {
+      "id": "link-empty-tooltip",
+      "path": ["slides.*.shapes.*.link.tooltip", "slides.*.shapes.*.paragraphs.*.runs.*.link.tooltip"],
+      "rule": "equivalent",
+      "upstream": "",
+      "ours": null,
+      "reason": "A link without a tooltip: upstream writes `tooltip=\"\"` on every a:hlinkClick, ours writes no attribute. Both show no tooltip; a tooltip with text is still compared (M1 cases, ADR-0037 note \"M1 の生成ケース\").",
+      "source": ["src/gen-xml.ts:415", "src/gen-xml.ts:418", "src/gen-xml.ts:563", "src/gen-xml.ts:567", "src/gen-xml.ts:1008", "src/gen-xml.ts:1011"]
+    },
+    {
+      "id": "run-link-empty-action",
+      "path": "slides.*.shapes.*.paragraphs.*.runs.*.link.action",
+      "rule": "equivalent",
+      "upstream": "",
+      "ours": null,
+      "reason": "A run's URL link: upstream writes `action=\"\"` (no action), ours writes no attribute. Any other action (a slide jump) is still compared (M1 cases).",
+      "source": ["src/gen-xml.ts:1008"]
+    },
+    {
       "id": "cnvpr-id",
       "path": "slides.*.shapes.*.id",
       "rule": "ignore",

@@ -244,9 +244,19 @@ test('body, alignment, and newlines', async () => {
   assert.deepEqual(obj.geometry, { preset: 'ellipse' });
   assert.deepEqual(obj.body, { anchor: 't', wrap: 'none', autofit: 'normal' });
   assert.deepEqual(obj.paragraphs.map(p => [p.align, p.runs.length]), [['ctr', 1], ['ctr', 0], ['ctr', 1]]);
-  const trailing = await text({ fit: 'resize' }, 'a\n');
-  assert.equal(trailing.body.autofit, 'shape');
-  assert.equal(trailing.paragraphs[0].runs[0].text, 'a\r\n');
+  assert.equal((await text({ fit: 'resize' }, 'a')).body.autofit, 'shape');
+});
+
+// src/gen-xml.ts:1214-1222: text ending in a newline is written unsplit, its
+// line breaks inside one a:t, which Rust refuses at build ("line break in
+// run"); ours refuses it at the call and records nothing (M1 cases).
+test('text ending in a newline is refused at the call', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  assert.throws(() => slide.addText('a\n', { fit: 'resize' }), refusal('INVALID_VALUE', 'slide.addText', 'text[0].text'));
+  assert.throws(() => slide.addText([{ text: 'a' }, { text: 'b\nc\r\n' }]), refusal('INVALID_VALUE', 'slide.addText', 'text[1].text'));
+  slide.addText('a\nb');
+  assert.deepEqual((await plan()).slides[0].objects.map(o => o.paragraphs.map(p => p.runs.map(r => r.text))), [[['a'], ['b']]]);
 });
 
 // src/pptxgen.ts:119-131,315-332,720-736; src/slide.ts:135,202; src/gen-xml.ts:1579-1582
@@ -2538,14 +2548,21 @@ test('run hyperlinks default to single underline', async () => {
   assert.deepEqual(runs[2].color, { rgb: 'EE40EE' });
 });
 
-// src/gen-xml.ts:414-419. Runs do not inherit the shape link (known
-// difference: upstream's scalar form links the run too, its array form
-// writes a corrupt rIdundefined).
-test('top-level addText hyperlink is a shape link only', async () => {
+// src/gen-xml.ts:414-419; src/slide.ts:242. A top-level addText hyperlink is
+// the shape's link; string text takes the top-level options as its run
+// options, so its run is linked and underlined too (src/gen-xml.ts:975-977,
+// 1003-1012). Array items do not inherit it (upstream writes a corrupt
+// rIdundefined there).
+test('top-level addText hyperlink links the shape and a string text run', async () => {
   const obj = await text({ hyperlink: { slide: 1, tooltip: 'Top' } }, 'Title');
   assert.deepEqual(obj.link, { slide: 1, tooltip: 'Top' });
-  assert.ok(!Object.hasOwn(obj.paragraphs[0].runs[0], 'link'));
-  assert.ok(!Object.hasOwn(obj.paragraphs[0].runs[0], 'u'));
+  assert.deepEqual(obj.paragraphs[0].runs[0].link, { slide: 1, tooltip: 'Top' });
+  assert.equal(obj.paragraphs[0].runs[0].u, 'sng');
+  const styled = await text({ hyperlink: { url: 'https://example.com/' }, underline: { style: 'dbl' } }, 7);
+  assert.deepEqual(styled.paragraphs[0].runs.map(r => [r.text, r.link, r.u]), [['7', { url: 'https://example.com/' }, 'dbl']]);
+  const array = await text({ hyperlink: { slide: 1 } }, [{ text: 'a' }, { text: 'b', options: { bold: true } }]);
+  assert.deepEqual(array.link, { slide: 1 });
+  assert.ok(array.paragraphs[0].runs.every(r => !Object.hasOwn(r, 'link') && !r.u));
 });
 
 // src/slide.ts:242; src/gen-xml.ts:1065,1211-1222. Empty text and numeric

@@ -1174,6 +1174,12 @@ export function textObject(text, input, size, index, layout, slideInk) {
       // even when underline is explicitly false (src/gen-xml.ts:975-977).
       run.link = link(r.hyperlink, api, prefix + 'hyperlink');
       run.u ??= 'sng';
+    } else if (scalar && object.link) {
+      // src/slide.ts:242: string or number text takes the top-level options as its run
+      // options, so upstream links and underlines the run too (src/gen-xml.ts:975-977,
+      // 1003-1012). Array items inherit it into a corrupt `rIdundefined` upstream; ours does not.
+      run.link = object.link;
+      run.u ??= 'sng';
     }
     defaults.sz ??= run.sz;
     const align = r.align === undefined ? o.align : r.align;
@@ -1183,7 +1189,11 @@ export function textObject(text, input, size, index, layout, slideInk) {
     if (rPara.bullet && !rPara.bullet.value.none && paragraph) paragraph = undefined;
     previous = r.align;
     const normalized = String(raw || '').replace(/\r*\n/g, '\r\n');
-    const lines = normalized.endsWith('\n') ? [normalized] : normalized.split('\r\n');
+    // src/gen-xml.ts:1214-1222: text ending in a newline is not split
+    // and upstream writes the line breaks inside one a:t, which Rust refuses at build
+    // ("line break in run"); refuse it at the call instead (§5).
+    check(!normalized.endsWith('\n'), api, path + 'text', raw);
+    const lines = normalized.split('\r\n');
     for (const line of lines) {
       if (!paragraph) {
         paragraph = { align: token, runs: [] };
