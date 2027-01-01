@@ -857,13 +857,14 @@ export function tableObject(rows, input, size, trace) {
 const schemes = 'alphaLcParenBoth alphaUcParenBoth alphaLcParenR alphaUcParenR alphaLcPeriod alphaUcPeriod arabicParenBoth arabicParenR arabicPeriod arabicPlain romanLcParenBoth romanUcParenBoth romanLcParenR romanUcParenR romanLcPeriod romanUcPeriod circleNumDbPlain circleNumWdBlackPlain circleNumWdWhitePlain arabicDbPeriod arabicDbPlain ea1ChsPeriod ea1ChsPlain ea1ChtPeriod ea1ChtPlain ea1JpnChsDbPeriod ea1JpnKorPlain ea1JpnKorPeriod arabic1Minus arabic2Minus hebrew2Minus thaiAlphaPeriod thaiAlphaParenR thaiAlphaParenBoth thaiNumPeriod thaiNumParenR thaiNumParenBoth hindiAlphaPeriod hindiNumPeriod hindiNumParenR hindiAlpha1Period'.split(' ');
 
 // src/gen-xml.ts:865-866,877-882; src/gen-objects.ts:1063. Zero is omitted
-// like upstream; other values that round to zero are refused.
+// like upstream; other values that round to zero write val="0" like upstream.
 function spacingPoints(value, key) {
   if (value === undefined) return undefined;
   const n = typeof value === 'string' ? Number(value) : value;
   if (n === 0) return undefined;
-  const pts = Math.round(check(Number.isFinite(n), api, key, value) * 100);
-  check(pts >= 1 && pts <= 158400, api, key, value);
+  // A nonzero value that rounds to 0 is written as val="0", as upstream does (m3 of PR #975).
+  const pts = Math.round(check(Number.isFinite(n), api, key, value) * 100) || 0;
+  check(pts >= 0 && pts <= 158400, api, key, value);
   return { points: pts };
 }
 
@@ -872,8 +873,8 @@ function spacingPercent(value, key) {
   if (value === undefined) return undefined;
   const n = typeof value === 'string' ? Number(value) : value;
   if (n === 0) return undefined;
-  const pct = Math.round(check(Number.isFinite(n), api, key, value) * 100000);
-  check(pct >= 1 && pct <= 13200000, api, key, value);
+  const pct = Math.round(check(Number.isFinite(n), api, key, value) * 100000) || 0;
+  check(pct >= 0 && pct <= 13200000, api, key, value);
   return { percent: pct };
 }
 
@@ -1174,6 +1175,12 @@ export function textObject(text, input, size, index, layout, slideInk) {
       // even when underline is explicitly false (src/gen-xml.ts:975-977).
       run.link = link(r.hyperlink, api, prefix + 'hyperlink');
       run.u ??= 'sng';
+    } else if (scalar && object.link) {
+      // src/slide.ts:242: string or number text takes the top-level options as its run
+      // options, so upstream links and underlines the run too (src/gen-xml.ts:975-977,
+      // 1003-1012). Array items inherit it into a corrupt `rIdundefined` upstream; ours does not.
+      run.link = object.link;
+      run.u ??= 'sng';
     }
     defaults.sz ??= run.sz;
     const align = r.align === undefined ? o.align : r.align;
@@ -1183,7 +1190,11 @@ export function textObject(text, input, size, index, layout, slideInk) {
     if (rPara.bullet && !rPara.bullet.value.none && paragraph) paragraph = undefined;
     previous = r.align;
     const normalized = String(raw || '').replace(/\r*\n/g, '\r\n');
-    const lines = normalized.endsWith('\n') ? [normalized] : normalized.split('\r\n');
+    // src/gen-xml.ts:1214-1222: text ending in a newline is not split
+    // and upstream writes the line breaks inside one a:t, which Rust refuses at build
+    // ("line break in run"); refuse it at the call instead (§5).
+    check(!normalized.endsWith('\n'), api, path + 'text', raw);
+    const lines = normalized.split('\r\n');
     for (const line of lines) {
       if (!paragraph) {
         paragraph = { align: token, runs: [] };
@@ -1200,7 +1211,9 @@ export function textObject(text, input, size, index, layout, slideInk) {
       // src/slide.ts:242, src/gen-xml.ts:1065: empty fragments are dropped.
       // A linked empty run is kept anyway so Rust validates the target
       // (LinkSlideNotFound); dropping it would discard the link (fail closed).
-      if (line || run.link !== undefined || breakBefore) paragraph.runs.push({ text: line, ...run, breakBefore });
+      // A run's own link keeps an empty run (for Rust's target check); a link inherited
+      // from the shape does not: upstream writes no run for empty text (m2 of PR #975).
+      if (line || r.hyperlink !== undefined || breakBefore) paragraph.runs.push({ text: line, ...run, breakBefore });
       if (r.breakLine || lines.length > 1) paragraph = undefined;
     }
   }

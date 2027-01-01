@@ -261,6 +261,24 @@ export const contracts = {
       "paragraphStyles",
       "characterStyles"
     ],
+    "Document.load": [
+      "sections",
+      "styles",
+      "numbering",
+      "footnotes",
+      "endnotes",
+      "features",
+      "title",
+      "subject",
+      "creator",
+      "keywords",
+      "description",
+      "lastModifiedBy"
+    ],
+    "Document.load.styles": [
+      "paragraphStyles",
+      "characterStyles"
+    ],
     "styles.default": [
       "document",
       "title",
@@ -932,5 +950,10 @@ export const contracts = {
   "functions": [
     "convertInchesToTwip",
     "convertMillimetersToTwip"
-  ]
+  ],
+  "staticMethods": {
+    "Document": [
+      "load"
+    ]
+  }
 };

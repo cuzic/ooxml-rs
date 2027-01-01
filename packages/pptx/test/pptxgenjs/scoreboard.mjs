@@ -9,17 +9,20 @@
 // with python-pptx 1.0.2 (crates/ooxml-pptx/tests/oracle/requirements.txt).
 import { execFile } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { contracts, milestones } from '../../pptxgenjs-option-contracts.mjs';
+import { decks } from './cases/index.mjs';
 
 const run = promisify(execFile);
 const here = fileURLToPath(new URL('.', import.meta.url));
 const scoreboardUrl = new URL('../../../../docs/compat/pptxgenjs-scoreboard.md', import.meta.url);
 const knownDifferences = JSON.parse(readFileSync(new URL('known-differences.json', import.meta.url), 'utf8')).entries;
 const MODULES = ['demo_text', 'demo_shape', 'demo_image', 'demo_master', 'demo_table', 'demo_chart', 'demo_media'];
+// Our own cases (ADR-0037 § Conformance "Inputs", m5), scored in their own row.
+const CASE_DECKS = decks.map(deck => deck.name);
 const LIBS = ['upstream', 'ours'];
 
 // ----------------------------------------------------------------- classification
@@ -155,7 +158,32 @@ function outputIds(record) {
   return ids;
 }
 
-const refusalText = r => `${r.code} at ${[r.api, r.option].filter(Boolean).join('.') || r.message}`;
+const refusalText = r => `${r.code} at ${[r.api, r.option].filter(Boolean).join('.') || r.message}${r.rust ? ` (${r.rust})` : ''}`;
+
+// How upstream treated a case's calls: what it threw, else what it warned, else nothing.
+export function upstreamHandling(slide, write) {
+  if (slide?.refusals.length) return 'throws: ' + slide.refusals[0].message;
+  if (slide?.warnings?.length) return 'warns: ' + slide.warnings[0];
+  if (write) return 'write throws: ' + write.message;
+  return 'accepts';
+}
+
+// A case that expects a refusal passes when ours refused exactly its one call
+// (or, `at: 'write'`, the deck's build) with the expected code, option and Rust code.
+export function expectedRefusal(expect, refusals, write, leftover = []) {
+  const got = expect.at === 'write' ? write : refusals.length === 1 ? refusals[0] : null;
+  const matches = got && got.phase !== 'exception' && got.code === expect.code
+    // The refusal names the option under test or a field inside it (`shadow` covers `shadow.type`).
+    && (expect.option === undefined || [expect.option, expect.option + '.', expect.option + '['].some(o => o === got.option || (o !== expect.option && got.option?.startsWith(o))))
+    && (expect.rust === undefined || got.rust === expect.rust);
+  // The refused call recorded nothing: ours' slide holds nothing the case added (m5 of PR #975).
+  if (matches && expect.at !== 'write' && leftover.length) return `refused as expected, but ours' slide has ${leftover.join(', ')}`;
+  if (matches) return null;
+  const want = refusalText({ code: expect.code, option: expect.option, rust: expect.rust });
+  const actual = expect.at === 'write' ? (write ? refusalText(write) : 'no write refusal')
+    : refusals.length ? refusals.map(refusalText).join('; ') : 'accepted';
+  return `expected refusal ${want}, got ${actual}`;
+}
 
 function scoreModule(name, records, dumps) {
   const [up, ours] = LIBS.map(lib => records[lib]);
@@ -164,7 +192,9 @@ function scoreModule(name, records, dumps) {
   const oursById = new Map(ours.slides.map(s => [String(s.id), s]));
   const upById = new Map(up.slides.map(s => [String(s.id), s]));
   const deckDiff = upDump && oursDump ? compare(upDump.deck, oursDump.deck, 'deck', 'deck') : [];
-  return [...upIds.keys()].map(id => {
+  // Cases run on a deck of their own have no output slide in the module's deck.
+  const isolated = up.slides.filter(s => s.case?.expect && s.index === null).map(s => String(s.id));
+  return [...upIds.keys(), ...isolated].map(id => {
     const origin = id.split('.')[0];
     // The demo's calls as ours saw them: upstream mutates some option objects
     // in place (e.g. the shared heading-table options), which would add keys
@@ -173,24 +203,35 @@ function scoreModule(name, records, dumps) {
     const features = [...new Set([...ours.module_.features, ...recorded.features])].sort();
     const { milestone, because } = classify(features);
     const refusals = oursById.get(origin)?.refusals ?? [];
-    const slide = { module: name, id, milestone, because, features };
+    const about = recorded.case;
+    const slide = { module: name, id, milestone, because, features,
+      ...(about && { case: about.name, expect: about.expect, upstream: upstreamHandling(upById.get(origin), upById.get(origin)?.write ?? up.write) }) };
     const fail = reason => ({ ...slide, pass: false, reason });
     // Presentation-level refusals fail every slide of the module (§ "Matching").
     const phase = p => ours.module_.refusals.find(r => r.phase === p);
     if (phase('setup')) return fail('setup refused: ' + refusalText(phase('setup')));
     if (phase('demo')) return fail('presentation call refused: ' + refusalText(phase('demo')));
     if (phase('exception')) return fail('demo threw: ' + refusalText(phase('exception')));
+    if (about?.expect) {
+      const wrong = expectedRefusal(about.expect, refusals, oursById.get(origin)?.write ?? ours.write, oursById.get(origin)?.leftover);
+      return wrong ? fail(wrong) : { ...slide, pass: true };
+    }
     if (refusals.length) return fail('refused: ' + refusalText(refusals[0]));
     if (ours.write) return fail('write refused: ' + refusalText(ours.write));
-    if (up.module_.refusals.length || up.slides.some(s => s.refusals.length) || !upDump) {
-      return fail('reference failed: ' + refusalText(up.module_.refusals[0] ?? up.slides.find(s => s.refusals.length)?.refusals[0] ?? up.write ?? { code: 'NO_DUMP' }));
+    // A case deck's slides are independent: only the case's own upstream calls count.
+    const upRefused = about ? upById.get(origin)?.refusals[0] : up.slides.find(s => s.refusals.length)?.refusals[0];
+    // A case whose upstream output is defective has no usable reference until a golden dump exists.
+    const defect = about?.defect && `upstream defect, no golden dump: ${about.defect}`;
+    if (defect && !upDump) return fail(defect);
+    if (up.module_.refusals.length || upRefused || up.write || !upDump) {
+      return fail('reference failed: ' + refusalText(up.module_.refusals[0] ?? upRefused ?? up.write ?? { code: 'NO_DUMP' }));
     }
     if (!oursDump || !oursIds.has(id)) return fail('no output slide');
     const differences = [
       ...deckDiff,
       ...compare(upDump.slides[upIds.get(id)], oursDump.slides[oursIds.get(id)], `slides.${id}`, 'slides.*'),
     ];
-    return differences.length ? { ...fail('differs'), differences } : { ...slide, pass: true };
+    return differences.length ? { ...fail(defect || 'differs'), differences } : { ...slide, pass: true };
   });
 }
 
@@ -226,8 +267,14 @@ function declaredKeys() {
 const code = s => '`' + String(s).replaceAll('|', '\\|') + '`';
 const cell = s => String(s).replaceAll('|', '\\|').replaceAll('\n', ' ');
 
-function render(slides, declared) {
+function render(all, declared) {
+  const slides = all.filter(s => MODULES.includes(s.module));
+  const cases = all.filter(s => !MODULES.includes(s.module));
   const m1 = slides.filter(s => s.milestone === 'M1');
+  const m1Cases = cases.filter(s => s.milestone === 'M1');
+  const expected = m1Cases.filter(s => s.expect);
+  const compared = m1Cases.filter(s => !s.expect);
+  const upstreamSays = prefix => expected.filter(s => s.upstream.startsWith(prefix)).length;
   const lines = [
     '# PptxGenJS 4.0.1 compatibility scoreboard (ADR-0037)',
     '',
@@ -239,6 +286,9 @@ function render(slides, declared) {
     '`pptxgenjs-option-contracts.mjs` (`milestones`); the denominator is every slide of every module.',
     '',
     `M1: ${m1.filter(s => s.pass).length} of ${m1.length} M1 slides pass. All slides: ${slides.filter(s => s.pass).length} of ${slides.length} pass.`,
+    '',
+    // Compared cases and expected refusals apart: a refusal passing says nothing about output (m1 of PR #975).
+    `Cases compared with upstream: ${compared.filter(s => s.pass).length} of ${compared.length} M1 cases pass. Cases where ours refuses the call: ${expected.filter(s => s.pass).length} of ${expected.length} refused as expected (upstream accepts ${upstreamSays('accepts')} of them silently). ${cases.length} cases in all; § "Our own cases".`,
     '',
     '## Per module',
     '',
@@ -271,6 +321,41 @@ function render(slides, declared) {
         .map(([line, places]) => `- ${code(line)}` + (places.length > 1 ? ` (${places.length}×)` : '')),
       '',
     ]),
+    '## Our own cases',
+    '',
+    'ADR-0037 § Conformance "Inputs" (m5): `packages/pptx/test/pptxgenjs/cases/index.mjs` generates one case per M1 option of',
+    'the contract, its accepted values at and around each boundary side by side on one slide (one slide per value for',
+    'slide-wide options), and one case per value ours refuses at the call; hand-written cases combine options the demos',
+    'do not. Each deck runs like a demo module, with the M1 setup. A case that expects a refusal passes when ours refuses',
+    'that one call with the expected code and option (nothing is compared); the Upstream column shows what PptxGenJS',
+    '4.0.1 did with the same call.',
+    '',
+    `Expected refusals: ${expected.filter(s => s.pass).length} of ${expected.length} pass. Upstream accepts ${upstreamSays('accepts')} of them silently, warns on ${upstreamSays('warns')}, throws on ${upstreamSays('throws')} and fails to write ${upstreamSays('write throws')}.`,
+    '',
+    '| Deck | Cases | M1 cases | Pass (M1) | Expected refusals (pass) |',
+    '| --- | --- | --- | --- | --- |',
+    ...CASE_DECKS.map(name => {
+      const mine = cases.filter(s => s.module === name);
+      const mineM1 = mine.filter(s => s.milestone === 'M1');
+      const refused = mine.filter(s => s.expect);
+      return `| ${code(name)} | ${mine.length} | ${mineM1.length} | ${mineM1.filter(s => s.pass).length} | ${refused.length} (${refused.filter(s => s.pass).length}) |`;
+    }),
+    '',
+    '### Per case',
+    '',
+    '| Deck | Slide | Case | Milestone | Result | Reason | Upstream |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
+    ...cases.map(s => `| ${code(s.module)} | ${s.id} | ${cell(s.case)} | ${s.milestone ?? '—'} | ${s.pass ? 'pass' : 'fail'} | ${cell(s.pass ? (s.expect ? 'refused as expected' : '') : s.reason + (s.differences ? ` (${s.differences.length} fields)` : ''))} | ${cell(s.upstream.replaceAll(here, '').slice(0, 120))} |`),
+    '',
+    '### Differences of failing M1 cases',
+    '',
+    ...m1Cases.filter(s => s.differences).flatMap(s => [
+      `#### ${s.module} ${s.id}: ${cell(s.case)}`,
+      '',
+      ...Object.entries(Object.groupBy(s.differences, d => d.generic + ': ' + d.text))
+        .map(([line, places]) => `- ${code(line)}` + (places.length > 1 ? ` (${places.length}×)` : '')),
+      '',
+    ]),
     '## Option coverage against `types/index.d.ts`',
     '',
     'Keys PptxGenJS 4.0.1 declares for each API that our contract accepts; the rest is refused with `UNSUPPORTED_OPTION`.',
@@ -288,30 +373,38 @@ function render(slides, declared) {
 
 // ----------------------------------------------------------------- main
 
+// Runs `task` over `items`, at most one per CPU at a time (the case decks add ~90 processes).
+async function limited(items, task) {
+  const queue = [...items];
+  const worker = async () => { while (queue.length) await task(queue.shift()); };
+  await Promise.all(Array.from({ length: Math.min(availableParallelism(), 8) }, worker));
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const keep = args.includes('--keep') ? args[args.indexOf('--keep') + 1] : null;
   const work = keep ?? mkdtempSync(join(tmpdir(), 'pptxgenjs-harness-'));
   mkdirSync(work, { recursive: true });
   try {
-    const jobs = MODULES.flatMap(name => LIBS.map(lib => ({ name, lib, pptx: join(work, `${lib}-${name}.pptx`), json: join(work, `${lib}-${name}.json`) })));
-    await Promise.all(jobs.map(job => run(process.execPath, [join(here, 'run-demo.mjs'), job.lib, job.name, job.pptx, job.json], { maxBuffer: 1 << 26 })));
+    const jobs = [...MODULES, ...CASE_DECKS].flatMap(name => LIBS.map(lib => ({ name, lib, pptx: join(work, `${lib}-${name}.pptx`), json: join(work, `${lib}-${name}.json`) })));
+    await limited(jobs, job => run(process.execPath, [join(here, 'run-demo.mjs'), job.lib, job.name, job.pptx, job.json], { maxBuffer: 1 << 26 }));
     const records = {}, dumps = {};
     for (const job of jobs) {
       (records[job.name] ??= {})[job.lib] = JSON.parse(readFileSync(job.json, 'utf8'));
       (dumps[job.name] ??= {})[job.lib] = null;
     }
     // One python-pptx process per deck, so one unreadable deck fails only its module.
-    await Promise.all(jobs.filter(job => records[job.name][job.lib].write === null).map(async job => {
+    // A deck whose cases all ran on decks of their own has no slide to dump.
+    await limited(jobs.filter(job => records[job.name][job.lib].write === null && records[job.name][job.lib].slides.some(s => s.index !== null)), async job => {
       try {
         const { stdout } = await run(process.env.PYTHON ?? 'python3', ['-I', join(here, 'dump.py'), job.pptx], { maxBuffer: 1 << 28 });
         dumps[job.name][job.lib] = JSON.parse(stdout)[0];
       } catch (error) {
         console.error(`dump.py failed on ${job.lib} ${job.name}: ${error.stderr || error.message}`);
       }
-    }));
+    });
     if (keep) writeFileSync(join(work, 'dumps.json'), JSON.stringify(dumps, null, 1));
-    const slides = MODULES.flatMap(name => scoreModule(name, records[name], dumps[name]));
+    const slides = [...MODULES, ...CASE_DECKS].flatMap(name => scoreModule(name, records[name], dumps[name]));
     const generated = render(slides, declaredKeys());
     let original = null;
     try { original = readFileSync(scoreboardUrl, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -323,8 +416,11 @@ async function main() {
     } else if (original !== generated) {
       writeFileSync(scoreboardUrl, generated);
     }
-    const m1 = slides.filter(s => s.milestone === 'M1');
-    console.log(`M1 ${m1.filter(s => s.pass).length}/${m1.length}, all ${slides.filter(s => s.pass).length}/${slides.length}`);
+    const demo = slides.filter(s => MODULES.includes(s.module));
+    const m1 = demo.filter(s => s.milestone === 'M1');
+    const m1Cases = slides.filter(s => !MODULES.includes(s.module) && s.milestone === 'M1');
+    const share = list => `${list.filter(s => s.pass).length}/${list.length}`;
+    console.log(`M1 ${share(m1)}, all ${share(demo)}, cases compared ${share(m1Cases.filter(s => !s.expect))}, refused ${share(m1Cases.filter(s => s.expect))}`);
   } finally {
     if (!keep) rmSync(work, { recursive: true, force: true });
   }

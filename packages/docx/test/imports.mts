@@ -51,3 +51,10 @@ void new Document({
   footnotes: { 1: { children: [new Paragraph("note")] } },
   endnotes: { 1: { children: [new Paragraph("end")] } },
 });
+
+// du13: Document.load (ADR-0038 §4)
+import { Document as LoadedDocument, Paragraph as LoadedParagraph } from '@ooxml-rs/docx/docxjs';
+const loaded: Promise<LoadedDocument> = LoadedDocument.load(new Uint8Array(), { sections: [{ children: [new LoadedParagraph('x')] }], features: { updateFields: true }, styles: { paragraphStyles: [{ id: 'A', name: 'A' }] } });
+void loaded;
+// @ts-expect-error evenAndOddHeaderAndFooters is not a load option
+LoadedDocument.load(new Uint8Array(), { sections: [], evenAndOddHeaderAndFooters: true });

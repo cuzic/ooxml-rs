@@ -19,7 +19,9 @@ export function convertMillimetersToTwip(millimeters: number): number;
 export type Measure = number | `${number}` | `${number}${'mm' | 'cm' | 'in' | 'pt' | 'pc' | 'pi'}`;
 
 export class DocxJSCompatError extends Error {
-  code: 'UNSUPPORTED_OPTION' | 'INVALID_VALUE' | 'UNKNOWN_NUMBERING' | 'UNKNOWN_FOOTNOTE';
+  code: 'UNSUPPORTED_OPTION' | 'INVALID_VALUE' | 'UNKNOWN_NUMBERING' | 'UNKNOWN_FOOTNOTE'
+    // Document.load (ADR-0038 §4)
+    | 'TRACK_CHANGES_ON' | 'DOCUMENT_PROTECTED' | 'STALE_FIELDS' | 'STYLE_EXISTS' | 'UNKNOWN_STYLE' | 'STYLE_AMBIGUOUS' | 'DUPLICATE_STYLE_NAME';
   api: string;
   option: string;
   value: unknown;
@@ -174,7 +176,18 @@ export interface IDocumentOptions {
   description?: string;
   lastModifiedBy?: string;
 }
-export class Document { private readonly _brandDocument: never; constructor(options: IDocumentOptions); }
+/** The options `Document.load` takes (ADR-0038 §4); any other is refused (UNSUPPORTED_OPTION). */
+export type ILoadOptions = Omit<IDocumentOptions, 'evenAndOddHeaderAndFooters' | 'styles'> & { styles?: Pick<IStylesOptions, 'paragraphStyles' | 'characterStyles'> };
+export class Document {
+  private readonly _brandDocument: never;
+  constructor(options: IDocumentOptions);
+  /**
+   * Extension: appends `options.sections` to an existing document. The base's own content is kept byte for byte outside
+   * the section break, the registries and the appended content; a write gate of the base rejects with TRACK_CHANGES_ON,
+   * DOCUMENT_PROTECTED or STALE_FIELDS (unless `features.updateFields`).
+   */
+  static load(bytes: Uint8Array | ArrayBuffer, options: ILoadOptions): Promise<Document>;
+}
 
 /**
  * `prettify` and `overrides` are outside the contract. Only the values upstream treats as not set are

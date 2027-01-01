@@ -2425,6 +2425,13 @@
             "null"
           ]
         },
+        "builtin": {
+          "description": "ADR-0038 §4 (`Document.load`): a Word built-in style the base lacks, added under its built-in name.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "id": {
           "type": "string"
         },
