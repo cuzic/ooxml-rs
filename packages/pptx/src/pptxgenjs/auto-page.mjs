@@ -151,8 +151,12 @@ export function tablePages(rows, input, size) {
   const headers = o.autoPageRepeatHeader ? table.rows.slice(0, count) : [];
   // src/gen-objects.ts:833-835,982: every page is its own addTable, so a
   // page without links gets the default black even when the table has links.
-  const linkless = page => !page.some(({ cells }) => cells.some(({ paragraphs }) =>
-    paragraphs.some(({ runs }) => runs.some(run => run.link))));
+  // Upstream finds `hyperlink` in the page rows' JSON: a run link, or the
+  // cell options every fragment (padding included) keeps, so count both.
+  const origin = new Map(table.rows.map((row, r) => [row, rows[r]]));
+  const linkless = page => !page.some(row => row.cells.some(({ paragraphs }) =>
+    paragraphs.some(({ runs }) => runs.some(run => run.link)))
+    || origin.get(row).some(cell => cell?.options?.hyperlink !== undefined));
   const black = page => page.map(row => ({ cells: row.cells.map(cell => ({ ...cell,
     paragraphs: cell.paragraphs.map(p => ({ ...p, runs: p.runs.map(run => ({ ...run, color: run.color ?? { rgb: '000000' } })) })) })) }));
   const pages = [];
@@ -176,9 +180,9 @@ export function tablePages(rows, input, size) {
       }, size);
       part.rows = linkless(page) ? black(page) : page;
     }
-    // Upstream throws on an empty first page (src/gen-objects.ts:746-749:
+    // Upstream throws on a page without rows (src/gen-objects.ts:746-749,982:
     // addTable([]) is "Array expected!"), so refuse it.
-    check(part || pages.length, api, 'autoPage', true);
+    check(part, api, 'autoPage', true);
     bytes += new TextEncoder().encode(JSON.stringify(part)).length;
     check(bytes <= 16 * 1024 * 1024, api, 'autoPage', true);
     pages.push(part);
@@ -217,7 +221,11 @@ export function tablePages(rows, input, size) {
     const taken = row.map(() => 0);
     let lo = row.map(() => START);
     let added = row.map(() => 0);
-    const fragment = hi => ({ cells: normalized.cells.map((cell, i) => slice(cell, trace[r][i], lo[i], hi[i])) });
+    const fragment = hi => {
+      const part = { cells: normalized.cells.map((cell, i) => slice(cell, trace[r][i], lo[i], hi[i])) };
+      origin.set(part, source);
+      return part;
+    };
     // src/gen-tables.ts:408-491. Stop immediately after the final
     // available line, even mid-cycle. Only the last column charges height.
     const remaining = () => estimated.reduce((sum, list, i) => sum + list.length - taken[i], 0);

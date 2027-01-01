@@ -2884,3 +2884,34 @@ test('autoPage slides join the section a plain addSlide would, or refuse before 
   assert.deepEqual(taken.calls.map(c => c.base), [[1, 2, 3], [1, 2, 3]]);
   assert.deepEqual([...bytes], [1, 2, 3]);
 });
+
+// PR #948 round 2 M1: any page without rows is refused, as upstream's
+// addTable([]) throws (src/gen-objects.ts:746-749,982). An oversized first
+// word estimates a line without words (src/gen-tables.ts:146-151), which
+// alone fills a one-line page and leaves it empty.
+test('autoPage refuses an empty middle page before recording', async () => {
+  const bytes = Uint8Array.of(1, 2, 3);
+  const { pres, plan, calls } = await loaded(deckInfo(), bytes);
+  const slide = pres.addSlide();
+  assert.throws(() => slide.addTable([['A'], ['B'], ['C'], ['dddddddddd']],
+    { ...pageOpts, colW: [0.5], autoPageSlideStartY: 0.85 }), refusal('INVALID_VALUE', 'slide.addTable', 'autoPage'));
+  assert.equal(calls.length, 0);
+  assert.deepEqual((await plan()).slides.map(s => s.objects), [[]]);
+  assert.deepEqual(calls[0].base, [1, 2, 3]);
+  assert.deepEqual([...bytes], [1, 2, 3]);
+});
+
+// PR #948 round 2 m1: upstream finds `hyperlink` in the cell options a
+// padded fragment keeps (src/gen-objects.ts:833), so that page gets no black.
+test('autoPage counts the cell link of a padded cell as a link on its page', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([
+    [{ text: 'L', options: { hyperlink: { url: 'https://example.com' } } }, 'a\nb\nc\nd\ne'],
+  ], { ...pageOpts, colW: [1, 1] });
+  const { slides } = await plan();
+  const cells = slides.map(s => s.objects[0].rows[0].cells.map(c => c.paragraphs.flatMap(p => p.runs.map(r => [r.text, r.color?.rgb]))));
+  assert.deepEqual(cells, [
+    [[['L', undefined]], [['a', undefined], ['b', undefined], ['c', undefined]]],
+    [[], [['d', undefined], ['e', undefined]]],
+  ]);
+});

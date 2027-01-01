@@ -1719,10 +1719,11 @@ page therefore plans exactly like the same call without `autoPage`, and
 the model tests pin that. Each page's frame, grid and row heights go
 through the ordinary table normalization with the page's spans.
 As upstream builds each page as its own table, the default black is
-decided per page (src/gen-objects.ts:833-835,982): a page without a
-linked run gets it even when another page has links. Upstream looks for
-`hyperlink` in the page's cell options as well; here only effective run
-links count, as in the ordinary table.
+decided per page (src/gen-objects.ts:833-835,982): a page without links
+gets it even when another page has links. As upstream finds `hyperlink`
+in the page rows' JSON, a page counts as linked when one of its runs has
+a link or one of its source cells has `options.hyperlink`, including a
+cell that is only padding on that page.
 Added slides join the section a plain `addSlide()` would. If that needs
 a `Default-N` section whose name the loaded deck already uses, the call
 is refused as `slide.addTable` `INVALID_VALUE` (`sectionTitle`) before
@@ -1755,8 +1756,10 @@ Refused here (`INVALID_VALUE` unless noted; nothing is recorded):
   each page.
 - two inputs on which upstream v4.0.1 throws: a row that rowspans cover
   entirely, `[]` (path `rows[N]`; upstream hits an undefined `srcCell`,
-  src/gen-tables.ts:412,470), and a first row whose first line does not
-  fit on the first page (option `autoPage`; upstream then calls
-  `addTable([])`, which throws `Array expected!`,
-  src/gen-objects.ts:746-749). Without `autoPage` both stay ordinary
-  tables.
+  src/gen-tables.ts:412,470), and a split that leaves any page without
+  rows (option `autoPage`; upstream then calls `addTable([])`, which
+  throws `Array expected!`, src/gen-objects.ts:746-749,982). That
+  happens on the first page when its first line does not fit, and on a
+  later page when the only line that fits is one without words (an
+  oversized first word, src/gen-tables.ts:146-151). Without `autoPage`
+  these stay ordinary tables.
