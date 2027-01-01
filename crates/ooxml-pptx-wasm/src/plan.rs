@@ -685,6 +685,18 @@ pub struct Run {
     pub color: Option<Color>,
     pub font: Option<String>,
     pub link: Option<Link>,
+    pub strike: Option<Token<dml::TextStrikeValues>>,
+    /// Thousandths of a percent of the font size (`a:rPr@baseline`).
+    pub baseline: Option<Number<{-400_000}, 400_000>>,
+    /// Hundredths of a point (`a:rPr@spc`).
+    pub spc: Option<Number<{-400_000}, 400_000>>,
+    pub kern: Option<Number<0, 400_000>>,
+    pub highlight: Option<Color>,
+    #[serde(rename = "uFill")]
+    pub u_fill: Option<Color>,
+    /// An `a:br` before the run. An empty unlinked run with a break writes only the break.
+    #[serde(rename = "breakBefore")]
+    pub break_before: Option<bool>,
 }
 
 /// Rows contain only span origins. Covered positions are implicit.

@@ -30,7 +30,7 @@ export interface ShapeOptions {
   w?: Coordinate;
   h?: Coordinate;
   objectName?: string;
-  fill?: { color: string; transparency?: number };
+  fill?: string | { color: string; transparency?: number };
   line?: { color?: string; width?: number; dashType?: LineDashType; beginArrowType?: LineArrowType; endArrowType?: LineArrowType };
   hyperlink?: HyperlinkOptions;
   rectRadius?: number;
@@ -71,15 +71,24 @@ interface Style {
   fontFace?: string;
   bold?: boolean;
   italic?: boolean;
-  underline?: boolean | { style: string };
+  underline?: boolean | { style: string; color?: string };
   color?: string;
   transparency?: number;
   align?: 'left' | 'center' | 'right' | 'justify';
+}
+/** Run character options (addText shape and run level, not table cells). */
+interface RunStyle {
+  strike?: boolean | 'sngStrike' | 'dblStrike';
+  highlight?: string;
+  charSpacing?: number;
+  subscript?: boolean;
+  superscript?: boolean;
 }
 export interface BulletOptions {
   type?: string;
   style?: string;
   startAt?: number | `${number}`;
+  numberStartAt?: number | `${number}`;
   code?: string;
   characterCode?: string;
   indent?: number | `${number}`;
@@ -97,7 +106,7 @@ interface Paragraph {
   tabStops?: TabStopOptions[];
   indentLevel?: number | `${number}`;
 }
-export interface TextOptions extends ShapeOptions, Style, Paragraph {
+export interface TextOptions extends ShapeOptions, Style, RunStyle, Paragraph {
   shape?: string;
   valign?: 'top' | 'middle' | 'bottom';
   margin?: number | number[];
@@ -108,7 +117,7 @@ export interface TextOptions extends ShapeOptions, Style, Paragraph {
 }
 export interface TextRun {
   text: string | number;
-  options?: Style & Paragraph & { breakLine?: boolean; hyperlink?: HyperlinkOptions };
+  options?: Style & RunStyle & Paragraph & { breakLine?: boolean; softBreakBefore?: boolean; hyperlink?: HyperlinkOptions };
 }
 // Readonly: the slide getters return these deeply frozen, unlike upstream's
 // mutable objects (upstream serializes the getter object itself; this API

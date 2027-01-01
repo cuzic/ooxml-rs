@@ -7,7 +7,7 @@ Each vendored demo module (`packages/pptx/test/pptxgenjs/upstream/`) runs on Ppt
 refused nothing and the dumps are equal. A slide is M1 when every API and option it used is M1 in
 `pptxgenjs-option-contracts.mjs` (`milestones`); the denominator is every slide of every module.
 
-M1: 0 of 4 M1 slides pass. All slides: 0 of 81 pass.
+M1: 0 of 6 M1 slides pass. All slides: 0 of 81 pass.
 
 ## Per module
 
@@ -15,7 +15,7 @@ The rendering comparison (ADR-0037 criterion 6) has not run yet: no rendering jo
 
 | Module | Slides | M1 slides | Semantic pass (all) | Semantic pass (M1) | Rendering |
 | --- | --- | --- | --- | --- | --- |
-| `demo_text` | 6 | 2 | 0 | 0 | not run |
+| `demo_text` | 6 | 4 | 0 | 0 | not run |
 | `demo_shape` | 2 | 0 | 0 | 0 | not run |
 | `demo_image` | 5 | 2 | 0 | 0 | not run |
 | `demo_master` | 6 | 0 | 0 | 0 | not run |
@@ -30,9 +30,9 @@ Milestone `—` means the slide uses something outside the contract (listed).
 
 | Module | Slide | Milestone | Semantic | Reason | Not M1 |
 | --- | --- | --- | --- | --- | --- |
-| `demo_text` | 1 | — | fail | refused: UNSUPPORTED_API at slide.bkgd | `runOptions.charSpacing`, `runOptions.subscript`, `runOptions.superscript`, `slide.addText.isTextBox`, `slide.bkgd`, `slide.color` |
-| `demo_text` | 2 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.text[5].options.strike | `runOptions.highlight`, `runOptions.strike`, `underline.color` |
-| `demo_text` | 3 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.bullet.numberStartAt | `bullet.numberStartAt`, `runOptions.softBreakBefore` |
+| `demo_text` | 1 | — | fail | refused: UNSUPPORTED_API at slide.bkgd | `slide.addText.isTextBox`, `slide.bkgd`, `slide.color` |
+| `demo_text` | 2 | M1 | fail | differs (155 fields) |  |
+| `demo_text` | 3 | M1 | fail | differs (120 fields) |  |
 | `demo_text` | 4 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.outline | `slide.addText.glow`, `slide.addText.outline` |
 | `demo_text` | 5 | M1 | fail | differs (84 fields) |  |
 | `demo_text` | 6 | M1 | fail | differs (77 fields) |  |
@@ -114,6 +114,77 @@ Milestone `—` means the slide uses something outside the contract (listed).
 
 ## Differences of failing M1 slides
 
+### demo_text 2
+
+- `deck.core.lastModifiedBy: "Brent Ely" != ""`
+- `slides.*.shapes.*.rows.*.cells.*.borders.l.w: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.l.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.l.cmpd: "sng" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.r.w: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.r.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.r.cmpd: "sng" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.t.w: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.t.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.t.cmpd: "sng" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.cmpd: "sng" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.dash: "solid" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.head: {"type":"none","w":"med","len":"med"} != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.tail: {"type":"none","w":"med","len":"med"} != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.marL: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.indent: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.bullet: {"type":"none"} != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara: {"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (2×)
+- `slides.*.shapes.*.line: {"fill":{"type":"default"},"w":null,"cap":null,"cmpd":null,"dash":null,"head":null,"tail":null} != null` (8×)
+- `slides.*.shapes.*.paragraphs.*.marL: 0 != null` (21×)
+- `slides.*.shapes.*.paragraphs.*.indent: 0 != null` (21×)
+- `slides.*.shapes.*.paragraphs.*.bullet: {"type":"none"} != null` (21×)
+- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":null,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (8×)
+- `slides.*.shapes.*.paragraphs.*.runs.*.font.eastAsian: "Courier New" != null` (3×)
+- `slides.*.shapes.*.paragraphs.*.runs.*.font.cs: "Courier New" != null` (3×)
+- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":3600,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (9×)
+- `slides.*.shapes.*.paragraphs.*.runs.*.font.eastAsian: "Arial" != null` (8×)
+- `slides.*.shapes.*.paragraphs.*.runs.*.font.cs: "Arial" != null` (8×)
+- `slides.*.shapes.*.paragraphs.*.runs.*.font.eastAsian: "Verdana" != null`
+- `slides.*.shapes.*.paragraphs.*.runs.*.font.cs: "Verdana" != null`
+- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":1600,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (4×)
+- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":2400,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (2×)
+
+### demo_text 3
+
+- `deck.core.lastModifiedBy: "Brent Ely" != ""`
+- `slides.*.shapes.*.rows.*.cells.*.borders.l.w: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.l.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.l.cmpd: "sng" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.r.w: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.r.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.r.cmpd: "sng" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.t.w: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.t.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.t.cmpd: "sng" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.cap: "flat" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.cmpd: "sng" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.dash: "solid" != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.head: {"type":"none","w":"med","len":"med"} != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.borders.b.tail: {"type":"none","w":"med","len":"med"} != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.marL: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.indent: 0 != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.bullet: {"type":"none"} != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara: {"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (2×)
+- `slides.*.shapes.*.line: {"fill":{"type":"default"},"w":null,"cap":null,"cmpd":null,"dash":null,"head":null,"tail":null} != null` (14×)
+- `slides.*.shapes.*.paragraphs.*.marL: 0 != null` (7×)
+- `slides.*.shapes.*.paragraphs.*.indent: 0 != null` (7×)
+- `slides.*.shapes.*.paragraphs.*.bullet: {"type":"none"} != null` (7×)
+- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":null,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (15×)
+- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":3200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (4×)
+- `slides.*.shapes.*.paragraphs.*.runs.*.font.eastAsian: "Arial" != null` (7×)
+- `slides.*.shapes.*.paragraphs.*.runs.*.font.cs: "Arial" != null` (7×)
+- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (2×)
+- `slides.*.shapes.*.paragraphs.*.runs.*.font.eastAsian: "Courier New" != null` (2×)
+- `slides.*.shapes.*.paragraphs.*.runs.*.font.cs: "Courier New" != null` (2×)
+- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":1600,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (5×)
+- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":1800,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (4×)
+
 ### demo_text 5
 
 - `deck.core.lastModifiedBy: "Brent Ely" != ""`
@@ -134,13 +205,13 @@ Milestone `—` means the slide uses something outside the contract (listed).
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.marL: 0 != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.indent: 0 != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.bullet: {"type":"none"} != null` (2×)
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara: {"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"color":null,"highlight":null,"font":null,"link":null} != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara: {"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (2×)
 - `slides.*.shapes.*.line: {"fill":{"type":"default"},"w":null,"cap":null,"cmpd":null,"dash":null,"head":null,"tail":null} != null` (7×)
 - `slides.*.shapes.*.paragraphs.*.marL: 0 != null` (10×)
 - `slides.*.shapes.*.paragraphs.*.indent: 0 != null` (10×)
 - `slides.*.shapes.*.paragraphs.*.bullet: {"type":"none"} != null` (10×)
-- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"color":null,"highlight":null,"font":null,"link":null} != null` (7×)
-- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":null,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"color":null,"highlight":null,"font":null,"link":null} != null` (3×)
+- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (7×)
+- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":null,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (3×)
 
 ### demo_text 6
 
@@ -162,12 +233,12 @@ Milestone `—` means the slide uses something outside the contract (listed).
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.marL: 0 != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.indent: 0 != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.bullet: {"type":"none"} != null` (2×)
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara: {"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"color":null,"highlight":null,"font":null,"link":null} != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara: {"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (2×)
 - `slides.*.shapes.*.line: {"fill":{"type":"default"},"w":null,"cap":null,"cmpd":null,"dash":null,"head":null,"tail":null} != null` (8×)
 - `slides.*.shapes.*.paragraphs.*.marL: 0 != null` (8×)
 - `slides.*.shapes.*.paragraphs.*.indent: 0 != null` (8×)
 - `slides.*.shapes.*.paragraphs.*.bullet: {"type":"none"} != null` (8×)
-- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":null,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"color":null,"highlight":null,"font":null,"link":null} != null` (8×)
+- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":null,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (8×)
 
 ### demo_image 4
 
@@ -189,21 +260,21 @@ Milestone `—` means the slide uses something outside the contract (listed).
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.marL: 0 != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.indent: 0 != null` (2×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.bullet: {"type":"none"} != null` (2×)
-- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara: {"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"color":null,"highlight":null,"font":null,"link":null} != null` (2×)
+- `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara: {"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (2×)
 - `slides.*.shapes.*.line: {"fill":{"type":"default"},"w":null,"cap":null,"cmpd":null,"dash":null,"head":null,"tail":null} != null` (3×)
 - `slides.*.shapes.*.paragraphs.*.marL: 0 != null` (3×)
 - `slides.*.shapes.*.paragraphs.*.indent: 0 != null` (3×)
 - `slides.*.shapes.*.paragraphs.*.bullet: {"type":"none"} != null` (3×)
 - `slides.*.shapes.*.paragraphs.*.runs.*.font.eastAsian: "Segoe UI" != null` (3×)
 - `slides.*.shapes.*.paragraphs.*.runs.*.font.cs: "Segoe UI" != null` (3×)
-- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":1800,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"color":null,"highlight":null,"font":null,"link":null} != null` (3×)
+- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":1800,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null` (3×)
 - `slides.*.shapes.*.name: "Slide Number Placeholder 0" != "Slide Number Placeholder 8"`
 - `slides.*.shapes.*.placeholder.layoutName: "Slide Number Placeholder 0" != "Slide Number Placeholder 3"`
 - `slides.*.shapes.*.geometry: {"preset":"rect","adj":null} != null`
-- `slides.*.shapes.*.listStyle: [{"level":"lvl1pPr","align":null,"marL":null,"indent":null,"rtl":null,"defRPr":{"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"color":{"srgb":"0088CC","alpha":null,"mods":null},"highlight":null,"font":null,"link":null}}] != null`
+- `slides.*.shapes.*.listStyle: [{"level":"lvl1pPr","align":null,"marL":null,"indent":null,"rtl":null,"defRPr":{"sz":1200,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":{"srgb":"0088CC","alpha":null,"mods":null},"uFill":null,"highlight":null,"font":null,"link":null}}] != null`
 - `slides.*.shapes.*.paragraphs.*.runs.*.sz: null != 1200`
 - `slides.*.shapes.*.paragraphs.*.runs.*.color: null != {"srgb":"0088CC","alpha":null,"mods":null}`
-- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":null,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"color":null,"highlight":null,"font":null,"link":null} != null`
+- `slides.*.shapes.*.paragraphs.*.endPara: {"sz":null,"b":null,"i":null,"u":null,"strike":null,"baseline":null,"cap":null,"spc":null,"kern":null,"color":null,"uFill":null,"highlight":null,"font":null,"link":null} != null`
 
 ## Option coverage against `types/index.d.ts`
 
@@ -211,7 +282,7 @@ Keys PptxGenJS 4.0.1 declares for each API that our contract accepts; the rest i
 
 | Contract | Declaration | Accepted | Declared keys not accepted |
 | --- | --- | --- | --- |
-| `slide.addText` | `TextPropsOptions` | 34 of 58 | `path`, `data`, `breakLine`, `highlight`, `lang`, `softBreakBefore`, `textDirection`, `baseline`, `charSpacing`, `glow`, `isTextBox`, `outline`, `rtlMode`, `strike`, `subscript`, `superscript`, `vert`, `autoFit`, `shrinkText`, `inset`, `lineDash`, `lineHead`, `lineSize`, `lineTail` |
+| `slide.addText` | `TextPropsOptions` | 39 of 58 | `path`, `data`, `breakLine`, `lang`, `softBreakBefore`, `textDirection`, `baseline`, `glow`, `isTextBox`, `outline`, `rtlMode`, `vert`, `autoFit`, `shrinkText`, `inset`, `lineDash`, `lineHead`, `lineSize`, `lineTail` |
 | `slide.addShape` | `ShapeProps` | 13 of 22 | `align`, `angleRange`, `arcThicknessRatio`, `points`, `lineSize`, `lineDash`, `lineHead`, `lineTail`, `shapeName` |
 | `slide.addImage` | `ImageProps` | 16 of 17 | `placeholder` |
 | `slide.addTable` | `TableProps` | 23 of 34 | `breakLine`, `bullet`, `highlight`, `lang`, `softBreakBefore`, `tabStops`, `textDirection`, `transparency`, `objectName`, `verbose`, `newSlideStartY` |
