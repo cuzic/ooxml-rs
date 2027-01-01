@@ -198,7 +198,7 @@ impl Document {
         if anchor.story != StoryIndex::MAIN || path.len() != 1 {
             return Err(Error::UnsupportedContext { ancestor: "outside the main body" });
         }
-        self.check_structure_neighbour(anchor)?;
+        self.check_boundary_neighbour(anchor, after)?;
         // M1 (PR #814): after a paragraph holding the final sectPr the TOC would fall outside every section.
         let data = &self.stories[0].index;
         if after && anchor.index + 1 == data.paragraphs.len()

@@ -1160,8 +1160,10 @@ existing restrictions on formatting a base with several sections or no trailing 
     written by this unit).
   - A page field in a paragraph that also has a hyperlink, `pageRef` or `seq` is refused: the anchor is
     found by run index, and those items are added later. An image or bookmark shares the paragraph with it
-    (m2). A page field directly before or after a TOC is refused by ooxml-docx (`InsideField`), as `seq` is
-    (m1; test `a_page_field_next_to_a_toc_is_refused`).
+    (m2). A page field directly before or after a TOC was refused (`InsideField`, m1 of PR #937); #1017 fixed
+    that: the TOC gate now refuses only a boundary inside a field (the paragraph after the boundary starts in one), so a
+    neighbour holding a whole field (`page`, `pageRef`, in a paragraph or a cell) is fine
+    (tests `a_page_field_next_to_a_toc_is_written`, `field_right_after_a_toc_builds`).
   - Columns that the plan cannot hold are refused when the option is built (m1 of PR #937): `count`
     outside 1 to 65535, an unequal-width `count` with a different number of `Column` children, more than
     45 widths, and `pageNumbers.start` outside 0 to 4294967295. Upstream writes all of these.

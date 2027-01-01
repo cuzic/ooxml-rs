@@ -167,6 +167,27 @@ fn gates_and_context() {
     }
 }
 
+/// #1017: a whole field in the neighbour is no reason to refuse; a boundary inside a field still is.
+#[test]
+fn neighbour_with_a_whole_field_is_fine_but_not_a_boundary_inside_one() {
+    let s = spec(TocContent::Empty);
+    let whole = "<w:p><w:r><w:fldChar w:fldCharType='begin'/><w:instrText> PAGE </w:instrText><w:fldChar w:fldCharType='separate'/><w:t>1</w:t><w:fldChar w:fldCharType='end'/></w:r></w:p>";
+    for place in [false, true] {
+        let mut doc = Document::from_bytes(common::docx(whole, None, None)).unwrap();
+        let p = doc.paragraph(0).unwrap().para_ref();
+        doc.insert_table_of_contents(if place { Place::After(p) } else { Place::Before(p) }, &s).unwrap();
+    }
+    let open = "<w:p><w:r><w:fldChar w:fldCharType='begin'/><w:instrText>PAGE</w:instrText></w:r></w:p><w:p><w:r><w:fldChar w:fldCharType='end'/></w:r></w:p>";
+    for (index, place) in [(1, false), (0, true)] {
+        let bytes = common::docx(open, None, None);
+        let mut doc = Document::from_bytes(bytes.clone()).unwrap();
+        let p = doc.paragraph(index).unwrap().para_ref();
+        let place = if place { Place::After(p) } else { Place::Before(p) };
+        assert_matches!(doc.insert_table_of_contents(place, &s).unwrap_err(), Error::InsideField);
+        assert_eq!(doc.to_bytes().unwrap(), bytes);
+    }
+}
+
 #[test]
 fn after_final_section_paragraph_is_refused() {
     // M1 (PR #814): the last paragraph holds the final sectPr, so After(last) would leave the TOC outside every section.
