@@ -252,19 +252,25 @@ export function textRun(input) {
   // run.ts:206 (`children`) and 247 (`else if`): `children` wins over `text`
   if (o.children) {
     check(Array.isArray(o.children), api, 'children', o.children);
+    // B: upstream writes the strings and tabs of `children` into one w:r; a plan run keeps a tab as "\t" in its text
+    let pending = '';
+    const flush = () => { if (pending !== '') inlines.push(run(pending)); pending = ''; };
     for (const [i, child] of o.children.entries()) {
       if (typeof child === 'string') {
         // run.ts:129-154 and 206-247: only `children` recognize these strings; the field takes the run's rPr
         const field = PAGE_FIELDS.get(child);
         if (child === 'SECTION') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children[' + i + ']', child);
-        if (field) inlines.push({ kind: 'field', field, ...(Object.keys(rPr).length ? { rPr } : {}) });
-        else if (child !== '') inlines.push(run(child));
+        if (field) {
+          flush();
+          inlines.push({ kind: 'field', field, ...(Object.keys(rPr).length ? { rPr } : {}) });
+        } else pending += child;
       } else if (records.get(child)?.kind === 'tab') {
-        inlines.push({ kind: 'tab' });
+        pending += '\t';
       } else {
         throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children[' + i + ']', child);
       }
     }
+    flush();
   } else if (o.text !== undefined) {
     check(typeof o.text === 'string', api, 'text', o.text);
     if (o.text !== '') inlines.push(run(o.text)); // a plan run cannot be empty (du1 known difference)
