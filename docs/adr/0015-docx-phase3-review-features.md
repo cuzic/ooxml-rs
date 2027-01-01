@@ -426,6 +426,15 @@ any properties. Caller formatting, tabs and breaks follow the rules of `insert_p
 Only the string APIs supply the note text style and leading space. Both forms share the
 body anchor checks, id allocation and atomic registry transaction described above.
 
+#### Post-acceptance note — batch notes（#942, ADR-0038 du11）
+
+`Document::add_notes_at(&[NoteItem { at, endnote, blocks }])` returns `Result<Vec<NoteId>, Box<NoteBatchError>>`
+(`add_notes` drops the item index). It writes the notes and references of all items with one id scan per
+kind and one re-index, so N notes cost O(N) plus the per-item structure check. Ids follow item order; the
+bytes and the refusals are those of the one-by-one calls (which are a batch of one), and `Err` writes nothing.
+Positions refer to the document before the batch: several `EndOf` in one paragraph keep item order, and
+`After` must name distinct runs per paragraph (else `InvalidValue`, `what: "note position"`).
+
 ### 5. Tracked changes (generation)
 
 #### 5.1 Mode
