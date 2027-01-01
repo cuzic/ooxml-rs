@@ -527,7 +527,23 @@ const handWritten = {
   ],
 };
 
-const all = [...generated(), ...presDecks(), sections, sectionless, handWritten];
+// #990: without w and colW, the default table width needs the layout's _sizeW
+// (src/gen-objects.ts:903). LAYOUT_WIDE (the setup's) assigned by name has none, so
+// upstream writes a 0 EMU frame over 914,400 EMU columns; a defineLayout layout
+// has one (src/pptxgen.ts:731), so the width is the slide less the margins.
+const twoCells = [[{ text: 'a', options: {} }, { text: 'no w or colW', options: {} }]];
+const tableDefaultWidth = [
+  { name: 'case_table_width_named', cases: [{ name: 'addTable without w or colW on LAYOUT_WIDE (0 EMU frame)', option: 'slide.addTable.colW',
+    run: pres => pres.addSlide().addTable(twoCells, { x: 0.5, y: 0.5 }) }] },
+  { name: 'case_table_width_defined', cases: [{ name: 'addTable without w or colW on a defineLayout layout', option: 'slide.addTable.colW',
+    run: pres => {
+      pres.defineLayout({ name: 'CASE', width: 13.333, height: 7.5 });
+      pres.layout = 'CASE';
+      pres.addSlide().addTable(twoCells, { x: 0.5, y: 0.5 });
+    } }] },
+];
+
+const all = [...generated(), ...presDecks(), sections, sectionless, handWritten, ...tableDefaultWidth];
 all.find(deck => deck.name === 'case_hyperlink').cases.push(...atWrite);
 export const decks = all;
 

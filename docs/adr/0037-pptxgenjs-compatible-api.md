@@ -2144,3 +2144,46 @@ those modules failed as "setup refused". Sources are PptxGenJS v4.0.1 (`src/…`
   slides before them because 8.x is refused.
 - **Result** (2027-01-01): `demo_master` 3 of 6, `demo_table` 16 of 39; M1 10 of 10, all slides 29 of
   81; M1 cases compared 343 of 354, expected refusals 489 of 489 (with `fill.type` above merged).
+
+### #990: default table width on named layouts (post-acceptance note, 2027-01-01)
+
+- **Correction of "M1 unit 11 follow-up for criterion 2".** Its sentence "On LAYOUT_WIDE two cells get
+  5,486,400 EMU each in a 10,972,800 EMU frame" does not match PptxGenJS 4.0.1. Without `w` and `colW`
+  upstream stores `Math.floor(presLayout._sizeW / EMU - margins)` (`src/gen-objects.ts:903`), and only
+  the constructor's default layout (`src/pptxgen.ts:334-340`) and `defineLayout` (`:731`) carry `_sizeW`.
+  Assigning a built-in name (`pres.layout = …`, `:119-128`) selects a `LAYOUTS` entry without it
+  (`:315-325`), so the stored width is `NaN`. The writer turns it into a 0 EMU frame
+  (`getSmartParseNumber` falls through to `return 0`, `src/gen-utils.ts:41`; `src/gen-xml.ts:138,180`)
+  and, the width being falsy, 914,400 EMU per column (`src/gen-xml.ts:203-207`). Checked by running
+  `pptxgenjs@4.0.1`: `LAYOUT_16x9`, `LAYOUT_16x10`, `LAYOUT_4x3` and `LAYOUT_WIDE` assigned by name all
+  write `cx="0"` with two `gridCol w="914400"`; no assignment writes 8,229,600 (2 × 4,114,800); a
+  `defineLayout` of 13.333 × 7.5 in, also one that reuses the name `LAYOUT_WIDE`, writes 10,972,800
+  (2 × 5,486,400). Cell content is unaffected. The margin rule of the follow-up holds for the default
+  layout and `defineLayout` only.
+- **How the output is drawn** (inferred, not checked in PowerPoint): ECMA-376 gives a table's column
+  widths in `a:gridCol/@w` (`CT_TableCol`) and the frame size in `p:xfrm`; PowerPoint lays the table
+  out from the grid and row heights and resizes the frame to them, which is why python-pptx rewrites the
+  frame width to the column total when a column width changes (`pptx/table.py`, `_Column.width` and
+  `notify_width_changed`). python-pptx 1.0.2 reads the upstream file as a frame of width 0 over two
+  914,400 EMU columns with the cell text intact. So upstream's table is expected to show two one-inch
+  columns, not a slide-wide table: the two outputs draw differently, and a known difference is not
+  possible.
+- **Decision** (recommended option, owner absent): match upstream. On a layout assigned by built-in
+  name, `addTable` without `w` and `colW` records a 0 EMU frame over 914,400 EMU columns
+  (`normalize.mjs` `tableGrid`; `index.mjs` marks the slide's size as named, and the default layout is
+  now a copy so it stays unnamed). The Rust plan application creates the table with at least 1 EMU per
+  column and then restores the planned frame, so a 0 EMU frame is written (`deck.rs` `Table::apply`).
+  With `autoPage` on such a layout upstream sizes the columns from `x` and the margins instead
+  (`src/gen-tables.ts:275,293`; 457,200 EMU each for `x: 0.5`); ours refuses that call with
+  `UNSUPPORTED_OPTION` (`autoPage`) before recording. An explicit `w`, `colW`, the default layout and
+  `defineLayout` layouts are unchanged.
+- **Exception to the one-EMU-per-column refusal** (M1 unit 11, "the facade rejects … a resolved frame
+  width below one EMU per column"): the named-layout case above now records a 0 EMU frame, since the
+  plan application no longer passes the frame to `add_table`. Two inputs for which upstream writes the
+  same shape (a 0 EMU frame over 914,400 EMU columns, `src/gen-xml.ts:180,203-207`) are still refused
+  with `INVALID_VALUE` (`w`): `w: 0` on a layout assigned by name (`src/gen-objects.ts:900-904` treats a
+  falsy `w` as omitted), and omitted `w` and `colW` on a `defineLayout` layout at most 1 inch wide
+  (`Math.floor` of the width less the margins is 0). Follow-up: accept both as upstream does.
+- **Cases**: `case_table_width_named` (LAYOUT_WIDE, the setup's) and `case_table_width_defined`
+  (`defineLayout`) compare both behaviours with upstream; both pass. Result: M1 10 of 10, all slides
+  29 of 81; M1 cases compared 345 of 356, expected refusals 489 of 489.
