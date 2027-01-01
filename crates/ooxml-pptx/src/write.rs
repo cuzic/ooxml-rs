@@ -770,6 +770,27 @@ impl ShapeMut<'_> {
         Ok(TextBodyMut { doc: self.doc.reborrow(), path, guard: self.guard.clone() })
     }
 
+    /// The shape's `p:txBody` as [`ShapeMut::text_body_mut`], first inserting an
+    /// empty one (`<a:bodyPr/><a:lstStyle/><a:p/>`, as [`SlideMut::add_shape`]
+    /// writes) into a `p:sp` that has none, such as a `pic`, `chart`, `tbl` or
+    /// `media` placeholder [`Presentation::add_slide`](crate::Presentation::add_slide)
+    /// cloned (ADR-0012 note "ADR-0037 M2 empty slot unit").
+    ///
+    /// Errors (nothing changes): [`Error::NoTextBody`] if the shape is not a `p:sp`.
+    pub fn text_body_mut_or_insert(&mut self) -> Result<TextBodyMut<'_>> {
+        let n = self.node();
+        if n.is(Shape::QNAME) && !n.elements().any(|c| c.is(pml::TextBody::QNAME)) {
+            let mut staged = self.doc.clone();
+            let mut shape = staged.lens_mut_at::<Shape>(&self.path)?;
+            let mut body = shape.insert::<pml::TextBody>()?;
+            body.insert::<dml::BodyProperties>()?;
+            body.insert::<dml::ListStyle>()?;
+            body.insert::<dml::Paragraph>()?;
+            *self.doc = staged;
+        }
+        self.text_body_mut()
+    }
+
     /// The table of a table graphic frame, for structure and property
     /// edits (ADR-0013 §2, §3; [`Error::NotATable`]).
     pub fn table_mut(&mut self) -> Result<TableMut<'_>> {

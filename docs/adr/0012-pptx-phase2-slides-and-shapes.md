@@ -994,3 +994,13 @@ edge on its origin; see the ADR-0013 post-acceptance note.)
   after it is `Core(UnresolvedSibling)` (the same rule as `add_shape`). PptxGenJS's facade uses
   it to keep a slide's objects in call order when they fill placeholders `add_slide` cloned
   first (ADR-0037 note "M2 z-order unit").
+
+### Post-acceptance note — ADR-0037 M2 empty slot unit (2027-01-01)
+
+- `ShapeMut::text_body_mut_or_insert()` is new public API: `text_body_mut()`, but a `p:sp` without
+  `p:txBody` first gets an empty one, `<a:bodyPr/><a:lstStyle/><a:p/>` (what §4.5's `add_shape` writes),
+  in schema order (before `p:extLst`). A shape that has a body is not changed. Only that shape's element
+  changes (locality, T1). Refusal, with nothing changed: a shape that is not a `p:sp` is `NoTextBody`, as
+  for `text_body_mut()`. `add_slide` still clones `pic`, `chart`, `tbl` and `media` placeholders without a
+  body (python-pptx's way, §4.1). PptxGenJS's facade uses the new method to write the empty text upstream
+  gives such a slot when a slide leaves it empty (ADR-0037 note "M2 empty slot unit").

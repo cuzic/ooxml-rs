@@ -503,3 +503,36 @@ fn bring_to_front_moves_pictures_frames_and_groups_with_their_children() {
     let rows = slide.shapes().last().unwrap().table().unwrap().rows();
     assert_eq!((rows.len(), rows[0].len()), (2, 3));
 }
+
+#[test]
+fn text_body_mut_or_insert_adds_an_empty_body_only_where_a_shape_has_none() {
+    // A p:sp without p:txBody (as add_slide clones a pic, chart, tbl or media placeholder) and
+    // one with an extLst: the body goes before it, in schema order.
+    let bare = member_with_effects(95, "");
+    let ext = member_with_effects(96, "").replace("</p:spPr>", "</p:spPr><p:extLst/>");
+    let mut p = synthetic(&format!("{bare}{ext}{}", graphic_frame(97)));
+    let before = part(&p.to_bytes().unwrap(), FIRST_SLIDE);
+
+    for id in [95, 96] {
+        let mut slide = p.slide_mut(0).unwrap();
+        let mut shape = slide.shape_mut_by_id(id).unwrap();
+        shape.text_body_mut_or_insert().unwrap().set_text("x").unwrap();
+        // A second call finds the body and inserts none.
+        shape.text_body_mut_or_insert().unwrap().set_text("y").unwrap();
+    }
+    let after = part(&p.to_bytes().unwrap(), FIRST_SLIDE);
+    let body = "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>y</a:t></a:r></a:p></p:txBody>";
+    assert!(sp_of(&after, 95).ends_with(&format!("</p:spPr>{body}</p:sp>")), "{}", sp_of(&after, 95));
+    assert!(sp_of(&after, 96).ends_with(&format!("</p:spPr>{body}<p:extLst/></p:sp>")), "{}", sp_of(&after, 96));
+    // Locality: nothing outside the two shapes changes.
+    let outside = |xml: &str| xml.replacen(sp_of(xml, 95), "", 1).replacen(sp_of(xml, 96), "", 1);
+    assert_eq!(outside(&after), outside(&before));
+
+    // Not a p:sp: NoTextBody, and the package keeps its bytes.
+    let bytes = p.to_bytes().unwrap();
+    assert_matches!(
+        p.slide_mut(0).unwrap().shape_mut_by_id(97).unwrap().text_body_mut_or_insert().map(|_| ()),
+        Err(Error::NoTextBody)
+    );
+    assert_eq!(p.to_bytes().unwrap(), bytes);
+}

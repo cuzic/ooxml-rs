@@ -31,13 +31,14 @@ const autoPaged = new WeakMap();
 const layoutOf = new WeakMap();
 
 // src/pptxgen.ts:495-498, src/gen-objects.ts:1121-1133: at export every placeholder of a
-// defineSlideMaster layout that the slide left empty gets empty text with the placeholder's
-// options (ours only for the text kinds; the others take no text, normalize.mjs `unfilled`).
+// defineSlideMaster layout that the slide left empty, of any type, gets empty text with the
+// placeholder's options, in layout order after the slide's objects (`exportSlot` lets the
+// pic, chart, tbl and media slots addText refuses take it; the wasm builder brings each to the front).
 function withPlaceholders(slide, size) {
   const layout = layoutOf.get(slide);
   if (!layout?.defined) return slide;
-  const extra = layout.placeholders.flatMap((p, i) => layout.used.has(i) || !['title', 'body'].includes(p.type) ? []
-    : [textObject([{ text: '' }], { placeholder: p.name }, size, slide.objects.length, { ...layout, used: new Set() })]);
+  const extra = layout.placeholders.flatMap((p, i) => layout.used.has(i) ? []
+    : [textObject([{ text: '' }], { placeholder: p.name }, size, slide.objects.length, { ...layout, used: new Set(), exportSlot: true })]);
   return extra.length ? { ...slide, objects: [...slide.objects, ...extra] } : slide;
 }
 

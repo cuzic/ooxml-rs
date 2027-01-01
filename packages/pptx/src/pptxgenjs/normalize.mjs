@@ -1124,7 +1124,7 @@ function placeholderOf(value, layout) {
   }
   if (hits.length === 0) throw new PptxGenJSCompatError('NOT_FOUND', api, 'placeholder', value);
   if (hits.length > 1) throw new PptxGenJSCompatError('AMBIGUOUS', api, 'placeholder', value);
-  if (unfilled.includes(list[hits[0]].type)) {
+  if (unfilled.includes(list[hits[0]].type) && !layout.exportSlot) {
     throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, 'placeholder', value);
   }
   return { index: hits[0], selector };

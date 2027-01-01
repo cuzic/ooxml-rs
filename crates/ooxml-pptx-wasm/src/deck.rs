@@ -478,7 +478,8 @@ impl Shape {
             shape.set_action(LinkEvent::Click, Some(&spec)).at(&p)?;
         }
         self.apply_shadow(&mut shape, path)?;
-        let mut body = shape.text_body_mut().at(path)?;
+        // An empty pic/chart/tbl/media slot is cloned without a body; upstream writes one (src/gen-xml.ts:390-500).
+        let mut body = shape.text_body_mut_or_insert().at(path)?;
         if let Some(anchor) = self.body.anchor {
             body.set_anchor(Some(anchor.0)).at(&format!("{path}/body/anchor"))?;
         }

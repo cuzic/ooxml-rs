@@ -2390,3 +2390,30 @@ Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1, commit 3c9ec1b6).
 - **Result** (2027-01-01): M1 10 of 10, all slides 53 of 81 (was 48), M1 cases compared 346 of 356 (was 345),
   expected refusals 489 of 489; M2 40 of 40 M2 demo slides (was 38), M2 cases compared 397 of 414, expected
   refusals 197 of 197.
+
+### M2 empty slot unit (2027-01-01)
+
+The follow-up of "M2 z-order unit": `case_m2_pres.defineSlideMaster.placeholder` 7–10 (a slide on a
+`defineSlideMaster` layout that leaves its `pic`, `chart`, `tbl` or `media` slot empty). Sources are
+PptxGenJS v4.0.1, checked against `dist/pptxgen.es.js`.
+
+- **Upstream.** At write time, for every slide with a layout, each placeholder of the layout (in the
+  layout's object order, any type) that no object of the slide names gets `addTextDefinition(slide,
+  [{ text: '' }], placeholder.options)`, appended after the slide's objects (`src/pptxgen.ts:495-498`,
+  `src/gen-objects.ts:1121-1133`). It is written like text in the slot: the slot's xfrm, `rect`, `noFill`, a
+  bare `a:ln`, `wrap="square"` and one empty paragraph.
+- **Ours.** `withPlaceholders` (`index.mjs`) now adds that empty text for every empty slot, not only
+  `title` and `body`, so the plan lists them after the slide's objects in layout order, and the wasm builder
+  brings each to the front as it fills it (note "M2 z-order unit"). The slots still refuse `addText`
+  (`UNSUPPORTED_OPTION`, §5 unchanged): only the export-time text reaches them. `add_slide` clones these
+  slots without `p:txBody`, so the builder opens the body with the new
+  `ShapeMut::text_body_mut_or_insert` (ADR-0012 note "ADR-0037 M2 empty slot unit"). Slides on a loaded
+  deck's layout are unchanged (no `withPlaceholders`). Plan format unchanged.
+- **Result** (2027-01-01): the `chart` and `media` cases (8, 10) pass. M2 cases compared 399 of 414 (was
+  397); M1 10 of 10, all slides 53 of 81, M1 cases 346 of 356, expected refusals 489 of 489 and 197 of 197,
+  M2 demo slides 40 of 40, all unchanged.
+- **Left open**: cases 7 (`pic`) and 9 (`tbl`) now differ only in `placeholder.type`, 7 (OBJECT) upstream
+  against 18 (PICTURE) and 12 (TABLE) ours. Upstream drops `p:ph@type` for these two in the layout and on
+  the slide (the swapped enum of § "Output quirks", `src/core-enums.ts:744-751`, `src/gen-xml.ts:1361-1365`).
+  It is the kind of `placeholder-obj-type` (only the editing view's insert icons differ); whether to widen
+  that known difference to these pairs is for the owner, so the two cases stay failing here.

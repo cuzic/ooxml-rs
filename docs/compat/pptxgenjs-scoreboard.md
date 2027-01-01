@@ -16,7 +16,7 @@ M2: 40 of 40 M2 slides pass.
 
 Cases compared with upstream: 346 of 356 M1 cases pass. Cases where ours refuses the call: 489 of 489 refused as expected (upstream accepts 394 of them silently). 1469 cases in all; § "Our own cases".
 
-M2 cases compared with upstream: 397 of 414 M2 cases pass. M2 cases where ours refuses the call: 197 of 197 refused as expected (upstream accepts 154 of them silently).
+M2 cases compared with upstream: 399 of 414 M2 cases pass. M2 cases where ours refuses the call: 197 of 197 refused as expected (upstream accepts 154 of them silently).
 
 ## Per module
 
@@ -172,7 +172,7 @@ M2: expected refusals 197 of 197 pass. Upstream accepts 154 of them silently, wa
 | `case_defect_10` | 1 | 0 | 0 | 1 | 0 | 0 (0) |
 | `case_m2_pres.defineSlideMaster.object` | 18 | 0 | 0 | 15 | 15 | 7 (7) |
 | `case_m2_pres.defineSlideMaster.text` | 8 | 0 | 0 | 8 | 8 | 2 (2) |
-| `case_m2_pres.defineSlideMaster.placeholder` | 110 | 0 | 0 | 110 | 106 | 35 (35) |
+| `case_m2_pres.defineSlideMaster.placeholder` | 110 | 0 | 0 | 110 | 108 | 35 (35) |
 | `case_m2_pres.addSlide.defined` | 4 | 0 | 0 | 4 | 4 | 2 (2) |
 | `case_defect_11` | 1 | 0 | 0 | 1 | 0 | 0 (0) |
 | `case_m2_pres.addSlide.defined.sectionTitle` | 2 | 0 | 0 | 2 | 2 | 1 (1) |
@@ -1469,10 +1469,10 @@ M2: expected refusals 197 of 197 pass. Upstream accepts 154 of them silently, wa
 | `case_m2_pres.defineSlideMaster.placeholder` | 2 | pres.defineSlideMaster.placeholder.name = "Name <&>\"" | M2 | pass |  | accepts |
 | `case_m2_pres.defineSlideMaster.placeholder` | 5 | pres.defineSlideMaster.placeholder.type = "body" | M2 | pass |  | accepts |
 | `case_m2_pres.defineSlideMaster.placeholder` | 6 | pres.defineSlideMaster.placeholder.type = "title" | M2 | pass |  | accepts |
-| `case_m2_pres.defineSlideMaster.placeholder` | 7 | pres.defineSlideMaster.placeholder.type = "pic" | M2 | fail | differs (16 fields) | accepts |
-| `case_m2_pres.defineSlideMaster.placeholder` | 8 | pres.defineSlideMaster.placeholder.type = "chart" | M2 | fail | differs (16 fields) | accepts |
-| `case_m2_pres.defineSlideMaster.placeholder` | 9 | pres.defineSlideMaster.placeholder.type = "tbl" | M2 | fail | differs (16 fields) | accepts |
-| `case_m2_pres.defineSlideMaster.placeholder` | 10 | pres.defineSlideMaster.placeholder.type = "media" | M2 | fail | differs (16 fields) | accepts |
+| `case_m2_pres.defineSlideMaster.placeholder` | 7 | pres.defineSlideMaster.placeholder.type = "pic" | M2 | fail | differs (1 fields) | accepts |
+| `case_m2_pres.defineSlideMaster.placeholder` | 8 | pres.defineSlideMaster.placeholder.type = "chart" | M2 | pass |  | accepts |
+| `case_m2_pres.defineSlideMaster.placeholder` | 9 | pres.defineSlideMaster.placeholder.type = "tbl" | M2 | fail | differs (1 fields) | accepts |
+| `case_m2_pres.defineSlideMaster.placeholder` | 10 | pres.defineSlideMaster.placeholder.type = "media" | M2 | pass |  | accepts |
 | `case_m2_pres.defineSlideMaster.placeholder` | 13 | pres.defineSlideMaster.placeholder.x = 0 | M2 | pass |  | accepts |
 | `case_m2_pres.defineSlideMaster.placeholder` | 14 | pres.defineSlideMaster.placeholder.x = 0.5 | M2 | pass |  | accepts |
 | `case_m2_pres.defineSlideMaster.placeholder` | 15 | pres.defineSlideMaster.placeholder.x = 99.99 | M2 | pass |  | accepts |
@@ -1765,79 +1765,11 @@ M2: expected refusals 197 of 197 pass. Upstream accepts 154 of them silently, wa
 
 #### case_m2_pres.defineSlideMaster.placeholder 7: pres.defineSlideMaster.placeholder.type = "pic"
 
-- `slides.*.shapes.*.rect.x: 182880 != null`
-- `slides.*.shapes.*.rect.y: 182880 != null`
-- `slides.*.shapes.*.rect.cx: 5486400 != null`
-- `slides.*.shapes.*.rect.cy: 457200 != null`
-- `slides.*.shapes.*.placeholder: null != {"type":18,"layoutName":"slot"}`
-- `slides.*.shapes.*.geometry: {"preset":"rect","adj":null} != null`
-- `slides.*.shapes.*.fill: {"type":"none"} != null`
-- `slides.*.shapes.*.line: {"fill":{"type":"default"},"w":null,"cap":null,"cmpd":null,"join":null,"dash":null,"head":null,"tail":null} != null`
-- `slides.*.shapes.*.bodyPr: {"anchor":"ctr","anchorCtr":null,"insets":{"l":null,"t":null,"r":null,"b":null},"wrap":"square","vert":null,"autofit":null,"other":{"rtlCol":"0"}} != null`
-- `slides.*.shapes.*.paragraphs: 1 items != 0 items`
-- `slides.*.shapes.*.rect.x: 914400 != 182880`
-- `slides.*.shapes.*.rect.y: 1828800 != 182880`
-- `slides.*.shapes.*.rect.cy: 1828800 != 457200`
-- `slides.*.shapes.*.placeholder: {"type":7,"layoutName":"Text 0"} != null`
-- `slides.*.shapes.*.bodyPr.anchor: null != "ctr"`
-- `slides.*.shapes.*.paragraphs.*.runs: 0 items != 1 items`
-
-#### case_m2_pres.defineSlideMaster.placeholder 8: pres.defineSlideMaster.placeholder.type = "chart"
-
-- `slides.*.shapes.*.rect.x: 182880 != null`
-- `slides.*.shapes.*.rect.y: 182880 != null`
-- `slides.*.shapes.*.rect.cx: 5486400 != null`
-- `slides.*.shapes.*.rect.cy: 457200 != null`
-- `slides.*.shapes.*.placeholder: null != {"type":8,"layoutName":"slot"}`
-- `slides.*.shapes.*.geometry: {"preset":"rect","adj":null} != null`
-- `slides.*.shapes.*.fill: {"type":"none"} != null`
-- `slides.*.shapes.*.line: {"fill":{"type":"default"},"w":null,"cap":null,"cmpd":null,"join":null,"dash":null,"head":null,"tail":null} != null`
-- `slides.*.shapes.*.bodyPr: {"anchor":"ctr","anchorCtr":null,"insets":{"l":null,"t":null,"r":null,"b":null},"wrap":"square","vert":null,"autofit":null,"other":{"rtlCol":"0"}} != null`
-- `slides.*.shapes.*.paragraphs: 1 items != 0 items`
-- `slides.*.shapes.*.rect.x: 914400 != 182880`
-- `slides.*.shapes.*.rect.y: 1828800 != 182880`
-- `slides.*.shapes.*.rect.cy: 1828800 != 457200`
-- `slides.*.shapes.*.placeholder: {"type":8,"layoutName":"Text 0"} != null`
-- `slides.*.shapes.*.bodyPr.anchor: null != "ctr"`
-- `slides.*.shapes.*.paragraphs.*.runs: 0 items != 1 items`
+- `slides.*.shapes.*.placeholder.type: 7 != 18`
 
 #### case_m2_pres.defineSlideMaster.placeholder 9: pres.defineSlideMaster.placeholder.type = "tbl"
 
-- `slides.*.shapes.*.rect.x: 182880 != null`
-- `slides.*.shapes.*.rect.y: 182880 != null`
-- `slides.*.shapes.*.rect.cx: 5486400 != null`
-- `slides.*.shapes.*.rect.cy: 457200 != null`
-- `slides.*.shapes.*.placeholder: null != {"type":12,"layoutName":"slot"}`
-- `slides.*.shapes.*.geometry: {"preset":"rect","adj":null} != null`
-- `slides.*.shapes.*.fill: {"type":"none"} != null`
-- `slides.*.shapes.*.line: {"fill":{"type":"default"},"w":null,"cap":null,"cmpd":null,"join":null,"dash":null,"head":null,"tail":null} != null`
-- `slides.*.shapes.*.bodyPr: {"anchor":"ctr","anchorCtr":null,"insets":{"l":null,"t":null,"r":null,"b":null},"wrap":"square","vert":null,"autofit":null,"other":{"rtlCol":"0"}} != null`
-- `slides.*.shapes.*.paragraphs: 1 items != 0 items`
-- `slides.*.shapes.*.rect.x: 914400 != 182880`
-- `slides.*.shapes.*.rect.y: 1828800 != 182880`
-- `slides.*.shapes.*.rect.cy: 1828800 != 457200`
-- `slides.*.shapes.*.placeholder: {"type":7,"layoutName":"Text 0"} != null`
-- `slides.*.shapes.*.bodyPr.anchor: null != "ctr"`
-- `slides.*.shapes.*.paragraphs.*.runs: 0 items != 1 items`
-
-#### case_m2_pres.defineSlideMaster.placeholder 10: pres.defineSlideMaster.placeholder.type = "media"
-
-- `slides.*.shapes.*.rect.x: 182880 != null`
-- `slides.*.shapes.*.rect.y: 182880 != null`
-- `slides.*.shapes.*.rect.cx: 5486400 != null`
-- `slides.*.shapes.*.rect.cy: 457200 != null`
-- `slides.*.shapes.*.placeholder: null != {"type":10,"layoutName":"slot"}`
-- `slides.*.shapes.*.geometry: {"preset":"rect","adj":null} != null`
-- `slides.*.shapes.*.fill: {"type":"none"} != null`
-- `slides.*.shapes.*.line: {"fill":{"type":"default"},"w":null,"cap":null,"cmpd":null,"join":null,"dash":null,"head":null,"tail":null} != null`
-- `slides.*.shapes.*.bodyPr: {"anchor":"ctr","anchorCtr":null,"insets":{"l":null,"t":null,"r":null,"b":null},"wrap":"square","vert":null,"autofit":null,"other":{"rtlCol":"0"}} != null`
-- `slides.*.shapes.*.paragraphs: 1 items != 0 items`
-- `slides.*.shapes.*.rect.x: 914400 != 182880`
-- `slides.*.shapes.*.rect.y: 1828800 != 182880`
-- `slides.*.shapes.*.rect.cy: 1828800 != 457200`
-- `slides.*.shapes.*.placeholder: {"type":10,"layoutName":"Text 0"} != null`
-- `slides.*.shapes.*.bodyPr.anchor: null != "ctr"`
-- `slides.*.shapes.*.paragraphs.*.runs: 0 items != 1 items`
+- `slides.*.shapes.*.placeholder.type: 7 != 12`
 
 ## Option coverage against `types/index.d.ts`
 

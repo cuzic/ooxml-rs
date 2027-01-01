@@ -2877,6 +2877,27 @@ test('defineSlideMaster placeholder style: the prompt format, and text in the sl
   assert.deepEqual(await plan(), last);
 });
 
+// src/pptxgen.ts:495-498, src/gen-objects.ts:1121-1133: at export every slot of the slide's layout
+// that no object fills, whatever its type, is added after the slide's objects in layout order.
+test('defineSlideMaster: empty pic, chart, tbl and media slots follow the objects with the other empty slots', async () => {
+  const { pres, plan } = fixture();
+  const slot = (name, type, y) => ({ placeholder: { text: 'Prompt', options: { name, type, x: 1, y, w: 4, h: 1 } } });
+  pres.defineSlideMaster({ title: 'S', objects: [slot('t', 'title', 0), slot('p', 'pic', 1), slot('b', 'body', 2),
+    slot('c', 'chart', 3), slot('tb', 'tbl', 4), slot('m', 'media', 5)] });
+  const slide = pres.addSlide({ masterName: 'S' });
+  slide.addText('label', { x: 0.2, y: 0.2, w: 2, h: 0.5 });
+  slide.addText('filled', { placeholder: 'b' });
+  // addText still refuses the slots that take no text.
+  assert.throws(() => slide.addText('x', { placeholder: 'p' }), refusal('UNSUPPORTED_OPTION', 'slide.addText', 'placeholder'));
+  const { layouts: [layout], slides: [{ objects }] } = await plan();
+  assert.deepEqual(objects.map(o => o.placeholder?.name ?? null), [null, 'b', 't', 'p', 'c', 'tb', 'm']);
+  for (const o of objects.slice(2)) {
+    const { rect } = layout.placeholders.find(p => p.name === o.placeholder.name);
+    assert.deepEqual([o.rect, o.geometry, o.fill, o.line, o.body.wrap], [rect, { preset: 'rect' }, { none: true }, {}, 'square']);
+    assert.deepEqual(o.paragraphs.map(p => p.runs.length), [0]);
+  }
+});
+
 // src/gen-tables.ts:55-63,117-128: autoPage writes a cell's trimmed text.
 test('autoPage trims a single-line cell as upstream rebuilds it from words', async () => {
   // src/gen-tables.ts:56-60,81-92: the whole string, then each run without a line break (PR #988 round 1 M2).
