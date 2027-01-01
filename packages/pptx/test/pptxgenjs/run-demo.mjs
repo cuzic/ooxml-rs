@@ -193,6 +193,9 @@ function wrapSlide(slide, record) {
         record.refusals.push(refusal(error));
         value = inert;
       }
+      // Not a method, also on a refused slide's inert stand-in. autoPage
+      // slides belong to the harness id of their table's slide.
+      if (key === 'newAutoPagedSlides') return Array.isArray(value) ? value.map(s => wrapSlide(s, record)) : value;
       if (typeof key !== 'string' || typeof value !== 'function') return value;
       return (...args) => {
         describe(record, 'slide.' + key, args);

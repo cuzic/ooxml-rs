@@ -3108,8 +3108,63 @@ test('autoPage slides join the section a plain addSlide would, or refuse before 
   const before = await taken.plan();
   assert.throws(() => slide.addTable(rows, pageOpts), refusal('INVALID_VALUE', 'slide.addTable', 'sectionTitle'));
   assert.deepEqual(await taken.plan(), before);
+  // PR #982 m1: the late refusal leaves newAutoPagedSlides unset.
+  assert.equal(slide.newAutoPagedSlides, undefined);
   assert.deepEqual(taken.calls.map(c => c.base), [[1, 2, 3], [1, 2, 3]]);
   assert.deepEqual([...bytes], [1, 2, 3]);
+});
+
+// Issue #955. src/slide.ts:48,156-158,231 and src/gen-objects.ts:947,965-989:
+// each addTable replaces the list with the slides of pages 2..n, reused
+// slides included; every page's slide gets [] from its own page addTable.
+test('newAutoPagedSlides returns the continuation slides of the last addTable', async () => {
+  const { pres, plan } = fixture();
+  pres.defineSlideMaster({ title: 'P', objects: [{ placeholder: { options: { name: 'footer', type: 'body' } } }] });
+  const slide = pres.addSlide({ masterName: 'P' });
+  assert.equal(slide.newAutoPagedSlides, undefined);
+  slide.addText('first', { placeholder: 'footer' });
+  assert.equal(slide.addTable([...'ABCDEFG'].map(c => [c]), pageOpts), slide);
+  const pages = slide.newAutoPagedSlides;
+  assert.equal(pages.length, 2);
+  assert.equal(slide.newAutoPagedSlides, pages);
+  for (const page of pages) {
+    assert.deepEqual(page.newAutoPagedSlides, []);
+    // A continuation slide is a fresh slide on the same layout.
+    assert.equal(page.addText('continued', { placeholder: 'footer' }), page);
+  }
+  assert.throws(() => pages[0].newAutoPagedSlides = [], refusal('UNSUPPORTED_API', 'slide.newAutoPagedSlides'));
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(s => s.layout), Array(3).fill({ defined: 0 }));
+  assert.deepEqual(slides.map(s => s.objects.map(o => o.kind)), [['shape', 'table'], ['table', 'shape'], ['table', 'shape']]);
+  assert.deepEqual(slides.map(s => s.objects.at(-1).placeholder), [undefined, ...pages.map(() => slides[0].objects[0].placeholder)]);
+  // A page's own autoPage continues past the last slide; a later addTable replaces the list.
+  pages[1].addTable([...'HIJK'].map(c => [c]), pageOpts);
+  assert.equal(pages[1].newAutoPagedSlides.length, 1);
+  assert.equal(slide.newAutoPagedSlides, pages);
+  slide.addTable([['x']]);
+  assert.deepEqual(slide.newAutoPagedSlides, []);
+  assert.deepEqual(pages[1].newAutoPagedSlides.length, 1);
+  assert.equal((await plan()).slides.length, 4);
+});
+
+test('newAutoPagedSlides returns a reused slide as the object the caller holds', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  const next = pres.addSlide();
+  next.addTable([...'ABCDEFG'].map(c => [c]), pageOpts);
+  const kept = next.newAutoPagedSlides;
+  assert.equal(kept.length, 2);
+  slide.addTable([...'ABCDEFG'].map(c => [c]), pageOpts);
+  assert.deepEqual(slide.newAutoPagedSlides, [next, kept[0]]);
+  // The reused slides' own lists are replaced by their page addTable.
+  assert.deepEqual(next.newAutoPagedSlides, []);
+  // A refused addTable leaves the list as it was.
+  assert.throws(() => slide.addTable([['A']], { ...pageOpts, autoPageHeaderRows: -1 }), { code: 'INVALID_VALUE' });
+  assert.deepEqual(slide.newAutoPagedSlides, [next, kept[0]]);
+  slide.newAutoPagedSlides[1].addText('third');
+  const { slides } = await plan();
+  assert.equal(slides.length, 4);
+  assert.deepEqual(slides[2].objects.map(o => o.kind), ['table', 'table', 'shape']);
 });
 
 // PR #948 round 2 M1: any page without rows is refused, as upstream's

@@ -189,6 +189,8 @@ export interface Slide {
   /** Default text colour of later `addText` calls. */
   color?: string | null;
   slideNumber: SlideNumberOptions | null;
+  /** The slides that got pages 2..n of this slide's last `addTable` (`[]` without autoPage); undefined before any `addTable`, as upstream. */
+  readonly newAutoPagedSlides: Slide[];
   addText(text: string | number | TextRun[], options?: TextOptions): this;
   addShape(name: string, options?: ShapeOptions): this;
   addTable(rows: (TableCell | string | number)[][], options?: TableOptions): this;

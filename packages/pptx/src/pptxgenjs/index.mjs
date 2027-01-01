@@ -24,6 +24,10 @@ const sizes = {
   LAYOUT_WIDE: { cx: 12192000, cy: 6858000 },
 };
 
+// src/slide.ts:48,156-158,231: the slides that received the later pages of
+// the slide's last addTable, by record. Unset until its first addTable.
+const autoPaged = new WeakMap();
+
 // Reject unimplemented properties as well as methods, including unknown assignments.
 function facade(target, scope) {
   return new Proxy(target, {
@@ -91,6 +95,7 @@ function slideModel(record, size, layout, addTables) {
       ink = value === null ? undefined : slideColor(value, 'slide.color');
       colorSrc = value;
     },
+    get newAutoPagedSlides() { return autoPaged.get(record); },
     get hidden() { return record.hidden; },
     set hidden(value) { record.hidden = check(typeof value === 'boolean', 'slide.hidden', undefined, value); },
     get background() { return backgroundSrc; },
@@ -287,7 +292,9 @@ export function createPptxGenJS(backend, clock = () => new Date(), probe = undef
       const deck = loaded ? loaded.info : backend.blankDeckInfo;
       const layouts = new Map(Object.entries(sizes));
       let layout, slideSize = loaded ? loaded.info.slideSize : sizes.LAYOUT_16x9;
-      const slides = [], definitions = [];
+      // views[i] is the slide object of slides[i], so autoPage returns the
+      // same object the caller already holds for a reused slide.
+      const slides = [], views = [], definitions = [];
       probe?.(() => slides.length);
       // PptxGenJS v4.0.1 src/pptxgen.ts:644-648,704-708. Entries are the
       // deck's own sections (`existing`, loaded decks), user sections from
@@ -455,24 +462,33 @@ export function createPptxGenJS(backend, clock = () => new Date(), probe = undef
             layout: defined >= 0 ? { defined } : { existing: found.existing }, hidden: false, background: null, slideNumber: defined >= 0 ? undefined : null, notes: null,
             section: sectionOf(sections, sectionTitle), objects: [],
           };
-          const first = slides.length;
           slides.push(record);
-          // src/gen-objects.ts:965-982. Reuse following slides before adding
+          const info = { defined: defined >= 0, numberSrc: found.info.numberSrc, placeholders: found.info.placeholders };
+          // src/gen-objects.ts:965-988. Reuse following slides before adding
           // slides on the same layout. Resolve the default section before
           // publishing any table, since sectionOf can refuse a collision.
-          const addTables = pages => {
-            const section = first + pages.length > slides.length ? sectionOf(sections, undefined, 'slide.addTable') : null;
-            pages.forEach((table, index) => {
-              if (first + index === slides.length) {
-                slides.push({
-                  layout: record.layout, hidden: false, background: null, notes: null,
-                  slideNumber: defined >= 0 ? undefined : null, section, objects: [],
-                });
-              }
-              if (table) slides[first + index].objects.push(table);
-            });
+          // Every page's slide gets an empty list (its own page addTable,
+          // :982), then the calling slide gets the slides of pages 2..n (:985,
+          // src/slide.ts:231), reused ones included; each addTable replaces it.
+          const open = at => {
+            const addTables = pages => {
+              const section = at + pages.length > slides.length ? sectionOf(sections, undefined, 'slide.addTable') : null;
+              pages.forEach((table, index) => {
+                if (at + index === slides.length) {
+                  slides.push({
+                    layout: record.layout, hidden: false, background: null, notes: null,
+                    slideNumber: defined >= 0 ? undefined : null, section, objects: [],
+                  });
+                  open(slides.length - 1);
+                }
+                if (table) slides[at + index].objects.push(table);
+                autoPaged.set(slides[at + index], []);
+              });
+              autoPaged.set(slides[at], views.slice(at + 1, at + pages.length));
+            };
+            return views[at] = slideModel(slides[at], slideSize, { ...info, used: new Set() }, addTables);
           };
-          return slideModel(record, slideSize, { defined: defined >= 0, numberSrc: found.info.numberSrc, placeholders: found.info.placeholders, used: new Set() }, addTables);
+          return open(slides.length - 1);
         },
         // PptxGenJS v4.0.1 src/pptxgen.ts:552-554,568-578; src/core-interfaces.ts:1686-1693
         async stream(input = {}) {
