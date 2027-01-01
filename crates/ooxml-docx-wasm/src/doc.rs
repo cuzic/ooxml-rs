@@ -399,8 +399,9 @@ fn prepare(plan: &Plan) -> Result<Prepared<'_>> {
     check_note_styles(plan)?;
     let mut names = std::collections::HashSet::new();
     let base = plan.base.is_some();
-    let notes = Notes { foot: prepare_notes("footnotes", &plan.footnotes, base, &mut names)?, end: prepare_notes("endnotes", &plan.endnotes, base, &mut names)? };
+    // Body first, so a name used in the body and in a note is refused at the note copy (#959 n1).
     let mut prepared = prepare_body(plan, &mut names)?;
+    let notes = Notes { foot: prepare_notes("footnotes", &plan.footnotes, base, &mut names)?, end: prepare_notes("endnotes", &plan.endnotes, base, &mut names)? };
     let mut items: Vec<&Item> = prepared.paragraphs.iter().filter_map(|p| p.3.as_ref()).flatten().collect();
     if let Some(nodes) = &prepared.nodes {
         tree_items(nodes, &mut items);
@@ -749,25 +750,27 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
     let ends: Vec<ParaRef> = prepared.ends.iter().map(|o| ParaRef::new(docx::StoryIndex::MAIN, start + o)).collect();
     finish_sections(&mut doc, &prepared.sections, &ends, needs_section.then_some(tail.as_ref()), &media, base.is_none())?;
     write_pages(&mut doc, &w.pages)?;
-    apply_later(&mut doc, &w.later, base.is_none())?;
-    // G10 scans the finished body. Keep the next paragraph as the anchor across
-    // adjacent TOCs, accounting for any SDT paragraphs added to the index.
-    let mut count = prepared.paragraphs.len();
-    // An SDT cannot itself anchor the next insertion. A TOC-only body or
-    // several trailing TOCs need one final body paragraph to retain plan order.
-    let mut tail = prepared.tocs.iter().rev().take_while(|(offset, _, _)| *offset == count);
-    if let Some((_, path, _)) = tail.next() && (count == 0 || tail.next().is_some()) {
-        at(doc.append_paragraph(""), path)?;
-        count += 1;
-    }
-    for (offset, path, spec) in prepared.tocs {
-        let trailing = offset == count;
-        let index = doc.paragraph_count() - (count - offset).max(1);
-        let anchor = doc.paragraph(index).expect("placement paragraph").para_ref();
-        let place = if trailing { docx::Place::After(anchor) } else { docx::Place::Before(anchor) };
-        at(doc.insert_table_of_contents(place, &spec), &path)?;
-    }
-    write_notes(&mut doc, &prepared.notes, &w.noted, &media, base.is_none())?;
+    let later = std::mem::take(&mut w.later);
+    resolve_later(&mut doc, later, &prepared.notes, &w.noted, &media, base.is_none(), |doc| {
+        // G10 scans the finished body. Keep the next paragraph as the anchor across
+        // adjacent TOCs, accounting for any SDT paragraphs added to the index.
+        let mut count = prepared.paragraphs.len();
+        // An SDT cannot itself anchor the next insertion. A TOC-only body or
+        // several trailing TOCs need one final body paragraph to retain plan order.
+        let mut tail = prepared.tocs.iter().rev().take_while(|(offset, _, _)| *offset == count);
+        if let Some((_, path, _)) = tail.next() && (count == 0 || tail.next().is_some()) {
+            at(doc.append_paragraph(""), path)?;
+            count += 1;
+        }
+        for (offset, path, spec) in prepared.tocs {
+            let trailing = offset == count;
+            let index = doc.paragraph_count() - (count - offset).max(1);
+            let anchor = doc.paragraph(index).expect("placement paragraph").para_ref();
+            let place = if trailing { docx::Place::After(anchor) } else { docx::Place::Before(anchor) };
+            at(doc.insert_table_of_contents(place, &spec), &path)?;
+        }
+        Ok(())
+    })?;
     at(doc.to_bytes(), "")
 }
 
@@ -1141,25 +1144,28 @@ fn write_tree<'a>(doc: &mut Document, nodes: &'a [Node], notes: &'a Notes<'a>, m
     // Section breaks and formats first: a structure edit refuses neighbours that hold fields.
     finish_sections(doc, sections, &w.ends, needs_section, media, blank)?;
     write_pages(doc, &w.pages)?;
-    apply_later(doc, &w.later, blank)?;
-    // G10 scans the finished body. Several TOCs after the same paragraph go in last first.
-    let mut i = 0;
-    while i < w.tocs.len() {
-        let mut j = i + 1;
-        while j < w.tocs.len() && w.tocs[j].at == w.tocs[i].at && w.tocs[i].at.is_some_and(|(_, after)| after) {
-            j += 1;
+    let later = std::mem::take(&mut w.later);
+    let noted = std::mem::take(&mut w.noted);
+    resolve_later(doc, later, notes, &noted, media, blank, |doc| {
+        // G10 scans the finished body. Several TOCs after the same paragraph go in last first.
+        let mut i = 0;
+        while i < w.tocs.len() {
+            let mut j = i + 1;
+            while j < w.tocs.len() && w.tocs[j].at == w.tocs[i].at && w.tocs[i].at.is_some_and(|(_, after)| after) {
+                j += 1;
+            }
+            for k in (i..j).rev() {
+                let (index, after) = w.tocs[k].at.expect("placed");
+                let anchor = doc.paragraph(index).expect("placement paragraph").para_ref();
+                let before = doc.paragraph_count();
+                let place = if after { docx::Place::After(anchor) } else { docx::Place::Before(anchor) };
+                at(doc.insert_table_of_contents(place, w.tocs[k].spec), w.tocs[k].path)?;
+                w.shift(index + usize::from(after), doc.paragraph_count() - before);
+            }
+            i = j;
         }
-        for k in (i..j).rev() {
-            let (index, after) = w.tocs[k].at.expect("placed");
-            let anchor = doc.paragraph(index).expect("placement paragraph").para_ref();
-            let before = doc.paragraph_count();
-            let place = if after { docx::Place::After(anchor) } else { docx::Place::Before(anchor) };
-            at(doc.insert_table_of_contents(place, w.tocs[k].spec), w.tocs[k].path)?;
-            w.shift(index + usize::from(after), doc.paragraph_count() - before);
-        }
-        i = j;
-    }
-    write_notes(doc, notes, &w.noted, media, blank)
+        Ok(())
+    })
 }
 
 /// The tree as blocks for `append_blocks`, when every paragraph is runs only and none ends a section or
@@ -1181,11 +1187,34 @@ fn blocks(nodes: &[Node]) -> Option<Vec<docx::NewBlock>> {
     }).collect()
 }
 
+/// Resolve the deferred items of the body and the notes, with `toc` (G10) run on the finished body.
+/// Main's order: body items, TOCs, then the notes' paragraphs and items (so bookmark ids are as before). Only when a body
+/// link or PAGEREF names a bookmark that is not in the body (#959: one in a note) do the notes go in first.
+fn resolve_later<'a>(doc: &mut Document, later: Vec<Later<'a>>, notes: &'a Notes<'a>, noted: &[(bool, usize, docx::NoteId)], media: &[&[u8]], blank: bool, toc: impl FnOnce(&mut Document) -> Result<()>) -> Result<()> {
+    let names: Vec<String> = doc.bookmark_names().iter().map(|n| n.to_lowercase()).collect();
+    let cross = later.iter().any(|l| match &l.what {
+        What::Link { target: docx::HyperlinkTarget::Bookmark(n), .. } | What::Field(docx::FieldSpec::PageRef { bookmark: n, .. }) => !names.contains(&n.to_lowercase()),
+        _ => false,
+    });
+    if cross {
+        let mut all = later;
+        all.extend(write_notes(doc, notes, noted, media, blank)?);
+        apply_later(doc, &all, blank)?;
+        toc(doc)
+    } else {
+        apply_later(doc, &later, blank)?;
+        toc(doc)?;
+        let in_notes = write_notes(doc, notes, noted, media, blank)?;
+        apply_later(doc, &in_notes, blank)
+    }
+}
+
 /// What a note's paragraphs need once the note exists (`add_*_blocks` takes runs only): their items and lists.
-/// Done last, so no story is added after a note story's index is looked up.
-fn write_notes(doc: &mut Document, notes: &Notes, noted: &[(bool, usize, docx::NoteId)], media: &[&[u8]], blank: bool) -> Result<()> {
+/// Runs before the caller's `apply_later` and the TOCs, neither of which adds a story, so no story is added after a note story's index is looked up.
+/// Returns the notes' deferred items, for the caller's `apply_later`.
+fn write_notes<'a>(doc: &mut Document, notes: &'a Notes<'a>, noted: &[(bool, usize, docx::NoteId)], media: &[&[u8]], blank: bool) -> Result<Vec<Later<'a>>> {
     if noted.iter().all(|(e, i, _)| notes.of(*e)[*i].nodes.iter().all(|n| matches!(n, Node::Para { items: None, new, .. } if new.list.is_none()))) {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut paragraphs: std::collections::HashMap<(bool, String), Vec<ParaRef>> = std::collections::HashMap::new();
     for story in doc.stories().filter(|s| matches!(s.id().kind(), StoryKind::Footnotes | StoryKind::Endnotes)) {
@@ -1195,8 +1224,7 @@ fn write_notes(doc: &mut Document, notes: &Notes, noted: &[(bool, usize, docx::N
             }
         }
     }
-    let none = Notes::default();
-    let mut w = Written::new(&none);
+    let mut w = Written::new(notes);
     for &(endnote, index, id) in noted {
         let def = &notes.of(endnote)[index];
         let refs = &paragraphs[&(endnote, id.0.to_string())];
@@ -1211,7 +1239,7 @@ fn write_notes(doc: &mut Document, notes: &Notes, noted: &[(bool, usize, docx::N
             }
         }
     }
-    apply_later(doc, &w.later, blank)
+    Ok(w.later)
 }
 
 /// Keep one empty paragraph as the next insertion point (`anchor`). A paragraph consumes it, while a
@@ -2081,6 +2109,106 @@ mod tests {
         let base = build(None, &links_plan(json!([bm("have", "x")]))).unwrap();
         let again = links_plan(json!([bm("Have", "y")])).replacen("\"base\":null", &format!("\"base\":{{\"sha256\":\"{}\"}}", digest(&base)), 1);
         assert_eq!(build(Some(&base), &again).unwrap_err().code, "BookmarkExists");
+    }
+
+    /// #959: names resolve across the body and the notes, both ways; duplicates and unknown names are refused.
+    #[test]
+    fn links_cross_body_and_notes() {
+        let bm = |name: &str, t: &str| json!({"kind":"bookmark","name":name,"inlines":[text_run(t)]});
+        let link = |a: &str| json!({"kind":"hyperlink","anchor":a,"inlines":[text_run("go")]});
+        let pageref = |a: &str| json!({"kind":"field","field":"pageRef","bookmark":a});
+        let with = |body: Value, foot: Value, end: Value| {
+            let mut p: Value = serde_json::from_str(&plan(json!([
+                {"kind":"paragraph","inlines":[text_run("a"), {"kind":"footnoteRef","key":"f"}, text_run("b"), {"kind":"endnoteRef","key":"e"}, text_run("c")]},
+                {"kind":"paragraph","inlines":body},
+            ]))).unwrap();
+            p["footnotes"] = json!([{"key":"f","blocks":[{"kind":"paragraph","inlines":foot}]}]);
+            p["endnotes"] = json!([{"key":"e","blocks":[{"kind":"paragraph","inlines":end}]}]);
+            p.to_string()
+        };
+        let parts = |text: &str| {
+            let b = build(None, text).unwrap();
+            assert_eq!(b, build_with(None, text, &[], false).unwrap(), "batch and loop agree");
+            (part(&b, "word/document.xml"), part(&b, "word/footnotes.xml"), part(&b, "word/endnotes.xml"))
+        };
+        // body -> note bookmark (link and PAGEREF), in both kinds of note
+        let (doc, foot, end) = parts(&with(json!([link("nf"), pageref("ne")]), json!([bm("nf", "x")]), json!([bm("ne", "y")])));
+        assert!(doc.contains(r#"w:anchor="nf""#) && doc.contains(r#"PAGEREF "ne""#), "{doc}");
+        assert!(foot.contains(r#"w:name="nf""#) && end.contains(r#"w:name="ne""#), "{foot}{end}");
+        // note -> body bookmark, and note -> other note
+        let (_, foot, end) = parts(&with(json!([bm("b", "z")]), json!([link("b"), pageref("b")]), json!([link("b")])));
+        assert!(foot.contains(r#"w:anchor="b""#) && foot.contains(r#"PAGEREF "b""#) && end.contains(r#"w:anchor="b""#), "{foot}{end}");
+        let (_, foot, end) = parts(&with(json!([text_run("t")]), json!([link("ne")]), json!([bm("ne", "y")])));
+        assert!(foot.contains(r#"w:anchor="ne""#) && end.contains(r#"w:name="ne""#), "{foot}{end}");
+        // refusals: no bytes, at the later copy (body first, then footnotes, then endnotes)
+        let code = |text: String| { let e = build(None, &text).unwrap_err(); (e.code, e.path) };
+        assert_eq!(code(with(json!([bm("d", "x")]), json!([bm("D", "y")]), json!([text_run("e")]))), ("BookmarkExists", "/footnotes/0/blocks/0/inlines/0/name".into()));
+        assert_eq!(code(with(json!([text_run("t")]), json!([bm("d", "y")]), json!([bm("d", "z")]))), ("BookmarkExists", "/endnotes/0/blocks/0/inlines/0/name".into()));
+        assert_eq!(code(with(json!([link("nope")]), json!([bm("a", "y")]), json!([text_run("e")]))), ("UnknownBookmark", "/sections/0/blocks/1/inlines/0".into()));
+        assert_eq!(code(with(json!([text_run("t")]), json!([pageref("nope")]), json!([text_run("e")]))).0, "UnknownBookmark");
+    }
+
+    /// #1011 M2: the same, with a table in the body (the table path of `write_tree`, or the loop if a batch does not place it).
+    #[test]
+    fn links_cross_body_and_notes_with_a_table() {
+        let bm = |name: &str, t: &str| json!({"kind":"bookmark","name":name,"inlines":[text_run(t)]});
+        let link = |a: &str| json!({"kind":"hyperlink","anchor":a,"inlines":[text_run("go")]});
+        let pageref = |a: &str| json!({"kind":"field","field":"pageRef","bookmark":a});
+        let para = |inlines: Value| json!({"kind":"paragraph","inlines":inlines});
+        let mut p: Value = serde_json::from_str(&plan(json!([
+            para(json!([text_run("a"), {"kind":"footnoteRef","key":"f"}, text_run("b"), {"kind":"endnoteRef","key":"e"}, text_run("c")])),
+            grid(vec![vec![para(json!([text_run("p"), link("nf"), pageref("ne")])), para(json!([bm("tb", "cell")]))]]),
+            para(json!([text_run("after")])),
+        ]))).unwrap();
+        p["footnotes"] = json!([{"key":"f","blocks":[para(json!([bm("nf", "x"), text_run("m"), link("tb")]))]}]);
+        p["endnotes"] = json!([{"key":"e","blocks":[para(json!([bm("ne", "y"), text_run("m"), pageref("tb"), link("nf")]))]}]);
+        let text = p.to_string();
+        let b = build(None, &text).unwrap();
+        assert_eq!(b, build_with(None, &text, &[], false).unwrap(), "batch and loop agree");
+        let (doc, foot, end) = (part(&b, "word/document.xml"), part(&b, "word/footnotes.xml"), part(&b, "word/endnotes.xml"));
+        assert!(doc.contains(r#"w:anchor="nf""#) && doc.contains(r#"PAGEREF "ne""#), "{doc}");
+        assert!(foot.contains(r#"w:anchor="tb""#) && end.contains(r#"PAGEREF "tb""#) && end.contains(r#"w:anchor="nf""#), "{foot}{end}");
+    }
+
+    /// #1011 round 2 M1: a body PAGEREF alone (no body link) to a note's bookmark, flat and in a table cell.
+    #[test]
+    fn pageref_alone_reaches_a_note_bookmark() {
+        let pageref = |a: &str| json!({"kind":"field","field":"pageRef","bookmark":a});
+        let para = |inlines: Value| json!({"kind":"paragraph","inlines":inlines});
+        let fnref = para(json!([text_run("a"), {"kind":"footnoteRef","key":"f"}]));
+        let note = json!([{"key":"f","blocks":[para(json!([{"kind":"bookmark","name":"nf","inlines":[text_run("x")]}]))]}]);
+        for blocks in [
+            json!([fnref.clone(), para(json!([text_run("p"), pageref("nf")]))]),
+            json!([fnref.clone(), grid(vec![vec![para(json!([text_run("p"), pageref("nf")]))]]), para(json!([text_run("z")]))]),
+        ] {
+            let mut p: Value = serde_json::from_str(&plan(blocks)).unwrap();
+            p["footnotes"] = note.clone();
+            let text = p.to_string();
+            let b = build(None, &text).unwrap();
+            assert_eq!(b, build_with(None, &text, &[], false).unwrap(), "batch and loop agree");
+            assert!(part(&b, "word/document.xml").contains(r#"PAGEREF "nf""#));
+            assert!(part(&b, "word/footnotes.xml").contains(r#"w:name="nf""#));
+        }
+    }
+
+    /// #1011 M1: without a link that crosses stories, a TOC's `_Toc` bookmarks get their ids before a note's bookmark, as before #959.
+    #[test]
+    fn toc_ids_come_before_note_bookmark_ids() {
+        let mut p: Value = serde_json::from_str(&plan(json!([
+            {"kind":"paragraph","style":"Heading1","inlines":[text_run("H"), {"kind":"footnoteRef","key":"f"}]},
+            {"kind":"toc","alias":"","switches":{},"fill":"fromHeadings"},
+        ]))).unwrap();
+        p["footnotes"] = json!([{"key":"f","blocks":[{"kind":"paragraph","inlines":[{"kind":"bookmark","name":"nb","inlines":[text_run("x")]}]}]}]);
+        let b = build(None, &p.to_string()).unwrap();
+        let id_of = |xml: &str, name: &str| {
+            let at = xml.find(&format!("w:name=\"{name}\"")).unwrap_or_else(|| panic!("{name} in {xml}"));
+            let tag = &xml[xml[..at].rfind("<w:bookmarkStart").unwrap()..at + 40];
+            let v = &tag[tag.find("w:id=\"").unwrap() + 6..];
+            v[..v.find('"').unwrap()].parse::<u32>().unwrap()
+        };
+        let (doc, foot) = (part(&b, "word/document.xml"), part(&b, "word/footnotes.xml"));
+        let toc = id_of(&doc, "_Toc1");
+        assert!(toc < id_of(&foot, "nb"), "{doc}{foot}");
     }
 
     /// #859: 4 times the plan must not take 16 times as long. The best of three runs per size, and a

@@ -1450,3 +1450,21 @@ contracts `Document.load` (the twelve options of § 4) and `Document.load.styles
   headers, footers, notes); tables in text boxes, in `w:customXml` or named only in `w:tblPrChange` are not seen (no
   current golden has one). Attributes of `w:lvl` (`tentative`, `tplc`) are not dumped: docx 9.21.0 writes
   `tentative="1"` only on its default bullet list, we write the same, it is a Word UI hint, and neither side writes `tplc`.
+
+### Links across the body and the notes (#959, 2027-01-01)
+
+- Upstream docx 9.21.0 does not check a bookmark name at all (`InternalHyperlink` and `PageReference` just write the
+  name), so a link to a bookmark inside a footnote or endnote is valid there. Here a body link to a bookmark that is not in
+  the body (so one in a note) makes the notes' paragraphs and items go in before the deferred items are resolved
+  (`resolve_later`: `write_notes` returns its deferred items, `apply_later` gets the body's and the notes' in one list). Then a body link or PAGEREF to a
+  bookmark in a note, a note link to a body bookmark, and a link from one note to another all resolve; the unknown-name
+  check (`UnknownBookmark`, at the link, no bytes) runs over every story's names.
+- n1: a name used in two stories is `BookmarkExists` at the later copy in document order: body, then footnotes, then
+  endnotes (the body is now prepared before the notes). A name the base has is still refused at the plan's copy.
+  Consequently body refusals are reported before note refusals (for example an invalid TOC `fill` before a duplicate
+  name in two notes); which error wins when several exist is unspecified (see docxjs.d.ts).
+- A deferred link or field in a note keeps the du11 restrictions (no page field, no note reference in a note). Plans
+  without a body link that reaches into a note keep main's order (body items, TOCs, then the notes), so their bytes are
+  unchanged, including the `w:id` of a TOC's `_Toc` bookmarks versus a note's bookmarks (tested). In a plan with such a
+  link the notes go first, so a `fromHeadings` TOC's bookmark ids follow the note's. The batch (#942/#993) and the
+  one-by-one path give the same bytes (tested).
