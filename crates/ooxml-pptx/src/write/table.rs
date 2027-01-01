@@ -231,6 +231,11 @@ impl Grid {
         self.merges.iter().find(|m| m.contains(r, c))
     }
 
+    /// The origin of the merged range holding (r, c), or (r, c) itself.
+    fn origin(&self, r: usize, c: usize) -> (usize, usize) {
+        self.merge_at(r, c).map_or((r, c), |m| (m.r0, m.c0))
+    }
+
     /// Target attributes after a structural change: `old(r, c)` maps a new
     /// cell to the old one it was (None: created), `merges` are the new
     /// merges, `touched` those whose cells are rewritten in the edge form.
@@ -1160,9 +1165,11 @@ impl TableMut<'_> {
 
     // ------------------------------------------------------------ borders
 
-    /// Sets one edge of cell (r, c) — of its merged range, if any — on every
-    /// cell along it and on the paired line of each neighbour across it,
-    /// so a shared edge never differs (ADR-0013 §3).
+    /// Sets one edge of cell (r, c) — of its merged range, if any — and the
+    /// paired line of each neighbour across it, so a shared edge never
+    /// differs (ADR-0013 §3). A merged range's edge goes on its origin
+    /// only, and a merged neighbour's on that neighbour's origin, as
+    /// PowerPoint writes them (issue #977).
     pub fn set_border(&mut self, r: usize, c: usize, edge: Edge, line: &Line) -> Result<()> {
         check_line(line)?;
         let g = self.grid()?;
@@ -1173,19 +1180,12 @@ impl TableMut<'_> {
         self.edit(|doc, _, tbl| write_lines(doc, tbl, &writes, line, false))
     }
 
-    /// Sets one edge of cell (r, c) — of its merged range, if any — only on
-    /// the cells along it; the neighbour across the edge is not touched.
+    /// Sets one edge of cell (r, c) — of its merged range, if any, on the
+    /// range's origin — leaving the neighbour across the edge untouched.
     /// The explicit exception to ADR-0013 §3 (PptxGenJS writes each cell's
     /// edges independently).
     pub fn set_cell_edge(&mut self, r: usize, c: usize, edge: Edge, line: &Line) -> Result<()> {
-        check_line(line)?;
-        let g = self.grid()?;
-        if r >= g.nrows || c >= g.ncols {
-            return Err(Error::CellNotFound { row: r, col: c });
-        }
-        // border_cells lists each cell's own edge and the neighbour's paired edge.
-        let writes: Vec<_> = border_cells(&g, r, c, edge).into_iter().filter(|w| w.2 == edge).collect();
-        self.edit(|doc, _, tbl| write_lines(doc, tbl, &writes, line, false))
+        self.cell_edge(r, c, edge, line, false)
     }
 
     /// [`Self::set_cell_edge`] with the outline written in full, as
@@ -1198,13 +1198,17 @@ impl TableMut<'_> {
     /// covered cells get no line, as upstream (`src/gen-xml.ts:291-293`
     /// writes `<a:tcPr/>` for them) and PowerPoint write it (issue #973).
     pub fn set_cell_edge_full(&mut self, r: usize, c: usize, edge: Edge, line: &Line) -> Result<()> {
+        self.cell_edge(r, c, edge, line, true)
+    }
+
+    fn cell_edge(&mut self, r: usize, c: usize, edge: Edge, line: &Line, full: bool) -> Result<()> {
         check_line(line)?;
         let g = self.grid()?;
         if r >= g.nrows || c >= g.ncols {
             return Err(Error::CellNotFound { row: r, col: c });
         }
-        let origin = g.merge_at(r, c).map_or((r, c), |m| (m.r0, m.c0));
-        self.edit(|doc, _, tbl| write_lines(doc, tbl, &[(origin.0, origin.1, edge)], line, true))
+        let (r0, c0) = g.origin(r, c);
+        self.edit(|doc, _, tbl| write_lines(doc, tbl, &[(r0, c0, edge)], line, full))
     }
 
     /// Sets every edge of every cell to `line`.
@@ -1223,46 +1227,31 @@ impl TableMut<'_> {
     }
 }
 
-/// Every (cell, line) a border write touches.
+/// Every (cell, line) a border write touches: the range's origin, then the
+/// origin of each neighbour range across the edge (PowerPoint reads a merged
+/// range's outline from its origin; `table_test2.pptx`, issue #977).
 fn border_cells(g: &Grid, r: usize, c: usize, edge: Edge) -> Vec<(usize, usize, Edge)> {
     let m = g.merge_at(r, c).copied().unwrap_or(Merge { r0: r, c0: c, nr: 1, nc: 1, edge: true });
     let rows = m.r0..m.r0 + m.nr;
     let cols = m.c0..m.c0 + m.nc;
-    let mut out = Vec::new();
-    match edge {
-        Edge::Left => {
-            for rr in rows {
-                out.push((rr, m.c0, Edge::Left));
-                if m.c0 > 0 {
-                    out.push((rr, m.c0 - 1, Edge::Right));
-                }
-            }
-        }
-        Edge::Right => {
-            let last = m.c0 + m.nc - 1;
-            for rr in rows {
-                out.push((rr, last, Edge::Right));
-                if last + 1 < g.ncols {
-                    out.push((rr, last + 1, Edge::Left));
-                }
-            }
-        }
-        Edge::Top => {
-            for cc in cols {
-                out.push((m.r0, cc, Edge::Top));
-                if m.r0 > 0 {
-                    out.push((m.r0 - 1, cc, Edge::Bottom));
-                }
-            }
-        }
-        Edge::Bottom => {
-            let last = m.r0 + m.nr - 1;
-            for cc in cols {
-                out.push((last, cc, Edge::Bottom));
-                if last + 1 < g.nrows {
-                    out.push((last + 1, cc, Edge::Top));
-                }
-            }
+    let across: Vec<(usize, usize)> = match edge {
+        Edge::Left if m.c0 > 0 => rows.map(|rr| (rr, m.c0 - 1)).collect(),
+        Edge::Right if m.c0 + m.nc < g.ncols => rows.map(|rr| (rr, m.c0 + m.nc)).collect(),
+        Edge::Top if m.r0 > 0 => cols.map(|cc| (m.r0 - 1, cc)).collect(),
+        Edge::Bottom if m.r0 + m.nr < g.nrows => cols.map(|cc| (m.r0 + m.nr, cc)).collect(),
+        _ => Vec::new(),
+    };
+    let paired = match edge {
+        Edge::Left => Edge::Right,
+        Edge::Right => Edge::Left,
+        Edge::Top => Edge::Bottom,
+        Edge::Bottom => Edge::Top,
+    };
+    let mut out = vec![(m.r0, m.c0, edge)];
+    for (rr, cc) in across {
+        let (r0, c0) = g.origin(rr, cc);
+        if !out.contains(&(r0, c0, paired)) {
+            out.push((r0, c0, paired));
         }
     }
     out

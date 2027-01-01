@@ -965,6 +965,8 @@ range's origin cell only and none on the covered cells, as upstream
 (`src/gen-xml.ts:291-293` writes `<a:tcPr/>` for them) and PowerPoint do
 (#973); `set_cell_edge` writes the covered cells along the edge instead.
 `set_border`, `set_cell_edge` and `set_borders` are unchanged.
+(Since #977 `set_cell_edge` and `set_border` also write a merged range's
+edge on its origin; see the ADR-0013 post-acceptance note.)
 
 ### Post-acceptance note — ADR-0037 M1 additional unit C
 
