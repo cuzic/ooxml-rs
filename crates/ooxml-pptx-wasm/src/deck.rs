@@ -718,7 +718,10 @@ impl Table {
     fn apply(&self, slide: &mut SlideMut<'_>, targets: &HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
         let r = &self.rect;
         let rect = Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 };
-        let mut shape = slide.add_table(rect, self.rows.len(), self.grid.len()).at(path)?;
+        // PptxGenJS v4.0.1 writes a 0 EMU frame on named layouts (ADR-0037 #990 note);
+        // add_table needs a column of at least 1 EMU, and set_rect below restores the frame.
+        let sized = Rect { cx: rect.cx.max(self.grid.len() as i64), ..rect };
+        let mut shape = slide.add_table(sized, self.rows.len(), self.grid.len()).at(path)?;
         {
             let mut table = shape.table_mut().at(path)?;
             for (c, w) in self.grid.iter().enumerate() {
