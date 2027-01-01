@@ -60,6 +60,10 @@ slide.addTable([
   [{ text: [{ text: "Next", options: { align: "right", bullet: { type: "number" }, hyperlink: { slide: 2 } } }], options: { rowspan: 2, colspan: 2 } }, "A"],
   [2],
 ], { w: "50%", h: 2, rowH: [1, 1], fill: { color: "ABCDEF", transparency: 25 }, valign: "middle", fontFace: "Arial" });
+slide.addShape("rect", { fill: { type: "none" } }).addText("t", { fill: { type: "solid", color: "FF0000" } });
+slide.addTable([["a"]], { fill: { type: "none" } });
+// @ts-expect-error - a solid fill needs a colour
+slide.addShape("rect", { fill: { type: "solid" } });
 slide.newAutoPagedSlides.forEach(page => page.addText("continued", { x: 1 }));
 // @ts-expect-error - newAutoPagedSlides is a getter
 slide.newAutoPagedSlides = [];
