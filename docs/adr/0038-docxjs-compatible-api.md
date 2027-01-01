@@ -1204,7 +1204,7 @@ existing restrictions on formatting a base with several sections or no trailing 
   `dump.py` (python-docx 1.2.0, `python3 -I`) into `packages/docx/test/docxjs/golden/<topic>__<name>.json`.
   The `.docx` outputs are not committed.
 - **Classification.** `classify.py` now reads the generated contract (`docxjs-option-contracts.mjs`) instead of
-  S1's draft list, and upstream's `src/` for its option names and enum values: M1 51, M2 4, later 93, not
+  S1's draft list, and upstream's `src/` for its option names and enum values: M1 51, M2 4, later 93 (S1 of part 1; see part 2 for the current counts), not
   planned 34 (`classification.json`). Against S1's draft (70 / 9 / 69 / 34): 23 draft-M1 demos are later,
   mostly because the contract does not yet hold `AlignmentType.START` and
   `THAI_DISTRIBUTE` (`enumValuesNotInPlan`), `tooltip`, `defaultTabStop`, `textDirection` or run effects;
@@ -1212,3 +1212,25 @@ existing restrictions on formatting a base with several sections or no trailing 
   16 `patchDocument` demos are later or not planned because they also use names or options outside the contract. The option check matches
   key names only, so demo data keys that share a name with an upstream option (`items`, `fields`, `city`)
   push a few demos to later; the list changes with the contract.
+
+### Semantic harness and scoreboard (du14 part 2, 2027-01-01)
+
+- **Harness** (`packages/docx/test/docxjs/`). `scoreboard.mjs` runs each vendored demo against
+  `@ooxml-rs/docx/docxjs` in its own process (`run-demo.mjs`: a resolve hook points `"docx"` at our Node entry;
+  Node 26 type stripping, no new dependency), with a scratch directory as cwd that holds a `demo` link, and under
+  Node's permission model (read: the package and the demos; write: the scratch directory; no network, child
+  process or worker). The output is normalized and dumped by `dump-docx.py` (`normalize.py` and `dump.py`, moved
+  from `spikes/0038-docxjs/`; python-docx 1.2.0, `python3 -I`) and compared with the golden dump. Upstream is not
+  run. Relationship ids of header/footer references are excluded (§ "Semantic comparison"). Of
+  `packages/docx/known-differences.json`, the harness applies `TRAILING_EMPTY_PARAGRAPH` (one extra empty
+  body paragraph in ours) and marks a refusal as explained when an
+  entry with its code names its option; it does not turn either into a pass.
+  `docs/compat/docxjs-scoreboard.md` is generated (`--write`, `--check`). CI job `docx-docxjs` builds the Wasm,
+  runs the unit tests, `gen-contracts --check`, `classify.py --check` and `scoreboard.mjs --check`.
+- **Classifier** (review m1/m2 of #956). Upstream's option names are extracted once into `upstream-names.json`
+  (`classify.py --extract`; the upstream source is not vendored) and leave out names declared only under the later and
+  not-planned entries, so a demo's data key `items` no longer counts as an option. Counts are now M1 51, M2 7, later 90,
+  not planned 34 (three `templates/*` demos moved from later to M2; M1 is unchanged). `--check` regenerates
+  `classification.json` from the contract and fails on a difference.
+- **Score at this commit.** M1: 18 of 51 demos pass (23 fail, 10 refused). All demos: 20 of 182 pass. M1 is not complete; the
+  demos that fail are recorded, not fixed, in the scoreboard.

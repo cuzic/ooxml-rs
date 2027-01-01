@@ -306,6 +306,38 @@ jobs:
       - name: Test the DOCX package
         run: bash packages/docx/test/ci-node.sh
 
+  docx-docxjs:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.docx-package == 'true'
+    name: DOCX docx-JS harness and scoreboard (ADR-0038)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99"
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-bin: false
+      - name: Cache wasm-bindgen CLI
+        id: wasm-bindgen
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ runner.arch }}-0.2.130
+      - name: Install wasm-bindgen CLI
+        if: steps.wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Run the demos against ours and check the scoreboard
+        run: bash packages/docx/test/docxjs/ci.sh
+
   pptx-readback:
     needs: changes
     if: github.event_name == 'push' || needs.changes.outputs.pptx == 'true'

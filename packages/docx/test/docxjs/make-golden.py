@@ -2,13 +2,13 @@
 
 Usage: PYTHON -I make-golden.py RUN_DIR   (PYTHON: python-docx 1.2.0 + lxml)
 RUN_DIR holds <topic>__<name>/ per demo, as spikes/0038-docxjs/in-container.sh writes it.
-Each output is normalized (spikes/0038-docxjs/normalize.py) and dumped (dump.py). A demo that reads
+Each output is normalized (normalize.py) and dumped (dump.py). A demo that reads
 an asset missing from upstream/demo/assets is written as {"skipped": "asset", "needs": [...]}.
 The outputs are untrusted: they are read only by python-docx / lxml (no entity resolution).
 """
 import glob, io, json, os, re, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "..", "spikes", "0038-docxjs"))
+sys.path.insert(0, HERE)
 from normalize import normalize
 from dump import dump
 

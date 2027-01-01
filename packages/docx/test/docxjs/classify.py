@@ -1,13 +1,16 @@
 """Classify the vendored docx 9.21.0 demos as M1 / M2 / later / not planned (ADR-0038 § Conformance).
 
-Usage: python3 -I classify.py DEMO_DIR CONTRACT UPSTREAM_SRC > classification.json
+Usage: python3 -I classify.py DEMO_DIR CONTRACT NAMES [--check CLASSIFICATION]   > classification.json
+       python3 -I classify.py --extract UPSTREAM_SRC                                > upstream-names.json
   DEMO_DIR     upstream/demo (the vendored copy)
   CONTRACT     packages/docx/docxjs-option-contracts.mjs (the generated M1 contract)
-  UPSTREAM_SRC src/ of the docx 9.21.0 tag, read for its option names and enum values
+  NAMES        upstream-names.json, extracted once from src/ of the docx 9.21.0 tag (the source is not vendored)
+  --check      regenerate and fail when CLASSIFICATION differs (CI job docx-docxjs)
 
 Adapted from spikes/0038-docxjs/classify.py: the M1 names and options now come from the contract.
 Regex only (comments and strings stripped); an option key is matched by name, not by the object it
-belongs to. A demo takes the latest milestone among everything it uses (M1 < M2 < later < not planned):
+belongs to. A key that upstream declares only under the later / not-planned entries (charts, shapes,
+bibliography, ...) is not counted: a demo that needs such an entry already imports from it (review m1 of #956). A demo takes the latest milestone among everything it uses (M1 < M2 < later < not planned):
 - an import from a not-planned / later sub-entry, or patchDocument (M2);
 - an imported name or `new X(` that the contract does not export (later);
 - an option key that upstream declares (`readonly key?:` in src) but the contract lists nowhere (later;
@@ -33,17 +36,26 @@ def load_contract(path):
     enums = {k: set(v) - set(c["enumValuesNotInPlan"].get(k, [])) for k, v in c["enums"].items() if v}
     return names, keys, enums
 
-def load_upstream(src):
+def extract_upstream(src):
+    """Option names and enum values of upstream's src/: names[kind] = sorted keys; kind is core or patcher."""
     keys, pkeys, enums = set(), set(), {}
+    skip = {e.split("/")[1] for e in NOT_PLANNED_ENTRIES | LATER_ENTRIES}
     for dp, _, fs in os.walk(src):
+        top = os.path.relpath(dp, src).split(os.sep)[0]
         for f in fs:
             if not f.endswith(".ts") or f.endswith(".spec.ts"): continue
             s = open(os.path.join(dp, f), encoding="utf-8").read()
             found = set(re.findall(r"\breadonly\s+(\w+)\??\s*:", s))
-            (pkeys if os.sep + "patcher" in dp else keys).update(found)
+            if top == "patcher": pkeys.update(found)
+            elif top not in skip: keys.update(found)
             for m in re.finditer(r"export const (\w+) = \{([^}]*)\}", s):
                 enums.setdefault(m.group(1), {}).update(dict(re.findall(r"\b(\w+):\s*\"([^\"]*)\"", m.group(2))))
-    return keys - pkeys, pkeys, enums
+    return {"keys": sorted(keys - pkeys), "patcherKeys": sorted(pkeys),
+            "enums": {k: dict(sorted(v.items())) for k, v in sorted(enums.items())}}
+
+def load_upstream(path):
+    n = json.load(open(path, encoding="utf-8"))
+    return set(n["keys"]), set(n["patcherKeys"]), n["enums"]
 
 def strip(src):
     out, i, n = [], 0, len(src)
@@ -105,9 +117,9 @@ def classify(path, names, ckeys, cenums, ukeys, pkeys, uenums):
     if patch: bump(1, "patchDocument")
     return {"class": ORDER[level], "reasons": why}
 
-def main(demo, contract, src):
+def main(demo, contract, names_file):
     names, ckeys, cenums = load_contract(contract)
-    ukeys, pkeys, uenums = load_upstream(src)
+    ukeys, pkeys, uenums = load_upstream(names_file)
     res = {}
     for dp, _, fs in os.walk(demo):
         if "/assets" in dp: continue
@@ -116,7 +128,17 @@ def main(demo, contract, src):
                 rel = os.path.relpath(os.path.join(dp, f), demo)
                 res[rel[:-3].replace("/", "__")] = classify(os.path.join(dp, f), names, ckeys, cenums, ukeys, pkeys, uenums)
     counts = collections.Counter(v["class"] for v in res.values())
-    json.dump({"counts": {k: counts[k] for k in ORDER}, "demos": dict(sorted(res.items()))}, sys.stdout, indent=1)
-    print()
+    return {"counts": {k: counts[k] for k in ORDER}, "demos": dict(sorted(res.items()))}
 
-main(*sys.argv[1:4])
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a[0] == "--extract":
+        json.dump(extract_upstream(a[1]), sys.stdout, indent=1); print()
+    else:
+        out = main(*a[:3])
+        if len(a) > 3 and a[3] == "--check":
+            if json.load(open(a[4], encoding="utf-8")) != out:
+                sys.exit("classification.json is out of date: regenerate with classify.py (without --check)")
+            print("classification.json is up to date", out["counts"])
+        else:
+            json.dump(out, sys.stdout, indent=1); print()
