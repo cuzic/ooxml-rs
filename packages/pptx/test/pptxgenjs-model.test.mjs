@@ -3239,8 +3239,49 @@ test('autoPage on one page plans exactly the ordinary table', async () => {
     plans.push((await plan()).slides);
   }
   assert.equal(plans[0].length, 1);
+  // Except the empty run array: a bare paragraph without autoPage (src/gen-xml.ts:1340-1342), and
+  // upstream's padding with autoPage (src/gen-tables.ts:56-62,473-476), which has the cell's end size.
+  const empty = slides => slides[0].objects.at(-1).rows[2].cells[0];
+  assert.deepEqual(empty(plans[0]).paragraphs, [{ runs: [], endPara: { lang: 'en-US' } }]);
+  for (const other of plans.slice(1)) {
+    assert.deepEqual(empty(other).paragraphs.map(p => [p.runs, p.bullet, p.endPara]), [[[], { none: true }, { lang: 'en-US', sz: 1000 }]]);
+    empty(other).paragraphs = empty(plans[0]).paragraphs;
+  }
   assert.deepEqual(plans[1], plans[0]);
   assert.deepEqual(plans[2], plans[0]);
+});
+
+// ADR-0037 note "M2 の生成ケースと golden の仕組み": differences the M2 cases found.
+test('a cell fontSize 0 writes no size and an empty run array a bare paragraph', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([
+    [{ text: 'zero', options: { fontSize: 0 } }, { text: [], options: {} }],
+    [{ text: [{ text: 'own', options: { fontSize: 20 } }, { text: ' sticks' }], options: { fontSize: 0 } }, { text: [{ text: '' }], options: {} }],
+  ], { x: 1, y: 1, colW: [2, 2], fontSize: 0 });
+  const rows = (await plan()).slides[0].objects[0].rows.map(row => row.cells.map(cell => cell.paragraphs));
+  // src/gen-xml.ts:302-303,965,1311-1326: the cell's 0 keeps the table's size (0 there is 12 pt,
+  // src/gen-objects.ts:829) out; a run's own size still applies.
+  assert.deepEqual(rows[0][0].map(p => [p.runs[0].sz, p.endPara]), [[undefined, { lang: 'en-US' }]]);
+  // Then the first run with a size sets the end size and later runs' size (src/gen-xml.ts:1288-1305).
+  assert.deepEqual(rows[1][0].map(p => [p.runs.map(r => r.sz), p.endPara]), [[[2000, 2000], { lang: 'en-US', sz: 2000 }]]);
+  // src/gen-xml.ts:1340-1342: `<a:p><a:endParaRPr/></a:p>` for `[]` only; an empty run keeps the paragraph form.
+  assert.deepEqual(rows[0][1], [{ runs: [], endPara: { lang: 'en-US' } }]);
+  assert.deepEqual(rows[1][1].map(p => [p.bullet, p.endPara]), [[{ none: true }, { lang: 'en-US', sz: 1200 }]]);
+});
+
+// PR #1009 m3: checked against pptxgenjs@4.0.1 output.
+test('an empty run array writes no link, and its cell hyperlink still keeps the default black off', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([[{ text: [], options: { hyperlink: { url: 'https://example.com/' } } }, 'x']], { x: 1, y: 1, colW: [2, 2], fontSize: 18 });
+  pres.addSlide().addTable([[{ text: [], options: { hyperlink: { slide: 99 } } }, 'y']], { x: 1, y: 1, colW: [2, 2] });
+  const slides = (await plan()).slides;
+  const [empty, other] = slides[0].objects[0].rows[0].cells;
+  assert.deepEqual(empty.paragraphs, [{ runs: [], endPara: { lang: 'en-US' } }]);
+  // src/gen-objects.ts:832-835: 'hyperlink' occurs in the rows, so no cell gets 000000.
+  assert.deepEqual(other.paragraphs[0].runs.map(r => [r.text, r.color]), [['x', undefined]]);
+  // No run carries the link, so the slide target is not checked (upstream writes no relationship).
+  assert.deepEqual(slides[1].objects[0].rows[0].cells[0].paragraphs, [{ runs: [], endPara: { lang: 'en-US' } }]);
+  assert.equal('ownLink' in empty, false);
 });
 
 // Regression inputs from the failed loop task m2u3 (docs/reviews/m2u3-loop-failure.md).

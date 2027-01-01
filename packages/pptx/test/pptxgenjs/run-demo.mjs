@@ -95,8 +95,8 @@ function refusal(error) {
 }
 
 // Presentation-level calls belong to the module, except in a case deck, where
-// a case adds its slide first and its presentation calls are its own (so an
-// expected refusal there fails only that case).
+// a case's presentation calls are its own, also those before its addSlide (so
+// an expected refusal there fails only that case).
 const presRecord = () => (deck && current !== moduleRecord ? current : moduleRecord);
 
 // What upstream says about a value it drops or replaces (console.warn/error),
@@ -217,7 +217,10 @@ function wrapPres(pres) {
     get(target, key) {
       if (key === 'addSlide') {
         return (...args) => {
-          const record = { id: slides.length + 1, index: null, features: new Set(), refusals: [] };
+          // A case's calls before its addSlide (e.g. the defineSlideMaster its slide uses) are its own.
+          const prior = current.pending ? current : null;
+          const record = { id: slides.length + 1, index: null, features: new Set(prior?.features), refusals: [...(prior?.refusals ?? [])],
+            ...(prior?.warnings && { warnings: prior.warnings }) };
           slides.push(record);
           current = record;
           describe(record, 'pres.addSlide', args);
@@ -268,9 +271,14 @@ async function leftover(bytes) {
   const slide = await zip.file('ppt/slides/slide1.xml')?.async('string');
   if (slide === undefined) return [];
   const rels = await zip.file('ppt/slides/_rels/slide1.xml.rels')?.async('string') ?? '';
+  // An empty placeholder is the layout's slot (a defineSlideMaster slide writes its empty text
+  // slots), not something the refused call added (PR #1009 m5). Limit: a refused call that left only
+  // formatting on an empty slot would go unnoticed (PR #1009 round 2 nit1).
+  const emptySlot = /<p:sp>(?:(?!<\/p:sp>)[\s\S])*?<p:ph[ >/](?:(?!<\/p:sp>)(?!<a:t>)[\s\S])*<\/p:sp>/g;
+  const rest = slide.replace(emptySlot, '');
   return [
     [/<p:(sp|pic|graphicFrame|cxnSp|grpSp)[ >]/, 'a shape'], [/<p:bg[ >]/, 'a background'], [/<p:sld [^>]*show="0"/, 'the hidden flag'],
-  ].filter(([pattern]) => pattern.test(slide)).map(([, what]) => what).concat(/notesSlide/.test(rels) ? ['notes'] : []);
+  ].filter(([pattern]) => pattern.test(rest)).map(([, what]) => what).concat(/notesSlide/.test(rels) ? ['notes'] : []);
 }
 
 // Setup per § "Running a demo": the docProps assignments and layout of
@@ -304,6 +312,8 @@ if (deck) {
     const target = isolated ? wrapPres(instance) : pres;
     if (isolated) { phase = 'setup'; setup(target); phase = 'demo'; }
     const before = slides.length;
+    // Presentation calls before the case's addSlide are recorded here and move onto its slide.
+    current = { features: new Set(), refusals: [], pending: true };
     try {
       run(target);
     } catch (error) {

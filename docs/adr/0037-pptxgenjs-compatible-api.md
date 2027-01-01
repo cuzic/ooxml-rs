@@ -1628,7 +1628,10 @@ Cell fills map transparency to alpha via src/gen-utils.ts:197-200.
 transforms using the same guarded cell edit as `set_fill`.
 Borders still reject alpha. Runs can set paragraph alignment and bullets
 including numbering. Empty linked runs survive normalization even for an
-empty array or newline-only cell, so slide targets are checked. Paragraphs use
+empty array or newline-only cell, so slide targets are checked. (Replaced for the empty array by the note "M2 の生成ケースと golden の
+仕組み", PR #1009 m3: an empty run array writes no run and no link, as upstream,
+so its cell or table hyperlink is not checked; an empty string or newline-only
+cell still keeps its linked run.) Paragraphs use
 the existing run font and link fields. JS resolves table, cell and run
 defaults in that order. The default font size remains 12 pt. Without
 `rowH`, an explicit height is divided across rows, otherwise row heights
@@ -2234,6 +2237,87 @@ upstream has no counterpart for them, and `addText(…, { placeholder })` there 
 
 **Result** (2027-01-01): `demo_table` 35 of 39 (was 32), `demo_master` 3 of 6; M1 10 of 10, all slides
 48 of 81; M1 cases compared 345 of 356 (with #995 merged), expected refusals 489 of 489.
+
+### M2 の生成ケースと golden の仕組み (2027-01-01)
+
+§ Conformance "Inputs" (m5) for M2, the M2 row of the scoreboard, and the golden refusals of acceptance
+criterion 5. Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1).
+
+- **Cases.** `cases/index.mjs` takes the M2 options from the contract: `optionsOf('M2')`
+  (`test/pptxgenjs/milestones.mjs`, the classification the scoreboard uses, moved out of `scoreboard.mjs`)
+  lists every `contract.key` that `milestones` marks M2 (the addTable options beyond the heading form, the
+  cell options, `tableRun`, `tableFill`, `tableBorder.type`, the `defineSlideMaster` keys, its objects, text
+  and placeholder options, and `addSlide({ masterName, sectionTitle })`). Each key takes the value set of the
+  rule it goes through: the table, cell and run style keys use addText's `style`, so they take the M1 sets;
+  the others (`w`, `h`, `rowH`, spans, `valign` tokens, the autoPage options, `verbose`, fills, border
+  types, master keys) state their rule and source next to the set. A key without a set throws when the
+  cases load, and a harness test checks that every M2 option and the three M2 call shapes
+  (`slide.addTable:rows`, `tableCell:string`, `tableCell.text:runs`) have a case. Every value is a slide of
+  its own, in decks named `case_m2_…`, so no M1 deck gains an M2 call. Boundaries beyond the value sets
+  (PR #1009 m5): a `colspan` past the grid in a later row, `autoPageHeaderRows` up to and past the row
+  count, and addText into a `defineSlideMaster` slot with a key the slot already sets (`UNSUPPORTED_OPTION`;
+  the expected-refusal check ignores the layout's empty slots the slide writes). Three hand-written cases
+  (`case_m2_combinations`) combine spans, fills, borders and `valign`, the cell `fontSize: 0` rules, and an
+  empty run array in a linked cell.
+- **Setup per case.** A `defineSlideMaster` case defines its own master and then adds its slide on it
+  (`masterName`). `run-demo.mjs` records a case's presentation calls made before its `addSlide` on that
+  case's slide (they went to the module before), so a refused definition fails only its case and the
+  slide is classified by its own definition. The M1 results are unchanged (345 of 356, 489 of 489).
+- **Scoreboard.** New lines "M2: x of y M2 slides pass" (demo slides classified M2) and "M2 cases compared
+  with upstream … / M2 cases where ours refuses the call …", M2 columns in the per-module and per-deck
+  tables, and the differences of failing M2 slides and cases. All counts are computed from the recorded
+  classification.
+- **Golden refusals** (criterion 5: "A refusal counts as a failure unless the slide's golden expects that
+  refusal with the same code"). `packages/pptx/test/pptxgenjs/golden/refusals/<module>/<slide>.json` is
+  `{ "refusals": [{ "code", "path" }, …], "reason" }`, where `path` is the refusal's `api.option` as the
+  scoreboard prints it (e.g. `slide.addTable.rows[0][0].options.colW`) and `reason` records why the
+  refusal is the expected result (the owner decision). A slide ours refuses passes only when its refusals
+  are exactly the golden's, in order, with the same code and path, and the refused calls left nothing on
+  the slide (the `leftover` check of expected refusals, PR #1009 m1); a different code, path, count, an
+  exception of the demo, or no refusal at all fails. A module-level refusal (setup, presentation call) and
+  a write refusal, of the deck or of the slide's own deck, still fail every slide, golden or not (PR #1009
+  M1). This replaces "unless the golden expects them" of § Conformance "Matching" for presentation-level
+  refusals: a golden is per slide and never excuses a refusal outside its slide (PR #1009 m2). A golden
+  whose slide does not exist, or whose slide is a case that expects a refusal itself, fails the scoreboard
+  run (nit1), and a malformed file stops it. Nothing else of the slide is compared. The golden dumps of
+  § "Upstream-defect slides" get a directory of their own under `golden/` when the first one is added;
+  `golden/refusals/` holds only refusals, so a dump never stops the scoreboard (m2). The mechanism applies to demo modules and
+  case decks alike. **No golden is committed**: `demo_table` 4, 12, 13, 13.1 and `demo_master` 3, 4, 5
+  (run `valign`, cell `colW`, the shared option objects, `addImage({ placeholder })`, `addChart`) stay
+  failing until the owner decides; the tests use goldens in a temporary directory.
+- **Differences the M2 cases found** (owner rule of "ハーネスの差の仕分け"):
+
+  | Difference | Decision | Upstream source |
+  |---|---|---|
+  | a cell's own `fontSize: 0`: upstream keeps the table's size out (`!cellOpts[name] && cellOpts[name] !== 0`), writes no `sz` on the runs or `endParaRPr`, and a run's own size then sticks to the cell for later runs and the end size; ours wrote 12 pt | fixed (the text is drawn at another size) | `src/gen-xml.ts:302-303, 965, 1288-1305` |
+  | a cell whose text is an empty run array: upstream writes `<a:p><a:endParaRPr/></a:p>`; ours wrote the paragraph defaults and a 12 pt end size. Also with a cell or table `hyperlink`: upstream writes no run and no link relationship, while the cell's own `hyperlink` still keeps the table's default black off (PR #1009 m3; ours kept an empty linked run before, so a slide target there is no longer checked). Under autoPage upstream pads the cell instead, as ours does | fixed (the empty line's height sets the row height) | `src/gen-xml.ts:1340-1342`, `src/gen-objects.ts:832-835`, `src/gen-tables.ts:56-62, 473-476` |
+  | a master title (and so a `masterName`) with `<`, `&` or `"`: upstream writes it unescaped into the layout's `p:cSld@name` | upstream defect, left failing without a golden dump (`case_defect_10`, `_11`) | `src/gen-xml.ts:86` |
+
+  No known difference was added. Left failing:
+  - table-level `italic` and `hyperlink`: upstream does not pass them to the cells (only the keys of
+    `src/gen-xml.ts:302` are inherited); ours' extension is M2 unit 1's known difference. `underline: true`
+    (a boolean) on the table, a cell or a table run: upstream converts it to `{ style: 'sng' }` only in
+    addText (`src/gen-objects.ts:1083`), so in tables it writes no underline (`src/gen-xml.ts:970-977`). Both
+    are values upstream ignores; they wait for the owner decision on ignored keys (owner decision 2), and
+    ours' behaviour is unchanged. That decision reopens M2 unit 1's decision that table-level `italic` and
+    `hyperlink` serve as defaults (and ours' table-level `underline: true`): as long as this extension
+    stays, the 9 cases above cannot pass, and criterion 5 ("every M2 case passes") cannot be met for M2;
+    the owner chooses between dropping the extension to match upstream and an exception to the criterion
+    (PR #1009 m4).
+  - an empty `pic`, `chart`, `tbl` or `media` slot of a `defineSlideMaster` layout: upstream writes it at the
+    end of the slide as a full text shape (`src/pptxgen.ts:495-498`, `src/gen-objects.ts:1121-1133`); ours
+    leaves the cloned placeholder first (the follow-up of "M2 z-order unit").
+  - autoPage pages where upstream never visits a cell after a page break (`autoPageSlideStartY: 100`,
+    2 pages): that cell keeps `text: []` (`src/gen-tables.ts:441`) and is written bare, while ours pads it
+    like a visited cell (`:473-476`).
+- **Decided without the owner** (recommended options): a `masterName` that names no master is `NOT_FOUND`
+  whatever its type (ours' existing behaviour; the case expects it); the master `background` is checked as
+  `slide.background`, so its errors name that API's keys (`color`, `path`); the golden lists every refusal
+  of the slide rather than one; the scoreboard counts a case deck's M2 cases in the new M2 line only.
+- **Result** (2027-01-01, after PR #1009 round 1): M1 10 of 10, all slides 48 of 81, M1 cases compared 345
+  of 356, expected refusals 489 of 489 (unchanged); M2 38 of 40 M2 demo slides; M2 cases compared 397 of
+  414, expected refusals 197 of 197 (611 M2 cases). The scoreboard run takes about 16 s instead of 10 s on the
+  development machine.
 
 ### Criterion 1: S1 ran (correction, 2027-01-01)
 
