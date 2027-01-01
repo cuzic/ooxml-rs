@@ -9,7 +9,7 @@ refused nothing and the dumps are equal. A slide is M1 when every API and option
 
 M1: 10 of 10 M1 slides pass. All slides: 45 of 81 pass.
 
-Cases compared with upstream: 343 of 354 M1 cases pass. Cases where ours refuses the call: 489 of 489 refused as expected (upstream accepts 394 of them silently). 850 cases in all; § "Our own cases".
+Cases compared with upstream: 345 of 356 M1 cases pass. Cases where ours refuses the call: 489 of 489 refused as expected (upstream accepts 394 of them silently). 852 cases in all; § "Our own cases".
 
 ## Per module
 
@@ -188,6 +188,8 @@ Expected refusals: 489 of 489 pass. Upstream accepts 394 of them silently, warns
 | `case_pres.addSection` | 13 | 13 | 13 | 7 (7) |
 | `case_defect_sections` | 1 | 1 | 0 | 0 (0) |
 | `case_combinations` | 24 | 23 | 23 | 0 (0) |
+| `case_table_width_named` | 1 | 1 | 1 | 0 (0) |
+| `case_table_width_defined` | 1 | 1 | 1 | 0 (0) |
 
 ### Per case
 
@@ -1043,6 +1045,8 @@ Expected refusals: 489 of 489 pass. Upstream accepts 394 of them silently, warns
 | `case_combinations` | 22 | percent coordinates on every side | M1 | pass |  | accepts |
 | `case_combinations` | 23 | table fill.type none on the table and on a cell | M2 | pass |  | accepts |
 | `case_combinations` | 24 | heading table as in the demos with an image background | M1 | pass |  | accepts |
+| `case_table_width_named` | 1 | addTable without w or colW on LAYOUT_WIDE (0 EMU frame) | M1 | pass |  | accepts |
+| `case_table_width_defined` | 1 | addTable without w or colW on a defineLayout layout | M1 | pass |  | accepts |
 
 ### Differences of failing M1 cases
 

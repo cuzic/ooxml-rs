@@ -160,6 +160,11 @@ export function tablePages(rows, input, size) {
   }
   // The one normalization of runs, links, line breaks and formats.
   const trace = o.autoPage ? [] : undefined;
+  // src/gen-tables.ts:275,293: on a named layout without w or colW, autoPage
+  // sizes the columns from x and the margins instead (#990); not implemented.
+  if (o.autoPage && size.named && o.w === undefined && !Object.hasOwn(o, 'colW')) {
+    throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, 'autoPage', true);
+  }
   const table = tableObject(rows, o, size, trace);
   if (!o.autoPage) return [table];
 

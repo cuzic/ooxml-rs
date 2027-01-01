@@ -218,8 +218,14 @@ fn invalid_arguments() {
     for level in [0, 10] {
         invalid(&cached(TocEntry { level, ..entry() }));
     }
-    for name in ["", "_bad", "1bad", "bad!", &"a".repeat(41)] {
+    for name in ["", "1bad", "_bad!", "_a b", "_1\u{2603}", "bad!", &"a".repeat(41)] {
         invalid(&cached(TocEntry { href: Some(name.into()), ..entry() }));
+    }
+    // #935: a leading `_` (Word's `_Toc…` links) is accepted.
+    for name in ["_Toc001", "_bad", "_"] {
+        let mut doc = Document::from_bytes(source("")).unwrap();
+        let p = doc.paragraph(0).unwrap().para_ref();
+        doc.insert_table_of_contents(Place::Before(p), &cached(TocEntry { href: Some(name.into()), ..entry() })).unwrap();
     }
     assert_matches!(refuse(source(""), &cached(TocEntry { title: "\0".into(), ..entry() })), Error::InvalidXmlChar { .. });
     assert_matches!(refuse(source(""), &cached(TocEntry { level: 2, ..entry() })), Error::UnknownStyle { .. });

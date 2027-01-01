@@ -136,7 +136,8 @@ function slideModel(record, size, layout, addTables) {
     },
     addTable(rows, opts = {}) {
       // The layout's margin sets the default width and autoPage's area (src/gen-objects.ts:859-864).
-      addTables(tablePages(rows, opts, { ...size, margin: layout.margin }));
+      // src/pptxgen.ts:119-128,315-325: a built-in layout assigned by name has no _sizeW (#990).
+      addTables(tablePages(rows, opts, { ...size, margin: layout.margin, named: Object.values(sizes).includes(size) }));
       return this;
     },
 
@@ -305,7 +306,8 @@ export function createPptxGenJS(backend, clock = () => new Date(), probe = undef
       loading = null;
       const deck = loaded ? loaded.info : backend.blankDeckInfo;
       const layouts = new Map(Object.entries(sizes));
-      let layout, slideSize = loaded ? loaded.info.slideSize : sizes.LAYOUT_16x9;
+      // src/pptxgen.ts:334-340: the default layout is a copy that carries _sizeW.
+      let layout, slideSize = loaded ? loaded.info.slideSize : { ...sizes.LAYOUT_16x9 };
       // views[i] is the slide object of slides[i], so autoPage returns the
       // same object the caller already holds for a reused slide.
       const slides = [], views = [], definitions = [];
