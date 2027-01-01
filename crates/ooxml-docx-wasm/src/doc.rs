@@ -710,7 +710,7 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
     }
     if let Some(nodes) = &prepared.nodes {
         // ADR-0038 du7: a body with a table is written block by block.
-        write_tree(&mut doc, nodes, &prepared.notes, &media, base.is_none(), &prepared.sections, needs_section.then_some(tail.as_ref()))?;
+        write_tree(&mut doc, nodes, &prepared.notes, &media, base.is_none(), batch, &prepared.sections, needs_section.then_some(tail.as_ref()))?;
         return at(doc.to_bytes(), "");
     }
     // A paragraph with a hyperlink, field or bookmark is built item by item, so the whole plan then takes the loop.
@@ -1126,12 +1126,18 @@ impl Written<'_> {
     }
 }
 
-fn write_tree<'a>(doc: &mut Document, nodes: &'a [Node], notes: &'a Notes<'a>, media: &[&[u8]], blank: bool, sections: &[SectionPrep], needs_section: Option<Option<&Tail>>) -> Result<()> {
+#[expect(clippy::too_many_arguments, reason = "the build's context, passed through")]
+fn write_tree<'a>(doc: &mut Document, nodes: &'a [Node], notes: &'a Notes<'a>, media: &[&[u8]], blank: bool, batch: bool, sections: &[SectionPrep], needs_section: Option<Option<&Tail>>) -> Result<()> {
     if !blank && let Some(path) = first_link(nodes) {
         ensure_hyperlink_style(doc, path)?;
     }
     let mut w = Written::new(notes);
-    write_nodes(doc, nodes, None, true, media, blank, &mut w)?;
+    // #945: a tree of runs and tables is one batch (one re-index); a plan the batch does not place like
+    // `write_nodes` (or a document it refuses, which decides before writing anything) takes the loop.
+    let batched = batch && doc.can_append_paragraphs() && blocks(nodes).is_some_and(|b| doc.append_blocks(&b).is_ok());
+    if !batched {
+        write_nodes(doc, nodes, None, true, media, blank, &mut w)?;
+    }
     // Section breaks and formats first: a structure edit refuses neighbours that hold fields.
     finish_sections(doc, sections, &w.ends, needs_section, media, blank)?;
     write_pages(doc, &w.pages)?;
@@ -1154,6 +1160,25 @@ fn write_tree<'a>(doc: &mut Document, nodes: &'a [Node], notes: &'a Notes<'a>, m
         i = j;
     }
     write_notes(doc, notes, &w.noted, media, blank)
+}
+
+/// The tree as blocks for `append_blocks`, when every paragraph is runs only and none ends a section or
+/// is a table of contents (their anchors are paragraph indices `write_nodes` tracks).
+fn blocks(nodes: &[Node]) -> Option<Vec<docx::NewBlock>> {
+    nodes.iter().map(|n| match n {
+        Node::Para { style, new, items, ends: false, .. } => {
+            let runs = match items {
+                None => new.runs.clone(),
+                Some(items) => items.iter().map(|i| if let Item::Run(r, _) = i { Some(r.clone()) } else { None }).collect::<Option<_>>()?,
+            };
+            Some(docx::NewBlock::Paragraph(docx::NewParagraph { style: style.clone(), runs, ..new.clone() }))
+        }
+        Node::Table { spec, cells, .. } => {
+            let cells = cells.iter().map(|(r, c, children)| Some((*r, *c, blocks(children)?))).collect::<Option<_>>()?;
+            Some(docx::NewBlock::Table { spec: spec.clone(), cells })
+        }
+        _ => None,
+    }).collect()
 }
 
 /// What a note's paragraphs need once the note exists (`add_*_blocks` takes runs only): their items and lists.
@@ -2133,4 +2158,121 @@ mod tests {
         }
     }
 
+
+    const PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41,
+        0x54, 0x78, 0x9c, 0x63, 0x60, 0x60, 0x60, 0x00, 0x00, 0x00, 0x04, 0x00, 0x01, 0xf6, 0x17, 0x38, 0x55, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+
+    fn para_of(t: &str) -> Value {
+        json!({"kind":"paragraph","inlines":[text_run(t)]})
+    }
+
+    /// A table of `rows` rows whose cells hold `blocks(r, c)`, `widths` grid columns and `cells` cells per row.
+    fn table_of(widths: usize, rows: &[Vec<Value>]) -> Value {
+        let rows: Vec<Value> = rows.iter().map(|cells| json!({"header":false,"cantSplit":false,"cells":cells})).collect();
+        json!({"kind":"table","columnWidths":vec![1000; widths],"rows":rows})
+    }
+
+    fn cell(blocks: Vec<Value>) -> Value {
+        json!({"span":1,"blocks":blocks})
+    }
+
+    /// #945: the batch and the one-by-one path write the same bytes (and refuse at the same path with the
+    /// same code) for tables among paragraphs: merges, ragged rows (#983), empty cells, cells with several
+    /// blocks, nested tables, a table last in its cell and in the body, lists, styles and formats, notes
+    /// and images (which take the loop), on a blank base and on bases with tables, with a section end, or
+    /// with alternate content (which the batch refuses).
+    #[test]
+    fn table_batch_matches_one_by_one() {
+        let nested = table_of(1, &[vec![cell(vec![para_of("in")])]]);
+        let merged = json!({"kind":"table","columnWidths":[1000,1000],"rows":[
+            {"header":true,"cantSplit":true,"cells":[{"span":1,"vMerge":"restart","blocks":[para_of("m")]},{"span":1,"blocks":[para_of("r")]}]},
+            {"header":false,"cantSplit":false,"cells":[{"span":1,"vMerge":"continue","blocks":[]},{"span":1,"blocks":[]}]},
+            {"header":false,"cantSplit":false,"cells":[{"span":2,"blocks":[para_of("wide")]}]}]});
+        let ragged = table_of(3, &[vec![cell(vec![para_of("a")]), cell(vec![para_of("b")])], vec![cell(vec![para_of("c")])]]);
+        let styled = json!({"kind":"paragraph","style":"Heading1","pPr":{"jc":"left","spacing":{"before":120}},"inlines":[run(1), {"kind":"tab"}, run(2)]});
+        let image = json!({"kind":"paragraph","inlines":[{"kind":"image","media":0,"type":"png","cx":1905000,"cy":952500}]});
+        let noted = json!({"kind":"paragraph","inlines":[run(0), {"kind":"footnoteRef","key":"a"}, run(1)]});
+        let linked = json!({"kind":"paragraph","inlines":[run(0), {"kind":"hyperlink","url":"https://example.com/","inlines":[run(1)]}]});
+        let item = |name: &str| match name {
+            "p" => para_of("p"), "s" => styled.clone(), "n" => nested.clone(), "m" => merged.clone(), "r" => ragged.clone(),
+            "t" => table_of(2, &[vec![cell(vec![para_of("x")]), cell(vec![])], vec![cell(vec![styled.clone(), para_of("y")]), cell(vec![para_of("z"), nested.clone()])]]),
+            "e" => table_of(1, &[vec![cell(vec![])]]),
+            "l" => table_of(1, &[vec![cell(vec![numbered("in a cell")])]]),
+            "i" => table_of(1, &[vec![cell(vec![image.clone()])]]),
+            "f" => table_of(1, &[vec![cell(vec![noted.clone()])]]),
+            "k" => table_of(1, &[vec![cell(vec![linked.clone()])]]),
+            "bad" => table_of(1, &[vec![cell(vec![json!({"kind":"paragraph","style":"NoSuchStyle","inlines":[]})])]]),
+            "pn" => numbered("top"), "pf" => noted.clone(), "pi" => image.clone(),
+            "cn" => table_of(2, &[vec![cell(vec![nested.clone(), nested.clone()]), cell(vec![para_of("a"), nested.clone()])]]),
+            _ => unreachable!(),
+        };
+        let ac = r#"<w:p/><mc:AlternateContent><mc:Choice Requires="w"><w:p/></mc:Choice><mc:Fallback><w:p/></mc:Fallback></mc:AlternateContent>"#;
+        let table = r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1000"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>old</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+        let with_ac = base_with(|x| x.replacen("<w:body>", &format!("<w:body>{ac}"), 1));
+        let first = base_with(|x| x.replacen("<w:body>", &format!("<w:body>{table}"), 1));
+        let last = base_with(|x| x.replacen("<w:body>", &format!("<w:body><w:p/>{table}"), 1));
+        let section_end = base_with(|x| {
+            let at = x.find("<w:body>").unwrap() + 8;
+            format!("{}<w:p><w:pPr><w:sectPr/></w:pPr></w:p></w:body></w:document>", &x[..at])
+        });
+        let shapes: &[&[&str]] = &[
+            &["t"], &["p", "t"], &["t", "p"], &["p", "t", "p"], &["t", "t"], &["p", "t", "t", "p"], &["n"], &["m"], &["r"], &["e"],
+            &["m", "r", "t", "n", "e"], &["p", "m", "p", "r", "p", "t", "p"], &["cn"], &["cn", "p", "cn"], &["s", "t", "s"],
+            &["pn", "t", "pn"], &["l"], &["p", "l"], &["i"], &["p", "i", "p"], &["pi", "t"], &["f"], &["t", "f", "p"], &["t", "pf", "t"],
+            &["k"], &["p", "k", "t"], &["bad"], &["p", "t", "bad"], &["t", "p", "bad", "t"],
+        ];
+        let mut batched = 0;
+        for base in [None, Some(&first), Some(&last), Some(&section_end), Some(&with_ac)] {
+            for shape in shapes {
+                let mut p: Value = serde_json::from_str(&plan(Value::Array(shape.iter().map(|n| item(n)).collect()))).unwrap();
+                p["abstractNums"] = json!([{"ref":"a","levels":[{"ilvl":0,"fmt":"decimal","text":"%1.","start":1,"jc":"left"}]}]);
+                p["nums"] = json!([{"abstract":0,"startOverrides":[[0,1]]}]);
+                if shape.iter().any(|n| matches!(*n, "f" | "pf")) {
+                    p["footnotes"] = json!([{"key":"a","blocks":[{"kind":"paragraph","inlines":[run(9)]}]}]);
+                }
+                if shape.iter().any(|n| matches!(*n, "i" | "pi")) {
+                    p["media"] = json!([{"len": PNG.len()}]);
+                }
+                let mut text = p.to_string();
+                if let Some(base) = base {
+                    text = text.replacen("\"base\":null", &format!("\"base\":{{\"sha256\":\"{}\"}}", digest(base)), 1);
+                }
+                let (a, b) = {
+                    let media = if shape.iter().any(|n| matches!(*n, "i" | "pi")) { PNG } else { &[] };
+                    (build_with(base.map(|b| &b[..]), &text, media, true), build_with(base.map(|b| &b[..]), &text, media, false))
+                };
+                match (a, b) {
+                    (Ok(a), Ok(b)) => {
+                        assert_eq!(a, b, "{shape:?}");
+                        batched += 1;
+                    }
+                    (Err(a), Err(b)) => assert_eq!((a.code, a.path), (b.code, b.path), "{shape:?}"),
+                    (a, b) => panic!("{shape:?}: {a:?} vs {b:?}"),
+                }
+            }
+        }
+        assert!(batched > 60, "{batched}");
+    }
+
+    /// #945: a body of `n` tables (each with two cells of two paragraphs) and paragraphs between walks the
+    /// story a constant number of times; the loop re-indexes for every block.
+    #[test]
+    fn table_build_walks_the_story_a_constant_number_of_times() {
+        let body = |n: usize| {
+            let blocks: Vec<Value> = (0..n).flat_map(|i| [para_of("p"), table_of(2, &[vec![cell(vec![para_of("a"), para_of("b")]), cell(vec![para_of(&i.to_string())])]])]).collect();
+            plan(Value::Array(blocks))
+        };
+        let walks = |n: usize, batch: bool| {
+            let text = body(n);
+            let before = docx::reindex_count();
+            build_with(None, &text, &[], batch).unwrap();
+            docx::reindex_count() - before
+        };
+        assert_eq!(walks(300, true), walks(10, true));
+        assert!(walks(300, false) >= 300);
+    }
 }

@@ -1325,6 +1325,22 @@ not write `list`: `Some` is refused with `InvalidValue { what: "list" }` before 
 The nesting-depth check of the one-by-one path cannot trigger at the body (no API lowers the limit), so the batch has none. `NewParagraph` literals without `..Default::default()` must add
 `list: None`. The wasm crate writes numbered plan paragraphs through this field (ADR-0038 du6, PR #913).
 
+## Post-acceptance note: `append_blocks` (#945)
+
+`Document::append_blocks(&[NewBlock]) -> Result<usize>` appends paragraphs and tables (with the blocks of
+their cells, nested tables included) at the end of the main story with one re-index. The bytes are those of a
+loop of `append_paragraph`, `insert_table` and `insert_paragraph_with` that keeps one empty paragraph as the
+insertion point (a paragraph fills it, a table goes before it): a table is followed by the next block, and by an
+empty paragraph when it is the last block of the body or of its cell; a cell given no blocks keeps its empty
+paragraph. `cells` are `(row, cell, blocks)` in row-major order. Every refusal is decided before the first write
+(`Err` leaves the package byte-identical): the gates (Append, Structure, Format, and Text or Style when an item
+needs them), `can_append_paragraphs`, a body ending inside an open revision range, the paragraph checks of
+`append_paragraphs_at`, the table checks of `insert_table` (`validate`, the `w:` binding, the depth, with the
+depth of the container, so a nested table is checked at its real depth). It is at least as strict as the loop but
+does not name the item or the step: a caller that needs the loop's refusal runs the loop (the wasm crate does).
+It also refuses what the loop accepts and the batch does not place: a list on a paragraph in a cell, a cell given
+twice or outside the grid. `BatchStep` and `BatchError` are unchanged.
+
 ### Post-acceptance note: `insert_table` accepts short rows (ADR-0038 M1, PR #983)
 
 This changes the G3a wording above ("A row must cover exactly the grid") and the §7 precondition that a table has a

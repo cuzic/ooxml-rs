@@ -1001,3 +1001,104 @@ fn decorated_table_atomic_refusals() {
     spec.rows[0].cells[0].margins = None;
     d.insert_table(place, &spec).unwrap();
 }
+
+// ---------------------------------------------------------------- append_blocks (#945)
+
+use ooxml_docx::{NewBlock, NewParagraph};
+
+fn text_block(t: &str) -> NewBlock {
+    NewBlock::Paragraph(NewParagraph { runs: vec![ooxml_docx::NewRun { pieces: vec![ooxml_docx::RunPiece::Text(t.into())], ..Default::default() }], ..Default::default() })
+}
+
+/// What a loop of `append_paragraph`, `insert_table` and `insert_paragraph_with` does (the reference of the batch):
+/// one kept empty paragraph is the insertion point; a paragraph fills it, a table goes before it.
+fn by_loop(doc: &mut Document, blocks: &[NewBlock], mut anchor: Option<ParaRef>) {
+    let mut previous: Option<ParaRef> = None;
+    for block in blocks {
+        let p = if let Some(p) = anchor.take() {
+            p
+        } else if let Some(prev) = previous {
+            doc.insert_paragraph_with(Place::After(prev), &NewParagraph::default()).unwrap()
+        } else {
+            let i = doc.append_paragraph("").unwrap();
+            doc.paragraph(i).unwrap().para_ref()
+        };
+        match block {
+            NewBlock::Paragraph(item) => {
+                doc.format_paragraph(p, &item.format).unwrap();
+                if !item.runs.is_empty() {
+                    doc.insert_runs(ooxml_docx::RunPosition::EndOf(p), &item.runs).unwrap();
+                }
+                previous = Some(p);
+            }
+            NewBlock::Table { spec, cells } => {
+                let before = doc.story_at(p.story()).unwrap().paragraph_count();
+                let inserted = doc.insert_table(Place::Before(p), spec).unwrap();
+                for (r, c, children) in cells.iter().rev() {
+                    by_loop(doc, children, Some(inserted.cells[*r][*c]));
+                }
+                let now = doc.story_at(p.story()).unwrap().paragraph_count();
+                anchor = Some(ParaRef::new(p.story(), p.index() + now - before));
+                previous = None;
+            }
+        }
+    }
+}
+
+fn tbl_block(rows: usize, cols: usize, cells: Vec<(usize, usize, Vec<NewBlock>)>) -> NewBlock {
+    NewBlock::Table { spec: rectangle(rows, cols), cells }
+}
+
+fn batch_shapes() -> Vec<Vec<NewBlock>> {
+    let inner = || tbl_block(1, 1, vec![(0, 0, vec![text_block("in")])]);
+    let t = || tbl_block(2, 2, vec![(0, 0, vec![text_block("a"), text_block("b")]), (1, 0, vec![inner(), inner()]), (1, 1, vec![text_block("c"), inner()])]);
+    vec![
+        vec![t()], vec![text_block("p"), t()], vec![t(), text_block("p")], vec![text_block("p"), t(), text_block("q")],
+        vec![t(), t()], vec![inner(), text_block("p"), inner(), inner()], vec![tbl_block(2, 3, vec![])],
+        vec![tbl_block(1, 1, vec![(0, 0, vec![inner()])])],
+    ]
+}
+
+#[test]
+fn append_blocks_is_the_loop() {
+    for body in ["<w:p/>", "", "<w:p/><w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"1\"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"] {
+        for blocks in batch_shapes() {
+            let (mut a, mut b) = (open_body(body), open_body(body));
+            a.append_blocks(&blocks).unwrap();
+            by_loop(&mut b, &blocks, None);
+            let xml = |d: &Document| String::from_utf8(d.package().read_part("word/document.xml").unwrap()).unwrap();
+            assert_eq!(xml(&a), xml(&b), "{body}");
+            assert_eq!(a.paragraph_count(), b.paragraph_count());
+        }
+    }
+}
+
+fn open_body(body: &str) -> Document {
+    Document::from_bytes(package(&document_xml(&format!("{body}<w:sectPr/>")), &[])).unwrap()
+}
+
+/// Every refusal comes before the first write, and the table's own checks (a zero span, a merge that
+/// does not continue, a cell outside the grid or given twice, a list in a cell, deep nesting) name no partial result.
+#[test]
+fn append_blocks_refusals_write_nothing() {
+    let mut doc = open_body("<w:p/>");
+    let mut bad = rectangle(1, 1);
+    bad.rows[0].cells[0].span = 0;
+    let cases: Vec<Vec<NewBlock>> = vec![
+        vec![text_block("ok"), NewBlock::Table { spec: bad, cells: vec![] }],
+        vec![text_block("ok"), tbl_block(1, 1, vec![(1, 0, vec![])])],
+        vec![text_block("ok"), tbl_block(1, 1, vec![(0, 0, vec![text_block("x")]), (0, 0, vec![text_block("y")])])],
+        vec![text_block("ok"), NewBlock::Paragraph(NewParagraph { style: Some("NoSuchStyle".into()), ..Default::default() })],
+        vec![text_block("ok"), tbl_block(1, 1, vec![(0, 0, vec![NewBlock::Paragraph(NewParagraph { list: Some((1, 0)), ..Default::default() })])])],
+    ];
+    for blocks in cases {
+        refused(&mut doc, |d| d.append_blocks(&blocks));
+    }
+    // nesting past the depth limit
+    let mut deep = tbl_block(1, 1, vec![]);
+    for _ in 0..200 {
+        deep = tbl_block(1, 1, vec![(0, 0, vec![deep])]);
+    }
+    refused(&mut doc, |d| d.append_blocks(&[text_block("ok"), deep]));
+    assert!(doc.append_blocks(&[]).is_ok());
+}

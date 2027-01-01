@@ -792,6 +792,18 @@ note each, main and PR alternated three times): 1,600 notes 7.8 to 8.2 s before,
 its paragraph (`revisions::check_path` scans the siblings of every ancestor, here the body), so the time is
 near-linear with a small quadratic term (the duplicate-`After` check is a hash set, linear). The wasm classifier sends a reference after a run that is not text, tab or line break only (a page or column break, which `After` refuses with `RunNotTextOnly`) to the loop (PR #993 M1). The body with a table (du7) is the separate limit of #945.
 
+Post-acceptance note (#945, 2027-01-01, decisions taken as recommended while the owner was away): ooxml-docx has
+`Document::append_blocks(&[NewBlock])`, with `NewBlock::Paragraph(NewParagraph)` and
+`NewBlock::Table { spec, cells: Vec<(row, cell, Vec<NewBlock>)> }` (a cell may hold tables, so nesting works),
+the table counterpart of `append_paragraphs_at`. `ooxml-docx-wasm` takes it for a body with a table when every
+paragraph, in the body and in cells, holds only runs, and no block is a TOC or ends a section; anything else (notes,
+images, links, bookmarks, fields, page fields, TOCs, sections) keeps the block-by-block loop of du7, as does a base
+whose `can_append_paragraphs` is false. The batch is tried first and its `Err` (which wrote nothing) sends the build to
+the loop, so a refusal is always the loop's own (same code and path). Measured (release, Rust `build`, a paragraph and a 2 x 3 table per step, main and PR alternated three
+times): 1,000 tables 11.2 to 13.8 s before, 0.16 to 0.19 s after; 5,000 tables 0.97 to 1.07 s after (near-linear; main was
+not run at 5,000, it is quadratic). Not batched yet (still the du7 loop): notes, images, links, bookmarks, fields, page
+fields, TOCs and sections in a body with a table.
+
 ### M1 unit du3 (entry, `Packer`, Wasm, e2e)
 
 `@ooxml-rs/docx/docxjs` is now importable: `exports["./docxjs"]` maps `node` to `src/docxjs-node.js`
