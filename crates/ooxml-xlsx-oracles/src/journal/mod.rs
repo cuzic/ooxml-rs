@@ -815,7 +815,12 @@ impl Pair {
             _ => None,
         };
         let source_extent = match input.ts_kind() {
-            OpKind::Sheet(crate::lib_journal::op::SheetCall::Copy { source, .. }) => self.j.dimension(*source).ok().flatten(),
+            // from the sequential side, not the Journal's own claim (m2 of PR #967 round 2): a too-wide
+            // Journal source would pass on both sheets
+            OpKind::Sheet(crate::lib_journal::op::SheetCall::Copy { source, .. }) => {
+                let bytes = self.seq.to_bytes().unwrap();
+                Doc::of_model(&bytes, &self.model).dimension(*source).and_then(|t| crate::CellRange::parse(&t).ok())
+            }
             _ => None,
         };
         let model_pre_copy = matches!(input.ts_kind(), OpKind::Sheet(crate::lib_journal::op::SheetCall::Copy { .. })).then(|| self.model.clone());

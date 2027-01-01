@@ -84,6 +84,18 @@ impl Journal {
         // take from each cell (m6: a style-only change gives no content mark)
         let keys: BTreeSet<super::CellKey> =
             self.tracked.keys().chain(self.carried.keys()).filter(|k| k.sheet == sid).copied().collect();
+        // the anchors of the array writes logged before the copy, once (m3 of PR #967 round 2)
+        let array_writes: BTreeSet<super::CellKey> = self
+            .log
+            .iter()
+            .filter(|l| l.seq < seq)
+            .filter_map(|l| match &l.op {
+                super::op::Op::Cell { sheet, row, col, call: super::op::CellCall::ArrayFormula { .. } } => {
+                    Some(super::CellKey { sheet: *sheet, row: *row, col: *col })
+                }
+                _ => None,
+            })
+            .collect();
         for k in keys {
             let (t, c) = (self.tracked.get(&k), self.carried.get(&k).copied());
             if !(t.is_some_and(|t| t.differs) || c.is_some()) || no_inherit {
@@ -104,10 +116,7 @@ impl Journal {
                     out.fx_changed = p_content(&self.shadow, source, at, &cur).is_formula() != base_formula;
                 }
                 out.marks.insert(at, (content, style, base_formula));
-                let written = self.log.iter().any(|l| {
-                    matches!(&l.op, super::op::Op::Cell { sheet, row, col, call: super::op::CellCall::ArrayFormula { .. } }
-                        if (*sheet, *row, *col) == (k.sheet, k.row, k.col))
-                });
+                let written = array_writes.contains(&k);
                 if content && (written || self.copy_arrays.contains(&k)) {
                     out.arrays.insert(at);
                 }

@@ -3460,3 +3460,21 @@ fn a_copy_after_a_structural_op_keeps_the_upper_bound() {
     };
     drive_with_mutant(&case, None);
 }
+
+/// #944 m1 (PR #967 round 2): a copy's upper bound starts from the source's extent at the copy; the
+/// minimal case the "ignore the recorded extent" mutant fails on (the seed 282a563b class).
+#[test]
+fn a_copy_of_a_moved_and_shrunk_sheet_is_bounded_by_the_source_extent() {
+    let case = Case {
+        fx: Fx::Oracle("A1:C5"),
+        ops: vec![
+            GenOp::SheetOp(SheetG { kind: 248, which: 1, name: 2 }),
+            GenOp::Content(Where::Copy(2, 0, 0), Value::Lit(Lit::Formula("1+1"))),
+            GenOp::Move(MoveG { sheet: 0, kind: 88, r: 45, c: 10, h: 0, w: 0, dr: 23, dc: 42, translate: false }),
+            GenOp::Structural(SGen { sheet: 0, row: true, insert: false, at: 1, count: 3 }),
+            GenOp::SheetOp(SheetG { kind: 8, which: 141, name: 0 }),
+        ],
+        fault: None,
+    };
+    drive_with_mutant(&case, None);
+}
