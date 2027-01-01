@@ -1342,9 +1342,10 @@ impl Loaded {
         {
             return Err(Error::Malformed("rebase: the sheet list changed".into()));
         }
-        // The first visible sheet is parsed by `load_context` right after this, so parse it now and
-        // the census walks its tree (`census_tree`) instead of scanning its text a second time. A
-        // parse error is left for the text scan (it records the block) and for `load_context`.
+        // Whenever `reuse` is none (an open, a full rebuild, the test-only `verify_narrow`): the first
+        // visible sheet (not `sheets[0]`) is parsed by `load_context` right after this, so parse it
+        // now and the census walks its tree (`census_tree`) instead of scanning its text a second
+        // time. A parse error is left for the text scan (it records the block) and for `load_context`.
         if reuse.is_none()
             && let Some(part) = first_visible.and_then(|i| sheets[i].part.as_deref())
         {

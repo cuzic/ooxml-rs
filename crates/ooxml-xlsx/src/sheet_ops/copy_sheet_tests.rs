@@ -413,6 +413,22 @@ fn open_walks_the_first_sheets_tree() {
     assert_eq!(fast, old);
 }
 
+/// The tree parsed and walked at open is the first visible sheet's, not `sheets[0]`'s (PR #1006 m1).
+#[test]
+fn open_walks_the_first_visible_sheet_not_the_first() {
+    let mut pkg = ooxml_core::Package::from_bytes(book()).unwrap();
+    let text = String::from_utf8(pkg.read_part("xl/workbook.xml").unwrap().to_vec()).unwrap();
+    let hidden = text.replacen("<sheet ", "<sheet state=\"hidden\" ", 1);
+    assert!(hidden != text);
+    pkg.set_part("xl/workbook.xml", hidden.into_bytes()).unwrap();
+    let before = CENSUS_FROM_TREE.get();
+    let wb = Workbook::from_bytes(pkg.to_bytes().unwrap()).unwrap();
+    assert_eq!(wb.first_visible, Some(1));
+    assert_eq!(CENSUS_FROM_TREE.get() - before, 1);
+    assert!(wb.pkg.parsed_part("xl/worksheets/sheet1.xml").is_none(), "the hidden first sheet was parsed");
+    assert!(wb.pkg.parsed_part("xl/worksheets/sheet2.xml").is_some());
+}
+
 /// `CensusTreeDropsText` (the walk drops the cells' `f` text): the verification panics.
 #[test]
 fn mutant_census_tree_dropping_text_is_killed() {
