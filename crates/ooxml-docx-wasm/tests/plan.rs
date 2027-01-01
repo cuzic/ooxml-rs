@@ -1178,12 +1178,7 @@ fn a_header_refuses_what_it_cannot_hold() {
     refused(&at(json!({"kind":"hyperlink","url":"https://example.com/","inlines":[run("w", json!({}))]})), "UnsupportedInUnit", &format!("{root}/inlines/0"));
     refused(&at(json!({"kind":"bookmark","name":"b","inlines":[run("w", json!({}))]})), "UnsupportedInUnit", &format!("{root}/inlines/0"));
     refused(&at(json!({"kind":"field","field":"seq","identifier":"Figure"})), "UnsupportedInUnit", &format!("{root}/inlines/0"));
-    let mut img = at(image(json!({})));
-    img["media"] = json!([{"len": PNG.len()}]);
-    let e = ooxml_docx_wasm::build_media(None, &img.to_string(), PNG).unwrap_err();
-    assert_eq!((e.code, e.path.as_str()), ("UnsupportedInUnit", format!("{root}/inlines/0").as_str()));
     refused(&story(json!([{"kind":"toc","alias":"","switches":{},"fill":"cached","cachedEntries":[]}]), json!({})), "UnsupportedInUnit", root);
-    refused(&story(json!([{"kind":"table","columnWidths":[100],"rows":[{"header":false,"cantSplit":false,"cells":[{"span":1,"blocks":[]}]}]}]), json!({})), "UnsupportedInUnit", root);
     let mut listed = list_plan(story(json!([para(json!({"numbering":{"num":0,"ilvl":0}}), json!([]))]), json!({})));
     listed["nums"] = json!([{"abstract":0,"startOverrides":[[0,1]]}]);
     refused(&listed, "UnsupportedInUnit", &format!("{root}/pPr/numbering"));
@@ -1224,4 +1219,186 @@ fn even_and_odd_headers_setting_and_sections_refuse_without_output() {
     let mut bad = empty();
     bad["sections"] = json!([{"blocks":[]},{"blocks":[]},{"blocks":[{"kind":"paragraph","style":"Nope","inlines":[]}]}]);
     refused(&bad, "UnknownStyle", "/sections/2/blocks/0/style");
+}
+
+// ---------------------------------------------------------------- tables and images in headers and footers (M1 of PR #937 round 2)
+
+fn one_cell(blocks: Value) -> Value {
+    json!({"kind":"table","columnWidths":[3000],"rows":[{"header":false,"cantSplit":false,"cells":[{"span":1,"blocks":blocks}]}]})
+}
+
+/// `rels`: (id, target) of a part's relationships file.
+fn rels_of(bytes: &[u8], part_name: &str) -> Vec<(String, String)> {
+    let (dir, file) = part_name.rsplit_once('/').unwrap();
+    let xml = part(bytes, &format!("{dir}/_rels/{file}.rels"));
+    attrs(&xml, "<Relationship ", "Id").into_iter().zip(attrs(&xml, "<Relationship ", "Target")).collect()
+}
+
+/// The value of `attr` in every `tag` of `xml` (an attribute is `attr="value"`).
+fn attrs(xml: &str, tag: &str, attr: &str) -> Vec<String> {
+    let key = format!("{attr}=\"");
+    xml.match_indices(tag).map(|(i, _)| {
+        let end = i + xml[i..].find('>').unwrap();
+        let at = xml[i..end].find(&key).unwrap_or_else(|| panic!("{attr} in {}", &xml[i..end])) + i + key.len();
+        xml[at..at + xml[at..].find('"').unwrap()].to_owned()
+    }).collect()
+}
+
+/// Every embed resolves in its own part's rels, no id repeats, every target is in the package,
+/// and docPr ids are unique across all parts.
+#[track_caller]
+fn assert_sound(bytes: &[u8]) {
+    let all = names(bytes);
+    let mut doc_pr = Vec::new();
+    for name in all.iter().filter(|n| n.starts_with("word/") && n.ends_with(".xml") && n.matches('/').count() == 1) {
+        let xml = part(bytes, name);
+        doc_pr.extend(attrs(&xml, "<wp:docPr ", "id"));
+        if !all.contains(&format!("word/_rels/{}.rels", &name[5..])) {
+            assert!(!xml.contains("r:embed"), "{name} embeds without rels");
+            continue;
+        }
+        let rels = rels_of(bytes, name);
+        let ids: BTreeSet<_> = rels.iter().map(|r| &r.0).collect();
+        assert_eq!(ids.len(), rels.len(), "duplicate rel ids in {name}: {rels:?}");
+        for (_, target) in &rels {
+            if !target.starts_with("http") {
+                assert!(all.contains(&format!("word/{target}")), "{name}: dangling {target}");
+            }
+        }
+        for embed in attrs(&xml, "<a:blip ", "r:embed") {
+            assert!(ids.contains(&embed), "{name}: {embed} is not in its rels");
+        }
+    }
+    let unique: BTreeSet<_> = doc_pr.iter().collect();
+    assert_eq!(unique.len(), doc_pr.len(), "docPr ids {doc_pr:?}");
+}
+
+fn story_plan(stories: Value) -> Value {
+    let mut p = with_blocks(json!([para(json!({}), json!([run("body ", json!({})), image(json!({}))]))]));
+    p["media"] = json!([{"len": PNG.len()}]);
+    p["sections"][0]["titlePage"] = json!(true);
+    for (k, v) in stories.as_object().unwrap() {
+        p["sections"][0][k] = v.clone();
+    }
+    p
+}
+
+fn header_part(bytes: &[u8], prefix: &str) -> Vec<String> {
+    names(bytes).into_iter().filter(|n| n.starts_with(&format!("word/{prefix}")) && n.ends_with(".xml")).collect()
+}
+
+#[test]
+fn headers_and_footers_hold_images_and_tables() {
+    let logo = para(json!({}), json!([image(json!({})), {"kind":"tab"}, run("Page ", json!({})), field("page")]));
+    let plan = story_plan(json!({
+        "headers": {
+            "default": {"blocks": [logo.clone()]},
+            "first": {"blocks": [para(json!({}), json!([image(json!({})), run("first", json!({}))]))]},
+            "even": {"blocks": [one_cell(json!([para(json!({}), json!([image(json!({"alt":{"description":"in a cell"}}))]))]))]},
+        },
+        "footers": {"default": {"blocks": [one_cell(json!([para(json!({}), json!([run("p", json!({})), field("page")]))]))]}},
+    }));
+    let bytes = make_media(&plan, PNG);
+    assert_eq!(bytes, make_media(&plan, PNG));
+    assert_sound(&bytes);
+    let headers = header_part(&bytes, "header");
+    let footers = header_part(&bytes, "footer");
+    assert_eq!((headers.len(), footers.len()), (3, 1), "{:?}", names(&bytes));
+    let xmls: Vec<_> = headers.iter().map(|h| part(&bytes, h)).collect();
+    let find = |needle: &str| xmls.iter().find(|x| x.contains(needle)).unwrap_or_else(|| panic!("{needle}: {xmls:?}"));
+    // the logo paragraph: image, tab, text, then the field, in order
+    let logo_xml = find(">Page <");
+    let at = |n: &str| logo_xml.find(n).unwrap_or_else(|| panic!("{n}: {logo_xml}"));
+    assert!(at("<w:drawing>") < at("<w:tab/>") && at("<w:tab/>") < at(">Page <") && at(">Page <") < at(" PAGE "), "{logo_xml}");
+    // an image in the first-page header, and one inside a table cell of the even header
+    assert!(find(">first<").contains("<w:drawing>"));
+    let cell = find("in a cell");
+    assert!(cell.contains("<w:tbl>") && cell.contains("<w:tc>") && cell.contains("<w:drawing>"), "{cell}");
+    // each header part has its own relationship to the image; the footer table holds its page field in the cell
+    for h in &headers {
+        assert_eq!(rels_of(&bytes, h).iter().filter(|r| r.1.starts_with("media/")).count(), 1, "{h}");
+    }
+    let footer = part(&bytes, &footers[0]);
+    assert!(footer.contains("<w:tbl>") && footer[footer.find("<w:tc>").unwrap()..footer.find("</w:tc>").unwrap()].contains(" PAGE "), "{footer}");
+    // the body's image is in document.xml.rels only
+    assert_eq!(rels_of(&bytes, "word/document.xml").iter().filter(|r| r.1.starts_with("media/")).count(), 1);
+    assert_eq!(names(&bytes).iter().filter(|n| n.starts_with("word/media/")).count(), 1);
+}
+
+/// A page field shares its paragraph with an image or a bookmark (m2), in a header and in the body.
+#[test]
+fn a_page_field_may_share_a_paragraph_with_an_image_or_bookmark() {
+    let mut plan = with_blocks(json!([
+        para(json!({}), json!([{"kind":"bookmark","name":"bm","inlines":[run("marked", json!({}))]}, image(json!({})), run("x", json!({})), field("page")])),
+        para(json!({}), json!([field("page"), image(json!({})), {"kind":"tab"}, field("numPages")])),
+    ]));
+    plan["media"] = json!([{"len": PNG.len()}]);
+    let xml = body(&make_media(&plan, PNG));
+    let at = |n: &str| xml.find(n).unwrap_or_else(|| panic!("{n}: {xml}"));
+    assert!(at("bookmarkStart") < at("<w:drawing>") && at("<w:drawing>") < at(">x<") && at(">x<") < at(" PAGE "), "{xml}");
+    let second = &xml[xml.rfind(" PAGE ").unwrap()..];
+    assert!(second.find("<w:drawing>").unwrap() < second.find("<w:tab/>").unwrap() && second.find("<w:tab/>").unwrap() < second.find(" NUMPAGES ").unwrap(), "{xml}");
+    // a page field inside a bookmark, or next to a link, stays refused
+    let mut inside = with_blocks(json!([para(json!({}), json!([{"kind":"bookmark","name":"bm","inlines":[run("m", json!({})), field("page")]}]))]));
+    inside["media"] = json!([]);
+    refused(&inside, "UnsupportedInUnit", "/sections/0/blocks/0/inlines/0/inlines/1");
+}
+
+#[test]
+fn a_header_image_on_a_loaded_base() {
+    let base = make(&with_blocks(json!([para(json!({}), json!([run("b0", json!({}))]))])));
+    let mut plan = with_blocks(json!([para(json!({}), json!([run("b1", json!({}))]))]));
+    plan["media"] = json!([{"len": PNG.len()}]);
+    plan["base"] = json!({"sha256": inspect(&base).unwrap().sha256});
+    plan["sections"][0]["headers"] = json!({"default":{"blocks":[para(json!({}), json!([image(json!({})), run("H", json!({}))]))]}});
+    let before = base.clone();
+    let out = ooxml_docx_wasm::build_media(Some(&base), &plan.to_string(), PNG).unwrap();
+    assert_eq!(base, before);
+    assert_sound(&out);
+    let headers = header_part(&out, "header");
+    assert_eq!(headers.len(), 1);
+    assert!(part(&out, &headers[0]).contains("<w:drawing>"));
+    assert_eq!(rels_of(&out, &headers[0]).iter().filter(|r| r.1.starts_with("media/")).count(), 1);
+    assert!(!rels_of(&out, "word/document.xml").iter().any(|r| r.1.starts_with("media/")));
+    // a refusal inside a header image leaves the base as it was and returns no bytes
+    let at = "/sections/0/headers/default/blocks/0/inlines/0";
+    plan["base"] = json!(null);
+    plan["sections"][0]["headers"]["default"]["blocks"][0]["inlines"][0]["type"] = json!("jpg");
+    refused_media(&plan, PNG, "MediaKindMismatch", &format!("{at}/type"));
+    plan["sections"][0]["headers"]["default"]["blocks"][0]["inlines"][0] = image(json!({"media":3}));
+    refused_media(&plan, PNG, "DanglingReference", &format!("{at}/media"));
+}
+
+/// m1: a page field directly before or after a TOC is refused by ooxml-docx, with no output.
+#[test]
+fn a_page_field_next_to_a_toc_is_refused() {
+    let toc = json!({"kind":"toc","alias":"","switches":{},"fill":"cached","cachedEntries":[]});
+    let page = para(json!({}), json!([run("a ", json!({})), field("page")]));
+    for blocks in [json!([toc.clone(), page.clone()]), json!([page, toc])] {
+        let plan = with_blocks(blocks);
+        let e = build(None, &plan.to_string()).expect_err("refused");
+        assert_eq!(e.code, "InsideField", "{e:?}");
+        // a paragraph between them is fine
+        let mut ok = plan["sections"][0]["blocks"].as_array().unwrap().clone();
+        ok.insert(1, para(json!({}), json!([run("between", json!({}))])));
+        make(&with_blocks(json!(ok)));
+    }
+}
+
+/// Blocks after a table in a header keep their place: the index tracker counts the story's own paragraphs.
+#[test]
+fn blocks_after_a_table_in_a_footer_keep_their_place() {
+    let plain = |t: &str| para(json!({}), json!([run(t, json!({}))]));
+    let plan = story_plan(json!({"footers": {"default": {"blocks": [
+        plain("before"),
+        one_cell(json!([plain("c1"), para(json!({}), json!([run("c2", json!({})), field("page")]))])),
+        para(json!({}), json!([run("after", json!({})), field("numPages")])),
+        plain("last"),
+    ]}}}));
+    let bytes = make_media(&plan, PNG);
+    assert_sound(&bytes);
+    let footer = part(&bytes, &header_part(&bytes, "footer")[0]);
+    let at = |n: &str| footer.find(n).unwrap_or_else(|| panic!("{n}: {footer}"));
+    assert!(at(">before<") < at(">c1<") && at(">c1<") < at(">c2<") && at(">c2<") < at(" PAGE ") && at(" PAGE ") < at("</w:tbl>")
+        && at("</w:tbl>") < at(">after<") && at(">after<") < at(" NUMPAGES ") && at(" NUMPAGES ") < at(">last<"), "{footer}");
 }

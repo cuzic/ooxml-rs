@@ -137,8 +137,8 @@ export interface IStylesOptions {
 }
 
 /** Paragraphs of text, tabs, breaks and page numbers: a list, link, bookmark, image, pageRef or seq is refused (known differences). */
-export class Header { private readonly _brandHeader: never; constructor(options?: { children: Paragraph[] }); }
-export class Footer { private readonly _brandFooter: never; constructor(options?: { children: Paragraph[] }); }
+export class Header { private readonly _brandHeader: never; constructor(options?: { children: (Paragraph | Table)[] }); }
+export class Footer { private readonly _brandFooter: never; constructor(options?: { children: (Paragraph | Table)[] }); }
 export class Column { private readonly _brandColumn: never; constructor(options: { width: Measure; space?: Measure }); }
 
 export interface IDocumentOptions {

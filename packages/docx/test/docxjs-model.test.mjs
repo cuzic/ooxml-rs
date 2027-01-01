@@ -1061,7 +1061,14 @@ test('a header or footer holds only what its writer can place', () => {
   refused(() => new Header({ children: [p([new Bookmark({ id: 'b', children: [run] })])] }), 'UNSUPPORTED_OPTION', 'children[0]');
   refused(() => new Footer({ children: [p([new SequentialIdentifier('Figure')])] }), 'UNSUPPORTED_OPTION', 'children[0]');
   refused(() => new Footer({ children: [new Paragraph({ bullet: { level: 0 }, text: 'x' })] }), 'UNSUPPORTED_OPTION', 'children[0]');
-  refused(() => new Header({ children: [new Table({ rows: [new TableRow({ children: [new TableCell({ children: [new Paragraph('x')] })] })] })] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  const cell = child => new Table({ rows: [new TableRow({ children: [new TableCell({ children: [child] })] })] });
+  // a table is accepted, its cells are held to the same rules
+  assert.equal(plan(new Document({ sections: [{ children: [], footers: { default: new Footer({ children: [cell(new Paragraph('x'))] }) } }] })).sections[0].footers.default.blocks[0].kind, 'table');
+  refused(() => new Header({ children: [cell(new Paragraph({ bullet: { level: 0 }, text: 'x' }))] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Header({ children: [new Paragraph('ok'), cell(p([new ExternalHyperlink({ link: 'https://a.b', children: [run] })]))] }), 'UNSUPPORTED_OPTION', 'children[1]');
+  refused(() => new Header({ children: [new TableOfContents('c')] }), 'UNSUPPORTED_OPTION', 'children[0]');
   // a page field next to a link in a body paragraph
-  refused(() => p([new TextRun({ children: [PageNumber.CURRENT] }), new ExternalHyperlink({ link: 'https://a.b', children: [run] })]), 'UNSUPPORTED_OPTION', 'children');
+  refused(() => p([new TextRun('a'), new TextRun({ children: [PageNumber.CURRENT] }), new ExternalHyperlink({ link: 'https://a.b', children: [run] })]), 'UNSUPPORTED_OPTION', 'children[1]');
+  // an image or a bookmark may share a paragraph with a page field
+  assert.equal(body([p([new TextRun({ children: [PageNumber.CURRENT] }), new Bookmark({ id: 'b', children: [run] })])])[0].inlines.length, 2);
 });

@@ -1344,10 +1344,10 @@ impl Paragraph {
         let format = self.p_pr.as_ref().map(|p| p.format(&format!("{path}/pPr"))).transpose()?;
         let mut paragraph = docx::NewParagraph { style: self.style.clone(), format: format.unwrap_or_default(), runs: Vec::new(), list: None };
         if let Some(Item::Page { path, .. }) = items.iter().find(|i| matches!(i, Item::Page { .. }))
-            && items.iter().any(|i| !matches!(i, Item::Run(..) | Item::Page { .. }))
+            && items.iter().any(|i| matches!(i, Item::Hyperlink { .. } | Item::Field { .. }))
         {
-            // Page fields are written from anchor runs placed by run index, which holds only when each item is one run.
-            return Err(error("UnsupportedInUnit", path, "a page field in a paragraph with a hyperlink, bookmark, image, pageRef or seq"));
+            // Page fields are written from anchor runs placed by run index; a deferred link, pageRef or seq adds runs later.
+            return Err(error("UnsupportedInUnit", path, "a page field in a paragraph with a hyperlink, pageRef or seq"));
         }
         if items.iter().all(|i| matches!(i, Item::Run(..))) {
             paragraph.runs = items.into_iter().map(|i| match i { Item::Run(r, _) => r, _ => unreachable!() }).collect();

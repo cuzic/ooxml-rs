@@ -1112,11 +1112,15 @@ existing restrictions on formatting a base with several sections or no trailing 
 - Known differences (none of them writes different content silently; each is refused, with
   `UNSUPPORTED_OPTION` from JS at construction and `UnsupportedInUnit` from Rust):
   - `SectionType.NEXT_COLUMN`, `NumberFormat.CUSTOM`, `PageNumber.CURRENT_SECTION`, `lineNumbers`.
-  - A header or footer holds paragraphs of runs, tabs, breaks and page fields only. A list, hyperlink,
-    bookmark, image, `pageRef`, `seq`, table or TOC in one is refused (the hyperlink relationship
-    and the numbering of a story are not written by this unit).
-  - A page field in a body paragraph that also has a hyperlink, bookmark, image, `pageRef` or `seq` is
-    refused: the anchor is found by run index, which holds only while each inline is one run.
+  - A header or footer holds paragraphs and tables (cells included) of runs, tabs, breaks, images and page
+    fields, written as a body is, from the story's first paragraph with its own index tracker; an image's
+    relationship is in the header part's rels (M1 of PR #937 round 2). A list, hyperlink, bookmark,
+    `pageRef`, `seq` or TOC in one is refused (a story's hyperlink relationship and numbering are not
+    written by this unit).
+  - A page field in a paragraph that also has a hyperlink, `pageRef` or `seq` is refused: the anchor is
+    found by run index, and those items are added later. An image or bookmark shares the paragraph with it
+    (m2). A page field directly before or after a TOC is refused by ooxml-docx (`InsideField`), as `seq` is
+    (m1; test `a_page_field_next_to_a_toc_is_refused`).
   - Columns that the plan cannot hold are refused when the option is built (m1 of PR #937): `count`
     outside 1 to 65535, an unequal-width `count` with a different number of `Column` children, more than
     45 widths, and `pageNumbers.start` outside 0 to 4294967295. Upstream writes all of these.

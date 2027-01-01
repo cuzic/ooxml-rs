@@ -327,6 +327,7 @@ export function hyperlink(input, api) {
   return { kind: 'runs', inlines: [{ kind: 'hyperlink', ...target, inlines: hyperlinkRun(o.children, api) }] };
 }
 
+const holdsLater = inlines => inlines.some(i => i.kind === 'hyperlink' || (i.kind === 'field' && !isPage(i)) || (i.kind === 'bookmark' && holdsLater(i.inlines)));
 const holdsLink = inlines => inlines.some(i => i.kind === 'hyperlink' || (i.kind === 'bookmark' && holdsLink(i.inlines)));
 
 // links/bookmark.ts:60-72 (`id` is the bookmark's name, `children` are written between its start and end)
@@ -437,17 +438,19 @@ export function paragraph(input) {
     check(typeof o.text === 'string', api, 'text', o.text);
     inlines.push({ kind: 'run', text: o.text });
   }
+  let page = -1;
   if (o.children) {
     check(Array.isArray(o.children), api, 'children', o.children);
     for (const [i, child] of o.children.entries()) {
       const rec = records.get(child);
       if (rec?.kind !== 'runs') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children[' + i + ']', child);
+      if (page < 0 && rec.inlines.some(isPage)) page = i;
       inlines.push(...rec.inlines);
     }
   }
-  // A page field is written from an anchor run by run index, so the paragraph holds only runs, tabs, breaks and page fields.
-  if (inlines.some(isPage) && inlines.some(i => !isPage(i) && !['run', 'tab', 'breaks'].includes(i.kind))) {
-    throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children', o.children);
+  // A page field is written from an anchor run by run index, so a link, PageReference or SequentialIdentifier (added later) cannot share its paragraph.
+  if (inlines.some(isPage) && inlines.some(i => i.kind === 'hyperlink' || (i.kind === 'field' && !isPage(i)) || (i.kind === 'bookmark' && holdsLater(i.inlines)))) {
+    throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children[' + page + ']', o.children[page]);
   }
   return { kind: 'paragraph', ...(list ? { list } : {}), ...(style ? { style } : {}), ...(Object.keys(pPr).length ? { pPr } : {}), inlines };
 }
@@ -535,21 +538,23 @@ function sectionProperties(input, api, root) {
 
 const text = (val, api, key) => (val === undefined ? undefined : check(typeof val === 'string', api, key, val));
 
-function paragraphs(children, api, key) {
+// A header or footer holds paragraphs and tables of runs, tabs, breaks, images and page fields
+// (known difference: no list, TOC, link, bookmark, pageRef or seq).
+const plainBlock = b => b.kind === 'table' ? b.rows.every(r => r.cells.every(c => c.blocks.every(plainBlock)))
+  : b.kind === 'paragraph' && !b.list && b.inlines.every(x => ['run', 'tab', 'breaks', 'image'].includes(x.kind) || isPage(x));
+
+function storyBlocks(children, api, key) {
   check(Array.isArray(children), api, key, children);
   return Array.from(children, (child, i) => {
     const rec = records.get(child);
-    // A header or footer holds paragraphs of runs, tabs, breaks and page fields (known difference: no list, link, bookmark, image, pageRef or seq)
-    const plain = rec?.kind === 'paragraph' && !rec.list
-      && rec.inlines.every(x => ['run', 'tab', 'breaks'].includes(x.kind) || isPage(x));
-    if (!plain) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, key + '[' + i + ']', child);
+    if (!rec || !plainBlock(rec)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, key + '[' + i + ']', child);
     return rec;
   });
 }
 
 // src/file/header.ts:42-73
 export function story(input, api) {
-  return { kind: api, blocks: paragraphs(options(api, input).children, api, 'children') };
+  return { kind: api, blocks: storyBlocks(options(api, input).children, api, 'children') };
 }
 
 export function document(input) {
@@ -676,7 +681,7 @@ export function toPlan(doc, created, base = null) {
   const storiesOf = s => [s.headers, s.footers].flatMap(group => Object.values(group ?? {}));
   // m2: a copy, so changing the returned plan never changes the record behind the next toPlan
   countBreaks(sections.flatMap(s => [...s.blocks, ...storiesOf(s).flatMap(x => x.blocks)]));
-  const { media, lengths } = mediaOf(sections.flatMap(s => s.blocks));
+  const { media, lengths } = mediaOf(allBlocks(sections));
   const settings = { ...(updateFields ? { updateFields } : {}), ...(evenAndOddHeaders === undefined ? {} : { evenAndOddHeaders }) };
   const planned = sections.map(section => {
     const { w, margin } = section.page;
@@ -690,6 +695,9 @@ export function toPlan(doc, created, base = null) {
   });
   return structuredClone({ version: 1, base, created, props, ...lists, ...(lengths.length ? { media: lengths } : {}), ...(Object.keys(settings).length ? { settings } : {}), ...(styles && { styles }), sections: planned });
 }
+
+// Body blocks, then the blocks of the headers and footers, of every section.
+const allBlocks = sections => sections.flatMap(s => [...s.blocks, ...[s.headers, s.footers].flatMap(g => Object.values(g ?? {})).flatMap(x => x.blocks)]);
 
 // An image's bytes by index, in plan order (bookmarks hold inlines, tables hold cells); one ImageRun used twice is one entry.
 function mediaOf(blocks) {
@@ -717,7 +725,7 @@ const MAX_MEDIA_TOTAL = 64 * 1024 * 1024; // plan.rs MAX_MEDIA_BYTES
 // The media bytes `toPlan` lists, back to back (one buffer crosses into Wasm).
 export function toMedia(doc) {
   const { sections } = recordOf(doc, 'Document');
-  const parts = [...mediaOf(sections.flatMap(s => s.blocks)).media.keys()];
+  const parts = [...mediaOf(allBlocks(sections)).media.keys()];
   const total = parts.reduce((n, p) => n + p.length, 0);
   // Over the limit, copy nothing: Rust refuses the listed lengths first (PlanTooLarge).
   if (total > MAX_MEDIA_TOTAL) return new Uint8Array(0);
