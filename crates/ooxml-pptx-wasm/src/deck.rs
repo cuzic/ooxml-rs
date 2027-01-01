@@ -264,10 +264,16 @@ impl Shape {
             ("shadow", self.shadow.is_some()),
         ];
         if let Some(ph) = &self.placeholder {
+            // rect, geometry, fill and line may restate the placeholder as an ordinary
+            // shape (PptxGenJS writes defineSlideMaster placeholder text that way,
+            // src/gen-objects.ts:1021-1026, src/gen-xml.ts:390-500); the rest stays the layout's.
             for (field, present) in fields {
-                if present {
+                if present && !matches!(field, "rect" | "geometry" | "fill" | "line") {
                     return Err(error("UnsupportedInUnit", &format!("{path}/{field}"), "cannot override placeholder geometry or style"));
                 }
+            }
+            if self.geometry.as_ref().is_some_and(|g| g.adj.is_some()) {
+                return Err(error("UnsupportedInUnit", &format!("{path}/geometry/adj"), "cannot adjust a placeholder's geometry"));
             }
             let p = format!("{path}/placeholder");
             if ph.r#type.is_none() && ph.idx.is_none() {
@@ -416,7 +422,14 @@ impl Shape {
                 }
             }
             let id = found.ok_or_else(|| error("PlaceholderNotFound", &p, "missing slide placeholder"))?;
-            slide.shape_mut(&id).at(&p)?
+            let mut shape = slide.shape_mut(&id).at(&p)?;
+            if let Some(r) = &self.rect {
+                shape.set_rect(rectangle(r)).at(&format!("{path}/rect"))?;
+            }
+            if let Some(g) = &self.geometry {
+                shape.set_preset(g.preset.0).at(&format!("{path}/geometry"))?;
+            }
+            shape
         } else {
             let r = self.rect.as_ref().expect("validated rectangle");
             let rect = Rect { x: r.x.0, y: r.y.0, cx: r.cx.0, cy: r.cy.0 };
@@ -853,7 +866,20 @@ fn create_layouts(pres: &mut Presentation, defs: &[Definition], info: &DeckInfo,
                 "media" => PlaceholderKind::Media,
                 _ => return Err(invalid(&format!("{q}/kind"), "unknown placeholder kind")),
             };
-            out.add_placeholder(kind, rectangle(&slot.rect), Some(&slot.name), slot.prompt.as_deref()).at(&q)?;
+            if slot.paragraphs.is_empty() {
+                out.add_placeholder(kind, rectangle(&slot.rect), Some(&slot.name), slot.prompt.as_deref()).at(&q)?;
+                continue;
+            }
+            // Layout placeholders carry no links (nothing resolves their targets).
+            for (i, para) in slot.paragraphs.iter().enumerate() {
+                if let Some(j) = para.runs.iter().position(|r| r.link.is_some()) {
+                    return Err(invalid(&format!("{q}/paragraphs/{i}/runs/{j}/link"), "layout placeholder runs take no link"));
+                }
+            }
+            validate_paragraphs(&slot.paragraphs, total, &q)?;
+            // An empty prompt keeps hasCustomPrompt; the paragraphs then replace its text.
+            let mut shape = out.add_placeholder(kind, rectangle(&slot.rect), Some(&slot.name), slot.prompt.as_ref().map(|_| "")).at(&q)?;
+            write_paragraphs(&mut shape.text_body_mut().at(&q)?, &slot.paragraphs, &HashMap::new(), &q)?;
         }
         if let Some(sn) = &def.slide_number {
             let q = format!("{p}/slideNumber");

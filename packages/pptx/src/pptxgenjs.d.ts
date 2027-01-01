@@ -24,13 +24,15 @@ export interface ShadowOptions {
   opacity?: number;
   color?: string;
 }
+// ShapeFillProps (PptxGenJS 4.0.1): `type: 'none'` needs no colour.
+export type FillOptions = string | { color: string; transparency?: number; type?: 'solid' } | { type: 'none'; color?: string; transparency?: number };
 export interface ShapeOptions {
   x?: Coordinate;
   y?: Coordinate;
   w?: Coordinate;
   h?: Coordinate;
   objectName?: string;
-  fill?: string | { color: string; transparency?: number };
+  fill?: FillOptions;
   line?: { color?: string; width?: number; dashType?: LineDashType; beginArrowType?: LineArrowType; endArrowType?: LineArrowType };
   hyperlink?: HyperlinkOptions;
   rectRadius?: number;
@@ -153,7 +155,7 @@ interface TableFont extends Omit<Style, 'align' | 'transparency'> {
   hyperlink?: HyperlinkOptions;
 }
 interface TableFormat<B = TableBorder> extends TableFont {
-  fill?: string | { color: string; transparency?: number };
+  fill?: FillOptions;
   valign?: 'top' | 'middle' | 'center' | 'bottom' | 'btm' | 'c' | 'm';
   margin?: number | [number, number, number, number];
   align?: Style['align'];
@@ -233,14 +235,18 @@ export default class PptxGenJS {
   readonly shapes: Readonly<Record<string, string>>;
   defineSlideMaster(options: {
     title: string;
-    background?: SlideBackground;
+    /** `fill` is upstream's deprecated name of `color` (before v3.5.0). */
+    background?: SlideBackground | { readonly fill: string; readonly transparency?: number };
     slideNumber?: SlideNumberOptions;
+    /** Slide margin in inches, top/right/bottom/left or one for all; sets addTable's default width and autoPage's area. */
+    margin?: number | [number, number, number, number];
     objects?: Array<
       | { rect: Omit<ShapeOptions, 'hyperlink'> }
       | { line: Omit<ShapeOptions, 'hyperlink'> }
       | { image: Omit<ImageOptions, 'hyperlink'> }
       | { text: { text: string; options?: Omit<TextOptions, 'hyperlink' | 'placeholder'> } }
-      | { placeholder: { text?: string; options: Pick<ShapeOptions, 'x' | 'y' | 'w' | 'h'> & {
+      | { placeholder: { text?: string; options: Pick<ShapeOptions, 'x' | 'y' | 'w' | 'h'>
+          & Pick<TextOptions, 'align' | 'valign' | 'margin' | 'color' | 'fontSize' | 'fontFace'> & {
           name: string; type?: 'body' | 'title' | 'pic' | 'chart' | 'tbl' | 'media'
         } } }
     >;

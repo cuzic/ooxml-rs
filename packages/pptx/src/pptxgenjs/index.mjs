@@ -1,7 +1,7 @@
 import { tablePages } from './auto-page.mjs';
 import { IMG_BROKEN } from './img-broken.mjs';
 import { canRasterize, loadMedia, rasterizeSvg, sniffKind } from './media.mjs';
-import { backgroundProp, check, imageObject, masterDefinition, mediaSources, options, PptxGenJSCompatError, shapeObject, slideColor, slideNumberProp, textObject } from './normalize.mjs';
+import { backgroundProp, check, DEF_SLIDE_MARGIN, imageObject, masterDefinition, mediaSources, options, PptxGenJSCompatError, shapeObject, slideColor, slideNumberProp, textObject } from './normalize.mjs';
 import { shapes, ShapeType } from './presets.mjs';
 
 export { PptxGenJSCompatError };
@@ -27,6 +27,19 @@ const sizes = {
 // src/slide.ts:48,156-158,231: the slides that received the later pages of
 // the slide's last addTable, by record. Unset until its first addTable.
 const autoPaged = new WeakMap();
+// Slide record -> the layout its slide model resolves placeholders against.
+const layoutOf = new WeakMap();
+
+// src/pptxgen.ts:495-498, src/gen-objects.ts:1121-1133: at export every placeholder of a
+// defineSlideMaster layout that the slide left empty gets empty text with the placeholder's
+// options (ours only for the text kinds; the others take no text, normalize.mjs `unfilled`).
+function withPlaceholders(slide, size) {
+  const layout = layoutOf.get(slide);
+  if (!layout?.defined) return slide;
+  const extra = layout.placeholders.flatMap((p, i) => layout.used.has(i) || !['title', 'body'].includes(p.type) ? []
+    : [textObject([{ text: '' }], { placeholder: p.name }, size, slide.objects.length, { ...layout, used: new Set() })]);
+  return extra.length ? { ...slide, objects: [...slide.objects, ...extra] } : slide;
+}
 
 // Reject unimplemented properties as well as methods, including unknown assignments.
 function facade(target, scope) {
@@ -122,7 +135,8 @@ function slideModel(record, size, layout, addTables) {
       return this;
     },
     addTable(rows, opts = {}) {
-      addTables(tablePages(rows, opts, size));
+      // The layout's margin sets the default width and autoPage's area (src/gen-objects.ts:859-864).
+      addTables(tablePages(rows, opts, { ...size, margin: layout.margin }));
       return this;
     },
 
@@ -437,10 +451,12 @@ export function createPptxGenJS(backend, clock = () => new Date(), probe = undef
           // reserved. Title has no idx and the number is allocated last.
           const used = new Set(deck.masters[0].placeholderIndices);
           let next = 10;
-          definition.placeholders = definition.plan.placeholders.map(({ name, kind: type }) => {
-            if (type === 'title') return { name, type, idx: null };
+          // `style` is what addText into the placeholder takes over (src/gen-objects.ts:1021-1026).
+          definition.placeholders = definition.plan.placeholders.map(({ name, kind: type, rect }, i) => {
+            const style = definition.placeholderStyles[i];
+            if (type === 'title') return { name, type, idx: null, style, rect };
             while (used.has(next)) next++;
-            return { name, type, idx: next++ };
+            return { name, type, idx: next++, style, rect };
           });
           definition.numberSrc = deepFreeze(definition.numberSrc);
           definitions.push(definition);
@@ -463,7 +479,8 @@ export function createPptxGenJS(backend, clock = () => new Date(), probe = undef
             section: sectionOf(sections, sectionTitle), objects: [],
           };
           slides.push(record);
-          const info = { defined: defined >= 0, numberSrc: found.info.numberSrc, placeholders: found.info.placeholders };
+          const info = { defined: defined >= 0, numberSrc: found.info.numberSrc, placeholders: found.info.placeholders,
+            margin: found.info.margin ?? DEF_SLIDE_MARGIN };
           // src/gen-objects.ts:965-988. Reuse following slides before adding
           // slides on the same layout. Resolve the default section before
           // publishing any table, since sectionOf can refuse a collision.
@@ -472,12 +489,16 @@ export function createPptxGenJS(backend, clock = () => new Date(), probe = undef
           // src/slide.ts:231), reused ones included; each addTable replaces it.
           const open = at => {
             const addTables = pages => {
-              const section = at + pages.length > slides.length ? sectionOf(sections, undefined, 'slide.addTable') : null;
+              // src/pptxgen.ts:387-396: a page's new slide continues the last section when the
+              // deck's last slide is in it, else takes addSlide()'s default section.
+              const lastIn = sections.length && slides.at(-1).section?.new === sections.length - 1;
+              const section = at + pages.length > slides.length
+                ? sectionOf(sections, lastIn ? sections.at(-1).title : undefined, 'slide.addTable') : null;
               pages.forEach((table, index) => {
                 if (at + index === slides.length) {
                   slides.push({
                     layout: record.layout, hidden: false, background: null, notes: null,
-                    slideNumber: defined >= 0 ? undefined : null, section, objects: [],
+                    slideNumber: defined >= 0 ? undefined : null, section: section && { ...section }, objects: [],
                   });
                   open(slides.length - 1);
                 }
@@ -486,7 +507,9 @@ export function createPptxGenJS(backend, clock = () => new Date(), probe = undef
               });
               autoPaged.set(slides[at], views.slice(at + 1, at + pages.length));
             };
-            return views[at] = slideModel(slides[at], slideSize, { ...info, used: new Set() }, addTables);
+            const layout = { ...info, used: new Set() };
+            layoutOf.set(slides[at], layout);
+            return views[at] = slideModel(slides[at], slideSize, layout, addTables);
           };
           return open(slides.length - 1);
         },
@@ -563,7 +586,7 @@ export function createPptxGenJS(backend, clock = () => new Date(), probe = undef
           const mediaBytes = await Promise.all(entries.map(entry => entry.bytes ?? loadMedia(entry)));
           // Slides address sections by position in `sections`; the plan counts
           // only the new ones and names an existing one (§4b).
-          const planSlides = slides.map(slide => {
+          const planSlides = slides.map(slide => withPlaceholders(slide, slideSize)).map(slide => {
             if (!slide.section || slide.section.new >= existing) {
               return slide.section ? { ...slide, section: { new: slide.section.new - existing } } : slide;
             }

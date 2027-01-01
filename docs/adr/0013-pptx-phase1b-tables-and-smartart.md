@@ -150,6 +150,42 @@
   resolves them). Validation and child order are those of `set_border`,
   which is unchanged.
 
+- **Post-acceptance note (#977, merged-range borders on the origin):**
+  `set_border` and `set_cell_edge` now write a merged range's edge on the
+  range's **origin cell only**, no longer on every cell along the edge
+  (covered cells included); `set_border` writes the paired line of each
+  neighbour on that neighbour's merged-range origin (once per range), or
+  on the neighbour itself when it is not merged. A neighbour range that
+  runs past the edge asked for (e.g. a `rowSpan="3"` range beside one
+  plain cell) gets no paired line: its origin's line would cover the
+  whole range, longer than the edge asked for, and break §3's "a shared
+  edge never differs" outside it (PR #986 M1); a neighbour range of the
+  same length or shorter is paired as before. Where a skipped
+  neighbour meets the edge, the shared edge is left differing (this
+  side's new line against the neighbour's line as found): with a mix of
+  fitting and overhanging neighbours §3 cannot hold along the whole
+  edge either way (PR #986 round 2 m1). This is the rule of
+  `set_cell_edge_full` (ADR-0012, #973) and the way PowerPoint saved
+  `reference/fixtures/pptx/poi/table_test2.pptx`: (1, 1) and (1, 3) with
+  `gridSpan="2"` carry `a:lnR` while the covered (1, 2) and (1, 4) carry
+  none; (1, 5)'s `a:lnL` pairs with origin (1, 3)'s `a:lnR`; the `a:lnT`
+  of (2, 3) and (2, 4) pairs with origin (1, 3)'s `a:lnB`, and covered
+  (1, 4) has no `a:lnB`.
+  No fixture has a line on the left, right or bottom of a vertical
+  (`rowSpan`) or 2-D range; those follow the same rule (origin), as
+  PptxGenJS 4.0.1 writes them. **Output change for existing callers:** on a
+  merged range the lines previously written on covered cells (and on
+  covered neighbours) are no longer written. Edges that used to be
+  written only on covered cells, which PowerPoint ignores, and so were
+  not drawn, are now drawn: the right edge of a `gridSpan` range, the
+  bottom edge of a `rowSpan` range, and the right and bottom edges of a
+  2-D range. On an unmerged cell the own line is unchanged; its paired
+  line on a merged neighbour moves from the covered cell to the
+  neighbour's origin, or is not written when that range runs past the
+  edge. Lines already on covered cells in the input are left as found.
+  `set_borders` is
+  unchanged (it writes every edge of every cell).
+
 - **Post-acceptance note (G2, table creation — the §1 "creating tables"
   deferred to Phase 2/3):** API: `SlideMut::add_table(rect, rows, cols)
   -> Result<ShapeMut>`; the returned handle supports `table_mut()` (whose
@@ -410,7 +446,8 @@ allowlist moves `a:tcPr`, `a:tblPr`, `a:tableStyleId`, `a:lnL/R/T/B`,
   merged range's outline (a covered cell names its range, it is not
   `MergedCell`), and every cell along it (covered ones included) gets the
   line, as does the paired line of each neighbour **outside** the range
-  along that edge (review N9). An existing
+  along that edge (review N9; since #977 the line goes on the origins
+  only, see the post-acceptance note). An existing
   `a:ln*` is replaced as a whole. `table.set_borders(Line)` sets all
   edges. Diagonals are not written;
 - table style: `set_style(Some(id))` to a `styleId` defined in

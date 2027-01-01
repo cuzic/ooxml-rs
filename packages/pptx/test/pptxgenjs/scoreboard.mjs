@@ -99,6 +99,23 @@ export function dropEmptyTextBody(up, ours, bodyPr) {
 // Dump values are JSON; dump.py writes object keys in a fixed order.
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+// `merge-equal-runs`: autoPage writes a table cell's text as one run per word
+// (src/gen-tables.ts:117-128), ours as the normalized runs. Adjacent runs whose
+// fields other than `text` are equal are joined (on both sides) before comparing,
+// so the joined text and every other field are still compared.
+export function mergeEqualRuns(paragraph) {
+  if (!Array.isArray(paragraph?.runs)) return paragraph;
+  const runs = [];
+  for (const run of paragraph.runs) {
+    const last = runs.at(-1);
+    const { text: a, ...restA } = last ?? {};
+    const { text: b, ...restB } = run;
+    if (last && typeof a === 'string' && typeof b === 'string' && same(restA, restB)) runs[runs.length - 1] = { ...last, text: a + b };
+    else runs.push(run);
+  }
+  return { ...paragraph, runs };
+}
+
 // Differences between two dump values as `path: upstream != ours` lines.
 // `when` (optional) lists shape fields that must hold these values on both
 // sides for the rule to apply (PR #976 round 1 n1).
@@ -129,6 +146,9 @@ function diff(up, ours, path, generic, parents, out, shape = null) {
     for (const rule of rulesFor(`${generic}.paragraphs`)) {
       if (rule.rule === 'empty-text-body') ours = dropEmptyTextBody(up, ours, rule.bodyPr);
     }
+    for (const rule of rulesFor(`${generic}.runs`)) {
+      if (rule.rule === 'merge-equal-runs') [up, ours] = [mergeEqualRuns(up), mergeEqualRuns(ours)];
+    }
     for (const key of new Set([...Object.keys(up), ...Object.keys(ours)])) {
       diff(up[key] ?? null, ours[key] ?? null, `${path}.${key}`, `${generic}.${key}`, [up, ours], out, shape);
     }
@@ -147,7 +167,7 @@ export function compare(up, ours, path, generic) {
 
 // Output slides per harness id. autoPage slides follow the slide of the table
 // that created them and get ids derived from it (`7.1`, `7.2`, ...).
-function outputIds(record) {
+export function outputIds(record) {
   const placed = record.slides.filter(s => s.index !== null);
   const ids = new Map();
   placed.forEach((slide, i) => {

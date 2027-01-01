@@ -1538,8 +1538,13 @@ impl Workbook {
         }
         if let Some(sp) = extra.string {
             let reg = self.registries.strings.as_ref().expect("reserved");
-            let doc = self.pkg.xml_part(&reg.part)?;
-            crate::worksheet::check_insertable::<sml::SharedStringTable>(doc.root().elements(), sml::SharedStringItem::QNAME)?;
+            if !reg.insertable.get() {
+                let doc = self.pkg.xml_part(&reg.part)?;
+                #[cfg(test)]
+                crate::registry::strings::COUNTS.with(|c| c.set((c.get().0 + 1, c.get().1)));
+                crate::worksheet::check_insertable::<sml::SharedStringTable>(doc.root().elements(), sml::SharedStringItem::QNAME)?;
+                reg.insertable.set(true);
+            }
             if sp.will_append() {
                 registry.strings.push(sp);
             }

@@ -63,7 +63,7 @@ const schema = {
 
 schema.layouts = [{
   name: true, objects: [shape], background: schema.slides[0].background, slideNumber: schema.slides[0].slideNumber,
-  placeholders: [{ name: true, kind: true, rect: shape.rect, prompt: true }],
+  placeholders: [{ name: true, kind: true, rect: shape.rect, prompt: true, paragraphs: shape.paragraphs }],
 }];
 
 function verify(value, allowed) {
@@ -179,6 +179,31 @@ test('roundRect plan and point width', async () => {
     fill: { solid: { rgb: 'FF0000', alpha: 50000 } },
     line: { w: 25400, solid: { rgb: '0000FF' } }, body: {}, paragraphs: [],
   }));
+});
+
+// #979: ShapeFillProps.type (src/core-interfaces.ts:190-194). src/gen-utils.ts:198,206-213
+// writes no fill element for 'none' (src/gen-xml.ts:505), the plain solid fill for 'solid'.
+test('fill.type on shapes and text', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.addShape('rect', { fill: { type: 'none' } });
+  slide.addShape('rect', { fill: { type: 'none', color: 'FF0000', transparency: 50 } });
+  slide.addText('t', { fill: { type: 'none' } });
+  slide.addShape('rect', { fill: { type: 'solid', color: 'accent1', transparency: 25 } });
+  const before = await plan();
+  const objects = before.slides[0].objects;
+  for (const object of objects.slice(0, 3)) assert.ok(!('fill' in object));
+  assert.deepEqual(objects[3].fill, { solid: { scheme: 'accent1', alpha: 75000 } });
+  for (const [api, add] of [['slide.addShape', fill => slide.addShape('rect', { fill })], ['slide.addText', fill => slide.addText('t', { fill })]]) {
+    // Outside the d.ts union, or `solid` with no colour (upstream warns and writes black).
+    for (const type of ['gradient', '', null, 'NONE']) {
+      assert.throws(() => add({ type, color: 'FF0000' }), refusal('INVALID_VALUE', api, 'fill.type'));
+    }
+    assert.throws(() => add({ type: 'solid' }), refusal('INVALID_VALUE', api, 'fill.color'));
+    assert.throws(() => add({ type: 'none', color: 'bad' }), refusal('INVALID_VALUE', api, 'fill.color'));
+    assert.throws(() => add({ type: 'none', transparency: 101 }), refusal('INVALID_VALUE', api, 'fill.transparency'));
+  }
+  assert.deepEqual(await plan(), before);
 });
 
 async function text(opts, value = 'X') {
@@ -2673,7 +2698,7 @@ test('master object keys, placeholder kinds and session references fail closed',
     [slot('x', 'title'), slot('y', 'title')], [{ text: { text: 2 } }]]) {
     assert.throws(() => pres.defineSlideMaster({ title: 'Bad', objects }), { code: 'INVALID_VALUE' });
   }
-  for (const extra of [{ margin: 0 }, { objects: [{ text: { options: { placeholder: 'a' } } }] },
+  for (const extra of [{ bkgd: 'FFFFFF' }, { objects: [{ text: { options: { placeholder: 'a' } } }] },
     { objects: [{ rect: { hyperlink: { url: 'https://example.org' } } }] },
     { objects: [{ placeholder: { options: { name: 'x', extra: 1 } } }] }]) {
     assert.throws(() => pres.defineSlideMaster({ title: 'Bad', ...extra }), { code: 'UNSUPPORTED_OPTION' });
@@ -2712,6 +2737,111 @@ test('addText refuses non-text master slots without recording an object', async 
     }
   }
   assert.deepEqual(await plan(), before);
+});
+
+// ADR-0037 M2 setup unit. Values from PptxGenJS 4.0.1 on the default layout: src/pptxgen.ts:748
+// keeps `margin` (TRBL inches) on the layout; addTable's default width subtracts its right and left
+// sides (src/gen-objects.ts:859-864,903) and autoPage its top and bottom (src/gen-tables.ts:189-213,
+// 243-246; later pages start at the top margin, src/gen-objects.ts:970).
+test('defineSlideMaster margin sets the default table width and the autoPage area', async () => {
+  const { pres, plan } = fixture();
+  pres.defineSlideMaster({ title: 'M', margin: [1.5, 1, 1, 1.5] });
+  pres.defineSlideMaster({ title: 'N', margin: 0.75 });
+  pres.addSlide({ masterName: 'M' }).addTable([['a', 'b']]);
+  pres.addSlide({ masterName: 'N' }).addTable([['a', 'b']]);
+  pres.addSlide().addTable([['a', 'b']]);
+  pres.addSlide({ masterName: 'M' }).addTable([...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(c => [c]),
+    { autoPage: true, margin: 0, w: 1, fontSize: 20 });
+  const { slides } = await plan();
+  const table = slide => slide.objects.find(o => o.rows);
+  assert.deepEqual(slides.slice(0, 3).map(s => [table(s).rect.cx, table(s).grid]),
+    [[6400800, [3200400, 3200400]], [7315200, [3657600, 3657600]], [8229600, [4114800, 4114800]]]);
+  assert.deepEqual(slides.slice(3).map(pageRows), ['ABCDEFGHIJKL', 'MNOPQRSTU', 'VWXYZ'].map(p => [...p]));
+  assert.deepEqual(slides.slice(3).map(s => table(s).rect.y), [457200, 1371600, 1371600]);
+  // src/pptxgen.ts:748: upstream silently replaces a falsy margin with the default (§5: refused).
+  for (const margin of [0, [1, 2, 3], [0, 0, 0, -1], [0, 0, 0, 57], '1', [0, 0, 0, '1'], NaN]) {
+    assert.throws(() => pres.defineSlideMaster({ title: 'Bad', margin }), refusal('INVALID_VALUE', 'pres.defineSlideMaster', 'margin'));
+  }
+});
+
+// src/gen-objects.ts:1154: the deprecated `background.fill` becomes the colour.
+test('defineSlideMaster background.fill is the background colour', async () => {
+  const { pres, plan } = fixture();
+  pres.defineSlideMaster({ title: 'F', background: { fill: 'F1F1F1', transparency: 50 } });
+  assert.deepEqual((await plan()).layouts[0].background, { solid: { rgb: 'F1F1F1', alpha: 50000 } });
+  assert.throws(() => pres.defineSlideMaster({ title: 'G', background: { fill: 'F1F1F1', color: '000000' } }),
+    refusal('INVALID_VALUE', 'pres.defineSlideMaster', 'background.color'));
+  assert.throws(() => pres.defineSlideMaster({ title: 'G', background: { fill: 'nope' } }), { code: 'INVALID_VALUE' });
+});
+
+// src/gen-objects.ts:76-83,1021-1026; src/gen-xml.ts:1122-1125,1174; src/pptxgen.ts:495-498.
+test('defineSlideMaster placeholder style: the prompt format, and text in the slot takes over the options', async () => {
+  const { pres, plan } = fixture();
+  pres.defineSlideMaster({ title: 'S', objects: [
+    { placeholder: { text: 'Prompt', options: { name: 'head', type: 'title', x: 1, y: 1, w: 4, h: 1,
+      align: 'center', valign: 'middle', margin: 5, color: '404040', fontSize: 28, fontFace: 'Arial' } } },
+    { placeholder: { options: { name: 'body', x: 1, y: 2, w: 4, h: 3, fontSize: 18 } } },
+    { placeholder: { options: { name: 'plain', x: 1, y: 5, w: 4, h: 1 } } },
+  ] });
+  const slide = pres.addSlide({ masterName: 'S' });
+  slide.addText('Hello', { placeholder: 'head', bold: true });
+  const first = await plan();
+  const [head, body, plain] = first.layouts[0].placeholders;
+  // The layout keeps the prompt's paragraph and run format only (no valign, no margin).
+  assert.equal(head.paragraphs[0].align, 'ctr');
+  assert.deepEqual(head.paragraphs[0].runs.map(r => [r.text, r.sz, r.color, r.font]), [['Prompt', 2800, { rgb: '404040' }, 'Arial']]);
+  assert.deepEqual(body.paragraphs[0].runs, []);
+  assert.equal(body.paragraphs[0].endPara.sz, 1800);
+  assert.equal(plain.paragraphs, undefined);
+  const [text, ...empty] = first.slides[0].objects;
+  // The text takes the slot's options.
+  assert.deepEqual(text.rect, head.rect);
+  assert.deepEqual([text.geometry, text.fill, text.line], [{ preset: 'rect' }, { none: true }, {}]);
+  assert.deepEqual(text.body, { anchor: 'ctr', wrap: 'square', insets: [63500, 63500, 63500, 63500] });
+  assert.deepEqual(text.paragraphs[0].runs.map(r => [r.text, r.sz, r.color, r.font, r.b]), [['Hello', 2800, { rgb: '404040' }, 'Arial', true]]);
+  // Slots the slide left empty get empty text at export, once per write.
+  assert.deepEqual(empty.map(o => [o.placeholder, o.paragraphs.map(p => p.runs.length), o.paragraphs[0].endPara.sz]),
+    [[{ name: 'body' }, [0], 1800], [{ name: 'plain' }, [0], undefined]]);
+  assert.deepEqual(await plan(), first);
+  // A.3 also carries cleanOpts' bullet, objectName, lineSpacing and lineSpacingMultiple of the
+  // slot (src/gen-objects.ts:1017-1019,1032,1061-1063): upstream drops the caller's silently,
+  // and a style key the slot sets (PR #988 round 1 M1). Refused, nothing recorded.
+  const other = pres.addSlide({ masterName: 'S' });
+  const before = await plan();
+  for (const [placeholder, key, value] of [['body', 'bullet', true], ['body', 'lineSpacing', 40],
+    ['body', 'lineSpacingMultiple', 2], ['body', 'objectName', 'Mine'], ['body', 'fontSize', 20],
+    ['head', 'color', 'FF0000'], ['plain', 'bullet', false]]) {
+    assert.throws(() => other.addText('x', { placeholder, [key]: value }), refusal('UNSUPPORTED_OPTION', 'slide.addText', key));
+  }
+  assert.deepEqual(await plan(), before);
+  // Run options are not merged: a run's own bullet and spacing stay.
+  other.addText([{ text: 'a', options: { bullet: true, lineSpacing: 40 } }], { placeholder: 'body', color: '00FF00' });
+  const [, runs] = (await plan()).slides.map(s => s.objects.find(o => o.placeholder?.name === 'body'));
+  assert.ok(runs.paragraphs[0].bullet?.char);
+  assert.deepEqual(runs.paragraphs[0].lineSpacing, { points: 4000 });
+  const last = await plan();
+  for (const options of [{ name: 'x', color: 'nope' }, { name: 'x', fontSize: -1 }, { name: 'x', valign: 'up' },
+    { name: 'x', align: 1 }, { name: 'x', margin: [1, 2, 3, 4, 5] }, { name: 'x', fontFace: 3 }]) {
+    assert.throws(() => pres.defineSlideMaster({ title: 'Bad', objects: [{ placeholder: { options } }] }), { code: 'INVALID_VALUE' });
+  }
+  assert.deepEqual(await plan(), last);
+});
+
+// src/gen-tables.ts:55-63,117-128: autoPage writes a cell's trimmed text.
+test('autoPage trims a single-line cell as upstream rebuilds it from words', async () => {
+  // src/gen-tables.ts:56-60,81-92: the whole string, then each run without a line break (PR #988 round 1 M2).
+  const cells = [' A B ', { text: ' C' }, '  x\ny  ', 'D\n E ', '  ',
+    { text: [{ text: 'Acc' }, { text: ' Col ', options: { bold: true } }] },
+    { text: [{ text: 'Acc ' }, { text: ' Col' }] }, { text: [{ text: ' p\n q ' }] }];
+  for (const [autoPage, texts] of [
+    [true, ['A B', 'C', 'x\ny', 'D\n E', '  ', 'Acc|Col', 'Acc|Col', ' p\n q ']],
+    [false, [' A B ', ' C', '  x\ny  ', 'D\n E ', '  ', 'Acc| Col ', 'Acc | Col', ' p\n q ']],
+  ]) {
+    const { pres, plan } = fixture();
+    pres.addSlide().addTable([cells], { autoPage });
+    const [row] = (await plan()).slides[0].objects[0].rows;
+    assert.deepEqual(row.cells.map(c => c.paragraphs.map(p => p.runs.map(r => r.text).join('|')).join('\n')), texts);
+  }
 });
 
 test('defineSlideMaster on a loaded deck without a master raises a compat error (PR #877 m1)', async () => {
@@ -2793,6 +2923,22 @@ test('table defaults apply to each run and explicit sizes leave the grid indepen
   assert.deepEqual(cell.paragraphs[0].runs, [
     { ...format, text: 'A' }, { ...format, text: 'B', color: { rgb: 'FFFFFF' } },
   ]);
+});
+
+// #979: a cell's own `{ type: 'none' }` is truthy, so it is not replaced by the table's
+// fill (src/gen-xml.ts:303-305) and writes none (src/gen-xml.ts:317-318, src/gen-utils.ts:206-213).
+test('table fill.type', async () => {
+  const t = await table([[{ text: 'a', options: { fill: { type: 'none', color: 'FF0000' } } }, 'b',
+    { text: 'c', options: { fill: { type: 'solid', color: '00FF00' } } }]], { fill: { color: 'ABCDEF' } });
+  assert.deepEqual(t.rows[0].cells.map(c => c.fill), [undefined, { rgb: 'ABCDEF' }, { rgb: '00FF00' }]);
+  const none = await table([['a', { text: 'b', options: { fill: 'accent1' } }]], { fill: { type: 'none' } });
+  assert.deepEqual(none.rows[0].cells.map(c => c.fill), [undefined, { scheme: 'accent1' }]);
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  const before = await plan();
+  assert.throws(() => slide.addTable([['a']], { fill: { type: 'pattern', color: 'FF0000' } }), refusal('INVALID_VALUE', 'slide.addTable', 'fill.type'));
+  assert.throws(() => slide.addTable([[{ text: 'a', options: { fill: { type: 'solid' } } }]]), refusal('INVALID_VALUE', 'slide.addTable', 'rows[0][0].options.fill.color'));
+  assert.deepEqual(await plan(), before);
 });
 
 test('M2 table run paragraphs and translucent fill', async () => {
@@ -2977,8 +3123,9 @@ test('autoPage keeps numeric runs and their links without charging extra lines',
 test('autoPage on one page plans exactly the ordinary table', async () => {
   const rows = [
     [{ text: 'Head', options: { hyperlink: { slide: 2 }, align: 'center' } }, 'p\n\nq'],
-    [{ text: [{ text: 7, options: { hyperlink: { slide: 1 } } }, { text: ' a  b ', options: { bold: true } }] },
-      { text: 'x\r\n\r\ny\rz\n', options: { hyperlink: { url: 'https://example.com' } } }],
+    // No space or break at the ends: autoPage trims them (src/gen-tables.ts:60,92).
+    [{ text: [{ text: 7, options: { hyperlink: { slide: 1 } } }, { text: 'a  b', options: { bold: true } }] },
+      { text: 'x\r\n\r\ny\rz', options: { hyperlink: { url: 'https://example.com' } } }],
     [{ text: [] }, ''],
     [{ text: 0, options: { colspan: 2 } }],
   ];
@@ -3088,23 +3235,36 @@ test('autoPage refuses a row only rowspans cover and an empty first page', async
   assert.equal((await plan()).slides[0].objects.length, 2);
 });
 
-// PR #948 round 1 m2: added slides follow the Default-N rule of addSlide().
-test('autoPage slides join the section a plain addSlide would, or refuse before recording', async () => {
+// src/pptxgen.ts:387-396 (addNewSlide): added slides continue the last section when the
+// deck's last slide is in it, else follow addSlide()'s Default-N rule (PR #948 round 1 m2).
+test('autoPage slides continue the last section or join the one a plain addSlide would, or refuse before recording', async () => {
   const rows = [...'ABCDEFG'].map(c => [c]);
-  const { pres, plan } = await loaded();
-  pres.addSlide({ sectionTitle: 'Body' }).addTable(rows, pageOpts);
-  const result = await plan();
-  const reference = await loaded();
-  reference.pres.addSlide({ sectionTitle: 'Body' });
-  reference.pres.addSlide();
-  reference.pres.addSlide();
-  const expected = await reference.plan();
-  assert.deepEqual(result.sections, expected.sections);
-  assert.deepEqual(result.slides.map(s => s.section), expected.slides.map(s => s.section));
+  const same = async (build, reference) => {
+    const ours = await loaded();
+    build(ours.pres);
+    const ref = await loaded();
+    reference(ref.pres);
+    const [result, expected] = [await ours.plan(), await ref.plan()];
+    assert.deepEqual(result.sections, expected.sections);
+    assert.deepEqual(result.slides.map(s => s.section), expected.slides.map(s => s.section));
+  };
+  await same(pres => pres.addSlide({ sectionTitle: 'Body' }).addTable(rows, pageOpts),
+    pres => { for (let i = 0; i < 3; i++) pres.addSlide({ sectionTitle: 'Body' }); });
+  await same(pres => {
+    const slide = pres.addSlide({ sectionTitle: 'Body' });
+    pres.addSection({ title: 'Later' });
+    slide.addTable(rows, pageOpts);
+  }, pres => {
+    pres.addSlide({ sectionTitle: 'Body' });
+    pres.addSection({ title: 'Later' });
+    pres.addSlide();
+    pres.addSlide();
+  });
 
   const bytes = Uint8Array.of(1, 2, 3);
   const taken = await loaded(deckInfo({ sections: [{ name: 'Default-1', slideCount: 1 }, { name: 'Body', slideCount: 2 }] }), bytes);
   const slide = taken.pres.addSlide({ sectionTitle: 'Body' });
+  taken.pres.addSection({ title: 'Later' });
   const before = await taken.plan();
   assert.throws(() => slide.addTable(rows, pageOpts), refusal('INVALID_VALUE', 'slide.addTable', 'sectionTitle'));
   assert.deepEqual(await taken.plan(), before);
