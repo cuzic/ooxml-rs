@@ -814,7 +814,7 @@ struct Written<'a> {
     later: Vec<Later<'a>>,
     tocs: Vec<TocAt<'a>>,
     pages: Vec<PageRun>,
-    /// The last paragraph of each section but the last.
+    /// The last paragraph of each section but the last (top level, so no later insertion moves it).
     ends: Vec<ParaRef>,
 }
 
@@ -830,7 +830,7 @@ impl Written<'_> {
                 *i += delta;
             }
         }
-        for p in self.pages.iter_mut().map(|p| &mut p.0).chain(&mut self.ends) {
+        for p in self.pages.iter_mut().map(|p| &mut p.0) {
             if p.index() >= from {
                 *p = ParaRef::new(p.story(), p.index() + delta);
             }

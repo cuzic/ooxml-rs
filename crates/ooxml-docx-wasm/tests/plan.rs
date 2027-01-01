@@ -1147,6 +1147,22 @@ fn every_block_works_in_a_later_section() {
     assert!(xml.matches("<w:headerReference").count() >= 1);
 }
 
+/// A page field in a table cell keeps its paragraph when an earlier cell grows (the cells are written last to first).
+#[test]
+fn page_fields_in_table_cells_follow_their_paragraph() {
+    let plain = |t: &str| para(json!({}), json!([run(t, json!({}))]));
+    let table = json!({"kind":"table","columnWidths":[1200,1200],"rows":[{"header":false,"cantSplit":false,"cells":[
+        {"span":1,"blocks":[plain("a"), plain("b"), plain("c")]},
+        {"span":1,"blocks":[para(json!({}), json!([run("p", json!({})), field("page")])), para(json!({}), json!([field("numPages")]))]},
+    ]}]});
+    let xml = body(&make(&two_sections(json!([table]), json!([plain("z")]))));
+    let at = |needle: &str| xml.find(needle).unwrap_or_else(|| panic!("{needle}: {xml}"));
+    assert!(at(">c<") < at(">p<") && at(">p<") < at(" PAGE ") && at(" PAGE ") < at(" NUMPAGES ") && at(" NUMPAGES ") < at(">z<"), "{xml}");
+    // the field sits in the second cell's paragraph, not in the first cell's
+    let second = &xml[at(">c<")..];
+    assert!(second[..second.find(" PAGE ").unwrap()].contains("</w:tc><w:tc>"), "{xml}");
+}
+
 /// What a header or footer cannot hold is refused at its own path, without output.
 #[test]
 fn a_header_refuses_what_it_cannot_hold() {
