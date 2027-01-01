@@ -1651,8 +1651,10 @@ Known differences include strict array lengths and span bounds, the M1
 shared-edge check between adjacent entries in the same row (including dash pattern),
 and solid or absent borders for cell-specific overrides. Top and bottom borders are independent across
 rows via `set_cell_edge`. Merged cells use the public writer's canonical
-merge markup. Table-level italic and hyperlink also serve as defaults in
-this facade, extending the inheritance list in src/gen-xml.ts:302-304.
+merge markup. Table-level italic and hyperlink also served as defaults in
+this facade, extending the inheritance list in src/gen-xml.ts:302-304. (Reversed by the owner on
+2027-01-01: they are now refused at the call, with table-level `underline: true`; see the last
+paragraph of this note.)
 A cell whose text has internal newlines and also ends with one (`"A\nB\n"`)
 is split into paragraphs at the internal newlines and the trailing newline is
 dropped. Upstream skips the split when the text ends with a newline
@@ -1673,11 +1675,20 @@ theme tokens. Table-level `type: "dash"` passes through each inherited edge
 as optional `dash: "sysDash"` (src/gen-xml.ts:357). Other plan dash strings
 raise `InvalidPlan`. Omission preserves the solid heading border format.
 
-開き直しは owner 判断 2 で拒否のままに決着（2027-01-01）。 (The reopening of note "M2 の生成ケースと golden の
-仕組み" — table-level `italic` and `hyperlink` as defaults, and `underline: true` on tables, cells and table runs —
-keys upstream ignores, `src/gen-xml.ts:302-303, 970-977`.) Today ours still accepts these keys and writes them, so
-no refusal golden can apply and the 9 generated cases still fail. The owner decided (2027-01-01) that they are
-refused at the call; that change comes in a separate PR (note "Owner decisions of 2027-01-01 applied").
+**Owner decision (2027-01-01), which changes this note's earlier decision.** The table-level
+extension above is dropped because upstream ignores these values (`src/gen-xml.ts:302` passes only
+`align`, `bold`, `border`, `color`, `fill`, `fontFace`, `fontSize`, `margin`, `textDirection`,
+`underline` and `valign` to the cells, and `underline: true` becomes `{ style: 'sng' }` only in addText,
+`src/gen-objects.ts:1083`, `src/gen-xml.ts:969-977`). `slide.addTable` now refuses at the call, with
+`UNSUPPORTED_OPTION` at `slide.addTable.<key>` (§5: the call throws, nothing is recorded, the deck is
+unchanged): `italic: true`, `underline: true` and any valid `hyperlink`. An invalid value still raises
+`INVALID_VALUE` first; `italic: false`, `underline: false` and an underline object stay accepted (they
+write what upstream writes), and the keys stay in the `slide.addTable` contract. Cell and run `italic`,
+`hyperlink` and `underline` are unchanged. This is a public behaviour change: calls accepted before now
+throw. Refusal goldens: `golden/refusals/case_m2_slide.addTable/` 93, 97, 118–122. Left open: a cell's
+or a table run's `underline: true` (`case_m2_tableCellOptions` 26, `case_m2_tableRun` 26), which upstream
+also ignores in tables, is not part of this change and still fails. (This replaces the earlier
+paragraph here on the reopening by owner decision 2, which said ours still accepted these keys.)
 
 ### Criterion 5 harness and scoreboard (M1 part)
 
@@ -2390,3 +2401,16 @@ Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1, commit 3c9ec1b6).
 - **Result** (2027-01-01): M1 10 of 10, all slides 53 of 81 (was 48), M1 cases compared 346 of 356 (was 345),
   expected refusals 489 of 489; M2 40 of 40 M2 demo slides (was 38), M2 cases compared 397 of 414, expected
   refusals 197 of 197.
+
+### Table-level ignored keys refused (owner decision 2027-01-01)
+
+Applies the owner decision recorded at the end of note "M2 unit 1": `slide.addTable` refuses `italic: true`,
+`underline: true` and any valid `hyperlink` at the table level with `UNSUPPORTED_OPTION` (also under autoPage,
+which normalizes through the same table code). This is a public behaviour change: these calls were accepted
+and written before, and now throw. Refusal goldens `golden/refusals/case_m2_slide.addTable/` 93, 97 and
+118–122 expect it. `case_m2_tableCellOptions` 26 and `case_m2_tableRun` 26 (`underline: true` on a cell or a
+table run) are outside this change and still fail; they need their own owner decision.
+
+- **Result** (2027-01-01): M1 10 of 10, all slides 53 of 81, M1 cases compared 346 of 356, expected refusals
+  489 of 489 (unchanged); M2 40 of 40 M2 demo slides, M2 cases compared 404 of 414 (was 397), expected refusals
+  197 of 197.

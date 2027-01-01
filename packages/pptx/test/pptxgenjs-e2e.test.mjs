@@ -862,6 +862,21 @@ test('M2 empty linked cells validate against the loaded deck', async () => {
   assert.doesNotMatch(parts.get('ppt/slides/_rels/slide2.xml.rels').toString(), /relationships\/slide"/);
 });
 
+// Owner decision 2027-01-01 (ADR-0037 M2 unit 1): table-level keys upstream ignores are refused at the
+// call, and a refused call leaves a loaded deck byte-identical (§5).
+test('M2 table-level italic, underline: true and hyperlink are refused on a loaded deck', async () => {
+  const source = new PptxGenJS();
+  source.addSlide().addText('Base');
+  const deck = await PptxGenJS.load(await source.write('uint8array'));
+  const slide = deck.addSlide();
+  const before = await deck.write('uint8array');
+  for (const [key, value] of [['italic', true], ['underline', true], ['hyperlink', { url: 'https://example.com/' }], ['hyperlink', { slide: 1 }]]) {
+    assert.throws(() => slide.addTable([['a']], { x: 1, y: 1, colW: [2], [key]: value }),
+      { code: 'UNSUPPORTED_OPTION', api: 'slide.addTable', option: key });
+  }
+  assert.deepEqual(await deck.write('uint8array'), before);
+});
+
 test('demo table color constants and dashed horizontal edges reach XML', async () => {
   const { default: PizZip } = await import('pizzip');
   const pptx = new PptxGenJS();

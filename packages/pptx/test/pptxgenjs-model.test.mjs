@@ -2973,20 +2973,35 @@ test('M2 rejects overlapping spans, missing cells and invalid defaults before re
 });
 
 // src/gen-xml.ts:192-201 (colW array sets the grid, w the frame), 302-304 and 1292-1296 (table and cell
-// options reach each run); src/gen-utils.ts:32-34 ('50%'). Table-level italic and hyperlink as run
-// defaults extend the src/gen-xml.ts:302 list (ADR-0037 M2 unit 1).
+// options reach each run); src/gen-utils.ts:32-34 ('50%').
 test('table defaults apply to each run and explicit sizes leave the grid independent', async () => {
   const t = await table([[{ text: [{ text: 'A' }, { text: 'B', options: { color: 'FFFFFF' } }] }]],
-    { colW: [3], w: '50%', h: '50%', fontSize: 16, bold: true, italic: true, underline: { style: 'dbl' },
-      hyperlink: { url: 'https://example.org', tooltip: 'web' }, valign: 'top' });
+    { colW: [3], w: '50%', h: '50%', fontSize: 16, bold: true, italic: false, underline: { style: 'dbl' }, valign: 'top' });
   assert.deepEqual([t.rect.cx, t.rect.cy], [6096000, 3429000]);
   assert.deepEqual(t.grid, [2743200]);
   const cell = t.rows[0].cells[0];
   assert.equal(cell.anchor, 't');
-  const format = { sz: 1600, b: true, i: true, u: 'dbl', link: { url: 'https://example.org', tooltip: 'web' } };
+  const format = { color: { rgb: '000000' }, sz: 1600, b: true, u: 'dbl' };
   assert.deepEqual(cell.paragraphs[0].runs, [
     { ...format, text: 'A' }, { ...format, text: 'B', color: { rgb: 'FFFFFF' } },
   ]);
+});
+
+// Owner decision 2027-01-01 (ADR-0037 M2 unit 1): upstream ignores a table's italic, hyperlink and
+// `underline: true` (only the keys of src/gen-xml.ts:302 reach the cells; src/gen-xml.ts:969-977), so
+// they are refused at the call. The same keys on a cell or a run stay accepted.
+test('M2 refuses table-level italic, underline: true and hyperlink before recording', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  const before = await plan();
+  for (const [key, value] of [['italic', true], ['underline', true], ['hyperlink', { url: 'https://example.org' }],
+    ['hyperlink', { slide: 1 }]]) {
+    assert.throws(() => slide.addTable([['a']], { [key]: value }), refusal('UNSUPPORTED_OPTION', 'slide.addTable', key));
+    assert.throws(() => slide.addTable([['a']], { [key]: value, autoPage: true, colW: [2] }), refusal('UNSUPPORTED_OPTION', 'slide.addTable', key));
+  }
+  assert.deepEqual(await plan(), before);
+  const t = await table([[{ text: 'a', options: { italic: true, underline: true, hyperlink: { url: 'https://example.org' } } }]], { colW: [2] });
+  assert.deepEqual(t.rows[0].cells[0].paragraphs[0].runs[0], { text: 'a', sz: 1200, i: true, u: 'sng', link: { url: 'https://example.org' } });
 });
 
 // #979: a cell's own `{ type: 'none' }` is truthy, so it is not replaced by the table's

@@ -825,6 +825,13 @@ export function tableObject(rows, input, size, trace) {
   const o = options(tableApi, input);
   if (o.w !== undefined) coordinate(o.w, size.cx, tableApi, 'w');
   const defaults = cellDefaults(o, '');
+  // Owner decision 2027-01-01 (ADR-0037 M2 unit 1): upstream ignores these table-level values, as
+  // only the keys of src/gen-xml.ts:302 reach the cells and `underline: true` becomes an underline
+  // only in addText (src/gen-objects.ts:1083, src/gen-xml.ts:969-977), so they are refused (§5).
+  // Checked after cellDefaults, so an invalid value keeps its INVALID_VALUE.
+  for (const [key, ignored] of [['italic', o.italic === true], ['underline', o.underline === true], ['hyperlink', o.hyperlink !== undefined]]) {
+    if (ignored) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, key, o[key]);
+  }
   const normalized = [];
   const until = [];
   let linked = false;
