@@ -882,3 +882,67 @@ fn chunked_level_time() {
         println!("| {level} | {one:.1} | {par:.1} | {len} |");
     }
 }
+
+/// `rows` rows padded in the header to exactly `len` bytes when `len` is given.
+fn padded(rows: u32, len: Option<usize>) -> Vec<u8> {
+    let mut body = text(rows);
+    if let Some(len) = len {
+        assert!(body.len() <= len);
+        let at = body.windows(5).position(|w| w == b"<r n=").unwrap();
+        let pad = vec![b' '; len - body.len()];
+        body.splice(at..at, pad);
+    }
+    body
+}
+
+/// The package write of `body` through `write_to_with_entries`, the groups
+/// the test rule cuts it into pushed one by one.
+fn entry_bytes(body: &[u8], level: u8) -> Vec<u8> {
+    let cuts = cut_rows(body);
+    let footer = body.len() - 4;
+    let first = cuts.get(1).map_or(footer, |c| c.0);
+    let mut entry = ChunkedEntry::new(level);
+    let ends: Vec<usize> = cuts[1..].iter().skip(1).map(|c| c.0).chain([footer]).collect();
+    for (&(start, key), &end) in cuts[1..].iter().zip(&ends) {
+        entry.push_group(key, &body[start..end]);
+    }
+    entry.set_header_footer(body[..first].to_vec(), body[footer..].to_vec());
+    let pkg = package(b"<t/>", CompressionMethod::Deflated, true);
+    pkg.write_to_with_entries(Cursor::new(Vec::new()), vec![(SHEET.into(), entry)]).unwrap().into_inner()
+}
+
+/// ADR-0042 §7: an entry's bytes are what `Package` writes for the same text.
+#[test]
+fn an_entry_writes_the_bytes_of_the_package() {
+    // the most rows whose text stays below 1 MiB
+    let mut near = 15_000;
+    while text(near + 100).len() < MIN_CHUNKED_LEN - 1 {
+        near += 100;
+    }
+    let bodies = [
+        padded(0, None),
+        padded(12, None),
+        padded(near, Some(MIN_CHUNKED_LEN - 1)),
+        padded(near, Some(MIN_CHUNKED_LEN)),
+        padded(30_000, None), // the rows alone pass 1 MiB: streamed
+    ];
+    for level in [6u8, 3] {
+        for body in &bodies {
+            let mut pkg = package(body, CompressionMethod::Deflated, true);
+            pkg.set_deflate_level(level).unwrap();
+            let (got, want) = (entry_bytes(body, level), pkg.to_bytes().unwrap());
+            let at = got.iter().zip(&want).position(|(a, b)| a != b);
+            assert_eq!(read_entry(&got, SHEET).unwrap().len(), body.len());
+            assert!(got == want, "level {level}, {} bytes, first difference at {at:?}, lengths {} and {}", body.len(), got.len(), want.len());
+            assert_eq!(read_entry(&got, SHEET).unwrap(), *body);
+        }
+    }
+}
+
+#[test]
+fn an_entry_of_a_missing_part_writes_nothing() {
+    let pkg = package(b"<t/>", CompressionMethod::Deflated, true);
+    let entry = ChunkedEntry::new(6);
+    let err = pkg.write_to_with_entries(Cursor::new(Vec::new()), vec![("nope.xml".into(), entry)]).unwrap_err();
+    assert!(matches!(err, crate::Error::PartNotFound(_)), "{err:?}");
+}

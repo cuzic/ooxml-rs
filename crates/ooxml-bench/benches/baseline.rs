@@ -143,7 +143,8 @@ fn main() {
     let filter = std::env::args().skip(1).find(|a| !a.starts_with('-'));
     let max: u32 = std::env::var("OOXML_BENCH_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(1_000_000);
     let mut b = Bench { filter, rows: Vec::new() };
-    let sizes: Vec<u32> = [10_000, 100_000, 1_000_000].into_iter().filter(|n| *n <= max).collect();
+    let min: u32 = std::env::var("OOXML_BENCH_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let sizes: Vec<u32> = [10_000, 100_000, 1_000_000].into_iter().filter(|n| (min..=max).contains(n)).collect();
 
     // ---- inputs -----------------------------------------------------------
     let xlsx_fixtures = fixtures("xlsx");
@@ -280,6 +281,19 @@ fn main() {
             }
             wb.save_to_buffer().unwrap()
         });
+        // ADR-0042 §9: the append-only writer against constant_memory, Shared and Inline strings
+        for (name, strings) in [("shared", ooxml_xlsx::RowStrings::Shared), ("inline", ooxml_xlsx::RowStrings::Inline)] {
+            b.case(&format!("xlsx/write-new/row-writer-{name}"), &label, Some((cells, "cells")), || {
+                let mut w = ooxml_xlsx::RowWriter::with_options(ooxml_xlsx::RowWriterOptions { strings, ..Default::default() }).unwrap();
+                let s = w.add_sheet("Data").unwrap();
+                for r in 0..n / COLS {
+                    let cells = std::iter::once(ooxml_xlsx::RowValue::from(format!("row {r}")))
+                        .chain((1..COLS).map(|c| ooxml_xlsx::RowValue::from(f64::from(r * COLS + c))));
+                    w.append_row(s, cells).unwrap();
+                }
+                w.finish().unwrap()
+            });
+        }
         let id = "xlsx/write-new/ooxml";
         if let Some(p) = quadratic(prev_write, n).filter(|p| *p > SKIP_AFTER) {
             b.skipped(id, &label, &format!("lower bound ≈ {} (quadratic extrapolation from {}k cells; each write scans every row)", fmt_dur(p), prev_write.map_or(0, |x| x.0 / 1000)));
