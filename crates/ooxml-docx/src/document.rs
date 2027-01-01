@@ -102,6 +102,8 @@ pub struct Document {
     pub(crate) styles_ambiguous: bool,
     pub(crate) annotation_high_water: u32,
     pub(crate) note_high_water: [i32; 2],
+    /// Set only while a batch prepares its items (the document is not edited then).
+    pub(crate) path_cache: std::sync::Mutex<Option<crate::revisions::PathCache>>,
     pub(crate) theme_part: Option<String>,
     pub(crate) numbering_part: Option<String>,
     /// [`Document::enable_update_fields_on_open`] was called: W2 is lifted
@@ -325,6 +327,7 @@ impl Document {
             styles_ambiguous,
             annotation_high_water: 0,
             note_high_water: [0; 2],
+            path_cache: Default::default(),
             theme_part,
             numbering_part,
             fields_opt_in: false,

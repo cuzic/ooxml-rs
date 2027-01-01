@@ -754,6 +754,15 @@ pub(crate) struct ParagraphCopies {
 impl Document {
     /// The item index of a paragraph in its parent, the parent's path, and
     /// the wrappers between the story container and the paragraph.
+    /// `revisions::check_path` of a story path; memoised while a batch has `path_cache` set.
+    pub(crate) fn check_path_at(&self, story: crate::StoryIndex, path: &[usize]) -> Result<()> {
+        let root = self.story_root_node(story);
+        match self.path_cache.lock().expect("path cache").as_mut() {
+            Some(cache) => crate::revisions::check_path_cached(root, story.0, path, cache),
+            None => crate::revisions::check_path(root, path),
+        }
+    }
+
     pub(crate) fn para_location(&self, at: ParaRef) -> Result<(Vec<usize>, usize)> {
         let data = self.stories.get(at.story.0).ok_or(Error::NoSuchStory)?;
         let info = data.index.paragraphs.get(at.index).ok_or(Error::NoSuchParagraph(at.index))?;
@@ -809,7 +818,7 @@ impl Document {
             if info.in_revision_range {
                 return Err(Error::InsideRevision { context: crate::RunContext::Direct });
             }
-            crate::revisions::check_path(self.story_root_node(at.story), &self.stories[at.story.0].index.path(info.frame))?;
+            self.check_path_at(at.story, &self.stories[at.story.0].index.path(info.frame))?;
         }
         Ok(())
     }
