@@ -299,6 +299,8 @@ pub(crate) struct Pair {
     pub(crate) copy_targets: BTreeSet<Cell>,
     /// The copies' array anchors (an array written on a source sheet before the copy, #939).
     copy_array_anchors: BTreeSet<Cell>,
+    /// A copy's extent at the copy (the source's output `dimension`), by the copy's sheet id (#944).
+    copy_extents: BTreeMap<usize, crate::CellRange>,
     /// The cells a copy took as written from its source (the Journal side's `content_written`, m2).
     copy_written: BTreeSet<Cell>,
 }
@@ -678,6 +680,7 @@ impl Pair {
             copy_guids: BTreeMap::new(),
             copy_targets: BTreeSet::new(),
             copy_array_anchors: BTreeSet::new(),
+            copy_extents: BTreeMap::new(),
             copy_written: BTreeSet::new(),
         }
     }
@@ -811,6 +814,10 @@ impl Pair {
             }
             _ => None,
         };
+        let source_extent = match input.ts_kind() {
+            OpKind::Sheet(crate::lib_journal::op::SheetCall::Copy { source, .. }) => self.j.dimension(*source).ok().flatten(),
+            _ => None,
+        };
         let model_pre_copy = matches!(input.ts_kind(), OpKind::Sheet(crate::lib_journal::op::SheetCall::Copy { .. })).then(|| self.model.clone());
         let names_before: Vec<String> = if sheet_op { self.seq.sheet_names().map(str::to_owned).collect() } else { Vec::new() };
         let ids_before: Vec<usize> = (0..names_before.len())
@@ -926,10 +933,10 @@ impl Pair {
                 .map(|(_, at)| self.model.id_of((position, at)))
                 .collect();
             self.copy_array_anchors.extend(anchors);
-            // a copy of a sheet a structural op moved cells of has the source's extent, not the Base's
-            // grown by the changed set (the upper bound is not checked on it either, #944)
-            if self.struct_sheet_ids.contains(&source_id) {
-                self.struct_sheet_ids.insert(self.model.sheet_id(position));
+            // a copy has the source's extent at the copy, not the Base's (#944): the upper bound
+            // starts from it
+            if let Some(extent) = source_extent {
+                self.copy_extents.insert(self.model.sheet_id(position), extent);
             }
             copied_from = Some((source_id, position));
         }
@@ -1131,6 +1138,7 @@ impl Pair {
         rec.targets.extend(self.copy_targets.iter().copied());
         // a copy's anchors are the source's (#944)
         rec.array_anchors.extend(self.copy_array_anchors.iter().copied());
+        rec.copy_extents = self.copy_extents.clone();
         rec.content_written.extend(self.copy_written.iter().copied());
         // The sequential op's record lists the cells holding a cache when it
         // ran; one an earlier write already stripped is missing (round 1, M2:

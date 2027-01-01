@@ -82,6 +82,8 @@ pub(crate) struct SideRecord {
     /// Journal side: the sheets a structural op moved cells of (the upper bound of the
     /// `dimension` is not checked on them; PR #513 round 1 m3).
     pub(crate) structural_sheets: BTreeSet<usize>,
+    /// Journal side: a copy's extent at the copy, by sheet id: the copy's upper bound starts from it (#944).
+    pub(crate) copy_extents: BTreeMap<usize, CellRange>,
     /// The sheets an accepted sheet op (add, delete, rename, move) affected: the formula-text
     /// and dimension clauses are loosened for them only (PR #270 round 1 m3).
     pub(crate) loosened_sheets: BTreeSet<usize>,
@@ -150,6 +152,7 @@ impl SideRecord {
             array_anchors: BTreeSet::new(),
             structural_ops: false,
             moved_ranges: false,
+            copy_extents: BTreeMap::new(),
             structural_sheets: BTreeSet::new(),
             loosened_sheets: BTreeSet::new(),
             structural_strips: BTreeSet::new(),
@@ -1222,6 +1225,7 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             if !(rec.structural_sheets.contains(&i) || rec.loosened_sheets.contains(&i)) && !differing.is_empty() {
                 let parse = |raw: &RawSheet| raw.dim_ref.as_deref().and_then(|t| CellRange::parse(t).ok());
                 if let (Some(base_ref), Some(out_ref)) = (parse(bs), parse(sh)) {
+                    let base_ref = rec.copy_extents.get(&i).map_or(base_ref, |e| base_ref.union(e.first).union(e.last));
                     let carried = rec.dimension_carries.must.iter().chain(&rec.dimension_carries.may);
                     let grown = rec
                         .changed

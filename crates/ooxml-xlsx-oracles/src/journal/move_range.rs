@@ -471,3 +471,17 @@ fn a_copy_of_a_sheet_whose_base_array_a_move_rewrote_leaves_its_dimension_alone(
     pair.step(OpInput::ts_new(0, OpKind::Sheet(copy))).unwrap();
     pair.finish();
 }
+
+/// #944 (main run 53114092264, seed 282a563b): a copy of a sheet a `move_range` wrote on has the
+/// source's extent, not the Base's grown by the copy's own changed set.
+#[test]
+fn a_copy_of_a_moved_sheet_is_bounded_by_the_source_extent() {
+    use crate::lib_journal::op::SheetCall;
+    let mut pair = Pair::new(&super::fixtures::oracle_workbook("A1:C2"));
+    let copy = |source: usize, name: &str, position: usize| OpInput::ts_new(0, OpKind::Sheet(SheetCall::Copy { source, new_name: name.into(), position }));
+    pair.step(copy(1, "Cb", 2)).unwrap();
+    pair.step(OpInput::ts_new(2, OpKind::Cell { at: crate::CellIndex { row: 0, col: 0 }, call: crate::lib_journal::op::CellCall::Formula("1+1".into()) })).unwrap();
+    pair.step(mv(0, "B1:B1", 3, 2, false)).unwrap();
+    pair.step(copy(0, "Cp", 0)).unwrap();
+    pair.finish();
+}
