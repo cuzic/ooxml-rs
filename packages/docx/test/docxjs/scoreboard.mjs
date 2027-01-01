@@ -202,6 +202,8 @@ if (import.meta.main) {
     else if (args.includes('--check')) {
       if (readFileSync(scoreboardUrl, 'utf8') !== text) {
         writeFileSync(join(dir, 'docxjs-scoreboard.md'), text);
+        const old = new Set(readFileSync(scoreboardUrl, 'utf8').split('\n'));
+        for (const line of text.split('\n')) if (!old.has(line)) console.error('+ ' + line);
         console.error(`docs/compat/docxjs-scoreboard.md is out of date; regenerate it with --write (new text in ${dir})`);
         process.exitCode = 1;
       }
