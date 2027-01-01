@@ -3004,6 +3004,12 @@ test('M2 refuses table-level italic, underline: true and hyperlink before record
     refusal('UNSUPPORTED_OPTION', 'slide.addTable', 'rows[0][0].options.underline'));
   assert.throws(() => slide.addTable([[{ text: [{ text: 'a', options: { underline: true } }] }]]),
     refusal('UNSUPPORTED_OPTION', 'slide.addTable', 'rows[0][0].text[0].options.underline'));
+  // An invalid value of the same level comes first, as at the table level (PR #1018 m1).
+  assert.throws(() => slide.addTable([['a']], { underline: true, italic: 'yes' }), refusal('INVALID_VALUE', 'slide.addTable', 'italic'));
+  assert.throws(() => slide.addTable([[{ text: 'a', options: { underline: true, italic: 'yes' } }]]),
+    refusal('INVALID_VALUE', 'slide.addTable', 'rows[0][0].options.italic'));
+  assert.throws(() => slide.addTable([[{ text: [{ text: 'a', options: { underline: true, hyperlink: { slide: 0 } } }] }]]),
+    refusal('INVALID_VALUE', 'slide.addTable', 'rows[0][0].text[0].options.hyperlink.slide'));
   assert.deepEqual(await plan(), before);
   const t = await table([[{ text: [{ text: 'a', options: { underline: { style: 'dbl' } } }],
     options: { italic: true, underline: false, hyperlink: { url: 'https://example.org' } } }]], { colW: [2] });

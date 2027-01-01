@@ -733,7 +733,8 @@ function cellDefaults(o, prefix, parent = {}) {
 // Owner decision 2027-01-01 (ADR-0037 M2 unit 1): a table cell's or table run's `underline: true` is
 // ignored upstream, which turns `true` into `{ style: 'sng' }` only in addText (src/gen-objects.ts:1083,
 // dist pptxgen.es.js:2591-2592) and writes `u` only for an object or string (src/gen-xml.ts:969-977,
-// dist :5925-5934), so it is refused (§5).
+// dist :5925-5934), so it is refused (§5). Called after the level's other checks, so an invalid value
+// keeps its INVALID_VALUE, as at the table level (PR #1018 m1).
 function refuseUnderlineTrue(o, prefix) {
   if (o.underline === true) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, prefix + 'underline', true);
 }
@@ -750,8 +751,8 @@ function tableCell(input, base, defaults, trace) {
   const { text, options: opts = {} } = options(tableApi, cell, 'tableCell', base + '.');
   const prefix = base + '.options.';
   const o = options(tableApi, opts, 'tableCellOptions', prefix);
-  refuseUnderlineTrue(o, prefix);
   const { format, target, align, rawAlign: cellAlign, anchor, fill, margins, borders } = cellDefaults(o, prefix, defaults);
+  refuseUnderlineTrue(o, prefix);
   for (const key of ['colspan', 'rowspan']) {
     const n = o[key];
     if (n !== undefined) check(Number.isInteger(n) && n >= 1 && n <= 1000, tableApi, prefix + key, n);
@@ -769,10 +770,10 @@ function tableCell(input, base, defaults, trace) {
     check(typeof raw === 'string' || Number.isFinite(raw), tableApi, path, raw);
     const key = path + '.options.';
     const r = options(tableApi, props, 'tableRun', key);
-    refuseUnderlineTrue(r, key);
     // With a cell's own `fontSize: 0`, a run's size sticks to the cell options for later runs (src/gen-xml.ts:1288-1305).
     const run = style(r, key, { ...format, sz: ends }, true, tableApi);
     run.link = r.hyperlink === undefined ? target : link(r.hyperlink, tableApi, key + 'hyperlink');
+    refuseUnderlineTrue(r, key);
     if (run.link) run.u ??= 'sng';
     // src/gen-xml.ts:1237,1280-1284. Start a paragraph on bullet or alignment change.
     const token = r.align === undefined ? align : choice(alignments, r.align, key + 'align', tableApi);

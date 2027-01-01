@@ -864,7 +864,7 @@ test('M2 empty linked cells validate against the loaded deck', async () => {
 
 // Owner decision 2027-01-01 (ADR-0037 M2 unit 1): keys upstream ignores in tables (table level; a cell's or run's `underline: true`) are refused at the
 // call, and a refused call leaves a loaded deck byte-identical (§5).
-test('M2 table italic, underline: true and hyperlink are refused on a loaded deck', async () => {
+test('M2 table-level italic, underline: true and hyperlink are refused on a loaded deck', async () => {
   const source = new PptxGenJS();
   source.addSlide().addText('Base');
   const deck = await PptxGenJS.load(await source.write('uint8array'));

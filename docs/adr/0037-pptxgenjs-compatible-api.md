@@ -2325,7 +2325,8 @@ criterion 5. Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1).
     `hyperlink` serve as defaults (and ours' table-level `underline: true`): as long as this extension
     stays, the 9 cases above cannot pass, and criterion 5 ("every M2 case passes") cannot be met for M2;
     the owner chooses between dropping the extension to match upstream and an exception to the criterion
-    (PR #1009 m4).
+    (PR #1009 m4). (Applied in PR #1018: the owner chose to refuse them at the call, and the 9 cases pass
+    with refusal goldens; see note "Table-level ignored keys refused".)
   - an empty `pic`, `chart`, `tbl` or `media` slot of a `defineSlideMaster` layout: upstream writes it at the
     end of the slide as a full text shape (`src/pptxgen.ts:495-498`, `src/gen-objects.ts:1121-1133`); ours
     leaves the cloned placeholder first (the follow-up of "M2 z-order unit").
@@ -2389,7 +2390,7 @@ Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1, commit 3c9ec1b6).
   | `case_defect_1` (addText `objectName` `<&>"`) | known, applied: `text-object-name-escaped-twice`, only the pair `&lt;&amp;&gt;&quot;` / `<&>"` | a string text shares its option object with its run (`src/slide.ts:242`), `cleanOpts` escapes `objectName` on both passes (`src/gen-objects.ts:1030-1032, 1105, 1108`), written at `src/gen-xml.ts:412`; a name is not drawn |
   | `case_m2_pres.defineSlideMaster.placeholder` 7–10 (empty `pic`/`chart`/`tbl`/`media` slot) | fix: put ours' unfilled slots after the slide's objects (the follow-up of "M2 z-order unit"); then decide the rest | upstream adds the empty slots at write time, after every object (`src/pptxgen.ts:495-498`, `src/gen-objects.ts:1121-1133`), as a text shape `<p:ph idx="100" hasCustomPrompt="1"/>` without a type, with its own xfrm, `rect`, `noFill`, bare `a:ln` and an empty paragraph; ours keeps the cloned placeholder first. The slot is not drawn in a slide show, but in the editing view it is (prompt, stacking, click target), and the order cannot be a field rule because shapes are compared by position. After the move, the explicit properties and the missing type (upstream's `pic`/`tbl` slot reads as `obj`) are the kind of `placeholder-obj-type` |
   | `case_m2_slide.addTable` 65.1, 65.2 (autoPage, `autoPageSlideStartY: 100`) | fix | a cell upstream never visits after a page break keeps `text: []` (`src/gen-tables.ts:441`; padding only for visited cells, `:473-476`) and is written `<a:p><a:endParaRPr/></a:p>` (`src/gen-xml.ts:1340-1342`), so its empty line takes the 18 pt default (`src/gen-xml.ts:1650-1661, 1810`); ours pads it with a 12 pt end size. With `rowH` 0 the row's height follows that line: visible |
-  | `case_m2_slide.addTable` 93, 97, 118–122; `case_m2_tableCellOptions` 26; `case_m2_tableRun` 26 (table `italic`, `hyperlink`, `underline: true`) | fix: refuse these keys at the call (owner decision 2027-01-01); a separate PR, see the M2 unit 1 note | upstream passes only the keys of `src/gen-xml.ts:302` to cells and writes `u` only for an underline object or string, or a run's own link (`src/gen-xml.ts:969-977`); ours draws italic, underline and links upstream does not: visible |
+  | `case_m2_slide.addTable` 93, 97, 118–122; `case_m2_tableCellOptions` 26; `case_m2_tableRun` 26 (table `italic`, `hyperlink`, `underline: true`) | fix: refuse these keys at the call (owner decision 2027-01-01); applied in PR #1018 (refusal goldens; note "Table-level ignored keys refused") | upstream passes only the keys of `src/gen-xml.ts:302` to cells and writes `u` only for an underline object or string, or a run's own link (`src/gen-xml.ts:969-977`); ours draws italic, underline and links upstream does not: visible |
   | `case_defect_2`, `_3`, `_5`, `_6` (inner shadow), `_8`, `_9` (`&` in an image link), `_10`, `_11` (master title), `case_pres.company_2` (Company) | neither: upstream's XML is malformed, so there is no upstream dump to apply a known difference to. Ours' XML is well-formed; whether it renders right awaits the golden dump (PR #1016 n2). They need golden dumps checked against a rendering (§ Conformance "Upstream-defect slides") | `src/gen-xml.ts:528, 531`; `src/gen-objects.ts:515`, `src/gen-xml.ts:778`; `src/gen-xml.ts:86`; `src/gen-xml.ts:1498` |
   | `case_defect_7` (`#` kept in the shadow colour) | neither: upstream's `srgbClr` is schema-invalid, so what it draws is not a reference; golden dump | `src/gen-xml.ts:529` |
   | `case_defect_4` (addText `shape: 'line'`) | neither: upstream throws; golden dump | the case's upstream record (`Cannot read properties of undefined (reading 'type')`) |
@@ -2400,7 +2401,7 @@ Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1, commit 3c9ec1b6).
   two in one cell.
 - **Criterion 5 is not met**, for M1 or M2. M1: every M1 demo slide passes, but 10 of the 356 M1 cases still
   fail (the upstream-defect cases above, which need golden dumps). M2: the 40 M2 demo slides pass, but 17 of
-  the 414 M2 cases fail (the rows above: 2 to fix in autoPage, 4 slot cases, 9 keys to refuse, 2 upstream
+  the 414 M2 cases fail (the rows above: 2 to fix in autoPage, 4 slot cases, 9 keys to refuse (refused since PR #1018), 2 upstream
   defects).
 - **Result** (2027-01-01): M1 10 of 10, all slides 53 of 81 (was 48), M1 cases compared 346 of 356 (was 345),
   expected refusals 489 of 489; M2 40 of 40 M2 demo slides (was 38), M2 cases compared 397 of 414, expected
@@ -2415,7 +2416,8 @@ upstream also ignores in tables (owner decision 2: keys upstream ignores for the
 `pptxgen.es.js:2591-2592, 5925-5934`). addText's `underline: true` is unchanged. This is a public behaviour
 change: these calls were accepted and written before, and now throw. Refusal goldens
 `golden/refusals/case_m2_slide.addTable/` 93, 97 and 118–122, `case_m2_tableCellOptions/26` and
-`case_m2_tableRun/26` expect it.
+`case_m2_tableRun/26` expect it. Each level refuses after its other checks, so an invalid value of the
+same level still raises `INVALID_VALUE` first (PR #1018 m1).
 
 - **Result** (2027-01-01): M1 10 of 10, all slides 53 of 81, M1 cases compared 346 of 356, expected refusals
   489 of 489 (unchanged); M2 40 of 40 M2 demo slides, M2 cases compared 406 of 414 (was 397), expected refusals
