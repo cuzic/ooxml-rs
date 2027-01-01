@@ -532,6 +532,7 @@ impl Worksheet<'_> {
         use crate::edit::Extra;
         use crate::registry::styles::StyleRequest;
 
+        range.ensure_ordered("copy_merge_style")?;
         let effective_style = |row, col| {
             if let Some(style) = self.effective_cell_style_index(row, col)? {
                 return Ok(style);

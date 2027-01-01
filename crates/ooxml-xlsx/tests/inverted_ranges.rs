@@ -49,6 +49,7 @@ fn sequential_apis_refuse_inverted_range() {
             "reset_merge_follower_styles",
         );
         invalid(ws.remove_cell_hyperlinks(inv()), "remove_cell_hyperlinks");
+        invalid(ws.copy_merge_style(inv(), at(1, 1), &Default::default()), "copy_merge_style");
         invalid(ws.clear_static_array_row(inv()), "clear_static_array_row");
         invalid(
             ws.set_shared_formula(inv(), "A1", vec![]),
