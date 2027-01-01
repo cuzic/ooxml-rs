@@ -92,7 +92,7 @@ fn paragraph_formatting() {
          "lineSpacing":{"points":2400},
          "tabStops":[{"pos":914400,"algn":"l"},{"pos":2743200,"algn":"dec"}],
          "runs":[{"text":"Bulleted"}]},
-        {"bullet":{"autoNum":{"scheme":"romanUcPeriod","startAt":3}},
+        {"bullet":{"autoNum":{"scheme":"romanUcPeriod","startAt":3,"sizePct":100000,"font":"+mj-lt"}},
          "marL":342900,"indent":-342900,
          "lineSpacing":{"percent":150000},
          "runs":[{"text":"Numbered"}]},
@@ -116,7 +116,10 @@ fn paragraph_formatting() {
         assert!(xml.contains(token), "{token}: {xml}");
     }
     assert_eq!(xml.matches("buChar").count(), 2, "{xml}");
-    assert_eq!(xml.matches("buSzPct").count(), 1, "{xml}");
+    // ADR-0037 M1 additional unit C: the numbered bullet's size and face (src/gen-xml.ts:894).
+    assert!(xml.contains(r#"<a:buSzPct val="100000"/><a:buFont typeface="+mj-lt"/><a:buAutoNum type="romanUcPeriod" startAt="3"/>"#), "{xml}");
+    assert_eq!(xml.matches("buSzPct").count(), 2, "{xml}");
+    assert_eq!(xml.matches("buFont").count(), 1, "{xml}");
     assert_eq!(xml.matches("<a:tab ").count(), 2, "{xml}");
 }
 
@@ -132,6 +135,8 @@ fn paragraph_format_invalid() {
         (json!({"bullet":{"char":{"char":"•","bogus":1}}}), format!("{PARA}/bullet/char/bogus")),
         (json!({"bullet":{"autoNum":{"scheme":"bogus","startAt":1}}}), format!("{PARA}/bullet/autoNum/scheme")),
         (json!({"bullet":{"autoNum":{"scheme":"arabicPeriod"}}}), format!("{PARA}/bullet/autoNum")),
+        (json!({"bullet":{"autoNum":{"scheme":"arabicPeriod","startAt":1,"font":""}}}), format!("{PARA}/bullet/autoNum/font")),
+        (json!({"bullet":{"autoNum":{"scheme":"arabicPeriod","startAt":1,"font":1}}}), format!("{PARA}/bullet/autoNum/font")),
         (json!({"bullet":{"bogus":true}}), format!("{PARA}/bullet")),
         (json!({"bullet":{"none":true,"char":{"char":"•"}}}), format!("{PARA}/bullet")),
         (json!({"lineSpacing":{"points":100,"percent":100000}}), format!("{PARA}/lineSpacing")),
@@ -173,6 +178,8 @@ fn paragraph_format_ranges() {
         (json!({"bullet":{"char":{"char":"•","sizePct":400001}}}), format!("{PARA}/bullet/char/sizePct")),
         (json!({"bullet":{"autoNum":{"scheme":"arabicPeriod","startAt":0}}}), format!("{PARA}/bullet/autoNum/startAt")),
         (json!({"bullet":{"autoNum":{"scheme":"arabicPeriod","startAt":32768}}}), format!("{PARA}/bullet/autoNum/startAt")),
+        (json!({"bullet":{"autoNum":{"scheme":"arabicPeriod","startAt":1,"sizePct":24999}}}), format!("{PARA}/bullet/autoNum/sizePct")),
+        (json!({"bullet":{"autoNum":{"scheme":"arabicPeriod","startAt":1,"sizePct":400001}}}), format!("{PARA}/bullet/autoNum/sizePct")),
         (json!({"tabStops":[{"pos":-2147483649i64,"algn":"l"}]}), format!("{PARA}/tabStops/0/pos")),
         (json!({"tabStops":[{"pos":2147483648i64,"algn":"l"}]}), format!("{PARA}/tabStops/0/pos")),
     ] {

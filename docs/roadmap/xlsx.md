@@ -503,6 +503,8 @@ Design: [ADR-0017](../adr/0017-xlsx-phase5-objects.md) (Proposed).
   from-scratch writer; possibly ADR-0001 Alternative 1b for the touched-part path.
 - **Acceptance:** benchmark harness (criterion) with published numbers; all P0–P5 tests still
   green on the lazy path; T2 unchanged.
+- **Status:** measured in [performance-2027-01.md](../testing/performance-2027-01.md)
+  (read 5.8× calamine, write ≈ 84× `constant_memory` at 100k cells; memory goal not met).
 
 ### Phase7 — structural edits
 

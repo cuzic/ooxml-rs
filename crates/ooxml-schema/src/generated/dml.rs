@@ -3458,6 +3458,60 @@ impl<'a> RowIdIdentifierViewMut<'a> {
         self.0.remove_attr(RowIdIdentifier::ATTR_VAL)
     }
 }
+/// `a:CT_AlphaModulateFixedEffect/a:alphaModFix` — Defines the AlphaModulationFixed Class.
+#[derive(Debug)]
+pub enum AlphaModulationFixed {}
+impl AlphaModulationFixed {
+    /// `amt`
+    pub const ATTR_AMT: ooxml_core::QName = ooxml_core::QName::new("", "amt");
+}
+impl ooxml_core::ElementSpec for AlphaModulationFixed {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_A, "alphaModFix");
+    const SDK_NAME: &'static str = "a:CT_AlphaModulateFixedEffect/a:alphaModFix";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: AlphaModulationFixed::ATTR_AMT,
+            ty: ooxml_core::SimpleType::Int32,
+            default: None,
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Empty;
+}
+/// Read-only view of [`AlphaModulationFixed`].
+#[derive(Clone, Debug)]
+pub struct AlphaModulationFixedView<'a>(pub ooxml_core::Lens<'a, AlphaModulationFixed>);
+impl<'a> AlphaModulationFixedView<'a> {
+    /// `amt` — Amount
+    pub fn amount(&self) -> Result<Option<i32>, ooxml_core::AttrError> {
+        self.0.attr_parsed(AlphaModulationFixed::ATTR_AMT, ooxml_core::value::parse_i32)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`AlphaModulationFixed`]. Reads go through [`AlphaModulationFixedViewMut::as_view`].
+#[derive(Debug)]
+pub struct AlphaModulationFixedViewMut<'a>(
+    pub ooxml_core::LensMut<'a, AlphaModulationFixed>,
+);
+impl<'a> AlphaModulationFixedViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> AlphaModulationFixedView<'_> {
+        AlphaModulationFixedView(self.0.as_lens())
+    }
+    /// Sets `amt` — Amount
+    pub fn set_amount(&mut self, v: i32) -> Result<(), ooxml_core::Error> {
+        ooxml_core::value::with_i32(
+            v,
+            |s| self.0.set_attr(AlphaModulationFixed::ATTR_AMT, s),
+        )
+    }
+    /// Removes `amt`.
+    pub fn remove_amount(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(AlphaModulationFixed::ATTR_AMT)
+    }
+}
 /// `a:CT_Angle/a:hueOff` — Hue Offset.
 #[derive(Debug)]
 pub enum HueOffset {}
@@ -3686,6 +3740,7 @@ impl ooxml_core::ElementSpec for Blip {
         ],
     );
 }
+impl ooxml_core::ChildOf<Blip> for AlphaModulationFixed {}
 /// Read-only view of [`Blip`].
 #[derive(Clone, Debug)]
 pub struct BlipView<'a>(pub ooxml_core::Lens<'a, Blip>);
@@ -3701,6 +3756,12 @@ impl<'a> BlipView<'a> {
     /// `cstate` — Compression state for blips. (default `none`)
     pub fn compression_state(&self) -> ooxml_core::EnumValue<'a, BlipCompressionValues> {
         self.0.attr_enum_or(Blip::ATTR_CSTATE, "none")
+    }
+    /// `a:alphaModFix` children in document order.
+    pub fn alpha_modulation_fixed_iter(
+        &self,
+    ) -> impl Iterator<Item = AlphaModulationFixedView<'a>> {
+        self.0.children::<AlphaModulationFixed>().map(AlphaModulationFixedView)
     }
     /// The underlying raw node.
     pub fn raw(&self) -> &'a ooxml_core::RawNode {
@@ -3741,6 +3802,32 @@ impl<'a> BlipViewMut<'a> {
     /// Removes `cstate`.
     pub fn remove_compression_state(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(Blip::ATTR_CSTATE)
+    }
+    /// First `a:alphaModFix` child matching `pred`, mutably.
+    pub fn alpha_modulation_fixed_mut_by(
+        &mut self,
+        pred: impl FnMut(&ooxml_core::RawNode) -> bool,
+    ) -> Option<AlphaModulationFixedViewMut<'_>> {
+        self.0
+            .child_mut_by::<AlphaModulationFixed>(pred)
+            .map(AlphaModulationFixedViewMut)
+    }
+    /// Inserts a `a:alphaModFix` before the first slot sibling for which `before` is true (see `LensMut::insert_by`).
+    pub fn insert_alpha_modulation_fixed_by(
+        &mut self,
+        before: impl FnMut(usize, &ooxml_core::RawNode) -> bool,
+    ) -> Result<AlphaModulationFixedViewMut<'_>, ooxml_core::Error> {
+        self.0.insert_by::<AlphaModulationFixed>(before).map(AlphaModulationFixedViewMut)
+    }
+    /// Appends a `a:alphaModFix` at the end of its slot.
+    pub fn insert_alpha_modulation_fixed(
+        &mut self,
+    ) -> Result<AlphaModulationFixedViewMut<'_>, ooxml_core::Error> {
+        self.0.insert::<AlphaModulationFixed>().map(AlphaModulationFixedViewMut)
+    }
+    /// Removes the first `a:alphaModFix` child.
+    pub fn remove_alpha_modulation_fixed(&mut self) -> bool {
+        self.0.remove::<AlphaModulationFixed>()
     }
 }
 /// `a:CT_BlipFillProperties/a:blipFill` — Defines the BlipFill Class.
@@ -43117,12 +43204,14 @@ impl<'a> FormulaView<'a> {
 }
 const _: () = ooxml_core::schema::assert_spec::<ColIdIdentifier>();
 const _: () = ooxml_core::schema::assert_spec::<RowIdIdentifier>();
+const _: () = ooxml_core::schema::assert_spec::<AlphaModulationFixed>();
 const _: () = ooxml_core::schema::assert_spec::<HueOffset>();
 const _: () = ooxml_core::schema::assert_spec::<ThemeElements>();
 const _: () = ooxml_core::schema::assert_child::<ThemeElements, ColorScheme>();
 const _: () = ooxml_core::schema::assert_child::<ThemeElements, FontScheme>();
 const _: () = ooxml_core::schema::assert_child::<ThemeElements, ExtensionList>();
 const _: () = ooxml_core::schema::assert_spec::<Blip>();
+const _: () = ooxml_core::schema::assert_child::<Blip, AlphaModulationFixed>();
 const _: () = ooxml_core::schema::assert_spec::<ABlipFill>();
 const _: () = ooxml_core::schema::assert_child::<ABlipFill, Blip>();
 const _: () = ooxml_core::schema::assert_child::<ABlipFill, Stretch>();

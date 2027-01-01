@@ -1,0 +1,7 @@
+{
+ "needs": [
+  "numbered-headings/numbering.xml",
+  "numbered-headings/styles.xml"
+ ],
+ "skipped": "asset"
+}

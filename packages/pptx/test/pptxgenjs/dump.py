@@ -158,6 +158,9 @@ def stroke_of(ln):
     # a bare <a:ln/> for `line: { type: 'none' }`).
     return {"fill": fill_of(ln) or {"type": "default"},
             "w": opt_int(ln.get("w")), "cap": ln.get("cap"), "cmpd": ln.get("cmpd"),
+            # Line join (PR #964 round 2 m1): a:round, a:bevel or a:miter.
+            "join": next((etree.QName(c).localname for c in ln if isinstance(c.tag, str)
+                          and etree.QName(c).localname in ("round", "bevel", "miter")), None),
             "dash": dash.get("val") if dash is not None else (
                 "custom" if one(ln, "./a:custDash") is not None else None),
             "head": end_of(one(ln, "./a:headEnd")),
@@ -219,16 +222,28 @@ def spacing_of(ppr, tag):
     return {}
 
 
+def bullet_appearance_of(ppr):
+    """a:buSzPct/buSzPts/buSzTx and a:buFont/buFontTx (PR #964 round 2 m1)."""
+    pct, pts = one(ppr, "./a:buSzPct"), one(ppr, "./a:buSzPts")
+    size = ({"pct": opt_int(pct.get("val"))} if pct is not None
+            else {"pts": opt_int(pts.get("val"))} if pts is not None
+            else {"text": True} if one(ppr, "./a:buSzTx") is not None else None)
+    font = one(ppr, "./a:buFont")
+    face = (font.get("typeface") if font is not None
+            else "+text" if one(ppr, "./a:buFontTx") is not None else None)
+    return {"size": size, "font": face}
+
+
 def bullet_of(ppr):
     if ppr is None:
         return None
     ch = one(ppr, "./a:buChar")
     if ch is not None:
-        return {"type": "char", "char": ch.get("char")}
+        return {"type": "char", "char": ch.get("char"), **bullet_appearance_of(ppr)}
     num = one(ppr, "./a:buAutoNum")
     if num is not None:
         return {"type": "autoNum", "numType": num.get("type"),
-                "startAt": opt_int(num.get("startAt"))}
+                "startAt": opt_int(num.get("startAt")), **bullet_appearance_of(ppr)}
     if one(ppr, "./a:buBlip") is not None:
         return {"type": "blip"}
     if one(ppr, "./a:buNone") is not None:
@@ -244,16 +259,16 @@ def run_props_of(rpr, part):
         f = one(rpr, f"./a:{tag}")
         if f is not None:
             fonts[key] = f.get("typeface")
-    u = one(rpr, "./a:u")
-    strike = one(rpr, "./a:strike")
     return {
         "sz": opt_int(rpr.get("sz")),
         "b": opt_bool(rpr.get("b")), "i": opt_bool(rpr.get("i")),
-        "u": u.get("val") if u is not None else None,
-        "strike": strike.get("val") if strike is not None else None,
+        # Attributes of a:rPr (ST_TextUnderlineType, ST_TextStrikeType), not child elements.
+        "u": rpr.get("u"),
+        "strike": rpr.get("strike"),
         "baseline": opt_int(rpr.get("baseline")),
-        "cap": rpr.get("cap"), "spc": opt_int(rpr.get("spc")),
+        "cap": rpr.get("cap"), "spc": opt_int(rpr.get("spc")), "kern": opt_int(rpr.get("kern")),
         "color": color_of(one(rpr, "./a:solidFill")),
+        "uFill": color_of(one(rpr, "./a:uFill/a:solidFill")),
         "highlight": color_of(one(rpr, "./a:highlight")),
         "font": fonts or None,
         "link": link_of(one(rpr, "./a:hlinkClick"), part),
@@ -414,7 +429,11 @@ def sp_of(shape, part, media):
     el = shape._element
     spPr = one(el, "./p:spPr")
     txBody = one(el, "./p:txBody")
+    cNvSpPr = one(el, "./p:nvSpPr/p:cNvSpPr")
+    tx_box = cNvSpPr.get("txBox") if cNvSpPr is not None else None
     return {"geometry": geometry_of(spPr),
+            # `isTextBox` (PptxGenJS src/gen-xml.ts:422); xsd:boolean.
+            "txBox": tx_box in ("1", "true"),
             "fill": fill_of(spPr, part, media), "line": line_of(spPr),
             "shadow": shadow_of(spPr),
             "bodyPr": body_pr_of(txBody),

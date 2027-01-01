@@ -231,6 +231,25 @@ fn svg_crop_and_rounding_are_written() {
     assert!(slide.contains("prst=\"rect\"") && !slide.contains("srcRect"), "{slide}");
 }
 
+// ADR-0037 M1 additional unit C: PptxGenJS `transparency` as a:alphaModFix (src/gen-xml.ts:581,590),
+// before the svg extension list on an svg picture.
+#[test]
+fn picture_alpha_is_written() {
+    for (pic, media, want) in [
+        (picture(), vec![("png", png())], r#"<a:alphaModFix amt="50000"/></a:blip>"#),
+        (svg_picture(0, 1), vec![("svg", SVG.to_vec()), ("png", png())], r#"<a:alphaModFix amt="50000"/><a:extLst>"#),
+    ] {
+        let mut pic = pic;
+        pic["alpha"] = json!(50_000);
+        let media: Vec<(&str, &[u8])> = media.iter().map(|(k, b)| (*k, b.as_slice())).collect();
+        let (p, blob) = plan(&media, json!({"objects":[pic]}));
+        let slide = xml(build_with_media(None, &p.to_string(), None, &blob).unwrap(), "ppt/slides/slide1.xml");
+        assert!(slide.contains(want), "{slide}");
+    }
+    let (p, blob) = plan(&[("png", &png())], json!({"objects":[picture()]}));
+    assert!(!xml(build_with_media(None, &p.to_string(), None, &blob).unwrap(), "ppt/slides/slide1.xml").contains("alphaModFix"));
+}
+
 #[test]
 fn signed_crop_extremes_are_written() {
     let mut pic = picture();
@@ -290,8 +309,15 @@ fn svg_and_crop_refusals_produce_no_output() {
         let (p, blob) = plan(&[("png", &png)], json!({"objects":[pic]}));
         refuse(p, &blob, code, path);
     }
-    // svg, crop and rounding belong to pictures.
-    for (field, value) in [("svg", json!(0)), ("crop", json!({"l":0,"t":0,"r":0,"b":0})), ("rounding", json!(true))] {
+    // Alpha (ADR-0037 M1 additional unit C): 0..=100000 only.
+    for (alpha, code) in [(json!(100_001), "ValueOutOfRange"), (json!(-1), "ValueOutOfRange"), (json!("50"), "InvalidPlan")] {
+        let mut pic = picture();
+        pic["alpha"] = alpha;
+        let (p, blob) = plan(&[("png", &png)], json!({"objects":[pic]}));
+        refuse(p, &blob, code, "/slides/0/objects/0/alpha");
+    }
+    // svg, crop, rounding and alpha belong to pictures.
+    for (field, value) in [("svg", json!(0)), ("crop", json!({"l":0,"t":0,"r":0,"b":0})), ("rounding", json!(true)), ("alpha", json!(50_000))] {
         let mut shape = json!({"kind":"shape","paragraphs":[],"rect":{"x":0,"y":0,"cx":1,"cy":1}});
         shape[field] = value;
         let (p, blob) = plan(&[("svg", SVG)], json!({"objects":[shape]}));

@@ -271,6 +271,9 @@ pub struct PictureOptions<'a> {
     pub geometry: PictureGeometry,
     /// When present, the raster argument must be the PNG fallback.
     pub svg: Option<&'a [u8]>,
+    /// Opacity as `a:blip/a:alphaModFix@amt`, in thousandths of a percent
+    /// (0–100000; 100000 is opaque). Out of range is [`Error::ValueOutOfRange`].
+    pub alpha: Option<i32>,
 }
 
 fn safe_css(css: &str) -> bool {
@@ -444,6 +447,9 @@ pub(crate) fn insert_picture<'s>(
     {
         return Err(Error::ValueOutOfRange { what: "picture crop" });
     }
+    if options.alpha.is_some_and(|amt| !(0..=100_000).contains(&amt)) {
+        return Err(Error::ValueOutOfRange { what: "picture alpha" });
+    }
     let rect = if rect.cx == 0 && rect.cy == 0 {
         let (cx, cy) = info.emu();
         Rect {
@@ -530,6 +536,9 @@ fn fill_picture(pic: &mut LensMut<'_, pml::Picture>, id: u32, rect: Rect, rid: &
     let mut fill = pic.insert::<pml::BlipFill>()?;
     let mut blip = fill.insert::<dml::Blip>()?;
     blip.set_attr(dml::Blip::ATTR_R_EMBED, rid)?;
+    if let Some(amt) = options.alpha {
+        dml::AlphaModulationFixedViewMut(blip.insert::<dml::AlphaModulationFixed>()?).set_amount(amt)?;
+    }
     if let Some(svg_rid) = svg_rid {
         let mut list = blip.insert::<BlipExtensionList>()?;
         let mut ext = list.insert::<BlipExtension>()?;

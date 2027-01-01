@@ -1,0 +1,6 @@
+{
+ "needs": [
+  "simple-template-3.docx"
+ ],
+ "skipped": "asset"
+}

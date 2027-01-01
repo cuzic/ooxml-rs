@@ -1,0 +1,10135 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "sz": "56",
+       "szCs": "56"
+      },
+      "items": [
+       "From TinyMCE"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Title"
+    }
+   },
+   "style": "Title",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Quarterly report"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "jc": {
+     "val": "center"
+    },
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Sales were "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "up 12%"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", led by "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "hyperlink": {
+      "anchor": null,
+      "content": [
+       {
+        "run": {
+         "eff": {
+          "color": "0563C1",
+          "u": "single"
+         },
+         "items": [
+          "EMEA"
+         ],
+         "props": {
+          "rStyle": {
+           "val": "Hyperlink"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       }
+      ],
+      "target": "https://example.com/emea"
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ". "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "i": true
+      },
+      "items": [
+       "Returns"
+      ],
+      "props": {
+       "i": true,
+       "iCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " were "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "u": "single"
+      },
+      "items": [
+       "flat"
+      ],
+      "props": {
+       "u": {
+        "val": "single"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " and costs "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "strike": true
+      },
+      "items": [
+       "rose"
+      ],
+      "props": {
+       "strike": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " fell."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "An indented paragraph, as TinyMCE indents them."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "ind": {
+     "left": "600"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "E03E2D"
+      },
+      "items": [
+       "Red text"
+      ],
+      "props": {
+       "color": {
+        "val": "E03E2D"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "highlighted text"
+      ],
+      "props": {
+       "shd": {
+        "color": "auto",
+        "fill": "FBEEB8",
+        "val": "clear"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "sz": "36",
+       "szCs": "36"
+      },
+      "items": [
+       "large text"
+      ],
+      "props": {
+       "sz": {
+        "val": "36"
+       },
+       "szCs": {
+        "val": "36"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " and "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "courier new",
+        "cs": "courier new",
+        "eastAsia": "courier new",
+        "hAnsi": "courier new"
+       }
+      },
+      "items": [
+       "monospace text"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "courier new",
+        "cs": "courier new",
+        "eastAsia": "courier new",
+        "hAnsi": "courier new"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ". H"
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "vertAlign": "subscript"
+      },
+      "items": [
+       "2"
+      ],
+      "props": {
+       "vertAlign": {
+        "val": "subscript"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "O and E=mc"
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "vertAlign": "superscript"
+      },
+      "items": [
+       "2"
+      ],
+      "props": {
+       "vertAlign": {
+        "val": "superscript"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "First"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "lowerLetter",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%1."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Second"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "lowerLetter",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%1."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Nested"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 1,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "1440"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "▪"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "1"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Third"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "lowerLetter",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%1."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "eff": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "000000",
+       "space": "0",
+       "sz": "6",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "left": {
+       "color": "000000",
+       "space": "0",
+       "sz": "6",
+       "val": "single"
+      },
+      "right": {
+       "color": "000000",
+       "space": "0",
+       "sz": "6",
+       "val": "single"
+      },
+      "top": {
+       "color": "000000",
+       "space": "0",
+       "sz": "6",
+       "val": "single"
+      }
+     }
+    },
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    },
+    "tblW": {
+     "type": "pct",
+     "w": "100%"
+    }
+   },
+   "grid": [
+    "4513",
+    "4513"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "000000",
+       "space": "0",
+       "sz": "6",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "left": {
+       "color": "000000",
+       "space": "0",
+       "sz": "6",
+       "val": "single"
+      },
+      "right": {
+       "color": "000000",
+       "space": "0",
+       "sz": "6",
+       "val": "single"
+      },
+      "top": {
+       "color": "000000",
+       "space": "0",
+       "sz": "6",
+       "val": "single"
+      }
+     }
+    },
+    "tblW": {
+     "type": "pct",
+     "w": "100%"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             "Region"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "center"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             "Sales"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "center"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      }
+     ],
+     "props": {
+      "tblHeader": true
+     }
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "EMEA"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "1,200"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "right"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "APAC"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "900"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "right"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       {
+        "cx": "1143000",
+        "cy": "381000",
+        "drawing": "inline",
+        "image": {
+         "ct": "image/png",
+         "sha256": "f1b3424216132d8e"
+        }
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pageBreakBefore": true
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [],
+   "props": {
+    "pBdr": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "space": "1",
+       "sz": "6",
+       "val": "single"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "A quotation, which TinyMCE indents."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "ind": {
+     "left": "720",
+     "right": "720"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "items": [
+       "const total = sales.reduce((sum, sale) => sum + sale, 0);"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "items": [
+       {
+        "br": "line"
+       },
+       "console.log(total);"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "A justified paragraph with one and a half lines of spacing, as TinyMCE's line height menu writes it."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "jc": {
+     "val": "both"
+    },
+    "sectPr": {
+     "_": {
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": true,
+      "pgSz": {
+       "h": "16838",
+       "orient": "portrait",
+       "w": "11906"
+      }
+     }
+    },
+    "spacing": {
+     "line": "300",
+     "lineRule": "auto"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "sz": "56",
+       "szCs": "56"
+      },
+      "items": [
+       "From CKEditor 5"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Title"
+    }
+   },
+   "style": "Title",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Quarterly report"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Sales were "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "up 12%"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", led by "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "hyperlink": {
+      "anchor": null,
+      "content": [
+       {
+        "run": {
+         "eff": {
+          "color": "0563C1",
+          "u": "single"
+         },
+         "items": [
+          "EMEA"
+         ],
+         "props": {
+          "rStyle": {
+           "val": "Hyperlink"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       }
+      ],
+      "target": "https://example.com/emea"
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ". "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "i": true
+      },
+      "items": [
+       "Returns"
+      ],
+      "props": {
+       "i": true,
+       "iCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " were "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "u": "single"
+      },
+      "items": [
+       "flat"
+      ],
+      "props": {
+       "u": {
+        "val": "single"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " and costs "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "strike": true
+      },
+      "items": [
+       "rose"
+      ],
+      "props": {
+       "strike": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " fell."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Marked with the yellow marker"
+      ],
+      "props": {
+       "shd": {
+        "color": "auto",
+        "fill": "FDFD77",
+        "val": "clear"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "the green one"
+      ],
+      "props": {
+       "shd": {
+        "color": "auto",
+        "fill": "62F962",
+        "val": "clear"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "E71313"
+      },
+      "items": [
+       "the red pen"
+      ],
+      "props": {
+       "color": {
+        "val": "E71313"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "sz": "34",
+       "szCs": "34"
+      },
+      "items": [
+       "big text"
+      ],
+      "props": {
+       "sz": {
+        "val": "34"
+       },
+       "szCs": {
+        "val": "34"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "sz": "20",
+       "szCs": "20"
+      },
+      "items": [
+       "small text"
+      ],
+      "props": {
+       "sz": {
+        "val": "20"
+       },
+       "szCs": {
+        "val": "20"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "E64C4C"
+      },
+      "items": [
+       "red text"
+      ],
+      "props": {
+       "color": {
+        "val": "E64C4C"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " and "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "items": [
+       "monospace text"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "One"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "•"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "3"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Nested"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 1,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "1440"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "◦"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "1"
+      },
+      "numId": {
+       "val": "3"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Two"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "•"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "3"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Three"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "decimal",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "3",
+    "startOverride": "3",
+    "text": "%1."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "4"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Four"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "decimal",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "3",
+    "startOverride": "3",
+    "text": "%1."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "4"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "sym": {
+           "char": "2612",
+           "font": "MS Gothic"
+          }
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "sdt": {
+      "checkbox": {
+       "_": {
+        "checked": {
+         "val": "1"
+        },
+        "checkedState": {
+         "font": "MS Gothic",
+         "val": "2612"
+        },
+        "uncheckedState": {
+         "font": "MS Gothic",
+         "val": "2610"
+        }
+       }
+      }
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " Done"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": null
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "5"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "sym": {
+           "char": "2610",
+           "font": "MS Gothic"
+          }
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "sdt": {
+      "checkbox": {
+       "_": {
+        "checked": {
+         "val": "0"
+        },
+        "checkedState": {
+         "font": "MS Gothic",
+         "val": "2612"
+        },
+        "uncheckedState": {
+         "font": "MS Gothic",
+         "val": "2610"
+        }
+       }
+      }
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " To do"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": null
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "5"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "eff": {
+    "jc": {
+     "val": "center"
+    },
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "grid": [
+    "4513",
+    "4513"
+   ],
+   "props": {
+    "jc": {
+     "val": "center"
+    },
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             "Region"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "center"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             "Sales"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "center"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      }
+     ],
+     "props": {
+      "tblHeader": true
+     }
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "EMEA"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "1,200"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Total: 2,100"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "gridSpan": {
+         "val": "2"
+        }
+       }
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       {
+        "cx": "1143000",
+        "cy": "381000",
+        "drawing": "anchor",
+        "image": {
+         "ct": "image/png",
+         "sha256": "f1b3424216132d8e"
+        }
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "jc": {
+     "val": "center"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Our logo"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "jc": {
+     "val": "center"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Text beside the logo, which floats on the right, as CKEditor's side images do."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "A quotation."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "ind": {
+     "left": "720",
+     "right": "720"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "items": [
+       "const total = sales.reduce((sum, sale) => sum + sale, 0);"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Centred, on a new page"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "jc": {
+     "val": "center"
+    },
+    "pageBreakBefore": true
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMath"
+    }
+   ],
+   "props": {
+    "sectPr": {
+     "_": {
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": true,
+      "pgSz": {
+       "h": "16838",
+       "orient": "portrait",
+       "w": "11906"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "sz": "56",
+       "szCs": "56"
+      },
+      "items": [
+       "From Quill"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Title"
+    }
+   },
+   "style": "Title",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Quarterly report"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Sales were "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "up 12%"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", led by "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "hyperlink": {
+      "anchor": null,
+      "content": [
+       {
+        "run": {
+         "eff": {
+          "color": "0563C1",
+          "u": "single"
+         },
+         "items": [
+          "EMEA"
+         ],
+         "props": {
+          "rStyle": {
+           "val": "Hyperlink"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       }
+      ],
+      "target": "https://example.com/emea"
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ". "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "i": true
+      },
+      "items": [
+       "Returns"
+      ],
+      "props": {
+       "i": true,
+       "iCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " were "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "u": "single"
+      },
+      "items": [
+       "flat"
+      ],
+      "props": {
+       "u": {
+        "val": "single"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " and costs "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "strike": true
+      },
+      "items": [
+       "rose"
+      ],
+      "props": {
+       "strike": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " fell."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "sz": "36",
+       "szCs": "36"
+      },
+      "items": [
+       "Centred and large"
+      ],
+      "props": {
+       "sz": {
+        "val": "36"
+       },
+       "szCs": {
+        "val": "36"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "jc": {
+     "val": "center"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Indented once"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "ind": {
+     "left": "720"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "E60000"
+      },
+      "items": [
+       "Red"
+      ],
+      "props": {
+       "color": {
+        "val": "E60000"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " and "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "highlight": "yellow"
+      },
+      "items": [
+       "highlighted"
+      ],
+      "props": {
+       "highlight": {
+        "val": "yellow"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Georgia",
+        "cs": "Georgia",
+        "eastAsia": "Georgia",
+        "hAnsi": "Georgia"
+       }
+      },
+      "items": [
+       "serif"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Georgia",
+        "cs": "Georgia",
+        "eastAsia": "Georgia",
+        "hAnsi": "Georgia"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " and "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Monaco",
+        "cs": "Monaco",
+        "eastAsia": "Monaco",
+        "hAnsi": "Monaco"
+       }
+      },
+      "items": [
+       "monospace"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Monaco",
+        "cs": "Monaco",
+        "eastAsia": "Monaco",
+        "hAnsi": "Monaco"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "First"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "decimal",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%1."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "6"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Nested"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "lowerLetter",
+    "level": 1,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "1440"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%2."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "1"
+      },
+      "numId": {
+       "val": "6"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Second"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "decimal",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%1."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "6"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "A bullet"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "•"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "7"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "sym": {
+           "char": "2612",
+           "font": "MS Gothic"
+          }
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "sdt": {
+      "checkbox": {
+       "_": {
+        "checked": {
+         "val": "1"
+        },
+        "checkedState": {
+         "font": "MS Gothic",
+         "val": "2612"
+        },
+        "uncheckedState": {
+         "font": "MS Gothic",
+         "val": "2610"
+        }
+       }
+      }
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " Done"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": null
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "8"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "sym": {
+           "char": "2610",
+           "font": "MS Gothic"
+          }
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "sdt": {
+      "checkbox": {
+       "_": {
+        "checked": {
+         "val": "0"
+        },
+        "checkedState": {
+         "font": "MS Gothic",
+         "val": "2612"
+        },
+        "uncheckedState": {
+         "font": "MS Gothic",
+         "val": "2610"
+        }
+       }
+      }
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " To do"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": null
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "8"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "A quotation."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "ind": {
+     "left": "720",
+     "right": "720"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "items": [
+       "const total = sales.reduce((sum, sale) => sum + sale, 0);"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "items": [
+       "console.log(total);"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "The formula "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "other": "oMath"
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " in a sentence."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "שלום עולם"
+      ],
+      "props": {
+       "rtl": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "bidi": true,
+    "jc": {
+     "val": "left"
+    },
+    "sectPr": {
+     "_": {
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": true,
+      "pgSz": {
+       "h": "16838",
+       "orient": "portrait",
+       "w": "11906"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "sz": "56",
+       "szCs": "56"
+      },
+      "items": [
+       "From TipTap"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Title"
+    }
+   },
+   "style": "Title",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Quarterly report"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Sales were "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "up 12%"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", led by "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "hyperlink": {
+      "anchor": null,
+      "content": [
+       {
+        "run": {
+         "eff": {
+          "color": "0563C1",
+          "u": "single"
+         },
+         "items": [
+          "EMEA"
+         ],
+         "props": {
+          "rStyle": {
+           "val": "Hyperlink"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       }
+      ],
+      "target": "https://example.com/emea"
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ". "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "i": true
+      },
+      "items": [
+       "Returns"
+      ],
+      "props": {
+       "i": true,
+       "iCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " were "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "u": "single"
+      },
+      "items": [
+       "flat"
+      ],
+      "props": {
+       "u": {
+        "val": "single"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " and costs "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "strike": true
+      },
+      "items": [
+       "rose"
+      ],
+      "props": {
+       "strike": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " fell."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Centred"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "jc": {
+     "val": "center"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Highlighted"
+      ],
+      "props": {
+       "shd": {
+        "color": "auto",
+        "fill": "FFC078",
+        "val": "clear"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " and "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "958DF1"
+      },
+      "items": [
+       "purple"
+      ],
+      "props": {
+       "color": {
+        "val": "958DF1"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "items": [
+       "inline code"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", H"
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "vertAlign": "subscript"
+      },
+      "items": [
+       "2"
+      ],
+      "props": {
+       "vertAlign": {
+        "val": "subscript"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "O and x"
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "vertAlign": "superscript"
+      },
+      "items": [
+       "2"
+      ],
+      "props": {
+       "vertAlign": {
+        "val": "superscript"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "One"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "•"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "9"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Nested"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 1,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "1440"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "◦"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "1"
+      },
+      "numId": {
+       "val": "9"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Two"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "•"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "9"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Three"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "decimal",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "3",
+    "startOverride": "3",
+    "text": "%1."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "10"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Four"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "decimal",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "3",
+    "startOverride": "3",
+    "text": "%1."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "10"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "sym": {
+           "char": "2612",
+           "font": "MS Gothic"
+          }
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "sdt": {
+      "checkbox": {
+       "_": {
+        "checked": {
+         "val": "1"
+        },
+        "checkedState": {
+         "font": "MS Gothic",
+         "val": "2612"
+        },
+        "uncheckedState": {
+         "font": "MS Gothic",
+         "val": "2610"
+        }
+       }
+      }
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " Done"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": null
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "11"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "sym": {
+           "char": "2610",
+           "font": "MS Gothic"
+          }
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "sdt": {
+      "checkbox": {
+       "_": {
+        "checked": {
+         "val": "0"
+        },
+        "checkedState": {
+         "font": "MS Gothic",
+         "val": "2612"
+        },
+        "uncheckedState": {
+         "font": "MS Gothic",
+         "val": "2610"
+        }
+       }
+      }
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " To do"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": null
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "11"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "eff": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "grid": [
+    "4513",
+    "4513"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             "Region"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "center"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             "Sales"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "center"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      }
+     ],
+     "props": {
+      "tblHeader": true
+     }
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "EMEA"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "1,200"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "A quotation."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "ind": {
+     "left": "720",
+     "right": "720"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "items": [
+       "const total = sales.reduce((sum, sale) => sum + sale, 0);"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [],
+   "props": {
+    "pBdr": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "space": "1",
+       "sz": "6",
+       "val": "single"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "The equation "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "other": "oMath"
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " in a sentence."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       {
+        "cx": "1143000",
+        "cy": "381000",
+        "drawing": "inline",
+        "image": {
+         "ct": "image/png",
+         "sha256": "f1b3424216132d8e"
+        }
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [],
+   "props": {
+    "sectPr": {
+     "_": {
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": true,
+      "pgSz": {
+       "h": "16838",
+       "orient": "portrait",
+       "w": "11906"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "sz": "56",
+       "szCs": "56"
+      },
+      "items": [
+       "From Lexical"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Title"
+    }
+   },
+   "style": "Title",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Quarterly report"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Sales were "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "up 12%"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", led by "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "hyperlink": {
+      "anchor": null,
+      "content": [
+       {
+        "run": {
+         "eff": {
+          "color": "0563C1",
+          "u": "single"
+         },
+         "items": [
+          "EMEA"
+         ],
+         "props": {
+          "rStyle": {
+           "val": "Hyperlink"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       }
+      ],
+      "target": "https://example.com/emea"
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ".  Two spaces before this, which Lexical keeps."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "One"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "decimal",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%1."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "12"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Nested"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "decimal",
+    "level": 1,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "1440"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%2."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "1"
+      },
+      "numId": {
+       "val": "12"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Two"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "decimal",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%1."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "12"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "sym": {
+           "char": "2612",
+           "font": "MS Gothic"
+          }
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "sdt": {
+      "checkbox": {
+       "_": {
+        "checked": {
+         "val": "1"
+        },
+        "checkedState": {
+         "font": "MS Gothic",
+         "val": "2612"
+        },
+        "uncheckedState": {
+         "font": "MS Gothic",
+         "val": "2610"
+        }
+       }
+      }
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " Done"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": null
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "13"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "sym": {
+           "char": "2610",
+           "font": "MS Gothic"
+          }
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "sdt": {
+      "checkbox": {
+       "_": {
+        "checked": {
+         "val": "0"
+        },
+        "checkedState": {
+         "font": "MS Gothic",
+         "val": "2612"
+        },
+        "uncheckedState": {
+         "font": "MS Gothic",
+         "val": "2610"
+        }
+       }
+      }
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " To do"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": null
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "13"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "A quotation."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "ind": {
+     "left": "720",
+     "right": "720"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "items": [
+       "const total = 1;"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "sectPr": {
+     "_": {
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": true,
+      "pgSz": {
+       "h": "16838",
+       "orient": "portrait",
+       "w": "11906"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "sz": "56",
+       "szCs": "56"
+      },
+      "items": [
+       "From Google Docs"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Title"
+    }
+   },
+   "style": "Title",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "000000",
+       "font": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": "40",
+       "szCs": "40"
+      },
+      "items": [
+       "Quarterly report"
+      ],
+      "props": {
+       "color": {
+        "val": "000000"
+       },
+       "rFonts": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": {
+        "val": "40"
+       },
+       "szCs": {
+        "val": "40"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    },
+    "spacing": {
+     "after": "120",
+     "before": "400",
+     "line": "276",
+     "lineRule": "auto"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "000000",
+       "font": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "Sales were "
+      ],
+      "props": {
+       "color": {
+        "val": "000000"
+       },
+       "rFonts": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true,
+       "color": "000000",
+       "font": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "up 12%"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true,
+       "color": {
+        "val": "000000"
+       },
+       "rFonts": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "000000",
+       "font": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       ", led by "
+      ],
+      "props": {
+       "color": {
+        "val": "000000"
+       },
+       "rFonts": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "hyperlink": {
+      "anchor": null,
+      "content": [
+       {
+        "run": {
+         "eff": {
+          "color": "1155CC",
+          "font": {
+           "ascii": "Arial",
+           "cs": "Arial",
+           "eastAsia": "Arial",
+           "hAnsi": "Arial"
+          },
+          "sz": "22",
+          "szCs": "22",
+          "u": "single"
+         },
+         "items": [
+          "EMEA"
+         ],
+         "props": {
+          "color": {
+           "val": "1155CC"
+          },
+          "rFonts": {
+           "ascii": "Arial",
+           "cs": "Arial",
+           "eastAsia": "Arial",
+           "hAnsi": "Arial"
+          },
+          "rStyle": {
+           "val": "Hyperlink"
+          },
+          "sz": {
+           "val": "22"
+          },
+          "szCs": {
+           "val": "22"
+          },
+          "u": {
+           "color": "1155CC",
+           "val": "single"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       }
+      ],
+      "target": "https://example.com/emea"
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "000000",
+       "font": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "i": true,
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       ", as expected"
+      ],
+      "props": {
+       "color": {
+        "val": "000000"
+       },
+       "i": true,
+       "iCs": true,
+       "rFonts": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "000000",
+       "font": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "highlight": "yellow",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       " and highlighted"
+      ],
+      "props": {
+       "color": {
+        "val": "000000"
+       },
+       "highlight": {
+        "val": "yellow"
+       },
+       "rFonts": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "000000",
+       "font": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "."
+      ],
+      "props": {
+       "color": {
+        "val": "000000"
+       },
+       "rFonts": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "spacing": {
+     "line": "276",
+     "lineRule": "auto"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "000000",
+       "font": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "One"
+      ],
+      "props": {
+       "color": {
+        "val": "000000"
+       },
+       "rFonts": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "•"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "14"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    },
+    "spacing": {
+     "line": "276",
+     "lineRule": "auto"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "000000",
+       "font": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "Nested"
+      ],
+      "props": {
+       "color": {
+        "val": "000000"
+       },
+       "rFonts": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 1,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "1440"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "◦"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "1"
+      },
+      "numId": {
+       "val": "14"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    },
+    "spacing": {
+     "line": "276",
+     "lineRule": "auto"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "000000",
+       "font": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "Two"
+      ],
+      "props": {
+       "color": {
+        "val": "000000"
+       },
+       "rFonts": {
+        "ascii": "Arial",
+        "cs": "Arial",
+        "eastAsia": "Arial",
+        "hAnsi": "Arial"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "•"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "14"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    },
+    "spacing": {
+     "line": "276",
+     "lineRule": "auto"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "eff": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      }
+     }
+    },
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "grid": [
+    "3000",
+    "3000"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      }
+     }
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true,
+             "color": "000000",
+             "font": {
+              "ascii": "Arial",
+              "cs": "Arial",
+              "eastAsia": "Arial",
+              "hAnsi": "Arial"
+             },
+             "sz": "22",
+             "szCs": "22"
+            },
+            "items": [
+             "Region"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true,
+             "color": {
+              "val": "000000"
+             },
+             "rFonts": {
+              "ascii": "Arial",
+              "cs": "Arial",
+              "eastAsia": "Arial",
+              "hAnsi": "Arial"
+             },
+             "sz": {
+              "val": "22"
+             },
+             "szCs": {
+              "val": "22"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "left"
+          },
+          "spacing": {
+           "line": "240",
+           "lineRule": "auto"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "8",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "8",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "8",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "8",
+           "val": "single"
+          }
+         }
+        },
+        "tcMar": {
+         "_": {
+          "bottom": {
+           "type": "dxa",
+           "w": "100"
+          },
+          "left": {
+           "type": "dxa",
+           "w": "100"
+          },
+          "right": {
+           "type": "dxa",
+           "w": "100"
+          },
+          "top": {
+           "type": "dxa",
+           "w": "100"
+          }
+         }
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "3000"
+        },
+        "vAlign": {
+         "val": "top"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true,
+             "color": "000000",
+             "font": {
+              "ascii": "Arial",
+              "cs": "Arial",
+              "eastAsia": "Arial",
+              "hAnsi": "Arial"
+             },
+             "sz": "22",
+             "szCs": "22"
+            },
+            "items": [
+             "Sales"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true,
+             "color": {
+              "val": "000000"
+             },
+             "rFonts": {
+              "ascii": "Arial",
+              "cs": "Arial",
+              "eastAsia": "Arial",
+              "hAnsi": "Arial"
+             },
+             "sz": {
+              "val": "22"
+             },
+             "szCs": {
+              "val": "22"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "left"
+          },
+          "spacing": {
+           "line": "240",
+           "lineRule": "auto"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "8",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "8",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "8",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "8",
+           "val": "single"
+          }
+         }
+        },
+        "tcMar": {
+         "_": {
+          "bottom": {
+           "type": "dxa",
+           "w": "100"
+          },
+          "left": {
+           "type": "dxa",
+           "w": "100"
+          },
+          "right": {
+           "type": "dxa",
+           "w": "100"
+          },
+          "top": {
+           "type": "dxa",
+           "w": "100"
+          }
+         }
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "3000"
+        },
+        "vAlign": {
+         "val": "top"
+        }
+       }
+      }
+     ],
+     "props": {
+      "trHeight": {
+       "hRule": "atLeast",
+       "val": "0"
+      }
+     }
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "color": "000000",
+             "font": {
+              "ascii": "Arial",
+              "cs": "Arial",
+              "eastAsia": "Arial",
+              "hAnsi": "Arial"
+             },
+             "sz": "22",
+             "szCs": "22"
+            },
+            "items": [
+             "EMEA"
+            ],
+            "props": {
+             "color": {
+              "val": "000000"
+             },
+             "rFonts": {
+              "ascii": "Arial",
+              "cs": "Arial",
+              "eastAsia": "Arial",
+              "hAnsi": "Arial"
+             },
+             "sz": {
+              "val": "22"
+             },
+             "szCs": {
+              "val": "22"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "left"
+          },
+          "spacing": {
+           "line": "240",
+           "lineRule": "auto"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "8",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "8",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "8",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "8",
+           "val": "single"
+          }
+         }
+        },
+        "tcMar": {
+         "_": {
+          "bottom": {
+           "type": "dxa",
+           "w": "100"
+          },
+          "left": {
+           "type": "dxa",
+           "w": "100"
+          },
+          "right": {
+           "type": "dxa",
+           "w": "100"
+          },
+          "top": {
+           "type": "dxa",
+           "w": "100"
+          }
+         }
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "3000"
+        },
+        "vAlign": {
+         "val": "top"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "color": "000000",
+             "font": {
+              "ascii": "Arial",
+              "cs": "Arial",
+              "eastAsia": "Arial",
+              "hAnsi": "Arial"
+             },
+             "sz": "22",
+             "szCs": "22"
+            },
+            "items": [
+             "1,200"
+            ],
+            "props": {
+             "color": {
+              "val": "000000"
+             },
+             "rFonts": {
+              "ascii": "Arial",
+              "cs": "Arial",
+              "eastAsia": "Arial",
+              "hAnsi": "Arial"
+             },
+             "sz": {
+              "val": "22"
+             },
+             "szCs": {
+              "val": "22"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "left"
+          },
+          "spacing": {
+           "line": "240",
+           "lineRule": "auto"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "8",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "8",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "8",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "8",
+           "val": "single"
+          }
+         }
+        },
+        "tcMar": {
+         "_": {
+          "bottom": {
+           "type": "dxa",
+           "w": "100"
+          },
+          "left": {
+           "type": "dxa",
+           "w": "100"
+          },
+          "right": {
+           "type": "dxa",
+           "w": "100"
+          },
+          "top": {
+           "type": "dxa",
+           "w": "100"
+          }
+         }
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "3000"
+        },
+        "vAlign": {
+         "val": "top"
+        }
+       }
+      }
+     ],
+     "props": {
+      "trHeight": {
+       "hRule": "atLeast",
+       "val": "0"
+      }
+     }
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [],
+   "props": {
+    "sectPr": {
+     "_": {
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": true,
+      "pgSz": {
+       "h": "16838",
+       "orient": "portrait",
+       "w": "11906"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "sz": "56",
+       "szCs": "56"
+      },
+      "items": [
+       "From Word"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Title"
+    }
+   },
+   "style": "Title",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2F5496",
+       "font": {
+        "ascii": "Calibri Light",
+        "cs": "Calibri Light",
+        "eastAsia": "Calibri Light",
+        "hAnsi": "Calibri Light"
+       },
+       "lang": "EN-US",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Quarterly report"
+      ],
+      "props": {
+       "color": {
+        "val": "2F5496"
+       },
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri Light",
+        "cs": "Calibri Light",
+        "eastAsia": "Calibri Light",
+        "hAnsi": "Calibri Light"
+       },
+       "sz": {
+        "val": "32"
+       },
+       "szCs": {
+        "val": "32"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    },
+    "spacing": {
+     "before": "240",
+     "line": "257",
+     "lineRule": "auto"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "Sales were "
+      ],
+      "props": {
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true,
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "up 12%"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true,
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       ", led by "
+      ],
+      "props": {
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "hyperlink": {
+      "anchor": null,
+      "content": [
+       {
+        "run": {
+         "eff": {
+          "color": "0563C1",
+          "font": {
+           "ascii": "Calibri",
+           "cs": "Calibri",
+           "eastAsia": "Calibri",
+           "hAnsi": "Calibri"
+          },
+          "lang": "EN-US",
+          "sz": "22",
+          "szCs": "22",
+          "u": "single"
+         },
+         "items": [
+          "EMEA"
+         ],
+         "props": {
+          "lang": {
+           "val": "EN-US"
+          },
+          "rFonts": {
+           "ascii": "Calibri",
+           "cs": "Calibri",
+           "eastAsia": "Calibri",
+           "hAnsi": "Calibri"
+          },
+          "rStyle": {
+           "val": "Hyperlink"
+          },
+          "sz": {
+           "val": "22"
+          },
+          "szCs": {
+           "val": "22"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       }
+      ],
+      "target": "https://example.com/emea"
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       ". "
+      ],
+      "props": {
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "i": true,
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "Returns"
+      ],
+      "props": {
+       "i": true,
+       "iCs": true,
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       " were "
+      ],
+      "props": {
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22",
+       "u": "single"
+      },
+      "items": [
+       "flat"
+      ],
+      "props": {
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       },
+       "u": {
+        "val": "single"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       " and costs "
+      ],
+      "props": {
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "strike": true,
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "rose"
+      ],
+      "props": {
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "strike": true,
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       " fell."
+      ],
+      "props": {
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "spacing": {
+     "after": "160",
+     "line": "257",
+     "lineRule": "auto"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "First"
+      ],
+      "props": {
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "decimal",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%1."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "15"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    },
+    "spacing": {
+     "line": "257",
+     "lineRule": "auto"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "Nested"
+      ],
+      "props": {
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "lowerLetter",
+    "level": 1,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "1440"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%2."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "1"
+      },
+      "numId": {
+       "val": "15"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    },
+    "spacing": {
+     "line": "257",
+     "lineRule": "auto"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "Second"
+      ],
+      "props": {
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "decimal",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%1."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "15"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    },
+    "spacing": {
+     "after": "160",
+     "line": "257",
+     "lineRule": "auto"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "A bullet"
+      ],
+      "props": {
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "•"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "16"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    },
+    "spacing": {
+     "after": "160",
+     "line": "257",
+     "lineRule": "auto"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "highlight": "yellow",
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "Highlighted"
+      ],
+      "props": {
+       "highlight": {
+        "val": "yellow"
+       },
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       " and "
+      ],
+      "props": {
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "FF0000",
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "red"
+      ],
+      "props": {
+       "color": {
+        "val": "FF0000"
+       },
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "."
+      ],
+      "props": {
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "spacing": {
+     "after": "160",
+     "line": "257",
+     "lineRule": "auto"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "eff": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      }
+     }
+    },
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "grid": [
+    "4675",
+    "4675"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      }
+     }
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true,
+             "font": {
+              "ascii": "Calibri",
+              "cs": "Calibri",
+              "eastAsia": "Calibri",
+              "hAnsi": "Calibri"
+             },
+             "lang": "EN-US",
+             "sz": "22",
+             "szCs": "22"
+            },
+            "items": [
+             "Region"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true,
+             "lang": {
+              "val": "EN-US"
+             },
+             "rFonts": {
+              "ascii": "Calibri",
+              "cs": "Calibri",
+              "eastAsia": "Calibri",
+              "hAnsi": "Calibri"
+             },
+             "sz": {
+              "val": "22"
+             },
+             "szCs": {
+              "val": "22"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        },
+        "tcMar": {
+         "_": {
+          "bottom": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "left": {
+           "type": "dxa",
+           "w": "108"
+          },
+          "right": {
+           "type": "dxa",
+           "w": "108"
+          },
+          "top": {
+           "type": "dxa",
+           "w": "0"
+          }
+         }
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "4675"
+        },
+        "vAlign": {
+         "val": "top"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true,
+             "font": {
+              "ascii": "Calibri",
+              "cs": "Calibri",
+              "eastAsia": "Calibri",
+              "hAnsi": "Calibri"
+             },
+             "lang": "EN-US",
+             "sz": "22",
+             "szCs": "22"
+            },
+            "items": [
+             "Sales"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true,
+             "lang": {
+              "val": "EN-US"
+             },
+             "rFonts": {
+              "ascii": "Calibri",
+              "cs": "Calibri",
+              "eastAsia": "Calibri",
+              "hAnsi": "Calibri"
+             },
+             "sz": {
+              "val": "22"
+             },
+             "szCs": {
+              "val": "22"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "auto",
+           "sz": "0",
+           "val": "none"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        },
+        "tcMar": {
+         "_": {
+          "bottom": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "left": {
+           "type": "dxa",
+           "w": "108"
+          },
+          "right": {
+           "type": "dxa",
+           "w": "108"
+          },
+          "top": {
+           "type": "dxa",
+           "w": "0"
+          }
+         }
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "4675"
+        },
+        "vAlign": {
+         "val": "top"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "font": {
+              "ascii": "Calibri",
+              "cs": "Calibri",
+              "eastAsia": "Calibri",
+              "hAnsi": "Calibri"
+             },
+             "lang": "EN-US",
+             "sz": "22",
+             "szCs": "22"
+            },
+            "items": [
+             "EMEA"
+            ],
+            "props": {
+             "lang": {
+              "val": "EN-US"
+             },
+             "rFonts": {
+              "ascii": "Calibri",
+              "cs": "Calibri",
+              "eastAsia": "Calibri",
+              "hAnsi": "Calibri"
+             },
+             "sz": {
+              "val": "22"
+             },
+             "szCs": {
+              "val": "22"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "auto",
+           "sz": "0",
+           "val": "none"
+          }
+         }
+        },
+        "tcMar": {
+         "_": {
+          "bottom": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "left": {
+           "type": "dxa",
+           "w": "108"
+          },
+          "right": {
+           "type": "dxa",
+           "w": "108"
+          },
+          "top": {
+           "type": "dxa",
+           "w": "0"
+          }
+         }
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "4675"
+        },
+        "vAlign": {
+         "val": "top"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "font": {
+              "ascii": "Calibri",
+              "cs": "Calibri",
+              "eastAsia": "Calibri",
+              "hAnsi": "Calibri"
+             },
+             "lang": "EN-US",
+             "sz": "22",
+             "szCs": "22"
+            },
+            "items": [
+             "1,200"
+            ],
+            "props": {
+             "lang": {
+              "val": "EN-US"
+             },
+             "rFonts": {
+              "ascii": "Calibri",
+              "cs": "Calibri",
+              "eastAsia": "Calibri",
+              "hAnsi": "Calibri"
+             },
+             "sz": {
+              "val": "22"
+             },
+             "szCs": {
+              "val": "22"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "right"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "auto",
+           "sz": "0",
+           "val": "none"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "auto",
+           "sz": "0",
+           "val": "none"
+          }
+         }
+        },
+        "tcMar": {
+         "_": {
+          "bottom": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "left": {
+           "type": "dxa",
+           "w": "108"
+          },
+          "right": {
+           "type": "dxa",
+           "w": "108"
+          },
+          "top": {
+           "type": "dxa",
+           "w": "0"
+          }
+         }
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "4675"
+        },
+        "vAlign": {
+         "val": "top"
+        }
+       }
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "lang": "EN-US",
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "On a new page."
+      ],
+      "props": {
+       "lang": {
+        "val": "EN-US"
+       },
+       "rFonts": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pageBreakBefore": true,
+    "sectPr": {
+     "_": {
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": true,
+      "pgSz": {
+       "h": "16838",
+       "orient": "portrait",
+       "w": "11906"
+      }
+     }
+    },
+    "spacing": {
+     "after": "160",
+     "line": "257",
+     "lineRule": "auto"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "sz": "56",
+       "szCs": "56"
+      },
+      "items": [
+       "From Markdown"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Title"
+    }
+   },
+   "style": "Title",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Quarterly report"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Sales were "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "up 12%"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", led by "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "hyperlink": {
+      "anchor": null,
+      "content": [
+       {
+        "run": {
+         "eff": {
+          "color": "0563C1",
+          "u": "single"
+         },
+         "items": [
+          "EMEA"
+         ],
+         "props": {
+          "rStyle": {
+           "val": "Hyperlink"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       }
+      ],
+      "target": "https://example.com/emea"
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ". See "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "hyperlink": {
+      "anchor": "details",
+      "content": [
+       {
+        "run": {
+         "eff": {
+          "color": "0563C1",
+          "u": "single"
+         },
+         "items": [
+          "the details"
+         ],
+         "props": {
+          "rStyle": {
+           "val": "Hyperlink"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       }
+      ],
+      "target": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "."
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "vertAlign": "superscript"
+      },
+      "items": [
+       {
+        "footnoteRef": "1"
+       }
+      ],
+      "props": {
+       "rStyle": {
+        "val": "FootnoteReference"
+       }
+      },
+      "style": "FootnoteReference"
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "A quotation."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "ind": {
+     "left": "720",
+     "right": "720"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "sym": {
+           "char": "2612",
+           "font": "MS Gothic"
+          }
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "sdt": {
+      "checkbox": {
+       "_": {
+        "checked": {
+         "val": "1"
+        },
+        "checkedState": {
+         "font": "MS Gothic",
+         "val": "2612"
+        },
+        "uncheckedState": {
+         "font": "MS Gothic",
+         "val": "2610"
+        }
+       }
+      }
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " Done"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": null
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "17"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "sym": {
+           "char": "2610",
+           "font": "MS Gothic"
+          }
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "sdt": {
+      "checkbox": {
+       "_": {
+        "checked": {
+         "val": "0"
+        },
+        "checkedState": {
+         "font": "MS Gothic",
+         "val": "2612"
+        },
+        "uncheckedState": {
+         "font": "MS Gothic",
+         "val": "2610"
+        }
+       }
+      }
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " To do"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": null
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "17"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "eff": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "grid": [
+    "4513",
+    "4513"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             "Region"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "left"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             "Sales"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "right"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      }
+     ],
+     "props": {
+      "tblHeader": true
+     }
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "EMEA"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "left"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "1,200"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "right"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "details"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Details"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "items": [
+       "const total = sales.reduce((sum, sale) => sum + sale, 0);"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Inline "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "items": [
+       "code"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "i": true
+      },
+      "items": [
+       "emphasis"
+      ],
+      "props": {
+       "i": true,
+       "iCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "strike": true
+      },
+      "items": [
+       "deleted"
+      ],
+      "props": {
+       "strike": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " and an image: "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       {
+        "cx": "1143000",
+        "cy": "381000",
+        "drawing": "inline",
+        "image": {
+         "ct": "image/png",
+         "sha256": "f1b3424216132d8e"
+        }
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "KaTeX: "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "other": "oMath"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "doc_defaults": {
+  "pPrDefault": true,
+  "rPrDefault": true
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  },
+  "1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "sz": "20",
+         "szCs": "20",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "sz": "20",
+         "szCs": "20"
+        },
+        "items": [
+         " A footnote."
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "FootnoteText"
+      }
+     },
+     "style": "FootnoteText",
+     "t": "p"
+    }
+   ],
+   "type": null
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": 600,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": 720,
+   "line_spacing": null,
+   "right_indent": 720,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": 1.25,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": 720,
+   "line_spacing": null,
+   "right_indent": 720,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": 720,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": 720,
+   "line_spacing": null,
+   "right_indent": 720,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": 720,
+   "line_spacing": null,
+   "right_indent": 720,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": 720,
+   "line_spacing": null,
+   "right_indent": 720,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": 1.15,
+   "right_indent": null,
+   "space_after": 120,
+   "space_before": 400
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": 1.15,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": 1.15,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": 1.15,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": 1.15,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": 1.0708333333333333,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": 240
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": 1.0708333333333333,
+   "right_indent": null,
+   "space_after": 160,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": 1.0708333333333333,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": 1.0708333333333333,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": 1.0708333333333333,
+   "right_indent": null,
+   "space_after": 160,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": 1.0708333333333333,
+   "right_indent": null,
+   "space_after": 160,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": 1.0708333333333333,
+   "right_indent": null,
+   "space_after": 160,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": 1.0708333333333333,
+   "right_indent": null,
+   "space_after": 160,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": 720,
+   "line_spacing": null,
+   "right_indent": 720,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "settings": {
+  "compat": {
+   "_": {
+    "compatSetting": {
+     "name": "compatibilityMode",
+     "uri": "http://schemas.microsoft.com/office/word",
+     "val": "15"
+    }
+   }
+  },
+  "defaultTabStop": {
+   "val": "720"
+  },
+  "displayBackgroundShape": true,
+  "evenAndOddHeaders": {
+   "val": "false"
+  }
+ },
+ "styles_based_on": {},
+ "styles_used": {
+  "DefaultParagraphFont": {
+   "basedOn": null,
+   "link": null,
+   "name": "Default Paragraph Font",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "EndnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
+   "name": "endnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
+   "name": "footnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "FootnoteText": {
+   "basedOn": "Normal",
+   "link": "FootnoteTextChar",
+   "name": "footnote text",
+   "next": null,
+   "pPr": {
+    "spacing": {
+     "after": "0",
+     "line": "240",
+     "lineRule": "auto"
+    }
+   },
+   "rPr": {
+    "sz": {
+     "val": "20"
+    },
+    "szCs": {
+     "val": "20"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "Heading1": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "heading 1",
+   "next": "Normal",
+   "pPr": null,
+   "rPr": {
+    "color": {
+     "val": "2E74B5"
+    },
+    "sz": {
+     "val": "32"
+    },
+    "szCs": {
+     "val": "32"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "Heading2": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "heading 2",
+   "next": "Normal",
+   "pPr": null,
+   "rPr": {
+    "color": {
+     "val": "2E74B5"
+    },
+    "sz": {
+     "val": "26"
+    },
+    "szCs": {
+     "val": "26"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "Hyperlink": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
+   "name": "Hyperlink",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "color": {
+     "val": "0563C1"
+    },
+    "u": {
+     "val": "single"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "ListParagraph": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "List Paragraph",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "Normal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "TableNormal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal Table",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": {
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    }
+   },
+   "tcPr": null,
+   "trPr": null,
+   "type": "table"
+  },
+  "Title": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "Title",
+   "next": "Normal",
+   "pPr": null,
+   "rPr": {
+    "sz": {
+     "val": "56"
+    },
+    "szCs": {
+     "val": "56"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  }
+ }
+}

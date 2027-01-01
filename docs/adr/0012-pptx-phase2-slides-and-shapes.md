@@ -950,3 +950,30 @@ The table writer (ADR-0013 §3) adds `Line::SysDash { width, color }` for
 table borders. It applies the same width and color checks as `Line::Solid`
 and writes `a:prstDash val="sysDash"` after the fill. Exhaustive matches on
 the public enum must handle the new variant.
+
+### Post-acceptance note — ADR-0037 harness differences
+
+`TableMut::set_cell_edge_full(r, c, edge, &Line)` is `set_cell_edge` with
+the outline written in full, as PptxGenJS 4.0.1 writes every `addTable`
+edge (`src/gen-xml.ts:354-362`): `cap="flat" cmpd="sng" algn="ctr"` on every
+line, `w="0"` on `Line::None`, and on a drawn line an explicit `a:prstDash`
+(`solid` or `sysDash`) and `a:headEnd`/`a:tailEnd` of type `none` with
+`w`/`len` `med`. Upstream's `a:round` join is not written (no generated type
+for it; it does not change a straight border). Its checks and refusals are
+those of `set_cell_edge`. `set_border`, `set_cell_edge` and `set_borders`
+are unchanged.
+
+### Post-acceptance note — ADR-0037 M1 additional unit C
+
+- `PictureOptions` gains `alpha: Option<i32>`: the picture's opacity, written as
+  `a:blip/a:alphaModFix@amt` in thousandths of a percent (100000 is opaque), before the
+  blip's SVG `a:extLst`. It is checked before anything is written: outside 0–100000 is
+  `Error::ValueOutOfRange { what: "picture alpha" }` and the package is unchanged. The
+  generated `dml::AlphaModulationFixed` (`a:CT_AlphaModulateFixedEffect/a:alphaModFix`)
+  is new in the allowlist. Struct literals that list every field must add `alpha`.
+- `BulletSpec::AutoNumber` (ADR-0016) gains `font: Option<FontRef>` and
+  `size: Option<BulletSize>`, written as `a:buFont` and `a:buSz*` before `a:buAutoNum`
+  with the same checks as a character bullet's (`buSzPct` 25–400 %, `buSzPts`
+  100–400000, XML-safe typeface). PptxGenJS 4.0.1 writes `buSzPct 100000` and
+  `buFont +mj-lt` on every numbered bullet (`src/gen-xml.ts:894`). Patterns and
+  literals of the variant must name the new fields (or use `..`).

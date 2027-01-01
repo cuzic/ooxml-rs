@@ -19,6 +19,7 @@ SDK attribute entries 8510, joined to an XSD default 1511, dropped as DefaultMis
 ## Allowlisted entries
   [dml] Write a16:CT_Identifier/a16:colId -> ColIdIdentifier (empty, 1 attrs)
   [dml] Write a16:CT_Identifier/a16:rowId -> RowIdIdentifier (empty, 1 attrs)
+  [dml] Write a:CT_AlphaModulateFixedEffect/a:alphaModFix -> AlphaModulationFixed (empty, 1 attrs)
   [dml] Write a:CT_Angle/a:hueOff -> HueOffset (empty, 1 attrs)
   [dml] Write a:CT_BaseStyles/a:themeElements -> ThemeElements (4 slots, 0 attrs)
   [dml] Write a:CT_Blip/a:blip -> Blip (2 slots, 3 attrs)

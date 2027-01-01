@@ -1,0 +1,1477 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true,
+       "color": "FF0000",
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "i": true,
+       "sz": "28",
+       "szCs": "28"
+      },
+      "items": [
+       "Test heading1, bold and italicized"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       "Some simple content"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true,
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "26",
+       "szCs": "26",
+       "u": "double"
+      },
+      "items": [
+       "Test heading2 with double red underline"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "999999",
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "i": true,
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       "Option1"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "lowerLetter",
+    "level": 0,
+    "pPr": null,
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%1)"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "aside"
+    }
+   },
+   "style": "aside",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "FF0000",
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       "Option5 -- override 2 to 5"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "lowerLetter",
+    "level": 0,
+    "pPr": null,
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%1)"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "FF0000",
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       "Option3"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "lowerLetter",
+    "level": 0,
+    "pPr": null,
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%1)"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Monospace",
+        "cs": "Monospace",
+        "eastAsia": "Monospace",
+        "hAnsi": "Monospace"
+       },
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       "Some monospaced content"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Monospace",
+        "cs": "Monospace",
+        "eastAsia": "Monospace",
+        "hAnsi": "Monospace"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "999999",
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "i": true,
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       "An aside, in light gray italics and indented"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "aside"
+    }
+   },
+   "style": "aside",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       "This is normal, but well-spaced text"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "wellSpaced"
+    }
+   },
+   "style": "wellSpaced",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true,
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       "This is a bold run,"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       " switching to normal "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "11pt",
+       "szCs": "11pt",
+       "u": "single"
+      },
+      "items": [
+       "and then underlined "
+      ],
+      "props": {
+       "u": {
+        "val": "single"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       "and then emphasis-mark "
+      ],
+      "props": {
+       "em": {
+        "val": "dot"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       "and back to normal."
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       "This text will be invisible!"
+      ],
+      "props": {
+       "vanish": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true,
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       "Strong Style"
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true,
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       " - Very strong."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Strong"
+    }
+   },
+   "style": "Strong",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "strike": true,
+       "sz": "11pt",
+       "szCs": "11pt",
+       "u": "single"
+      },
+      "items": [
+       "Underline and Strike"
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "strike": true,
+       "sz": "11pt",
+       "szCs": "11pt",
+       "u": "none"
+      },
+      "items": [
+       " Override Underline "
+      ],
+      "props": {
+       "u": {
+        "val": "none"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "strike": true,
+       "sz": "11pt",
+       "szCs": "11pt",
+       "u": "single"
+      },
+      "items": [
+       "Strike and Underline"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "strikeUnderline"
+    }
+   },
+   "style": "strikeUnderline",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       "Hello World "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "strike": true,
+       "sz": "11pt",
+       "szCs": "11pt",
+       "u": "single"
+      },
+      "items": [
+       "Underline and Strike"
+      ],
+      "props": {
+       "rStyle": {
+        "val": "strikeUnderlineCharacter"
+       }
+      },
+      "style": "strikeUnderlineCharacter"
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       " Another Hello World"
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       " Scaled text"
+      ],
+      "props": {
+       "w": {
+        "val": "50"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "11pt",
+       "szCs": "11pt"
+      },
+      "items": [
+       "Scaled paragraph"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Clippy",
+  "category": "",
+  "comments": "A brief example of using docx",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": "Sample Document"
+ },
+ "doc_defaults": {
+  "pPrDefault": {
+   "_": {
+    "pPr": {
+     "_": {
+      "jc": {
+       "val": "right"
+      }
+     }
+    }
+   }
+  },
+  "rPrDefault": {
+   "_": {
+    "rPr": {
+     "_": {
+      "rFonts": {
+       "ascii": "Calibri",
+       "cs": "Calibri",
+       "eastAsia": "Calibri",
+       "hAnsi": "Calibri"
+      },
+      "sz": {
+       "val": "11pt"
+      },
+      "szCs": {
+       "val": "11pt"
+      }
+     }
+    }
+   }
+  }
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Calibri",
+          "cs": "Calibri",
+          "eastAsia": "Calibri",
+          "hAnsi": "Calibri"
+         },
+         "sz": "11pt",
+         "szCs": "11pt",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Calibri",
+          "cs": "Calibri",
+          "eastAsia": "Calibri",
+          "hAnsi": "Calibri"
+         },
+         "sz": "11pt",
+         "szCs": "11pt"
+        },
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Calibri",
+          "cs": "Calibri",
+          "eastAsia": "Calibri",
+          "hAnsi": "Calibri"
+         },
+         "sz": "11pt",
+         "szCs": "11pt",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Calibri",
+          "cs": "Calibri",
+          "eastAsia": "Calibri",
+          "hAnsi": "Calibri"
+         },
+         "sz": "11pt",
+         "szCs": "11pt"
+        },
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Calibri",
+          "cs": "Calibri",
+          "eastAsia": "Calibri",
+          "hAnsi": "Calibri"
+         },
+         "sz": "11pt",
+         "szCs": "11pt",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Calibri",
+          "cs": "Calibri",
+          "eastAsia": "Calibri",
+          "hAnsi": "Calibri"
+         },
+         "sz": "11pt",
+         "szCs": "11pt"
+        },
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Calibri",
+          "cs": "Calibri",
+          "eastAsia": "Calibri",
+          "hAnsi": "Calibri"
+         },
+         "sz": "11pt",
+         "szCs": "11pt",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Calibri",
+          "cs": "Calibri",
+          "eastAsia": "Calibri",
+          "hAnsi": "Calibri"
+         },
+         "sz": "11pt",
+         "szCs": "11pt"
+        },
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "settings": {
+  "compat": {
+   "_": {
+    "compatSetting": {
+     "name": "compatibilityMode",
+     "uri": "http://schemas.microsoft.com/office/word",
+     "val": "15"
+    }
+   }
+  },
+  "defaultTabStop": {
+   "val": "720"
+  },
+  "displayBackgroundShape": true,
+  "evenAndOddHeaders": {
+   "val": "false"
+  }
+ },
+ "styles_based_on": {},
+ "styles_used": {
+  "DefaultParagraphFont": {
+   "basedOn": null,
+   "link": null,
+   "name": "Default Paragraph Font",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "EndnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
+   "name": "endnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
+   "name": "footnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "Heading1": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "heading 1",
+   "next": "Normal",
+   "pPr": {
+    "spacing": {
+     "after": "120"
+    }
+   },
+   "rPr": {
+    "b": true,
+    "bCs": true,
+    "color": {
+     "val": "FF0000"
+    },
+    "i": true,
+    "iCs": true,
+    "sz": {
+     "val": "28"
+    },
+    "szCs": {
+     "val": "28"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "Heading2": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "heading 2",
+   "next": "Normal",
+   "pPr": {
+    "spacing": {
+     "after": "120",
+     "before": "240"
+    }
+   },
+   "rPr": {
+    "b": true,
+    "bCs": true,
+    "sz": {
+     "val": "26"
+    },
+    "szCs": {
+     "val": "26"
+    },
+    "u": {
+     "color": "FF0000",
+     "val": "double"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "ListParagraph": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "List Paragraph",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "color": {
+     "val": "FF0000"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "Normal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "Strong": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "Strong",
+   "next": "Normal",
+   "pPr": null,
+   "rPr": {
+    "b": true,
+    "bCs": true
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "TableNormal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal Table",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": {
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    }
+   },
+   "tcPr": null,
+   "trPr": null,
+   "type": "table"
+  },
+  "aside": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "Aside",
+   "next": "Normal",
+   "pPr": {
+    "ind": {
+     "left": "720"
+    },
+    "spacing": {
+     "line": "276"
+    }
+   },
+   "rPr": {
+    "color": {
+     "val": "999999"
+    },
+    "i": true,
+    "iCs": true
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "strikeUnderline": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "Strike Underline",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "strike": true,
+    "u": {
+     "val": "single"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "strikeUnderlineCharacter": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "Strike Underline",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "strike": true,
+    "u": {
+     "val": "single"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "wellSpaced": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "Well Spaced",
+   "next": null,
+   "pPr": {
+    "spacing": {
+     "after": "72",
+     "before": "144",
+     "line": "276"
+    }
+   },
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  }
+ }
+}
