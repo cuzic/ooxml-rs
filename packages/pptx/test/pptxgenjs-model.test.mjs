@@ -3055,6 +3055,7 @@ test('autoPage refuses invalid options and broken spans before recording any pag
     ['autoPageHeaderRows', -1], ['autoPageHeaderRows', 1.5], ['autoPageSlideStartY', -1],
     ['autoPageLineWeight', Infinity], ['autoPageCharWeight', NaN],
     ['autoPageRepeatHeader', 1, 'UNSUPPORTED_OPTION'], ['newSlideStartY', 1, 'UNSUPPORTED_OPTION'],
+    ['verbose', true, 'UNSUPPORTED_OPTION'], ['verbose', 0, 'UNSUPPORTED_OPTION'],
   ]) {
     assert.throws(() => slide.addTable(rows, { ...pageOpts, [key]: value }),
       refusal(code ?? 'INVALID_VALUE', 'slide.addTable', key));
@@ -3066,6 +3067,18 @@ test('autoPage refuses invalid options and broken spans before recording any pag
   assert.deepEqual([...bytes], [1, 2, 3]);
   assert.deepEqual((await plan()).slides.map(s => s.objects), [[]]);
   assert.deepEqual(calls[0].base, [1, 2, 3]);
+});
+
+test('addTable verbose: false records the same plan as no verbose, with and without autoPage', async () => {
+  // src/gen-tables.ts:64-163, 216-505, 549-724 only log when verbose is truthy.
+  const run = async extra => {
+    const { pres, plan } = await loaded(deckInfo(), Uint8Array.of(1));
+    pres.addSlide().addTable([['A\nB\nC\nD'], ['X']], { ...pageOpts, ...extra });
+    pres.addSlide().addTable([['A']], { x: 1, y: 1, ...extra });
+    return plan();
+  };
+  assert.deepEqual(await run({ verbose: false }), await run({}));
+  assert.deepEqual(await run({ autoPage: false, verbose: false }), await run({ autoPage: false }));
 });
 
 test('autoPage bounds repeated header expansion before publishing pages', async () => {

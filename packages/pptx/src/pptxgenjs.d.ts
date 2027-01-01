@@ -176,6 +176,8 @@ export interface TableOptions extends TableFormat {
   autoPageLineWeight?: number;
   autoPageCharWeight?: number;
   autoPageSlideStartY?: number;
+  /** Only `false` (upstream logs the layout with `true`). */
+  verbose?: false;
   x?: Coordinate;
   y?: Coordinate;
   w?: Coordinate;

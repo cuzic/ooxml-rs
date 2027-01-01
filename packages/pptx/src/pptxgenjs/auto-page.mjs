@@ -137,6 +137,9 @@ export function tablePages(rows, input, size) {
       throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, key, o[key]);
     }
   }
+  // `verbose` only logs the layout to the console (src/gen-tables.ts:64-163, 216-505, 549-724);
+  // `false` is what ours does, and `true` asks for output ours does not write.
+  if (o.verbose !== undefined && o.verbose !== false) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, 'verbose', o.verbose);
   for (const key of ['autoPageLineWeight', 'autoPageCharWeight', 'autoPageHeaderRows', 'autoPageSlideStartY']) {
     if (o[key] !== undefined) check(Number.isFinite(o[key]), api, key, o[key]);
   }
