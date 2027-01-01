@@ -20,6 +20,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use sha2::{Digest, Sha256};
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
@@ -44,13 +45,27 @@ enum Outcome {
 const REBUILD: &str = "`npm --prefix packages/pptx ci && bash packages/pptx/build.sh`";
 /// `pptxgenjs@4.0.1`, the devDependency ADR-0037 compares with.
 const UPSTREAM_VERSION: &str = "4.0.1";
-/// Paths whose changes change the wasm; `build.sh` records whether they were dirty.
-const WASM_SOURCES: [&str; 3] = ["crates", "Cargo.lock", "Cargo.toml"];
+/// Paths whose uncommitted changes make ours differ from HEAD's: the wasm's sources (`build.sh`
+/// records whether they were dirty) and what `run-demo.mjs` reads from the checkout (PR #974 m1).
+const SOURCES: [&str; 6] = [
+    "crates",
+    "Cargo.lock",
+    "Cargo.toml",
+    "packages/pptx/src",
+    "packages/pptx/pptxgenjs-option-contracts.mjs",
+    "packages/pptx/test/pptxgenjs",
+];
+/// The `build.sh` outputs `run-demo.mjs` loads, with their stamp keys (PR #974 m2).
+const WASM_FILES: [(&str, &str); 2] = [
+    ("wasm_sha256", "wasm/ooxml_pptx_wasm_bg.wasm"),
+    ("js_sha256", "wasm/ooxml_pptx_wasm.js"),
+];
 
-/// Checks `packages/pptx/wasm-build-stamp` (`commit=<sha>` and `dirty=<bool>`, written by
-/// `build.sh`) against the current `head` and whether [`WASM_SOURCES`] are dirty now.
+/// Checks `packages/pptx/wasm-build-stamp` (`commit=<sha>`, `dirty=<bool>` and the
+/// [`WASM_FILES`] hashes, written by `build.sh`) against the current `head`, whether
+/// [`SOURCES`] are dirty now, and the hashes of the files there now (`files`: key, hex).
 /// Returns the stamp's commit, or why the wasm cannot be trusted to be HEAD's.
-fn check_stamp(stamp: Option<&str>, head: &str, dirty_now: bool) -> Result<String, String> {
+fn check_stamp(stamp: Option<&str>, head: &str, dirty_now: bool, files: &[(&str, String)]) -> Result<String, String> {
     let stamp = stamp.ok_or("packages/pptx/wasm-build-stamp is missing (the wasm predates it)")?;
     let field = |key: &str| stamp.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('='));
     let commit = field("commit").ok_or("packages/pptx/wasm-build-stamp has no commit")?;
@@ -61,7 +76,12 @@ fn check_stamp(stamp: Option<&str>, head: &str, dirty_now: bool) -> Result<Strin
         return Err("the wasm was built from uncommitted changes under crates/ or Cargo.*".into());
     }
     if dirty_now {
-        return Err("crates/ or Cargo.* has uncommitted changes since the wasm was built".into());
+        return Err(format!("uncommitted changes under {}", SOURCES.join(", ")));
+    }
+    for (key, hash) in files {
+        if field(key) != Some(hash.as_str()) {
+            return Err(format!("packages/pptx/wasm/ differs from the build the stamp records ({key})"));
+        }
     }
     Ok(commit.to_owned())
 }
@@ -145,12 +165,19 @@ fn pptxgenjs(root: &Path, dir: &Path, node: &std::ffi::OsStr) -> Outcome {
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
     };
-    let status = [&["status", "--porcelain", "--"][..], &WASM_SOURCES].concat();
+    let status = [&["status", "--porcelain", "--"][..], &SOURCES].concat();
     let (Some(head), Some(dirty)) = (git(&["rev-parse", "HEAD"]), git(&status)) else {
         return Outcome::Skipped("could not read the git HEAD or status to check the wasm's build stamp".into());
     };
     let stamp = std::fs::read_to_string(package.join("wasm-build-stamp")).ok();
-    let commit = match check_stamp(stamp.as_deref(), &head, !dirty.is_empty()) {
+    let mut files = Vec::new();
+    for (key, file) in WASM_FILES {
+        let Ok(bytes) = std::fs::read(package.join(file)) else {
+            return Outcome::Skipped(format!("packages/pptx/{file} is missing; run {REBUILD} first"));
+        };
+        files.push((key, Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()));
+    }
+    let commit = match check_stamp(stamp.as_deref(), &head, !dirty.is_empty(), &files) {
         Ok(commit) => commit,
         Err(why) => return Outcome::Skipped(format!("{why}; run {REBUILD} to rebuild it")),
     };
@@ -281,18 +308,42 @@ mod tests {
     #[test]
     fn stamp_must_match_a_clean_head() {
         let head = "0123abc";
-        assert_eq!(check_stamp(Some("commit=0123abc\ndirty=false\n"), head, false), Ok(head.to_owned()));
+        let files = [("wasm_sha256", "aa".to_owned()), ("js_sha256", "bb".to_owned())];
+        let good = "commit=0123abc\ndirty=false\nwasm_sha256=aa\njs_sha256=bb\n";
+        assert_eq!(check_stamp(Some(good), head, false, &files), Ok(head.to_owned()));
         let refused = [
             (None, false),
-            (Some("dirty=false\n"), false),
-            (Some("commit=fedc987\ndirty=false\n"), false),
-            (Some("commit=0123abc\ndirty=true\n"), false),
-            (Some("commit=0123abc\n"), false),
-            (Some("commit=0123abc\ndirty=false\n"), true),
+            (Some("dirty=false\nwasm_sha256=aa\njs_sha256=bb\n"), false),
+            (Some("commit=fedc987\ndirty=false\nwasm_sha256=aa\njs_sha256=bb\n"), false),
+            (Some("commit=0123abc\ndirty=true\nwasm_sha256=aa\njs_sha256=bb\n"), false),
+            (Some("commit=0123abc\nwasm_sha256=aa\njs_sha256=bb\n"), false),
+            (Some(good), true),
+            // PR #974 m2: a wasm or glue other than the stamped build, or a stamp without hashes.
+            (Some("commit=0123abc\ndirty=false\nwasm_sha256=cc\njs_sha256=bb\n"), false),
+            (Some("commit=0123abc\ndirty=false\nwasm_sha256=aa\njs_sha256=cc\n"), false),
+            (Some("commit=0123abc\ndirty=false\n"), false),
         ];
         for (stamp, dirty_now) in refused {
-            assert!(check_stamp(stamp, head, dirty_now).is_err(), "{stamp:?} {dirty_now}");
+            assert!(check_stamp(stamp, head, dirty_now, &files).is_err(), "{stamp:?} {dirty_now}");
         }
+    }
+
+    // PR #974 m1: everything run-demo.mjs loads from packages/pptx is in the dirty check.
+    #[test]
+    fn dirty_check_covers_what_run_demo_reads() {
+        let script = include_str!("../../packages/pptx/test/pptxgenjs/run-demo.mjs");
+        let covered = |path: &str| SOURCES.iter().any(|s| path == *s || path.starts_with(&format!("{s}/")));
+        assert!(covered("packages/pptx/test/pptxgenjs/run-demo.mjs"));
+        let mut checked = 0;
+        for import in script.split("'../../").skip(1) {
+            let path = format!("packages/pptx/{}", import.split('\'').next().unwrap());
+            // wasm/ is checked by its hashes instead.
+            if !path.starts_with("packages/pptx/wasm/") {
+                assert!(covered(&path), "{path}");
+                checked += 1;
+            }
+        }
+        assert!(checked >= 2, "run-demo.mjs imports from packages/pptx were not found");
     }
 
     #[test]

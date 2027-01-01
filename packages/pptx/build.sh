@@ -23,7 +23,10 @@ build_wasm "$package_dir/wasm"
 # outside wasm/ so npm pack does not ship it.
 dirty=false
 if [[ -n $(git status --porcelain -- crates Cargo.lock Cargo.toml) ]]; then dirty=true; fi
-printf 'commit=%s\ndirty=%s\n' "$(git rev-parse HEAD)" "$dirty" > "$package_dir/wasm-build-stamp"
+# The hashes tie the stamp to these files, so a wasm/ copied in later is refused (PR #974 m2).
+hash() { sha256sum "$package_dir/wasm/$1" | cut -d' ' -f1; }
+printf 'commit=%s\ndirty=%s\nwasm_sha256=%s\njs_sha256=%s\n' "$(git rev-parse HEAD)" "$dirty" \
+    "$(hash ooxml_pptx_wasm_bg.wasm)" "$(hash ooxml_pptx_wasm.js)" > "$package_dir/wasm-build-stamp"
 template_dir="$target_dir/pptx-template-wasm"
 build_wasm "$template_dir" --no-default-features
 node "$package_dir/build-bundle.mjs" "$template_dir"
