@@ -1297,6 +1297,70 @@
    "t": "p"
   },
   {
+   "eff": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    },
+    "tblW": {
+     "type": "dxa",
+     "w": "9026"
+    }
+   },
    "grid": [
     "2000",
     "7026"
@@ -1474,6 +1538,70 @@
       {
        "content": [
         {
+         "eff": {
+          "tblBorders": {
+           "_": {
+            "bottom": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideH": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideV": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "left": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "right": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "top": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            }
+           }
+          },
+          "tblCellMar": {
+           "_": {
+            "bottom": {
+             "type": "dxa",
+             "w": "0"
+            },
+            "left": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "right": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "top": {
+             "type": "dxa",
+             "w": "0"
+            }
+           }
+          },
+          "tblInd": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "tblW": {
+           "type": "dxa",
+           "w": "6800"
+          }
+         },
          "grid": [
           "800",
           "6000"
@@ -2288,6 +2416,70 @@
       {
        "content": [
         {
+         "eff": {
+          "tblBorders": {
+           "_": {
+            "bottom": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideH": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideV": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "left": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "right": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "top": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            }
+           }
+          },
+          "tblCellMar": {
+           "_": {
+            "bottom": {
+             "type": "dxa",
+             "w": "0"
+            },
+            "left": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "right": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "top": {
+             "type": "dxa",
+             "w": "0"
+            }
+           }
+          },
+          "tblInd": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "tblW": {
+           "type": "dxa",
+           "w": "6800"
+          }
+         },
          "grid": [
           "800",
           "6000"
@@ -4972,6 +5164,70 @@
       {
        "content": [
         {
+         "eff": {
+          "tblBorders": {
+           "_": {
+            "bottom": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideH": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideV": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "left": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "right": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "top": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            }
+           }
+          },
+          "tblCellMar": {
+           "_": {
+            "bottom": {
+             "type": "dxa",
+             "w": "0"
+            },
+            "left": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "right": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "top": {
+             "type": "dxa",
+             "w": "0"
+            }
+           }
+          },
+          "tblInd": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "tblW": {
+           "type": "dxa",
+           "w": "6800"
+          }
+         },
          "grid": [
           "800",
           "6000"
@@ -5608,6 +5864,70 @@
    "t": "p"
   },
   {
+   "eff": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    },
+    "tblW": {
+     "type": "dxa",
+     "w": "9026"
+    }
+   },
    "grid": [
     "2000",
     "7026"
@@ -5785,6 +6105,70 @@
       {
        "content": [
         {
+         "eff": {
+          "tblBorders": {
+           "_": {
+            "bottom": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideH": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideV": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "left": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "right": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "top": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            }
+           }
+          },
+          "tblCellMar": {
+           "_": {
+            "bottom": {
+             "type": "dxa",
+             "w": "0"
+            },
+            "left": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "right": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "top": {
+             "type": "dxa",
+             "w": "0"
+            }
+           }
+          },
+          "tblInd": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "tblW": {
+           "type": "dxa",
+           "w": "6800"
+          }
+         },
          "grid": [
           "800",
           "6000"
@@ -7959,6 +8343,70 @@
       {
        "content": [
         {
+         "eff": {
+          "tblBorders": {
+           "_": {
+            "bottom": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideH": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideV": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "left": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "right": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "top": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            }
+           }
+          },
+          "tblCellMar": {
+           "_": {
+            "bottom": {
+             "type": "dxa",
+             "w": "0"
+            },
+            "left": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "right": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "top": {
+             "type": "dxa",
+             "w": "0"
+            }
+           }
+          },
+          "tblInd": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "tblW": {
+           "type": "dxa",
+           "w": "6800"
+          }
+         },
          "grid": [
           "800",
           "6000"
@@ -9190,6 +9638,70 @@
    "t": "p"
   },
   {
+   "eff": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    },
+    "tblW": {
+     "type": "dxa",
+     "w": "9026"
+    }
+   },
    "grid": [
     "2000",
     "7026"
@@ -9367,6 +9879,70 @@
       {
        "content": [
         {
+         "eff": {
+          "tblBorders": {
+           "_": {
+            "bottom": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideH": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideV": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "left": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "right": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "top": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            }
+           }
+          },
+          "tblCellMar": {
+           "_": {
+            "bottom": {
+             "type": "dxa",
+             "w": "0"
+            },
+            "left": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "right": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "top": {
+             "type": "dxa",
+             "w": "0"
+            }
+           }
+          },
+          "tblInd": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "tblW": {
+           "type": "dxa",
+           "w": "6800"
+          }
+         },
          "grid": [
           "800",
           "6000"
@@ -10011,6 +10587,70 @@
       {
        "content": [
         {
+         "eff": {
+          "tblBorders": {
+           "_": {
+            "bottom": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideH": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideV": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "left": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "right": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "top": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            }
+           }
+          },
+          "tblCellMar": {
+           "_": {
+            "bottom": {
+             "type": "dxa",
+             "w": "0"
+            },
+            "left": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "right": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "top": {
+             "type": "dxa",
+             "w": "0"
+            }
+           }
+          },
+          "tblInd": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "tblW": {
+           "type": "dxa",
+           "w": "6800"
+          }
+         },
          "grid": [
           "800",
           "6000"
@@ -13545,6 +14185,70 @@
       {
        "content": [
         {
+         "eff": {
+          "tblBorders": {
+           "_": {
+            "bottom": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideH": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideV": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "left": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "right": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "top": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            }
+           }
+          },
+          "tblCellMar": {
+           "_": {
+            "bottom": {
+             "type": "dxa",
+             "w": "0"
+            },
+            "left": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "right": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "top": {
+             "type": "dxa",
+             "w": "0"
+            }
+           }
+          },
+          "tblInd": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "tblW": {
+           "type": "dxa",
+           "w": "6800"
+          }
+         },
          "grid": [
           "800",
           "6000"
@@ -14521,6 +15225,70 @@
    "t": "p"
   },
   {
+   "eff": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    },
+    "tblW": {
+     "type": "dxa",
+     "w": "9026"
+    }
+   },
    "grid": [
     "2000",
     "7026"
@@ -14698,6 +15466,70 @@
       {
        "content": [
         {
+         "eff": {
+          "tblBorders": {
+           "_": {
+            "bottom": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideH": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideV": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "left": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "right": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "top": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            }
+           }
+          },
+          "tblCellMar": {
+           "_": {
+            "bottom": {
+             "type": "dxa",
+             "w": "0"
+            },
+            "left": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "right": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "top": {
+             "type": "dxa",
+             "w": "0"
+            }
+           }
+          },
+          "tblInd": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "tblW": {
+           "type": "dxa",
+           "w": "6800"
+          }
+         },
          "grid": [
           "800",
           "6000"
@@ -16362,6 +17194,70 @@
       {
        "content": [
         {
+         "eff": {
+          "tblBorders": {
+           "_": {
+            "bottom": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideH": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideV": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "left": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "right": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "top": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            }
+           }
+          },
+          "tblCellMar": {
+           "_": {
+            "bottom": {
+             "type": "dxa",
+             "w": "0"
+            },
+            "left": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "right": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "top": {
+             "type": "dxa",
+             "w": "0"
+            }
+           }
+          },
+          "tblInd": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "tblW": {
+           "type": "dxa",
+           "w": "6800"
+          }
+         },
          "grid": [
           "800",
           "6000"
@@ -18443,6 +19339,70 @@
    "t": "p"
   },
   {
+   "eff": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    },
+    "tblW": {
+     "type": "dxa",
+     "w": "9026"
+    }
+   },
    "grid": [
     "2000",
     "7026"
@@ -18620,6 +19580,70 @@
       {
        "content": [
         {
+         "eff": {
+          "tblBorders": {
+           "_": {
+            "bottom": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideH": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideV": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "left": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "right": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "top": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            }
+           }
+          },
+          "tblCellMar": {
+           "_": {
+            "bottom": {
+             "type": "dxa",
+             "w": "0"
+            },
+            "left": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "right": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "top": {
+             "type": "dxa",
+             "w": "0"
+            }
+           }
+          },
+          "tblInd": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "tblW": {
+           "type": "dxa",
+           "w": "6800"
+          }
+         },
          "grid": [
           "800",
           "6000"
@@ -21729,6 +22753,70 @@
       {
        "content": [
         {
+         "eff": {
+          "tblBorders": {
+           "_": {
+            "bottom": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideH": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideV": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "left": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "right": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "top": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            }
+           }
+          },
+          "tblCellMar": {
+           "_": {
+            "bottom": {
+             "type": "dxa",
+             "w": "0"
+            },
+            "left": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "right": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "top": {
+             "type": "dxa",
+             "w": "0"
+            }
+           }
+          },
+          "tblInd": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "tblW": {
+           "type": "dxa",
+           "w": "6800"
+          }
+         },
          "grid": [
           "800",
           "6000"
@@ -22203,6 +23291,70 @@
       {
        "content": [
         {
+         "eff": {
+          "tblBorders": {
+           "_": {
+            "bottom": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideH": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideV": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "left": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "right": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "top": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            }
+           }
+          },
+          "tblCellMar": {
+           "_": {
+            "bottom": {
+             "type": "dxa",
+             "w": "0"
+            },
+            "left": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "right": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "top": {
+             "type": "dxa",
+             "w": "0"
+            }
+           }
+          },
+          "tblInd": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "tblW": {
+           "type": "dxa",
+           "w": "6800"
+          }
+         },
          "grid": [
           "800",
           "6000"
@@ -23604,6 +24756,70 @@
    "t": "p"
   },
   {
+   "eff": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    },
+    "tblW": {
+     "type": "dxa",
+     "w": "9026"
+    }
+   },
    "grid": [
     "2000",
     "7026"
@@ -23781,6 +24997,70 @@
       {
        "content": [
         {
+         "eff": {
+          "tblBorders": {
+           "_": {
+            "bottom": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideH": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideV": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "left": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "right": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "top": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            }
+           }
+          },
+          "tblCellMar": {
+           "_": {
+            "bottom": {
+             "type": "dxa",
+             "w": "0"
+            },
+            "left": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "right": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "top": {
+             "type": "dxa",
+             "w": "0"
+            }
+           }
+          },
+          "tblInd": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "tblW": {
+           "type": "dxa",
+           "w": "6800"
+          }
+         },
          "grid": [
           "800",
           "6000"
@@ -26210,6 +27490,70 @@
       {
        "content": [
         {
+         "eff": {
+          "tblBorders": {
+           "_": {
+            "bottom": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideH": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "insideV": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "left": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "right": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            },
+            "top": {
+             "color": "auto",
+             "sz": "0",
+             "val": "none"
+            }
+           }
+          },
+          "tblCellMar": {
+           "_": {
+            "bottom": {
+             "type": "dxa",
+             "w": "0"
+            },
+            "left": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "right": {
+             "type": "dxa",
+             "w": "108"
+            },
+            "top": {
+             "type": "dxa",
+             "w": "0"
+            }
+           }
+          },
+          "tblInd": {
+           "type": "dxa",
+           "w": "0"
+          },
+          "tblW": {
+           "type": "dxa",
+           "w": "6800"
+          }
+         },
          "grid": [
           "800",
           "6000"
@@ -28290,7 +29634,8 @@
    "val": "false"
   }
  },
- "styles_based_on": {
+ "styles_based_on": {},
+ "styles_used": {
   "DefaultParagraphFont": {
    "basedOn": null,
    "link": null,
@@ -28303,20 +29648,6 @@
    "trPr": null,
    "type": "character"
   },
-  "Normal": {
-   "basedOn": null,
-   "link": null,
-   "name": "Normal",
-   "next": null,
-   "pPr": null,
-   "rPr": null,
-   "tblPr": null,
-   "tcPr": null,
-   "trPr": null,
-   "type": "paragraph"
-  }
- },
- "styles_used": {
   "EndnoteReference": {
    "basedOn": "DefaultParagraphFont",
    "link": null,
@@ -28399,6 +29730,18 @@
    "trPr": null,
    "type": "paragraph"
   },
+  "Normal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
   "TOC1": {
    "basedOn": "Normal",
    "link": null,
@@ -28433,6 +29776,43 @@
    "tcPr": null,
    "trPr": null,
    "type": "paragraph"
+  },
+  "TableNormal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal Table",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": {
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    }
+   },
+   "tcPr": null,
+   "trPr": null,
+   "type": "table"
   }
  }
 }

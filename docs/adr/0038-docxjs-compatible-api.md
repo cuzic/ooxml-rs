@@ -1242,7 +1242,7 @@ existing restrictions on formatting a base with several sections or no trailing 
   scoreboard does not merely label style and settings demos. `dump.py` now also holds, per used style and per style
   it is based on, `name`, `type`, `basedOn`, `next`, `link` and `pPr`/`rPr`/`tblPr`/`trPr`/`tcPr`; `doc_defaults`;
   and the whole settings part except `rsids` (evenAndOddHeaders, updateFields, defaultTabStop, compat, ...).
-  Not compared: styles nothing uses, latent styles, theme, font table, numbering definitions that no paragraph
+  Not compared: styles nothing uses (the default styles of each type, e.g. Normal, DefaultParagraphFont, TableNormal and NoList, are always dumped: see round 2), latent styles, theme, font table, numbering definitions that no paragraph
   uses. The 162 goldens were made again in the S1 sandbox (`node:26-slim`, `--network none`, `--read-only`, source
   read-only, `tools/heavy.sh`, tsx 4.23.16 from the offline npm cache); they differ from the old ones only in the new fields.
   Mutations: dropping paragraph shading from the style now fails `styles__paragraph-style-with-shading-and-borders`,
@@ -1263,6 +1263,19 @@ existing restrictions on formatting a base with several sections or no trailing 
   through the shorthand `wrapText`. Counts: M1 43, M2 7, later 98, not planned 34. Matching is still by name
   without the owning object, so the M1 denominator can still hold a demo the contract does not cover. The two
   `image-in-*-table-cell` demos stay M1: a contract-conforming table that we refuse is an implementation gap.
+- **Round 2 (#963, 2027-01-01).**
+  - *M1 (owner away, recommended option taken).* The dump always holds the style with `w:default` of each type
+    (Normal, DefaultParagraphFont, TableNormal, NoList) and every style a `w:tblStyle` names. A run's `eff` takes
+    the default paragraph (character) style when there is no `pStyle` (`rStyle`); a table gets `eff`, its `tblPr`
+    resolved through the table style chain (TableNormal when unstyled). Goldens were made again in the S1 sandbox
+    (same image, flags and offline cache as round 1) and differ from the old ones only by added keys.
+    Mutations: Normal at 20 pt, red and centred fails `page-layout__landscape` and `paragraphs__paragraph-spacing`;
+    TableNormal's left cell margin 108 to 2000 fails `tables__percentage-width-table`. The score is unchanged (M1 23 of 43).
+  - *m1.* Each `USAGE_OUTSIDE_CONTRACT` entry names the contract option it lacks; `classify.py` (so `--check`) fails
+    once the contract has it. `lists-with-their-own-definitions` is a value shape and has no option to check.
+  - *m2 (implementation gap).* The comparison treats hex colours case-insensitively, but our output writes
+    `w:color`/`w:fill` upper-cased (`ff0000` becomes `FF0000`), where this ADR says "case kept". Not fixed here;
+    tracked in #965.
 - **Runner limits (m1, m3).** A demo that runs past 120 s is killed with SIGKILL together with its process group
   (its own group via `detached`); the job has `timeout-minutes: 30`. Node's permission model does not restrict
   signals: a demo can still signal any process of the same user. Vendored demos are reviewed data, so this is

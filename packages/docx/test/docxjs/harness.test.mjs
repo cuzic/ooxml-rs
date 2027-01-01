@@ -76,6 +76,8 @@ test('comparison normalization: each spelling of one value is equal, another val
   const run = props => [para([{ run: { eff: { color: props.color }, items: [], props: { color: { val: props.color }, shd: { fill: props.fill } }, style: null } }])];
   same(run({ color: 'ff0000', fill: 'aabbcc' }), run({ color: 'FF0000', fill: 'AABBCC' }));
   differ(run({ color: 'ff0000', fill: 'aabbcc' }), run({ color: 'FF0001', fill: 'AABBCC' }));
+  // only six hex digits are upper-cased: `auto` and `AUTO` are different values (review n1 of #963)
+  differ(run({ color: 'auto', fill: 'aabbcc' }), run({ color: 'AUTO', fill: 'aabbcc' }));
 });
 
 test('runGroup: a demo that ignores SIGTERM is killed with its children (review m1 of #963)', async () => {
@@ -152,6 +154,19 @@ test('classify.py: the contract decides M1; an option upstream declares outside 
   assert.equal(classifyDemo(head + 'import { Chart } from "docx/charts";\nnew Paragraph({ text: "a" });'), 'later');
   assert.equal(classifyDemo(head + 'import { X } from "docx/layout";'), 'not planned');
   assert.equal(classifyDemo(head + 'import { patchDocument } from "docx";'), 'M2');
+});
+
+test('classify.py: a demo listed as outside the contract fails once the contract has the option (review m1 of #963)', () => {
+  const script = `
+import sys, json, importlib.util
+sp = importlib.util.spec_from_file_location("classify", sys.argv[1] + "/classify.py"); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+c = {"classes": {"FootnoteReferenceRun": [], "EndnoteReferenceRun": [], "TextRun": []}, "nested": {"styles.run.underline": [], "TextRun.font": []}}
+m.check_usage_table(c)  # consistent: no exit
+c["classes"]["TextRun"].append("style")
+try: m.check_usage_table(c)
+except SystemExit as e: print("exit", "styles__character-styles" in str(e))
+`;
+  assert.equal(py(['-c', script, here]).trim(), 'exit True');
 });
 
 test('classify.py --extract leaves out option names declared only under later or not-planned entries', () => {

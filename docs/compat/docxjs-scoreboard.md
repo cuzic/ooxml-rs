@@ -31,7 +31,7 @@ M1: 23 of 43 demos pass. All demos: 26 of 182 pass.
 | `footnotes-and-endnotes__endnotes` | M1 | pass |  |
 | `getting-started__basic-document` | M1 | fail | 4 difference(s), 4 path(s); first `body.0.content.2.run.eff.b`: upstream true, ours undefined |
 | `getting-started__cv` | M1 | fail | 26 difference(s), 4 path(s); first `body.1.content.1.run.items.length`: upstream 2, ours 1 |
-| `getting-started__readme-example` | M1 | fail | 1 difference(s), 1 path(s); first `body.1.props.tblW.w`: upstream "100", ours "0" |
+| `getting-started__readme-example` | M1 | fail | 2 difference(s), 2 path(s); first `body.1.eff.tblW.w`: upstream "100", ours "0" |
 | `headers-and-footers__continuous-header` | M1 | pass |  |
 | `headers-and-footers__header-and-footer-margins` | M1 | pass |  |
 | `headers-and-footers__new-headers-in-new-section` | M1 | pass |  |
@@ -40,7 +40,7 @@ M1: 23 of 43 demos pass. All demos: 26 of 182 pass.
 | `images__image-from-buffer` | M1 | pass |  |
 | `images__image-in-header-table-cell` | M1 | refused | INVALID_VALUE at Table.rows[1].children |
 | `images__image-in-merged-table-cell` | M1 | refused | INVALID_VALUE at Table.rows[2].children |
-| `images__image-in-table-cell` | M1 | fail | 7 difference(s), 7 path(s); first `body.0.props.tblW.w`: upstream "100", ours "0" |
+| `images__image-in-table-cell` | M1 | fail | 8 difference(s), 8 path(s); first `body.0.eff.tblW.w`: upstream "100", ours "0" |
 | `images__images-in-header-and-footer` | M1 | pass |  |
 | `images__scaling-images` | M1 | pass |  |
 | `images__several-images-in-header` | M1 | pass |  |
@@ -59,12 +59,12 @@ M1: 23 of 43 demos pass. All demos: 26 of 182 pass.
 | `paragraphs__paragraph-borders` | M1 | pass |  |
 | `paragraphs__paragraph-spacing` | M1 | pass |  |
 | `styles__paragraph-style-with-shading-and-borders` | M1 | fail | 1 difference(s), 1 path(s); first `styles_used.withSingleBlackBordersAndYellowShading.pPr.shd.fill`: upstream undefined, ours "auto" |
-| `tables__basic-table` | M1 | fail | 9 difference(s), 7 path(s); first `body.1.props.tblW.w`: upstream "100", ours "0" |
-| `tables__diagonal-cell-borders` | M1 | fail | 9 difference(s), 8 path(s); first `body.1.props.tblW.w`: upstream "100", ours "0" |
-| `tables__merge-and-shade-cells` | M1 | fail | 22 difference(s), 8 path(s); first `body.0.props.tblW.w`: upstream "100", ours "0" |
-| `tables__merge-many-cells` | M1 | fail | 10 difference(s), 9 path(s); first `body.0.props.tblW.w`: upstream "100", ours "0" |
+| `tables__basic-table` | M1 | fail | 12 difference(s), 8 path(s); first `body.1.eff.tblW.w`: upstream "100", ours "0" |
+| `tables__diagonal-cell-borders` | M1 | fail | 11 difference(s), 9 path(s); first `body.1.eff.tblW.w`: upstream "100", ours "0" |
+| `tables__merge-and-shade-cells` | M1 | fail | 24 difference(s), 9 path(s); first `body.0.eff.tblW.w`: upstream "100", ours "0" |
+| `tables__merge-many-cells` | M1 | fail | 12 difference(s), 10 path(s); first `body.0.eff.tblW.w`: upstream "100", ours "0" |
 | `tables__percentage-width-table` | M1 | pass | known difference applied: TRAILING_EMPTY_PARAGRAPH |
-| `tables__table-cell-borders` | M1 | fail | 7 difference(s), 7 path(s); first `body.0.props.tblW.w`: upstream "100", ours "0" |
+| `tables__table-cell-borders` | M1 | fail | 8 difference(s), 8 path(s); first `body.0.eff.tblW.w`: upstream "100", ours "0" |
 | `templates__generate-template` | M1 | pass |  |
 | `text__japanese` | M1 | pass |  |
 | `text__languages` | M1 | fail | 1 difference(s), 1 path(s); first `doc_defaults.pPrDefault`: upstream true, ours {"_":{"pPr":true}} |

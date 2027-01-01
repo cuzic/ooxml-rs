@@ -16020,7 +16020,8 @@
    "val": "false"
   }
  },
- "styles_based_on": {
+ "styles_based_on": {},
+ "styles_used": {
   "DefaultParagraphFont": {
    "basedOn": null,
    "link": null,
@@ -16033,20 +16034,6 @@
    "trPr": null,
    "type": "character"
   },
-  "Normal": {
-   "basedOn": null,
-   "link": null,
-   "name": "Normal",
-   "next": null,
-   "pPr": null,
-   "rPr": null,
-   "tblPr": null,
-   "tcPr": null,
-   "trPr": null,
-   "type": "paragraph"
-  }
- },
- "styles_used": {
   "EndnoteReference": {
    "basedOn": "DefaultParagraphFont",
    "link": null,
@@ -16145,6 +16132,18 @@
    "trPr": null,
    "type": "paragraph"
   },
+  "Normal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
   "TOC1": {
    "basedOn": "Normal",
    "link": null,
@@ -16198,6 +16197,43 @@
    "tcPr": null,
    "trPr": null,
    "type": "paragraph"
+  },
+  "TableNormal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal Table",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": {
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    }
+   },
+   "tcPr": null,
+   "trPr": null,
+   "type": "table"
   }
  }
 }

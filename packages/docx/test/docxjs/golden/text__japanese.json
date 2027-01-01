@@ -35,7 +35,14 @@
    "content": [
     {
      "run": {
-      "eff": {},
+      "eff": {
+       "font": {
+        "ascii": "MS Gothic",
+        "cs": "MS Gothic",
+        "eastAsia": "MS Gothic",
+        "hAnsi": "MS Gothic"
+       }
+      },
       "items": [
        "こんにちは"
       ],
@@ -96,6 +103,12 @@
       {
        "run": {
         "eff": {
+         "font": {
+          "ascii": "MS Gothic",
+          "cs": "MS Gothic",
+          "eastAsia": "MS Gothic",
+          "hAnsi": "MS Gothic"
+         },
          "vertAlign": "superscript"
         },
         "items": [
@@ -113,7 +126,14 @@
       },
       {
        "run": {
-        "eff": {},
+        "eff": {
+         "font": {
+          "ascii": "MS Gothic",
+          "cs": "MS Gothic",
+          "eastAsia": "MS Gothic",
+          "hAnsi": "MS Gothic"
+         }
+        },
         "items": [
          {
           "other": "separator"
@@ -144,6 +164,12 @@
       {
        "run": {
         "eff": {
+         "font": {
+          "ascii": "MS Gothic",
+          "cs": "MS Gothic",
+          "eastAsia": "MS Gothic",
+          "hAnsi": "MS Gothic"
+         },
          "vertAlign": "superscript"
         },
         "items": [
@@ -161,7 +187,14 @@
       },
       {
        "run": {
-        "eff": {},
+        "eff": {
+         "font": {
+          "ascii": "MS Gothic",
+          "cs": "MS Gothic",
+          "eastAsia": "MS Gothic",
+          "hAnsi": "MS Gothic"
+         }
+        },
         "items": [
          {
           "other": "continuationSeparator"
@@ -194,6 +227,12 @@
       {
        "run": {
         "eff": {
+         "font": {
+          "ascii": "MS Gothic",
+          "cs": "MS Gothic",
+          "eastAsia": "MS Gothic",
+          "hAnsi": "MS Gothic"
+         },
          "vertAlign": "superscript"
         },
         "items": [
@@ -211,7 +250,14 @@
       },
       {
        "run": {
-        "eff": {},
+        "eff": {
+         "font": {
+          "ascii": "MS Gothic",
+          "cs": "MS Gothic",
+          "eastAsia": "MS Gothic",
+          "hAnsi": "MS Gothic"
+         }
+        },
         "items": [
          {
           "other": "separator"
@@ -242,6 +288,12 @@
       {
        "run": {
         "eff": {
+         "font": {
+          "ascii": "MS Gothic",
+          "cs": "MS Gothic",
+          "eastAsia": "MS Gothic",
+          "hAnsi": "MS Gothic"
+         },
          "vertAlign": "superscript"
         },
         "items": [
@@ -259,7 +311,14 @@
       },
       {
        "run": {
-        "eff": {},
+        "eff": {
+         "font": {
+          "ascii": "MS Gothic",
+          "cs": "MS Gothic",
+          "eastAsia": "MS Gothic",
+          "hAnsi": "MS Gothic"
+         }
+        },
         "items": [
          {
           "other": "continuationSeparator"
@@ -344,7 +403,8 @@
    "val": "false"
   }
  },
- "styles_based_on": {
+ "styles_based_on": {},
+ "styles_used": {
   "DefaultParagraphFont": {
    "basedOn": null,
    "link": null,
@@ -357,27 +417,6 @@
    "trPr": null,
    "type": "character"
   },
-  "Normal": {
-   "basedOn": null,
-   "link": null,
-   "name": "Normal",
-   "next": "Normal",
-   "pPr": null,
-   "rPr": {
-    "rFonts": {
-     "ascii": "MS Gothic",
-     "cs": "MS Gothic",
-     "eastAsia": "MS Gothic",
-     "hAnsi": "MS Gothic"
-    }
-   },
-   "tblPr": null,
-   "tcPr": null,
-   "trPr": null,
-   "type": "paragraph"
-  }
- },
- "styles_used": {
   "EndnoteReference": {
    "basedOn": "DefaultParagraphFont",
    "link": null,
@@ -431,6 +470,62 @@
    "tcPr": null,
    "trPr": null,
    "type": "paragraph"
+  },
+  "Normal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal",
+   "next": "Normal",
+   "pPr": null,
+   "rPr": {
+    "rFonts": {
+     "ascii": "MS Gothic",
+     "cs": "MS Gothic",
+     "eastAsia": "MS Gothic",
+     "hAnsi": "MS Gothic"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "TableNormal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal Table",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": {
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    }
+   },
+   "tcPr": null,
+   "trPr": null,
+   "type": "table"
   }
  }
 }

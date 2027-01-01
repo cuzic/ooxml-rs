@@ -51,6 +51,12 @@ class Ctx:
         try: self.numbering = d.part.numbering_part.element
         except Exception: pass
 
+    def default_id(self, kind):
+        """styleId of the default style of a type (`w:default` on, e.g. Normal, TableNormal), or None."""
+        for sid, s in self.styles.items():
+            if s.get(qn("w:type")) == kind and s.get(qn("w:default")) in ("1", "true", "on"): return sid
+        return None
+
     def chain(self, sid):
         out = []
         while sid and sid in self.styles and len(out) < 20:
@@ -60,7 +66,9 @@ class Ctx:
         return out
 
     def eff(self, rpr_el, pstyle, rstyle):
-        # lowest priority first: docDefaults, paragraph style chain, run style chain, direct
+        # lowest priority first: docDefaults, paragraph style chain, run style chain, direct;
+        # a paragraph without pStyle (or a run without rStyle) gets the default style of its type (review M1 of #963)
+        pstyle = pstyle or self.default_id("paragraph"); rstyle = rstyle or self.default_id("character")
         layers = [self.dd_r] + [s.find(qn("w:rPr")) for s in reversed(self.chain(pstyle))] \
             + [s.find(qn("w:rPr")) for s in reversed(self.chain(rstyle))] + [rpr_el]
         res = {}
@@ -165,7 +173,12 @@ def block(ctx, part, e):
     n = ln(e)
     if n == "p": return para_dump(ctx, part, e)
     if n == "tbl":
-        t = {"t": "tbl", "props": props(e.find(qn("w:tblPr"))),
+        tp = e.find(qn("w:tblPr")); ts = tp.find(qn("w:tblStyle")) if tp is not None else None
+        eff = {}  # tblPr children resolved through the table style chain (TableNormal when none), direct last
+        for l in [s.find(qn("w:tblPr")) for s in reversed(ctx.chain(ts.get(qn("w:val")) if ts is not None else ctx.default_id("table")))] + [tp]:
+            for k, v in (props(l) or {}).items(): eff[k] = v
+        eff.pop("tblStyle", None)
+        t = {"t": "tbl", "props": props(tp), "eff": eff,
              "grid": [g.get(qn("w:w")) for g in e.findall(qn("w:tblGrid") + "/" + qn("w:gridCol"))], "rows": []}
         for tr in e.findall(qn("w:tr")):
             row = {"props": props(tr.find(qn("w:trPr"))), "cells": []}
@@ -253,6 +266,9 @@ def dump(path):
         elif isinstance(x, list):
             for v in x: collect(v)
     collect(out)
+    for tv in X(d.element.body, ".//w:tblStyle/@w:val"): used.add(tv)
+    for kind in ("paragraph", "character", "table", "numbering"):  # the defaults apply to everything without a style
+        if ctx.default_id(kind): used.add(ctx.default_id(kind))
     out["styles_used"] = {s: style_dump(ctx, s) for s in sorted(used) if s in ctx.styles}
     # docDefaults, every style a used style is based on, and the settings part (rsids left out)
     based = {b.get(qn("w:styleId")) for s in used for b in ctx.chain(s)} - used

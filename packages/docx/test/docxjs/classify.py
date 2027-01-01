@@ -28,20 +28,27 @@ M2_NAMES = {"patchDocument", "PatchType", "IPatch", "ImagePatch"}
 ENTRY_EXTRA = {"Packer", "TabStopPosition"}  # exported by the entry, not listed in the contract
 # Demos whose option names are all in the contract but whose usage is not: the same name is an option of another
 # object, or the value has a shape the contract does not take (review m2 of #963). Each is `later`, with its reason.
+# Each entry is (reason, (section, key, option)): the contract option the demo uses that the contract lacks; `main` fails
+# when the contract gains it (review m1 of #963), so the demo is moved by hand. None: a value shape, not an option.
 USAGE_OUTSIDE_CONTRACT = {
-    "footnotes-and-endnotes__notes-with-their-content": "FootnoteReferenceRun({ children }): the contract takes the id only",
-    "footnotes-and-endnotes__tables-in-notes": "EndnoteReferenceRun({ children }): the contract takes the id only",
-    "lists__lists-with-their-own-definitions": "numbering.reference is an object (a definition), not a string",
-    "styles__character-styles": "TextRun `style` (a character style): `style` is a Paragraph option in the contract",
-    "styles__default-and-paragraph-styles": "styles run.underline.color: `color` is a contract option of other objects",
-    "styles__paragraph-styles": "styles run.underline.color: `color` is a contract option of other objects",
-    "text__highlighting-text": "TextRun font: { name }: `name` is a contract option of other objects",
+    "footnotes-and-endnotes__notes-with-their-content": ("FootnoteReferenceRun({ children }): the contract takes the id only", ("classes", "FootnoteReferenceRun", "children")),
+    "footnotes-and-endnotes__tables-in-notes": ("EndnoteReferenceRun({ children }): the contract takes the id only", ("classes", "EndnoteReferenceRun", "children")),
+    "lists__lists-with-their-own-definitions": ("numbering.reference is an object (a definition), not a string", None),
+    "styles__character-styles": ("TextRun `style` (a character style): `style` is a Paragraph option in the contract", ("classes", "TextRun", "style")),
+    "styles__default-and-paragraph-styles": ("styles run.underline.color: `color` is a contract option of other objects", ("nested", "styles.run.underline", "color")),
+    "styles__paragraph-styles": ("styles run.underline.color: `color` is a contract option of other objects", ("nested", "styles.run.underline", "color")),
+    "text__highlighting-text": ("TextRun font: { name }: `name` is a contract option of other objects", ("nested", "TextRun.font", "name")),
 }
 ORDER = ["M1", "M2", "later", "not planned"]
+
+def check_usage_table(c):
+    stale = [i for i, (_, p) in USAGE_OUTSIDE_CONTRACT.items() if p and p[2] in c[p[0]].get(p[1], [])]
+    if stale: sys.exit(f"the contract now has the option USAGE_OUTSIDE_CONTRACT lists for {stale}: reclassify them")
 
 def load_contract(path):
     s = open(path, encoding="utf-8").read()
     c = json.loads(s[s.index("{"):s.rindex("}") + 1])
+    check_usage_table(c)
     names = set(c["classes"]) | {k for k, v in c["enums"].items() if v} | set(c["functions"]) | ENTRY_EXTRA
     keys = {k for v in c["classes"].values() for k in v} | {k for v in c["nested"].values() for k in v}
     keys |= {seg.rstrip("[]") for path in c["nested"] for seg in path.split(".")}
@@ -141,7 +148,7 @@ def classify(demo_id, path, names, ckeys, cenums, ukeys, pkeys, uenums):
     if re.search(r"\bPacker\.\w+\(\s*\w+\s*,\s*(?!false\b|PrettifyType\.NONE\b)[^)\s]", code): bump(2, "Packer prettify argument")
     if "macros" in keys: bump(3, "option macros (docx/macros, .docm)")
     if patch: bump(1, "patchDocument")
-    if demo_id in USAGE_OUTSIDE_CONTRACT: bump(2, USAGE_OUTSIDE_CONTRACT[demo_id])
+    if demo_id in USAGE_OUTSIDE_CONTRACT: bump(2, USAGE_OUTSIDE_CONTRACT[demo_id][0])
     return {"class": ORDER[level], "reasons": why}
 
 def main(demo, contract, names_file):
@@ -154,6 +161,7 @@ def main(demo, contract, names_file):
             if f.endswith(".ts") and dp != demo:
                 rel = os.path.relpath(os.path.join(dp, f), demo)
                 res[rel[:-3].replace("/", "__")] = classify(rel[:-3].replace("/", "__"), os.path.join(dp, f), names, ckeys, cenums, ukeys, pkeys, uenums)
+    # len(res) < 50: the unit tests classify a directory of one demo, which holds none of these
     assert set(USAGE_OUTSIDE_CONTRACT) <= set(res) or len(res) < 50, "USAGE_OUTSIDE_CONTRACT names a demo that does not exist"
     counts = collections.Counter(v["class"] for v in res.values())
     return {"counts": {k: counts[k] for k in ORDER}, "demos": dict(sorted(res.items()))}
