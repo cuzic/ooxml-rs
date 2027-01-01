@@ -1415,6 +1415,9 @@ Refusals, each leaving the saved bytes identical to the input (`Err ⇒ byte-ide
 - no such run: `NoSuchRun`;
 - a run inside a wrapper (`w:hyperlink`, `w:sdt`, ...): `UnsupportedContext`; a revised run or a paragraph in a
   revision range: `InsideRevision` and the revision errors;
-- a paragraph inside a field: `InsideField`;
-- an anchor run that holds anything besides `w:rPr` and `w:t` (field characters, `w:instrText`, footnote, endnote and
+- an anchor run inside a field: `InsideField`;
+- an anchor run that holds anything besides `w:rPr`, `w:t` and `w:lastRenderedPageBreak` (field characters, `w:instrText`, footnote, endnote and
   comment references, `w:tab`, `w:br`, `w:sym`, ...): `RunNotTextOnly`, because the anchor is dropped whole.
+
+A `w:lastRenderedPageBreak` in the anchor (a layout cache) is allowed and dropped with the run (#980 m1). XML comments
+and processing instructions inside an accepted anchor run are dropped with it (#980 n2).

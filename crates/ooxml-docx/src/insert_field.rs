@@ -138,8 +138,9 @@ impl Document {
 
     /// Replaces the run `anchor` with a pagination field (Page, NumPages or SectionPages)
     /// that has no result run: begin, instruction, separate and end, in the anchor's
-    /// formatting. The anchor run's text is dropped. The anchor may hold only `w:rPr` and
-    /// `w:t`; any other child (field characters, references, tabs, breaks, symbols)
+    /// formatting. The anchor run's text is dropped. The anchor may hold only `w:rPr`, `w:t`
+    /// and `w:lastRenderedPageBreak` (a layout cache, dropped with the run); XML comments and
+    /// processing instructions inside it are dropped too. Any other child (field characters, references, tabs, breaks, symbols)
     /// returns [Error::RunNotTextOnly]. Readers that skip recalculation show
     /// an empty result.
     pub fn replace_run_with_page_field(&mut self, anchor: crate::RunRef, f: FieldSpec) -> Result<()> {
@@ -217,7 +218,7 @@ impl Document {
                 })?;
                 crate::revisions::check_run_revision(&run)?;
                 if mode == FieldMode::ReplaceAnchor
-                    && let Some(other) = run.raw().elements().find(|e| !e.is(w("rPr")) && !e.is(w("t")))
+                    && let Some(other) = run.raw().elements().find(|e| !e.is(w("rPr")) && !e.is(w("t")) && !e.is(w("lastRenderedPageBreak")))
                 {
                     // The anchor is dropped whole, so anything but formatting and text would be lost (M1 of #969).
                     return Err(Error::RunNotTextOnly { child: crate::names::display_name(other) });
@@ -651,6 +652,22 @@ mod tests {
         let kinds: Vec<_> = runs[1..5].iter().map(|r| r.elements().last().unwrap().attr(w("fldCharType"))).collect();
         assert_eq!(kinds, [Some("begin"), None, Some("separate"), Some("end")]);
         assert!(runs[1..5].iter().all(|r| r.elements().next().unwrap().is(w("rPr"))), "the anchor's format is kept");
+    }
+
+    #[test]
+    fn page_field_drops_a_last_rendered_page_break_in_its_anchor() {
+        // m1 of #980: the layout cache goes with the run; a comment in the run is dropped too (n2).
+        let source = crate::test_package::docx(
+            "<w:p><w:r><w:t>a</w:t></w:r><w:r><w:lastRenderedPageBreak/><!--c--><w:t> </w:t></w:r><w:r><w:t>z</w:t></w:r></w:p>",
+            None,
+        );
+        let mut doc = Document::from_bytes(source).unwrap();
+        let anchor = crate::RunRef::new(doc.paragraph(0).unwrap().para_ref(), 1);
+        doc.replace_run_with_page_field(anchor, FieldSpec::Page).unwrap();
+        let doc = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+        let p = doc.paragraph(0).unwrap();
+        assert_eq!(p.raw().elements().count(), 6);
+        assert!(!p.raw().elements().any(|r| r.elements().any(|c| c.is(w("lastRenderedPageBreak")))));
     }
 
     #[test]
