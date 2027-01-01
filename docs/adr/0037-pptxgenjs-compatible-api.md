@@ -1226,14 +1226,10 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   `color` (warn-and-black upstream) are `INVALID_VALUE`.
 - Known differences from upstream: run formatting is written on the field's
   `a:rPr` instead of the list style's `a:defRPr` (same rendering; §3 allows
-  no `lstStyle` API); `slide.bkgd` is refused with `UNSUPPORTED_API`
-  (deprecated since v3.3.0, `src/slide.ts:86-92` — its string form works
-  upstream but its object form is silently ignored, and a stale string
-  clobbers a newer `background` in `src/gen-objects.ts:1144-1153`, so
-  neither is reproduced); the slide number is not copied into the master
-  and default layout (already listed under output quirks). `slide.color`
-  (the default text colour fallback, `src/gen-objects.ts:1013`) is out of
-  scope and stays refused.
+  no `lstStyle` API); the slide number is not copied into the master
+  and default layout (already listed under output quirks). This unit refused
+  `slide.bkgd` and `slide.color`; by the owner decision of 2027-01-01 both are
+  implemented in M1 unit B (below), which also says which `bkgd` cases stay refused.
 - The `slide.background` and `slide.slideNumber` getters return the assigned
   options deeply frozen (mutation throws `TypeError`): upstream serializes
   the getter object itself at export (`src/slide.ts:80-154`), while this API
@@ -1859,3 +1855,54 @@ table: `demo_text` 01–03).
   `softBreakBefore`, non-number or non-finite `charSpacing` (upstream coerces strings),
   `charSpacing` beyond ±4000 pt, `highlight` and `underline.color` that are not hex or scheme
   colours, and `numberStartAt` outside 1–32767 (except zero, which falls through).
+
+### M1 追加 unit B（スライドと text box）
+
+Owner decision (2027-01-01): the M1 table of § Milestones is not narrowed; the options the M1
+demos use outside the contract are implemented as M1. This unit covers the slide and text-box ones
+(`docs/reviews/pr950-round1.md`, demo_text 01, demo_image 02, 03, 05). Sources are PptxGenJS v4.0.1.
+No plan field, schema or Rust change: each option maps onto the existing plan v1.
+
+- **`slide.bkgd`** (deprecated upstream since v3.3.0). The string form sets the background colour
+  when the slide has no background (`src/slide.ts:86-92`), written as the solid `p:bg` of
+  `slide.background` (`src/gen-xml.ts:92-93`; hex or scheme name, `src/gen-utils.ts:136-159`). The
+  getter returns the assigned string, and `slide.background` then reads `{ color }`, as upstream.
+  Refused with `INVALID_VALUE`, nothing recorded, where upstream drops a value silently (§5):
+  `bkgd` while a background is set (upstream keeps the old colour, or the image wins,
+  `src/gen-xml.ts:90-93`); a `background` colour after `bkgd` (upstream replaces it with the
+  `bkgd` string, `src/gen-objects.ts:1144-1147`); the object form (no output of its own,
+  `src/slide.ts:90`, `src/gen-objects.ts:1148-1152`), and any value that is not a colour. Accepted
+  because upstream loses nothing (PR #970 review m1): `bkgd = null` (clears the string and stops the
+  replacement above; the background stays), the string already in effect again, and an image
+  background or `background = null` after `bkgd` (the image wins upstream too); a cleared slide
+  takes a new `bkgd`. This replaces the refusal of M1 unit 6.
+- **`slide.color`**. The default text colour of later `addText` calls, after the run's and the
+  shape's own colour and before black (`src/gen-objects.ts:1013`, read at the call). In a
+  placeholder it colours only the runs of an array text (they carry no `placeholder`); a string or
+  number text gets the top-level options, `placeholder` included, as its run options
+  (`src/slide.ts:242`), so upstream sets no colour and the layout's applies (`:1012-1014`, PR #970
+  review M1). Tables ignore it as upstream does (`src/gen-objects.ts:834`). A colour string or `null` (clears); anything else is
+  `INVALID_VALUE`.
+- **`addText` `isTextBox`** (boolean, `src/core-interfaces.ts:1035`) sets the plan's existing
+  `textBox`, written as `cNvSpPr@txBox="1"` (`src/gen-xml.ts:422`) through
+  `SlideMut::add_text_box`. A non-boolean is `INVALID_VALUE`; with `placeholder` it is
+  `UNSUPPORTED_OPTION` (the layout's shape is reused). `addShape` does not accept it
+  (not in `ShapeProps`).
+- **`addText` `border`**. Not a `TextPropsOptions` key upstream (`src/core-interfaces.ts:979-1100`)
+  and never written for a text shape (`src/gen-xml.ts` reads `border` only for table cells,
+  `:345-362`), but the demos pass it through `BASE_CODE_OPTS` (`enums.mjs:38`). Accepted with the
+  `BorderProps` keys (`src/core-interfaces.ts:94-115`, contract `textBorder`: `type` none/dash/solid,
+  a colour, `pt` a non-negative number or numeric string — the demo passes `"1"`) and, as upstream,
+  not written. Other values are `INVALID_VALUE`, other keys `UNSUPPORTED_OPTION`.
+- **`pres.shapes`** (`src/pptxgen.ts:309-312`): the frozen `SHAPE_TYPE` enum
+  (`src/core-enums.ts:329-515`, 184 upper-case names) with upstream's values verbatim. `addShape`
+  refuses the values that are not presets as before: `LINE_CALLOUT_4*` (`INVALID_VALUE`; upstream
+  writes an invalid `prst`) and `CUSTOM_GEOMETRY`/`FOLDED_CORNER` (`UNSUPPORTED_OPTION`).
+- **Harness.** `milestones` lists `pres.shapes`, `slide.bkgd` and `slide.color` as M1; the
+  recording walks `border` sub-keys under `textBorder`; `dump.py` also reads `cNvSpPr@txBox` per
+  `sp`, so `isTextBox` is compared.
+- **Result** (harness, 2027-01-01): none of these options is refused on `demo_text` 01 or
+  `demo_image` 02, 03, 05. With unit A (PR #964) merged, `demo_text` 01 and `demo_image` 02 pass
+  (M1: 7 of 10; all slides: 7 of 81). `demo_image` 03 differs only in the text body ours writes
+  on an `addShape` rectangle (upstream writes none, `src/gen-objects.ts:676`, `src/gen-xml.ts:1160`)
+  and `demo_image` 05 only in the image shadow's `sx`/`sy`/`kx`/`ky`; neither comes from this unit.

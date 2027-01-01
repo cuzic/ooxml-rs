@@ -414,7 +414,11 @@ def sp_of(shape, part, media):
     el = shape._element
     spPr = one(el, "./p:spPr")
     txBody = one(el, "./p:txBody")
+    cNvSpPr = one(el, "./p:nvSpPr/p:cNvSpPr")
+    tx_box = cNvSpPr.get("txBox") if cNvSpPr is not None else None
     return {"geometry": geometry_of(spPr),
+            # `isTextBox` (PptxGenJS src/gen-xml.ts:422); xsd:boolean.
+            "txBox": tx_box in ("1", "true"),
             "fill": fill_of(spPr, part, media), "line": line_of(spPr),
             "shadow": shadow_of(spPr),
             "bodyPr": body_pr_of(txBody),
