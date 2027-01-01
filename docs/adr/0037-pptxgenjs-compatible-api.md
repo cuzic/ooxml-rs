@@ -1683,11 +1683,15 @@ extension above is dropped because upstream ignores these values (`src/gen-xml.t
 `UNSUPPORTED_OPTION` at `slide.addTable.<key>` (§5: the call throws, nothing is recorded, the deck is
 unchanged): `italic: true`, `underline: true` and any valid `hyperlink`. An invalid value still raises
 `INVALID_VALUE` first; `italic: false`, `underline: false` and an underline object stay accepted (they
-write what upstream writes), and the keys stay in the `slide.addTable` contract. Cell and run `italic`,
-`hyperlink` and `underline` are unchanged. This is a public behaviour change: calls accepted before now
-throw. Refusal goldens: `golden/refusals/case_m2_slide.addTable/` 93, 97, 118–122. Left open: a cell's
-or a table run's `underline: true` (`case_m2_tableCellOptions` 26, `case_m2_tableRun` 26), which upstream
-also ignores in tables, is not part of this change and still fails. (This replaces the earlier
+write what upstream writes), and the keys stay in the `slide.addTable` contract. The same decision covers
+a table cell's and a table run's `underline: true` (`UNSUPPORTED_OPTION` at
+`slide.addTable.rows[r][c].options.underline` and `….text[i].options.underline`): upstream ignores it in
+tables for the same reason (it becomes `{ style: 'sng' }` only in addText, `src/gen-objects.ts:1083`,
+dist `pptxgen.es.js:2591-2592`; `u` is written only for an object or string, `src/gen-xml.ts:969-977`, dist
+`:5925-5934`). addText's `underline: true` is unchanged, as are the other cell and run values. This is a
+public behaviour change: calls accepted before now throw. Refusal goldens:
+`golden/refusals/case_m2_slide.addTable/` 93, 97, 118–122, `case_m2_tableCellOptions/26` and
+`case_m2_tableRun/26`. (This replaces the earlier
 paragraph here on the reopening by owner decision 2, which said ours still accepted these keys.)
 
 ### Criterion 5 harness and scoreboard (M1 part)
@@ -2406,11 +2410,13 @@ Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1, commit 3c9ec1b6).
 
 Applies the owner decision recorded at the end of note "M2 unit 1": `slide.addTable` refuses `italic: true`,
 `underline: true` and any valid `hyperlink` at the table level with `UNSUPPORTED_OPTION` (also under autoPage,
-which normalizes through the same table code). This is a public behaviour change: these calls were accepted
-and written before, and now throw. Refusal goldens `golden/refusals/case_m2_slide.addTable/` 93, 97 and
-118–122 expect it. `case_m2_tableCellOptions` 26 and `case_m2_tableRun` 26 (`underline: true` on a cell or a
-table run) are outside this change and still fail; they need their own owner decision.
+which normalizes through the same table code), and a table cell's or table run's `underline: true`, which
+upstream also ignores in tables (owner decision 2: keys upstream ignores for the same reason; dist
+`pptxgen.es.js:2591-2592, 5925-5934`). addText's `underline: true` is unchanged. This is a public behaviour
+change: these calls were accepted and written before, and now throw. Refusal goldens
+`golden/refusals/case_m2_slide.addTable/` 93, 97 and 118–122, `case_m2_tableCellOptions/26` and
+`case_m2_tableRun/26` expect it.
 
 - **Result** (2027-01-01): M1 10 of 10, all slides 53 of 81, M1 cases compared 346 of 356, expected refusals
-  489 of 489 (unchanged); M2 40 of 40 M2 demo slides, M2 cases compared 404 of 414 (was 397), expected refusals
+  489 of 489 (unchanged); M2 40 of 40 M2 demo slides, M2 cases compared 406 of 414 (was 397), expected refusals
   197 of 197.

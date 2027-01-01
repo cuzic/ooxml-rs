@@ -2989,7 +2989,7 @@ test('table defaults apply to each run and explicit sizes leave the grid indepen
 
 // Owner decision 2027-01-01 (ADR-0037 M2 unit 1): upstream ignores a table's italic, hyperlink and
 // `underline: true` (only the keys of src/gen-xml.ts:302 reach the cells; src/gen-xml.ts:969-977), so
-// they are refused at the call. The same keys on a cell or a run stay accepted.
+// they are refused at the call, with a table cell's or run's `underline: true`. Other cell and run values stay accepted.
 test('M2 refuses table-level italic, underline: true and hyperlink before recording', async () => {
   const { pres, plan } = fixture();
   const slide = pres.addSlide();
@@ -2999,9 +2999,15 @@ test('M2 refuses table-level italic, underline: true and hyperlink before record
     assert.throws(() => slide.addTable([['a']], { [key]: value }), refusal('UNSUPPORTED_OPTION', 'slide.addTable', key));
     assert.throws(() => slide.addTable([['a']], { [key]: value, autoPage: true, colW: [2] }), refusal('UNSUPPORTED_OPTION', 'slide.addTable', key));
   }
+  // A table cell's and a table run's `underline: true` too (src/gen-objects.ts:1083 is addText only).
+  assert.throws(() => slide.addTable([[{ text: 'a', options: { underline: true } }]]),
+    refusal('UNSUPPORTED_OPTION', 'slide.addTable', 'rows[0][0].options.underline'));
+  assert.throws(() => slide.addTable([[{ text: [{ text: 'a', options: { underline: true } }] }]]),
+    refusal('UNSUPPORTED_OPTION', 'slide.addTable', 'rows[0][0].text[0].options.underline'));
   assert.deepEqual(await plan(), before);
-  const t = await table([[{ text: 'a', options: { italic: true, underline: true, hyperlink: { url: 'https://example.org' } } }]], { colW: [2] });
-  assert.deepEqual(t.rows[0].cells[0].paragraphs[0].runs[0], { text: 'a', sz: 1200, i: true, u: 'sng', link: { url: 'https://example.org' } });
+  const t = await table([[{ text: [{ text: 'a', options: { underline: { style: 'dbl' } } }],
+    options: { italic: true, underline: false, hyperlink: { url: 'https://example.org' } } }]], { colW: [2] });
+  assert.deepEqual(t.rows[0].cells[0].paragraphs[0].runs[0], { text: 'a', sz: 1200, i: true, u: 'dbl', link: { url: 'https://example.org' } });
 });
 
 // #979: a cell's own `{ type: 'none' }` is truthy, so it is not replaced by the table's

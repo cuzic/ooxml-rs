@@ -730,6 +730,14 @@ function cellDefaults(o, prefix, parent = {}) {
   return result;
 }
 
+// Owner decision 2027-01-01 (ADR-0037 M2 unit 1): a table cell's or table run's `underline: true` is
+// ignored upstream, which turns `true` into `{ style: 'sng' }` only in addText (src/gen-objects.ts:1083,
+// dist pptxgen.es.js:2591-2592) and writes `u` only for an object or string (src/gen-xml.ts:969-977,
+// dist :5925-5934), so it is refused (§5).
+function refuseUnderlineTrue(o, prefix) {
+  if (o.underline === true) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', tableApi, prefix + 'underline', true);
+}
+
 // src/gen-objects.ts:774-790,829-835,1211-1228; src/gen-xml.ts:965-998,1237-1305.
 // `trace`, when given, records where each paragraph and run starts in the
 // input as [item index, offset in String(raw)], for autoPage (auto-page.mjs).
@@ -742,6 +750,7 @@ function tableCell(input, base, defaults, trace) {
   const { text, options: opts = {} } = options(tableApi, cell, 'tableCell', base + '.');
   const prefix = base + '.options.';
   const o = options(tableApi, opts, 'tableCellOptions', prefix);
+  refuseUnderlineTrue(o, prefix);
   const { format, target, align, rawAlign: cellAlign, anchor, fill, margins, borders } = cellDefaults(o, prefix, defaults);
   for (const key of ['colspan', 'rowspan']) {
     const n = o[key];
@@ -760,6 +769,7 @@ function tableCell(input, base, defaults, trace) {
     check(typeof raw === 'string' || Number.isFinite(raw), tableApi, path, raw);
     const key = path + '.options.';
     const r = options(tableApi, props, 'tableRun', key);
+    refuseUnderlineTrue(r, key);
     // With a cell's own `fontSize: 0`, a run's size sticks to the cell options for later runs (src/gen-xml.ts:1288-1305).
     const run = style(r, key, { ...format, sz: ends }, true, tableApi);
     run.link = r.hyperlink === undefined ? target : link(r.hyperlink, tableApi, key + 'hyperlink');
