@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  AlignmentType, convertInchesToTwip, convertMillimetersToTwip, Document, DocxJSCompatError, HeadingLevel,
+  Table, TableCell, TableRow, AlignmentType, convertInchesToTwip, convertMillimetersToTwip, Document, DocxJSCompatError, HeadingLevel,
   Bookmark, ExternalHyperlink, InternalHyperlink, PageReference, SequentialIdentifier,
   PageBreak, Paragraph, Tab, TextRun, UnderlineType, PageOrientation, LineRuleType, SectionType,
   BorderStyle, ShadingType, TabStopType, LeaderType, TabStopPosition, TableOfContents, StyleLevel,
@@ -823,4 +823,172 @@ test('TOC switches and caches (src/file/table-of-contents/field-instruction.ts:5
     { hyperlink: 1 }, { beginDirty: 1 }, { cachedEntries: [{ title: '', level: 1, page: -1 }] }])
     assert.throws(() => new TableOfContents('', input), { code: 'INVALID_VALUE' });
   assert.throws(() => new StyleLevel('a,b', 2), { code: 'INVALID_VALUE' });
+});
+
+const cell = (options = {}) => new TableCell({ children: [], ...options });
+const row = (...children) => new TableRow({ children });
+
+test('table continuation positions, formatting, grid and nested available width', () => {
+  const nested = new Table({ rows: [row(cell(), cell())] });
+  const merged = cell({ rowSpan: 3, columnSpan: 2, children: [nested, new Paragraph({ text: 'x', alignment: 'right' })],
+    shading: { fill: '#abcdef' }, verticalAlign: 'center', margins: { left: '1pt' },
+    borders: { diagonalDown: { style: 'dotted' } } });
+  const first = new TableRow({ children: [cell(), merged, cell({ rowSpan: 2 })], height: { value: '1in', rule: 'exact' },
+    tableHeader: true, cantSplit: true });
+  const t = new Table({ rows: [first, row(cell()), row(cell(), cell())], columnWidths: [100, 200, 400, 300],
+    width: { type: 'pct', size: '50%' }, layout: 'fixed', alignment: 'center', indent: { type: 'dxa', size: '1cm' },
+    borders: { insideVertical: { style: 'double', space: 2, size: 8, color: '#FF0000' } }, margins: { top: 40 } });
+  const [b] = body([t]);
+  assert.deepEqual(b.width, { type: 'pct', size: 2500 });
+  assert.equal(b.layout, 'fixed');
+  assert.equal(b.alignment, 'center');
+  assert.equal(b.indent.size, 567);
+  assert.equal(b.margins.top.size, 40);
+  assert.deepEqual(b.borders.insideVertical, { style: 'double', space: 2, size: 8, color: 'FF0000' });
+  assert.equal(b.borders.left.style, 'single');
+  assert.deepEqual(b.rows[0].height, { value: 1440, rule: 'exact' });
+  assert.ok(b.rows[0].header && b.rows[0].cantSplit);
+  assert.deepEqual(b.rows.map(r => r.cells.map(c => c.vMerge)), [
+    [undefined, 'restart', 'restart'], [undefined, 'continue', 'continue'], [undefined, 'continue', undefined],
+  ]);
+  assert.deepEqual(b.rows[0].cells[1].blocks[0].columnWidths, [300, 300]);
+  const c = b.rows[2].cells[1];
+  assert.equal(c.width.size, 2708);
+  assert.equal(c.span, 2);
+  assert.equal(c.shading.fill, 'abcdef');
+  assert.equal(c.vAlign, 'center');
+  assert.equal(c.margins.left.size, 20);
+  assert.equal(c.borders.diagonalDown.style, 'dotted');
+  assert.deepEqual(c.blocks, [{ kind: 'paragraph', pPr: { jc: 'right' }, inlines: [] }]);
+  assert.deepEqual(body([t]), [b]);
+});
+
+test('auto, nil, dxa and pct, with horizontal span after single-column constraints', () => {
+  for (const type of ['auto', 'nil', 'dxa', 'pct']) {
+    const width = { type, size: 80 };
+    const [b] = body([new Table({ width, rows: [row(cell({ width }))] })]);
+    assert.deepEqual(b.width, b.rows[0].cells[0].width);
+    assert.equal(b.width.type, type);
+    assert.deepEqual(b.columnWidths, [({ auto: 9026, nil: 9026, dxa: 80, pct: 5777 })[type]]);
+  }
+  const [b] = body([new Table({ rows: [
+    row(cell({ columnSpan: 2, width: { type: 'dxa', size: 1000 } }), cell()),
+    row(cell({ width: { type: 'dxa', size: 300 } }), cell(), cell()),
+  ] })]);
+  assert.deepEqual(b.columnWidths, [300, 700, 8026]);
+});
+
+test('unsupported table options refuse at construction', () => {
+  refused(() => cell({ shading: { fill: { theme: 'accent1' } } }), 'UNSUPPORTED_OPTION', 'shading.fill');
+  refused(() => cell({ shading: { theme: 1 } }), 'UNSUPPORTED_OPTION', 'shading.theme');
+  refused(() => cell({ borders: { left: { shadow: true } } }), 'UNSUPPORTED_OPTION', 'borders.left.shadow');
+  refused(() => new TableRow({ children: [], height: { extra: 1 } }), 'UNSUPPORTED_OPTION', 'height.extra');
+  refused(() => new Table({ rows: [row(cell())], style: 'x' }), 'UNSUPPORTED_OPTION', 'style');
+  refused(() => new Table({ rows: [row(cell({ rowSpan: 2 }))] }), 'INVALID_VALUE', 'rows[0].children');
+});
+
+test('reused table records count once per occurrence before expansion', () => {
+  const wrap = children => new Table({ rows: [row(cell({ children }))] });
+  const leaf = wrap([]);
+  const pair = wrap([leaf, leaf]);
+  assert.equal(body([pair])[0].rows[0].cells[0].blocks.length, 2);
+  let t = leaf;
+  for (let i = 0; i < 5; i++) t = wrap(Array(64).fill(t));
+  refused(() => toPlan(one([t]), created), 'INVALID_VALUE', 'sections[0].children');
+  const p = new Paragraph({ children: [new TextRun({ break: 100_000 })] });
+  const repeated = wrap([p, p]);
+  refused(() => toPlan(one([repeated, repeated, repeated]), created), 'INVALID_VALUE', 'break');
+});
+
+test('Table bounds reused rows and vertical continuations before copying the oversized row', () => {
+  const width = 4096;
+  const limit = Math.floor(16 * 1024 * 1024 / (width * 23));
+  const repeated = row(...Array(width).fill(cell()));
+  const rows = Array(limit + 1).fill(repeated);
+  const path = 'rows[' + limit + '].children';
+  refused(() => new Table({ rows }), 'INVALID_VALUE', path);
+  rows.fill(row());
+  rows[0] = row(...Array(width).fill(cell({ rowSpan: rows.length })));
+  refused(() => new Table({ rows }), 'INVALID_VALUE', path);
+});
+
+test('refusal values do not expose records of an earlier document', () => {
+  const para1 = new Paragraph('keep');
+  const r = row(cell({ children: [para1] }));
+  const d = one([new Table({ rows: [r] })]);
+  const before = JSON.stringify(toPlan(d, created));
+  for (const make of [() => new Table({ rows: [r], columnWidths: [1, 2] }), () => new Table({ rows: [row(cell({ rowSpan: 3 }))] })]) {
+    try { make(); assert.fail('accepted'); } catch (e) {
+      assert.ok(e instanceof DocxJSCompatError);
+      if (Array.isArray(e.value)) e.value.length = 0;
+      if (e.value?.[0]?.blocks) e.value[0].blocks.length = 0;
+    }
+  }
+  assert.equal(JSON.stringify(toPlan(d, created)), before);
+});
+
+test('m1: a percentage sizes the grid as upstream resolvePreferredWidth does, not its fiftieths', () => {
+  // src/file/table/column-widths.ts:57-64: (size / 100) * reference, rounded once at the end
+  const pct = size => cell({ width: { type: 'pct', size } });
+  const [a] = body([new Table({ rows: [row(pct('33.33%'), cell())] })]);
+  assert.deepEqual(a.columnWidths, [3008, 6018]);
+  assert.deepEqual(a.rows[0].cells[0].width, { type: 'pct', size: 1667 });
+  const [b] = body([new Table({ width: { type: 'dxa', size: 10000 }, rows: [row(pct('0.009%'), cell())] })]);
+  assert.deepEqual(b.columnWidths, [1, 9999]);
+  assert.deepEqual(b.rows[0].cells[0].width, { type: 'pct', size: 0 });
+});
+
+test('m2: tables nested beyond the decoder depth are refused, never a RangeError', () => {
+  let t = new Table({ rows: [row(cell())] });
+  for (let i = 1; i < 16; i++) t = new Table({ rows: [row(cell({ children: [t] }))] });
+  assert.equal(body([t]).length, 1);
+  refused(() => new Table({ rows: [row(cell({ children: [t] }))] }), 'INVALID_VALUE', 'rows');
+  for (let i = 0; i < 2000; i++) {
+    try { t = new Table({ rows: [row(cell({ children: [t] }))] }); } catch (e) {
+      assert.ok(e instanceof DocxJSCompatError && e.code === 'INVALID_VALUE');
+      return;
+    }
+  }
+  assert.fail('accepted 2000 levels');
+});
+
+test('m4: the first single-column width of a column wins, and each cell keeps its own blocks', () => {
+  const dxa = size => cell({ width: { type: 'dxa', size } });
+  const [b] = body([new Table({ rows: [row(dxa(100), dxa(500)), row(dxa(900), cell())] })]);
+  assert.deepEqual(b.columnWidths, [100, 500]);
+  const [c] = body([new Table({ rows: [row(cell({ children: [new Paragraph('a'), new Paragraph('b')] }), cell({ children: [new Paragraph('c')] }))] })]);
+  assert.deepEqual(c.rows[0].cells.map(x => x.blocks.length), [2, 1]);
+});
+
+test('M1: list numbering reaches paragraphs in cells without changing shared records', () => {
+  const numbering = { config: [{ reference: 'n', levels: [{ level: 0, format: 'decimal', text: '%1.' }] }] };
+  const item = new Paragraph({ text: 'i', numbering: { reference: 'n', level: 0 } });
+  const t = new Table({ rows: [row(cell({ children: [item, new Paragraph({ text: 'b', bullet: { level: 0 } })] }))] });
+  const d = new Document({ numbering, sections: [{ children: [item, t, t] }] });
+  const p = plan(d);
+  const numbered = p.sections[0].blocks.flatMap(b => b.kind === 'table' ? b.rows[0].cells[0].blocks : [b]).map(x => x.pPr?.numbering);
+  assert.deepEqual(numbered, [{ num: 1, ilvl: 0 }, { num: 1, ilvl: 0 }, { num: 0, ilvl: 0 }, { num: 1, ilvl: 0 }, { num: 0, ilvl: 0 }]);
+  assert.equal(p.nums.length, 2);
+  // the cell's own record still holds the request, so another document resolves it on its own
+  const other = plan(new Document({ numbering, sections: [{ children: [t] }] }));
+  assert.deepEqual(other.sections[0].blocks[0].rows[0].cells[0].blocks.map(x => x.pPr?.numbering), [{ num: 1, ilvl: 0 }, { num: 0, ilvl: 0 }]);
+  assert.deepEqual(plan(d), p);
+});
+
+test('du7 M1: a body of 200000 paragraphs is built (no argument spreading)', () => {
+  const p = new Paragraph('x');
+  assert.equal(one(Array(200000).fill(p)) instanceof Document, true);
+});
+
+test('du7 m2: numbering reference names are not counted as plan bytes inside tables', () => {
+  const reference = 'r'.repeat(200000);
+  const config = [{ reference, levels: [{ level: 0, format: 'decimal', text: '%1.' }] }];
+  const t = new Table({ rows: [row(cell({ children: [new Paragraph({ text: 'a', numbering: { reference, level: 0 } })] }))] });
+  assert.equal(plan(one(Array(200).fill(t), { numbering: { config } })).sections[0].blocks.length, 200);
+});
+
+test('du7 m3: numbering errors inside cells point at the index in the input', () => {
+  const bad = new Paragraph({ text: 'a', numbering: { reference: 'nope', level: 0 } });
+  const t = new Table({ rows: [row(cell({ rowSpan: 2 }), cell()), row(cell({ children: [bad] }))] });
+  refused(() => one([t]), 'UNKNOWN_NUMBERING', 'sections[0].children[0].rows[1].children[0].children[0].numbering.reference');
 });

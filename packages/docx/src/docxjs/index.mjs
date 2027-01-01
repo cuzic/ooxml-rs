@@ -1,13 +1,13 @@
 import { DocxJSCompatError, ENUMS } from './contract.mjs';
 import {
   bookmark, convertInchesToTwip, convertMillimetersToTwip, document, hyperlink, imageRun, pageReference, paragraph, record, sequentialIdentifier,
-  styleLevel, tableOfContents, textRun,
+  styleLevel, table, tableCell, tableOfContents, tableRow, textRun,
 } from './normalize.mjs';
 
 // paragraph/formatting/tab-stop.ts:TabStopPosition
 export const TabStopPosition = Object.freeze({ MAX: 9026 });
 export { DocxJSCompatError, convertInchesToTwip, convertMillimetersToTwip };
-export const { LevelFormat, HeadingLevel, AlignmentType, UnderlineType, LineRuleType, HighlightColor, PageOrientation, SectionType, BorderStyle, ShadingType, TabStopType, LeaderType } = ENUMS;
+export const { LevelFormat, HeadingLevel, AlignmentType, UnderlineType, LineRuleType, HighlightColor, PageOrientation, SectionType, WidthType, TableLayoutType, HeightRule, VerticalAlignTable, VerticalAlign, BorderStyle, ShadingType, TabStopType, LeaderType } = ENUMS;
 
 // Constructors only record normalized options (ADR-0038 §1); a refused option records nothing.
 export class TextRun {
@@ -67,4 +67,16 @@ export class TableOfContents {
 
 export class Document {
   constructor(input) { record(this, document(input)); }
+}
+
+export class TableCell {
+  constructor(input) { record(this, tableCell(input)); }
+}
+
+export class TableRow {
+  constructor(input) { record(this, tableRow(input)); }
+}
+
+export class Table {
+  constructor(input) { record(this, table(input)); }
 }

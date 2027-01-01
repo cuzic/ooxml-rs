@@ -733,3 +733,29 @@ fn a_malformed_utf16_part_naming_the_sheet_refuses_a_grid_edit() {
     );
     assert_eq!(wb.to_bytes().unwrap(), input);
 }
+
+/// `xml` as UTF-16 with its BOM, little-endian (`le`) or big-endian.
+fn utf16(xml: &str, le: bool) -> Vec<u8> {
+    let mut bytes = if le { vec![0xFF, 0xFE] } else { vec![0xFE, 0xFF] };
+    bytes.extend(xml.encode_utf16().flat_map(|u| if le { u.to_le_bytes() } else { u.to_be_bytes() }));
+    bytes
+}
+
+/// A well-formed UTF-16 part (either BOM) is scanned as UTF-16 text: its mention of the edited
+/// sheet refuses a grid edit, and one without a mention does not block it.
+#[test]
+fn a_well_formed_utf16_part_naming_the_sheet_refuses_a_grid_edit() {
+    const CUSTOM: &str = "xl/custom.xml";
+    for le in [true, false] {
+        let input = rebuild(&data_with_features("<row r='1'/>", "", ""), &[(CUSTOM, utf16("<a><b>Data!A1</b></a>", le))]);
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        std::assert_matches!(
+            wb.worksheet().unwrap().insert_rows(0, 1),
+            Err(Error::UnrewritableReference { part, .. }) if part == CUSTOM
+        );
+        assert_eq!(wb.to_bytes().unwrap(), input, "le={le}");
+        let input = rebuild(&data_with_features("<row r='1'/>", "", ""), &[(CUSTOM, utf16("<a><b>Other!A1</b></a>", le))]);
+        let mut wb = Workbook::from_bytes(input).unwrap();
+        wb.worksheet().unwrap().insert_rows(0, 1).unwrap();
+    }
+}

@@ -1,6 +1,6 @@
 // Type test, checked by tsc under nodenext and bundler (ci-node.sh). Runs nothing.
 import {
-  Document, DocxJSCompatError, Packer, Paragraph, TextRun, Tab, PageBreak, type BuildError,
+  Table, TableCell, TableRow, WidthType, Document, DocxJSCompatError, Packer, Paragraph, TextRun, Tab, PageBreak, type BuildError,
 } from "@ooxml-rs/docx/docxjs";
 
 const para = new Paragraph({ children: [new TextRun({ text: "x", bold: true }), new PageBreak()] });
@@ -34,3 +34,8 @@ async function notAny() {
   (await Packer.toBuffer(doc)).nonexistent();
 }
 void notAny;
+const table = new Table({
+  width: { type: WidthType.PERCENTAGE, size: '50%' },
+  rows: [new TableRow({ children: [new TableCell({ children: [para] })] })],
+});
+void new Document({ sections: [{ children: [table] }] });

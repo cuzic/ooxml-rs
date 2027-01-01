@@ -231,7 +231,9 @@ function sectionOf(sections, sectionTitle, api = 'pres.addSlide') {
   return { new: found };
 }
 
-export function createPptxGenJS(backend, clock = () => new Date()) {
+// `probe` is for the ADR-0037 compatibility harness only (the package entries
+// never pass it): it receives a function returning the current slide count.
+export function createPptxGenJS(backend, clock = () => new Date(), probe = undefined) {
   // Set by `load` for the synchronous `new` that follows it.
   let loading = null;
   return class PptxGenJS {
@@ -260,6 +262,7 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
       const layouts = new Map(Object.entries(sizes));
       let layout, slideSize = loaded ? loaded.info.slideSize : sizes.LAYOUT_16x9;
       const slides = [], definitions = [];
+      probe?.(() => slides.length);
       // PptxGenJS v4.0.1 src/pptxgen.ts:644-648,704-708. Entries are the
       // deck's own sections (`existing`, loaded decks), user sections from
       // addSection and automatic Default-N sections; only the new ones cross

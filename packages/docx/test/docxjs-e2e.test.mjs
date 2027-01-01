@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  AlignmentType, BorderStyle, Bookmark, convertInchesToTwip, Document, DocxJSCompatError, ExternalHyperlink, HeadingLevel, InternalHyperlink, LeaderType, LevelFormat, Packer, PageOrientation, PageReference, Paragraph,
+  Table, TableCell, TableRow, AlignmentType, BorderStyle, Bookmark, convertInchesToTwip, Document, DocxJSCompatError, ExternalHyperlink, HeadingLevel, InternalHyperlink, LeaderType, LevelFormat, Packer, PageOrientation, PageReference, Paragraph,
   SequentialIdentifier, ShadingType, TabStopPosition, TabStopType, TextRun, TableOfContents, StyleLevel,
 } from '@ooxml-rs/docx/docxjs';
 
@@ -370,4 +370,96 @@ test('TOC instruction text is exact for all 16 switches and each tabLeader', asy
     for (const other of ['dot', 'hyphen', 'middleDot', 'underscore', 'none'].filter(o => o !== leader))
       assert.ok(!x.includes('w:leader="' + other + '"'), type + ' vs ' + other);
   }
+});
+
+test('python-docx reads table widths, mixed spans, nested blocks and trailing paragraphs', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const row = (...children) => new TableRow({ children, height: { value: 300, rule: 'atLeast' }, tableHeader: true });
+  const cell = (text, options = {}) => new TableCell({ children: [new Paragraph(text)], ...options });
+  const nested = new Table({ rows: [row(cell('inside'))] });
+  const children = ['auto', 'nil', 'dxa', 'pct'].map(type => new Table({
+    width: { type, size: type === 'pct' ? 50 : 6000 }, columnWidths: [1000, 2000, 3000], layout: 'fixed',
+    margins: { left: 30 }, alignment: 'center', indent: { type: 'dxa', size: 20 },
+    rows: [
+      row(cell('A', { columnSpan: 2, rowSpan: 2, shading: { fill: 'aabbcc' }, verticalAlign: 'bottom',
+        borders: { top: { style: 'dashed' } }, margins: { right: 80 } }), cell('B', { rowSpan: 2 })),
+      row(),
+      row(cell('C', { columnSpan: 2 }), new TableCell({ children: [
+        new Paragraph({ children: [new TextRun({ text: 'D', bold: true })] }), nested,
+      ] })),
+    ],
+  }));
+  children.splice(1, 0, new Paragraph('between'));
+  const result = await readback(await Packer.toBuffer(new Document({ sections: [{ children }] })), dir);
+  assert.deepEqual(result.paragraphs.map(p => p.text), ['between', '']);
+  assert.deepEqual(result.tables.map(t => t.width), [['auto', '0'], ['nil', '0'], ['dxa', '6000'], ['pct', '2500']]);
+  for (const table of result.tables) {
+    assert.deepEqual(table.grid, [1000, 2000, 3000]);
+    assert.deepEqual(table.cells, [['A', 'A', 'B'], ['A', 'A', 'B'], ['C', 'C', 'D\n']]);
+    assert.deepEqual(table.spans, [[2, 1], [2, 1], [2, 1]]);
+    assert.deepEqual(table.bold, ['D']);
+    assert.equal(table.nested.length, 1);
+    assert.deepEqual(table.nested[0].cells, [['inside']]);
+    assert.deepEqual(table.nested[0].grid, [3000]);
+  }
+});
+
+test('a new table-only body has no leading paragraph and one trailing paragraph', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const table = new Table({ rows: [new TableRow({ children: [
+    new TableCell({ children: [new Paragraph('cell')] }),
+  ] })] });
+  for (const children of [[table], [table, table]]) {
+    const result = await readback(await Packer.toBuffer(new Document({ sections: [{ children }] })), dir);
+    assert.deepEqual(result.blocks, [...children.map(() => 'tbl'), 'p', 'sectPr']);
+    assert.deepEqual(result.paragraphs.map(p => p.text), ['']);
+  }
+});
+
+test('M1: cell paragraphs keep lists, links and bookmarks; a TOC and a bookmark work after a table', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const numbering = { config: [{ reference: 'n', levels: [{ level: 0, format: LevelFormat.DECIMAL, text: '%1.' }] }] };
+  const cell = (...children) => new TableCell({ children });
+  const table = new Table({ rows: [new TableRow({ children: [
+    cell(new Paragraph({ text: 'first', numbering: { reference: 'n', level: 0 } }),
+      new Paragraph({ children: [new InternalHyperlink({ anchor: 'later', children: [new TextRun('jump')] })] })),
+    cell(new Paragraph({ children: [new ExternalHyperlink({ link: 'https://example.com/', children: [new TextRun('site')] })] })),
+  ] })] });
+  const heading = new Paragraph({ text: 'Chapter', heading: HeadingLevel.HEADING_1 });
+  const target = new Paragraph({ children: [new Bookmark({ id: 'later', children: [new TextRun('target')] })] });
+  const doc = new Document({ numbering, sections: [{ children: [
+    new Paragraph({ text: 'top', numbering: { reference: 'n', level: 0 } }), table, new TableOfContents('Contents'), target, heading,
+  ] }] });
+  const result = await readback(await Packer.toBuffer(doc), dir);
+  const xml = result.body;
+  const cells = xml.split('<w:tc>').slice(1).map(c => c.slice(0, c.indexOf('</w:tc>')));
+  assert.equal(cells.length, 2);
+  assert.ok(cells[0].includes('<w:numPr>') && cells[0].includes('w:anchor="later"') && cells[0].includes('jump'));
+  assert.ok(cells[1].includes('<w:hyperlink') && cells[1].includes('site') && !cells[1].includes('<w:numPr>'));
+  // the TOC follows the table and precedes the paragraph it was written before
+  const tocAt = xml.indexOf('<w:sdt>');
+  assert.ok(xml.indexOf('</w:tbl>') < tocAt && tocAt < xml.indexOf('w:name="later"'));
+  assert.ok(xml.slice(tocAt, xml.indexOf('</w:sdt>')).includes('Chapter'));
+  assert.ok(xml.indexOf('</w:tbl>') < xml.indexOf('w:name="later"'));
+  assert.equal(xml.match(/<w:numPr>/g).length, 2);
+  assert.deepEqual(result.blocks.filter(b => b === 'tbl' || b === 'sdt').length, 2);
+});
+
+test('m4: a cell keeps its paragraphs, nested table and neighbours in plan order', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const inner = new Table({ rows: [new TableRow({ children: [new TableCell({ children: [new Paragraph('inner')] })] })] });
+  const cell = (...children) => new TableCell({ children });
+  const outer = new Table({ rows: [new TableRow({ children: [
+    cell(new Paragraph('a1'), new Paragraph('a2'), inner), cell(new Paragraph('b1'), new Paragraph('b2')), cell(new Paragraph('c')),
+  ] })] });
+  const result = await readback(await Packer.toBuffer(new Document({ sections: [{ children: [new Paragraph('before'), outer, new Paragraph('after')] }] })), dir);
+  assert.deepEqual(result.paragraphs.map(p => p.text), ['before', 'after']);
+
+  assert.deepEqual(result.tables[0].nested[0].cells, [['inner']]);
+  const text = result.body.match(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g).map(t => t.replace(/<[^>]*>/g, ''));
+  assert.deepEqual(text, ['before', 'a1', 'a2', 'inner', 'b1', 'b2', 'c', 'after']);
 });

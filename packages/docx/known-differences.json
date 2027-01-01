@@ -3,5 +3,10 @@
     "code": "DUPLICATE_STYLE_NAME",
     "option": "styles",
     "reason": "docx 9.21.0 keeps different ids with the same display name. G7 rejects ambiguous names so Word style lookup stays unique. A paragraph named toc N displaces the factory TOCN before this check (ADR-0038 §3)."
+  },
+  {
+    "code": "TRAILING_EMPTY_PARAGRAPH",
+    "option": "Document.children",
+    "reason": "A body that ends in a table keeps one empty paragraph after it (G3's rule, owner decision 2027-01-01); docx 9.21.0 writes tbl then sectPr. Removing it needs an API that deletes the placement paragraph. python-docx lists one extra empty paragraph (ADR-0038 du7)."
   }
 ]

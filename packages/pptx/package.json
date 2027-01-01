@@ -28,6 +28,7 @@
     "@xmldom/xmldom": "0.9.12",
     "docxtemplater": "3.68.6",
     "esbuild": "0.28.1",
-    "pizzip": "3.2.0"
+    "pizzip": "3.2.0",
+    "pptxgenjs": "4.0.1"
   }
 }

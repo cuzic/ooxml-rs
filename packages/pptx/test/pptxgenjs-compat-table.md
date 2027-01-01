@@ -23,6 +23,7 @@ These rows list the option keys each API accepts. A listed key can have value re
 | `pres.addSlide` | `sectionTitle` | `UNSUPPORTED_OPTION` |
 | `pres.addSlide.loaded` | `sectionTitle`, `masterName`, `layoutPart` | `UNSUPPORTED_OPTION` |
 | `pres.write` | `outputType`, `compression` | `UNSUPPORTED_OPTION` |
+| `pres.theme` | `headFontFace`, `bodyFontFace` | `UNSUPPORTED_OPTION` |
 | `slide.background` | `color`, `transparency`, `data`, `path` | `UNSUPPORTED_OPTION` |
 | `slide.addImage` | `x`, `y`, `w`, `h`, `data`, `path`, `altText`, `objectName`, `rotate`, `flipH`, `flipV`, `transparency`, `shadow`, `hyperlink`, `sizing`, `rounding` | `UNSUPPORTED_OPTION` |
 | `sizing` | `type`, `w`, `h`, `x`, `y` | `UNSUPPORTED_OPTION` |

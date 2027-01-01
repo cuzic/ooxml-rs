@@ -431,6 +431,10 @@ pub struct Margin {
     pub gutter: Twips,
 }
 
+#[path = "table.rs"]
+mod table;
+use table::Table;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -534,6 +538,7 @@ impl Toc {
 pub enum Block {
     Paragraph(Box<Paragraph>),
     Toc(Box<Toc>),
+    Table(Box<Table>),
 }
 
 type LevelIndex = Number<0, 8>;
@@ -764,8 +769,9 @@ fn decode<T: serde::de::DeserializeOwned, E: Error>(value: Value) -> std::result
 
 impl<'de> Deserialize<'de> for Block {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let (kind, value) = tagged(Value::deserialize(d)?, &["paragraph", "toc"])?;
+        let (kind, value) = tagged(Value::deserialize(d)?, &["paragraph", "toc", "table"])?;
         if kind == "toc" { return decode(value).map(Block::Toc); }
+        if kind == "table" { return decode(value).map(Block::Table); }
         decode(value).map(|p| Block::Paragraph(Box::new(p)))
     }
 }
@@ -794,7 +800,7 @@ mod schema_of_tagged {
     #[derive(JsonSchema)]
     #[serde(tag = "kind", rename_all = "camelCase")]
     #[allow(dead_code)]
-    enum BlockSchema { Paragraph(Box<Paragraph>), Toc(Box<Toc>) }
+    enum BlockSchema { Paragraph(Box<Paragraph>), Toc(Box<Toc>), Table(Box<Table>) }
 
     #[derive(JsonSchema)]
     #[serde(tag = "kind", rename_all = "camelCase")]
@@ -890,17 +896,17 @@ const LATER_FIELDS: &[&str] = &[
     "footnotes", "columns", "pageNumbers", "headers",
     "footers", "border",
 ];
-const LATER_KINDS: &[&str] = &["table", "footnoteRef"];
+const LATER_KINDS: &[&str] = &["footnoteRef"];
 
 /// Fields whose value must be a JSON string. Derived enum decoders would also
 /// take `{"left": null}`.
 const STRING_FIELDS: &[&str] = &[
-    "fmt", "jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind", "val", "leader", "vertAlign", "fill", "tabLeader", "name", "description", "title",
+    "fmt", "jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind", "val", "leader", "vertAlign", "fill", "tabLeader", "layout", "alignment", "vAlign", "vMerge", "rule", "style", "name", "description", "title",
 ];
 /// The only arrays of the wire format; derived struct decoders would otherwise take positional ones.
 const ARRAY_FIELDS: &[&str] = &[
     "abstractNums", "nums", "levels", "startOverrides", "sections", "blocks", "inlines", "tabs", "add", "replace", "remove",
-    "cachedEntries", "stylesWithLevels", "media",
+    "cachedEntries", "stylesWithLevels", "rows", "cells", "columnWidths", "media",
 ];
 
 /// Later-unit fields and kinds anywhere in the plan, before any shape check

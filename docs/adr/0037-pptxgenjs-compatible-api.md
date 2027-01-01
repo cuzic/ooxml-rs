@@ -1664,6 +1664,40 @@ theme tokens. Table-level `type: "dash"` passes through each inherited edge
 as optional `dash: "sysDash"` (src/gen-xml.ts:357). Other plan dash strings
 raise `InvalidPlan`. Omission preserves the solid heading border format.
 
+### Criterion 5 harness and scoreboard (M1 part)
+
+- **Harness.** `packages/pptx/test/pptxgenjs/run-demo.mjs` runs one vendored demo module on one
+  library (PptxGenJS 4.0.1, now an exact-pinned devDependency, or ours) in its own process, with the
+  setup of § "Running a demo", and writes `write({ outputType: 'nodebuffer' })`. A recording proxy in
+  the harness (not exported from the package) gives each `addSlide` a harness id in call order and
+  records the APIs and option keys used, as `contract.key` names, and any refusal; a refused call is
+  replaced by an inert value so the module runs on. Output slides are matched by id on both sides:
+  each library's slide count is read at every `addSlide` (upstream's `slides` getter; for ours a
+  test-only `probe` argument of the internal `createPptxGenJS`, which the package entries never
+  pass), so slides a library adds itself (autoPage) get ids `N.k` derived from their table's slide.
+  Module-level refusals carry their phase (setup, later presentation calls, or an exception of the
+  demo function) and the scoreboard names them separately. Both processes get the same fixed clock and a
+  seeded `Math.random`. The slide's features are taken from ours' recording, because upstream
+  rewrites shared option objects in place (the demos' `BASE_TABLE_OPTS` gains `autoPage*`,
+  `objectName`, `fontSize`, … after the first table), which would add keys the demo never passed.
+- **Classification.** `pptxgenjs-option-contracts.mjs` gains a `pres.theme` contract (the keys
+  `index.mjs` already accepts) and `milestones`: APIs, whole contracts or
+  single keys marked M1 or M2 (the heading-table restriction, `defineSlideMaster`, `masterName`);
+  a contract key not listed is M1 and anything outside the contracts is unsupported.
+- **Comparison.** `dump.py` follows § "Semantic comparison" (relationship and slide ids are not
+  dumped; a package with a DTD in any XML part is refused). Beyond the list there it also reads
+  list styles (`a:lstStyle` levels, where upstream writes slide-number formatting), field run
+  properties, the fill kind and `headEnd`/`tailEnd` of lines and table borders, colour modifiers,
+  picture fills, `tableStyleId`, paragraph and presentation `rtl`, and the theme's major/minor
+  fonts (PR #950 round 1). `known-differences.json` holds only the entries this ADR
+  names. `scoreboard.mjs` compares per harness id (autoPage slides `N.k`), fails every slide of a
+  module on a setup or write refusal, and writes `docs/compat/pptxgenjs-scoreboard.md`; CI job
+  `pptx-pptxgenjs` runs it with `--check`. No rendering job exists; the rendering column says so.
+- **First result** (2027-01-01): 4 of the 81 slides are M1 by the recorded classification
+  (`demo_text` 05, 06; `demo_image` 01, 04), against 10 in the table of § "Running a demo", and none
+  passes. The remaining differences are listed in the PR and wait for an owner decision; no
+  known difference was added beyond this ADR's list.
+
 ### M2 unit 3 — autoPage (continuation of M1 unit 11 and M2 unit 1)
 
 The JS facade now accepts `autoPage`, `autoPageRepeatHeader`,

@@ -1,0 +1,94 @@
+{
+  "about": "ADR-0037 § Conformance \"Semantic comparison\": fields excluded from the comparison of the two dumps, each with its reason and the PptxGenJS 4.0.1 source it comes from (tag v4.0.1, commit 3c9ec1b6). A new entry needs review like code and an owner decision (ADR-0037 note of 2026-12-28). `path` uses the dump's keys with `*` for list positions. Rules: `ignore` skips the field; `equivalent` accepts the upstream value `upstream` against our `ours`; `ignore-when-upstream-matches` skips the field when the upstream value matches `pattern`; `ignore-when-svg` skips the field of a picture that carries an svgBlip on both sides; `not-dumped` documents a difference outside what dump.py reads.",
+  "entries": [
+    {
+      "id": "cnvpr-id",
+      "path": "slides.*.shapes.*.id",
+      "rule": "ignore",
+      "reason": "p:cNvPr@id is derived from object order, table number and fixed values upstream, so ids repeat within a slide; ours numbers shapes uniquely.",
+      "source": ["src/gen-xml.ts:175", "src/gen-xml.ts:412", "src/gen-xml.ts:559", "src/gen-xml.ts:638", "src/gen-xml.ts:705"]
+    },
+    {
+      "id": "default-shape-name",
+      "path": "slides.*.shapes.*.name",
+      "rule": "ignore-when-upstream-matches",
+      "pattern": "^(Text|Shape|Image|Table) \\d+$",
+      "reason": "Names of shapes whose name the caller did not set: upstream's `Text N`/`Shape N`/`Image N`/`Table N` defaults count objects of one type on the slide. A name given with `objectName` is compared (round 5 m3).",
+      "source": ["src/gen-objects.ts:404", "src/gen-objects.ts:701", "src/gen-objects.ts:742", "src/gen-objects.ts:1032"]
+    },
+    {
+      "id": "empty-notes",
+      "path": "slides.*.notes",
+      "rule": "equivalent",
+      "upstream": "",
+      "ours": null,
+      "reason": "Upstream writes a notes slide for every slide, empty when the slide has no notes; ours writes one only for addNotes.",
+      "source": ["src/pptxgen.ts:533-534"]
+    },
+    {
+      "id": "default-layout-name",
+      "path": "slides.*.layout",
+      "rule": "equivalent",
+      "upstream": "DEFAULT",
+      "ours": "Blank",
+      "reason": "Slides without masterName use upstream's single layout `DEFAULT`; ours uses the template's Blank layout (ADR-0012 §8).",
+      "source": ["src/core-enums.ts:26", "src/pptxgen.ts:346"]
+    },
+    {
+      "id": "svg-fallback",
+      "path": "slides.*.shapes.*.sha256",
+      "rule": "ignore-when-svg",
+      "reason": "The fallback image of an SVG picture: upstream rasterizes with a canvas in browsers and in Node stores the SVG bytes under the PNG relationship; the svgBlip image (`svg`) is compared, the fallback only for presence.",
+      "source": ["src/gen-media.ts:56-60", "src/gen-media.ts:104-111"]
+    },
+    {
+      "id": "svg-fallback-ext",
+      "path": "slides.*.shapes.*.ext",
+      "rule": "ignore-when-svg",
+      "reason": "As svg-fallback: the fallback's extension.",
+      "source": ["src/gen-media.ts:56-60", "src/gen-media.ts:104-111"]
+    },
+    {
+      "id": "svg-fallback-content-type",
+      "path": "slides.*.shapes.*.contentType",
+      "rule": "ignore-when-svg",
+      "reason": "As svg-fallback: the fallback's content type.",
+      "source": ["src/gen-media.ts:56-60", "src/gen-media.ts:104-111"]
+    },
+    {
+      "id": "core-times",
+      "path": "deck.core.created",
+      "rule": "ignore",
+      "reason": "core.xml times change on every export upstream. The harness fixes both libraries' clock, so this only matters if a library stops using it.",
+      "source": ["src/gen-xml.ts:1522-1523"]
+    },
+    {
+      "id": "core-times-modified",
+      "path": "deck.core.modified",
+      "rule": "ignore",
+      "reason": "As core-times: dcterms:modified.",
+      "source": ["src/gen-xml.ts:1522-1523"]
+    },
+    {
+      "id": "section-uuid",
+      "path": null,
+      "rule": "not-dumped",
+      "reason": "Section ids are random UUIDs upstream; dump.py reads section names and membership only.",
+      "source": ["src/gen-xml.ts:1820"]
+    },
+    {
+      "id": "slide-number-master-layout",
+      "path": null,
+      "rule": "not-dumped",
+      "reason": "slide.slideNumber also writes a slide number into upstream's master and DEFAULT layout; dump.py reads the slides' own shapes only.",
+      "source": ["src/slide.ts:146-150", "src/pptxgen.ts:410-416"]
+    },
+    {
+      "id": "template-layouts",
+      "path": null,
+      "rule": "not-dumped",
+      "reason": "A blank deck of ours carries the template's 11 layouts, upstream one DEFAULT layout; dump.py reads each slide's layout name only.",
+      "source": ["src/pptxgen.ts:344-348"]
+    }
+  ]
+}

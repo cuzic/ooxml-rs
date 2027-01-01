@@ -1,5 +1,5 @@
-import { listRequest, resolveLists } from './numbering.mjs';
-import { check, DocxJSCompatError, enumValue, options } from './contract.mjs';
+import { copiesTables, listRequest, resolveLists, userCell } from './numbering.mjs';
+import { CONTRACTS, check, DocxJSCompatError, enumValue, options } from './contract.mjs';
 
 // Normalized records, kept off the public objects. A constructor stores what it normalized;
 // `toPlan` only assembles them (ADR-0038 §1).
@@ -162,6 +162,9 @@ function runProperties(o, api) {
   return rPr;
 }
 
+const MAX_PLAN_BYTES = 16 * 1024 * 1024;
+// Each cell includes at least span and blocks, plus '[' or ',' in the cells array.
+const MIN_CELL_BYTES = '{"span":1,"blocks":[]}'.length + 1;
 const MAX_BREAKS = 100_000;
 // M1: 1 break is >= 31 bytes of plan, so more than 541,187 breaks in one document always exceed the 16 MiB plan limit
 const MAX_TOTAL_BREAKS = 541_187;
@@ -481,9 +484,9 @@ export function document(input) {
   if (o.sections.length !== 1) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'sections', o.sections);
   const s = options(api, o.sections[0], 'section', 'sections[0].');
   check(Array.isArray(s.children), api, 'sections[0].children', s.children);
-  const blocks = s.children.map((child, i) => {
+  const blocks = Array.from(s.children, (child, i) => {
     const rec = records.get(child);
-    if (rec?.kind !== 'paragraph' && rec?.kind !== 'toc') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'sections[0].children[' + i + ']', child);
+    if (!['paragraph', 'toc', 'table'].includes(rec?.kind)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'sections[0].children[' + i + ']', child);
     return rec;
   });
   // src/file/file.ts:279 (`features.updateFields`; settings.ts:353 also writes `false`, which is left out here: settings stay as they are)
@@ -500,23 +503,72 @@ export function document(input) {
     if (v !== '') props[k] = v;
   }
   for (const k of ['title', 'subject', 'keywords', 'description']) if (o[k] != null) { const v = text(o[k], api, k); if (v !== '') props[k] = v; }
+  if (copiesTables(blocks)) countBreaks(blocks);
   const lists = resolveLists(o.numbering, blocks, { paragraph: paragraphProperties, run: runProperties });
   return { props, lists, updateFields, ...(o.styles === undefined ? {} : { styles: normalizeStyles(o.styles) }), section: { ...sectionProperties(s.properties, api), blocks } };
 }
 
-// Sums the break counts (a reused run counts every time) before any break object exists.
+// Lower bound on serialized bytes before resolveBlocks allocates repeated subtrees.
+// Count each record once, but charge its full cost at every reference. JSON lengths
+// in UTF-16 units underestimate UTF-8, and generated widths can only add bytes.
 export function countBreaks(blocks) {
-  let total = 0;
-  const walk = inlines => {
-    for (const i of inlines) {
-      if (i.kind === 'bookmark') walk(i.inlines);
-      if (i.kind !== 'breaks') continue;
-      total += i.count;
-      if (total > MAX_TOTAL_BREAKS) throw new DocxJSCompatError('INVALID_VALUE', 'TextRun', 'break', total);
+  const memo = new WeakMap();
+  function cost(block) {
+    if (memo.has(block)) return memo.get(block);
+    let bytes = 0;
+    let breaks = 0;
+    if (block.kind === 'toc') {
+      bytes = JSON.stringify(block).length;
+    } else if (block.kind === 'paragraph') {
+      // `list` never reaches the plan (it becomes numbering {num, ilvl}), so its names are not counted.
+      const { inlines, list, ...props } = block;
+      bytes = JSON.stringify(props).length;
+      // A bookmark holds inlines too.
+      const walk = list => {
+        for (const inline of list) {
+          if (inline.kind === 'breaks') breaks += inline.count;
+          else if (inline.kind === 'bookmark') {
+            const { inlines: inner, ...rest } = inline;
+            bytes += JSON.stringify(rest).length;
+            walk(inner);
+          } else if (inline.kind === 'image') {
+            const { data, ...rest } = inline; // the bytes are not in the plan (media)
+            bytes += JSON.stringify(rest).length;
+          } else bytes += JSON.stringify(inline).length;
+        }
+      };
+      walk(inlines);
+    } else {
+      const { rows, columnWidths, ...props } = block;
+      bytes = JSON.stringify(props).length;
+      // At least one digit and a separator per column, including the opening '['.
+      bytes += 2 * rows[0].cells.reduce((n, cell) => n + cell.span, 0);
+      for (const row of rows) {
+        for (const { blocks, ...cell } of row.cells) {
+          const nested = sum(blocks);
+          bytes += JSON.stringify(cell).length + nested.bytes;
+          breaks += nested.breaks;
+        }
+      }
     }
-  };
-  for (const b of blocks) if (b.kind !== 'toc') walk(b.inlines);
-  return total;
+    const result = { bytes, breaks };
+    memo.set(block, result);
+    return result;
+  }
+
+  function sum(children) {
+    let bytes = 0;
+    let breaks = 0;
+    for (const block of children) {
+      const child = cost(block);
+      bytes += child.bytes;
+      breaks += child.breaks;
+      check(breaks <= MAX_TOTAL_BREAKS, 'TextRun', 'break', breaks);
+      check(bytes + 31 * breaks <= MAX_PLAN_BYTES, 'Document', 'sections[0].children', bytes);
+    }
+    return { bytes, breaks };
+  }
+  return sum(blocks).breaks;
 }
 
 // A bookmark holds inlines too, so the counts expand at every depth.
@@ -528,16 +580,13 @@ export function toPlan(doc, created, base = null) {
   const { props, updateFields, section, styles, lists } = recordOf(doc, 'Document');
   // m2: a copy, so changing the returned plan never changes the record behind the next toPlan
   countBreaks(section.blocks);
+  const { w, margin } = section.page;
   const { media, lengths } = mediaOf(section.blocks);
-  const blocks = section.blocks.map(b => {
-    // ADR-0038 §1b: never bookmark headings in an existing document.
-    if (b.kind === 'toc') return base && b.fill === 'fromHeadings' ? { ...b, fill: 'empty' } : b;
-    return { ...b, inlines: expand(b.inlines).map(i => imagePlan(i, media)) };
-  });
+  const blocks = resolveBlocks(section.blocks, w - margin.left - margin.right - margin.gutter, base, media);
   return structuredClone({ version: 1, base, created, props, ...lists, ...(lengths.length ? { media: lengths } : {}), ...(updateFields ? { settings: { updateFields } } : {}), ...(styles && { styles }), sections: [{ ...section, blocks }] });
 }
 
-// An image's bytes by index, in plan order (bookmarks hold inlines too); one ImageRun used twice is one entry.
+// An image's bytes by index, in plan order (bookmarks hold inlines, tables hold cells); one ImageRun used twice is one entry.
 function mediaOf(blocks) {
   const media = new Map();
   const walk = inlines => {
@@ -546,7 +595,13 @@ function mediaOf(blocks) {
       else if (i.kind === 'bookmark') walk(i.inlines);
     }
   };
-  for (const b of blocks) if (b.kind !== 'toc') walk(b.inlines);
+  const walkBlocks = bs => {
+    for (const b of bs) {
+      if (b.kind === 'table') b.rows.forEach(r => r.cells.forEach(c => walkBlocks(c.blocks)));
+      else if (b.kind !== 'toc') walk(b.inlines);
+    }
+  };
+  walkBlocks(blocks);
   return { media, lengths: [...media.keys()].map(d => ({ len: d.length })) };
 }
 const imagePlan = (i, media) => i.kind === 'image' ? (({ data, ...image }) => ({ ...image, media: media.get(data) }))(i)
@@ -761,4 +816,218 @@ export function tableOfContents(alias = 'Table of Contents', input = {}) {
     });
   }
   return block;
+}
+
+// A symbol key is copied by spread and dropped by structuredClone, so it never reaches the plan.
+const PERCENT = Symbol('percent');
+
+// The plan is decoded by serde_json, which stops at 128 levels; a table adds six (table, rows, row,
+// cells, cell, blocks). Tables nested deeper are refused here, before any recursion walks them.
+const MAX_TABLE_DEPTH = 16;
+const tableDepth = new WeakMap();
+
+// src/file/table/table-width.ts:70-90. G3 stores pct in fiftieths, auto/nil as zero.
+function width(input, api, key) {
+  const o = options(api, input, 'Table.width', key + '.');
+  const type = enumValue('WidthType', o.type ?? 'auto', api, key + '.type');
+  if (type === 'pct') {
+    const n = typeof o.size === 'string' ? o.size.replace(/%$/, '') : o.size;
+    check(typeof n === 'number' || (typeof n === 'string' && NUMBER.test(n)), api, key + '.size', o.size);
+    check(n >= 0 && Number.isFinite(Number(n)), api, key + '.size', o.size);
+    // The grid uses the ratio as given, as upstream's resolvePreferredWidth does; the wire rounds it.
+    return { type, size: Math.round(n * 50), [PERCENT]: Number(n) };
+  }
+  const size = twips(o.size, api, key + '.size');
+  return type === 'dxa' ? { type, size } : { type };
+}
+
+// src/file/table/table-properties/table-cell-margin.ts:92-107, table-borders.ts:41-45,94-111;
+// src/file/table/table-cell/table-cell-components.ts:82-108, src/file/border/border.ts:43-75
+function tableColor(value, api, key) {
+  if (value && typeof value === 'object') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, key, value);
+  return hexColor(value ?? 'auto', api, key);
+}
+
+function box(o, api) {
+  const result = {};
+  if (o.width !== undefined) result.width = width(o.width, api, 'width');
+  if (o.margins !== undefined) {
+    const m = options(api, o.margins, 'Table.margins', 'margins.');
+    const type = enumValue('WidthType', m.marginUnitType ?? 'dxa', api, 'margins.marginUnitType');
+    result.margins = {};
+    for (const side of ['top', 'bottom', 'left', 'right']) {
+      if (m[side] !== undefined) result.margins[side] = width({ type, size: m[side] }, api, 'margins.' + side);
+    }
+  }
+  if (api === 'Table' || o.borders !== undefined) {
+    const contract = api + '.borders';
+    const borders = options(api, o.borders ?? {}, contract, 'borders.');
+    result.borders = {};
+    for (const side of CONTRACTS[contract]) {
+      if (!Object.hasOwn(borders, side) && api !== 'Table') continue;
+      const key = 'borders.' + side + '.';
+      const b = options(api, borders[side] ?? { style: 'single' }, 'Table.border', key);
+      result.borders[side] = {
+        style: enumValue('BorderStyle', b.style, api, key + 'style'),
+        color: tableColor(b.color, api, key + 'color'),
+        size: twips(b.size ?? 4, api, key + 'size'), space: twips(b.space ?? 0, api, key + 'space'),
+      };
+    }
+  }
+  return result;
+}
+
+function children(api, list, key, kinds) {
+  check(Array.isArray(list), api, key, list);
+  return Array.from(list, (child, i) => {
+    const rec = records.get(child);
+    if (!kinds.includes(rec?.kind)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, key + '[' + i + ']', child);
+    return rec;
+  });
+}
+
+// src/file/table/table-cell/table-cell-properties.ts:159-201, src/file/shading/shading.ts:37-79
+export function tableCell(input) {
+  const api = 'TableCell';
+  const o = options(api, input);
+  const blocks = children(api, o.children, 'children', ['paragraph', 'table']);
+  const span = o.columnSpan ?? 1;
+  const rowSpan = o.rowSpan ?? 1;
+  check(Number.isSafeInteger(span) && span > 0 && span <= 16384, api, 'columnSpan', span);
+  check(Number.isSafeInteger(rowSpan) && rowSpan > 0, api, 'rowSpan', rowSpan);
+  const cell = { kind: 'cell', ...box(o, api), blocks, span, rowSpan };
+  if (o.verticalAlign !== undefined) cell.vAlign = enumValue('VerticalAlignTable', o.verticalAlign, api, 'verticalAlign');
+  if (o.shading !== undefined) {
+    const s = options(api, o.shading, 'TableCell.shading', 'shading.');
+    cell.shading = {
+      type: enumValue('ShadingType', s.type ?? 'clear', api, 'shading.type'),
+      color: tableColor(s.color, api, 'shading.color'),
+      fill: tableColor(s.fill, api, 'shading.fill'),
+    };
+  }
+  return cell;
+}
+
+// src/file/table/table-row/table-row-properties.ts:118-128
+export function tableRow(input) {
+  const api = 'TableRow';
+  const o = options(api, input);
+  const row = { kind: 'row', cells: children(api, o.children, 'children', ['cell']),
+    header: bool(o.tableHeader ?? false, api, 'tableHeader'), cantSplit: bool(o.cantSplit ?? false, api, 'cantSplit') };
+  if (o.height !== undefined) {
+    const h = options(api, o.height, 'TableRow.height', 'height.');
+    row.height = { value: twips(h.value, api, 'height.value'), rule: enumValue('HeightRule', h.rule, api, 'height.rule') };
+  }
+  return row;
+}
+
+// src/file/table/table.ts:141-204. Expand at grid positions, without mutating reusable row records.
+export function table(input) {
+  const api = 'Table';
+  const o = options(api, input);
+  const rows = children(api, o.rows, 'rows', ['row']);
+  check(rows.length > 0, api, 'rows', o.rows);
+  const t = { kind: 'table', width: { type: 'auto' }, ...box(o, api), rows: [] };
+  if (o.layout !== undefined) t.layout = enumValue('TableLayoutType', o.layout, api, 'layout');
+  if (o.indent !== undefined) t.indent = width(o.indent, api, 'indent');
+  if (o.alignment !== undefined) {
+    if (!['left', 'center', 'right'].includes(o.alignment)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'alignment', o.alignment);
+    t.alignment = o.alignment;
+  }
+  if (o.columnWidths !== undefined) {
+    check(Array.isArray(o.columnWidths), api, 'columnWidths', o.columnWidths);
+    t.columnWidths = Array.from(o.columnWidths, (v, i) => twips(v, api, 'columnWidths[' + i + ']'));
+  }
+  let depth = 1;
+  for (const row of rows) for (const c of row.cells) for (const b of c.blocks) depth = Math.max(depth, 1 + (tableDepth.get(b) ?? 0));
+  check(depth <= MAX_TABLE_DEPTH, api, 'rows', depth);
+  tableDepth.set(t, depth);
+  let minBytes = 0;
+  let pending = new Map();
+  let count = t.columnWidths?.length;
+  for (const [i, { kind, cells, ...props }] of rows.entries()) {
+    // Charge each occurrence before copying the row, including inherited vertical merges.
+    minBytes += (cells.length + pending.size) * MIN_CELL_BYTES;
+    check(minBytes <= MAX_PLAN_BYTES, api, 'rows[' + i + '].children', minBytes);
+    const next = new Map();
+    const expanded = [];
+    let col = 0;
+    let j = 0;
+    while (j < cells.length || pending.has(col)) {
+      const carried = pending.get(col);
+      const { kind, rowSpan, ...cell } = carried ?? cells[j++];
+      if (!carried) userCell.set(cell, j - 1);
+      pending.delete(col);
+      check(rowSpan <= rows.length - i, api, 'rows[' + i + '].children', rowSpan);
+      if (rowSpan > 1) {
+        cell.vMerge ??= 'restart';
+        const jc = cell.blocks.at(-1)?.pPr?.jc;
+        const blocks = jc ? [{ kind: 'paragraph', pPr: { jc }, inlines: [] }] : [];
+        next.set(col, { ...cell, rowSpan: rowSpan - 1, vMerge: 'continue', blocks });
+      }
+      expanded.push(cell);
+      col += cell.span;
+    }
+    count ??= col;
+    check(!pending.size && col === count && col > 0 && col <= 16384, api, 'rows[' + i + '].children', col);
+    pending = next;
+    t.rows.push({ ...props, cells: expanded });
+  }
+  return t;
+}
+
+// src/file/table/column-widths.ts:30-160. Single columns take precedence over spanning cells.
+function preferred(w, available) {
+  const size = w?.type === 'pct' ? w[PERCENT] / 100 * available : w?.type === 'dxa' ? w.size : 0;
+  return size > 0 ? size : 0;
+}
+
+function grid(rows, total) {
+  const n = rows[0].cells.reduce((sum, c) => sum + c.span, 0);
+  const widths = Array(n).fill(undefined);
+  const spans = [];
+  for (const row of rows) {
+    let col = 0;
+    for (const c of row.cells) {
+      const size = preferred(c.width, total);
+      if (size && c.span === 1) widths[col] ??= size;
+      else if (size) spans.push([col, c.span, size]);
+      col += c.span;
+    }
+  }
+  for (const [start, span, size] of [...spans, [0, n, total]]) {
+    const part = widths.slice(start, start + span);
+    const remaining = size - part.reduce((sum, v) => sum + (v ?? 0), 0);
+    if (remaining <= 0) continue;
+    const missing = part.filter(v => v === undefined).length;
+    if (!missing) continue;
+    const share = remaining / missing;
+    for (let j = start; j < start + span; j++) widths[j] ??= share;
+  }
+  return widths.map(w => Math.round(w ?? total / n));
+}
+
+// src/file/table/table.ts:234-260,273-291,300-325. Nested tables use the unscaled grid.
+function resolveBlocks(blocks, available, base = null, media = new Map()) {
+  return blocks.map(b => {
+    // ADR-0038 §1b: never bookmark headings in an existing document.
+    if (b.kind === 'toc') return base && b.fill === 'fromHeadings' ? { ...b, fill: 'empty' } : b;
+    if (b.kind === 'paragraph') return { ...b, inlines: expand(b.inlines).map(i => imagePlan(i, media)) };
+    const target = preferred(b.width, available);
+    const columnWidths = b.columnWidths ?? grid(b.rows, target || available);
+    const total = columnWidths.reduce((sum, v) => sum + v, 0);
+    const scale = total > 0 && target > total ? target / total : 1;
+    const rows = b.rows.map(row => {
+      let col = 0;
+      const cells = row.cells.map(c => {
+        const size = columnWidths.slice(col, col + c.span).reduce((sum, v) => sum + v, 0);
+        col += c.span;
+        const cell = { ...c, blocks: resolveBlocks(c.blocks, size, null, media) };
+        if (b.columnWidths && size > 0) cell.width ??= { type: 'dxa', size: Math.round(size * scale) };
+        return cell;
+      });
+      return { ...row, cells };
+    });
+    return { ...b, columnWidths, rows };
+  });
 }

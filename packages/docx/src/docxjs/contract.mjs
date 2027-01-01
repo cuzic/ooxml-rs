@@ -21,6 +21,16 @@ const margin = ['top', 'right', 'bottom', 'left', 'header', 'footer', 'gutter'];
 
 // Keys are the option objects a class reads; a value is the list of option keys it accepts.
 export const CONTRACTS = {
+  Table: ['rows', 'width', 'columnWidths', 'layout', 'alignment', 'indent', 'margins', 'borders'],
+  TableRow: ['children', 'height', 'tableHeader', 'cantSplit'],
+  TableCell: ['children', 'width', 'columnSpan', 'rowSpan', 'shading', 'verticalAlign', 'margins', 'borders'],
+  'Table.width': ['type', 'size'],
+  'Table.margins': ['marginUnitType', 'top', 'bottom', 'left', 'right'],
+  'Table.borders': ['top', 'bottom', 'left', 'right', 'insideHorizontal', 'insideVertical'],
+  'TableCell.borders': ['top', 'bottom', 'left', 'right', 'diagonalDown', 'diagonalUp'],
+  'Table.border': ['style', 'color', 'size', 'space'],
+  'TableRow.height': ['value', 'rule'],
+  'TableCell.shading': ['type', 'color', 'fill'],
   'Document.features': ['updateFields'],
   TableOfContents: [
     'captionLabel', 'entriesFromBookmark', 'captionLabelIncludingNumbers', 'sequenceAndPageNumbersSeparator',
@@ -101,6 +111,13 @@ for (const k of ['spacing', 'indent']) CONTRACTS['styles.paragraph.' + k] = CONT
 // Every member of upstream's enum constants (src/file/...), exported as upstream does so that
 // `AlignmentType.START` is the string upstream writes and not `undefined` (M1).
 export const ENUMS = Object.fromEntries(Object.entries({
+  // src/file/table/table-width.ts:30-39, table-properties/table-layout.ts:20-40,
+  // table-row/table-row-height.ts:32-38, src/file/vertical-align/vertical-align.ts:32-56
+  WidthType: { AUTO: 'auto', DXA: 'dxa', NIL: 'nil', PERCENTAGE: 'pct' },
+  TableLayoutType: { AUTOFIT: 'autofit', FIXED: 'fixed' },
+  HeightRule: { AUTO: 'auto', ATLEAST: 'atLeast', EXACT: 'exact' },
+  VerticalAlignTable: { TOP: 'top', CENTER: 'center', BOTTOM: 'bottom' },
+  VerticalAlign: { TOP: 'top', CENTER: 'center', BOTTOM: 'bottom', BOTH: 'both' },
   // src/file/paragraph/formatting/tab-stop.ts:66-77
   LeaderType: { DOT: 'dot', HYPHEN: 'hyphen', MIDDLE_DOT: 'middleDot', NONE: 'none', UNDERSCORE: 'underscore' },
   // src/file/numbering/level.ts:41-168

@@ -385,6 +385,25 @@ fn scan_refuses_unknown_places() {
     assert!(wb.to_bytes().unwrap() == input);
 }
 
+/// A well-formed UTF-16 part (either BOM) is scanned as UTF-16 text: its mention of the sheet
+/// refuses a rename, and one without a mention does not block it.
+#[test]
+fn scan_refuses_a_mention_in_a_utf16_part() {
+    let base = common::p1::book(&[("A", ""), ("Data", "")], "", "");
+    for (bom, le) in [([0xFF, 0xFE], true), ([0xFE, 0xFF], false)] {
+        let utf16 = |xml: &str| -> Vec<u8> {
+            bom.into_iter().chain(xml.encode_utf16().flat_map(|u| if le { u.to_le_bytes() } else { u.to_be_bytes() })).collect()
+        };
+        let input = rebuild(&base, &[("xl/custom.xml", utf16("<a><b>Data!A1</b></a>"))]);
+        let mut wb = Workbook::from_bytes(input.clone()).unwrap();
+        std::assert_matches!(wb.rename_sheet("Data", "D2"), Err(Error::UnrewritableReference { part, .. }) if part == "xl/custom.xml");
+        assert!(wb.to_bytes().unwrap() == input, "le={le}");
+        let input = rebuild(&base, &[("xl/custom.xml", utf16("<a><b>A!A1</b></a>"))]);
+        let mut wb = Workbook::from_bytes(input).unwrap();
+        wb.rename_sheet("Data", "D2").unwrap();
+    }
+}
+
 /// Deleting the active, selected sheet selects the next visible one, and
 /// `activeTab` follows positions.
 #[test]

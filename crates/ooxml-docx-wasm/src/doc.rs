@@ -167,7 +167,9 @@ pub fn inspect(bytes: &[u8]) -> Result<DocInfo> {
 }
 
 /// Everything that can be refused without opening the document.
-struct Prepared {
+struct Prepared<'p> {
+    /// Set for a body with a table: every block, as a tree.
+    nodes: Option<Vec<Node<'p>>>,
     tocs: Vec<(usize, String, docx::TocSpec)>,
     format: docx::SectionFormat,
     paragraphs: Vec<Prepare>,
@@ -177,7 +179,7 @@ struct Prepared {
 /// its items when it has a hyperlink, field or bookmark.
 type Prepare = (String, Option<String>, docx::NewParagraph, Option<Vec<Item>>);
 
-fn prepare(plan: &Plan) -> Result<Prepared> {
+fn prepare(plan: &Plan) -> Result<Prepared<'_>> {
     if !plan::valid_timestamp(&plan.created) {
         return Err(error("InvalidPlan", "/created", "expected YYYY-MM-DDTHH:MM:SSZ"));
     }
@@ -190,10 +192,15 @@ fn prepare(plan: &Plan) -> Result<Prepared> {
     let mut tocs = Vec::new();
     let mut paragraphs = Vec::with_capacity(section.blocks.len());
     let mut names = std::collections::HashSet::new();
+    if section.blocks.iter().any(|b| matches!(b, plan::Block::Table(_))) {
+        let nodes = nodes(&section.blocks, "/sections/0/blocks", plan.base.is_some(), &mut names, true)?;
+        return Ok(Prepared { format, paragraphs, tocs, nodes: Some(nodes) });
+    }
     for (i, block) in section.blocks.iter().enumerate() {
         let path = format!("/sections/0/blocks/{i}");
         let p = match block {
             plan::Block::Paragraph(p) => p,
+            plan::Block::Table(_) => unreachable!("handled above"),
             plan::Block::Toc(t) => {
                 tocs.push((paragraphs.len(), path.clone(), t.spec(plan.base.is_some(), &path)?));
                 continue;
@@ -204,7 +211,7 @@ fn prepare(plan: &Plan) -> Result<Prepared> {
         let style = new.style.take();
         paragraphs.push((path, style, new, items));
     }
-    Ok(Prepared { format, paragraphs, tocs })
+    Ok(Prepared { format, paragraphs, tocs, nodes: None })
 }
 
 /// Apply a version 1 plan to `base` (or the blank base) and return the package.
@@ -232,7 +239,11 @@ fn split_media<'a>(plan: &Plan, media: &'a [u8]) -> Result<Vec<&'a [u8]>> {
 
 /// Every image refers to media that is there and is of the type it names.
 fn check_images(prepared: &Prepared, media: &[&[u8]]) -> Result<()> {
-    for item in prepared.paragraphs.iter().filter_map(|p| p.3.as_ref()).flatten() {
+    let mut items: Vec<&Item> = prepared.paragraphs.iter().filter_map(|p| p.3.as_ref()).flatten().collect();
+    if let Some(nodes) = &prepared.nodes {
+        tree_items(nodes, &mut items);
+    }
+    for item in items {
         let Item::Image { path, image } = item else { continue };
         let Some(bytes) = media.get(image.media.0 as usize) else {
             return Err(error("DanglingReference", &format!("{path}/media"), "no such media"));
@@ -374,6 +385,11 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
     // names the item and step that refuse, so no replay is needed to find the path. A base the
     // batch cannot place into (alternate content in the body, a section break at its end) takes
     // the one-by-one loop, which is quadratic but never writes twice.
+    if let Some(nodes) = &prepared.nodes {
+        // ADR-0038 du7: a body with a table is written block by block.
+        write_tree(&mut doc, nodes, &media, base.is_none())?;
+        return at(doc.to_bytes(), "");
+    }
     // A paragraph with a hyperlink, field or bookmark is built item by item, so the whole plan then takes the loop.
     if base.is_some() && let Some(path) = prepared.paragraphs.iter().filter_map(|p| p.3.as_ref()).flatten().find_map(|i| match i {
         Item::Hyperlink { path, .. } => Some(path),
@@ -421,17 +437,24 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
 /// Checks each numbered paragraph against its list and stores `(numId, level)` in its
 /// `NewParagraph`, so both append paths write it (M1 of PR #913: one re-index, not one per paragraph).
 fn set_lists(prepared: &mut Prepared, section: &plan::Section, plan: &Plan, nums: &[docx::NumId]) -> Result<()> {
-    let paragraphs = section.blocks.iter().filter_map(|b| match b { plan::Block::Paragraph(p) => Some(p), plan::Block::Toc(_) => None });
+    if let Some(nodes) = &mut prepared.nodes {
+        return set_node_lists(nodes, plan, nums);
+    }
+    let paragraphs = section.blocks.iter().filter_map(|b| match b { plan::Block::Paragraph(p) => Some(p), _ => None });
     for ((path, _, new, _), p) in prepared.paragraphs.iter_mut().zip(paragraphs) {
-        let Some(n) = p.p_pr.as_ref().and_then(|p| p.numbering.as_ref()) else { continue };
-        let path = format!("{path}/pPr/numbering");
-        let id = nums.get(n.num).ok_or_else(|| error("InvalidPlan", &format!("{path}/num"), "unknown list"))?;
-        if !plan.abstract_nums[plan.nums[n.num].definition].levels.iter().any(|l| l.ilvl.0 == n.ilvl.0) {
-            return Err(error("InvalidPlan", &format!("{path}/ilvl"), "undefined level"));
-        }
-        new.list = Some((*id, n.ilvl.0 as u8));
+        new.list = list_of(p, path, plan, nums)?;
     }
     Ok(())
+}
+
+fn list_of(p: &plan::Paragraph, path: &str, plan: &Plan, nums: &[docx::NumId]) -> Result<Option<(docx::NumId, u8)>> {
+    let Some(n) = p.p_pr.as_ref().and_then(|p| p.numbering.as_ref()) else { return Ok(None) };
+    let path = format!("{path}/pPr/numbering");
+    let id = nums.get(n.num).ok_or_else(|| error("InvalidPlan", &format!("{path}/num"), "unknown list"))?;
+    if !plan.abstract_nums[plan.nums[n.num].definition].levels.iter().any(|l| l.ilvl.0 == n.ilvl.0) {
+        return Err(error("InvalidPlan", &format!("{path}/ilvl"), "undefined level"));
+    }
+    Ok(Some((*id, n.ilvl.0 as u8)))
 }
 
 // The normalized blank already contains this exact list (abstractNumId 1, numId 1).
@@ -531,21 +554,221 @@ fn append_one_by_one(doc: &mut Document, paragraphs: &[Prepare], media: &[&[u8]]
     for (path, style, paragraph, items) in paragraphs {
         let index = at(doc.append_paragraph(""), path)?;
         let p: ParaRef = doc.paragraph(index).expect("just appended").para_ref();
-        if style.is_some() {
-            at(doc.set_paragraph_style(p, style.as_deref()), &format!("{path}/style"))?;
-        }
-        at(doc.format_paragraph(p, &paragraph.format), &format!("{path}/pPr"))?;
-        if !paragraph.runs.is_empty() {
-            at(doc.insert_runs(RunPosition::EndOf(p), &paragraph.runs), &format!("{path}/inlines"))?;
-        }
-        if let Some((num, level)) = paragraph.list {
-            at(doc.apply_list(p, num, level), &format!("{path}/pPr/numbering"))?;
-        }
+        fill(doc, p, path, style.as_deref(), paragraph)?;
         if let Some(items) = items {
             apply_items(doc, p, index, items, media, base_is_blank, &mut later)?;
         }
     }
     apply_later(doc, &later, base_is_blank)
+}
+
+/// Style, format, runs and list of one new paragraph, each error at its own path.
+fn fill(doc: &mut Document, p: ParaRef, path: &str, style: Option<&str>, paragraph: &docx::NewParagraph) -> Result<()> {
+    if style.is_some() {
+        at(doc.set_paragraph_style(p, style), &format!("{path}/style"))?;
+    }
+    at(doc.format_paragraph(p, &paragraph.format), &format!("{path}/pPr"))?;
+    if !paragraph.runs.is_empty() {
+        at(doc.insert_runs(RunPosition::EndOf(p), &paragraph.runs), &format!("{path}/inlines"))?;
+    }
+    if let Some((num, level)) = paragraph.list {
+        at(doc.apply_list(p, num, level), &format!("{path}/pPr/numbering"))?;
+    }
+    Ok(())
+}
+
+/// A block of a body that has a table, resolved before the document is opened.
+enum Node<'p> {
+    Para { path: String, style: Option<String>, new: docx::NewParagraph, items: Option<Vec<Item>>, src: &'p plan::Paragraph },
+    Toc(String, docx::TocSpec),
+    Table { path: String, spec: docx::TableSpec, cells: Vec<(usize, usize, Vec<Node<'p>>)> },
+}
+
+fn nodes<'p>(blocks: &'p [plan::Block], root: &str, base: bool, names: &mut std::collections::HashSet<String>, top: bool) -> Result<Vec<Node<'p>>> {
+    let mut out = Vec::with_capacity(blocks.len());
+    for (i, block) in blocks.iter().enumerate() {
+        let path = format!("{root}/{i}");
+        out.push(match block {
+            plan::Block::Paragraph(p) => {
+                let (mut new, items) = p.new_paragraph(&path, names)?;
+                let style = new.style.take();
+                Node::Para { path, style, new, items, src: p }
+            }
+            // A TOC is placed by a paragraph at its own level; a cell has no such place.
+            plan::Block::Toc(_) if !top => return Err(error("UnsupportedInUnit", &path, "a table of contents inside a table cell")),
+            plan::Block::Toc(t) => Node::Toc(path.clone(), t.spec(base, &path)?),
+            plan::Block::Table(t) => {
+                let spec = t.spec(&path)?;
+                let mut cells = Vec::new();
+                for (r, c, children) in t.cells() {
+                    cells.push((r, c, nodes(children, &format!("{path}/rows/{r}/cells/{c}/blocks"), base, names, false)?));
+                }
+                Node::Table { path, spec, cells }
+            }
+        });
+    }
+    Ok(out)
+}
+
+/// The items of every paragraph in the tree, cells included.
+fn tree_items<'a>(nodes: &'a [Node], out: &mut Vec<&'a Item>) {
+    for node in nodes {
+        match node {
+            Node::Para { items: Some(items), .. } => out.extend(items),
+            Node::Table { cells, .. } => cells.iter().for_each(|(_, _, c)| tree_items(c, out)),
+            _ => {}
+        }
+    }
+}
+
+fn set_node_lists(nodes: &mut [Node], plan: &Plan, nums: &[docx::NumId]) -> Result<()> {
+    for node in nodes {
+        match node {
+            Node::Para { path, new, src, .. } => new.list = list_of(src, path, plan, nums)?,
+            Node::Table { cells, .. } => cells.iter_mut().try_for_each(|(_, _, c)| set_node_lists(c, plan, nums))?,
+            Node::Toc(..) => {}
+        }
+    }
+    Ok(())
+}
+
+fn first_link<'a>(nodes: &'a [Node]) -> Option<&'a str> {
+    nodes.iter().find_map(|n| match n {
+        Node::Para { items: Some(items), .. } => items.iter().find_map(|i| match i { Item::Hyperlink { path, .. } => Some(path.as_str()), _ => None }),
+        Node::Table { cells, .. } => cells.iter().find_map(|(_, _, c)| first_link(c)),
+        _ => None,
+    })
+}
+
+/// A table of contents waiting for the whole body: `at` is a paragraph index and whether it goes after it.
+struct TocAt<'a> {
+    path: &'a str,
+    spec: &'a docx::TocSpec,
+    at: Option<(usize, bool)>,
+}
+
+/// Later items and TOCs hold paragraph indices, so an insertion shifts those at or after it.
+struct Written<'a> {
+    later: Vec<Later<'a>>,
+    tocs: Vec<TocAt<'a>>,
+}
+
+impl Written<'_> {
+    fn shift(&mut self, from: usize, delta: usize) {
+        for l in &mut self.later {
+            if l.p.index() >= from {
+                l.p = ParaRef::new(l.p.story(), l.p.index() + delta);
+            }
+        }
+        for t in &mut self.tocs {
+            if let Some((i, _)) = &mut t.at && *i >= from {
+                *i += delta;
+            }
+        }
+    }
+}
+
+fn write_tree(doc: &mut Document, nodes: &[Node], media: &[&[u8]], blank: bool) -> Result<()> {
+    if !blank && let Some(path) = first_link(nodes) {
+        ensure_hyperlink_style(doc, path)?;
+    }
+    let mut w = Written { later: Vec::new(), tocs: Vec::new() };
+    write_nodes(doc, nodes, None, true, media, blank, &mut w)?;
+    apply_later(doc, &w.later, blank)?;
+    // G10 scans the finished body. Several TOCs after the same paragraph go in last first.
+    let mut i = 0;
+    while i < w.tocs.len() {
+        let mut j = i + 1;
+        while j < w.tocs.len() && w.tocs[j].at == w.tocs[i].at && w.tocs[i].at.is_some_and(|(_, after)| after) {
+            j += 1;
+        }
+        for k in (i..j).rev() {
+            let (index, after) = w.tocs[k].at.expect("placed");
+            let anchor = doc.paragraph(index).expect("placement paragraph").para_ref();
+            let before = doc.paragraph_count();
+            let place = if after { docx::Place::After(anchor) } else { docx::Place::Before(anchor) };
+            at(doc.insert_table_of_contents(place, w.tocs[k].spec), w.tocs[k].path)?;
+            w.shift(index + usize::from(after), doc.paragraph_count() - before);
+        }
+        i = j;
+    }
+    Ok(())
+}
+
+/// Keep one empty paragraph as the next insertion point (`anchor`). A paragraph consumes it, while a
+/// table goes before it and shifts it right by the paragraphs the table added. Cells are written last
+/// to first, so an earlier cell's paragraph index is not shifted by a later cell.
+fn write_nodes<'a>(doc: &mut Document, nodes: &'a [Node], mut anchor: Option<ParaRef>, top: bool, media: &[&[u8]], blank: bool, w: &mut Written<'a>) -> Result<()> {
+    let mut previous: Option<ParaRef> = None;
+    let mut waiting: Vec<usize> = Vec::new();
+    for node in nodes {
+        let path = match node {
+            Node::Toc(path, spec) => {
+                w.tocs.push(TocAt { path, spec, at: None });
+                waiting.push(w.tocs.len() - 1);
+                continue;
+            }
+            Node::Para { path, .. } | Node::Table { path, .. } => path,
+        };
+        let p = if let Some(p) = anchor.take() {
+            p
+        } else if let Some(prev) = previous {
+            let p = at(doc.insert_paragraph_with(docx::Place::After(prev), &docx::NewParagraph::default()), path)?;
+            w.shift(prev.index() + 1, 1);
+            p
+        } else {
+            ParaRef::new(docx::StoryIndex::MAIN, at(doc.append_paragraph(""), path)?)
+        };
+        match node {
+            Node::Para { path, style, new, items, .. } => {
+                fill(doc, p, path, style.as_deref(), new)?;
+                if let Some(items) = items {
+                    apply_items(doc, p, p.index(), items, media, blank, &mut w.later)?;
+                }
+                for t in waiting.drain(..) {
+                    w.tocs[t].at = Some((p.index(), false));
+                }
+                previous = Some(p);
+            }
+            Node::Table { path, spec, cells } => {
+                for t in waiting.drain(..) {
+                    let Some(prev) = previous else {
+                        return Err(error("UnsupportedInUnit", w.tocs[t].path, "a table of contents directly before a table needs a paragraph before it"));
+                    };
+                    w.tocs[t].at = Some((prev.index(), true));
+                }
+                let before = doc.paragraph_count();
+                let inserted = at(doc.insert_table(docx::Place::Before(p), spec), path)?;
+                let added = doc.paragraph_count() - before;
+                w.shift(p.index(), added);
+                for (r, c, children) in cells.iter().rev() {
+                    write_nodes(doc, children, Some(inserted.cells[*r][*c]), false, media, blank, w)?;
+                }
+                anchor = Some(ParaRef::new(p.story(), p.index() + (doc.paragraph_count() - before)));
+                previous = None;
+            }
+            Node::Toc(..) => unreachable!("continued above"),
+        }
+    }
+    // TOCs at the end of the body: before the empty paragraph a table left, else after the last one,
+    // where a second needs a paragraph of its own to keep plan order.
+    if !waiting.is_empty() {
+        let (index, after) = match (anchor, previous) {
+            (Some(p), _) => (p.index(), false),
+            (None, Some(prev)) if waiting.len() == 1 => (prev.index(), true),
+            (None, Some(prev)) => {
+                let p = at(doc.insert_paragraph_with(docx::Place::After(prev), &docx::NewParagraph::default()), w.tocs[waiting[0]].path)?;
+                w.shift(prev.index() + 1, 1);
+                (p.index(), false)
+            }
+            (None, None) => unreachable!("a body with a table has a paragraph"),
+        };
+        debug_assert!(top);
+        for t in waiting {
+            w.tocs[t].at = Some((index, after));
+        }
+    }
+    Ok(())
 }
 
 /// Bytes of the paragraph's text so far (what a `Match` range counts).
@@ -1214,4 +1437,62 @@ mod tests {
             assert!(ratio < 8.0, "{name}: 1000 took {small:?}, 4000 took {large:?} (ratio {ratio:.1})");
         }
     }
+
+    fn grid(cells: Vec<Vec<Value>>) -> Value {
+        let row: Vec<Value> = cells.into_iter().map(|blocks| json!({"span":1,"blocks":blocks})).collect();
+        json!({"kind":"table","columnWidths":vec![1000; row.len()],"rows":[{"header":false,"cantSplit":false,"cells":row}]})
+    }
+
+    /// M1 of PR #940: paragraphs in cells and after tables take main's list, link and bookmark paths,
+    /// and a later paragraph's index is not shifted by the cells written before it.
+    #[test]
+    fn table_bodies_carry_lists_and_items() {
+        let linked = |t: &str| json!({"kind":"paragraph","inlines":[text_run(t), {"kind":"hyperlink","anchor":"later","inlines":[text_run("there")]}]});
+        let target = json!({"kind":"paragraph","inlines":[{"kind":"bookmark","name":"later","inlines":[text_run("x")]}]});
+        let inner = grid(vec![vec![json!({"kind":"paragraph","inlines":[text_run("n")]})]]);
+        let blocks = json!([numbered("a"), grid(vec![vec![numbered("c0"), inner, linked("l0")], vec![linked("l1")], vec![numbered("c2")]]), target, numbered("z")]);
+        let text = bullet_plan("default-bullet-numbering", json!([[0, 1]]), blocks, None);
+        let xml = part(&build(None, &text).unwrap(), "word/document.xml");
+        assert_eq!(xml.matches("<w:numPr>").count(), 4, "{xml}");
+        // Each link sits in the paragraph that asked for it, though a nested table was inserted before it.
+        for t in ["l0", "l1"] {
+            let at = xml.find(&format!("<w:t>{t}</w:t>")).unwrap();
+            let end = at + xml[at..].find("</w:p>").unwrap();
+            assert!(xml[at..end].contains("w:anchor=\"later\"") && xml[at..end].contains("there"), "{t}: {xml}");
+        }
+        assert_eq!(xml.matches("w:anchor=\"later\"").count(), 2, "{xml}");
+        let after = &xml[xml.rfind("</w:tbl>").unwrap()..];
+        assert!(after.contains("<w:bookmarkStart") && after.contains("<w:numPr>"), "{xml}");
+    }
+
+    /// M1 of PR #940: TOC positions are counted from the paragraphs after them, so a body with a table
+    /// (and the cell paragraphs inside it) places them right.
+    #[test]
+    fn tocs_in_a_body_with_tables() {
+        let toc = |alias: &str| json!({"kind":"toc","alias":alias,"switches":{},"fill":"fromHeadings"});
+        let heading = json!({"kind":"paragraph","style":"Heading1","inlines":[text_run("H")]});
+        let table = || grid(vec![vec![json!({"kind":"paragraph","inlines":[text_run("c")]})]]);
+        let xml_of = |blocks: Value| part(&build(None, &plan(blocks)).unwrap(), "word/document.xml");
+        let at = |xml: &str, needle: &str| xml.find(needle).unwrap_or_else(|| panic!("{needle} in {xml}"));
+        // after a table, before the paragraph that follows it
+        let xml = xml_of(json!([heading, table(), toc("A"), heading]));
+        assert!(at(&xml, "</w:tbl>") < at(&xml, "<w:alias w:val=\"A\"/>") && at(&xml, "<w:alias w:val=\"A\"/>") < xml.rfind("Heading1").unwrap(), "{xml}");
+        // trailing after a table
+        let xml = xml_of(json!([heading, table(), toc("A")]));
+        assert!(at(&xml, "</w:tbl>") < at(&xml, "<w:alias"), "{xml}");
+        // right before a table, after a paragraph; two keep their order
+        let xml = xml_of(json!([heading, toc("A"), toc("B"), table()]));
+        assert!(at(&xml, "Heading1") < at(&xml, "<w:alias w:val=\"A\"/>") && at(&xml, "<w:alias w:val=\"A\"/>") < at(&xml, "<w:alias w:val=\"B\"/>")
+            && at(&xml, "<w:alias w:val=\"B\"/>") < at(&xml, "<w:tbl>"), "{xml}");
+        // several at the end after a paragraph keep their order as well
+        let xml = xml_of(json!([table(), heading, toc("A"), toc("B")]));
+        assert!(at(&xml, "<w:alias w:val=\"A\"/>") < at(&xml, "<w:alias w:val=\"B\"/>") && at(&xml, "</w:tbl>") < at(&xml, "<w:alias w:val=\"A\"/>"), "{xml}");
+        // nothing to place a TOC against
+        for (blocks, path) in [(json!([toc("A"), table()]), "/sections/0/blocks/0"), (json!([table(), toc("A"), table()]), "/sections/0/blocks/1"),
+            (json!([grid(vec![vec![toc("A")]])]), "/sections/0/blocks/0/rows/0/cells/0/blocks/0")] {
+            let e = build(None, &plan(blocks)).unwrap_err();
+            assert_eq!((e.code, e.path.as_str()), ("UnsupportedInUnit", path));
+        }
+    }
+
 }
