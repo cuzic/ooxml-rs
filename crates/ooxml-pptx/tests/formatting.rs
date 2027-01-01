@@ -165,6 +165,14 @@ fn auto_number_font_and_size() {
         size: Some(ooxml_pptx::BulletSize::Percent(DmlPercent::Thousandths(pct))),
     };
     let mut pres = open();
+    // A plain numbered bullet first: adding the face and size to it is a change, not a match.
+    let plain = BulletSpec::AutoNumber {
+        scheme: ooxml_schema::dml::TextAutoNumberSchemeValues::ArabicPeriod,
+        start_at: 1,
+        font: None,
+        size: None,
+    };
+    edit(&mut pres, |body| body.paragraph_mut(0)?.bullet(plain)).unwrap();
     edit(&mut pres, |body| body.paragraph_mut(0)?.bullet(numbered(100_000))).unwrap();
     let after = pres.to_bytes().unwrap();
     let xml = String::from_utf8(Package::from_bytes(after.clone()).unwrap().read_part(PART).unwrap()).unwrap();

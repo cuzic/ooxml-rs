@@ -108,7 +108,7 @@ test('harness known differences: shadow scale and skew, table border join, empty
   // src/gen-objects.ts:676, src/gen-xml.ts:1160: no p:txBody for a shape without text.
   const rule = knownDifferences.find(r => r.id === 'empty-text-body');
   const blank = { align: null, level: null, marL: null, marR: null, indent: null, rtl: null, spaceBefore: null,
-    spaceAfter: null, lineSpacing: null, tabs: null, bullet: null, runs: [], endPara: { sz: 1800 } };
+    spaceAfter: null, lineSpacing: null, tabs: null, bullet: null, runs: [], endPara: null };
   const none = { bodyPr: null, listStyle: null, paragraphs: [] };
   const body = (paragraphs = [blank], bodyPr = rule.bodyPr) => ({ bodyPr, listStyle: null, paragraphs });
   assert.deepEqual(differs(slide(none), slide(body())), []);
@@ -117,12 +117,15 @@ test('harness known differences: shadow scale and skew, table border join, empty
   assert.deepEqual(differs(slide(none), slide(body([{ ...blank, runs: [{ text: 'a' }] }]))),
     ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
   assert.deepEqual(differs(slide(none), slide(body([blank, blank]))), ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
-  assert.deepEqual(differs(slide(none), slide(body([{ ...blank, bullet: { type: 'none' } }]))),
-    ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
+  for (const field of [{ bullet: { type: 'none' } }, { endPara: { sz: 4800 } }]) {
+    assert.deepEqual(differs(slide(none), slide(body([{ ...blank, ...field }]))), ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
+  }
+  assert.deepEqual(differs(slide(none), slide({ ...body(), listStyle: [] })), ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.listStyle', 'slides.*.shapes.*.paragraphs']);
   assert.deepEqual(differs(slide(none), slide(body([blank], { ...rule.bodyPr, autofit: { mode: 'shape' } }))),
     ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
-  // Upstream with a body is compared as before.
+  // Upstream with a body is compared as before, also against ours' empty body.
   assert.deepEqual(differs(slide(body()), slide(none)), ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
+  assert.deepEqual(differs(slide(body([{ ...blank, runs: [{ text: 'a' }] }])), slide(body())), ['slides.*.shapes.*.paragraphs.*.runs']);
 });
 
 // Review M1 (PR #950 round 1): hand-edited upstream output must show up in the
@@ -143,6 +146,7 @@ test('dump.py sees slide-number run formatting, border fills, line ends, underli
   s.addText('n', { x: 1, y: 5, w: 3, h: 1, bullet: { type: 'number' } });
   const png = 'image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   s.addImage({ data: png, x: 4, y: 1, w: 1, h: 1, transparency: 50, shadow: { type: 'outer' } });
+  s.addShape('rect', { x: 5, y: 5, w: 1, h: 1, objectName: 'Rect' });
   const original = await pres.write({ outputType: 'nodebuffer' });
   const dir = mkdtempSync(join(tmpdir(), 'pptxgenjs-dump-'));
   const dumpOf = async edit => {
@@ -182,6 +186,11 @@ test('dump.py sees slide-number run formatting, border fills, line ends, underli
     assert.deepEqual(await changed(xml => xml.replace('<a:alphaModFix amt="50000"/>', '<a:alphaModFix amt="40000"/>')), ['slides.*.shapes.*.alphaMod']);
     assert.deepEqual(await changed(xml => xml.replace(/<a:outerShdw sx="100000" sy="100000" kx="0" ky="0"/, '<a:outerShdw sx="50000" sy="100000" kx="0" ky="600000"')),
       ['slides.*.shapes.*.shadow.sx', 'slides.*.shapes.*.shadow.ky']);
+    // src/gen-objects.ts:676, src/gen-xml.ts:1160: ours' empty body on a shape without text is known; text in it is not.
+    const body = inner => xml => xml.replace(/(name="Rect"[\s\S]*?<\/p:spPr>)<\/p:sp>/, `$1<p:txBody><a:bodyPr/><a:lstStyle/>${inner}</p:txBody></p:sp>`);
+    assert.deepEqual(await changed(body('<a:p/>')), []);
+    assert.deepEqual(await changed(body('<a:p><a:r><a:t>x</a:t></a:r></a:p>')), ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
+    assert.deepEqual(await changed(body('<a:p><a:pPr algn="ctr"/></a:p>')), ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

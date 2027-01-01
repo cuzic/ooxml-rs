@@ -1,5 +1,5 @@
 {
-  "about": "ADR-0037 § Conformance \"Semantic comparison\": fields excluded from the comparison of the two dumps, each with its reason and the PptxGenJS 4.0.1 source it comes from (tag v4.0.1, commit 3c9ec1b6). A new entry needs review like code and an owner decision (ADR-0037 note of 2026-12-28). `path` uses the dump's keys with `*` for list positions; a list of paths applies one decision to each. Rules: `ignore` skips the field; `equivalent` accepts the upstream value `upstream` against our `ours`; `ignore-when-upstream-matches` skips the field when the upstream value matches `pattern`; `ignore-when-svg` skips the field of a picture that carries an svgBlip on both sides; `run-format-in-list-style` accepts upstream's level-1 `defRPr` of a slide number's list style when ours has no list style and every field in `fields` of the defRPr equals the same field of ours' field runs (the defRPr values are compared as the field runs' own); `empty-text-body` drops ours' text body from a shape for which upstream writes none, when ours' body is `bodyPr` as listed, no list style and one paragraph without runs or other fields (the paragraph's `endPara` aside); `not-dumped` documents a difference outside what dump.py reads.",
+  "about": "ADR-0037 § Conformance \"Semantic comparison\": fields excluded from the comparison of the two dumps, each with its reason and the PptxGenJS 4.0.1 source it comes from (tag v4.0.1, commit 3c9ec1b6). A new entry needs review like code and an owner decision (ADR-0037 note of 2026-12-28). `path` uses the dump's keys with `*` for list positions; a list of paths applies one decision to each. Rules: `ignore` skips the field; `equivalent` accepts the upstream value `upstream` against our `ours`; `ignore-when-upstream-matches` skips the field when the upstream value matches `pattern`; `ignore-when-svg` skips the field of a picture that carries an svgBlip on both sides; `run-format-in-list-style` accepts upstream's level-1 `defRPr` of a slide number's list style when ours has no list style and every field in `fields` of the defRPr equals the same field of ours' field runs (the defRPr values are compared as the field runs' own); `empty-text-body` drops ours' text body from a shape for which upstream writes none, when ours' body is `bodyPr` as listed, no list style and one paragraph without runs or other fields; `not-dumped` documents a difference outside what dump.py reads.",
   "entries": [
     {
       "id": "cnvpr-id",
@@ -152,8 +152,8 @@
       "id": "empty-text-body",
       "path": "slides.*.shapes.*.paragraphs",
       "rule": "empty-text-body",
-      "bodyPr": null,
-      "reason": "addShape without text: upstream writes no p:txBody, ours writes a body with one empty paragraph. An empty paragraph draws nothing, and the listed bodyPr has no autofit that could resize the shape. Text, a paragraph field or another bodyPr still fails.",
+      "bodyPr": {"anchor": null, "anchorCtr": null, "insets": {"l": null, "t": null, "r": null, "b": null}, "wrap": null, "vert": null, "autofit": null},
+      "reason": "addShape without text: upstream writes no p:txBody, ours writes `<a:bodyPr/><a:lstStyle/><a:p/>`. An empty paragraph draws nothing, and the empty bodyPr sets no autofit that could resize the shape. Text, a paragraph field or another bodyPr still fails.",
       "source": ["src/gen-objects.ts:676", "src/gen-xml.ts:1160"]
     }
   ]

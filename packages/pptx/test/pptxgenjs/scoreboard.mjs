@@ -74,15 +74,16 @@ export function liftListStyle(up, ours, fields) {
 
 // `empty-text-body`: upstream writes no p:txBody for a shape without text
 // (src/gen-objects.ts:676, src/gen-xml.ts:1160); ours writes a body with one
-// empty paragraph. When upstream has no body and ours' body is exactly that
-// (the listed `bodyPr` and no list style, one paragraph with no runs and no
-// other field but `endPara`), ours' body is dropped before comparing.
+// empty paragraph (`<a:bodyPr/><a:lstStyle/><a:p/>`). When upstream has no
+// body and ours' body is exactly that (the listed `bodyPr`, no list style, one
+// paragraph with no runs and every other field null), ours' body is dropped
+// before comparing.
 // Otherwise the shape is unchanged and every field is compared.
 export function dropEmptyTextBody(up, ours, bodyPr) {
   if (up.bodyPr !== null || up.listStyle !== null || up.paragraphs?.length !== 0) return ours;
   if (ours.listStyle !== null || ours.paragraphs?.length !== 1) return ours;
   if (JSON.stringify(ours.bodyPr) !== JSON.stringify(bodyPr)) return ours;
-  const { runs, endPara, ...rest } = ours.paragraphs[0];
+  const { runs, ...rest } = ours.paragraphs[0];
   if (runs.length || Object.values(rest).some(v => v !== null)) return ours;
   return { ...ours, bodyPr: null, paragraphs: [] };
 }
