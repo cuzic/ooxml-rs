@@ -93,8 +93,6 @@ function shadingOption(input, api, contract, prefix) {
 }
 
 // src/file/paragraph/run/properties.ts:299-398 (the order and conditions below follow the constructor at 288)
-const PAGE_NUMBER_FIELDS = ['CURRENT', 'TOTAL_PAGES', 'TOTAL_PAGES_IN_SECTION', 'SECTION'];
-
 function runProperties(o, api) {
   const rPr = {};
   if (o.font) {
@@ -232,6 +230,9 @@ export function imageRun(input) {
   return { kind: 'runs', inlines: [image] };
 }
 
+const isPage = i => i.kind === 'field' && ['page', 'numPages', 'sectionPages'].includes(i.field);
+const PAGE_FIELDS = new Map([['CURRENT', 'page'], ['TOTAL_PAGES', 'numPages'], ['TOTAL_PAGES_IN_SECTION', 'sectionPages']]);
+
 export function textRun(input) {
   const api = 'TextRun';
   const o = typeof input === 'string' ? { text: input } : options(api, input);
@@ -253,9 +254,11 @@ export function textRun(input) {
     check(Array.isArray(o.children), api, 'children', o.children);
     for (const [i, child] of o.children.entries()) {
       if (typeof child === 'string') {
-        // M2: run.ts:129-139 (PageNumber) and 141-154 (pageNumberFieldOf) turn these into fields; until du9 they are refused
-        if (PAGE_NUMBER_FIELDS.includes(child)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children[' + i + ']', child);
-        if (child !== '') inlines.push(run(child));
+        // run.ts:129-154 and 206-247: only `children` recognize these strings; the field takes the run's rPr
+        const field = PAGE_FIELDS.get(child);
+        if (child === 'SECTION') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children[' + i + ']', child);
+        if (field) inlines.push({ kind: 'field', field, ...(Object.keys(rPr).length ? { rPr } : {}) });
+        else if (child !== '') inlines.push(run(child));
       } else if (records.get(child)?.kind === 'tab') {
         inlines.push({ kind: 'tab' });
       } else {
@@ -324,6 +327,7 @@ export function hyperlink(input, api) {
   return { kind: 'runs', inlines: [{ kind: 'hyperlink', ...target, inlines: hyperlinkRun(o.children, api) }] };
 }
 
+const holdsLater = inlines => inlines.some(i => i.kind === 'hyperlink' || (i.kind === 'field' && !isPage(i)) || (i.kind === 'bookmark' && holdsLater(i.inlines)));
 const holdsLink = inlines => inlines.some(i => i.kind === 'hyperlink' || (i.kind === 'bookmark' && holdsLink(i.inlines)));
 
 // links/bookmark.ts:60-72 (`id` is the bookmark's name, `children` are written between its start and end)
@@ -434,13 +438,19 @@ export function paragraph(input) {
     check(typeof o.text === 'string', api, 'text', o.text);
     inlines.push({ kind: 'run', text: o.text });
   }
+  let page = -1;
   if (o.children) {
     check(Array.isArray(o.children), api, 'children', o.children);
     for (const [i, child] of o.children.entries()) {
       const rec = records.get(child);
       if (rec?.kind !== 'runs') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children[' + i + ']', child);
+      if (page < 0 && rec.inlines.some(isPage)) page = i;
       inlines.push(...rec.inlines);
     }
+  }
+  // A page field is written from an anchor run by run index, so a link, PageReference or SequentialIdentifier (added later) cannot share its paragraph.
+  if (inlines.some(isPage) && inlines.some(i => i.kind === 'hyperlink' || (i.kind === 'field' && !isPage(i)) || (i.kind === 'bookmark' && holdsLater(i.inlines)))) {
+    throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children[' + page + ']', o.children[page]);
   }
   return { kind: 'paragraph', ...(list ? { list } : {}), ...(style ? { style } : {}), ...(Object.keys(pPr).length ? { pPr } : {}), inlines };
 }
@@ -449,46 +459,216 @@ export function paragraph(input) {
 const MARGIN_DEFAULTS = { top: 1440, right: 1440, bottom: 1440, left: 1440, header: 708, footer: 708, gutter: 0 };
 const SIGNED_MARGINS = ['top', 'bottom'];
 
-function sectionProperties(input, api) {
+// src/file/document/body/section-properties/properties/column.ts:63-75
+export function column(input) {
+  const c = options('Column', input);
+  const value = { width: twips(c.width, 'Column', 'width') };
+  if (c.space !== undefined) value.space = twips(c.space, 'Column', 'space');
+  return { kind: 'column', value };
+}
+
+// src/util/values.ts:99-104
+const decimal = (v, api, key) => Math.floor(check(Number.isFinite(v), api, key, v));
+
+// Upstream writes these, the plan cannot: refused when the option is built (m1 of PR #937), not at Packer time.
+const unsupported = (ok, api, key, value) => { if (!ok) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, key, value); };
+
+// src/file/document/body/section-properties/properties/columns.ts:78-88
+function columns(input, api, prefix) {
+  const c = options(api, input, 'section.properties.column', prefix);
+  const result = {};
+  if (c.space !== undefined) result.space = twips(c.space, api, prefix + 'space');
+  for (const k of ['separate', 'equalWidth']) if (c[k] !== undefined) result[k] = bool(c[k], api, prefix + k);
+  let children = [];
+  if (c.children !== undefined) {
+    check(Array.isArray(c.children), api, prefix + 'children', c.children);
+    children = Array.from(c.children, (child, i) => {
+      const rec = records.get(child);
+      if (rec?.kind !== 'column') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, prefix + 'children[' + i + ']', child);
+      return rec.value;
+    });
+    if (!c.equalWidth) result.children = children;
+  }
+  result.count = c.count === undefined ? (result.children?.length || 1) : decimal(c.count, api, prefix + 'count');
+  unsupported(result.count >= 1 && result.count <= 65535, api, prefix + 'count', c.count);
+  // plan: unequal columns carry exactly one width each (up to 45); equal columns none
+  const equal = result.equalWidth ?? children.length === 0;
+  const expected = equal ? 0 : result.count;
+  unsupported((result.children?.length ?? 0) === expected && expected <= 45, api, prefix + 'children', c.children);
+  return result;
+}
+
+function sectionProperties(input, api, root) {
   // Upstream defaults apply to `undefined` only (destructuring), so `null` is refused as an object.
   const orEmpty = x => (x === undefined ? {} : x);
-  const p = options(api, orEmpty(input), 'section.properties', 'sections[0].properties.');
-  const page = options(api, orEmpty(p.page), 'section.properties.page', 'sections[0].properties.page.');
-  const size = options(api, orEmpty(page.size), 'section.properties.page.size', 'sections[0].properties.page.size.');
-  const m = options(api, orEmpty(page.margin), 'section.properties.page.margin', 'sections[0].properties.page.margin.');
+  const p = options(api, orEmpty(input), 'section.properties', root + 'properties.');
+  const page = options(api, orEmpty(p.page), 'section.properties.page', root + 'properties.page.');
+  const size = options(api, orEmpty(page.size), 'section.properties.page.size', root + 'properties.page.size.');
+  const m = options(api, orEmpty(page.margin), 'section.properties.page.margin', root + 'properties.page.margin.');
   // section-properties.ts:187-198 (default A4); page-size.ts:122-133 (createPageSize: LANDSCAPE swaps width and height, 128-129)
-  const w = twips(size.width === undefined ? 11906 : size.width, api, 'sections[0].properties.page.size.width');
-  const h = twips(size.height === undefined ? 16838 : size.height, api, 'sections[0].properties.page.size.height');
+  const w = twips(size.width === undefined ? 11906 : size.width, api, root + 'properties.page.size.width');
+  const h = twips(size.height === undefined ? 16838 : size.height, api, root + 'properties.page.size.height');
   // m4: a null orientation is not LANDSCAPE upstream (it skips the default, page-size.ts:128), so it is portrait here
-  const orient = size.orientation == null ? 'portrait' : enumValue('PageOrientation', size.orientation, api, 'sections[0].properties.page.size.orientation');
+  const orient = size.orientation == null ? 'portrait' : enumValue('PageOrientation', size.orientation, api, root + 'properties.page.size.orientation');
   const landscape = orient === 'landscape';
   // page-margin.ts:70-90 (createPageMargin: top and bottom are signed)
   const margin = {};
   for (const k of Object.keys(MARGIN_DEFAULTS)) {
-    margin[k] = twips(m[k] === undefined ? MARGIN_DEFAULTS[k] : m[k], api, 'sections[0].properties.page.margin.' + k, SIGNED_MARGINS.includes(k));
+    margin[k] = twips(m[k] === undefined ? MARGIN_DEFAULTS[k] : m[k], api, root + 'properties.page.margin.' + k, SIGNED_MARGINS.includes(k));
   }
   const section = { page: { w: landscape ? h : w, h: landscape ? w : h, orient, margin } };
   // section-properties.ts:309-311 (type, truthy), 334-336 (titlePage, defined)
-  if (p.type) section.type = enumValue('SectionType', p.type, api, 'sections[0].properties.type');
-  if (p.titlePage !== undefined) section.titlePage = bool(p.titlePage, api, 'sections[0].properties.titlePage');
+  if (p.type) section.type = enumValue('SectionType', p.type, api, root + 'properties.type');
+  if (p.titlePage !== undefined) section.titlePage = bool(p.titlePage, api, root + 'properties.titlePage');
+  // section-properties.ts:324-327 and properties/page-number.ts:95-100
+  if (page.pageNumbers !== undefined) {
+    const key = root + 'properties.page.pageNumbers.';
+    const n = options(api, page.pageNumbers, 'section.properties.page.pageNumbers', key);
+    section.pageNumbers = {};
+    if (n.start !== undefined) {
+      section.pageNumbers.start = decimal(n.start, api, key + 'start');
+      unsupported(section.pageNumbers.start >= 0 && section.pageNumbers.start <= 4294967295, api, key + 'start', n.start);
+    }
+    // the one mapping of number formats is LevelFormat's (its values are the same set)
+    if (n.formatType !== undefined) section.pageNumbers.fmt = enumValue('LevelFormat', n.formatType, api, key + 'formatType');
+  }
+  if (p.column !== undefined) section.columns = columns(p.column, api, root + 'properties.column.');
   return section;
 }
 
+// src/file/footnotes/footnote/run/reference-run.ts:117-125 (FootnoteReferenceRun) and
+// src/file/endnotes/endnote/run/reference-run.ts:48-56 (EndnoteReferenceRun): a number is the note's id, an object is a
+// note the run brings with it (`NoteContent`), which ooxml-docx cannot write (refused, not dropped).
+// Ids 0 and -1 are the separators; the id is a w:id (ST_DecimalNumber, here 32-bit).
+const MAX_NOTE_ID = 2_147_483_647;
+function noteId(id, api, key) {
+  if (id !== null && typeof id === 'object') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, key, id);
+  check(Number.isInteger(id) && id >= 1 && id <= MAX_NOTE_ID, api, key, id);
+  return id;
+}
+export const noteReferenceRun = (id, endnote) => {
+  const api = endnote ? 'EndnoteReferenceRun' : 'FootnoteReferenceRun';
+  return { kind: 'runs', inlines: [{ kind: endnote ? 'endnoteRef' : 'footnoteRef', key: String(noteId(id, api, 'id')) }] };
+};
+
+const NOTE_REFS = { footnoteRef: 'footnotes', endnoteRef: 'endnotes' };
+const holdsRef = inlines => inlines.some(n => n.kind in NOTE_REFS || (n.kind === 'bookmark' && holdsRef(n.inlines)));
+
+// src/file/file.ts:340-352: `for (const key in options.footnotes)` makes a note of `parseFloat(key)` with the
+// supplied children (src/file/footnotes/footnotes.ts:135-141). The mark precedes the first paragraph's text
+// (src/file/footnotes/footnote/note-paragraph.ts:34-37,51-56).
+// Written in key order (the order of for...in), whether referenced or not.
+function notes(input, api, name) {
+  const out = new Map();
+  if (input === undefined) return out;
+  const o = input;
+  check(o && typeof o === 'object' && !Array.isArray(o), api, name, input);
+  const proto = Object.getPrototypeOf(o);
+  check(proto === Object.prototype || proto === null, api, name, input);
+  for (const key of Object.keys(o)) {
+    const at = name + '.' + key;
+    const id = parseFloat(key);
+    check(Number.isInteger(id) && id >= 1 && id <= MAX_NOTE_ID, api, at, key);
+    const normalized = String(id);
+    check(!out.has(normalized), api, at, key); // "1" and "01" are the same w:id
+    const value = o[key];
+    const content = options(api, value, 'Document.' + name, at + '.');
+    check(Array.isArray(content.children), api, at + '.children', content.children);
+    // An empty note has no paragraph to hold the number; ooxml-docx refuses it too.
+    if (content.children.length === 0) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, at + '.children', content.children);
+    const blocks = Array.from(content.children, (child, i) => {
+      const rec = records.get(child);
+      if (rec?.kind !== 'paragraph') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, at + '.children[' + i + ']', child);
+      // Word has no note inside a note.
+      if (holdsRef(rec.inlines)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, at + '.children[' + i + ']', child);
+      return rec;
+    });
+    out.set(normalized, { at, value, blocks });
+  }
+  return out;
+}
+
+// A reference needs its note (upstream writes a dangling w:id; Word then drops the run), and ooxml-docx writes a note
+// with its one reference, so a note is referenced once and a note nobody references is refused. A reference may sit
+// in a table cell or a bookmark of any section (a header or footer takes none: `plainBlock`).
+function checkReferences(sections, noteLists, api) {
+  const used = { footnotes: new Set(), endnotes: new Set() };
+  const visit = (blocks, option) => blocks.forEach((b, i) => {
+    const here = option(i);
+    if (b.kind === 'table') return b.rows.forEach(r => r.cells.forEach(c => visit(c.blocks, () => here)));
+    if (b.kind !== 'paragraph') return;
+    const walk = inlines => {
+      for (const n of inlines) {
+        if (n.kind === 'bookmark') { walk(n.inlines); continue; }
+        const name = NOTE_REFS[n.kind];
+        if (!name) continue;
+        if (!noteLists[name].has(n.key)) throw new DocxJSCompatError('UNKNOWN_FOOTNOTE', api, here, Number(n.key));
+        if (used[name].has(n.key)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, here, Number(n.key));
+        used[name].add(n.key);
+      }
+    };
+    walk(b.inlines);
+  });
+  sections.forEach((s, n) => visit(s.blocks, i => 'sections[' + n + '].children[' + i + ']'));
+  const checkedNotes = name => Array.from(noteLists[name], ([key, { at, value, blocks }]) => {
+    if (!used[name].has(key)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, at, value);
+    return { key, blocks };
+  });
+  return { footnotes: checkedNotes('footnotes'), endnotes: checkedNotes('endnotes') };
+}
+
 const text = (val, api, key) => (val === undefined ? undefined : check(typeof val === 'string', api, key, val));
+
+// A header or footer holds paragraphs and tables of runs, tabs, breaks, images and page fields
+// (known difference: no list, TOC, link, bookmark, pageRef or seq).
+const plainBlock = b => b.kind === 'table' ? b.rows.every(r => r.cells.every(c => c.blocks.every(plainBlock)))
+  : b.kind === 'paragraph' && !b.list && b.inlines.every(x => ['run', 'tab', 'breaks', 'image'].includes(x.kind) || isPage(x));
+
+function storyBlocks(children, api, key) {
+  check(Array.isArray(children), api, key, children);
+  return Array.from(children, (child, i) => {
+    const rec = records.get(child);
+    if (!rec || !plainBlock(rec)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, key + '[' + i + ']', child);
+    return rec;
+  });
+}
+
+// src/file/header.ts:42-73
+export function story(input, api) {
+  return { kind: api, blocks: storyBlocks(options(api, input).children, api, 'children') };
+}
 
 export function document(input) {
   const api = 'Document';
   const o = options(api, input);
   check(Array.isArray(o.sections), api, 'sections', o.sections);
-  // du1: one section per plan.
-  if (o.sections.length !== 1) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'sections', o.sections);
-  const s = options(api, o.sections[0], 'section', 'sections[0].');
-  check(Array.isArray(s.children), api, 'sections[0].children', s.children);
-  const blocks = Array.from(s.children, (child, i) => {
-    const rec = records.get(child);
-    if (!['paragraph', 'toc', 'table'].includes(rec?.kind)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'sections[0].children[' + i + ']', child);
-    return rec;
+  if (!o.sections.length) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'sections', o.sections);
+  // src/file/file.ts:376-423
+  const sections = Array.from(o.sections, (input, n) => {
+    const root = 'sections[' + n + '].';
+    const s = options(api, input, 'section', root);
+    check(Array.isArray(s.children), api, root + 'children', s.children);
+    const blocks = Array.from(s.children, (child, i) => {
+      const rec = records.get(child);
+      if (!['paragraph', 'toc', 'table'].includes(rec?.kind)) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, root + 'children[' + i + ']', child);
+      return rec;
+    });
+    const section = { ...sectionProperties(s.properties, api, root), blocks };
+    for (const [name, kind] of [['headers', 'Header'], ['footers', 'Footer']]) {
+      if (s[name] === undefined) continue;
+      const prefix = root + name + '.';
+      const stories = options(api, s[name], 'section.' + name, prefix);
+      section[name] = {};
+      for (const [key, child] of Object.entries(stories)) {
+        const rec = records.get(child);
+        if (rec?.kind !== kind) throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, prefix + key, child);
+        section[name][key] = { blocks: rec.blocks };
+      }
+    }
+    return section;
   });
+  // src/file/file.ts:277 (`? true : false`: any truthy value is on, null is off)
+  const evenAndOddHeaders = o.evenAndOddHeaderAndFooters === undefined ? undefined : Boolean(o.evenAndOddHeaderAndFooters);
   // src/file/file.ts:279 (`features.updateFields`; settings.ts:353 also writes `false`, which is left out here: settings stay as they are)
   let updateFields = false;
   if (o.features !== undefined) {
@@ -503,9 +683,14 @@ export function document(input) {
     if (v !== '') props[k] = v;
   }
   for (const k of ['title', 'subject', 'keywords', 'description']) if (o[k] != null) { const v = text(o[k], api, k); if (v !== '') props[k] = v; }
-  if (copiesTables(blocks)) countBreaks(blocks);
-  const lists = resolveLists(o.numbering, blocks, { paragraph: paragraphProperties, run: runProperties });
-  return { props, lists, updateFields, ...(o.styles === undefined ? {} : { styles: normalizeStyles(o.styles) }), section: { ...sectionProperties(s.properties, api), blocks } };
+  const noteLists = { footnotes: notes(o.footnotes, api, 'footnotes'), endnotes: notes(o.endnotes, api, 'endnotes') };
+  const { footnotes, endnotes } = checkReferences(sections, noteLists, api);
+  const bodies = sections.map(s => s.blocks);
+  if (copiesTables(bodies.flat())) countBreaks(bodies.flat());
+  // A note's paragraphs take lists like a body's; its blocks are resolved in place, named by the note's option path.
+  const noted = [['footnotes', footnotes], ['endnotes', endnotes]].flatMap(([name, list]) => list.map(n => [name + '.' + n.key + '.children', n.blocks]));
+  const lists = resolveLists(o.numbering, [...bodies, ...noted.map(([, blocks]) => blocks)], { paragraph: paragraphProperties, run: runProperties }, [...bodies.map(() => undefined), ...noted.map(([prefix]) => prefix)]);
+  return { props, lists, updateFields, evenAndOddHeaders, footnotes, endnotes, ...(o.styles === undefined ? {} : { styles: normalizeStyles(o.styles) }), sections };
 }
 
 // Lower bound on serialized bytes before resolveBlocks allocates repeated subtrees.
@@ -577,14 +762,29 @@ const expand = inlines => inlines.flatMap(i => i.kind === 'breaks' ? Array.from(
 
 // The document plan (plan.schema.json). `created` is `YYYY-MM-DDTHH:MM:SSZ`, supplied by the Packer.
 export function toPlan(doc, created, base = null) {
-  const { props, updateFields, section, styles, lists } = recordOf(doc, 'Document');
+  const { props, updateFields, evenAndOddHeaders, sections, styles, lists, footnotes, endnotes } = recordOf(doc, 'Document');
+  const noted = [...footnotes, ...endnotes].flatMap(n => n.blocks);
+  const storiesOf = s => [s.headers, s.footers].flatMap(group => Object.values(group ?? {}));
   // m2: a copy, so changing the returned plan never changes the record behind the next toPlan
-  countBreaks(section.blocks);
-  const { w, margin } = section.page;
-  const { media, lengths } = mediaOf(section.blocks);
-  const blocks = resolveBlocks(section.blocks, w - margin.left - margin.right - margin.gutter, base, media);
-  return structuredClone({ version: 1, base, created, props, ...lists, ...(lengths.length ? { media: lengths } : {}), ...(updateFields ? { settings: { updateFields } } : {}), ...(styles && { styles }), sections: [{ ...section, blocks }] });
+  countBreaks([...sections.flatMap(s => [...s.blocks, ...storiesOf(s).flatMap(x => x.blocks)]), ...noted]);
+  const { media, lengths } = mediaOf([...allBlocks(sections), ...noted]);
+  const settings = { ...(updateFields ? { updateFields } : {}), ...(evenAndOddHeaders === undefined ? {} : { evenAndOddHeaders }) };
+  const planned = sections.map(section => {
+    const { w, margin } = section.page;
+    const available = w - margin.left - margin.right - margin.gutter;
+    const out = { ...section, blocks: resolveBlocks(section.blocks, available, base, media) };
+    for (const name of ['headers', 'footers']) {
+      if (!section[name]) continue;
+      out[name] = Object.fromEntries(Object.entries(section[name]).map(([key, story]) => [key, { blocks: resolveBlocks(story.blocks, available, null, media) }]));
+    }
+    return out;
+  });
+  const noteList = list => list.map(n => ({ key: n.key, blocks: resolveBlocks(n.blocks, 0, null, media) }));
+  return structuredClone({ version: 1, base, created, props, ...lists, ...(footnotes.length ? { footnotes: noteList(footnotes) } : {}), ...(endnotes.length ? { endnotes: noteList(endnotes) } : {}), ...(lengths.length ? { media: lengths } : {}), ...(Object.keys(settings).length ? { settings } : {}), ...(styles && { styles }), sections: planned });
 }
+
+// Body blocks, then the blocks of the headers and footers, of every section.
+const allBlocks = sections => sections.flatMap(s => [...s.blocks, ...[s.headers, s.footers].flatMap(g => Object.values(g ?? {})).flatMap(x => x.blocks)]);
 
 // An image's bytes by index, in plan order (bookmarks hold inlines, tables hold cells); one ImageRun used twice is one entry.
 function mediaOf(blocks) {
@@ -611,8 +811,8 @@ const MAX_MEDIA_TOTAL = 64 * 1024 * 1024; // plan.rs MAX_MEDIA_BYTES
 
 // The media bytes `toPlan` lists, back to back (one buffer crosses into Wasm).
 export function toMedia(doc) {
-  const { section } = recordOf(doc, 'Document');
-  const parts = [...mediaOf(section.blocks).media.keys()];
+  const { sections, footnotes, endnotes } = recordOf(doc, 'Document');
+  const parts = [...mediaOf([...allBlocks(sections), ...[...footnotes, ...endnotes].flatMap(n => n.blocks)]).media.keys()];
   const total = parts.reduce((n, p) => n + p.length, 0);
   // Over the limit, copy nothing: Rust refuses the listed lengths first (PlanTooLarge).
   if (total > MAX_MEDIA_TOTAL) return new Uint8Array(0);

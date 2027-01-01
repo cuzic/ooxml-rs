@@ -129,7 +129,8 @@ test('Wasm writes readable decks through all Node paths', async t => {
       slides: [
         { hidden: false, background: null, slideNumber: null, notes: 'Speaker notes', shapes: [
           { rect: [914400, 1828800, 2743200, 914400], text: 'Heading', fill: 'ABCDEF',
-            paragraphs: [[['Heading', 24, '123456', true]]] },
+            // src/gen-xml.ts:930-935: no bullet writes marL/indent 0 and buNone.
+            paragraphs: [[['Heading', 24, '123456', true]]], paraProps: [{ bullet: 'none', marL: 0, indent: 0 }] },
           { rect: [1828800, 3657600, 4572000, 1828800], text: '', fill: 'AABBCC', line: ['112233', 2] },
           { rect: [914400, 914400, 1828800, 1828800], text: '', fill: 'AABBCC', line: ['112233', 1],
             rot: 2700000, flipH: true, adj: [['adj', 'val 25000']],
@@ -138,9 +139,10 @@ test('Wasm writes readable decks through all Node paths', async t => {
         ] },
         { hidden: true, background: null, slideNumber: null, notes: null, shapes: [
           { rect: [0, 914400, 6096000, 2743200], text: 'First\nSecond', fill: 'ABCDEF',
-            paragraphs: [[['First', 24, '123456', true]], [['Second', 18, '654321', true]]] },
+            paragraphs: [[['First', 24, '123456', true]], [['Second', 18, '654321', true]]],
+            paraProps: [{ bullet: 'none', marL: 0, indent: 0 }, { bullet: 'none', marL: 0, indent: 0 }] },
           { rect: [0, 3657600, 2743200, 914400], text: 'Shadowed', fill: 'ABCDEF', flipV: true,
-            paragraphs: [[['Shadowed', 24, '123456', true]]],
+            paragraphs: [[['Shadowed', 24, '123456', true]]], paraProps: [{ bullet: 'none', marL: 0, indent: 0 }],
             shadow: { type: 'inner', blur: 101600, dist: 50800, dir: 16200000, color: '000000', alpha: 75000 } },
         ] },
       ],
@@ -167,7 +169,7 @@ test('heading tables read back frame, grid, and cell formatting', async t => {
     { x: 0.5, y: 0.13, colW: [9, 3.33] });
   const path = join(dir, 'table.pptx');
   await writeFile(path, await deck.write({ outputType: 'uint8array' }));
-  const result = JSON.parse(execFileSync('python3', ['-I', reader, path]));
+  const result = JSON.parse(execFileSync('python3', ['-I', reader, path, ...await pythonArgs()]));
   assert.deepEqual(result.slides[0].shapes[0], {
     rect: [457200, 118872, 9144000, 914400],
     table: {
@@ -293,19 +295,21 @@ test('paragraph formatting reads back paragraph by paragraph', async t => {
   }
   const path = join(dir, 'para.pptx');
   await writeFile(path, await deck.write({ outputType: 'uint8array' }));
-  const shapes = JSON.parse(execFileSync('python3', ['-I', reader, path])).slides[0].shapes;
+  const shapes = JSON.parse(execFileSync('python3', ['-I', reader, path, ...await pythonArgs()])).slides[0].shapes;
   assert.deepEqual(shapes.map(shape => shape.text), cases.map(([value]) => value));
+  const none = { bullet: 'none', marL: 0, indent: 0 };
   assert.deepEqual(shapes.map(shape => shape.paraProps), [
     [{ bullet: { char: '•' }, marL: 342900, indent: -342900 }],
     [{ bullet: { scheme: 'romanUcPeriod', startAt: 3 }, marL: 342900, indent: -342900 }],
     [{ bullet: { char: '►' }, marL: 342900, indent: -342900 }],
     [{ bullet: 'none', marL: 0, indent: 0 }],
-    [{ space_before: 152400, space_after: 76200 }],
-    [{ line_spacing: 355600 }],
-    [{ line_spacing: 1.5 }],
-    [{ tabStops: [{ pos: 914400, algn: 'l' }, { pos: 1828800, algn: 'r' }] }],
+    // src/gen-xml.ts:930-935: a paragraph without a bullet writes marL/indent 0 and buNone.
+    [{ space_before: 152400, space_after: 76200, ...none }],
+    [{ line_spacing: 355600, ...none }],
+    [{ line_spacing: 1.5, ...none }],
+    [{ tabStops: [{ pos: 914400, algn: 'l' }, { pos: 1828800, algn: 'r' }], ...none }],
     [{ level: 2, bullet: { char: '•' }, marL: 1028700, indent: -342900 }],
-    [{ level: 1 }],
+    [{ level: 1, ...none }],
   ]);
 });
 
@@ -701,6 +705,32 @@ test('defineSlideMaster creates a layout on blank and loaded decks', async () =>
   }
 });
 
+// src/gen-xml.ts:930-935 (PR #962 round 2 M1): on a master with bullets, a
+// defineSlideMaster placeholder gets upstream's buNone and zero indents, and
+// an existing placeholder of the loaded deck keeps inheriting the bullet.
+test('defineSlideMaster placeholders write buNone, loaded placeholders inherit bullets', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const zip = new PizZip(await new PptxGenJS().write('uint8array'));
+  const master = 'ppt/slideMasters/slideMaster1.xml';
+  const xml = zip.file(master).asText();
+  const bulleted = xml.replace(/(<p:bodyStyle><a:lvl1pPr)(.*?)<a:buNone\/>/s,
+    '$1 marL="228600" indent="-228600"$2<a:buFont typeface="Arial"/><a:buChar char="&#8226;"/>');
+  assert.notEqual(bulleted, xml);
+  zip.file(master, bulleted);
+  const pres = await PptxGenJS.load(zip.generate({ type: 'uint8array' }));
+  pres.addSlide({ layoutPart: '/ppt/slideLayouts/slideLayout2.xml' }).addText('Kept', { placeholder: { idx: 1 } });
+  pres.defineSlideMaster({ title: 'Custom', objects: [{ placeholder: { options: { name: 'topic', type: 'body', w: '50%', h: 1 } } }] });
+  pres.addSlide({ masterName: 'Custom' }).addText('Defined', { placeholder: 'topic' });
+  const parts = zipParts(await pres.write('uint8array'));
+  const para = text => {
+    const slide = [...parts].find(([name, data]) => /^ppt\/slides\/slide\d+\.xml$/.test(name) && data.includes(text))[1].toString();
+    return slide.match(new RegExp(`<a:p>(?:(?!</a:p>).)*${text}`, 's'))[0];
+  };
+  assert.doesNotMatch(para('Kept'), /buNone|marL|indent/);
+  assert.match(para('Defined'), /<a:pPr(?=[^>]*marL="0")(?=[^>]*indent="0")[^>]*><a:buNone\/>/);
+  assert.match(parts.get(master).toString(), /buChar/);
+});
+
 // PR #903 M1: SVG, crop and rounding on a layout image; an SVG Rust refuses leaves no output.
 test('defineSlideMaster image accepts svg, sizing and rounding', async () => {
   const svg = 'image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>').toString('base64');
@@ -839,8 +869,9 @@ test('demo table color constants and dashed horizontal edges reach XML', async (
     assert.ok(line.includes('<a:schemeClr val="' + color + '"'));
     assert.match(line, /<a:prstDash val="sysDash"/);
   }
-  assert.match(xml, /<a:lnL><a:noFill\/><\/a:lnL>/);
-  assert.match(xml, /<a:lnR><a:noFill\/><\/a:lnR>/);
+  // src/gen-xml.ts:361: an edge without a border is written in full with w="0".
+  assert.match(xml, /<a:lnL w="0" cap="flat" cmpd="sng" algn="ctr"><a:noFill\/><\/a:lnL>/);
+  assert.match(xml, /<a:lnR w="0" cap="flat" cmpd="sng" algn="ctr"><a:noFill\/><\/a:lnR>/);
 });
 
 test('M2 multiline table run followed by another run writes three XML paragraphs', async () => {
@@ -863,4 +894,63 @@ test('M2 table cells ending in a newline write without error', async () => {
   const paragraphs = Array.from(xml.matchAll(/<a:p\b[^>]*>(.*?)<\/a:p>/gs),
     ([, p]) => Array.from(p.matchAll(/<a:t>(.*?)<\/a:t>/gs), m => m[1]));
   assert.deepEqual(paragraphs, [['A'], ['B'], ['C'], ['D']]);
+});
+
+test('M2 autoPage writes the repeated headers and body rows to the expected slides', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const deck = new PptxGenJS();
+  // v4.0.1 src/gen-tables.ts:194-214,342-346,421-463. Three lines fit
+  // initially, then two body lines plus the two uncharged header rows.
+  deck.addSlide().addTable([...'ABCDEFGH'].map(value => [value]), {
+    w: 1, h: 1.65, margin: 0, autoPage: true, autoPageRepeatHeader: true,
+    autoPageHeaderRows: 2, autoPageSlideStartY: 0.7,
+  });
+  const zip = new PizZip(await deck.write('uint8array'));
+  const slides = zip.file(/^ppt\/slides\/slide\d+\.xml$/).sort((a, b) => a.name.localeCompare(b.name));
+  assert.deepEqual(slides.map(slide => Array.from(slide.asText().matchAll(/<a:tr\b[^>]*>(.*?)<\/a:tr>/gs),
+    ([, row]) => row.match(/<a:t>(.*?)<\/a:t>/s)?.[1])), ['ABC', 'ABDE', 'ABFG', 'ABH'].map(s => [...s]));
+});
+
+test('autoPage validates numeric run links against the completed deck', async () => {
+  const source = new PptxGenJS();
+  source.addSlide();
+  const base = await source.write('uint8array');
+  const copy = Uint8Array.from(base);
+  const deck = await PptxGenJS.load(base);
+  deck.addSlide().addTable([[{ text: [
+    { text: 42, options: { hyperlink: { slide: 99 } } },
+  ] }]], { autoPage: true });
+  await assert.rejects(deck.write(), { code: 'BUILD', rustCode: 'LinkSlideNotFound',
+    path: '/slides/0/objects/0/rows/0/cells/0/paragraphs/0/runs/0/link/slide' });
+  assert.deepEqual(base, copy);
+});
+
+test('autoPage keeps the cell link a numeric run inherits next to an overriding string run', async () => {
+  const source = new PptxGenJS();
+  source.addSlide();
+  const base = await source.write('uint8array');
+  const copy = Uint8Array.from(base);
+  const deck = await PptxGenJS.load(base);
+  deck.addSlide().addTable([[{ options: { hyperlink: { slide: 99 } }, text: [
+    { text: 42 },
+    { text: 'ok', options: { hyperlink: { slide: 1 } } },
+  ] }]], { autoPage: true });
+  await assert.rejects(deck.write(), { code: 'BUILD', rustCode: 'LinkSlideNotFound' });
+  assert.deepEqual(base, copy);
+});
+
+test('autoPage padding does not revive an overridden cell link on any page', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const source = new PptxGenJS();
+  source.addSlide();
+  const deck = await PptxGenJS.load(await source.write('uint8array'));
+  const linked = { options: { hyperlink: { slide: 99 } } };
+  deck.addSlide().addTable([
+    [{ ...linked, text: [{ text: 42, options: { hyperlink: { slide: 1 } } }] }, 'a'],
+    [{ ...linked, text: [{ text: 'b', options: { hyperlink: { slide: 1 } } }] }, 'c\nd\ne\nf'],
+  ], { w: 2, h: 1.65, margin: 0, colW: [1, 1], autoPage: true });
+  const zip = new PizZip(await deck.write('uint8array'));
+  assert.equal(zip.file(/^ppt\/slides\/slide\d+\.xml$/).length, 3);
+  // The continuation slide holds e and f; its padded cell has no run.
+  assert.deepEqual(Array.from(zip.file('ppt/slides/slide3.xml').asText().matchAll(/<a:t>(.*?)<\/a:t>/gs), m => m[1]), ['e', 'f']);
 });

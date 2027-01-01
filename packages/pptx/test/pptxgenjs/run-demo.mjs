@@ -94,7 +94,7 @@ const inert = new Proxy(function inert() {}, {
 });
 
 // Nested option objects, by contract: key -> contract of its value.
-const NESTED = { fill: 'fill', line: 'line', shadow: 'shadow', hyperlink: 'hyperlink', bullet: 'bullet', underline: 'underline', sizing: 'sizing', tabStops: 'tabStop' };
+const NESTED = { fill: 'fill', border: 'textBorder', line: 'line', shadow: 'shadow', hyperlink: 'hyperlink', bullet: 'bullet', underline: 'underline', sizing: 'sizing', tabStops: 'tabStop' };
 const TABLE_NESTED = { ...NESTED, fill: 'tableFill', border: 'tableBorder' };
 
 function walk(record, contract, value, nested = NESTED) {

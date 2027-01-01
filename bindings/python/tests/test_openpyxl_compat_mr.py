@@ -144,7 +144,7 @@ def test_a_refusal_keeps_the_touched_records_and_the_rich_record():  # PR 909 M1
     assert (ws.dimensions, ws.max_row) == (twin.dimensions, twin.max_row)
 
 
-def test_a_note_added_since_the_last_save_refuses_every_move_unchanged():  # PR 909 m1
+def test_a_note_added_since_the_last_save_does_not_block_a_move():  # PR 909 m1, lifted by #958 (c121)
     def build():
         wb = Workbook()
         ws = wb.active
@@ -152,14 +152,13 @@ def test_a_note_added_since_the_last_save_refuses_every_move_unchanged():  # PR 
         ws["A1"] = 1
         return wb, ws
 
-    (wb, ws), (twin, _) = build(), build()
-    with pytest.raises(RefusedError) as e:
-        ws.move_range("A1", rows=2)
-    assert (e.value.crate, e.value.kind) == ("xlsx", "PartNotEditable")
-    assert _bytes(wb) == _bytes(twin)
-    wb.save(io.BytesIO())  # after a save the same move works
+    (wb, ws), (twin, tws) = build(), build()
     ws.move_range("A1", rows=2)
-    assert ws["A3"].value == 1
+    assert ws["A3"].value == 1 and ws["A1"].value is None
+    assert ws["Z9"].comment.text == "n"
+    twin.save(io.BytesIO())  # the same move after a save gives the same bytes
+    tws.move_range("A1", rows=2)
+    assert _bytes(wb) == _bytes(twin)
 
 
 def test_off_sheet_direction_by_the_offsets_signs():  # PR 909 m2
@@ -257,14 +256,20 @@ def test_random_moves_and_appends_match_upstream():  # PR 909 M2, M3: openpyxl 3
     for _ in range(400):
         pair = [m.Workbook().active for m in (compat, openpyxl)]
         for step in range(15):
-            kind = rng.choice(["touch", "set", "slice", "append", "move", "move", "move", "setmove", "insrows", "delrows", "inscols", "delcols"])
+            kind = rng.choice(["touch", "set", "slice", "append", "rw", "move", "move", "move", "setmove", "insrows", "delrows", "inscols", "delcols"])
             at, amount = rng.randint(1, 9), rng.randint(1, 4)
             r, c = rng.randint(1, 9), rng.randint(1, 6)
             r2, c2 = r + rng.randint(0, 4), c + rng.randint(0, 3)
             dr, dc = rng.randint(-r + 1, 5), rng.randint(-c + 1, 4)
+            k = rng.randint(1, 15)
+            reads = []  # #928: what each side read through Cell.value
             for ws in pair:
                 if kind == "touch":
-                    ws.cell(r, c).value
+                    reads.append(ws.cell(r, c).value)
+                elif kind == "rw":  # read a cell, write a right-hand neighbour (it sits in the prefetched strip), read it again
+                    reads.append((ws.cell(r, c).value, ws.cell(r, c + k).value))
+                    ws.cell(r, c + k).value = step
+                    reads.append(ws.cell(r, c + k).value)
                 elif kind == "set":
                     ws.cell(r, c).value = step
                 elif kind == "slice":
@@ -281,6 +286,8 @@ def test_random_moves_and_appends_match_upstream():  # PR 909 M2, M3: openpyxl 3
                     getattr(ws, {"insrows": "insert_rows", "delrows": "delete_rows", "inscols": "insert_cols", "delcols": "delete_cols"}[kind])(at, amount)
             ours, upstream = pair
             where = (kind, r, c, r2, c2, dr, dc, at, amount)
+            half = len(reads) // 2
+            assert reads[:half] == reads[half:], where
             assert (ours.min_row, ours.max_row, ours.min_column, ours.max_column, ours.dimensions) == (
                 upstream.min_row, upstream.max_row, upstream.min_column, upstream.max_column, upstream.dimensions,
             ), where
@@ -377,3 +384,19 @@ def test_high_is_rebuilt_after_a_structural_op():  # #914 m1: the reviewer's seq
         got.append((before, ws._current_row, ws.dimensions))
     assert got[0] == got[1]
     assert got[0][0] == 5
+
+
+def test_cell_reads_after_far_move_use_strips_not_single_cells(monkeypatch):  # #928: counts native reads, not time
+    import ooxml_rs.openpyxl as compat
+    from ooxml_rs.openpyxl import _core
+
+    ws = compat.Workbook().active
+    for r in range(1, 101):
+        ws.append(list(range(10)))
+    ws.move_range("A1:J100", rows=100)
+    calls = []
+    orig = _core.Worksheet._read_native
+    monkeypatch.setattr(_core.Worksheet, "_read_native", lambda self, ref: calls.append(ref) or orig(self, ref))
+    got = [[ws.cell(r, c).value for c in range(1, 11)] for r in range(101, 201)]
+    assert got == [list(range(10))] * 100
+    assert len(calls) <= 100  # one strip per row (10 cells), not one call per cell

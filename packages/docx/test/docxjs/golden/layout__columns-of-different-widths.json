@@ -1,0 +1,5539 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Cambria",
+          "cs": "Cambria",
+          "eastAsia": "Cambria",
+          "hAnsi": "Cambria"
+         },
+         "sz": "22",
+         "szCs": "22"
+        },
+        "items": [
+         {
+          "fldChar": "begin"
+         },
+         {
+          "instr": "TOC \\h \\o \"1-2\""
+         },
+         {
+          "fldChar": "separate"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "hyperlink": {
+        "anchor": "_Toc1",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "Introduction"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc1 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "1",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc2",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The coast"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc2 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "1",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc3",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The coast, part 1"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc3 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "1",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc4",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The coast, part 2"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc4 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "2",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc5",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The coast, part 3"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc5 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "2",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc6",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The coast, part 4"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc6 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "2",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc7",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The river"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc7 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "3",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc8",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The river, part 1"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc8 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "3",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc9",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The river, part 2"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc9 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "3",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc10",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The river, part 3"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc10 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "3",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc11",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The lighthouse"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc11 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "4",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc12",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The lighthouse, part 1"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc12 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "4",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc13",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The lighthouse, part 2"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc13 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "4",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc14",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The lighthouse, part 3"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc14 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "4",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc15",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The lighthouse, part 4"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc15 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "4",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc16",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The boats"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc16 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "5",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc17",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The boats, part 1"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc17 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "5",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc18",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The boats, part 2"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc18 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "5",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc19",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The boats, part 3"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc19 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "5",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc20",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "What was found"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc20 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "6",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc21",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "What was found, part 1"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc21 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "6",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc22",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "What was found, part 2"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Cambria",
+             "cs": "Cambria",
+             "eastAsia": "Cambria",
+             "hAnsi": "Cambria"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc22 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "6",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Cambria",
+          "cs": "Cambria",
+          "eastAsia": "Cambria",
+          "hAnsi": "Cambria"
+         },
+         "sz": "22",
+         "szCs": "22"
+        },
+        "items": [
+         {
+          "fldChar": "end"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": null,
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "props": {
+    "alias": {
+     "val": "Contents"
+    },
+    "docPartObj": {
+     "_": {
+      "docPartGallery": {
+       "val": "Table of Contents"
+      },
+      "docPartUnique": true
+     }
+    }
+   },
+   "t": "sdt"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc1"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "30",
+       "szCs": "30"
+      },
+      "items": [
+       "Introduction"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "sectPr": {
+     "_": {
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": true,
+      "pgSz": {
+       "h": "16838",
+       "orient": "portrait",
+       "w": "11906"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc2"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "30",
+       "szCs": "30"
+      },
+      "items": [
+       "The coast"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc3"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "The coast, part 1"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc4"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "The coast, part 2"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc5"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "The coast, part 3"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc6"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "The coast, part 4"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc7"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "30",
+       "szCs": "30"
+      },
+      "items": [
+       "The river"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc8"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "The river, part 1"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc9"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "The river, part 2"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc10"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "The river, part 3"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "sectPr": {
+     "_": {
+      "cols": {
+       "_": {
+        "col": [
+         {
+          "space": "720",
+          "w": "2500"
+         },
+         {
+          "w": "5806"
+         }
+        ]
+       },
+       "equalWidth": "false",
+       "num": "2",
+       "space": "720"
+      },
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": true,
+      "pgSz": {
+       "h": "16838",
+       "orient": "portrait",
+       "w": "11906"
+      },
+      "type": {
+       "val": "continuous"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc11"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "30",
+       "szCs": "30"
+      },
+      "items": [
+       "The lighthouse"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc12"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "The lighthouse, part 1"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc13"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "The lighthouse, part 2"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc14"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "The lighthouse, part 3"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc15"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "The lighthouse, part 4"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "sectPr": {
+     "_": {
+      "cols": {
+       "_": {
+        "col": [
+         {
+          "space": "720",
+          "w": "5806"
+         },
+         {
+          "w": "2500"
+         }
+        ]
+       },
+       "equalWidth": "false",
+       "num": "2",
+       "space": "720"
+      },
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": true,
+      "pgSz": {
+       "h": "16838",
+       "orient": "portrait",
+       "w": "11906"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc16"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "30",
+       "szCs": "30"
+      },
+      "items": [
+       "The boats"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc17"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "The boats, part 1"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc18"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "The boats, part 2"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc19"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "The boats, part 3"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "sectPr": {
+     "_": {
+      "cols": {
+       "_": {
+        "col": [
+         {
+          "space": "720",
+          "w": "2500"
+         },
+         {
+          "w": "5806"
+         }
+        ]
+       },
+       "equalWidth": "false",
+       "num": "2",
+       "space": "720"
+      },
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": true,
+      "pgSz": {
+       "h": "16838",
+       "orient": "portrait",
+       "w": "11906"
+      },
+      "type": {
+       "val": "continuous"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc20"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "30",
+       "szCs": "30"
+      },
+      "items": [
+       "What was found"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc21"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "What was found, part 1"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc22"
+    },
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "What was found, part 2"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Cambria",
+        "cs": "Cambria",
+        "eastAsia": "Cambria",
+        "hAnsi": "Cambria"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of in and lighthouse the was by from river the the on to survey made boat the mouth coast summer foot the of"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    },
+    "type": {
+     "val": "continuous"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "doc_defaults": {
+  "pPrDefault": {
+   "_": {
+    "pPr": {
+     "_": {
+      "spacing": {
+       "after": "100"
+      }
+     }
+    }
+   }
+  },
+  "rPrDefault": {
+   "_": {
+    "rPr": {
+     "_": {
+      "rFonts": {
+       "ascii": "Cambria",
+       "cs": "Cambria",
+       "eastAsia": "Cambria",
+       "hAnsi": "Cambria"
+      },
+      "sz": {
+       "val": "22"
+      },
+      "szCs": {
+       "val": "22"
+      }
+     }
+    }
+   }
+  }
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Cambria",
+          "cs": "Cambria",
+          "eastAsia": "Cambria",
+          "hAnsi": "Cambria"
+         },
+         "sz": "22",
+         "szCs": "22",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Cambria",
+          "cs": "Cambria",
+          "eastAsia": "Cambria",
+          "hAnsi": "Cambria"
+         },
+         "sz": "22",
+         "szCs": "22"
+        },
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Cambria",
+          "cs": "Cambria",
+          "eastAsia": "Cambria",
+          "hAnsi": "Cambria"
+         },
+         "sz": "22",
+         "szCs": "22",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Cambria",
+          "cs": "Cambria",
+          "eastAsia": "Cambria",
+          "hAnsi": "Cambria"
+         },
+         "sz": "22",
+         "szCs": "22"
+        },
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Cambria",
+          "cs": "Cambria",
+          "eastAsia": "Cambria",
+          "hAnsi": "Cambria"
+         },
+         "sz": "22",
+         "szCs": "22",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Cambria",
+          "cs": "Cambria",
+          "eastAsia": "Cambria",
+          "hAnsi": "Cambria"
+         },
+         "sz": "22",
+         "szCs": "22"
+        },
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Cambria",
+          "cs": "Cambria",
+          "eastAsia": "Cambria",
+          "hAnsi": "Cambria"
+         },
+         "sz": "22",
+         "szCs": "22",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Cambria",
+          "cs": "Cambria",
+          "eastAsia": "Cambria",
+          "hAnsi": "Cambria"
+         },
+         "sz": "22",
+         "szCs": "22"
+        },
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "CONTINUOUS (0)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "CONTINUOUS (0)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "CONTINUOUS (0)"
+  }
+ ],
+ "settings": {
+  "compat": {
+   "_": {
+    "compatSetting": {
+     "name": "compatibilityMode",
+     "uri": "http://schemas.microsoft.com/office/word",
+     "val": "15"
+    }
+   }
+  },
+  "defaultTabStop": {
+   "val": "720"
+  },
+  "displayBackgroundShape": true,
+  "evenAndOddHeaders": {
+   "val": "false"
+  }
+ },
+ "styles_based_on": {},
+ "styles_used": {
+  "DefaultParagraphFont": {
+   "basedOn": null,
+   "link": null,
+   "name": "Default Paragraph Font",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "EndnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
+   "name": "endnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
+   "name": "footnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "Heading1": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "heading 1",
+   "next": "Normal",
+   "pPr": {
+    "keepNext": true,
+    "spacing": {
+     "after": "100",
+     "before": "240"
+    }
+   },
+   "rPr": {
+    "sz": {
+     "val": "30"
+    },
+    "szCs": {
+     "val": "30"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "Heading2": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "heading 2",
+   "next": "Normal",
+   "pPr": {
+    "keepNext": true,
+    "spacing": {
+     "after": "60",
+     "before": "160"
+    }
+   },
+   "rPr": {
+    "sz": {
+     "val": "24"
+    },
+    "szCs": {
+     "val": "24"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "Normal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "TOC1": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "toc 1",
+   "next": "Normal",
+   "pPr": {
+    "spacing": {
+     "after": "100"
+    }
+   },
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "TOC2": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "toc 2",
+   "next": "Normal",
+   "pPr": {
+    "ind": {
+     "left": "220"
+    },
+    "spacing": {
+     "after": "100"
+    }
+   },
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "TableNormal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal Table",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": {
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    }
+   },
+   "tcPr": null,
+   "trPr": null,
+   "type": "table"
+  }
+ }
+}

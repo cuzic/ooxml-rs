@@ -1,5 +1,5 @@
 {
-  "about": "ADR-0037 § Conformance \"Semantic comparison\": fields excluded from the comparison of the two dumps, each with its reason and the PptxGenJS 4.0.1 source it comes from (tag v4.0.1, commit 3c9ec1b6). A new entry needs review like code and an owner decision (ADR-0037 note of 2026-12-28). `path` uses the dump's keys with `*` for list positions. Rules: `ignore` skips the field; `equivalent` accepts the upstream value `upstream` against our `ours`; `ignore-when-upstream-matches` skips the field when the upstream value matches `pattern`; `ignore-when-svg` skips the field of a picture that carries an svgBlip on both sides; `not-dumped` documents a difference outside what dump.py reads.",
+  "about": "ADR-0037 § Conformance \"Semantic comparison\": fields excluded from the comparison of the two dumps, each with its reason and the PptxGenJS 4.0.1 source it comes from (tag v4.0.1, commit 3c9ec1b6). A new entry needs review like code and an owner decision (ADR-0037 note of 2026-12-28). `path` uses the dump's keys with `*` for list positions. Rules: `ignore` skips the field; `equivalent` accepts the upstream value `upstream` against our `ours`; `ignore-when-upstream-matches` skips the field when the upstream value matches `pattern`; `ignore-when-svg` skips the field of a picture that carries an svgBlip on both sides; `run-format-in-list-style` accepts upstream's level-1 `defRPr` of a slide number's list style when ours has no list style and every field in `fields` of the defRPr equals the same field of ours' field runs (the defRPr values are compared as the field runs' own); `not-dumped` documents a difference outside what dump.py reads.",
   "entries": [
     {
       "id": "cnvpr-id",
@@ -89,6 +89,37 @@
       "rule": "not-dumped",
       "reason": "A blank deck of ours carries the template's 11 layouts, upstream one DEFAULT layout; dump.py reads each slide's layout name only.",
       "source": ["src/pptxgen.ts:344-348"]
+    },
+    {
+      "id": "last-modified-by",
+      "path": "deck.core.lastModifiedBy",
+      "rule": "ignore",
+      "reason": "Upstream copies the author into cp:lastModifiedBy; ours leaves it empty. Core-property metadata is not rendered and is not part of the slides' content.",
+      "source": ["src/gen-xml.ts:1520", "src/pptxgen.ts:516"]
+    },
+    {
+      "id": "slide-number-name",
+      "path": "slides.*.shapes.*.name",
+      "rule": "ignore-when-upstream-matches",
+      "pattern": "^Slide Number Placeholder \\d+$",
+      "reason": "Upstream names every slide number `Slide Number Placeholder 0`; slideNumber takes no name, so the name is a default the caller cannot set and is not drawn.",
+      "source": ["src/gen-xml.ts:705"]
+    },
+    {
+      "id": "slide-number-layout-name",
+      "path": "slides.*.shapes.*.placeholder.layoutName",
+      "rule": "ignore-when-upstream-matches",
+      "pattern": "^Slide Number Placeholder \\d+$",
+      "reason": "The name of the layout's slide number: upstream's DEFAULT layout gets its own `Slide Number Placeholder 0`, ours the template's Blank layout placeholder. Names are not drawn.",
+      "source": ["src/gen-xml.ts:705", "src/pptxgen.ts:413-414"]
+    },
+    {
+      "id": "slide-number-format",
+      "path": "slides.*.shapes.*.listStyle",
+      "rule": "run-format-in-list-style",
+      "fields": ["sz", "color", "font"],
+      "reason": "Upstream writes a slide number's size, colour and face into a:lstStyle/a:lvl1pPr/a:defRPr, ours into the field's a:rPr; the field run renders with the same values either way. Differing values still fail.",
+      "source": ["src/gen-xml.ts:733-740"]
     }
   ]
 }

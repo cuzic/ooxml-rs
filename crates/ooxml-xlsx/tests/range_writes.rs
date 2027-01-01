@@ -684,11 +684,14 @@ fn clear_range_clears_only_stored_cells_with_content_and_keeps_their_style() {
 }
 
 #[test]
-fn clear_range_skips_content_less_merge_members_and_normalizes_its_range() {
+fn clear_range_skips_content_less_merge_members_and_an_inverted_range_clears_nothing() {
     let cells = "<row r='1'><c r='A1'><v>1</v></c><c r='B1'/></row><row r='2'><c r='A2'/><c r='B2'/></row>";
     let input = with_sheet_xml(&sheet(cells), r#"<mergeCells count="1"><mergeCell ref="A1:B2"/></mergeCells>"#);
     let mut wb = open(&input);
-    // reversed corners: the same rectangle
+    // an inverted range (`parse` would order it) is empty: nothing cleared, bytes unchanged (#926)
+    let inverted = CellRange { first: at("B2"), last: at("A1") };
+    assert_eq!(wb.clear_range(S0, inverted).unwrap(), 0);
+    assert_eq!(wb.to_bytes().unwrap(), input);
     assert_eq!(wb.clear_range(S0, range("B2:A1")).unwrap(), 1);
     let spans = cell_spans(&part(&wb.to_bytes().unwrap(), SHEET));
     assert_eq!(spans[&at("B1")], "<c r='B1'/>");

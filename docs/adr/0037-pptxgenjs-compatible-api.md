@@ -780,7 +780,8 @@ section, notes text; per shape in z-order: kind (`sp`, `pic`, table frame), plac
 layout placeholder name (not `idx`), position and size (±1 EMU), rotation and flips, preset and
 adjustments, fill and line (type, colour, alpha, width, dash), shadow, body properties
 (anchor, insets, wrap, vert, autofit), paragraphs (alignment, level, bullet, spacing) and runs
-(text, size, bold, italic, underline, strike, baseline, colour, font, link target), table cells
+(text, size, bold, italic, underline and its colour, strike, baseline, spacing and kerning,
+highlight, colour, font, link target; breaks), table cells
 (text with runs, spans, fills, borders, margins), picture SHA-256, crop and alt text. Where
 python-pptx has no accessor (alpha, shadow, bullets) the script reads the shape's XML with lxml.
 Per deck: slide size, core properties, section list.
@@ -1031,7 +1032,9 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   `src/gen-xml.ts` conversions (points × 100, multiples × 100000, `valToPts`,
   `inch2Emu`) and defaults (•, 27 pt, 1 in, `l`, `arabicPeriod`, start 1).
   `indentLevel: 0` is omitted like upstream. Out-of-contract keys
-  (`numberType`, `numberStartAt`, `marginPt`) are `UNSUPPORTED_OPTION`;
+  (`numberType`, `marginPt`) are `UNSUPPORTED_OPTION`; `numberStartAt` was
+  refused here too until the owner decision of 2027-01-01, which moved it into M1
+  (see "M1 additional unit A");
   warned-about or corrupt values are `INVALID_VALUE`; runs that specify
   different values for one paragraph are `INVALID_VALUE`, because upstream
   would emit one `a:pPr` per run there. A run with a bullet starts a
@@ -1039,7 +1042,9 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
 - Known differences: numbered bullets omit upstream's `buSzPct 100000` and
   `buFont +mj-lt` (ADR-0016 `AutoNumber` carries no appearance); paragraphs
   without a `bullet` option inherit instead of writing upstream's `buNone`
-  with zero indents (explicit `false` writes it); `lineSpacing` silently wins
+  with zero indents (explicit `false` writes it) — superseded for text boxes,
+  shapes, tables and `defineSlideMaster` placeholders by the note "ハーネスの差の仕分け";
+  placeholders of loaded layouts still inherit; `lineSpacing` silently wins
   over `lineSpacingMultiple` on the merged options, as upstream does.
 - Review round 1 (M1, m1): with array text, the shape `bullet` reaches item 0 only
   (replacing its falsy own `bullet`), later items under a shape bullet write `buNone`, and
@@ -1221,14 +1226,10 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   `color` (warn-and-black upstream) are `INVALID_VALUE`.
 - Known differences from upstream: run formatting is written on the field's
   `a:rPr` instead of the list style's `a:defRPr` (same rendering; §3 allows
-  no `lstStyle` API); `slide.bkgd` is refused with `UNSUPPORTED_API`
-  (deprecated since v3.3.0, `src/slide.ts:86-92` — its string form works
-  upstream but its object form is silently ignored, and a stale string
-  clobbers a newer `background` in `src/gen-objects.ts:1144-1153`, so
-  neither is reproduced); the slide number is not copied into the master
-  and default layout (already listed under output quirks). `slide.color`
-  (the default text colour fallback, `src/gen-objects.ts:1013`) is out of
-  scope and stays refused.
+  no `lstStyle` API); the slide number is not copied into the master
+  and default layout (already listed under output quirks). This unit refused
+  `slide.bkgd` and `slide.color`; by the owner decision of 2027-01-01 both are
+  implemented in M1 unit B (below), which also says which `bkgd` cases stay refused.
 - The `slide.background` and `slide.slideNumber` getters return the assigned
   options deeply frozen (mutation throws `TypeError`): upstream serializes
   the getter object itself at export (`src/slide.ts:80-154`), while this API
@@ -1697,3 +1698,211 @@ raise `InvalidPlan`. Omission preserves the solid heading border format.
   (`demo_text` 05, 06; `demo_image` 01, 04), against 10 in the table of § "Running a demo", and none
   passes. The remaining differences are listed in the PR and wait for an owner decision; no
   known difference was added beyond this ADR's list.
+
+### M2 unit 3 — autoPage (continuation of M1 unit 11 and M2 unit 1)
+
+The JS facade now accepts `autoPage`, `autoPageRepeatHeader`,
+`autoPageHeaderRows`, `autoPageLineWeight`, `autoPageCharWeight` and
+`autoPageSlideStartY`. No plan fields or Rust errors change: a call
+expands into ordinary v1 tables and slides before anything is recorded.
+Following slides are reused in order. Additional slides use the source
+layout and the default section rules. The facade does not expose
+references to generated slides.
+
+Rebuilt outside the loop after m2u3 failed (PR #946). The split uses
+the upstream line estimate only (src/gen-tables.ts:16-171,194-214,
+319-364,408-503) to decide where each cell is cut. Runs, links, line
+breaks (CRLF included) and formats come from one normalization of the
+whole table, the same as without `autoPage`.
+Each page takes slices of the normalized cells. A run cut by a page break
+becomes two runs with the same properties. A table that fits on one
+page therefore plans exactly like the same call without `autoPage`, and
+the model tests pin that. Each page's frame, grid and row heights go
+through the ordinary table normalization with the page's spans.
+As upstream builds each page as its own table, the default black is
+decided per page (src/gen-objects.ts:833-835,982): a page without links
+gets it even when another page has links. As upstream finds `hyperlink`
+in the page rows' JSON, a page counts as linked when one of its runs has
+a link or one of its source cells has `options.hyperlink`, including a
+cell that is only padding on that page.
+Added slides join the section a plain `addSlide()` would. If that needs
+a `Default-N` section whose name the loaded deck already uses, the call
+is refused as `slide.addTable` `INVALID_VALUE` (`sectionTitle`) before
+anything is recorded.
+
+Repeated headers consume no estimated height. A final partial column
+cycle consumes no line height. An empty run array counts as one blank
+line (src/gen-tables.ts:56-62,80-94,159-161). Array `rowH` keeps the
+input length check. Each page indexes it from zero; a row without a value
+(a repeated split header) falls back to `Number(rowH)`, and otherwise to
+the share of `h` (src/gen-objects.ts:981-982, src/gen-xml.ts:259-268).
+
+Known differences from upstream:
+
+- Numeric rich-text runs have no estimated lines (src/gen-tables.ts:80),
+  but unlike upstream they keep their text and link, with the text
+  before them (or on the cell's first page). Their links are
+  validated, so an unknown slide gives `LinkSlideNotFound` and no output.
+- Text keeps its normalized spaces: upstream rebuilds runs word by word
+  from trimmed text.
+- A cell with no line on a page (upstream pads it with an empty run) is
+  an empty paragraph without runs, so it inherits no cell link.
+
+Refused here (`INVALID_VALUE` unless noted; nothing is recorded):
+
+- nonboolean switches (`UNSUPPORTED_OPTION`), nonfinite numeric options,
+  fractional or negative header counts, negative or oversized start
+  coordinates, pages whose spans do not close, and expansion beyond the
+  16 MiB plan budget. The existing table limits apply to the input and
+  each page.
+- two inputs on which upstream v4.0.1 throws: a row that rowspans cover
+  entirely, `[]` (path `rows[N]`; upstream hits an undefined `srcCell`,
+  src/gen-tables.ts:412,470), and a split that leaves any page without
+  rows (option `autoPage`; upstream then calls `addTable([])`, which
+  throws `Array expected!`, src/gen-objects.ts:746-749,982). That
+  happens on the first page when its first line does not fit, and on a
+  later page when the only line that fits is one without words (an
+  oversized first word, src/gen-tables.ts:146-151). Without `autoPage`
+  these stay ordinary tables.
+
+### ハーネスの差の仕分け
+
+Owner decision (2027-01-01) on the ten differences the harness found on the M1 slides (PR #950):
+differences that change neither rendering nor meaning become known differences, differences that
+change what is drawn are fixed in ours. Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1).
+
+| # | Difference | Decision | Upstream source |
+|---|---|---|---|
+| 1 | `cp:lastModifiedBy` (upstream copies the author) | known (`last-modified-by`) | `src/gen-xml.ts:1520` |
+| 2, 10 | table cell borders: `w="0"` with `cap`/`cmpd` on empty edges; `cap`/`cmpd`, `prstDash solid`, `headEnd`/`tailEnd type="none"` on drawn edges | fixed | `src/gen-objects.ts:793`, `src/gen-xml.ts:346-362` |
+| 3 | `marL="0" indent="0"` and `a:buNone` on paragraphs without a bullet | fixed | `src/gen-xml.ts:930-935` |
+| 4 | `a:endParaRPr` | fixed (PR #962 review M1: it sets the last line's height) | `src/gen-objects.ts:829`, `src/gen-xml.ts:1308-1326, 747` |
+| 5 | bare `a:ln` on text boxes and on shapes without a line | fixed | `src/gen-objects.ts:671, 1062`, `src/gen-xml.ts:507-515` |
+| 6 | `a:ea`/`a:cs` equal to `a:latin` | fixed | `src/gen-xml.ts:996-999` |
+| 7 | slide-number shape name and its layout placeholder name | known (`slide-number-name`, `slide-number-layout-name`) | `src/gen-xml.ts:705`, `src/pptxgen.ts:413-414` |
+| 8 | `prstGeom rect` on the slide number | fixed | `src/gen-xml.ts:713` |
+| 9 | slide-number size/colour/face in `lstStyle/lvl1pPr/defRPr` (ours: the field's `rPr`) | known when the values are equal (`slide-number-format`) | `src/gen-xml.ts:733-740` |
+
+- **Known differences.** Each excludes only its field. One new rule, `run-format-in-list-style`
+  (9: upstream's single level-1 `defRPr` of a slide-number placeholder is moved onto its field runs
+  before comparing, so a different value still fails).
+- **Fixes.** The plan's shape `line` now also takes `{}` (both `w` and `solid` absent, no dash or
+  ends), which Rust writes as a bare `a:ln`; a line with only one of `w` and `solid`, or an empty
+  line with a dash or an end, is refused with `InvalidPlan` at `…/line`. JS records `{}` for every
+  addText line without width and colour and for addShape without `line`. A plan paragraph without
+  a bullet (autoPage's padding paragraph included) is recorded as
+  `bullet: { none: true }, marL: 0, indent: 0`, except in a placeholder of a
+  loaded deck's existing layout (`addText(…, { placeholder })`), which keeps
+  inheriting the layout's bullets and indents as in M1 unit 7 (PR #962 review M2).
+  A `defineSlideMaster` placeholder gets the defaults, as upstream writes that
+  layout itself (round 2 M1). Plan paragraphs gain
+  `endPara: { lang, sz?, font? }`, written as `a:endParaRPr` (`font` to latin, ea
+  and cs; an empty `lang` is refused): every addText paragraph gets `lang: 'en-US'`
+  and, once the shape or an earlier run has a size, that size (`src/gen-xml.ts:1296-1299,
+  1320-1326`); every table cell paragraph gets the cell's size and face
+  (`src/gen-objects.ts:829`, `src/gen-xml.ts:1311-1319`). Rust closes the slide
+  number's paragraph with `endParaRPr lang="en-US"` (`src/gen-xml.ts:747`). Rust writes a run's `font`
+  to `latin`, `ea` and `cs` (as the slide number already did), gives every slide number (slide or
+  defined layout) `prstGeom rect`, and writes table edges with `TableMut::set_cell_edge_full`
+  (ADR-0012 note): upstream's `a:round` join is not written.
+- **Result.** 3 of the 4 M1 slides pass (`demo_text` 05, 06, `demo_image` 04; all slides 3 of 81).
+  `demo_image` 01 is still refused at `addImage.transparency`, a separate unit.
+
+### M1 additional unit A (runs and paragraphs) (2027-01-01)
+
+Owner decision (2027-01-01): the M1 table of § Milestones is not narrowed; options that the
+M1 demos use but the contract lacked are implemented as M1 (review of PR #950, classification
+table: `demo_text` 01–03).
+
+- **JS contract.** `slide.addText` and run options gain `strike`, `highlight`, `charSpacing`,
+  `subscript`, `superscript`; run options gain `softBreakBefore`; `underline` gains `color`;
+  `bullet` gains `numberStartAt`. Table cells take `underline.color` through the shared
+  `underline` contract (the same `genXmlTextRunProperties` writes it upstream). Rules, all from
+  `src/gen-xml.ts` of v4.0.1:
+  - `strike` (:969): `true` is `sngStrike`, `'sngStrike'`/`'dblStrike'` are written as given.
+  - `subscript`/`superscript` (:978-984): `baseline` −40000 / 30000; on the merged shape and
+    run options subscript wins.
+  - `charSpacing` (:985): `spc` = round(value × 100) with `kern="0"`; only zero is omitted
+    (the test is on the value before rounding, so 0.004 writes `spc="0" kern="0"`, review n1).
+  - `highlight` (:988,993): `a:highlight` with a hex or scheme colour, written only when the
+    run has a colour, a font or an underline colour (placeholder runs may have none).
+  - `underline.color` (:970-971,994): `a:uFill` solid colour. The underline object is inherited
+    whole, so a run's own `underline: true` drops the shape's colour.
+  - `softBreakBefore` (:1274-1276): an `a:br` before every fragment of a paragraph but the
+    first, even an empty fragment. Only runs take it: upstream reads it before the shape options
+    are inherited, so the shape-level key stays `UNSUPPORTED_OPTION`.
+  - `numberStartAt` (:894): `numberStartAt || startAt || 1`, validated like `startAt`.
+  - Falsy run values inherit the shape's, as for the existing run options (:1285-1289).
+- **Plan.** `run` gains `strike` (`ST_TextStrikeType`), `baseline` (−400000..400000),
+  `spc` (−400000..400000), `kern` (0..400000), `highlight` and `uFill` (colour), and
+  `breakBefore` (`true` only). Rust applies them through
+  the existing ADR-0016 API (`RunFormat` `strike`/`baseline`/`spacing`/`kerning`/`highlight`/
+  `underline_fill`, `ParagraphMut::add_break`); no `ooxml-pptx` change.
+  An empty unlinked run with `breakBefore` writes only the break. Range violations are
+  `ValueOutOfRange`, bad tokens, colours and `breakBefore: false` are `InvalidPlan`, with the
+  field path; the plan schema has `breakBefore` as `const: true` to match (review m2).
+  `dump.py` reads `u` and `strike` as `a:rPr` attributes (review m1; they were read as child
+  elements and never compared).
+- **Value forms the demos need.** To let `demo_text` 02 and 03 reach the comparison, two value
+  forms of existing M1 keys are accepted: a string `fill` is the solid colour (`fill: "F2F2F2"`,
+  `src/gen-utils.ts:195`, `src/gen-xml.ts:505`), on `addText` and `addShape` alike; a numeric
+  string `line.width` is its number (`width: "2"`, `valToPts`, `src/gen-utils.ts:87-89`). Upstream
+  tests the option before converting it (`width || 1`, `line.width ?`), so the string `"0"` writes
+  `w="0"` on shapes and text, while numeric 0 stays the 1 pt shape default (and a refused text line,
+  unit 8) (review M1). Other strings stay `INVALID_VALUE`.
+- **Refused** (`INVALID_VALUE`, nothing recorded): `strike` other than a boolean or the two
+  strings (upstream's type has no `noStrike`), non-boolean `subscript`/`superscript`/
+  `softBreakBefore`, non-number or non-finite `charSpacing` (upstream coerces strings),
+  `charSpacing` beyond ±4000 pt, `highlight` and `underline.color` that are not hex or scheme
+  colours, and `numberStartAt` outside 1–32767 (except zero, which falls through).
+
+### M1 追加 unit B（スライドと text box）
+
+Owner decision (2027-01-01): the M1 table of § Milestones is not narrowed; the options the M1
+demos use outside the contract are implemented as M1. This unit covers the slide and text-box ones
+(`docs/reviews/pr950-round1.md`, demo_text 01, demo_image 02, 03, 05). Sources are PptxGenJS v4.0.1.
+No plan field, schema or Rust change: each option maps onto the existing plan v1.
+
+- **`slide.bkgd`** (deprecated upstream since v3.3.0). The string form sets the background colour
+  when the slide has no background (`src/slide.ts:86-92`), written as the solid `p:bg` of
+  `slide.background` (`src/gen-xml.ts:92-93`; hex or scheme name, `src/gen-utils.ts:136-159`). The
+  getter returns the assigned string, and `slide.background` then reads `{ color }`, as upstream.
+  Refused with `INVALID_VALUE`, nothing recorded, where upstream drops a value silently (§5):
+  `bkgd` while a background is set (upstream keeps the old colour, or the image wins,
+  `src/gen-xml.ts:90-93`); a `background` colour after `bkgd` (upstream replaces it with the
+  `bkgd` string, `src/gen-objects.ts:1144-1147`); the object form (no output of its own,
+  `src/slide.ts:90`, `src/gen-objects.ts:1148-1152`), and any value that is not a colour. Accepted
+  because upstream loses nothing (PR #970 review m1): `bkgd = null` (clears the string and stops the
+  replacement above; the background stays), the string already in effect again, and an image
+  background or `background = null` after `bkgd` (the image wins upstream too); a cleared slide
+  takes a new `bkgd`. This replaces the refusal of M1 unit 6.
+- **`slide.color`**. The default text colour of later `addText` calls, after the run's and the
+  shape's own colour and before black (`src/gen-objects.ts:1013`, read at the call). In a
+  placeholder it colours only the runs of an array text (they carry no `placeholder`); a string or
+  number text gets the top-level options, `placeholder` included, as its run options
+  (`src/slide.ts:242`), so upstream sets no colour and the layout's applies (`:1012-1014`, PR #970
+  review M1). Tables ignore it as upstream does (`src/gen-objects.ts:834`). A colour string or `null` (clears); anything else is
+  `INVALID_VALUE`.
+- **`addText` `isTextBox`** (boolean, `src/core-interfaces.ts:1035`) sets the plan's existing
+  `textBox`, written as `cNvSpPr@txBox="1"` (`src/gen-xml.ts:422`) through
+  `SlideMut::add_text_box`. A non-boolean is `INVALID_VALUE`; with `placeholder` it is
+  `UNSUPPORTED_OPTION` (the layout's shape is reused). `addShape` does not accept it
+  (not in `ShapeProps`).
+- **`addText` `border`**. Not a `TextPropsOptions` key upstream (`src/core-interfaces.ts:979-1100`)
+  and never written for a text shape (`src/gen-xml.ts` reads `border` only for table cells,
+  `:345-362`), but the demos pass it through `BASE_CODE_OPTS` (`enums.mjs:38`). Accepted with the
+  `BorderProps` keys (`src/core-interfaces.ts:94-115`, contract `textBorder`: `type` none/dash/solid,
+  a colour, `pt` a non-negative number or numeric string — the demo passes `"1"`) and, as upstream,
+  not written. Other values are `INVALID_VALUE`, other keys `UNSUPPORTED_OPTION`.
+- **`pres.shapes`** (`src/pptxgen.ts:309-312`): the frozen `SHAPE_TYPE` enum
+  (`src/core-enums.ts:329-515`, 184 upper-case names) with upstream's values verbatim. `addShape`
+  refuses the values that are not presets as before: `LINE_CALLOUT_4*` (`INVALID_VALUE`; upstream
+  writes an invalid `prst`) and `CUSTOM_GEOMETRY`/`FOLDED_CORNER` (`UNSUPPORTED_OPTION`).
+- **Harness.** `milestones` lists `pres.shapes`, `slide.bkgd` and `slide.color` as M1; the
+  recording walks `border` sub-keys under `textBorder`; `dump.py` also reads `cNvSpPr@txBox` per
+  `sp`, so `isTextBox` is compared.
+- **Result** (harness, 2027-01-01): none of these options is refused on `demo_text` 01 or
+  `demo_image` 02, 03, 05. With unit A (PR #964) merged, `demo_text` 01 and `demo_image` 02 pass
+  (M1: 7 of 10; all slides: 7 of 81). `demo_image` 03 differs only in the text body ours writes
+  on an `addShape` rectangle (upstream writes none, `src/gen-objects.ts:676`, `src/gen-xml.ts:1160`)
+  and `demo_image` 05 only in the image shadow's `sx`/`sy`/`kx`/`ky`; neither comes from this unit.

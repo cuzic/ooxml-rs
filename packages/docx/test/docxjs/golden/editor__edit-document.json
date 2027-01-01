@@ -1,0 +1,921 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Services Agreement"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "The "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "Client"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " shall pay each invoice within "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "60"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       " days"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " of receiving it."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Late payments bear interest at 4% a year."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "The fees are "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "other": "commentRangeStart"
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "capped"
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "other": "commentRangeEnd"
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       {
+        "other": "commentReference"
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " at the total of the table below."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "eff": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "grid": [
+    "4513",
+    "4513"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Work"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Fee"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Design"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "£4,000"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Build"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "£9,000"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Testing"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "£2,000"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": null
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "doc_defaults": {
+  "pPrDefault": true,
+  "rPrDefault": true
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "settings": {
+  "compat": {
+   "_": {
+    "compatSetting": {
+     "name": "compatibilityMode",
+     "uri": "http://schemas.microsoft.com/office/word",
+     "val": "15"
+    }
+   }
+  },
+  "defaultTabStop": {
+   "val": "720"
+  },
+  "displayBackgroundShape": true,
+  "evenAndOddHeaders": {
+   "val": "false"
+  }
+ },
+ "styles_based_on": {},
+ "styles_used": {
+  "DefaultParagraphFont": {
+   "basedOn": null,
+   "link": null,
+   "name": "Default Paragraph Font",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "EndnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
+   "name": "endnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
+   "name": "footnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "Heading1": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "heading 1",
+   "next": "Normal",
+   "pPr": null,
+   "rPr": {
+    "color": {
+     "val": "2E74B5"
+    },
+    "sz": {
+     "val": "32"
+    },
+    "szCs": {
+     "val": "32"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "Normal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "TableNormal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal Table",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": {
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    }
+   },
+   "tcPr": null,
+   "trPr": null,
+   "type": "table"
+  }
+ }
+}

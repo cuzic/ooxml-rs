@@ -1,5 +1,5 @@
 const frame = ['x', 'y', 'w', 'h', 'objectName', 'fill', 'line', 'rectRadius', 'rotate', 'flipH', 'flipV', 'shadow', 'hyperlink'];
-const style = ['fontSize', 'fontFace', 'bold', 'italic', 'underline', 'color', 'transparency', 'align'];
+const style = ['fontSize', 'fontFace', 'bold', 'italic', 'underline', 'color', 'transparency', 'align', 'strike', 'highlight', 'charSpacing', 'subscript', 'superscript'];
 const paragraph = ['bullet', 'paraSpaceBefore', 'paraSpaceAfter', 'lineSpacing', 'lineSpacingMultiple', 'tabStops', 'indentLevel'];
 
 const tableStyle = ['fontSize', 'fontFace', 'bold', 'italic', 'underline', 'color', 'hyperlink'];
@@ -24,21 +24,22 @@ export const contracts = {
   sizing: ['type', 'w', 'h', 'x', 'y'],
   'slide.slideNumber': ['x', 'y', 'w', 'h', 'align', 'bold', 'color', 'fontFace', 'fontSize', 'margin', 'valign'],
   'slide.addShape': frame,
-  'slide.addTable': ['x', 'y', 'w', 'h', 'colW', 'rowH', ...cellStyle],
+  'slide.addTable': ['x', 'y', 'w', 'h', 'colW', 'rowH', 'autoPage', 'autoPageRepeatHeader', 'autoPageHeaderRows', 'autoPageLineWeight', 'autoPageCharWeight', 'autoPageSlideStartY', ...cellStyle],
   tableCell: ['text', 'options'],
   tableCellOptions: [...cellStyle, 'colspan', 'rowspan'],
   tableRun: [...tableStyle, 'breakLine', 'align', 'bullet'],
   tableFill: ['color', 'transparency'],
   tableBorder: ['pt', 'color', 'type'],
-  'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap', 'placeholder', ...paragraph],
+  'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap', 'placeholder', 'isTextBox', 'border', ...paragraph],
+  textBorder: ['type', 'color', 'pt'],
   run: ['text', 'options'],
-  runOptions: [...style, 'breakLine', ...paragraph, 'hyperlink'],
+  runOptions: [...style, 'breakLine', 'softBreakBefore', ...paragraph, 'hyperlink'],
   hyperlink: ['url', 'slide', 'tooltip'],
-  underline: ['style'],
+  underline: ['style', 'color'],
   fill: ['color', 'transparency'],
   line: ['color', 'width', 'dashType', 'beginArrowType', 'endArrowType'],
   shadow: ['type', 'blur', 'offset', 'angle', 'opacity', 'color'],
-  bullet: ['type', 'style', 'startAt', 'code', 'characterCode', 'indent'],
+  bullet: ['type', 'style', 'startAt', 'numberStartAt', 'code', 'characterCode', 'indent'],
   tabStop: ['position', 'alignment'],
 };
 
@@ -52,8 +53,8 @@ export const milestones = {
   ...Object.fromEntries([
     'pres.author', 'pres.company', 'pres.revision', 'pres.subject', 'pres.title', 'pres.layout',
     'pres.rtlMode', 'pres.theme', 'pres.defineLayout', 'pres.addSection', 'pres.addSlide',
-    'pres.write', 'pres.writeFile', 'pres.stream', 'pres.ShapeType', 'pres.SchemeColor', 'pres.colors',
-    'slide.background', 'slide.hidden', 'slide.slideNumber', 'slide.addText', 'slide.addShape',
+    'pres.write', 'pres.writeFile', 'pres.stream', 'pres.ShapeType', 'pres.shapes', 'pres.SchemeColor', 'pres.colors',
+    'slide.background', 'slide.bkgd', 'slide.color', 'slide.hidden', 'slide.slideNumber', 'slide.addText', 'slide.addShape',
     'slide.addImage', 'slide.addNotes', 'slide.addTable',
   ].map(api => [api, 'M1'])),
   // The heading table (§ Milestones "Heading table"): one row of

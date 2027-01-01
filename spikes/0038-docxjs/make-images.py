@@ -31,7 +31,9 @@ def main(root):
             if ext in ("png", "jpg", "jpeg", "gif", "bmp"):
                 with Image.open(p) as im:
                     fmt, size = im.format, im.size
-                pattern(*size, seed).save(p, format=fmt)
+                img = pattern(*size, seed)
+                if fmt == "BMP": img = img.quantize(256)  # 8-bit palette: 1/3 the size
+                img.save(p, format=fmt)
             elif ext == "svg":
                 s = open(p, encoding="utf-8", errors="replace").read()
                 m = re.search(r'viewBox="[^"]*?([\d.]+)[ ,]+([\d.]+)"', s)

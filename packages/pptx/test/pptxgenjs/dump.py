@@ -244,16 +244,16 @@ def run_props_of(rpr, part):
         f = one(rpr, f"./a:{tag}")
         if f is not None:
             fonts[key] = f.get("typeface")
-    u = one(rpr, "./a:u")
-    strike = one(rpr, "./a:strike")
     return {
         "sz": opt_int(rpr.get("sz")),
         "b": opt_bool(rpr.get("b")), "i": opt_bool(rpr.get("i")),
-        "u": u.get("val") if u is not None else None,
-        "strike": strike.get("val") if strike is not None else None,
+        # Attributes of a:rPr (ST_TextUnderlineType, ST_TextStrikeType), not child elements.
+        "u": rpr.get("u"),
+        "strike": rpr.get("strike"),
         "baseline": opt_int(rpr.get("baseline")),
-        "cap": rpr.get("cap"), "spc": opt_int(rpr.get("spc")),
+        "cap": rpr.get("cap"), "spc": opt_int(rpr.get("spc")), "kern": opt_int(rpr.get("kern")),
         "color": color_of(one(rpr, "./a:solidFill")),
+        "uFill": color_of(one(rpr, "./a:uFill/a:solidFill")),
         "highlight": color_of(one(rpr, "./a:highlight")),
         "font": fonts or None,
         "link": link_of(one(rpr, "./a:hlinkClick"), part),
@@ -414,7 +414,11 @@ def sp_of(shape, part, media):
     el = shape._element
     spPr = one(el, "./p:spPr")
     txBody = one(el, "./p:txBody")
+    cNvSpPr = one(el, "./p:nvSpPr/p:cNvSpPr")
+    tx_box = cNvSpPr.get("txBox") if cNvSpPr is not None else None
     return {"geometry": geometry_of(spPr),
+            # `isTextBox` (PptxGenJS src/gen-xml.ts:422); xsd:boolean.
+            "txBox": tx_box in ("1", "true"),
             "fill": fill_of(spPr, part, media), "line": line_of(spPr),
             "shadow": shadow_of(spPr),
             "bodyPr": body_pr_of(txBody),

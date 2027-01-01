@@ -30,7 +30,7 @@ export interface ShapeOptions {
   w?: Coordinate;
   h?: Coordinate;
   objectName?: string;
-  fill?: { color: string; transparency?: number };
+  fill?: string | { color: string; transparency?: number };
   line?: { color?: string; width?: number; dashType?: LineDashType; beginArrowType?: LineArrowType; endArrowType?: LineArrowType };
   hyperlink?: HyperlinkOptions;
   rectRadius?: number;
@@ -71,15 +71,24 @@ interface Style {
   fontFace?: string;
   bold?: boolean;
   italic?: boolean;
-  underline?: boolean | { style: string };
+  underline?: boolean | { style: string; color?: string };
   color?: string;
   transparency?: number;
   align?: 'left' | 'center' | 'right' | 'justify';
+}
+/** Run character options (addText shape and run level, not table cells). */
+interface RunStyle {
+  strike?: boolean | 'sngStrike' | 'dblStrike';
+  highlight?: string;
+  charSpacing?: number;
+  subscript?: boolean;
+  superscript?: boolean;
 }
 export interface BulletOptions {
   type?: string;
   style?: string;
   startAt?: number | `${number}`;
+  numberStartAt?: number | `${number}`;
   code?: string;
   characterCode?: string;
   indent?: number | `${number}`;
@@ -97,18 +106,21 @@ interface Paragraph {
   tabStops?: TabStopOptions[];
   indentLevel?: number | `${number}`;
 }
-export interface TextOptions extends ShapeOptions, Style, Paragraph {
+export interface TextOptions extends ShapeOptions, Style, RunStyle, Paragraph {
   shape?: string;
   valign?: 'top' | 'middle' | 'bottom';
   margin?: number | number[];
   fit?: 'none' | 'shrink' | 'resize';
   wrap?: boolean;
+  isTextBox?: boolean;
+  /** Accepted and, as upstream, not written. */
+  border?: { type?: 'none' | 'dash' | 'solid'; color?: string; pt?: number | `${number}` };
   /** Extension (decks made by `load`): a layout placeholder by name or by `{ type, idx }`. */
   placeholder?: string | { type?: string; idx?: number };
 }
 export interface TextRun {
   text: string | number;
-  options?: Style & Paragraph & { breakLine?: boolean; hyperlink?: HyperlinkOptions };
+  options?: Style & RunStyle & Paragraph & { breakLine?: boolean; softBreakBefore?: boolean; hyperlink?: HyperlinkOptions };
 }
 // Readonly: the slide getters return these deeply frozen, unlike upstream's
 // mutable objects (upstream serializes the getter object itself; this API
@@ -156,6 +168,12 @@ export interface TableCell {
   options?: TableCellOptions;
 }
 export interface TableOptions extends TableFormat {
+  autoPage?: boolean;
+  autoPageRepeatHeader?: boolean;
+  autoPageHeaderRows?: number;
+  autoPageLineWeight?: number;
+  autoPageCharWeight?: number;
+  autoPageSlideStartY?: number;
   x?: Coordinate;
   y?: Coordinate;
   w?: Coordinate;
@@ -166,6 +184,10 @@ export interface TableOptions extends TableFormat {
 export interface Slide {
   hidden: boolean;
   background: SlideBackground | null;
+  /** @deprecated upstream since v3.3.0; use `background`. Refused once a background is set. */
+  bkgd?: string;
+  /** Default text colour of later `addText` calls. */
+  color?: string | null;
   slideNumber: SlideNumberOptions | null;
   addText(text: string | number | TextRun[], options?: TextOptions): this;
   addShape(name: string, options?: ShapeOptions): this;
@@ -206,6 +228,7 @@ export default class PptxGenJS {
   }>;
   readonly colors: { readonly [K in keyof PptxGenJS['SchemeColor'] as Uppercase<K>]: PptxGenJS['SchemeColor'][K] };
   readonly ShapeType: Readonly<Record<string, string>>;
+  readonly shapes: Readonly<Record<string, string>>;
   defineSlideMaster(options: {
     title: string;
     background?: SlideBackground;

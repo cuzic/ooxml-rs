@@ -179,7 +179,8 @@ fn refusals() {
     p["created"] = json!("2024-02-30T00:00:00Z");
     refused(&p, "InvalidPlan", "/created");
     refused(&json!({"version":1,"base":null,"created":CREATED,"sections":[]}), "InvalidPlan", "/sections");
-    refused(&json!({"version":1,"base":null,"created":CREATED,"sections":[{"blocks":[]},{"blocks":[]}]}), "UnsupportedInUnit", "/sections/1");
+    let two = json!({"version":1,"base":null,"created":CREATED,"sections":[{"blocks":[]},{"blocks":[]}]});
+    assert_eq!(body(&make(&two)).matches("<w:sectPr").count(), 2);
     refused(&with_blocks(json!([{"kind":"image"}])), "UnsupportedInUnit", "/sections/0/blocks/0/kind");
     refused(&with_blocks(json!([{"kind":"nope","inlines":[]}])), "UnsupportedInUnit", "/sections/0/blocks/0/kind");
     refused(&with_blocks(json!([para(json!({"numbering":{"num":0,"ilvl":0}}), json!([]))])), "InvalidPlan", "/sections/0/blocks/0/pPr/numbering/num");
@@ -287,8 +288,8 @@ fn later_unit_payloads_are_unsupported_not_malformed() {
     p["nums"] = json!([{"abstract":0,"startOverrides":[]}]);
     refused(&p, "InvalidPlan", "/nums/0/abstract");
     let mut p = empty();
-    p["footnotes"] = json!([]);
-    refused(&p, "UnsupportedInUnit", "/footnotes");
+    p["border"] = json!([]);
+    refused(&p, "UnsupportedInUnit", "/border");
     refused(
         &with_blocks(json!([{"kind":"image","rows":[{"cells":[]}]}])),
         "UnsupportedInUnit",
@@ -1030,4 +1031,586 @@ fn image_refusals_in_a_table_cell_leave_the_base_untouched() {
     refused_media(&plan(json!({"type":"jpg"})), PNG, "MediaKindMismatch", &format!("{cell}/type"));
     refused_media(&plan(json!({"media":3})), PNG, "DanglingReference", &format!("{cell}/media"));
     refused_media(&plan(json!({"cx":0})), PNG, "ValueOutOfRange", &format!("{cell}/cx"));
+}
+
+// ---------------------------------------------------------------- sections, headers, footers, page fields (du9)
+
+fn field(name: &str) -> Value {
+    json!({"kind":"field","field":name})
+}
+
+#[test]
+fn section_stories_and_fields() {
+    let mut p = empty();
+    p["sections"][0]["columns"] = json!({"count":2,"equalWidth":false,"children":[{"width":2000,"space":720},{"width":4000}]});
+    p["sections"][0]["pageNumbers"] = json!({"start":7,"fmt":"upperRoman"});
+    p["sections"][0]["headers"] = json!({"first":{"blocks":[para(json!(null),json!([field("page"), field("numPages"), field("sectionPages")]))]}});
+    p["sections"][0]["blocks"] = json!([para(json!(null),json!([
+        {"kind":"field","field":"page","rPr":{"b":true}}, {"kind":"run","text":"after"}
+    ]))]);
+    let bytes = make(&p);
+    assert_eq!(bytes, make(&p));
+    let xml = body(&bytes);
+    assert!(xml.find(" PAGE ").unwrap() < xml.find("after").unwrap());
+    assert!(xml.matches("<w:b").count() >= 5, "{xml}");
+    for attr in ["w:start=\"7\"", "w:fmt=\"upperRoman\"", "w:w=\"2000\"", "w:space=\"720\"", "w:w=\"4000\""] {
+        assert!(xml.contains(attr), "{xml}");
+    }
+    let header = part(&bytes, &names(&bytes).into_iter().find(|n| n.starts_with("word/header")).unwrap());
+    for f in [" PAGE ", " NUMPAGES ", " SECTIONPAGES "] {
+        assert!(header.contains(f), "{header}");
+    }
+    let mut too_many = p.clone();
+    too_many["sections"][0]["columns"] = json!({"count":46,"children":vec![json!({"width":100});46]});
+    refused(&too_many, "InvalidPlan", "/sections/0/columns/children");
+    p["sections"][0]["columns"]["count"] = json!(3);
+    refused(&p, "InvalidPlan", "/sections/0/columns/children");
+    p["sections"][0]["columns"]["count"] = json!(0);
+    refused(&p, "ValueOutOfRange", "/sections/0/columns/count");
+    p["sections"][0]["columns"]["count"] = json!(2);
+    p["sections"][0]["pageNumbers"]["start"] = json!(-1);
+    refused(&p, "ValueOutOfRange", "/sections/0/pageNumbers/start");
+    p["sections"][0]["pageNumbers"]["start"] = json!(1);
+    p["sections"][0]["headers"]["first"]["blocks"][0]["inlines"][0]["field"] = json!("bad");
+    refused(&p, "InvalidPlan", "/sections/0/headers/first/blocks/0/inlines/0/field");
+}
+
+/// m3 of PR #937: the three page fields keep their own instructions, in plan order.
+#[test]
+fn page_fields_keep_their_instructions_in_order() {
+    let xml = body(&make(&with_blocks(json!([para(json!(null), json!([field("page"), run("|", json!(null)), field("numPages"), field("sectionPages")]))]))));
+    let at = |code: &str| xml.find(code).unwrap_or_else(|| panic!("{code}: {xml}"));
+    assert!(at(" PAGE ") < at("|") && at("|") < at(" NUMPAGES ") && at(" NUMPAGES ") < at(" SECTIONPAGES "), "{xml}");
+    // rPr on the field reaches all of its runs; without one the field is plain next to bold text
+    let xml = body(&make(&with_blocks(json!([para(json!(null), json!([run("B", json!({"b":true})), field("page")]))]))));
+    let field_xml = &xml[xml.find("w:fldChar").unwrap()..];
+    assert!(!field_xml.contains("<w:b"), "{xml}");
+}
+
+fn two_sections(first: Value, second: Value) -> Value {
+    let mut p = empty();
+    p["sections"] = json!([{"blocks":first},{"blocks":second}]);
+    p
+}
+
+fn list_plan(mut p: Value) -> Value {
+    p["abstractNums"] = json!([{"ref":"a","levels":[{"ilvl":0,"fmt":"decimal","text":"%1.","start":1,"jc":"left"}]}]);
+    p["nums"] = json!([{"abstract":0,"startOverrides":[[0,1]]}]);
+    p
+}
+
+fn sectpr_count(xml: &str) -> usize {
+    xml.matches("<w:sectPr").count()
+}
+
+/// M1 of PR #937: numbering, TOC, hyperlinks, bookmarks, tables, images and fields in the 2nd and
+/// later sections, with the section break after a table, a TOC or nothing at all.
+#[test]
+fn every_block_works_in_a_later_section() {
+    let toc = json!({"kind":"toc","alias":"Contents","switches":{},"fill":"cached","cachedEntries":[]});
+    let table = json!({"kind":"table","columnWidths":[1200],"rows":[{"header":false,"cantSplit":false,"cells":[{"span":1,"blocks":[para(json!({}), json!([run("cell", json!({}))]))]}]}]});
+    let numbered = para(json!({"numbering":{"num":0,"ilvl":0}}), json!([run("item", json!({}))]));
+    let mut p = list_plan(json!({"version":1,"base":null,"created":CREATED,"media":[{"len":PNG.len()}],"sections":[
+        {"blocks":[para(json!({}), json!([run("s0", json!({}))])), toc.clone()]},
+        {"blocks":[
+            para(json!({}), json!([{"kind":"bookmark","name":"bm","inlines":[run("marked", json!({}))]}, {"kind":"hyperlink","url":"https://example.com/","inlines":[run("web", json!({}))]}])),
+            numbered.clone(),
+            para(json!({}), json!([run("see ", json!({})), {"kind":"field","field":"pageRef","bookmark":"bm"}])),
+            table.clone(),
+        ]},
+        {"blocks":[
+            para(json!({}), json!([{"kind":"hyperlink","anchor":"bm","inlines":[run("back", json!({}))]}])),
+            para(json!({}), json!([run("p", json!({})), field("page")])),
+            numbered,
+            para(json!({}), json!([image(json!({}))])),
+            table,
+        ]},
+        {"blocks":[]},
+    ]}));
+    p["sections"][2]["headers"] = json!({"default":{"blocks":[para(json!({}), json!([run("H", json!({})), field("page")]))]}});
+    let bytes = make_media(&p, PNG);
+    assert_eq!(bytes, make_media(&p, PNG));
+    let xml = body(&bytes);
+    assert_eq!(sectpr_count(&xml), 4, "{xml}");
+    for token in ["w:bookmarkStart", "PAGEREF", "w:hyperlink", "w:drawing", " PAGE ", "w:sdt", "<w:numPr>", "item", "cell", "back"] {
+        assert!(xml.contains(token), "{token}: {xml}");
+    }
+    // numbering is written once per list paragraph, in the second and third sections alike
+    assert_eq!(xml.matches("<w:numPr>").count(), 2, "{xml}");
+    // a section that ends in a TOC or a table gets its own paragraph to hold the break: each break is in a paragraph
+    let after_second_table = &xml[xml.find("</w:tbl>").unwrap()..];
+    assert!(after_second_table.starts_with("</w:tbl><w:p>") && after_second_table[..after_second_table.find("</w:p>").unwrap()].contains("<w:sectPr"), "{after_second_table}");
+    // the header: its own part, in the third section only
+    let headers: Vec<_> = names(&bytes).into_iter().filter(|n| n.starts_with("word/header")).collect();
+    assert_eq!(headers.len(), 1);
+    assert!(part(&bytes, &headers[0]).contains(" PAGE "));
+    assert!(xml.matches("<w:headerReference").count() >= 1);
+}
+
+/// A page field in a table cell keeps its paragraph when an earlier cell grows (the cells are written last to first).
+#[test]
+fn page_fields_in_table_cells_follow_their_paragraph() {
+    let plain = |t: &str| para(json!({}), json!([run(t, json!({}))]));
+    let table = json!({"kind":"table","columnWidths":[1200,1200],"rows":[{"header":false,"cantSplit":false,"cells":[
+        {"span":1,"blocks":[plain("a"), plain("b"), plain("c")]},
+        {"span":1,"blocks":[para(json!({}), json!([run("p", json!({})), field("page")])), para(json!({}), json!([field("numPages")]))]},
+    ]}]});
+    let xml = body(&make(&two_sections(json!([table]), json!([plain("z")]))));
+    let at = |needle: &str| xml.find(needle).unwrap_or_else(|| panic!("{needle}: {xml}"));
+    assert!(at(">c<") < at(">p<") && at(">p<") < at(" PAGE ") && at(" PAGE ") < at(" NUMPAGES ") && at(" NUMPAGES ") < at(">z<"), "{xml}");
+    // the field sits in the second cell's paragraph, not in the first cell's
+    let second = &xml[at(">c<")..];
+    assert!(second[..second.find(" PAGE ").unwrap()].contains("</w:tc><w:tc>"), "{xml}");
+}
+
+/// What a header or footer cannot hold is refused at its own path, without output.
+#[test]
+fn a_header_refuses_what_it_cannot_hold() {
+    let story = |blocks: Value, extra: Value| {
+        let mut p = empty();
+        p["sections"][0]["headers"] = json!({"default":{"blocks":blocks}});
+        p["sections"][0]["footers"] = json!({"even":{"blocks":[]}});
+        for (k, v) in extra.as_object().into_iter().flatten() { p[k] = v.clone(); }
+        p
+    };
+    let at = |inline: Value| story(json!([para(json!({}), json!([inline]))]), json!({}));
+    let root = "/sections/0/headers/default/blocks/0";
+    refused(&at(json!({"kind":"hyperlink","url":"https://example.com/","inlines":[run("w", json!({}))]})), "UnsupportedInUnit", &format!("{root}/inlines/0"));
+    refused(&at(json!({"kind":"bookmark","name":"b","inlines":[run("w", json!({}))]})), "UnsupportedInUnit", &format!("{root}/inlines/0"));
+    refused(&at(json!({"kind":"field","field":"seq","identifier":"Figure"})), "UnsupportedInUnit", &format!("{root}/inlines/0"));
+    refused(&story(json!([{"kind":"toc","alias":"","switches":{},"fill":"cached","cachedEntries":[]}]), json!({})), "UnsupportedInUnit", root);
+    let mut listed = list_plan(story(json!([para(json!({"numbering":{"num":0,"ilvl":0}}), json!([]))]), json!({})));
+    listed["nums"] = json!([{"abstract":0,"startOverrides":[[0,1]]}]);
+    refused(&listed, "UnsupportedInUnit", &format!("{root}/pPr/numbering"));
+    // a page field next to a link in a body paragraph
+    refused(&with_blocks(json!([para(json!({}), json!([field("page"), {"kind":"hyperlink","url":"https://example.com/","inlines":[run("w", json!({}))]}]))])), "UnsupportedInUnit", "/sections/0/blocks/0/inlines/0");
+}
+
+/// A section that ends in a table or a TOC, or is empty, gets a paragraph for the break (like upstream).
+#[test]
+fn a_section_break_after_a_table_or_toc_gets_a_paragraph() {
+    let table = json!({"kind":"table","columnWidths":[1200],"rows":[{"header":false,"cantSplit":false,"cells":[{"span":1,"blocks":[]}]}]});
+    let xml = body(&make(&two_sections(json!([table]), json!([para(json!({}), json!([run("b", json!({}))]))]))));
+    let end = xml.find("</w:tbl>").unwrap();
+    let next = &xml[end + "</w:tbl>".len()..];
+    assert!(next.starts_with("<w:p>") && next[..next.find("</w:p>").unwrap()].contains("<w:sectPr"), "{xml}");
+    assert!(next.find("<w:sectPr").unwrap() < next.find(">b<").unwrap(), "{xml}");
+    let toc = json!({"kind":"toc","alias":"","switches":{},"fill":"cached","cachedEntries":[]});
+    let xml = body(&make(&two_sections(json!([toc]), json!([para(json!({}), json!([run("b", json!({}))]))]))));
+    assert_eq!(sectpr_count(&xml), 2, "{xml}");
+    assert!(xml.find("</w:sdt>").unwrap() < xml.find("<w:sectPr").unwrap(), "{xml}");
+    // an empty last section: its own paragraph
+    assert_eq!(sectpr_count(&body(&make(&two_sections(json!([]), json!([]))))), 2);
+    let xml = body(&make(&two_sections(json!([para(json!({}), json!([]))]), json!([]))));
+    assert_eq!(xml.matches("<w:p>").count() + xml.matches("<w:p/>").count(), 2, "{xml}");
+}
+
+#[test]
+fn even_and_odd_headers_setting_and_sections_refuse_without_output() {
+    let mut p = empty();
+    p["settings"] = json!({"evenAndOddHeaders":true,"updateFields":true});
+    let bytes = make(&p);
+    let settings = part(&bytes, "word/settings.xml");
+    // the blank writes it off; on means no `w:val="false"`
+    assert!(settings.contains("<w:evenAndOddHeaders") && !settings.contains(r#"<w:evenAndOddHeaders w:val="false""#) && settings.contains("updateFields"), "{settings}");
+    p["settings"] = json!({"evenAndOddHeaders":false});
+    assert!(part(&make(&p), "word/settings.xml").contains(r#"<w:evenAndOddHeaders w:val="false""#));
+    // a bad style in the third section names its own path
+    let mut bad = empty();
+    bad["sections"] = json!([{"blocks":[]},{"blocks":[]},{"blocks":[{"kind":"paragraph","style":"Nope","inlines":[]}]}]);
+    refused(&bad, "UnknownStyle", "/sections/2/blocks/0/style");
+}
+
+// ---------------------------------------------------------------- tables and images in headers and footers (M1 of PR #937 round 2)
+
+fn one_cell(blocks: Value) -> Value {
+    json!({"kind":"table","columnWidths":[3000],"rows":[{"header":false,"cantSplit":false,"cells":[{"span":1,"blocks":blocks}]}]})
+}
+
+/// `rels`: (id, target) of a part's relationships file.
+fn rels_of(bytes: &[u8], part_name: &str) -> Vec<(String, String)> {
+    let (dir, file) = part_name.rsplit_once('/').unwrap();
+    let xml = part(bytes, &format!("{dir}/_rels/{file}.rels"));
+    attrs(&xml, "<Relationship ", "Id").into_iter().zip(attrs(&xml, "<Relationship ", "Target")).collect()
+}
+
+/// The value of `attr` in every `tag` of `xml` (an attribute is `attr="value"`).
+fn attrs(xml: &str, tag: &str, attr: &str) -> Vec<String> {
+    let key = format!("{attr}=\"");
+    xml.match_indices(tag).map(|(i, _)| {
+        let end = i + xml[i..].find('>').unwrap();
+        let at = xml[i..end].find(&key).unwrap_or_else(|| panic!("{attr} in {}", &xml[i..end])) + i + key.len();
+        xml[at..at + xml[at..].find('"').unwrap()].to_owned()
+    }).collect()
+}
+
+/// Every embed resolves in its own part's rels, no id repeats, every target is in the package,
+/// and docPr ids are unique across all parts.
+#[track_caller]
+fn assert_sound(bytes: &[u8]) {
+    let all = names(bytes);
+    let mut doc_pr = Vec::new();
+    for name in all.iter().filter(|n| n.starts_with("word/") && n.ends_with(".xml") && n.matches('/').count() == 1) {
+        let xml = part(bytes, name);
+        doc_pr.extend(attrs(&xml, "<wp:docPr ", "id"));
+        if !all.contains(&format!("word/_rels/{}.rels", &name[5..])) {
+            assert!(!xml.contains("r:embed"), "{name} embeds without rels");
+            continue;
+        }
+        let rels = rels_of(bytes, name);
+        let ids: BTreeSet<_> = rels.iter().map(|r| &r.0).collect();
+        assert_eq!(ids.len(), rels.len(), "duplicate rel ids in {name}: {rels:?}");
+        for (_, target) in &rels {
+            if !target.starts_with("http") {
+                assert!(all.contains(&format!("word/{target}")), "{name}: dangling {target}");
+            }
+        }
+        for embed in attrs(&xml, "<a:blip ", "r:embed") {
+            assert!(ids.contains(&embed), "{name}: {embed} is not in its rels");
+        }
+    }
+    let unique: BTreeSet<_> = doc_pr.iter().collect();
+    assert_eq!(unique.len(), doc_pr.len(), "docPr ids {doc_pr:?}");
+}
+
+fn story_plan(stories: Value) -> Value {
+    let mut p = with_blocks(json!([para(json!({}), json!([run("body ", json!({})), image(json!({}))]))]));
+    p["media"] = json!([{"len": PNG.len()}]);
+    p["sections"][0]["titlePage"] = json!(true);
+    for (k, v) in stories.as_object().unwrap() {
+        p["sections"][0][k] = v.clone();
+    }
+    p
+}
+
+fn header_part(bytes: &[u8], prefix: &str) -> Vec<String> {
+    names(bytes).into_iter().filter(|n| n.starts_with(&format!("word/{prefix}")) && n.ends_with(".xml")).collect()
+}
+
+#[test]
+fn headers_and_footers_hold_images_and_tables() {
+    let logo = para(json!({}), json!([image(json!({})), {"kind":"tab"}, run("Page ", json!({})), field("page")]));
+    let plan = story_plan(json!({
+        "headers": {
+            "default": {"blocks": [logo.clone()]},
+            "first": {"blocks": [para(json!({}), json!([image(json!({})), run("first", json!({}))]))]},
+            "even": {"blocks": [one_cell(json!([para(json!({}), json!([image(json!({"alt":{"description":"in a cell"}}))]))]))]},
+        },
+        "footers": {"default": {"blocks": [one_cell(json!([para(json!({}), json!([run("p", json!({})), field("page")]))]))]}},
+    }));
+    let bytes = make_media(&plan, PNG);
+    assert_eq!(bytes, make_media(&plan, PNG));
+    assert_sound(&bytes);
+    let headers = header_part(&bytes, "header");
+    let footers = header_part(&bytes, "footer");
+    assert_eq!((headers.len(), footers.len()), (3, 1), "{:?}", names(&bytes));
+    let xmls: Vec<_> = headers.iter().map(|h| part(&bytes, h)).collect();
+    let find = |needle: &str| xmls.iter().find(|x| x.contains(needle)).unwrap_or_else(|| panic!("{needle}: {xmls:?}"));
+    // the logo paragraph: image, tab, text, then the field, in order
+    let logo_xml = find(">Page <");
+    let at = |n: &str| logo_xml.find(n).unwrap_or_else(|| panic!("{n}: {logo_xml}"));
+    assert!(at("<w:drawing>") < at("<w:tab/>") && at("<w:tab/>") < at(">Page <") && at(">Page <") < at(" PAGE "), "{logo_xml}");
+    // an image in the first-page header, and one inside a table cell of the even header
+    assert!(find(">first<").contains("<w:drawing>"));
+    let cell = find("in a cell");
+    assert!(cell.contains("<w:tbl>") && cell.contains("<w:tc>") && cell.contains("<w:drawing>"), "{cell}");
+    // each header part has its own relationship to the image; the footer table holds its page field in the cell
+    for h in &headers {
+        assert_eq!(rels_of(&bytes, h).iter().filter(|r| r.1.starts_with("media/")).count(), 1, "{h}");
+    }
+    let footer = part(&bytes, &footers[0]);
+    assert!(footer.contains("<w:tbl>") && footer[footer.find("<w:tc>").unwrap()..footer.find("</w:tc>").unwrap()].contains(" PAGE "), "{footer}");
+    // the body's image is in document.xml.rels only
+    assert_eq!(rels_of(&bytes, "word/document.xml").iter().filter(|r| r.1.starts_with("media/")).count(), 1);
+    assert_eq!(names(&bytes).iter().filter(|n| n.starts_with("word/media/")).count(), 1);
+}
+
+/// A page field shares its paragraph with an image or a bookmark (m2), in a header and in the body.
+#[test]
+fn a_page_field_may_share_a_paragraph_with_an_image_or_bookmark() {
+    let mut plan = with_blocks(json!([
+        para(json!({}), json!([{"kind":"bookmark","name":"bm","inlines":[run("marked", json!({}))]}, image(json!({})), run("x", json!({})), field("page")])),
+        para(json!({}), json!([field("page"), image(json!({})), {"kind":"tab"}, field("numPages")])),
+    ]));
+    plan["media"] = json!([{"len": PNG.len()}]);
+    let xml = body(&make_media(&plan, PNG));
+    let at = |n: &str| xml.find(n).unwrap_or_else(|| panic!("{n}: {xml}"));
+    assert!(at("bookmarkStart") < at("<w:drawing>") && at("<w:drawing>") < at(">x<") && at(">x<") < at(" PAGE "), "{xml}");
+    let second = &xml[xml.rfind(" PAGE ").unwrap()..];
+    assert!(second.find("<w:drawing>").unwrap() < second.find("<w:tab/>").unwrap() && second.find("<w:tab/>").unwrap() < second.find(" NUMPAGES ").unwrap(), "{xml}");
+    // a page field inside a bookmark, or next to a link, stays refused
+    let mut inside = with_blocks(json!([para(json!({}), json!([{"kind":"bookmark","name":"bm","inlines":[run("m", json!({})), field("page")]}]))]));
+    inside["media"] = json!([]);
+    refused(&inside, "UnsupportedInUnit", "/sections/0/blocks/0/inlines/0/inlines/1");
+}
+
+#[test]
+fn a_header_image_on_a_loaded_base() {
+    let base = make(&with_blocks(json!([para(json!({}), json!([run("b0", json!({}))]))])));
+    let mut plan = with_blocks(json!([para(json!({}), json!([run("b1", json!({}))]))]));
+    plan["media"] = json!([{"len": PNG.len()}]);
+    plan["base"] = json!({"sha256": inspect(&base).unwrap().sha256});
+    plan["sections"][0]["headers"] = json!({"default":{"blocks":[para(json!({}), json!([image(json!({})), run("H", json!({}))]))]}});
+    let before = base.clone();
+    let out = ooxml_docx_wasm::build_media(Some(&base), &plan.to_string(), PNG).unwrap();
+    assert_eq!(base, before);
+    assert_sound(&out);
+    let headers = header_part(&out, "header");
+    assert_eq!(headers.len(), 1);
+    assert!(part(&out, &headers[0]).contains("<w:drawing>"));
+    assert_eq!(rels_of(&out, &headers[0]).iter().filter(|r| r.1.starts_with("media/")).count(), 1);
+    assert!(!rels_of(&out, "word/document.xml").iter().any(|r| r.1.starts_with("media/")));
+    // a refusal inside a header image leaves the base as it was and returns no bytes
+    let at = "/sections/0/headers/default/blocks/0/inlines/0";
+    plan["base"] = json!(null);
+    plan["sections"][0]["headers"]["default"]["blocks"][0]["inlines"][0]["type"] = json!("jpg");
+    refused_media(&plan, PNG, "MediaKindMismatch", &format!("{at}/type"));
+    plan["sections"][0]["headers"]["default"]["blocks"][0]["inlines"][0] = image(json!({"media":3}));
+    refused_media(&plan, PNG, "DanglingReference", &format!("{at}/media"));
+}
+
+/// m1: a page field directly before or after a TOC is refused by ooxml-docx, with no output.
+#[test]
+fn a_page_field_next_to_a_toc_is_refused() {
+    let toc = json!({"kind":"toc","alias":"","switches":{},"fill":"cached","cachedEntries":[]});
+    let page = para(json!({}), json!([run("a ", json!({})), field("page")]));
+    for blocks in [json!([toc.clone(), page.clone()]), json!([page, toc])] {
+        let plan = with_blocks(blocks);
+        let e = build(None, &plan.to_string()).expect_err("refused");
+        assert_eq!(e.code, "InsideField", "{e:?}");
+        // a paragraph between them is fine
+        let mut ok = plan["sections"][0]["blocks"].as_array().unwrap().clone();
+        ok.insert(1, para(json!({}), json!([run("between", json!({}))])));
+        make(&with_blocks(json!(ok)));
+    }
+}
+
+/// Blocks after a table in a header keep their place: the index tracker counts the story's own paragraphs.
+#[test]
+fn blocks_after_a_table_in_a_footer_keep_their_place() {
+    let plain = |t: &str| para(json!({}), json!([run(t, json!({}))]));
+    let plan = story_plan(json!({"footers": {"default": {"blocks": [
+        plain("before"),
+        one_cell(json!([plain("c1"), para(json!({}), json!([run("c2", json!({})), field("page")]))])),
+        para(json!({}), json!([run("after", json!({})), field("numPages")])),
+        plain("last"),
+    ]}}}));
+    let bytes = make_media(&plan, PNG);
+    assert_sound(&bytes);
+    let footer = part(&bytes, &header_part(&bytes, "footer")[0]);
+    let at = |n: &str| footer.find(n).unwrap_or_else(|| panic!("{n}: {footer}"));
+    assert!(at(">before<") < at(">c1<") && at(">c1<") < at(">c2<") && at(">c2<") < at(" PAGE ") && at(" PAGE ") < at("</w:tbl>")
+        && at("</w:tbl>") < at(">after<") && at(">after<") < at(" NUMPAGES ") && at(" NUMPAGES ") < at(">last<"), "{footer}");
+}
+
+// ---------------------------------------------------------------- footnotes and endnotes (du11)
+
+fn notes_plan(footnotes: Value, endnotes: Value, inlines: Value) -> Value {
+    let mut p = with_blocks(json!([para(json!(null), inlines)]));
+    p["footnotes"] = footnotes;
+    p["endnotes"] = endnotes;
+    p
+}
+
+fn note(key: &str, text: &str) -> Value {
+    json!({"key":key,"blocks":[para(json!({"jc":"right"}), json!([run(text, json!({"b":true}))]))]})
+}
+
+fn note_of(key: &str, inlines: Value) -> Value {
+    json!({"key":key,"blocks":[para(json!(null), inlines)]})
+}
+
+fn fref(key: &str) -> Value {
+    json!({"kind":"footnoteRef","key":key})
+}
+
+#[test]
+fn notes_are_written_where_they_are_referenced() {
+    let plan = notes_plan(
+        json!([note("7", "first"), note("2", "second")]),
+        json!([note("1", "end")]),
+        json!([run("a", json!(null)), fref("2"), run("b", json!(null)), {"kind":"endnoteRef","key":"1"},
+               fref("7"), run("c", json!(null))]),
+    );
+    let out = make(&plan);
+    assert_eq!(out, make(&plan), "deterministic");
+    let b = body(&out);
+    // runs and references keep the plan order; ids are Rust's, in reference order
+    let at = |s: &str| b.find(s).unwrap_or_else(|| panic!("{s} in {b}"));
+    assert!(at("<w:t>a</w:t>") < at("w:footnoteReference w:id=\"1\"") && at("w:footnoteReference w:id=\"1\"") < at("<w:t>b</w:t>"));
+    assert!(at("<w:t>b</w:t>") < at("w:endnoteReference w:id=\"1\"") && at("w:endnoteReference w:id=\"1\"") < at("w:footnoteReference w:id=\"2\""));
+    assert!(at("w:footnoteReference w:id=\"2\"") < at("<w:t>c</w:t>"));
+    let foot = part(&out, "word/footnotes.xml");
+    assert!(foot.contains("<w:footnoteRef/>") && foot.contains("<w:t>second</w:t>") && foot.contains("<w:t>first</w:t>"), "{foot}");
+    assert!(foot.find("second").unwrap() < foot.find("first").unwrap(), "id 1 is the first reference: {foot}");
+    assert!(foot.contains("<w:jc w:val=\"right\"/>"), "{foot}");
+    assert!(part(&out, "word/endnotes.xml").contains("<w:t>end</w:t>"));
+    assert_eq!(inspect(&out).unwrap().footnote_count, 2);
+}
+
+#[test]
+fn note_refusals() {
+    let r = fref;
+    // a reference to a note nobody defined
+    refused(&notes_plan(json!([]), json!([]), json!([r("9")])), "UnknownFootnote", "/sections/0/blocks/0/inlines/0");
+    refused(&notes_plan(json!([]), json!([]), json!([{"kind":"endnoteRef","key":"9"}])), "UnknownEndnote", "/sections/0/blocks/0/inlines/0");
+    // a footnote key does not name an endnote
+    refused(&notes_plan(json!([note("1", "x")]), json!([]), json!([{"kind":"endnoteRef","key":"1"}])), "UnknownEndnote", "/sections/0/blocks/0/inlines/0");
+    // ooxml-docx writes a note with its one reference
+    refused(&notes_plan(json!([note("1", "x")]), json!([]), json!([r("1"), r("1")])), "UnsupportedInUnit", "/sections/0/blocks/0/inlines/1");
+    refused(&notes_plan(json!([note("1", "x")]), json!([]), json!([])), "UnsupportedInUnit", "/footnotes/0");
+    refused(&notes_plan(json!([note("1", "x"), note("1", "y")]), json!([]), json!([r("1")])), "InvalidPlan", "/footnotes/1/key");
+    refused(&notes_plan(json!([{"key":"1","blocks":[]}]), json!([]), json!([r("1")])), "UnsupportedInUnit", "/footnotes/0/blocks");
+    // no note inside a note
+    refused(&notes_plan(json!([note_of("1", json!([r("1")]))]), json!([]), json!([r("1")])), "UnsupportedInUnit", "/footnotes/0/blocks/0/inlines/0");
+    // content errors are at the reference that writes the note
+    let bad = json!({"key":"1","blocks":[{"kind":"paragraph","style":"NoSuchStyle","inlines":[]}]});
+    refused(&notes_plan(json!([bad]), json!([]), json!([r("1")])), "UnknownStyle", "/sections/0/blocks/0/inlines/0");
+    refused(&notes_plan(json!([{"key":1,"blocks":[]}]), json!([]), json!([])), "InvalidPlan", "/footnotes/0/key");
+    refused(&notes_plan(json!({}), json!([]), json!([])), "InvalidPlan", "/footnotes");
+    refused(&notes_plan(json!([{"key":"1","blocks":[],"x":1}]), json!([]), json!([])), "UnsupportedInUnit", "/footnotes/0/x");
+    // a TOC or a table in a note
+    let toc = json!({"key":"1","blocks":[{"kind":"toc","alias":"Contents","switches":{},"fill":"cached","cachedEntries":[]}]});
+    refused(&notes_plan(json!([toc]), json!([]), json!([r("1")])), "UnsupportedInUnit", "/footnotes/0/blocks/0");
+    let table = json!({"key":"1","blocks":[{"kind":"table","columnWidths":[1000],"rows":[{"header":false,"cantSplit":false,"cells":[{"span":1,"blocks":[]}]}]}]});
+    refused(&notes_plan(json!([table]), json!([]), json!([r("1")])), "UnsupportedInUnit", "/footnotes/0/blocks/0");
+    // a page field in a note
+    refused(&notes_plan(json!([note_of("1", json!([field("page")]))]), json!([]), json!([r("1")])), "UnsupportedInUnit", "/footnotes/0/blocks/0/inlines/0");
+}
+
+/// The note text, after the mark, of every note paragraph in a part.
+fn note_xml(out: &[u8], name: &str) -> String {
+    part(out, name)
+}
+
+#[test]
+fn a_note_keeps_its_hyperlink_field_and_bookmark() {
+    let link = json!({"kind":"hyperlink","url":"https://example.com/","inlines":[run("site", json!({}))]});
+    let mark = json!({"kind":"bookmark","name":"inNote","inlines":[run("marked", json!({}))]});
+    let seq = json!({"kind":"field","field":"seq","identifier":"F"});
+    let inlines = json!([run("x", json!({})), link, run("y", json!({})), mark, run("z", json!({})), seq]);
+    let plan = notes_plan(json!([note_of("1", inlines.clone())]), json!([note_of("1", inlines)]), json!([run("a", json!({})), fref("1")]));
+    let mut plan = plan;
+    plan["sections"][0]["blocks"][0]["inlines"].as_array_mut().unwrap().push(json!({"kind":"endnoteRef","key":"1"}));
+    // one bookmark name per document: the endnote repeats it
+    plan["endnotes"][0]["blocks"][0]["inlines"][3]["name"] = json!("inEnd");
+    let out = make(&plan);
+    for name in ["word/footnotes.xml", "word/endnotes.xml"] {
+        let xml = note_xml(&out, name);
+        assert!(xml.contains("<w:hyperlink") && xml.contains("<w:t>site</w:t>"), "{name}: {xml}");
+        assert!(xml.contains("<w:bookmarkStart") && xml.contains("<w:t>marked</w:t>"), "{name}: {xml}");
+        assert!(xml.contains("SEQ \"F\"") && xml.contains("w:dirty=\"true\""), "{name}: {xml}");
+        let pos = |s: &str| xml.find(s).unwrap_or_else(|| panic!("{s} in {xml}"));
+        assert!(pos("<w:t>x</w:t>") < pos("<w:hyperlink") && pos("<w:hyperlink") < pos("<w:t>y</w:t>") && pos("<w:t>y</w:t>") < pos("<w:bookmarkStart") && pos("<w:bookmarkStart") < pos("SEQ"), "{name}: {xml}");
+    }
+    assert!(part(&out, "word/_rels/footnotes.xml.rels").contains("https://example.com/"));
+    // a link to a bookmark of the body, and a bookmark name the body already has
+    let mut p = plan.clone();
+    p["sections"][0]["blocks"].as_array_mut().unwrap().push(para(json!(null), json!([{"kind":"bookmark","name":"inNote","inlines":[run("b", json!({}))]}])));
+    refused(&p, "BookmarkExists", "/sections/0/blocks/1/inlines/0/name");
+}
+
+#[test]
+fn a_note_keeps_its_list_numbering() {
+    let mut plan = notes_plan(
+        json!([{"key":"1","blocks":[para(json!({"numbering":{"num":0,"ilvl":0}}), json!([run("item", json!({}))]))]}]),
+        json!([]),
+        json!([run("a", json!({})), fref("1")]),
+    );
+    plan["abstractNums"] = json!([{"ref":"a","levels":[{"ilvl":0,"fmt":"decimal","text":"%1.","start":1,"jc":"left"}]}]);
+    plan["nums"] = json!([{"abstract":0,"startOverrides":[[0,1]]}]);
+    let out = make(&plan);
+    let xml = part(&out, "word/footnotes.xml");
+    assert!(xml.contains("<w:numPr>") && xml.contains("<w:t>item</w:t>"), "{xml}");
+    // and an undefined list is refused at the note's paragraph
+    plan["footnotes"][0]["blocks"][0]["pPr"]["numbering"]["num"] = json!(3);
+    refused(&plan, "InvalidPlan", "/footnotes/0/blocks/0/pPr/numbering/num");
+}
+
+#[test]
+fn a_note_reference_in_a_table_cell_and_in_the_second_section() {
+    let cell = json!({"kind":"table","columnWidths":[1000],"rows":[{"header":false,"cantSplit":false,"cells":[{"span":1,"blocks":[
+        para(json!({}), json!([run("in cell", json!({})), fref("1")]))]}]}]});
+    let mut plan = with_blocks(json!([cell]));
+    plan["sections"] = json!([plan["sections"][0].clone(), {"blocks":[para(json!(null), json!([run("second", json!({})), {"kind":"endnoteRef","key":"1"}])) ]}]);
+    plan["footnotes"] = json!([note("1", "cell note")]);
+    plan["endnotes"] = json!([note("1", "section note")]);
+    let out = make(&plan);
+    let b = body(&out);
+    let at = |s: &str| b.find(s).unwrap_or_else(|| panic!("{s} in {b}"));
+    assert!(at("<w:tc>") < at("<w:footnoteReference") && at("<w:footnoteReference") < at("</w:tc>"), "{b}");
+    assert!(at("<w:t>second</w:t>") < at("<w:endnoteReference"), "{b}");
+    assert!(part(&out, "word/footnotes.xml").contains("cell note") && part(&out, "word/endnotes.xml").contains("section note"));
+    assert_eq!(out, make(&plan));
+}
+
+#[test]
+fn a_note_reference_in_a_header_is_refused() {
+    let mut plan = notes_plan(json!([note("1", "x")]), json!([]), json!([fref("1")]));
+    plan["sections"][0]["headers"] = json!({"default":{"blocks":[para(json!(null), json!([run("h", json!({})), fref("1")]))]}});
+    refused(&plan, "UnsupportedInUnit", "/sections/0/headers/default/blocks/0/inlines/1");
+    plan["sections"][0].as_object_mut().unwrap().remove("headers");
+    plan["sections"][0]["footers"] = json!({"default":{"blocks":[para(json!(null), json!([{"kind":"endnoteRef","key":"1"}]))]}});
+    refused(&plan, "UnsupportedInUnit", "/sections/0/footers/default/blocks/0/inlines/0");
+}
+
+#[test]
+fn a_note_reference_keeps_its_place_next_to_an_image_and_a_page_field() {
+    let mut plan = with_media(json!([run("a", json!({})), image(json!({})), fref("1"), field("page"), run("b", json!({}))]), &[PNG.len()]);
+    plan["footnotes"] = json!([note("1", "n")]);
+    let out = make_media(&plan, PNG);
+    let xml = body(&out);
+    let at = |s: &str| xml.find(s).unwrap_or_else(|| panic!("{s} in {xml}"));
+    assert!(at("<w:t>a</w:t>") < at("<w:drawing>") && at("<w:drawing>") < at("<w:footnoteReference") && at("<w:footnoteReference") < at("PAGE") && at("PAGE") < at("<w:t>b</w:t>"), "{xml}");
+    // the reference before the image, and after the page field
+    let mut plan = with_media(json!([field("page"), fref("1"), image(json!({}))]), &[PNG.len()]);
+    plan["footnotes"] = json!([note("1", "n")]);
+    let xml = body(&make_media(&plan, PNG));
+    let at = |s: &str| xml.find(s).unwrap_or_else(|| panic!("{s} in {xml}"));
+    assert!(at("PAGE") < at("<w:footnoteReference") && at("<w:footnoteReference") < at("<w:drawing>"), "{xml}");
+}
+
+#[test]
+fn a_note_reference_keeps_its_place_next_to_links_fields_and_bookmarks() {
+    let seq = json!({"kind":"field","field":"seq","identifier":"F"});
+    let link = json!({"kind":"hyperlink","url":"https://example.com/","inlines":[run("site", json!({}))]});
+    let mark = json!({"kind":"bookmark","name":"m","inlines":[run("marked", json!({}))]});
+    let mut plan = notes_plan(json!([note("1", "n")]), json!([]), json!([run("a", json!({})), link, fref("1"), run("b", json!({})), seq, mark]));
+    let xml = body(&make(&plan));
+    let at = |s: &str| xml.find(s).unwrap_or_else(|| panic!("{s} in {xml}"));
+    assert!(at("<w:t>a</w:t>") < at("<w:hyperlink") && at("<w:hyperlink") < at("<w:footnoteReference") && at("<w:footnoteReference") < at("<w:t>b</w:t>") && at("<w:t>b</w:t>") < at("SEQ"), "{xml}");
+    // a reference right after a field, with no text between, would land before it: refused
+    let mut adjacent = plan.clone();
+    adjacent["sections"][0]["blocks"][0]["inlines"] = json!([run("a", json!({})), json!({"kind":"field","field":"seq","identifier":"F"}), fref("1")]);
+    refused(&adjacent, "UnsupportedInUnit", "/sections/0/blocks/0/inlines/2");
+    // a reference on the edge of a bookmark cannot be kept inside it
+    plan["sections"][0]["blocks"][0]["inlines"] = json!([{"kind":"bookmark","name":"m","inlines":[fref("1"), run("x", json!({}))]}]);
+    refused(&plan, "UnsupportedInUnit", "/sections/0/blocks/0/inlines/0/inlines");
+}
+
+#[test]
+fn replacing_the_note_reference_style_under_another_name_is_refused() {
+    let style = |name: &str, kind: &str| json!({"id":"FootnoteReference","name":name,"type":kind});
+    let mut plan = notes_plan(json!([note("1", "n")]), json!([]), json!([fref("1")]));
+    plan["styles"] = json!({"replace":[style("my reference", "character")]});
+    let e = build(None, &plan.to_string()).expect_err("renamed");
+    assert_eq!((e.code, e.path.as_str()), ("UnsupportedInUnit", "/styles/replace/0/name"));
+    // the same name (any case) and type is kept: the one style is used, no FootnoteReference1
+    plan["styles"] = json!({"replace":[style("Footnote Reference", "character")]});
+    let out = make(&plan);
+    let styles = part(&out, "word/styles.xml");
+    assert!(!styles.contains("FootnoteReference1"), "{styles}");
+    assert!(body(&out).contains("w:val=\"FootnoteReference\""));
+    // without a footnote in the plan the style is free to change
+    let mut plan = empty();
+    plan["styles"] = json!({"replace":[style("my reference", "character")]});
+    make(&plan);
+}
+
+#[test]
+fn an_image_in_a_note_is_written() {
+    let mut plan = with_media(json!([run("a", json!({})), fref("1")]), &[PNG.len()]);
+    plan["footnotes"] = json!([note_of("1", json!([image(json!({})), run("t", json!({}))]))]);
+    let out = make_media(&plan, PNG);
+    assert!(part(&out, "word/footnotes.xml").contains("<w:drawing>"));
 }

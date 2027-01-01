@@ -606,6 +606,7 @@ impl Journal {
     }
 
     fn barrier_range(&mut self, sheet: SheetRef<'_>, range: CellRange, call: BarrierCall) -> Result<()> {
+        range.ensure_ordered("range")?;
         let sheet = self.resolve(sheet)?;
         self.append(sheet, OpKind::Barrier { range: Some(range.to_string()), call })
     }
@@ -715,7 +716,7 @@ impl Journal {
 
 // ADR-0039 G-R1
 impl Journal {
-    /// Each cell's style per group, row-major over `range` (normalized): the
+    /// Each cell's style per group, row-major over `range` (empty when inverted): the
     /// number format code, the font as written, and fill, border and alignment
     /// each as a value or not expressible. `None` for a missing cell. `xfId`
     /// is ignored (groups as written in `cellXfs`); no `xf` index is exposed.
@@ -746,6 +747,7 @@ impl Journal {
     /// cell of `range`: logged on the anchor with the range's extent relative to it (ADR-0024,
     /// "Three ops for ADR-0039 M2" (c)). A refusal leaves the bytes and the log as they were.
     pub fn set_array_formula(&mut self, sheet: SheetRef<'_>, at: CellIndex, range: CellRange, text: &str) -> Result<()> {
+        range.ensure_ordered("set_array_formula")?;
         let sheet = self.resolve(sheet)?;
         if range.first != at || !range.contains(at) {
             // the extent below is relative to the anchor: refuse here with the sequential call's

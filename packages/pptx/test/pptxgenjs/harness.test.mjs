@@ -20,7 +20,10 @@ test('features are classified from the contract and its milestones', () => {
   assert.equal(milestoneOf('slide.addText.glow'), null);
   assert.equal(milestoneOf('pres.theme.headFontFace'), 'M1');
   assert.equal(milestoneOf('pres.theme.titleFontFace'), null);
-  assert.equal(milestoneOf('pres.shapes'), null);
+  assert.equal(milestoneOf('pres.shapes'), 'M1');
+  assert.equal(milestoneOf('slide.bkgd'), 'M1');
+  assert.equal(milestoneOf('textBorder.pt'), 'M1');
+  assert.equal(milestoneOf('pres.masters'), null);
   assert.equal(milestoneOf('slide.addChart'), null);
 });
 
@@ -42,9 +45,49 @@ test('known differences apply only where they are listed', () => {
   assert.deepEqual(differs(slide({ ...pic, svg: null }), slide({ ...pic, svg: null, sha256: 'b' })), ['slides.*.shapes.*.sha256']);
 });
 
+// Owner decision on the PR #950 differences 1, 4, 7 and 9: only those fields are skipped.
+test('harness known differences: lastModifiedBy, slide number names and format', () => {
+  const deck = (who, title = 't') => ({ core: { lastModifiedBy: who, title } });
+  // src/gen-xml.ts:1520
+  assert.deepEqual(compare(deck('Brent Ely'), deck(''), 'deck', 'deck'), []);
+  assert.deepEqual(compare(deck('Brent Ely'), deck('', 'u'), 'deck', 'deck').map(d => d.generic), ['deck.core.title']);
+  // src/gen-xml.ts:1308-1326: endParaRPr is compared (review M1): it sets the last line's height.
+  const para = (endPara, text = 'a') => ({ marL: 0, runs: [{ text }], endPara });
+  assert.deepEqual(differs(slide({ paragraphs: [para({ sz: 1200 })] }), slide({ paragraphs: [para({ sz: 4800 })] })),
+    ['slides.*.shapes.*.paragraphs.*.endPara.sz']);
+  assert.deepEqual(differs(slide({ paragraphs: [para({ sz: 1200 })] }), slide({ paragraphs: [para(null)] })),
+    ['slides.*.shapes.*.paragraphs.*.endPara']);
+  // src/gen-xml.ts:705, src/pptxgen.ts:413-414
+  const number = (name, layoutName, extra = {}) => ({ name, placeholder: { type: 13, layoutName }, ...extra });
+  assert.deepEqual(differs(slide(number('Slide Number Placeholder 0', 'Slide Number Placeholder 0')),
+    slide(number('Slide Number Placeholder 8', 'Slide Number Placeholder 3'))), []);
+  assert.deepEqual(differs(slide(number('Mine', 'Slide Number Placeholder 0')),
+    slide(number('Slide Number Placeholder 8', 'Slide Number Placeholder 3'))), ['slides.*.shapes.*.name']);
+  // src/gen-xml.ts:733-740: the same values pass, a different value fails as a run field.
+  const nulls = { sz: null, b: null, color: null, font: null };
+  const fld = (props = {}) => ({ paragraphs: [{ runs: [{ field: 'slidenum', text: '4', ...nulls, b: false, ...props }] }] });
+  const listStyle = defRPr => [{ level: 'lvl1pPr', align: null, marL: null, indent: null, rtl: null, defRPr: { ...nulls, ...defRPr } }];
+  const red = { srgb: 'FF0000', alpha: null, mods: null };
+  const up = defRPr => slide(number('n', 'n', { listStyle: listStyle(defRPr), ...fld() }));
+  const ours = props => slide(number('n', 'n', { listStyle: null, ...fld(props) }));
+  assert.deepEqual(differs(up({ sz: 1200, color: red }), ours({ sz: 1200, color: red })), []);
+  assert.deepEqual(differs(up({ sz: 1200, color: red }), ours({ sz: 1400, color: red })), ['slides.*.shapes.*.paragraphs.*.runs.*.sz']);
+  assert.deepEqual(differs(up({ sz: 1200, color: red }), ours({ sz: 1200 })), ['slides.*.shapes.*.paragraphs.*.runs.*.color']);
+  // A defRPr field outside the rule keeps the list style compared.
+  assert.deepEqual(differs(up({ sz: 1200, b: true }), ours({ sz: 1200 })), ['slides.*.shapes.*.listStyle', 'slides.*.shapes.*.paragraphs.*.runs.*.sz']);
+  // Only a level-1 defRPr is lifted (review m1).
+  const lvl2 = up({ sz: 1200 });
+  lvl2.shapes[0].listStyle[0].level = 'lvl2pPr';
+  assert.deepEqual(differs(lvl2, ours({ sz: 1200 })), ['slides.*.shapes.*.listStyle', 'slides.*.shapes.*.paragraphs.*.runs.*.sz']);
+  // Only slide numbers: another placeholder's list style is compared.
+  const body = { ...up({ sz: 1200 }).shapes[0], placeholder: { type: 2, layoutName: 'n' } };
+  assert.deepEqual(differs(slide(body), slide({ ...ours({ sz: 1200 }).shapes[0], placeholder: { type: 2, layoutName: 'n' } })),
+    ['slides.*.shapes.*.listStyle', 'slides.*.shapes.*.paragraphs.*.runs.*.sz']);
+});
+
 // Review M1 (PR #950 round 1): hand-edited upstream output must show up in the
 // dump comparison. Needs PYTHON with python-pptx 1.0.2 (ci.sh sets it).
-test('dump.py sees slide-number run formatting, border fills and line ends', { skip: !process.env.PYTHON && 'PYTHON not set' }, async () => {
+test('dump.py sees slide-number run formatting, border fills, line ends, underline and strike', { skip: !process.env.PYTHON && 'PYTHON not set' }, async () => {
   const { execFileSync } = await import('node:child_process');
   const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
@@ -56,6 +99,7 @@ test('dump.py sees slide-number run formatting, border fills and line ends', { s
   s.slideNumber = { x: 1, y: 1, color: '0088CC', fontSize: 12 };
   s.addTable([[{ text: 'a', options: { border: [null, 0, { pt: '1', color: 'CFCFCF' }, null] } }]], { x: 0.5, y: 0.5, colW: [3] });
   s.addShape('line', { x: 1, y: 3, w: 3, h: 0, line: { color: 'FF0000', width: 2, beginArrowType: 'arrow', endArrowType: 'oval' } });
+  s.addText([{ text: 'x', options: { strike: true, underline: { style: 'sng' } } }], { x: 1, y: 4, w: 3, h: 1 });
   const original = await pres.write({ outputType: 'nodebuffer' });
   const dir = mkdtempSync(join(tmpdir(), 'pptxgenjs-dump-'));
   const dumpOf = async edit => {
@@ -76,8 +120,16 @@ test('dump.py sees slide-number run formatting, border fills and line ends', { s
     assert.deepEqual(await changed(xml => xml.replace(/(<a:lnL [^>]*>)<a:noFill\/>/, '$1')), ['slides.*.shapes.*.rows.*.cells.*.borders.l.fill.type']);
     assert.deepEqual(await changed(xml => xml.replace(/(<a:lnR [^>]*>)<a:noFill\/>/, '$1<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs></a:gsLst></a:gradFill>')),
       ['slides.*.shapes.*.rows.*.cells.*.borders.r.fill.type', 'slides.*.shapes.*.rows.*.cells.*.borders.r.fill.stops']);
+    // Review M1 (PR #962): a table cell's endParaRPr size, 48 pt against 12 pt.
+    assert.deepEqual(await changed(xml => xml.replace(/(<a:endParaRPr lang="en-US") sz="1200"/, '$1 sz="4800"')),
+      ['slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara.sz']);
     assert.deepEqual(await changed(xml => xml.replace('<a:headEnd type="arrow"/>', '<a:headEnd type="triangle"/>')), ['slides.*.shapes.*.line.head.type']);
     assert.deepEqual(await changed(xml => xml.replace('<a:tailEnd type="oval"/>', '')), ['slides.*.shapes.*.line.tail']);
+    // Review m1 (PR #964 round 1): u and strike are attributes of a:rPr.
+    assert.deepEqual(await changed(xml => xml.replace('strike="sngStrike"', 'strike="dblStrike"')), ['slides.*.shapes.*.paragraphs.*.runs.*.strike']);
+    assert.deepEqual(await changed(xml => xml.replace('u="sng"', 'u="dbl"')), ['slides.*.shapes.*.paragraphs.*.runs.*.u']);
+    // src/gen-xml.ts:422: `isTextBox` is compared (M1 unit B).
+    assert.deepEqual(await changed(xml => xml.replace('<p:cNvSpPr/>', '<p:cNvSpPr txBox="1"/>')), ['slides.*.shapes.*.txBox']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

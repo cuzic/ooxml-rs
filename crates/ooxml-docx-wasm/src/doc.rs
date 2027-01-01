@@ -168,50 +168,253 @@ pub fn inspect(bytes: &[u8]) -> Result<DocInfo> {
 
 /// Everything that can be refused without opening the document.
 struct Prepared<'p> {
-    /// Set for a body with a table: every block, as a tree.
+    /// Set for a body with a table: every block of every section, as a tree.
     nodes: Option<Vec<Node<'p>>>,
     tocs: Vec<(usize, String, docx::TocSpec)>,
-    format: docx::SectionFormat,
-    paragraphs: Vec<Prepare>,
+    sections: Vec<SectionPrep<'p>>,
+    paragraphs: Vec<Prepare<'p>>,
+    /// Offsets in `paragraphs` of the last paragraph of each section but the last (a body without a table).
+    ends: Vec<usize>,
+    notes: Notes<'p>,
 }
 
-/// A paragraph: its path, its style (set separately so a bad id names `/style`), the paragraph, and
-/// its items when it has a hyperlink, field or bookmark.
-type Prepare = (String, Option<String>, docx::NewParagraph, Option<Vec<Item>>);
+/// A note's paragraphs (all `Node::Para`), written where the note is referenced.
+struct NoteDef<'p> {
+    key: &'p str,
+    nodes: Vec<Node<'p>>,
+}
+
+#[derive(Default)]
+struct Notes<'p> {
+    foot: Vec<NoteDef<'p>>,
+    end: Vec<NoteDef<'p>>,
+}
+
+impl<'p> Notes<'p> {
+    fn of(&self, endnote: bool) -> &[NoteDef<'p>] {
+        if endnote { &self.end } else { &self.foot }
+    }
+
+    fn find(&self, endnote: bool, key: &str) -> Option<(usize, &NoteDef<'p>)> {
+        self.of(endnote).iter().enumerate().find(|(_, n)| n.key == key)
+    }
+}
+
+/// The notes of one kind. A note is written where it is referenced (ooxml-docx has no way to write a
+/// note without its reference), so each must be referenced exactly once. A note holds paragraphs; a
+/// reference in a note, a page field, a table and a TOC are refused (known differences, ADR-0038).
+fn prepare_notes<'p>(kind: &str, notes: &'p [plan::Note], base: bool, names: &mut std::collections::HashSet<String>) -> Result<Vec<NoteDef<'p>>> {
+    let mut seen = BTreeSet::new();
+    let mut defs = Vec::with_capacity(notes.len());
+    for (i, note) in notes.iter().enumerate() {
+        let path = format!("/{kind}/{i}");
+        if !seen.insert(note.key.as_str()) {
+            return Err(error("InvalidPlan", &format!("{path}/key"), "duplicate note key"));
+        }
+        if note.blocks.is_empty() {
+            return Err(error("UnsupportedInUnit", &format!("{path}/blocks"), "a note needs at least one paragraph"));
+        }
+        for (j, block) in note.blocks.iter().enumerate() {
+            if !matches!(block, plan::Block::Paragraph(_)) {
+                return Err(error("UnsupportedInUnit", &format!("{path}/blocks/{j}"), "a note holds paragraphs only in this unit"));
+            }
+        }
+        let nodes = nodes(&note.blocks, &format!("{path}/blocks"), base, names, false)?;
+        for node in &nodes {
+            let Node::Para { items, .. } = node else { unreachable!("paragraphs only") };
+            for item in items.iter().flatten() {
+                match item {
+                    Item::NoteRef { path, .. } => return Err(error("UnsupportedInUnit", path, "a note cannot contain a note reference")),
+                    Item::Page { path, .. } => return Err(error("UnsupportedInUnit", path, "a page field in a note is not supported in this unit")),
+                    _ => {}
+                }
+            }
+        }
+        defs.push(NoteDef { key: note.key.as_str(), nodes });
+    }
+    Ok(defs)
+}
+
+/// Every note is referenced by exactly one reference of its kind in the body; a reference names a note of its kind.
+fn check_refs(items: &[&Item], notes: &Notes) -> Result<()> {
+    let mut referenced = [vec![false; notes.foot.len()], vec![false; notes.end.len()]];
+    for item in items {
+        let Item::NoteRef { path, endnote, key } = item else { continue };
+        let Some((index, _)) = notes.find(*endnote, key) else {
+            let name = if *endnote { "UnknownEndnote" } else { "UnknownFootnote" };
+            return Err(error(name, path, format!("no note with key {key:?}")));
+        };
+        if std::mem::replace(&mut referenced[usize::from(*endnote)][index], true) {
+            return Err(error("UnsupportedInUnit", path, "a note can be referenced once"));
+        }
+    }
+    for (kind, flags) in ["footnotes", "endnotes"].into_iter().zip(&referenced) {
+        if let Some(i) = flags.iter().position(|f| !f) {
+            return Err(error("UnsupportedInUnit", &format!("/{kind}/{i}"), "a note nobody references cannot be written"));
+        }
+    }
+    Ok(())
+}
+
+/// A plan that restyles `FootnoteReference` under another name would get a second style (`FootnoteReference1`)
+/// from ooxml-docx, which finds the reference style by name; upstream uses the id. Refused (known difference).
+fn check_note_styles(plan: &Plan) -> Result<()> {
+    let Some(styles) = &plan.styles else { return Ok(()) };
+    for (notes, id, name) in [(&plan.footnotes, "FootnoteReference", "footnote reference"), (&plan.endnotes, "EndnoteReference", "endnote reference")] {
+        if notes.is_empty() {
+            continue;
+        }
+        for (i, style) in styles.replace.iter().enumerate() {
+            if style.id == id && !(style.name.eq_ignore_ascii_case(name) && matches!(style.kind, plan::StyleType::Character)) {
+                return Err(error("UnsupportedInUnit", &format!("/styles/replace/{i}/name"), format!("{id} is the style of note references; it keeps the name {name:?}")));
+            }
+        }
+    }
+    Ok(())
+}
+
+struct SectionPrep<'p> {
+    format: docx::SectionFormat,
+    stories: Vec<StoryPrep<'p>>,
+}
+
+struct StoryPrep<'p> {
+    header: bool,
+    kind: HeaderFooterType,
+    path: String,
+    nodes: Vec<Node<'p>>,
+}
+
+/// A page field's anchor run (by run index in its paragraph), its field and its path.
+type PageRun = (ParaRef, usize, docx::FieldSpec, String);
+
+/// A paragraph: its path, its style (set separately so a bad id names `/style`), the paragraph, its
+/// items when it has a hyperlink, field or bookmark, and its plan paragraph (`None` for the empty
+/// paragraph that ends a section).
+type Prepare<'p> = (String, Option<String>, docx::NewParagraph, Option<Vec<Item>>, Option<&'p plan::Paragraph>);
+
+/// A story's blocks hold no list, TOC (refused by `nodes`), hyperlink, bookmark, pageRef or seq (known differences).
+fn check_story(nodes: &[Node]) -> Result<()> {
+    for node in nodes {
+        match node {
+            Node::Para { path, items, src, .. } => {
+                if src.is_some_and(|p| p.p_pr.as_ref().is_some_and(|p| p.numbering.is_some())) {
+                    return Err(error("UnsupportedInUnit", &format!("{path}/pPr/numbering"), "a list in a header or footer"));
+                }
+                for item in items.iter().flatten() {
+                    if let Item::NoteRef { path, .. } = item {
+                        return Err(error("UnsupportedInUnit", path, "a note reference in a header or footer (upstream does not support it either)"));
+                    }
+                    if let Item::Hyperlink { path, .. } | Item::Field { path, .. } | Item::Open { path, .. } = item {
+                        return Err(error("UnsupportedInUnit", path, "not supported in a header or footer in this unit"));
+                    }
+                }
+            }
+            Node::Table { cells, .. } => cells.iter().try_for_each(|(_, _, c)| check_story(c))?,
+            Node::Toc(path, _) => return Err(error("UnsupportedInUnit", path, "a table of contents in a header or footer")),
+        }
+    }
+    Ok(())
+}
+
+/// The headers and footers of a section: paragraphs and tables, with images and page fields.
+fn stories<'p>(section: &'p plan::Section, path: &str, base: bool) -> Result<Vec<StoryPrep<'p>>> {
+    let mut out = Vec::new();
+    for (name, header, stories) in [("headers", true, &section.headers), ("footers", false, &section.footers)] {
+        let Some(stories) = stories else { continue };
+        for (key, kind, story) in [
+            ("default", HeaderFooterType::Default, &stories.default),
+            ("first", HeaderFooterType::First, &stories.first),
+            ("even", HeaderFooterType::Even, &stories.even),
+        ] {
+            let Some(story) = story else { continue };
+            let root = format!("{path}/{name}/{key}");
+            let nodes = nodes(&story.blocks, &format!("{root}/blocks"), base, &mut std::collections::HashSet::new(), false)?;
+            check_story(&nodes)?;
+            out.push(StoryPrep { header, kind, path: root, nodes });
+        }
+    }
+    Ok(out)
+}
 
 fn prepare(plan: &Plan) -> Result<Prepared<'_>> {
+    check_note_styles(plan)?;
+    let mut names = std::collections::HashSet::new();
+    let base = plan.base.is_some();
+    let notes = Notes { foot: prepare_notes("footnotes", &plan.footnotes, base, &mut names)?, end: prepare_notes("endnotes", &plan.endnotes, base, &mut names)? };
+    let mut prepared = prepare_body(plan, &mut names)?;
+    let mut items: Vec<&Item> = prepared.paragraphs.iter().filter_map(|p| p.3.as_ref()).flatten().collect();
+    if let Some(nodes) = &prepared.nodes {
+        tree_items(nodes, &mut items);
+    }
+    check_refs(&items, &notes)?;
+    prepared.notes = notes;
+    Ok(prepared)
+}
+
+fn prepare_body<'p>(plan: &'p Plan, names: &mut std::collections::HashSet<String>) -> Result<Prepared<'p>> {
     if !plan::valid_timestamp(&plan.created) {
         return Err(error("InvalidPlan", "/created", "expected YYYY-MM-DDTHH:MM:SSZ"));
     }
-    let section = match plan.sections.as_slice() {
-        [one] => one,
-        [] => return Err(error("InvalidPlan", "/sections", "expected one section")),
-        _ => return Err(error("UnsupportedInUnit", "/sections/1", "one section only in this unit")),
-    };
-    let format = section.format("/sections/0")?;
+    if plan.sections.is_empty() {
+        return Err(error("InvalidPlan", "/sections", "expected at least one section"));
+    }
+    let mut sections = Vec::with_capacity(plan.sections.len());
+    for (i, section) in plan.sections.iter().enumerate() {
+        let path = format!("/sections/{i}");
+        sections.push(SectionPrep { format: section.format(&path)?, stories: stories(section, &path, plan.base.is_some())? });
+    }
+    let last = plan.sections.len() - 1;
     let mut tocs = Vec::new();
-    let mut paragraphs = Vec::with_capacity(section.blocks.len());
-    let mut names = std::collections::HashSet::new();
-    if section.blocks.iter().any(|b| matches!(b, plan::Block::Table(_))) {
-        let nodes = nodes(&section.blocks, "/sections/0/blocks", plan.base.is_some(), &mut names, true)?;
-        return Ok(Prepared { format, paragraphs, tocs, nodes: Some(nodes) });
-    }
-    for (i, block) in section.blocks.iter().enumerate() {
-        let path = format!("/sections/0/blocks/{i}");
-        let p = match block {
-            plan::Block::Paragraph(p) => p,
-            plan::Block::Table(_) => unreachable!("handled above"),
-            plan::Block::Toc(t) => {
-                tocs.push((paragraphs.len(), path.clone(), t.spec(plan.base.is_some(), &path)?));
-                continue;
+    let mut paragraphs = Vec::new();
+    let mut ends = Vec::new();
+    let table = plan.sections.iter().flat_map(|s| &s.blocks).any(|b| matches!(b, plan::Block::Table(_)));
+    if table {
+        let mut all = Vec::new();
+        for (i, section) in plan.sections.iter().enumerate() {
+            let mut body = nodes(&section.blocks, &format!("/sections/{i}/blocks"), plan.base.is_some(), names, true)?;
+            // A section break needs a paragraph to hold it; a section that ends in a table or TOC, or is empty, gets one
+            // (upstream adds one the same way).
+            let ends_in_paragraph = matches!(body.last(), Some(Node::Para { .. }));
+            if i < last && !ends_in_paragraph {
+                body.push(Node::Para { path: format!("/sections/{i}"), style: None, new: docx::NewParagraph::default(), items: None, src: None, ends: false });
             }
-        };
-        let (mut new, items) = p.new_paragraph(&path, &mut names)?;
-        // The style goes through set_paragraph_style so a bad id names `/style`.
-        let style = new.style.take();
-        paragraphs.push((path, style, new, items));
+            if i == last && last > 0 && !section.blocks.iter().any(|b| matches!(b, plan::Block::Paragraph(_) | plan::Block::Table(_))) {
+                body.push(Node::Para { path: format!("/sections/{i}"), style: None, new: docx::NewParagraph::default(), items: None, src: None, ends: false });
+            }
+            if i < last && let Some(Node::Para { ends, .. }) = body.last_mut() {
+                *ends = true;
+            }
+            all.extend(body);
+        }
+        return Ok(Prepared { sections, paragraphs, tocs, ends, nodes: Some(all), notes: Notes::default() });
     }
-    Ok(Prepared { format, paragraphs, tocs, nodes: None })
+    for (si, section) in plan.sections.iter().enumerate() {
+        for (i, block) in section.blocks.iter().enumerate() {
+            let path = format!("/sections/{si}/blocks/{i}");
+            let p = match block {
+                plan::Block::Paragraph(p) => p,
+                plan::Block::Table(_) => unreachable!("handled above"),
+                plan::Block::Toc(t) => {
+                    tocs.push((paragraphs.len(), path.clone(), t.spec(plan.base.is_some(), &path)?));
+                    continue;
+                }
+            };
+            let (mut new, items) = p.new_paragraph(&path, names)?;
+            // The style goes through set_paragraph_style so a bad id names `/style`.
+            let style = new.style.take();
+            paragraphs.push((path, style, new, items, Some(&**p)));
+        }
+        let ends_in_paragraph = matches!(section.blocks.last(), Some(plan::Block::Paragraph(_)));
+        let lacks_paragraph = !section.blocks.iter().any(|b| matches!(b, plan::Block::Paragraph(_)));
+        if (si < last && !ends_in_paragraph) || (si == last && last > 0 && lacks_paragraph) {
+            paragraphs.push((format!("/sections/{si}"), None, docx::NewParagraph::default(), None, None));
+        }
+        if si < last {
+            ends.push(paragraphs.len() - 1);
+        }
+    }
+    Ok(Prepared { sections, paragraphs, tocs, ends, nodes: None, notes: Notes::default() })
 }
 
 /// Apply a version 1 plan to `base` (or the blank base) and return the package.
@@ -242,6 +445,12 @@ fn check_images(prepared: &Prepared, media: &[&[u8]]) -> Result<()> {
     let mut items: Vec<&Item> = prepared.paragraphs.iter().filter_map(|p| p.3.as_ref()).flatten().collect();
     if let Some(nodes) = &prepared.nodes {
         tree_items(nodes, &mut items);
+    }
+    for story in prepared.sections.iter().flat_map(|s| &s.stories) {
+        tree_items(&story.nodes, &mut items);
+    }
+    for note in prepared.notes.foot.iter().chain(&prepared.notes.end) {
+        tree_items(&note.nodes, &mut items);
     }
     for item in items {
         let Item::Image { path, image } = item else { continue };
@@ -341,9 +550,10 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
         apply_styles(&mut doc, styles)?;
     }
     // shortcut: section settings reach only a one-section base (format_section(0) would rewrite
-    // the first of several); lift when the unit that adds sections lands.
-    let section = &plan.sections[0];
-    if section.page.is_some() || section.kind.is_some() || section.title_page.is_some() {
+    // the first of several); Document.load applies its own base boundary in du13.
+    let needs_section = plan.sections.len() > 1 || plan.sections.iter().any(|s| s.page.is_some() || s.kind.is_some()
+        || s.title_page.is_some() || s.columns.is_some() || s.page_numbers.is_some() || s.headers.is_some() || s.footers.is_some());
+    if needs_section {
         if doc.section_count() > 1 {
             return Err(error("UnsupportedInUnit", "/sections/0", "section settings on a base with several sections"));
         }
@@ -360,10 +570,13 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
 
     let nums = write_numbering(&mut doc, &plan)?;
     // Resolved before any paragraph is written; the batch writes each `numPr` with its paragraph.
-    set_lists(&mut prepared, section, &plan, &nums)?;
+    set_lists(&mut prepared, &plan, &nums)?;
     // G11: the setting goes in before any edit, so a base with fields passes the stale-field gate.
     if plan.settings.as_ref().and_then(|s| s.update_fields) == Some(true) {
         at(doc.enable_update_fields_on_open(), "/settings/updateFields")?;
+    }
+    if let Some(on) = plan.settings.as_ref().and_then(|s| s.even_and_odd_headers) {
+        at(doc.set_even_and_odd_headers(on), "/settings/evenAndOddHeaders")?;
     }
     let assigned = plan.props.assigned();
     for (key, value) in &assigned {
@@ -377,17 +590,16 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
     if base.is_none() || !assigned.is_empty() {
         at(doc.set_core_text_property("modified", &plan.created), "/created")?;
     }
-    // m1 (PR #846): a plan without section settings must not need a body-level w:sectPr.
-    if section.page.is_some() || section.kind.is_some() || section.title_page.is_some() {
-        at(doc.format_section(0, &prepared.format), "/sections/0")?;
-    }
     // #859: one batch is linear; a loop of single appends re-walks the body each time. The batch
     // names the item and step that refuse, so no replay is needed to find the path. A base the
     // batch cannot place into (alternate content in the body, a section break at its end) takes
     // the one-by-one loop, which is quadratic but never writes twice.
+    if base.is_some() && let Some(path) = prepared.notes.foot.iter().chain(&prepared.notes.end).find_map(|n| first_link(&n.nodes)) {
+        ensure_hyperlink_style(&mut doc, path)?;
+    }
     if let Some(nodes) = &prepared.nodes {
         // ADR-0038 du7: a body with a table is written block by block.
-        write_tree(&mut doc, nodes, &media, base.is_none())?;
+        write_tree(&mut doc, nodes, &prepared.notes, &media, base.is_none(), &prepared.sections, needs_section)?;
         return at(doc.to_bytes(), "");
     }
     // A paragraph with a hyperlink, field or bookmark is built item by item, so the whole plan then takes the loop.
@@ -398,8 +610,10 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
         ensure_hyperlink_style(&mut doc, path)?;
     }
     let plain = prepared.paragraphs.iter().all(|p| p.3.is_none());
+    let start = doc.paragraph_count();
+    let mut w = Written::new(&prepared.notes);
     if batch && plain && doc.can_append_paragraphs() {
-        let items: Vec<_> = prepared.paragraphs.iter().map(|(_, style, p, _)| docx::NewParagraph { style: style.clone(), ..p.clone() }).collect();
+        let items: Vec<_> = prepared.paragraphs.iter().map(|(_, style, p, ..)| docx::NewParagraph { style: style.clone(), ..p.clone() }).collect();
         if let Err(e) = doc.append_paragraphs_at(&items) {
             let path = &prepared.paragraphs[e.index].0;
             let path = match e.step {
@@ -412,8 +626,13 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
             return at(Err(e.error), &path);
         }
     } else {
-        append_one_by_one(&mut doc, &prepared.paragraphs, &media, base.is_none())?;
+        append_one_by_one(&mut doc, &prepared.paragraphs, &media, base.is_none(), &mut w)?;
     }
+    // Section breaks and formats first: a structure edit refuses neighbours that hold fields.
+    let ends: Vec<ParaRef> = prepared.ends.iter().map(|o| ParaRef::new(docx::StoryIndex::MAIN, start + o)).collect();
+    finish_sections(&mut doc, &prepared.sections, &ends, needs_section, &media, base.is_none())?;
+    write_pages(&mut doc, &w.pages)?;
+    apply_later(&mut doc, &w.later, base.is_none())?;
     // G10 scans the finished body. Keep the next paragraph as the anchor across
     // adjacent TOCs, accounting for any SDT paragraphs added to the index.
     let mut count = prepared.paragraphs.len();
@@ -431,18 +650,58 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
         let place = if trailing { docx::Place::After(anchor) } else { docx::Place::Before(anchor) };
         at(doc.insert_table_of_contents(place, &spec), &path)?;
     }
+    write_notes(&mut doc, &prepared.notes, &w.noted, &media, base.is_none())?;
     at(doc.to_bytes(), "")
 }
 
 /// Checks each numbered paragraph against its list and stores `(numId, level)` in its
 /// `NewParagraph`, so both append paths write it (M1 of PR #913: one re-index, not one per paragraph).
-fn set_lists(prepared: &mut Prepared, section: &plan::Section, plan: &Plan, nums: &[docx::NumId]) -> Result<()> {
+fn set_lists(prepared: &mut Prepared, plan: &Plan, nums: &[docx::NumId]) -> Result<()> {
+    for note in prepared.notes.foot.iter_mut().chain(&mut prepared.notes.end) {
+        set_node_lists(&mut note.nodes, plan, nums)?;
+    }
     if let Some(nodes) = &mut prepared.nodes {
         return set_node_lists(nodes, plan, nums);
     }
-    let paragraphs = section.blocks.iter().filter_map(|b| match b { plan::Block::Paragraph(p) => Some(p), _ => None });
-    for ((path, _, new, _), p) in prepared.paragraphs.iter_mut().zip(paragraphs) {
-        new.list = list_of(p, path, plan, nums)?;
+    for (path, _, new, _, src) in prepared.paragraphs.iter_mut() {
+        if let Some(p) = src {
+            new.list = list_of(p, path, plan, nums)?;
+        }
+    }
+    Ok(())
+}
+
+/// Section breaks, section formats and the headers and footers, once the body is in.
+fn finish_sections(doc: &mut Document, sections: &[SectionPrep], ends: &[ParaRef], needs_section: bool, media: &[&[u8]], blank: bool) -> Result<()> {
+    if !needs_section {
+        return Ok(());
+    }
+    // A header or footer holds no note reference (`check_story`), so it needs no notes.
+    let none = Notes::default();
+    for (i, end) in ends.iter().enumerate() {
+        at(doc.insert_section_break(*end, docx::SectionBreak::NextPage), &format!("/sections/{}", i + 1))?;
+    }
+    for (i, section) in sections.iter().enumerate() {
+        // m1 (PR #846): a plan without section settings must not need a body-level w:sectPr.
+        at(doc.format_section(i, &section.format), &format!("/sections/{i}"))?;
+        for story in &section.stories {
+            let id = at(if story.header { doc.add_header(i, story.kind) } else { doc.add_footer(i, story.kind) }, &story.path)?;
+            // Written as a body is, from the story's own first paragraph, with its own index tracker.
+            let mut w = Written::new(&none);
+            write_nodes(doc, &story.nodes, Some(ParaRef::new(id, 0)), false, media, blank, &mut w)?;
+            write_pages(doc, &w.pages)?;
+        }
+    }
+    Ok(())
+}
+
+/// A page field goes after its anchor run, which is emptied first. Right to left, so that the five runs of a
+/// field do not move an anchor still to come; the anchors of one paragraph are in run order.
+fn write_pages(doc: &mut Document, pages: &[PageRun]) -> Result<()> {
+    for (p, index, spec, path) in pages.iter().rev() {
+        let anchor = docx::RunRef::new(*p, *index);
+        at(doc.set_run_text_at(anchor, ""), path)?;
+        at(doc.insert_field(RunPosition::After(anchor), spec.clone()), path)?;
     }
     Ok(())
 }
@@ -549,17 +808,16 @@ fn ensure_hyperlink_style(doc: &mut Document, path: &str) -> Result<()> {
 /// The reference path of [`build`]: one paragraph at a time, each error at its own path. Hyperlinks to
 /// a bookmark not yet written and every field wait until the whole plan is in, so they resolve
 /// against the complete plan and base.
-fn append_one_by_one(doc: &mut Document, paragraphs: &[Prepare], media: &[&[u8]], base_is_blank: bool) -> Result<()> {
-    let mut later = Vec::new();
-    for (path, style, paragraph, items) in paragraphs {
+fn append_one_by_one<'a>(doc: &mut Document, paragraphs: &'a [Prepare], media: &[&[u8]], base_is_blank: bool, w: &mut Written<'a>) -> Result<()> {
+    for (path, style, paragraph, items, _) in paragraphs {
         let index = at(doc.append_paragraph(""), path)?;
         let p: ParaRef = doc.paragraph(index).expect("just appended").para_ref();
         fill(doc, p, path, style.as_deref(), paragraph)?;
         if let Some(items) = items {
-            apply_items(doc, p, index, items, media, base_is_blank, &mut later)?;
+            apply_items(doc, p, items, media, base_is_blank, w)?;
         }
     }
-    apply_later(doc, &later, base_is_blank)
+    Ok(())
 }
 
 /// Style, format, runs and list of one new paragraph, each error at its own path.
@@ -579,7 +837,8 @@ fn fill(doc: &mut Document, p: ParaRef, path: &str, style: Option<&str>, paragra
 
 /// A block of a body that has a table, resolved before the document is opened.
 enum Node<'p> {
-    Para { path: String, style: Option<String>, new: docx::NewParagraph, items: Option<Vec<Item>>, src: &'p plan::Paragraph },
+    /// `ends`: the last paragraph of a section that is not the last. `src` is `None` for the paragraph added to hold a break.
+    Para { path: String, style: Option<String>, new: docx::NewParagraph, items: Option<Vec<Item>>, src: Option<&'p plan::Paragraph>, ends: bool },
     Toc(String, docx::TocSpec),
     Table { path: String, spec: docx::TableSpec, cells: Vec<(usize, usize, Vec<Node<'p>>)> },
 }
@@ -592,7 +851,7 @@ fn nodes<'p>(blocks: &'p [plan::Block], root: &str, base: bool, names: &mut std:
             plan::Block::Paragraph(p) => {
                 let (mut new, items) = p.new_paragraph(&path, names)?;
                 let style = new.style.take();
-                Node::Para { path, style, new, items, src: p }
+                Node::Para { path, style, new, items, src: Some(p), ends: false }
             }
             // A TOC is placed by a paragraph at its own level; a cell has no such place.
             plan::Block::Toc(_) if !top => return Err(error("UnsupportedInUnit", &path, "a table of contents inside a table cell")),
@@ -624,9 +883,9 @@ fn tree_items<'a>(nodes: &'a [Node], out: &mut Vec<&'a Item>) {
 fn set_node_lists(nodes: &mut [Node], plan: &Plan, nums: &[docx::NumId]) -> Result<()> {
     for node in nodes {
         match node {
-            Node::Para { path, new, src, .. } => new.list = list_of(src, path, plan, nums)?,
+            Node::Para { path, new, src: Some(src), .. } => new.list = list_of(src, path, plan, nums)?,
             Node::Table { cells, .. } => cells.iter_mut().try_for_each(|(_, _, c)| set_node_lists(c, plan, nums))?,
-            Node::Toc(..) => {}
+            Node::Toc(..) | Node::Para { .. } => {}
         }
     }
     Ok(())
@@ -651,6 +910,18 @@ struct TocAt<'a> {
 struct Written<'a> {
     later: Vec<Later<'a>>,
     tocs: Vec<TocAt<'a>>,
+    pages: Vec<PageRun>,
+    /// The last paragraph of each section but the last (top level, so no later insertion moves it).
+    ends: Vec<ParaRef>,
+    notes: &'a Notes<'a>,
+    /// Notes written so far: kind, index in the plan, id.
+    noted: Vec<(bool, usize, docx::NoteId)>,
+}
+
+impl<'a> Written<'a> {
+    fn new(notes: &'a Notes<'a>) -> Self {
+        Written { later: Vec::new(), tocs: Vec::new(), pages: Vec::new(), ends: Vec::new(), notes, noted: Vec::new() }
+    }
 }
 
 impl Written<'_> {
@@ -665,15 +936,23 @@ impl Written<'_> {
                 *i += delta;
             }
         }
+        for p in self.pages.iter_mut().map(|p| &mut p.0) {
+            if p.index() >= from {
+                *p = ParaRef::new(p.story(), p.index() + delta);
+            }
+        }
     }
 }
 
-fn write_tree(doc: &mut Document, nodes: &[Node], media: &[&[u8]], blank: bool) -> Result<()> {
+fn write_tree<'a>(doc: &mut Document, nodes: &'a [Node], notes: &'a Notes<'a>, media: &[&[u8]], blank: bool, sections: &[SectionPrep], needs_section: bool) -> Result<()> {
     if !blank && let Some(path) = first_link(nodes) {
         ensure_hyperlink_style(doc, path)?;
     }
-    let mut w = Written { later: Vec::new(), tocs: Vec::new() };
+    let mut w = Written::new(notes);
     write_nodes(doc, nodes, None, true, media, blank, &mut w)?;
+    // Section breaks and formats first: a structure edit refuses neighbours that hold fields.
+    finish_sections(doc, sections, &w.ends, needs_section, media, blank)?;
+    write_pages(doc, &w.pages)?;
     apply_later(doc, &w.later, blank)?;
     // G10 scans the finished body. Several TOCs after the same paragraph go in last first.
     let mut i = 0;
@@ -692,7 +971,40 @@ fn write_tree(doc: &mut Document, nodes: &[Node], media: &[&[u8]], blank: bool) 
         }
         i = j;
     }
-    Ok(())
+    write_notes(doc, notes, &w.noted, media, blank)
+}
+
+/// What a note's paragraphs need once the note exists (`add_*_blocks` takes runs only): their items and lists.
+/// Done last, so no story is added after a note story's index is looked up.
+fn write_notes(doc: &mut Document, notes: &Notes, noted: &[(bool, usize, docx::NoteId)], media: &[&[u8]], blank: bool) -> Result<()> {
+    if noted.iter().all(|(e, i, _)| notes.of(*e)[*i].nodes.iter().all(|n| matches!(n, Node::Para { items: None, new, .. } if new.list.is_none()))) {
+        return Ok(());
+    }
+    let mut paragraphs: std::collections::HashMap<(bool, String), Vec<ParaRef>> = std::collections::HashMap::new();
+    for story in doc.stories().filter(|s| matches!(s.id().kind(), StoryKind::Footnotes | StoryKind::Endnotes)) {
+        for para in story.paragraphs() {
+            if let Container::Note { kind, id: Some(id), .. } = para.container() {
+                paragraphs.entry((kind == StoryKind::Endnotes, id)).or_default().push(para.para_ref());
+            }
+        }
+    }
+    let none = Notes::default();
+    let mut w = Written::new(&none);
+    for &(endnote, index, id) in noted {
+        let def = &notes.of(endnote)[index];
+        let refs = &paragraphs[&(endnote, id.0.to_string())];
+        debug_assert_eq!(refs.len(), def.nodes.len());
+        for (&p, node) in refs.iter().zip(&def.nodes) {
+            let Node::Para { path, new, items, .. } = node else { unreachable!("paragraphs only") };
+            if let Some(items) = items {
+                apply_items(doc, p, items, media, blank, &mut w)?;
+            }
+            if let Some((num, level)) = new.list {
+                at(doc.apply_list(p, num, level), &format!("{path}/pPr/numbering"))?;
+            }
+        }
+    }
+    apply_later(doc, &w.later, blank)
 }
 
 /// Keep one empty paragraph as the next insertion point (`anchor`). A paragraph consumes it, while a
@@ -720,10 +1032,13 @@ fn write_nodes<'a>(doc: &mut Document, nodes: &'a [Node], mut anchor: Option<Par
             ParaRef::new(docx::StoryIndex::MAIN, at(doc.append_paragraph(""), path)?)
         };
         match node {
-            Node::Para { path, style, new, items, .. } => {
+            Node::Para { path, style, new, items, ends, .. } => {
                 fill(doc, p, path, style.as_deref(), new)?;
                 if let Some(items) = items {
-                    apply_items(doc, p, p.index(), items, media, blank, &mut w.later)?;
+                    apply_items(doc, p, items, media, blank, w)?;
+                }
+                if *ends {
+                    w.ends.push(p);
                 }
                 for t in waiting.drain(..) {
                     w.tocs[t].at = Some((p.index(), false));
@@ -737,14 +1052,14 @@ fn write_nodes<'a>(doc: &mut Document, nodes: &'a [Node], mut anchor: Option<Par
                     };
                     w.tocs[t].at = Some((prev.index(), true));
                 }
-                let before = doc.paragraph_count();
+                let before = story_count(doc, p);
                 let inserted = at(doc.insert_table(docx::Place::Before(p), spec), path)?;
-                let added = doc.paragraph_count() - before;
+                let added = story_count(doc, p) - before;
                 w.shift(p.index(), added);
                 for (r, c, children) in cells.iter().rev() {
                     write_nodes(doc, children, Some(inserted.cells[*r][*c]), false, media, blank, w)?;
                 }
-                anchor = Some(ParaRef::new(p.story(), p.index() + (doc.paragraph_count() - before)));
+                anchor = Some(ParaRef::new(p.story(), p.index() + (story_count(doc, p) - before)));
                 previous = None;
             }
             Node::Toc(..) => unreachable!("continued above"),
@@ -771,9 +1086,13 @@ fn write_nodes<'a>(doc: &mut Document, nodes: &'a [Node], mut anchor: Option<Par
     Ok(())
 }
 
+fn story_count(doc: &Document, p: ParaRef) -> usize {
+    doc.story_at(p.story()).expect("the story exists").paragraph_count()
+}
+
 /// Bytes of the paragraph's text so far (what a `Match` range counts).
-fn text_len(doc: &Document, index: usize) -> usize {
-    doc.paragraph(index).expect("appended").text().len()
+fn text_len(doc: &Document, p: ParaRef) -> usize {
+    doc.paragraph_at(p).expect("appended").text().len()
 }
 
 enum What<'a> {
@@ -823,10 +1142,10 @@ struct Pending<'a> {
     range: std::ops::Range<usize>,
 }
 
-fn flush_bookmarks(doc: &mut Document, p: ParaRef, index: usize, pending: &mut Vec<Pending>) -> Result<()> {
+fn flush_bookmarks(doc: &mut Document, p: ParaRef, pending: &mut Vec<Pending>) -> Result<()> {
     pending.sort_by_key(|b| b.seq);
     for b in pending.drain(..) {
-        let text = doc.paragraph(index).expect("appended").text()[b.range.clone()].to_owned();
+        let text = doc.paragraph_at(p).expect("appended").text()[b.range.clone()].to_owned();
         let m = docx::Match { para: p, range: b.range, text, doc: doc.id(), generation: doc.generation(p), status: Ok(()) };
         at(doc.add_bookmark(b.name, docx::BookmarkRange::Match(&m)), &format!("{}/name", b.path))?;
     }
@@ -835,7 +1154,10 @@ fn flush_bookmarks(doc: &mut Document, p: ParaRef, index: usize, pending: &mut V
 
 /// One item at a time at the end of the paragraph. A bookmark is added when its content is complete.
 /// A link to a bookmark that is not there yet, and every field, go to `later`.
-fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Item], media: &[&[u8]], blank: bool, later: &mut Vec<Later<'a>>) -> Result<()> {
+fn apply_items<'a>(doc: &mut Document, p: ParaRef, items: &'a [Item], media: &[&[u8]], blank: bool, w: &mut Written<'a>) -> Result<()> {
+    let Written { later, pages, notes, noted, .. } = w;
+    // A paragraph with a page field holds no link, pageRef or seq (plan.rs), so each item is one run (a bookmark marker none).
+    let mut runs = 0;
     let mut open: Vec<(&str, &str, usize, usize, usize)> = Vec::new();
     // Text offsets of the images so far: an image has no text, so it is placed by its offset and plan order.
     let mut imgs: Vec<usize> = Vec::new();
@@ -848,10 +1170,21 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Ite
         match item {
             Item::Run(run, path) => {
                 at(doc.insert_runs(RunPosition::EndOf(p), std::slice::from_ref(run)), path)?;
+                runs += 1;
+            }
+            Item::Page { path, spec, format } => {
+                if !open.is_empty() {
+                    return Err(unsupported_in_bookmark(path));
+                }
+                // An anchor run that takes the field's format; `write_pages` empties it and puts the field after it.
+                let anchor = docx::NewRun { pieces: vec![docx::RunPiece::Text(" ".into())], format: format.clone(), ..Default::default() };
+                at(doc.insert_runs(RunPosition::EndOf(p), &[anchor]), path)?;
+                pages.push((p, runs, spec.clone(), path.clone()));
+                runs += 1;
             }
             Item::Image { path, image } => {
                 // A deferred item at this same offset would land after this image, against plan order.
-                let at_offset = text_len(doc, index);
+                let at_offset = text_len(doc, p);
                 if later[first..].iter().any(|l| l.offset == at_offset) {
                     return Err(error("UnsupportedInUnit", path, "an image right after a field or a link to a later bookmark, with no text between, is not supported in this unit"));
                 }
@@ -867,6 +1200,25 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Ite
                     flip_vertical: image.flip_v.unwrap_or(false),
                 };
                 at(doc.insert_image_with(RunPosition::EndOf(p), media[image.media.0 as usize], &options), path)?;
+                // An image is one run, so a page field after it keeps its run index.
+                runs += 1;
+            }
+            Item::NoteRef { path, endnote, key } => {
+                // A reference has no text, like an image: it is placed by offset and plan order, and a bookmark cannot end on it.
+                let at_offset = text_len(doc, p);
+                if later[first..].iter().any(|l| l.offset == at_offset) {
+                    return Err(error("UnsupportedInUnit", path, "a note reference right after a field or a link to a later bookmark, with no text between, is not supported in this unit"));
+                }
+                imgs.push(at_offset);
+                let (index, def) = notes.find(*endnote, key).expect("checked by check_refs");
+                // The list and the items of a paragraph are written into the note afterwards (`write_notes`).
+                let blocks: Vec<docx::NewParagraph> = def.nodes.iter().map(|n| match n {
+                    Node::Para { style, new, .. } => docx::NewParagraph { style: style.clone(), list: None, ..new.clone() },
+                    _ => unreachable!("paragraphs only"),
+                }).collect();
+                let id = at(if *endnote { doc.add_endnote_blocks(RunPosition::EndOf(p), &blocks) } else { doc.add_footnote_blocks(RunPosition::EndOf(p), &blocks) }, path)?;
+                noted.push((*endnote, index, id));
+                runs += 1;
             }
             Item::Hyperlink { path, text, target, format } => {
                 let known = match target {
@@ -880,7 +1232,7 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Ite
                 if known {
                     place_link(doc, RunPosition::EndOf(p), path, &what, blank)?;
                 } else {
-                    let offset = text_len(doc, index);
+                    let offset = text_len(doc, p);
                     later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), imgs_before: imgs.iter().filter(|o| **o == offset).count(), what, grew: Default::default() });
                 }
             }
@@ -888,34 +1240,34 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, index: usize, items: &'a [Ite
                 if !open.is_empty() {
                     return Err(unsupported_in_bookmark(path));
                 }
-                let offset = text_len(doc, index);
+                let offset = text_len(doc, p);
                 later.push(Later { p, path, offset, len: 0, after_marker: markers.contains(&offset), imgs_before: imgs.iter().filter(|o| **o == offset).count(), what: What::Field(spec), grew: Default::default() });
             }
             Item::Open { path, name } => {
-                let offset = text_len(doc, index);
+                let offset = text_len(doc, p);
                 markers.push(offset);
                 open.push((path, name, offset, opened, imgs.len()));
                 opened += 1;
             }
             Item::Close => {
                 let (path, name, start, seq, img_from) = open.pop().expect("Open comes before Close");
-                let end = text_len(doc, index);
+                let end = text_len(doc, p);
                 markers.push(end);
                 // A bookmark is a text range; an image on its edge (or alone in it) would fall outside it.
                 if imgs[img_from..].iter().any(|o| *o == start || *o == end) {
-                    return Err(error("UnsupportedInUnit", &format!("{path}/inlines"), "an image at the start or end of a bookmark is not supported in this unit"));
+                    return Err(error("UnsupportedInUnit", &format!("{path}/inlines"), "an image or note reference at the start or end of a bookmark is not supported in this unit"));
                 }
                 if start == end {
                     return Err(error("InvalidPlan", &format!("{path}/inlines"), "a bookmark must cover text"));
                 }
                 pending.push(Pending { seq, path, name, range: start..end });
                 if open.is_empty() {
-                    flush_bookmarks(doc, p, index, &mut pending)?;
+                    flush_bookmarks(doc, p, &mut pending)?;
                 }
             }
         }
     }
-    let len = text_len(doc, index);
+    let len = text_len(doc, p);
     for l in &mut later[first..] {
         l.len = len;
     }
@@ -967,7 +1319,7 @@ fn apply_later(doc: &mut Document, later: &[Later], blank: bool) -> Result<()> {
                 // (at offset 0 they are the first runs).
                 let mut skip = l.imgs_before;
                 let mut past = offset == 0;
-                for run in doc.paragraph(l.p.index()).expect("appended").runs() {
+                for run in doc.paragraph_at(l.p).expect("appended").runs() {
                     let len = run.text().len();
                     end += len;
                     if len > 0 && end == offset {
@@ -995,9 +1347,9 @@ fn place(doc: &mut Document, l: &Later, pos: RunPosition, blank: bool) -> Result
     match &l.what {
         What::Field(spec) => at(doc.insert_dirty_field(pos, (*spec).clone()), l.path),
         link => {
-            let before = text_len(doc, l.p.index());
+            let before = text_len(doc, l.p);
             place_link(doc, pos, l.path, link, blank)?;
-            l.grew.set(text_len(doc, l.p.index()) - before);
+            l.grew.set(text_len(doc, l.p) - before);
             Ok(())
         }
     }
@@ -1136,6 +1488,24 @@ mod tests {
         assert_ne!(list_id("default-bullet-numbering", json!([])).0, "1");
     }
 
+    /// M1 of PR #937: several sections, a page field, a list and a TOC take the batch and the one-by-one path
+    /// to the same bytes, and a section may end in a page field's paragraph.
+    #[test]
+    fn sections_match_single_append() {
+        let mut input: Value = serde_json::from_str(&plan(json!([
+            {"kind":"paragraph","inlines":[{"kind":"field","field":"page"}, run(1)]},
+            {"kind":"toc","alias":"","switches":{},"fill":"cached","cachedEntries":[]},
+        ]))).unwrap();
+        input["sections"].as_array_mut().unwrap().push(json!({"blocks":[]}));
+        input["sections"].as_array_mut().unwrap().push(json!({"blocks":[{"kind":"paragraph","inlines":[run(2)]}]}));
+        let text = input.to_string();
+        assert_eq!(build(None, &text).unwrap(), build_with(None, &text, &[], false).unwrap());
+        let mut plain = input.clone();
+        plain["sections"][0]["blocks"] = json!([{"kind":"paragraph","inlines":[run(0)]}]);
+        let text = plain.to_string();
+        assert_eq!(build(None, &text).unwrap(), build_with(None, &text, &[], false).unwrap());
+    }
+
     /// B1 and M1 (PR #863): the batch and the one-by-one path write the same bytes and refuse at
     /// the same path with the same code, for a blank base and for bases the batch cannot place into.
     #[test]
@@ -1163,7 +1533,24 @@ mod tests {
             (None, styled("Heading1", json!({"kind":"paragraph","pPr":{"spacing":{"before":-1}},"inlines":[]}))),
             (None, styled("Heading1", json!({"kind":"paragraph","inlines":[{"kind":"run","text":"","rPr":{}}]}))),
         ];
+        // notes: a paragraph with a reference takes the one-by-one loop in both modes, so both must agree on bytes and refusals
+        let with_notes = |refs: Value, note: Value| {
+            let mut p: Value = serde_json::from_str(&plan(json!([
+                {"kind":"paragraph","inlines":[run(0), {"kind":"footnoteRef","key":"a"}, run(1), {"kind":"endnoteRef","key":"b"}, run(2)]},
+                {"kind":"paragraph","inlines":refs},
+            ]))).unwrap();
+            p["footnotes"] = json!([{"key":"a","blocks":[{"kind":"paragraph","inlines":note}]}]);
+            p["endnotes"] = json!([{"key":"b","blocks":[{"kind":"paragraph","inlines":[run(4)]}]}]);
+            p.to_string()
+        };
+        let link = json!({"kind":"hyperlink","url":"https://example.com/","inlines":[run(6)]});
+        plans.push((None, with_notes(json!([run(5)]), json!([run(3)]))));
+        plans.push((None, with_notes(json!([{"kind":"footnoteRef","key":"a"}]), json!([run(3)]))));
+        plans.push((None, with_notes(json!([{"kind":"footnoteRef","key":"zz"}]), json!([run(3)]))));
+        plans.push((None, with_notes(json!([run(5)]), json!([run(3), link.clone()]))));
         for base in [&with_ac, &section_end] {
+            plans.push((Some(base), with_notes(json!([run(5)]), json!([run(3)]))));
+            plans.push((Some(base), with_notes(json!([run(5)]), json!([run(3), link.clone()]))));
             plans.push((Some(base), plan(json!([{"kind":"paragraph","inlines":[run(0)]}, {"kind":"paragraph","inlines":[run(1)]}]))));
             plans.push((Some(base), plan(json!([{"kind":"paragraph","inlines":[]}, {"kind":"paragraph","style":"NoSuchStyle","inlines":[]}]))));
         }
@@ -1340,6 +1727,22 @@ mod tests {
         }
     }
 
+    /// du11: a link in a note is held to the same Hyperlink-style rule as one in the body (an ambiguous base is refused, at the link).
+    #[test]
+    fn a_link_in_a_note_follows_the_hyperlink_style_rule() {
+        let two = base_with_part("word/styles.xml", |x| {
+            let at = x.find("<w:style w:type=\"character\" w:styleId=\"Hyperlink\"").unwrap();
+            let end = at + x[at..].find("</w:style>").unwrap() + "</w:style>".len();
+            let copy = x[at..end].replacen("w:styleId=\"Hyperlink\"", "w:styleId=\"Copy\"", 1);
+            format!("{}{}", &x[..end], x[end..].replacen("</w:styles>", &format!("{copy}</w:styles>"), 1))
+        });
+        let mut p: Value = serde_json::from_str(&plan(json!([{"kind":"paragraph","inlines":[run(0), {"kind":"footnoteRef","key":"a"}]}]))).unwrap();
+        p["footnotes"] = json!([{"key":"a","blocks":[{"kind":"paragraph","inlines":[{"kind":"hyperlink","url":"https://example.com/","inlines":[run(1)]}]}]}]);
+        p["base"] = json!({"sha256": digest(&two)});
+        let e = build(Some(&two), &p.to_string()).unwrap_err();
+        assert_eq!((e.code, e.path), ("AmbiguousStyle", "/footnotes/0/blocks/0/inlines/0".into()));
+    }
+
     /// #931 M2 (R2): a link's run keeps its formatting, whether added in order or later.
     #[test]
     fn link_run_keeps_its_format() {
@@ -1405,7 +1808,7 @@ mod tests {
         assert_eq!(code(json!([{"kind":"hyperlink","url":"x","anchor":"y","inlines":[text_run("x")]}])).0, "InvalidPlan");
         assert_eq!(code(json!([{"kind":"hyperlink","url":"https://a.b","inlines":[text_run("x"), text_run("y")]}])).0, "UnsupportedInUnit");
         assert_eq!(code(json!([{"kind":"hyperlink","url":"no scheme","inlines":[text_run("x")]}])).0, "InvalidValue");
-        assert_eq!(code(json!([{"kind":"field","field":"page"}])).0, "UnsupportedInUnit");
+        assert_eq!(code(json!([{"kind":"field","field":"page"}, {"kind":"hyperlink","url":"https://a.b","inlines":[text_run("x")]}])), ("UnsupportedInUnit", "/sections/0/blocks/0/inlines/0".into()));
         // ooxml-docx cannot add runs after a field, nor a field right after a hyperlink or before the first text
         assert_eq!(code(json!([{"kind":"field","field":"seq","identifier":"F"}, text_run("x")])), ("UnsupportedInUnit", "/sections/0/blocks/0/inlines/0".into()));
         assert_eq!(code(json!([bm("h", "x"), {"kind":"hyperlink","url":"https://a.b","inlines":[text_run("y")]}, {"kind":"field","field":"pageRef","bookmark":"h"}, text_run("z")])).0, "UnsupportedContext");

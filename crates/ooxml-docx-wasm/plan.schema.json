@@ -23,6 +23,19 @@
     "created": {
       "type": "string"
     },
+    "endnotes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Note"
+      }
+    },
+    "footnotes": {
+      "description": "Notes by key (ADR-0038 §1); a body reference names one by `key`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Note"
+      }
+    },
     "media": {
       "description": "The images' bytes: this lists their lengths; the bytes follow in one buffer (`build_media`).",
       "type": "array",
@@ -600,6 +613,68 @@
       },
       "additionalProperties": false
     },
+    "Column": {
+      "type": "object",
+      "properties": {
+        "space": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_31680"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "$ref": "#/$defs/Number_0_31680"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width"
+      ]
+    },
+    "Columns": {
+      "type": "object",
+      "properties": {
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Column"
+          }
+        },
+        "count": {
+          "$ref": "#/$defs/Number_1_65535"
+        },
+        "equalWidth": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "separate": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "space": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_31680"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "count"
+      ]
+    },
     "DocDefaults": {
       "type": "object",
       "properties": {
@@ -907,7 +982,7 @@
           ]
         },
         {
-          "description": "`field` is `pageRef` (needs `bookmark`, may have `hyperlink`) or `seq` (needs `identifier`).\n`page` and `numPages` belong to the headers/footers unit. Written dirty (ADR-0038 §1b).",
+          "description": "`field` is `pageRef` (needs `bookmark`, may have `hyperlink`) or `seq` (needs `identifier`), written dirty\n(ADR-0038 §1b); or `page`, `numPages` or `sectionPages` (no other key but `rPr`), written with a cached 1.",
           "type": "object",
           "properties": {
             "bookmark": {
@@ -934,6 +1009,16 @@
             "kind": {
               "type": "string",
               "const": "field"
+            },
+            "rPr": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RPr"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "additionalProperties": false,
@@ -1003,6 +1088,42 @@
             "type",
             "cx",
             "cy"
+          ]
+        },
+        {
+          "description": "A reference to a note of the same kind.",
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "footnoteRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key"
+          ]
+        },
+        {
+          "description": "A reference to a note of the same kind.",
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "endnoteRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key"
           ]
         }
       ]
@@ -1301,6 +1422,26 @@
         "continue"
       ]
     },
+    "Note": {
+      "description": "A note's content: paragraphs (and their hyperlinks, fields, bookmarks and lists), no tables or TOC.",
+      "type": "object",
+      "properties": {
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Block"
+          }
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "blocks"
+      ]
+    },
     "Num": {
       "type": "object",
       "properties": {
@@ -1390,6 +1531,11 @@
     "Number_1_4294967295": {
       "type": "integer",
       "maximum": 4294967295,
+      "minimum": 1
+    },
+    "Number_1_65535": {
+      "type": "integer",
+      "maximum": 65535,
       "minimum": 1
     },
     "Number_m2147483648_2147483647": {
@@ -1636,6 +1782,32 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Number_1_31680"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "PageNumbers": {
+      "type": "object",
+      "properties": {
+        "fmt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LevelFormat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "start": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_4294967295"
             },
             {
               "type": "null"
@@ -1912,10 +2084,50 @@
             "$ref": "#/$defs/Block"
           }
         },
+        "columns": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Columns"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "footers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Stories"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "headers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Stories"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "page": {
           "anyOf": [
             {
               "$ref": "#/$defs/Page"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pageNumbers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageNumbers"
             },
             {
               "type": "null"
@@ -1954,9 +2166,15 @@
       ]
     },
     "Settings": {
-      "description": "`settings` of the plan (ADR-0038 §1): `evenAndOddHeaders` and `defaultTabStop` are later units.",
+      "description": "`settings` of the plan (ADR-0038 §1): `defaultTabStop` is a later unit.",
       "type": "object",
       "properties": {
+        "evenAndOddHeaders": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "updateFields": {
           "type": [
             "boolean",
@@ -2145,6 +2363,58 @@
         }
       },
       "additionalProperties": false
+    },
+    "Stories": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Story"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "even": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Story"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "first": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Story"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Story": {
+      "description": "A header or footer. Only paragraphs of runs, breaks, tabs and page fields in this unit.",
+      "type": "object",
+      "properties": {
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Block"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "blocks"
+      ]
     },
     "Style": {
       "type": "object",

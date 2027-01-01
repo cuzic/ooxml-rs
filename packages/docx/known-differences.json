@@ -8,5 +8,45 @@
     "code": "TRAILING_EMPTY_PARAGRAPH",
     "option": "Document.children",
     "reason": "A body that ends in a table keeps one empty paragraph after it (G3's rule, owner decision 2027-01-01); docx 9.21.0 writes tbl then sectPr. Removing it needs an API that deletes the placement paragraph. python-docx lists one extra empty paragraph (ADR-0038 du7)."
+  },
+  {
+    "code": "UNSUPPORTED_OPTION",
+    "option": "Header.children, Footer.children",
+    "reason": "A header or footer holds paragraphs and tables of runs, tabs, breaks, images and page fields; a list, hyperlink, bookmark, PageReference, SequentialIdentifier or TOC is refused (ADR-0038 du9)."
+  },
+  {
+    "code": "UNSUPPORTED_OPTION",
+    "option": "Paragraph.children",
+    "reason": "A page-number field in a paragraph that also holds a hyperlink, PageReference or SequentialIdentifier is refused: the field's anchor is placed by run index and those items are added later (ADR-0038 du9). A page field directly before or after a table of contents is refused by ooxml-docx (InsideField), as a SequentialIdentifier is."
+  },
+  {
+    "code": "UNSUPPORTED_OPTION",
+    "option": "section.properties.column, section.properties.page.pageNumbers",
+    "reason": "Upstream writes a column count outside 1..65535, a count that does not match the widths, more than 45 widths, and a negative page-number start; the plan cannot, so these are refused when the option is built (ADR-0038 du9)."
+  },
+  {
+    "code": "TRAILING_EMPTY_PARAGRAPH",
+    "option": "Document.sections",
+    "reason": "The last section of a multi-section document that holds no paragraph gets one empty paragraph; docx 9.21.0 writes only the body sectPr. A section break needs a paragraph in its second half (ADR-0038 du9)."
+  },
+  {
+    "code": "REUSED_PARAGRAPH_SECTION_BREAK",
+    "option": "Document.sections",
+    "reason": "When one Paragraph object ends a section and starts the next, docx 9.21.0 adds a separate empty paragraph for the sectPr; the plan holds copies, so this build writes none (ADR-0038 du9)."
+  },
+  {
+    "code": "UNSUPPORTED_OPTION",
+    "option": "Document.footnotes, Document.endnotes",
+    "reason": "A note exists in ooxml-docx only with its one reference, so a note nobody references and a note referenced twice are refused (owner decision 2026-12-31); docx 9.21.0 writes both. A note holds paragraphs (with links, bookmarks, fields, lists and images): a table, a TOC, a page field and a reference to another note are refused (ADR-0038 du11). w:id values follow the reference order, not the keys."
+  },
+  {
+    "code": "UNSUPPORTED_OPTION",
+    "option": "Header.children, Footer.children",
+    "reason": "A note reference in a header or footer is refused; docx 9.21.0 does not support one there either, and ooxml-docx writes a note only from a body paragraph (ADR-0038 du11)."
+  },
+  {
+    "code": "UnsupportedInUnit",
+    "option": "styles.characterStyles",
+    "reason": "A style with id FootnoteReference or EndnoteReference that changes the name or type is refused when the document has notes of that kind: ooxml-docx finds the reference style by name and would add FootnoteReference1 beside it, while docx 9.21.0 uses the id (ADR-0038 du11)."
   }
 ]

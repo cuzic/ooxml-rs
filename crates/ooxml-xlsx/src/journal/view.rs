@@ -422,7 +422,7 @@ impl Journal {
     ) -> std::result::Result<Vec<Option<crate::CellStyleRead>>, JournalError> {
         self.enter_read()?;
         (|| {
-            let range = crate::read_range::normalized(range)?;
+            let Some(range) = crate::read_range::ordered(range)? else { return Ok(Vec::new()) };
             let area = u64::from(range.last.col - range.first.col + 1) * u64::from(range.last.row - range.first.row + 1);
             let limit = crate::ReadOptions::default().max_cells;
             if area > limit {

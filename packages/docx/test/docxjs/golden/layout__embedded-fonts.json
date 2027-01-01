@@ -1,0 +1,1878 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Kaushan Script",
+          "cs": "Kaushan Script",
+          "eastAsia": "Kaushan Script",
+          "hAnsi": "Kaushan Script"
+         },
+         "sz": "22",
+         "szCs": "22"
+        },
+        "items": [
+         {
+          "fldChar": "begin"
+         },
+         {
+          "instr": "TOC \\h \\o \"1-1\""
+         },
+         {
+          "fldChar": "separate"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "hyperlink": {
+        "anchor": "_Toc1",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "Postcard 1, at 12 points"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc1 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "1",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc2",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "Postcard 2, at 10 points"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc2 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "1",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc3",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "Postcard 3, at 15 points"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc3 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "1",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc4",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "Postcard 4, at 11 points"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc4 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "2",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc5",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "Postcard 5, at 13 points"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc5 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "2",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc6",
+        "content": [
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "The end"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {
+            "font": {
+             "ascii": "Kaushan Script",
+             "cs": "Kaushan Script",
+             "eastAsia": "Kaushan Script",
+             "hAnsi": "Kaushan Script"
+            },
+            "sz": "22",
+            "szCs": "22"
+           },
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc6 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "3",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Kaushan Script",
+          "cs": "Kaushan Script",
+          "eastAsia": "Kaushan Script",
+          "hAnsi": "Kaushan Script"
+         },
+         "sz": "22",
+         "szCs": "22"
+        },
+        "items": [
+         {
+          "fldChar": "end"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": null,
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "props": {
+    "alias": {
+     "val": "Contents"
+    },
+    "docPartObj": {
+     "_": {
+      "docPartGallery": {
+       "val": "Table of Contents"
+      },
+      "docPartUnique": true
+     }
+    }
+   },
+   "t": "sdt"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc1"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2F5496",
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Postcard 1, at 12 points"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Kaushan Script",
+        "cs": "Kaushan Script",
+        "eastAsia": "Kaushan Script",
+        "hAnsi": "Kaushan Script"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island"
+      ],
+      "props": {
+       "sz": {
+        "val": "24"
+       },
+       "szCs": {
+        "val": "24"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Kaushan Script",
+        "cs": "Kaushan Script",
+        "eastAsia": "Kaushan Script",
+        "hAnsi": "Kaushan Script"
+       },
+       "sz": "24",
+       "szCs": "24"
+      },
+      "items": [
+       "the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into"
+      ],
+      "props": {
+       "sz": {
+        "val": "24"
+       },
+       "szCs": {
+        "val": "24"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc2"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2F5496",
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Postcard 2, at 10 points"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Kaushan Script",
+        "cs": "Kaushan Script",
+        "eastAsia": "Kaushan Script",
+        "hAnsi": "Kaushan Script"
+       },
+       "sz": "20",
+       "szCs": "20"
+      },
+      "items": [
+       "the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the"
+      ],
+      "props": {
+       "sz": {
+        "val": "20"
+       },
+       "szCs": {
+        "val": "20"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Kaushan Script",
+        "cs": "Kaushan Script",
+        "eastAsia": "Kaushan Script",
+        "hAnsi": "Kaushan Script"
+       },
+       "sz": "20",
+       "szCs": "20"
+      },
+      "items": [
+       "of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a"
+      ],
+      "props": {
+       "sz": {
+        "val": "20"
+       },
+       "szCs": {
+        "val": "20"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc3"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2F5496",
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Postcard 3, at 15 points"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Kaushan Script",
+        "cs": "Kaushan Script",
+        "eastAsia": "Kaushan Script",
+        "hAnsi": "Kaushan Script"
+       },
+       "sz": "30",
+       "szCs": "30"
+      },
+      "items": [
+       "of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran"
+      ],
+      "props": {
+       "sz": {
+        "val": "30"
+       },
+       "szCs": {
+        "val": "30"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Kaushan Script",
+        "cs": "Kaushan Script",
+        "eastAsia": "Kaushan Script",
+        "hAnsi": "Kaushan Script"
+       },
+       "sz": "30",
+       "szCs": "30"
+      },
+      "items": [
+       "that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the"
+      ],
+      "props": {
+       "sz": {
+        "val": "30"
+       },
+       "szCs": {
+        "val": "30"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc4"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2F5496",
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Postcard 4, at 11 points"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Kaushan Script",
+        "cs": "Kaushan Script",
+        "eastAsia": "Kaushan Script",
+        "hAnsi": "Kaushan Script"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the"
+      ],
+      "props": {
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Kaushan Script",
+        "cs": "Kaushan Script",
+        "eastAsia": "Kaushan Script",
+        "hAnsi": "Kaushan Script"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of"
+      ],
+      "props": {
+       "sz": {
+        "val": "22"
+       },
+       "szCs": {
+        "val": "22"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc5"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2F5496",
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Postcard 5, at 13 points"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Kaushan Script",
+        "cs": "Kaushan Script",
+        "eastAsia": "Kaushan Script",
+        "hAnsi": "Kaushan Script"
+       },
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed"
+      ],
+      "props": {
+       "sz": {
+        "val": "26"
+       },
+       "szCs": {
+        "val": "26"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Kaushan Script",
+        "cs": "Kaushan Script",
+        "eastAsia": "Kaushan Script",
+        "hAnsi": "Kaushan Script"
+       },
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that"
+      ],
+      "props": {
+       "sz": {
+        "val": "26"
+       },
+       "szCs": {
+        "val": "26"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc6"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2F5496",
+       "font": {
+        "ascii": "Calibri",
+        "cs": "Calibri",
+        "eastAsia": "Calibri",
+        "hAnsi": "Calibri"
+       },
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "The end"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Kaushan Script",
+        "cs": "Kaushan Script",
+        "eastAsia": "Kaushan Script",
+        "hAnsi": "Kaushan Script"
+       },
+       "sz": "22",
+       "szCs": "22"
+      },
+      "items": [
+       "a told ran that harbour island that gulls the the ferry the into from the and it postcard of late followed a told ran that harbour island that gulls the"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "doc_defaults": {
+  "pPrDefault": {
+   "_": {
+    "pPr": {
+     "_": {
+      "spacing": {
+       "after": "160"
+      }
+     }
+    }
+   }
+  },
+  "rPrDefault": {
+   "_": {
+    "rPr": {
+     "_": {
+      "rFonts": {
+       "ascii": "Kaushan Script",
+       "cs": "Kaushan Script",
+       "eastAsia": "Kaushan Script",
+       "hAnsi": "Kaushan Script"
+      },
+      "sz": {
+       "val": "22"
+      },
+      "szCs": {
+       "val": "22"
+      }
+     }
+    }
+   }
+  }
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Kaushan Script",
+          "cs": "Kaushan Script",
+          "eastAsia": "Kaushan Script",
+          "hAnsi": "Kaushan Script"
+         },
+         "sz": "22",
+         "szCs": "22",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Kaushan Script",
+          "cs": "Kaushan Script",
+          "eastAsia": "Kaushan Script",
+          "hAnsi": "Kaushan Script"
+         },
+         "sz": "22",
+         "szCs": "22"
+        },
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Kaushan Script",
+          "cs": "Kaushan Script",
+          "eastAsia": "Kaushan Script",
+          "hAnsi": "Kaushan Script"
+         },
+         "sz": "22",
+         "szCs": "22",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Kaushan Script",
+          "cs": "Kaushan Script",
+          "eastAsia": "Kaushan Script",
+          "hAnsi": "Kaushan Script"
+         },
+         "sz": "22",
+         "szCs": "22"
+        },
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Kaushan Script",
+          "cs": "Kaushan Script",
+          "eastAsia": "Kaushan Script",
+          "hAnsi": "Kaushan Script"
+         },
+         "sz": "22",
+         "szCs": "22",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Kaushan Script",
+          "cs": "Kaushan Script",
+          "eastAsia": "Kaushan Script",
+          "hAnsi": "Kaushan Script"
+         },
+         "sz": "22",
+         "szCs": "22"
+        },
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Kaushan Script",
+          "cs": "Kaushan Script",
+          "eastAsia": "Kaushan Script",
+          "hAnsi": "Kaushan Script"
+         },
+         "sz": "22",
+         "szCs": "22",
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "font": {
+          "ascii": "Kaushan Script",
+          "cs": "Kaushan Script",
+          "eastAsia": "Kaushan Script",
+          "hAnsi": "Kaushan Script"
+         },
+         "sz": "22",
+         "szCs": "22"
+        },
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "settings": {
+  "compat": {
+   "_": {
+    "compatSetting": {
+     "name": "compatibilityMode",
+     "uri": "http://schemas.microsoft.com/office/word",
+     "val": "15"
+    }
+   }
+  },
+  "defaultTabStop": {
+   "val": "720"
+  },
+  "displayBackgroundShape": true,
+  "embedTrueTypeFonts": true,
+  "evenAndOddHeaders": {
+   "val": "false"
+  }
+ },
+ "styles_based_on": {},
+ "styles_used": {
+  "DefaultParagraphFont": {
+   "basedOn": null,
+   "link": null,
+   "name": "Default Paragraph Font",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "EndnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
+   "name": "endnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
+   "name": "footnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "Heading1": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "heading 1",
+   "next": "Normal",
+   "pPr": {
+    "keepNext": true,
+    "spacing": {
+     "after": "0",
+     "before": "240"
+    }
+   },
+   "rPr": {
+    "color": {
+     "val": "2F5496"
+    },
+    "rFonts": {
+     "ascii": "Calibri",
+     "cs": "Calibri",
+     "eastAsia": "Calibri",
+     "hAnsi": "Calibri"
+    },
+    "sz": {
+     "val": "32"
+    },
+    "szCs": {
+     "val": "32"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "Normal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "TOC1": {
+   "basedOn": "Normal",
+   "link": null,
+   "name": "toc 1",
+   "next": "Normal",
+   "pPr": {
+    "spacing": {
+     "after": "100"
+    }
+   },
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  },
+  "TableNormal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal Table",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": {
+    "tblCellMar": {
+     "_": {
+      "bottom": {
+       "type": "dxa",
+       "w": "0"
+      },
+      "left": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "right": {
+       "type": "dxa",
+       "w": "108"
+      },
+      "top": {
+       "type": "dxa",
+       "w": "0"
+      }
+     }
+    },
+    "tblInd": {
+     "type": "dxa",
+     "w": "0"
+    }
+   },
+   "tcPr": null,
+   "trPr": null,
+   "type": "table"
+  }
+ }
+}

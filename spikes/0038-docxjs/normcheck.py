@@ -2,6 +2,7 @@
 Usage: python3 -I normcheck.py OUT"""
 import collections, glob, io, os, re, sys, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "packages", "docx", "test", "docxjs"))
 import normalize as N
 out = sys.argv[1]; eq = tot = 0; bad = collections.Counter(); badfiles = []
 for p in sorted(glob.glob(out + "/run1/*/*.do*")) + sorted(glob.glob(out + "/run1/*/*.dotx")):

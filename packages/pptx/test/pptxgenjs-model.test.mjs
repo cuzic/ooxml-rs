@@ -12,11 +12,12 @@ import { IMG_BROKEN } from '../src/pptxgenjs/img-broken.mjs';
 // plan.rs v1. Every object key is checked on the JSON actually crossing the boundary.
 const color = { rgb: true, scheme: true, alpha: true };
 const link = { url: true, slide: true, tooltip: true };
-const run = { text: true, sz: true, b: true, i: true, u: true, font: true, color, link };
+const run = { text: true, sz: true, b: true, i: true, u: true, font: true, color, link,
+  strike: true, baseline: true, spc: true, kern: true, highlight: color, uFill: color, breakBefore: true };
 const borderLine = { w: true, solid: color, dash: true };
 const tableCell = {
   anchor: true, fill: color, colspan: true, rowspan: true,
-  paragraphs: [{ align: true, level: true, marL: true, indent: true, runs: [run],
+  paragraphs: [{ align: true, level: true, marL: true, indent: true, runs: [run], endPara: { lang: true, sz: true, font: true },
     bullet: { none: true, char: { char: true, sizePct: true }, autoNum: { scheme: true, startAt: true } } }],
   margins: [true],
   borders: { left: borderLine, top: borderLine, right: borderLine, bottom: borderLine },
@@ -36,7 +37,7 @@ const shape = {
     bullet: { none: true, char: { char: true, sizePct: true }, autoNum: { scheme: true, startAt: true } },
     spaceBefore: { points: true, percent: true }, spaceAfter: { points: true, percent: true },
     lineSpacing: { points: true, percent: true }, tabStops: [{ pos: true, algn: true }],
-    marL: true, indent: true, runs: [run],
+    marL: true, indent: true, runs: [run], endPara: { lang: true, sz: true, font: true },
   }],
   grid: [true], rowHeights: [true], rows: [{ cells: [tableCell] }],
 };
@@ -139,8 +140,8 @@ test('Hello plan', async () => {
   assert.deepEqual(await plan(), expected({
     kind: 'shape', name: 'Text 0', textBox: false, geometry: { preset: 'rect' },
     rect: { x: 914400, y: 914400, cx: 3657600, cy: 914400 },
-    fill: { none: true }, body: { anchor: 'ctr', wrap: 'square' },
-    paragraphs: [{ runs: [{ text: 'Hello', sz: 2400, color: { rgb: '0088CC' } }] }],
+    fill: { none: true }, line: {}, body: { anchor: 'ctr', wrap: 'square' },
+    paragraphs: [{ bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 2400 }, runs: [{ text: 'Hello', sz: 2400, color: { rgb: '0088CC' } }] }],
   }));
 });
 
@@ -154,11 +155,11 @@ test('two paragraphs with styled runs', async () => {
   ]);
   assert.deepEqual(await plan(), expected({
     kind: 'shape', name: 'Text 0', textBox: false, geometry: { preset: 'rect' },
-    rect: { x: 0, y: 0, cx: 6858000, cy: 0 }, fill: { none: true },
+    rect: { x: 0, y: 0, cx: 6858000, cy: 0 }, fill: { none: true }, line: {},
     body: { anchor: 'ctr', wrap: 'square' },
     paragraphs: [
-      { runs: [{ text: 'First', b: true, color: { rgb: '000000' } }] },
-      { runs: [
+      { bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US' }, runs: [{ text: 'First', b: true, color: { rgb: '000000' } }] },
+      { bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US' }, runs: [
         { text: 'Second', i: true, u: 'sng', color: { rgb: '000000' } },
         { text: '!', u: 'dbl', color: { rgb: '000000' } },
       ] },
@@ -284,7 +285,7 @@ function refusal(code, api, option) {
 // src/pptxgen.ts:640,742; src/slide.ts:86-92,146-244
 for (const [scope, names] of [
   ['pres', ['defineSlideMaster']],
-  ['slide', ['bkgd', 'addTable', 'addChart', 'addMedia']],
+  ['slide', ['addTable', 'addChart', 'addMedia']],
 ]) {
   for (const name of names) test('refuse ' + scope + '.' + name, async () => {
     const { pres, plan } = fixture();
@@ -303,7 +304,7 @@ test('reject unknown options and invalid values atomically', async () => {
   const before = await plan();
   assert.throws(() => pres.addSlide({ masterName: 'A' }), refusal('UNSUPPORTED_OPTION', 'pres.addSlide', 'masterName'));
   assert.throws(() => pres.addSlide({ sectionTitle: 'A' }), refusal('NOT_FOUND', 'pres.addSlide', 'sectionTitle'));
-  for (const key of ['lang', 'strike', 'isTextBox', 'constructor']) {
+  for (const key of ['lang', 'baseline', 'autoFit', 'constructor']) {
     assert.throws(() => slide.addText('bad', { [key]: false }), refusal('UNSUPPORTED_OPTION', 'slide.addText', key));
   }
   for (const key of ['glow']) {
@@ -408,10 +409,11 @@ test('shape percentages capture a custom size even across layout redefinition', 
   assert.deepEqual((await plan()).slides[0].objects[0].rect, { x: 0, y: 0, cx: 1828800, cy: 1371600 });
 });
 
-// src/gen-objects.ts:1062; src/gen-xml.ts:508-511
+// src/gen-objects.ts:1062; src/gen-xml.ts:507-515: a bare `<a:ln>` without width or color.
 test('text lines never borrow shape defaults', async () => {
-  assert.ok(!Object.hasOwn(await text({ line: {} }), 'line'));
-  assert.ok(!Object.hasOwn(await text({ line: { width: 0 } }), 'line'));
+  assert.deepEqual((await text({})).line, {});
+  assert.deepEqual((await text({ line: {} })).line, {});
+  assert.deepEqual((await text({ line: { width: 0 } })).line, {});
   const line = { color: 'FF0000', width: 2 };
   assert.deepEqual((await text({ line })).line, { w: 25400, solid: { rgb: 'FF0000' } });
   const { pres, plan } = fixture();
@@ -422,6 +424,14 @@ test('text lines never borrow shape defaults', async () => {
       refusal('UNSUPPORTED_OPTION', 'slide.addText', 'line'));
   }
   assert.deepEqual(await plan(), before);
+});
+
+// src/gen-objects.ts:671 gives a shape without a line `{ type: 'none' }`, which
+// src/gen-xml.ts:507-515 writes as a bare `<a:ln>`.
+test('a shape without a line records an empty line', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addShape('rect', {});
+  assert.deepEqual((await plan()).slides[0].objects[0].line, {});
 });
 
 // src/gen-objects.ts:676,684-692; src/gen-xml.ts:1160 returns before src/gen-xml.ts:1080.
@@ -540,8 +550,8 @@ test('heading table frame and grid on LAYOUT_WIDE', async () => {
     rect: { x: 457200, y: 118872, cx: 9144000, cy: 914400 },
     grid: [8229600, 3044952], rowHeights: [0],
     rows: [{ cells: [
-      { paragraphs: [{ runs: [{ text: 'Demo', sz: 1200, color: { rgb: '9F9F9F' } }] }], margins, borders },
-      { paragraphs: [{ align: 'r', runs: [{ text: 'PptxGenJS', sz: 1200, color: { rgb: '9F9F9F' } }] }], margins, borders },
+      { paragraphs: [{ bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 1200 }, runs: [{ text: 'Demo', sz: 1200, color: { rgb: '9F9F9F' } }] }], margins, borders },
+      { paragraphs: [{ align: 'r', bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 1200 }, runs: [{ text: 'PptxGenJS', sz: 1200, color: { rgb: '9F9F9F' } }] }], margins, borders },
     ] }],
   });
 });
@@ -674,15 +684,17 @@ test('cell text defaults and alignment', async () => {
     text: 'a\nb', options,
   }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0];
   assert.deepEqual((await cell({})).paragraphs, [
-    { runs: [{ text: 'a', sz: 1200, color: { rgb: '000000' } }] },
-    { runs: [{ text: 'b', sz: 1200, color: { rgb: '000000' } }] },
+    { bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 1200 }, runs: [{ text: 'a', sz: 1200, color: { rgb: '000000' } }] },
+    { bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 1200 }, runs: [{ text: 'b', sz: 1200, color: { rgb: '000000' } }] },
   ]);
   assert.deepEqual((await cell({ color: 'tx1', align: 'center' })).paragraphs[0].align, 'ctr');
   assert.deepEqual((await cell({ align: 'left' })).paragraphs[0].align, 'l');
+  // src/gen-xml.ts:1311-1319: the cell's size and face close each paragraph.
+  assert.deepEqual((await cell({ fontFace: 'Arial', fontSize: 9 })).paragraphs[1].endPara, { lang: 'en-US', sz: 900, font: 'Arial' });
   const empty = await table([[{
     text: '', options: {},
   }]], { ...TABLE_OPTS, colW: [9] });
-  assert.deepEqual(empty.rows[0].cells[0].paragraphs, [{ runs: [] }]);
+  assert.deepEqual(empty.rows[0].cells[0].paragraphs, [{ bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 1200 }, runs: [] }]);
 });
 
 // A lone CR splits paragraphs like LF, so no recorded run keeps a line
@@ -692,8 +704,8 @@ test('lone CR in cell text splits paragraphs', async () => {
     text, options: {},
   }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0];
   assert.deepEqual((await cell('a\rb')).paragraphs, [
-    { runs: [{ text: 'a', sz: 1200, color: { rgb: '000000' } }] },
-    { runs: [{ text: 'b', sz: 1200, color: { rgb: '000000' } }] },
+    { bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 1200 }, runs: [{ text: 'a', sz: 1200, color: { rgb: '000000' } }] },
+    { bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 1200 }, runs: [{ text: 'b', sz: 1200, color: { rgb: '000000' } }] },
   ]);
   assert.deepEqual((await cell('a\r\nb')).paragraphs.map(p => p.runs.map(r => r.text)), [['a'], ['b']]);
   assert.deepEqual((await cell('a\r')).paragraphs.map(p => p.runs.length), [1, 0]);
@@ -832,6 +844,172 @@ test('slide background plan', async () => {
     { solid: { rgb: 'AABBCC', alpha: 75000 } },
     { solid: { scheme: 'accent1' } },
   ]);
+});
+
+// M1 unit B. src/slide.ts:86-92 (the bkgd setter), src/gen-xml.ts:92-93 (the
+// solid background it fills in), src/gen-utils.ts:136-159 (hex or scheme).
+test('slide.bkgd fills in a solid background', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  assert.equal(slide.bkgd, undefined);
+  slide.bkgd = '030303';
+  assert.equal(slide.bkgd, '030303');
+  assert.deepEqual(slide.background, { color: '030303' });
+  const second = pres.addSlide();
+  second.bkgd = 'accent2';
+  // A cleared background takes a new bkgd again (`!this._background`, :88-89).
+  second.background = null;
+  second.bkgd = '#a1b2c3';
+  assert.deepEqual((await plan()).slides.map(s => s.background), [
+    { solid: { rgb: '030303' } },
+    { solid: { rgb: 'A1B2C3' } },
+  ]);
+});
+
+// src/slide.ts:86-92; src/gen-objects.ts:1144-1153; src/gen-xml.ts:90-93. Upstream
+// drops a bkgd over a background colour, replaces a later background colour with
+// the bkgd string, and writes nothing for the object form; each is refused (§5).
+test('slide.bkgd refusals record nothing', async () => {
+  const { pres, plan } = fixture();
+  const set = pres.addSlide();
+  set.background = { color: 'FF0000' };
+  const bare = pres.addSlide();
+  const before = await plan();
+  assert.throws(() => { set.bkgd = '00FF00'; }, refusal('INVALID_VALUE', 'slide.bkgd'));
+  for (const value of [{ path: 'a.png' }, 'red', '', 3]) {
+    assert.throws(() => { bare.bkgd = value; }, refusal('INVALID_VALUE', 'slide.bkgd'));
+  }
+  assert.equal(bare.bkgd, undefined);
+  assert.equal(set.bkgd, undefined);
+  assert.deepEqual(await plan(), before);
+  bare.bkgd = '00FF00';
+  const withBkgd = await plan();
+  assert.throws(() => { bare.background = { color: '0000FF' }; }, refusal('INVALID_VALUE', 'slide.background', 'color'));
+  assert.deepEqual(bare.background, { color: '00FF00' });
+  // A different string over it is dropped upstream: refused.
+  assert.throws(() => { bare.bkgd = '0000FF'; }, refusal('INVALID_VALUE', 'slide.bkgd'));
+  assert.deepEqual(await plan(), withBkgd);
+});
+
+// Review m1 (PR #970): src/slide.ts:86-92. Assignments that lose nothing upstream are
+// accepted: the string in effect again, and null (clears `_bkgd`, writes nothing).
+test('slide.bkgd accepts null and the same string again', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.bkgd = null;
+  assert.equal(slide.bkgd, null);
+  assert.equal(slide.background, null);
+  slide.bkgd = '030303';
+  slide.bkgd = '030303';
+  assert.deepEqual((await plan()).slides[0].background, { solid: { rgb: '030303' } });
+  // After null the background stays, and a later background colour is no longer replaced (:1144).
+  slide.bkgd = null;
+  assert.equal(slide.bkgd, null);
+  slide.background = { color: 'FF0000' };
+  assert.deepEqual((await plan()).slides[0].background, { solid: { rgb: 'FF0000' } });
+  // Set over a background it did not write: still refused.
+  assert.throws(() => { slide.bkgd = 'FF0000'; }, refusal('INVALID_VALUE', 'slide.bkgd'));
+});
+
+// src/gen-objects.ts:1013: run, then shape, then slide colour, then black, read
+// when addText is called; placeholders and tables do not use it (:834).
+test('slide.color is the default text colour of later addText calls', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.addText('before');
+  slide.color = '9f9f9f';
+  assert.equal(slide.color, '9f9f9f');
+  slide.addText([{ text: 'a' }, { text: 'b', options: { color: 'FF0000' } }]);
+  slide.addText('shape', { color: 'FFFFFF', transparency: 50 });
+  slide.addText('alpha', { transparency: 50 });
+  slide.addTable([[{ text: 'cell' }]], { x: 1, y: 1, w: 1 });
+  slide.color = null;
+  slide.addText('after');
+  const colors = (await plan()).slides[0].objects.map(o => o.paragraphs?.[0]?.runs.map(r => r.color)
+    ?? o.rows[0].cells[0].paragraphs[0].runs.map(r => r.color));
+  assert.deepEqual(colors, [
+    [{ rgb: '000000' }],
+    [{ rgb: '9F9F9F' }, { rgb: 'FF0000' }],
+    [{ rgb: 'FFFFFF', alpha: 50000 }],
+    [{ rgb: '9F9F9F', alpha: 50000 }],
+    [{ rgb: '000000' }],
+    [{ rgb: '000000' }],
+  ]);
+  for (const value of ['red', '', 7, { color: 'FFFFFF' }]) {
+    assert.throws(() => { slide.color = value; }, refusal('INVALID_VALUE', 'slide.color'));
+  }
+  assert.equal(slide.color, null);
+});
+
+// Review M1 (PR #970): src/slide.ts:242 passes a string's options (with `placeholder`)
+// as its run options, so src/gen-objects.ts:1012-1014 sets no colour and the layout's
+// applies; array runs have no `placeholder` and take the slide colour.
+test('slide.color and placeholder text', async () => {
+  const { pres, plan } = fixture();
+  pres.defineSlideMaster({ title: 'P', objects: [{ placeholder: { options: { name: 'body', type: 'body' } } }] });
+  const runColors = async make => {
+    const slide = pres.addSlide({ masterName: 'P' });
+    slide.color = '00FF00';
+    make(slide);
+    return (await plan()).slides.at(-1).objects.at(-1).paragraphs.flatMap(p => p.runs.map(r => r.color));
+  };
+  assert.deepEqual(await runColors(s => s.addText('ph', { placeholder: 'body' })), [undefined]);
+  assert.deepEqual(await runColors(s => s.addText(5, { placeholder: 'body' })), [undefined]);
+  assert.deepEqual(await runColors(s => s.addText([{ text: 'a' }, { text: 'b', options: { color: 'FF0000' } }], { placeholder: 'body' })),
+    [{ rgb: '00FF00' }, { rgb: 'FF0000' }]);
+});
+
+// src/gen-xml.ts:422 (txBox="1"); src/core-interfaces.ts:1035 (boolean, addText only).
+test('addText isTextBox marks a text box', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.addText('box', { isTextBox: true, shape: 'roundRect' });
+  slide.addText('shape', { isTextBox: false });
+  const before = await plan();
+  assert.deepEqual(before.slides[0].objects.map(o => [o.textBox, o.geometry.preset]), [[true, 'roundRect'], [false, 'rect']]);
+  for (const value of [1, 'true', null]) {
+    assert.throws(() => slide.addText('bad', { isTextBox: value }), refusal('INVALID_VALUE', 'slide.addText', 'isTextBox'));
+  }
+  assert.throws(() => slide.addShape('rect', { isTextBox: true }), refusal('UNSUPPORTED_OPTION', 'slide.addShape', 'isTextBox'));
+  assert.deepEqual(await plan(), before);
+});
+
+// src/core-interfaces.ts:94-115 (BorderProps), :979-1100 (no `border` in
+// TextPropsOptions); src/gen-xml.ts reads `border` only for table cells (:345-362).
+test('addText border is validated and, as upstream, not written', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.addText('code', { x: 1, fill: { color: 'F1F1F1' } });
+  const plain = structuredClone(await plan());
+  slide.addText('code', { x: 1, fill: { color: 'F1F1F1' }, border: { pt: '1', color: 'CFCFCF', type: 'dash' } });
+  const objects = (await plan()).slides[0].objects;
+  assert.deepEqual({ ...objects[1], name: 'Text 0' }, plain.slides[0].objects[0]);
+  const before = await plan();
+  for (const [border, option] of [
+    [{ type: 'dotted' }, 'border.type'], [{ color: 'red' }, 'border.color'], [{ pt: -1 }, 'border.pt'],
+    [{ pt: 'x' }, 'border.pt'], [{ pt: '' }, 'border.pt'], [[{ pt: 1 }], 'border'], ['solid', 'border'], [null, 'border'],
+  ]) {
+    assert.throws(() => slide.addText('bad', { border }), refusal('INVALID_VALUE', 'slide.addText', option));
+  }
+  assert.throws(() => slide.addText('bad', { border: { width: 1 } }), refusal('UNSUPPORTED_OPTION', 'slide.addText', 'border.width'));
+  assert.deepEqual(await plan(), before);
+});
+
+// src/pptxgen.ts:309-312, src/core-enums.ts:329-515
+test('pres.shapes mirrors SHAPE_TYPE', async () => {
+  const { pres, plan } = fixture();
+  assert.equal(Object.keys(pres.shapes).length, 184);
+  assert.ok(Object.isFrozen(pres.shapes));
+  assert.equal(pres.shapes.RECTANGLE, 'rect');
+  assert.equal(pres.shapes.TEAR, 'teardrop');
+  assert.equal(pres.shapes.LINE_CALLOUT_4_ACCENT_BAR, 'accentCallout3=4');
+  const slide = pres.addSlide().addShape(pres.shapes.OVAL);
+  const before = await plan();
+  assert.equal(before.slides[0].objects[0].geometry.preset, 'ellipse');
+  // Upstream writes these values verbatim, which is not a valid preset.
+  assert.throws(() => slide.addShape(pres.shapes.LINE_CALLOUT_4), refusal('INVALID_VALUE', 'slide.addShape', 'shape'));
+  assert.throws(() => slide.addShape(pres.shapes.FOLDED_CORNER), refusal('UNSUPPORTED_OPTION', 'slide.addShape', 'shape'));
+  assert.deepEqual(await plan(), before);
 });
 
 // src/slide.ts:108-112; src/gen-objects.ts:1142-1176
@@ -1186,10 +1364,10 @@ test('bullet true, false, and the default object form', async () => {
   const empty = await text({ bullet: {} });
   assert.deepEqual(empty.paragraphs[0].bullet, on.paragraphs[0].bullet);
   assert.deepEqual([empty.paragraphs[0].marL, empty.paragraphs[0].indent], [342900, -342900]);
+  // src/gen-xml.ts:930-935: a falsy bullet writes indent="0" marL="0" and a:buNone.
   const omitted = await text({});
-  assert.ok(!Object.hasOwn(omitted.paragraphs[0], 'bullet'));
-  assert.ok(!Object.hasOwn(omitted.paragraphs[0], 'marL'));
-  assert.ok(!Object.hasOwn(omitted.paragraphs[0], 'indent'));
+  assert.deepEqual(omitted.paragraphs[0].bullet, { none: true });
+  assert.deepEqual([omitted.paragraphs[0].marL, omitted.paragraphs[0].indent], [0, 0]);
 });
 
 // src/gen-xml.ts:890-896; types/index.d.ts:1127-1150
@@ -1250,7 +1428,7 @@ test('bullet indent scales marL with the level', async () => {
   assert.deepEqual([both.paragraphs[0].marL, both.paragraphs[0].indent], [254000, -127000]);
   const plain = await text({ indentLevel: 3 });
   assert.equal(plain.paragraphs[0].level, 3);
-  assert.ok(!Object.hasOwn(plain.paragraphs[0], 'marL'));
+  assert.deepEqual([plain.paragraphs[0].marL, plain.paragraphs[0].indent], [0, 0]);
   assert.deepEqual((await text({ bullet: { indent: 0 } })).paragraphs[0].marL, 342900);
   for (const indent of [-1, 'abc', NaN]) {
     assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { indent } }),
@@ -1389,7 +1567,7 @@ test('unsupported bullet keys and contradictory combinations are refused', async
   const { pres, plan } = fixture();
   const slide = pres.addSlide().addText('kept');
   const before = await plan();
-  for (const key of ['numberType', 'numberStartAt', 'marginPt']) {
+  for (const key of ['numberType', 'marginPt']) {
     assert.throws(() => slide.addText('bad', { bullet: { [key]: 1 } }),
       refusal('UNSUPPORTED_OPTION', 'slide.addText', 'bullet.' + key));
   }
@@ -1399,6 +1577,7 @@ test('unsupported bullet keys and contradictory combinations are refused', async
     [{ characterCode: '2022', code: '2022' }, 'bullet.code'],
     [{ style: 'arabicPeriod' }, 'bullet.style'],
     [{ startAt: 2 }, 'bullet.startAt'],
+    [{ numberStartAt: 2 }, 'bullet.numberStartAt'],
     ['yes', 'bullet'],
     [0, 'bullet'],
     [null, 'bullet'],
@@ -1870,6 +2049,20 @@ test('placeholders are selected by type, idx or name', async () => {
   assert.deepEqual(sub.body, { anchor: 't' });
   assert.deepEqual(title.paragraphs[0].runs[0], { text: 'Heading', color: { rgb: 'FF0000' } });
   assert.deepEqual(body.paragraphs[0].runs[0], { text: 'Body', sz: 2000 });
+});
+
+// Review M2 (PR #962): upstream's buNone/marL/indent defaults (src/gen-xml.ts:930-935) are
+// for the shapes upstream writes; a template placeholder keeps inheriting its bullets.
+test('template placeholders keep their bullets, text boxes get buNone', async () => {
+  const { pres, plan } = await loaded();
+  const slide = pres.addSlide({ layoutPart: part(1) });
+  slide.addText('Body', { placeholder: { idx: 2 } });
+  slide.addText('Box', { x: 1, y: 1, w: 2, h: 1 });
+  slide.addText('Off', { placeholder: { type: 'ctrTitle' }, bullet: false });
+  const [body, box, off] = (await plan()).slides[0].objects;
+  for (const key of ['bullet', 'marL', 'indent']) assert.ok(!(key in body.paragraphs[0]), key);
+  assert.deepEqual([box.paragraphs[0].bullet, box.paragraphs[0].marL, box.paragraphs[0].indent], [{ none: true }, 0, 0]);
+  assert.deepEqual([off.paragraphs[0].bullet, off.paragraphs[0].marL, off.paragraphs[0].indent], [{ none: true }, 0, 0]);
 });
 
 test('placeholder refusals record nothing', async () => {
@@ -2615,4 +2808,458 @@ test('M2 multiline table runs close the last paragraph', async () => {
   const t = await table([[{ text: [{ text: 'A\nB' }, { text: 'C' }, { text: 'D' }] }]], {});
   assert.deepEqual(t.rows[0].cells[0].paragraphs.map(p => p.runs.map(r => r.text)),
     [['A'], ['B'], ['C', 'D']]);
+});
+
+// Fixed v4.0.1 src/gen-tables.ts:194-214,334-364,408-503 traces.
+// 0.65 inches holds three 0.2004-inch lines. Headers cost zero on repeats.
+const pageRows = slide => slide.objects.at(-1)?.rows.map(row =>
+  row.cells[0].paragraphs.flatMap(p => p.runs.map(r => r.text)).join(''));
+const pageOpts = { autoPage: true, h: 1.65, margin: 0, w: 1 };
+
+test('autoPage repeats a split header and extends rowH on the continuation slide', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  const opts = { ...pageOpts, autoPageRepeatHeader: true, rowH: [0.3] };
+  assert.throws(() => slide.addTable([['A'], ['B']], opts), { code: 'INVALID_VALUE', option: 'rowH' });
+  slide.addTable([['A\nB\nC\nD']], opts);
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(pageRows), [['ABC'], ['ABCD', 'D']]);
+  assert.deepEqual(slides.map(s => s.objects[0].rowHeights), [[274320], [274320, 274320]]);
+});
+
+test('autoPage reuses slides and repeats two headers with a new start Y', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  pres.addSlide().addText('existing');
+  const rows = [...'ABCDEFGH'].map(c => [c]);
+  assert.equal(slide.addTable(rows, { ...pageOpts, autoPageRepeatHeader: true,
+    autoPageHeaderRows: 2, autoPageSlideStartY: 0.7 }), slide);
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(pageRows), ['ABC', 'ABDE', 'ABFG', 'ABH'].map(s => [...s]));
+  assert.equal(slides[1].objects.length, 2);
+  assert.deepEqual(slides.map(s => s.objects.at(-1).rect.y), [457200, 640080, 640080, 640080]);
+});
+
+test('autoPage v4.0.1 line weight clamp, default margins and third-page capacity', async () => {
+  for (const [opts, pages] of [
+    [{}, ['ABC', 'DEF', 'G']],
+    [{ autoPageRepeatHeader: true }, ['ABC', 'ADEF', 'AG']],
+    [{ margin: undefined }, ['AB', 'CD', 'EFG']],
+    [{ autoPageLineWeight: 4 }, ['AB', 'CD', 'EFG']],
+    [{ autoPageLineWeight: -4 }, ['ABCDEFG']],
+    [{ autoPage: false }, ['ABCDEFG']],
+  ]) {
+    const { pres, plan } = fixture();
+    pres.addSlide().addTable([...'ABCDEFG'].map(c => [c]), { ...pageOpts, ...opts });
+    assert.deepEqual((await plan()).slides.map(pageRows), pages.map(s => [...s]));
+  }
+});
+
+test('autoPage wraps words at cell CPL and continues a partial row', async () => {
+  for (const [weight, pages] of [
+    [0, [['A', 'B', 'abcdefg '], ['hijklmn', 'C']]],
+    [0.25, [['A', 'B', 'abcdefg hijklmn'], ['C']]],
+  ]) {
+    const { pres, plan } = fixture();
+    pres.addSlide().addTable([['A'], ['B'], ['abcdefg hijklmn'], ['C']],
+      { ...pageOpts, autoPageCharWeight: weight });
+    assert.deepEqual((await plan()).slides.map(pageRows), pages);
+  }
+});
+
+test('autoPage refuses invalid options and broken spans before recording any page', async () => {
+  const bytes = Uint8Array.of(1, 2, 3);
+  const { pres, plan, calls } = await loaded(deckInfo(), bytes);
+  const slide = pres.addSlide();
+  const rows = [['A'], ['B'], ['C'], ['D']];
+  for (const [key, value, code] of [
+    ['autoPageHeaderRows', -1], ['autoPageHeaderRows', 1.5], ['autoPageSlideStartY', -1],
+    ['autoPageLineWeight', Infinity], ['autoPageCharWeight', NaN],
+    ['autoPageRepeatHeader', 1, 'UNSUPPORTED_OPTION'], ['newSlideStartY', 1, 'UNSUPPORTED_OPTION'],
+  ]) {
+    assert.throws(() => slide.addTable(rows, { ...pageOpts, [key]: value }),
+      refusal(code ?? 'INVALID_VALUE', 'slide.addTable', key));
+  }
+  assert.throws(() => slide.addTable([['A', 'a'], ['B', 'b'],
+    [{ text: 'C', options: { rowspan: 2 } }, 'c'], ['d']], pageOpts),
+    refusal('INVALID_VALUE', 'slide.addTable', 'rows[2][0].options.rowspan'));
+  assert.equal(calls.length, 0);
+  assert.deepEqual([...bytes], [1, 2, 3]);
+  assert.deepEqual((await plan()).slides.map(s => s.objects), [[]]);
+  assert.deepEqual(calls[0].base, [1, 2, 3]);
+});
+
+test('autoPage bounds repeated header expansion before publishing pages', async () => {
+  const bytes = Uint8Array.of(1, 2, 3);
+  const { pres, calls, plan } = await loaded(deckInfo(), bytes);
+  const slide = pres.addSlide();
+  const rows = [['x'.repeat(256 * 1024)], ...Array.from({ length: 140 }, () => ['body'])];
+  assert.throws(() => slide.addTable(rows, { ...pageOpts, h: 1.25,
+    autoPageSlideStartY: 0.5, autoPageRepeatHeader: true }),
+    refusal('INVALID_VALUE', 'slide.addTable', 'autoPage'));
+  assert.equal(calls.length, 0);
+  assert.deepEqual((await plan()).slides.map(s => s.objects), [[]]);
+  assert.deepEqual(calls[0].base, [1, 2, 3]);
+  assert.deepEqual([...bytes], [1, 2, 3]);
+});
+
+test('autoPage charges a line only at the last column and uses the tallest cell', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([
+    ['first\nsecond', 'a'],
+    ['B', { text: 'b', options: { fontSize: 24 } }],
+    ['C', 'c'],
+  ], { ...pageOpts, colW: [1, 1] });
+  assert.deepEqual((await plan()).slides.map(pageRows), [['firstsecond', 'B'], ['C']]);
+});
+
+// v4.0.1 src/gen-tables.ts:56-62,80-94,159-161,479-487.
+test('autoPage counts an empty run array in the last column as one line', async () => {
+  const { pres, plan } = fixture();
+  const rows = [...'ABCDEFG'].map(label => [label, { text: [] }]);
+  pres.addSlide().addTable(rows, { ...pageOpts, colW: [1, 1] });
+  assert.deepEqual((await plan()).slides.map(pageRows), [['A', 'B', 'C'], ['D', 'E', 'F'], ['G']]);
+});
+
+// Numeric runs have no estimated lines (src/gen-tables.ts:80) but keep their
+// text and link, as in the ordinary addTable.
+test('autoPage keeps numeric runs and their links without charging extra lines', async () => {
+  const { pres, plan } = fixture();
+  const rows = [...'ABCDEFG'].map(label => [{ text: [
+    { text: label }, { text: 42, options: { hyperlink: { slide: 3 } } },
+  ] }]);
+  pres.addSlide().addTable(rows, pageOpts);
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(pageRows), [['A42', 'B42', 'C42'], ['D42', 'E42', 'F42'], ['G42']]);
+  for (const slide of slides) {
+    for (const row of slide.objects[0].rows) {
+      const runs = row.cells[0].paragraphs.flatMap(p => p.runs);
+      assert.deepEqual(runs.map(r => r.link?.slide), [undefined, 3]);
+    }
+  }
+});
+
+// The pages share one normalization: a table that fits on one page gives
+// the plan of the same call without autoPage.
+test('autoPage on one page plans exactly the ordinary table', async () => {
+  const rows = [
+    [{ text: 'Head', options: { hyperlink: { slide: 2 }, align: 'center' } }, 'p\n\nq'],
+    [{ text: [{ text: 7, options: { hyperlink: { slide: 1 } } }, { text: ' a  b ', options: { bold: true } }] },
+      { text: 'x\r\n\r\ny\rz\n', options: { hyperlink: { url: 'https://example.com' } } }],
+    [{ text: [] }, ''],
+    [{ text: 0, options: { colspan: 2 } }],
+  ];
+  const opts = { x: 1, y: 0.5, w: 4, colW: [2, 2], rowH: [0.3, 0, 0.2, 0.4], fontSize: 10, margin: 0.02 };
+  const plans = [];
+  for (const extra of [{}, { autoPage: true }, { autoPage: true, autoPageRepeatHeader: true }]) {
+    const { pres, plan } = fixture();
+    pres.addSlide().addTable(rows, { ...opts, ...extra });
+    plans.push((await plan()).slides);
+  }
+  assert.equal(plans[0].length, 1);
+  assert.deepEqual(plans[1], plans[0]);
+  assert.deepEqual(plans[2], plans[0]);
+});
+
+// Regression inputs from the failed loop task m2u3 (docs/reviews/m2u3-loop-failure.md).
+const cellLinks = slide => slide.objects.at(-1).rows.map(row => row.cells.map(cell =>
+  cell.paragraphs.flatMap(p => p.runs.map(r => [r.text, r.link?.slide]))));
+
+test('m2u3 regression 1: rowH with autoPageRepeatHeader follows upstream per page', async () => {
+  // The single-value case is 'autoPage repeats a split header and extends rowH ...' above.
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([['A\nB\nC\nD'], ['X']], { ...pageOpts, rowH: [0.3, 0.2], autoPageRepeatHeader: true });
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(pageRows), [['ABC'], ['ABCD', 'D', 'X']]);
+  // src/gen-xml.ts:259-268: page rows index rowH from zero. The extra row
+  // finds no value, Number([0.3, 0.2]) is NaN, so h is shared by the rows.
+  assert.deepEqual(slides.map(s => s.objects[0].rowHeights), [[274320], [274320, 182880, 502920]]);
+});
+
+test('m2u3 regression 2 and 3: numeric runs keep their own or the inherited cell link', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([
+    [{ text: [{ text: 42, options: { hyperlink: { slide: 99 } } }] }],
+    [{ options: { hyperlink: { slide: 98 } }, text: [{ text: 43 }, { text: 'ok', options: { hyperlink: { slide: 1 } } }] }],
+  ], { ...pageOpts, autoPage: true });
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(cellLinks), [[[[['42', 99]]], [[['43', 98], ['ok', 1]]]]]);
+});
+
+test('m2u3 regression 4 and 5: padding on any page carries no cell link', async () => {
+  const { pres, plan } = fixture();
+  const linked = { options: { hyperlink: { slide: 99 } } };
+  pres.addSlide().addTable([
+    // Only a numeric run: no estimated line, so upstream pads this cell.
+    [{ ...linked, text: [{ text: 42, options: { hyperlink: { slide: 1 } } }] }, 'a'],
+    // The long second cell continues on the next page, the first is padded there.
+    [{ ...linked, text: [{ text: 'b', options: { hyperlink: { slide: 1 } } }] }, 'c\nd\ne\nf'],
+  ], { ...pageOpts, colW: [1, 1] });
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(cellLinks), [
+    [[[['42', 1]], [['a', undefined]]], [[['b', 1]], [['c', undefined], ['d', undefined]]]],
+    [[[], [['e', undefined], ['f', undefined]]]],
+  ]);
+  // src/gen-xml.ts:930-935: the padding paragraph has no bullet, so marL/indent 0 and buNone.
+  assert.deepEqual(slides[1].objects[0].rows[0].cells[0].paragraphs, [{ bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 1200 }, runs: [] }]);
+});
+
+test('m2u3 regression 6: CRLF splits into one paragraph per line on every page', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([['A\r\nB\r\nC\r\nD\r\nE']], pageOpts);
+  const { slides } = await plan();
+  const paragraphs = slides.map(s => s.objects[0].rows[0].cells[0].paragraphs.map(p => p.runs.map(r => r.text)));
+  assert.deepEqual(paragraphs, [[['A'], ['B'], ['C']], [['D'], ['E']]]);
+});
+
+test('autoPage splits a wrapped run inside a paragraph and keeps its format', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([['A'], ['B'], [{ text: [{ text: 'abcdefg hijklmn', options: { bold: true, hyperlink: { slide: 2 } } }] }]], pageOpts);
+  const { slides } = await plan();
+  const last = slides.map(s => s.objects[0].rows.at(-1).cells[0].paragraphs);
+  assert.deepEqual(last.map(ps => ps.map(p => p.runs.map(r => [r.text, r.b, r.link.slide]))),
+    [[[['abcdefg ', true, 2]]], [[['hijklmn', true, 2]]]]);
+});
+
+// PR #948 round 1 M1: src/gen-objects.ts:833-835,982 decide the default
+// black per page, since every page is its own addTable.
+test('autoPage gives the default black to the pages without links', async () => {
+  const rows = [[{ text: 'L', options: { hyperlink: { url: 'https://example.com' } } }], ...[...'ABCDEFG'].map(c => [c])];
+  const colors = async extra => {
+    const { pres, plan } = fixture();
+    pres.addSlide().addTable(rows, { ...pageOpts, ...extra });
+    return (await plan()).slides.map(s => s.objects[0].rows.map(row => row.cells[0].paragraphs[0].runs[0].color?.rgb));
+  };
+  assert.deepEqual(await colors({}), [[undefined, undefined, undefined], ['000000', '000000', '000000'], ['000000', '000000']]);
+  // A repeated linked header makes every page linked.
+  const repeated = await colors({ autoPageRepeatHeader: true });
+  assert.equal(repeated.length, 3);
+  assert.ok(repeated.flat().every(color => color === undefined));
+});
+
+// PR #948 round 1 Q1: both inputs throw in upstream v4.0.1.
+test('autoPage refuses a row only rowspans cover and an empty first page', async () => {
+  const bytes = Uint8Array.of(1, 2, 3);
+  const { pres, plan, calls } = await loaded(deckInfo(), bytes);
+  const slide = pres.addSlide();
+  const spanned = [[{ text: 'A', options: { rowspan: 2 } }], []];
+  assert.throws(() => slide.addTable(spanned, pageOpts), refusal('INVALID_VALUE', 'slide.addTable', 'rows[1]'));
+  assert.throws(() => slide.addTable([['A']], { autoPage: true, y: 7 }), refusal('INVALID_VALUE', 'slide.addTable', 'autoPage'));
+  assert.equal(calls.length, 0);
+  assert.deepEqual((await plan()).slides.map(s => s.objects), [[]]);
+  assert.deepEqual(calls[0].base, [1, 2, 3]);
+  assert.deepEqual([...bytes], [1, 2, 3]);
+  // Without autoPage both stay ordinary tables.
+  slide.addTable(spanned, { h: 1.65 });
+  slide.addTable([['A']], { y: 7 });
+  assert.equal((await plan()).slides[0].objects.length, 2);
+});
+
+// PR #948 round 1 m2: added slides follow the Default-N rule of addSlide().
+test('autoPage slides join the section a plain addSlide would, or refuse before recording', async () => {
+  const rows = [...'ABCDEFG'].map(c => [c]);
+  const { pres, plan } = await loaded();
+  pres.addSlide({ sectionTitle: 'Body' }).addTable(rows, pageOpts);
+  const result = await plan();
+  const reference = await loaded();
+  reference.pres.addSlide({ sectionTitle: 'Body' });
+  reference.pres.addSlide();
+  reference.pres.addSlide();
+  const expected = await reference.plan();
+  assert.deepEqual(result.sections, expected.sections);
+  assert.deepEqual(result.slides.map(s => s.section), expected.slides.map(s => s.section));
+
+  const bytes = Uint8Array.of(1, 2, 3);
+  const taken = await loaded(deckInfo({ sections: [{ name: 'Default-1', slideCount: 1 }, { name: 'Body', slideCount: 2 }] }), bytes);
+  const slide = taken.pres.addSlide({ sectionTitle: 'Body' });
+  const before = await taken.plan();
+  assert.throws(() => slide.addTable(rows, pageOpts), refusal('INVALID_VALUE', 'slide.addTable', 'sectionTitle'));
+  assert.deepEqual(await taken.plan(), before);
+  assert.deepEqual(taken.calls.map(c => c.base), [[1, 2, 3], [1, 2, 3]]);
+  assert.deepEqual([...bytes], [1, 2, 3]);
+});
+
+// PR #948 round 2 M1: any page without rows is refused, as upstream's
+// addTable([]) throws (src/gen-objects.ts:746-749,982). An oversized first
+// word estimates a line without words (src/gen-tables.ts:146-151), which
+// alone fills a one-line page and leaves it empty.
+test('autoPage refuses an empty middle page before recording', async () => {
+  const bytes = Uint8Array.of(1, 2, 3);
+  const { pres, plan, calls } = await loaded(deckInfo(), bytes);
+  const slide = pres.addSlide();
+  assert.throws(() => slide.addTable([['A'], ['B'], ['C'], ['dddddddddd']],
+    { ...pageOpts, colW: [0.5], autoPageSlideStartY: 0.85 }), refusal('INVALID_VALUE', 'slide.addTable', 'autoPage'));
+  assert.equal(calls.length, 0);
+  assert.deepEqual((await plan()).slides.map(s => s.objects), [[]]);
+  assert.deepEqual(calls[0].base, [1, 2, 3]);
+  assert.deepEqual([...bytes], [1, 2, 3]);
+});
+
+// PR #948 round 2 m1: upstream finds `hyperlink` in the cell options a
+// padded fragment keeps (src/gen-objects.ts:833), so that page gets no black.
+test('autoPage counts the cell link of a padded cell as a link on its page', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([
+    [{ text: 'L', options: { hyperlink: { url: 'https://example.com' } } }, 'a\nb\nc\nd\ne'],
+  ], { ...pageOpts, colW: [1, 1] });
+  const { slides } = await plan();
+  const cells = slides.map(s => s.objects[0].rows[0].cells.map(c => c.paragraphs.flatMap(p => p.runs.map(r => [r.text, r.color?.rgb]))));
+  assert.deepEqual(cells, [
+    [[['L', undefined]], [['a', undefined], ['b', undefined], ['c', undefined]]],
+    [[], [['d', undefined], ['e', undefined]]],
+  ]);
+});
+
+// ADR-0037 M1 additional unit A. src/gen-xml.ts:969 (strike), :978-984 (baseline),
+// :985 (spc/kern), :988,993 (highlight), :970-971,994 (underline style and uFill).
+test('run character options follow the upstream run properties', async () => {
+  const runs = async (items, opts = {}) => (await text(opts, items)).paragraphs.flatMap(p => p.runs);
+  const [a, b, c, d, e] = await runs([
+    { text: 'a', options: { strike: true, subscript: true, superscript: true, charSpacing: 16, color: '112233', highlight: '#ffff00' } },
+    { text: 'b', options: { strike: 'dblStrike', superscript: true, charSpacing: -0.5, underline: { style: 'wavy', color: 'accent4' } } },
+    { text: 'c', options: { strike: false, subscript: false, charSpacing: 0 } },
+    { text: 'd', options: { underline: true } },
+    { text: 'e', options: { underline: false } },
+  ], { strike: 'sngStrike', subscript: true, charSpacing: 2, underline: { style: 'dbl', color: 'FF0000' }, highlight: 'accent1' });
+  assert.deepEqual([a.strike, a.baseline, a.spc, a.kern, a.highlight], ['sngStrike', -40000, 1600, 0, { rgb: 'FFFF00' }]);
+  // Shape subscript merges with the run's superscript; subscript wins (src/gen-xml.ts:978-984).
+  assert.deepEqual([b.strike, b.baseline, b.spc, b.u, b.uFill], ['dblStrike', -40000, -50, 'wavy', { scheme: 'accent4' }]);
+  // Falsy run options inherit the shape's (src/gen-xml.ts:1285-1289).
+  assert.deepEqual([c.strike, c.baseline, c.spc, c.kern, c.u, c.uFill, c.highlight],
+    ['sngStrike', -40000, 200, 0, 'dbl', { rgb: 'FF0000' }, { scheme: 'accent1' }]);
+  // The underline object travels whole: a run's own `true` drops the shape's colour.
+  assert.deepEqual([d.u, d.uFill, e.u, e.uFill], ['sng', undefined, 'dbl', { rgb: 'FF0000' }]);
+  const [sup] = await runs([{ text: 's', options: { superscript: true } }]);
+  assert.equal(sup.baseline, 30000);
+  const [plain] = await runs([{ text: 'p' }]);
+  for (const key of ['strike', 'baseline', 'spc', 'kern', 'highlight', 'uFill', 'breakBefore']) {
+    assert.ok(!Object.hasOwn(plain, key), key);
+  }
+});
+
+// src/gen-xml.ts:988,993: without a colour, font or underline colour there is no a:highlight.
+test('highlight needs a colour, font or underline colour like upstream', async () => {
+  const { pres, plan } = await loaded();
+  const slide = pres.addSlide({ layoutPart: part(1) });
+  slide.addText([
+    { text: 'bare', options: { highlight: 'FFFF00' } },
+    { text: 'font', options: { highlight: 'FFFF00', fontFace: 'Arial' } },
+    { text: 'uline', options: { highlight: 'FFFF00', underline: { style: 'sng', color: '00FF00' } } },
+  ], { placeholder: { type: 'ctrTitle' } });
+  const [bare, font, uline] = (await plan()).slides[0].objects[0].paragraphs[0].runs;
+  assert.deepEqual([bare.highlight, font.highlight, uline.highlight], [undefined, { rgb: 'FFFF00' }, { rgb: 'FFFF00' }]);
+  // A non-placeholder run has the black default colour, so it keeps the highlight.
+  assert.deepEqual((await text({ highlight: 'FFFF00' })).paragraphs[0].runs[0].highlight, { rgb: 'FFFF00' });
+});
+
+test('run character option refusals record nothing', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  const before = await plan();
+  for (const [opts, option] of [
+    [{ strike: 'noStrike' }, 'strike'], [{ strike: 1 }, 'strike'], [{ strike: 'sng' }, 'strike'],
+    [{ subscript: 1 }, 'subscript'], [{ superscript: 'yes' }, 'superscript'],
+    [{ charSpacing: '16' }, 'charSpacing'], [{ charSpacing: NaN }, 'charSpacing'], [{ charSpacing: 4000.01 }, 'charSpacing'],
+    [{ charSpacing: -4001 }, 'charSpacing'],
+    [{ highlight: 'yellow' }, 'highlight'], [{ highlight: 0xffff00 }, 'highlight'],
+    [{ underline: { style: 'sng', color: 'red' } }, 'underline.color'],
+    [{ underline: { style: 'sng', color: 1 } }, 'underline.color'],
+  ]) {
+    assert.throws(() => slide.addText('bad', opts), refusal('INVALID_VALUE', 'slide.addText', option));
+    assert.throws(() => slide.addText([{ text: 'bad', options: opts }]),
+      refusal('INVALID_VALUE', 'slide.addText', 'text[0].options.' + option));
+  }
+  assert.throws(() => slide.addText([{ text: 'bad', options: { softBreakBefore: 'yes' } }]),
+    refusal('INVALID_VALUE', 'slide.addText', 'text[0].options.softBreakBefore'));
+  // Only runs take softBreakBefore: upstream checks it before the shape options are inherited (src/gen-xml.ts:1274-1289).
+  assert.throws(() => slide.addText('bad', { softBreakBefore: true }),
+    refusal('UNSUPPORTED_OPTION', 'slide.addText', 'softBreakBefore'));
+  assert.deepEqual(await plan(), before);
+});
+
+// src/gen-xml.ts:1274-1276: a:br before every run of a paragraph but the first, even an empty one.
+test('softBreakBefore breaks inside the paragraph', async () => {
+  const paras = (await text({}, [
+    { text: 'First line', options: { bullet: true, breakLine: true } },
+    { text: 'Second line', options: { bullet: true } },
+    { text: 'Third line', options: { softBreakBefore: true } },
+    { text: '', options: { softBreakBefore: true } },
+    { text: 'Next', options: { softBreakBefore: true, breakLine: true } },
+    { text: 'Own paragraph', options: { softBreakBefore: true } },
+    { text: 'a\nb', options: { softBreakBefore: true } },
+  ])).paragraphs;
+  assert.deepEqual(paras.map(p => p.runs.map(r => [r.text, r.breakBefore])), [
+    [['First line', undefined]],
+    [['Second line', undefined], ['Third line', true], ['', true], ['Next', true]],
+    [['Own paragraph', undefined], ['a', true]],
+    [['b', undefined]],
+  ]);
+});
+
+// src/gen-xml.ts:894 `numberStartAt || startAt || '1'`
+test('bullet numberStartAt wins over startAt', async () => {
+  const start = async bullet => (await text({ bullet })).paragraphs[0].bullet.autoNum.startAt;
+  assert.equal(await start({ type: 'number', numberStartAt: '5' }), 5);
+  assert.equal(await start({ type: 'number', numberStartAt: 7, startAt: 3 }), 7);
+  assert.equal(await start({ type: 'number', numberStartAt: 0, startAt: 3 }), 3);
+  assert.equal(await start({ type: 'number', numberStartAt: 0 }), 1);
+  for (const numberStartAt of [32768, 5.5, '', 'x', -1]) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { type: 'number', numberStartAt, startAt: 2 } }),
+      refusal('INVALID_VALUE', 'slide.addText', 'bullet.numberStartAt'));
+  }
+});
+
+// src/gen-utils.ts:195, src/gen-xml.ts:505 (demo_text.mjs:181,297: `fill: "F2F2F2"`).
+test('a string fill is the solid colour', async () => {
+  assert.deepEqual((await text({ fill: '#f2f2f2' })).fill, { solid: { rgb: 'F2F2F2' } });
+  assert.deepEqual((await text({ fill: 'bg2' })).fill, { solid: { scheme: 'bg2' } });
+  assert.throws(() => fixture().pres.addSlide().addText('x', { fill: 'grey' }),
+    refusal('INVALID_VALUE', 'slide.addText', 'fill'));
+});
+
+// src/gen-utils.ts:87-89 (demo_text.mjs:182: `line: { color: "C7C7C7", width: "2" }`).
+test('a numeric string line width is its number', async () => {
+  assert.equal((await text({ line: { color: 'C7C7C7', width: '2' } })).line.w, 25400);
+  for (const width of ['', 'x', ' ']) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { line: { color: 'C7C7C7', width } }),
+      refusal('INVALID_VALUE', 'slide.addText', 'line.width'));
+  }
+});
+
+// Review M1 (PR #964 round 1), checked against PptxGenJS 4.0.1 output: numeric 0 on a shape is
+// the 1 pt default (`width || 1`), the string "0" is truthy and writes w="0" on shapes and text.
+test('line width zero follows upstream for numbers and strings', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.addShape('rect', { line: { color: 'FF0000', width: 0 } });
+  slide.addShape('rect', { line: { color: 'FF0000', width: '0' } });
+  slide.addText('t', { line: { color: 'FF0000', width: '0' } });
+  const [num, str, txt] = (await plan()).slides[0].objects;
+  assert.deepEqual([num.line.w, str.line.w, txt.line.w], [12700, 0, 0]);
+  // Numeric 0 on text writes a width-less a:ln upstream, which plan v1 cannot carry (unit 8).
+  assert.throws(() => slide.addText('t', { line: { color: 'FF0000', width: 0 } }),
+    refusal('UNSUPPORTED_OPTION', 'slide.addText', 'line'));
+});
+
+// Review n1 (PR #964 round 1): upstream tests charSpacing before rounding (src/gen-xml.ts:985).
+test('a tiny charSpacing writes spc 0 like upstream', async () => {
+  const [run] = (await text({ charSpacing: 0.004 })).paragraphs[0].runs;
+  assert.deepEqual([run.spc, run.kern], [0, 0]);
+  const [inherited] = (await text({ charSpacing: 0.004 }, [{ text: 'x', options: { charSpacing: 0 } }])).paragraphs[0].runs;
+  assert.deepEqual([inherited.spc, inherited.kern], [0, 0]);
+});
+
+// Review m2 (PR #964 round 1): the schema takes only what Rust takes. Rust refuses
+// `breakBefore: false` (tests/runs.rs run_option_refusals); the schema must as well.
+test('the plan schema takes breakBefore true only', async () => {
+  const plan = await (async () => {
+    const { pres, plan } = fixture();
+    pres.addSlide().addText([{ text: 'a' }, { text: 'b', options: { softBreakBefore: true } }]);
+    return plan();
+  })();
+  const runs = plan.slides[0].objects[0].paragraphs[0].runs;
+  assert.equal(runs[1].breakBefore, true);
+  validatePlan(plan);
+  runs[1].breakBefore = false;
+  assert.throws(() => validatePlan(plan));
 });
