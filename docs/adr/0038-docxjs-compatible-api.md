@@ -1080,3 +1080,56 @@ body-order read-back test.
   (`text, image, link, field, text, image`), as for `text, link, field, text`; upstream writes these.
 - **Known differences**: `docPr/@id` is allocated
   by Rust in plan order. Images in table cells work (du7 with du8); headers/footers and footnotes wait for those containers' units.
+
+### M1 unit du9 (sections, headers, footers and page fields)
+
+Plan v1 accepts one or more sections, each with its own page size, margins, type, titlePage, columns
+and page numbering. The body of every section is prepared and written as one body, so numbering
+(du6), TOCs (du12), hyperlinks, bookmarks and fields (du10), tables (du7) and images (du8) work in
+any section. Afterwards `insert_section_break` splits it, `format_section` formats each section, and
+the headers and footers go in; the fields of the body go in last, because a structure edit refuses
+neighbours that hold fields. This keeps a page-number restart, columns or titlePage from leaking into
+the next section. The loaded-base boundary and the inheritance rules of §4 belong to du13; the
+existing restrictions on formatting a base with several sections or no trailing body section remain.
+
+- A break needs a paragraph to hold it. A section that is not the last and ends in a table or a TOC,
+  or is empty, gets an empty paragraph (upstream does the same: `body.ts:126-143`); so does an empty or
+  TOC-only last section of a multi-section document.
+- `properties.page.pageNumbers.{start,formatType}` becomes `pageNumbers.{start,fmt}`; `fmt` is the
+  plan's `LevelFormat`, the one mapping of number formats (the JS `NumberFormat` is the same value set
+  under upstream's key names, and a test keeps the two equal). `properties.column` becomes `columns`
+  (count, space, separate, equalWidth, children as width and optional space). JS floors start and count,
+  omits children for equalWidth true, and takes an omitted count from the widths, or 1.
+- `headers` and `footers` map default, first and even to stories with `blocks`; each specified story gets
+  a part, in section order, and an omitted kind inherits the preceding one. Display depends on titlePage
+  and the Document option `evenAndOddHeaderAndFooters`, read as a truth value (`null` and `0` off, `1`
+  on, as `file.ts:277`), which is `settings.evenAndOddHeaders` (one `Settings` with `updateFields`).
+- TextRun children `PageNumber.CURRENT`, `TOTAL_PAGES`, `TOTAL_PAGES_IN_SECTION` are `kind: "field"`
+  (the du10 inline) with `field` `page`, `numPages` or `sectionPages` and an optional `rPr` that formats
+  all of the field's runs; a field without `rPr` is unformatted, whatever precedes it. The cached result
+  is 1. Each is written from an anchor run (a formatted `" "`), emptied when the field goes in after it,
+  so an empty `<w:r/>` stays next to each field.
+- Known differences (none of them writes different content silently; each is refused, with
+  `UNSUPPORTED_OPTION` from JS at construction and `UnsupportedInUnit` from Rust):
+  - `SectionType.NEXT_COLUMN`, `NumberFormat.CUSTOM`, `PageNumber.CURRENT_SECTION`, `lineNumbers`.
+  - A header or footer holds paragraphs and tables (cells included) of runs, tabs, breaks, images and page
+    fields, written as a body is, from the story's first paragraph with its own index tracker; an image's
+    relationship is in the header part's rels (M1 of PR #937 round 2). A list, hyperlink, bookmark,
+    `pageRef`, `seq` or TOC in one is refused (a story's hyperlink relationship and numbering are not
+    written by this unit).
+  - A page field in a paragraph that also has a hyperlink, `pageRef` or `seq` is refused: the anchor is
+    found by run index, and those items are added later. An image or bookmark shares the paragraph with it
+    (m2). A page field directly before or after a TOC is refused by ooxml-docx (`InsideField`), as `seq` is
+    (m1; test `a_page_field_next_to_a_toc_is_refused`).
+  - Columns that the plan cannot hold are refused when the option is built (m1 of PR #937): `count`
+    outside 1 to 65535, an unequal-width `count` with a different number of `Column` children, more than
+    45 widths, and `pageNumbers.start` outside 0 to 4294967295. Upstream writes all of these.
+  - An empty last section of a multi-section document gets an empty paragraph (upstream writes only the
+    body `sectPr`), because a section break needs a paragraph in its second half.
+  - A `Paragraph` reused as the last child of one section and the first of the next: upstream adds a
+    separate empty paragraph for the `sectPr`; the plan holds copies, so this build does not.
+  - The python-docx test reads two sections and all six story slots, including first and even pages
+    together, inherited stories and overrides.
+- Tests: `every_block_works_in_a_later_section`, `a_header_refuses_what_it_cannot_hold`,
+  `a_section_break_after_a_table_or_toc_gets_a_paragraph`, `page_fields_keep_their_instructions_in_order`
+  (Rust); the model tests for m1, m4 and the story rules; two e2e read-backs.

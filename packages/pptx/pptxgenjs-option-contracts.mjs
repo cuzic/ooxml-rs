@@ -24,7 +24,7 @@ export const contracts = {
   sizing: ['type', 'w', 'h', 'x', 'y'],
   'slide.slideNumber': ['x', 'y', 'w', 'h', 'align', 'bold', 'color', 'fontFace', 'fontSize', 'margin', 'valign'],
   'slide.addShape': frame,
-  'slide.addTable': ['x', 'y', 'w', 'h', 'colW', 'rowH', ...cellStyle],
+  'slide.addTable': ['x', 'y', 'w', 'h', 'colW', 'rowH', 'autoPage', 'autoPageRepeatHeader', 'autoPageHeaderRows', 'autoPageLineWeight', 'autoPageCharWeight', 'autoPageSlideStartY', ...cellStyle],
   tableCell: ['text', 'options'],
   tableCellOptions: [...cellStyle, 'colspan', 'rowspan'],
   tableRun: [...tableStyle, 'breakLine', 'align', 'bullet'],

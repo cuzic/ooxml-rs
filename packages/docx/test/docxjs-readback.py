@@ -64,6 +64,19 @@ def numbering(p):
 
 sec = d.sections[0]
 core = d.core_properties
+stories = lambda s: [[p.text for p in story.paragraphs] for story in
+                     (s.header, s.first_page_header, s.even_page_header, s.footer, s.first_page_footer, s.even_page_footer)]
+
+
+def story_media(story):
+    from docx.oxml.ns import qn
+    blobs = [len(story.part.related_parts[b.get(qn("r:embed"))].blob) for b in story._element.iter(qn("a:blip"))]
+    return [blobs, len(story.tables), [[c.text for c in row.cells] for t in story.tables for row in t.rows]]
+
+
+story_media_of = [[story_media(x) for x in (s.header, s.first_page_header, s.even_page_header, s.footer, s.first_page_footer, s.even_page_footer)]
+                  for s in d.sections]
+sections = [[s.start_type.name, s.different_first_page_header_footer, s.orientation.name, stories(s)] for s in d.sections]
 
 
 def table_info(table):
@@ -100,6 +113,9 @@ extra = [
 ]
 
 print(json.dumps({
+    "even": d.settings.odd_and_even_pages_header_footer,
+    "sections": sections,
+    "storyMedia": story_media_of,
     "lists": [[int(s.get(qn("w:val"))) for s in n.iter(qn("w:startOverride"))] for n in instances.values()],
     "extra": extra,
     "body": d.element.body.xml,

@@ -29,7 +29,7 @@ These rows list the option keys each API accepts. A listed key can have value re
 | `sizing` | `type`, `w`, `h`, `x`, `y` | `UNSUPPORTED_OPTION` |
 | `slide.slideNumber` | `x`, `y`, `w`, `h`, `align`, `bold`, `color`, `fontFace`, `fontSize`, `margin`, `valign` | `UNSUPPORTED_OPTION` |
 | `slide.addShape` | `x`, `y`, `w`, `h`, `objectName`, `fill`, `line`, `rectRadius`, `rotate`, `flipH`, `flipV`, `shadow`, `hyperlink` | `UNSUPPORTED_OPTION` |
-| `slide.addTable` | `x`, `y`, `w`, `h`, `colW`, `rowH`, `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `hyperlink`, `margin`, `align`, `border`, `fill`, `valign` | `UNSUPPORTED_OPTION` |
+| `slide.addTable` | `x`, `y`, `w`, `h`, `colW`, `rowH`, `autoPage`, `autoPageRepeatHeader`, `autoPageHeaderRows`, `autoPageLineWeight`, `autoPageCharWeight`, `autoPageSlideStartY`, `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `hyperlink`, `margin`, `align`, `border`, `fill`, `valign` | `UNSUPPORTED_OPTION` |
 | `tableCell` | `text`, `options` | `UNSUPPORTED_OPTION` |
 | `tableCellOptions` | `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `hyperlink`, `margin`, `align`, `border`, `fill`, `valign`, `colspan`, `rowspan` | `UNSUPPORTED_OPTION` |
 | `tableRun` | `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `hyperlink`, `breakLine`, `align`, `bullet` | `UNSUPPORTED_OPTION` |

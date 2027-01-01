@@ -2625,3 +2625,303 @@ test('M2 multiline table runs close the last paragraph', async () => {
   assert.deepEqual(t.rows[0].cells[0].paragraphs.map(p => p.runs.map(r => r.text)),
     [['A'], ['B'], ['C', 'D']]);
 });
+
+// Fixed v4.0.1 src/gen-tables.ts:194-214,334-364,408-503 traces.
+// 0.65 inches holds three 0.2004-inch lines. Headers cost zero on repeats.
+const pageRows = slide => slide.objects.at(-1)?.rows.map(row =>
+  row.cells[0].paragraphs.flatMap(p => p.runs.map(r => r.text)).join(''));
+const pageOpts = { autoPage: true, h: 1.65, margin: 0, w: 1 };
+
+test('autoPage repeats a split header and extends rowH on the continuation slide', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  const opts = { ...pageOpts, autoPageRepeatHeader: true, rowH: [0.3] };
+  assert.throws(() => slide.addTable([['A'], ['B']], opts), { code: 'INVALID_VALUE', option: 'rowH' });
+  slide.addTable([['A\nB\nC\nD']], opts);
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(pageRows), [['ABC'], ['ABCD', 'D']]);
+  assert.deepEqual(slides.map(s => s.objects[0].rowHeights), [[274320], [274320, 274320]]);
+});
+
+test('autoPage reuses slides and repeats two headers with a new start Y', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  pres.addSlide().addText('existing');
+  const rows = [...'ABCDEFGH'].map(c => [c]);
+  assert.equal(slide.addTable(rows, { ...pageOpts, autoPageRepeatHeader: true,
+    autoPageHeaderRows: 2, autoPageSlideStartY: 0.7 }), slide);
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(pageRows), ['ABC', 'ABDE', 'ABFG', 'ABH'].map(s => [...s]));
+  assert.equal(slides[1].objects.length, 2);
+  assert.deepEqual(slides.map(s => s.objects.at(-1).rect.y), [457200, 640080, 640080, 640080]);
+});
+
+test('autoPage v4.0.1 line weight clamp, default margins and third-page capacity', async () => {
+  for (const [opts, pages] of [
+    [{}, ['ABC', 'DEF', 'G']],
+    [{ autoPageRepeatHeader: true }, ['ABC', 'ADEF', 'AG']],
+    [{ margin: undefined }, ['AB', 'CD', 'EFG']],
+    [{ autoPageLineWeight: 4 }, ['AB', 'CD', 'EFG']],
+    [{ autoPageLineWeight: -4 }, ['ABCDEFG']],
+    [{ autoPage: false }, ['ABCDEFG']],
+  ]) {
+    const { pres, plan } = fixture();
+    pres.addSlide().addTable([...'ABCDEFG'].map(c => [c]), { ...pageOpts, ...opts });
+    assert.deepEqual((await plan()).slides.map(pageRows), pages.map(s => [...s]));
+  }
+});
+
+test('autoPage wraps words at cell CPL and continues a partial row', async () => {
+  for (const [weight, pages] of [
+    [0, [['A', 'B', 'abcdefg '], ['hijklmn', 'C']]],
+    [0.25, [['A', 'B', 'abcdefg hijklmn'], ['C']]],
+  ]) {
+    const { pres, plan } = fixture();
+    pres.addSlide().addTable([['A'], ['B'], ['abcdefg hijklmn'], ['C']],
+      { ...pageOpts, autoPageCharWeight: weight });
+    assert.deepEqual((await plan()).slides.map(pageRows), pages);
+  }
+});
+
+test('autoPage refuses invalid options and broken spans before recording any page', async () => {
+  const bytes = Uint8Array.of(1, 2, 3);
+  const { pres, plan, calls } = await loaded(deckInfo(), bytes);
+  const slide = pres.addSlide();
+  const rows = [['A'], ['B'], ['C'], ['D']];
+  for (const [key, value, code] of [
+    ['autoPageHeaderRows', -1], ['autoPageHeaderRows', 1.5], ['autoPageSlideStartY', -1],
+    ['autoPageLineWeight', Infinity], ['autoPageCharWeight', NaN],
+    ['autoPageRepeatHeader', 1, 'UNSUPPORTED_OPTION'], ['newSlideStartY', 1, 'UNSUPPORTED_OPTION'],
+  ]) {
+    assert.throws(() => slide.addTable(rows, { ...pageOpts, [key]: value }),
+      refusal(code ?? 'INVALID_VALUE', 'slide.addTable', key));
+  }
+  assert.throws(() => slide.addTable([['A', 'a'], ['B', 'b'],
+    [{ text: 'C', options: { rowspan: 2 } }, 'c'], ['d']], pageOpts),
+    refusal('INVALID_VALUE', 'slide.addTable', 'rows[2][0].options.rowspan'));
+  assert.equal(calls.length, 0);
+  assert.deepEqual([...bytes], [1, 2, 3]);
+  assert.deepEqual((await plan()).slides.map(s => s.objects), [[]]);
+  assert.deepEqual(calls[0].base, [1, 2, 3]);
+});
+
+test('autoPage bounds repeated header expansion before publishing pages', async () => {
+  const bytes = Uint8Array.of(1, 2, 3);
+  const { pres, calls, plan } = await loaded(deckInfo(), bytes);
+  const slide = pres.addSlide();
+  const rows = [['x'.repeat(256 * 1024)], ...Array.from({ length: 140 }, () => ['body'])];
+  assert.throws(() => slide.addTable(rows, { ...pageOpts, h: 1.25,
+    autoPageSlideStartY: 0.5, autoPageRepeatHeader: true }),
+    refusal('INVALID_VALUE', 'slide.addTable', 'autoPage'));
+  assert.equal(calls.length, 0);
+  assert.deepEqual((await plan()).slides.map(s => s.objects), [[]]);
+  assert.deepEqual(calls[0].base, [1, 2, 3]);
+  assert.deepEqual([...bytes], [1, 2, 3]);
+});
+
+test('autoPage charges a line only at the last column and uses the tallest cell', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([
+    ['first\nsecond', 'a'],
+    ['B', { text: 'b', options: { fontSize: 24 } }],
+    ['C', 'c'],
+  ], { ...pageOpts, colW: [1, 1] });
+  assert.deepEqual((await plan()).slides.map(pageRows), [['firstsecond', 'B'], ['C']]);
+});
+
+// v4.0.1 src/gen-tables.ts:56-62,80-94,159-161,479-487.
+test('autoPage counts an empty run array in the last column as one line', async () => {
+  const { pres, plan } = fixture();
+  const rows = [...'ABCDEFG'].map(label => [label, { text: [] }]);
+  pres.addSlide().addTable(rows, { ...pageOpts, colW: [1, 1] });
+  assert.deepEqual((await plan()).slides.map(pageRows), [['A', 'B', 'C'], ['D', 'E', 'F'], ['G']]);
+});
+
+// Numeric runs have no estimated lines (src/gen-tables.ts:80) but keep their
+// text and link, as in the ordinary addTable.
+test('autoPage keeps numeric runs and their links without charging extra lines', async () => {
+  const { pres, plan } = fixture();
+  const rows = [...'ABCDEFG'].map(label => [{ text: [
+    { text: label }, { text: 42, options: { hyperlink: { slide: 3 } } },
+  ] }]);
+  pres.addSlide().addTable(rows, pageOpts);
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(pageRows), [['A42', 'B42', 'C42'], ['D42', 'E42', 'F42'], ['G42']]);
+  for (const slide of slides) {
+    for (const row of slide.objects[0].rows) {
+      const runs = row.cells[0].paragraphs.flatMap(p => p.runs);
+      assert.deepEqual(runs.map(r => r.link?.slide), [undefined, 3]);
+    }
+  }
+});
+
+// The pages share one normalization: a table that fits on one page gives
+// the plan of the same call without autoPage.
+test('autoPage on one page plans exactly the ordinary table', async () => {
+  const rows = [
+    [{ text: 'Head', options: { hyperlink: { slide: 2 }, align: 'center' } }, 'p\n\nq'],
+    [{ text: [{ text: 7, options: { hyperlink: { slide: 1 } } }, { text: ' a  b ', options: { bold: true } }] },
+      { text: 'x\r\n\r\ny\rz\n', options: { hyperlink: { url: 'https://example.com' } } }],
+    [{ text: [] }, ''],
+    [{ text: 0, options: { colspan: 2 } }],
+  ];
+  const opts = { x: 1, y: 0.5, w: 4, colW: [2, 2], rowH: [0.3, 0, 0.2, 0.4], fontSize: 10, margin: 0.02 };
+  const plans = [];
+  for (const extra of [{}, { autoPage: true }, { autoPage: true, autoPageRepeatHeader: true }]) {
+    const { pres, plan } = fixture();
+    pres.addSlide().addTable(rows, { ...opts, ...extra });
+    plans.push((await plan()).slides);
+  }
+  assert.equal(plans[0].length, 1);
+  assert.deepEqual(plans[1], plans[0]);
+  assert.deepEqual(plans[2], plans[0]);
+});
+
+// Regression inputs from the failed loop task m2u3 (docs/reviews/m2u3-loop-failure.md).
+const cellLinks = slide => slide.objects.at(-1).rows.map(row => row.cells.map(cell =>
+  cell.paragraphs.flatMap(p => p.runs.map(r => [r.text, r.link?.slide]))));
+
+test('m2u3 regression 1: rowH with autoPageRepeatHeader follows upstream per page', async () => {
+  // The single-value case is 'autoPage repeats a split header and extends rowH ...' above.
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([['A\nB\nC\nD'], ['X']], { ...pageOpts, rowH: [0.3, 0.2], autoPageRepeatHeader: true });
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(pageRows), [['ABC'], ['ABCD', 'D', 'X']]);
+  // src/gen-xml.ts:259-268: page rows index rowH from zero. The extra row
+  // finds no value, Number([0.3, 0.2]) is NaN, so h is shared by the rows.
+  assert.deepEqual(slides.map(s => s.objects[0].rowHeights), [[274320], [274320, 182880, 502920]]);
+});
+
+test('m2u3 regression 2 and 3: numeric runs keep their own or the inherited cell link', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([
+    [{ text: [{ text: 42, options: { hyperlink: { slide: 99 } } }] }],
+    [{ options: { hyperlink: { slide: 98 } }, text: [{ text: 43 }, { text: 'ok', options: { hyperlink: { slide: 1 } } }] }],
+  ], { ...pageOpts, autoPage: true });
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(cellLinks), [[[[['42', 99]]], [[['43', 98], ['ok', 1]]]]]);
+});
+
+test('m2u3 regression 4 and 5: padding on any page carries no cell link', async () => {
+  const { pres, plan } = fixture();
+  const linked = { options: { hyperlink: { slide: 99 } } };
+  pres.addSlide().addTable([
+    // Only a numeric run: no estimated line, so upstream pads this cell.
+    [{ ...linked, text: [{ text: 42, options: { hyperlink: { slide: 1 } } }] }, 'a'],
+    // The long second cell continues on the next page, the first is padded there.
+    [{ ...linked, text: [{ text: 'b', options: { hyperlink: { slide: 1 } } }] }, 'c\nd\ne\nf'],
+  ], { ...pageOpts, colW: [1, 1] });
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(cellLinks), [
+    [[[['42', 1]], [['a', undefined]]], [[['b', 1]], [['c', undefined], ['d', undefined]]]],
+    [[[], [['e', undefined], ['f', undefined]]]],
+  ]);
+  // src/gen-xml.ts:930-935: the padding paragraph has no bullet, so marL/indent 0 and buNone.
+  assert.deepEqual(slides[1].objects[0].rows[0].cells[0].paragraphs, [{ bullet: { none: true }, marL: 0, indent: 0, runs: [] }]);
+});
+
+test('m2u3 regression 6: CRLF splits into one paragraph per line on every page', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([['A\r\nB\r\nC\r\nD\r\nE']], pageOpts);
+  const { slides } = await plan();
+  const paragraphs = slides.map(s => s.objects[0].rows[0].cells[0].paragraphs.map(p => p.runs.map(r => r.text)));
+  assert.deepEqual(paragraphs, [[['A'], ['B'], ['C']], [['D'], ['E']]]);
+});
+
+test('autoPage splits a wrapped run inside a paragraph and keeps its format', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([['A'], ['B'], [{ text: [{ text: 'abcdefg hijklmn', options: { bold: true, hyperlink: { slide: 2 } } }] }]], pageOpts);
+  const { slides } = await plan();
+  const last = slides.map(s => s.objects[0].rows.at(-1).cells[0].paragraphs);
+  assert.deepEqual(last.map(ps => ps.map(p => p.runs.map(r => [r.text, r.b, r.link.slide]))),
+    [[[['abcdefg ', true, 2]]], [[['hijklmn', true, 2]]]]);
+});
+
+// PR #948 round 1 M1: src/gen-objects.ts:833-835,982 decide the default
+// black per page, since every page is its own addTable.
+test('autoPage gives the default black to the pages without links', async () => {
+  const rows = [[{ text: 'L', options: { hyperlink: { url: 'https://example.com' } } }], ...[...'ABCDEFG'].map(c => [c])];
+  const colors = async extra => {
+    const { pres, plan } = fixture();
+    pres.addSlide().addTable(rows, { ...pageOpts, ...extra });
+    return (await plan()).slides.map(s => s.objects[0].rows.map(row => row.cells[0].paragraphs[0].runs[0].color?.rgb));
+  };
+  assert.deepEqual(await colors({}), [[undefined, undefined, undefined], ['000000', '000000', '000000'], ['000000', '000000']]);
+  // A repeated linked header makes every page linked.
+  const repeated = await colors({ autoPageRepeatHeader: true });
+  assert.equal(repeated.length, 3);
+  assert.ok(repeated.flat().every(color => color === undefined));
+});
+
+// PR #948 round 1 Q1: both inputs throw in upstream v4.0.1.
+test('autoPage refuses a row only rowspans cover and an empty first page', async () => {
+  const bytes = Uint8Array.of(1, 2, 3);
+  const { pres, plan, calls } = await loaded(deckInfo(), bytes);
+  const slide = pres.addSlide();
+  const spanned = [[{ text: 'A', options: { rowspan: 2 } }], []];
+  assert.throws(() => slide.addTable(spanned, pageOpts), refusal('INVALID_VALUE', 'slide.addTable', 'rows[1]'));
+  assert.throws(() => slide.addTable([['A']], { autoPage: true, y: 7 }), refusal('INVALID_VALUE', 'slide.addTable', 'autoPage'));
+  assert.equal(calls.length, 0);
+  assert.deepEqual((await plan()).slides.map(s => s.objects), [[]]);
+  assert.deepEqual(calls[0].base, [1, 2, 3]);
+  assert.deepEqual([...bytes], [1, 2, 3]);
+  // Without autoPage both stay ordinary tables.
+  slide.addTable(spanned, { h: 1.65 });
+  slide.addTable([['A']], { y: 7 });
+  assert.equal((await plan()).slides[0].objects.length, 2);
+});
+
+// PR #948 round 1 m2: added slides follow the Default-N rule of addSlide().
+test('autoPage slides join the section a plain addSlide would, or refuse before recording', async () => {
+  const rows = [...'ABCDEFG'].map(c => [c]);
+  const { pres, plan } = await loaded();
+  pres.addSlide({ sectionTitle: 'Body' }).addTable(rows, pageOpts);
+  const result = await plan();
+  const reference = await loaded();
+  reference.pres.addSlide({ sectionTitle: 'Body' });
+  reference.pres.addSlide();
+  reference.pres.addSlide();
+  const expected = await reference.plan();
+  assert.deepEqual(result.sections, expected.sections);
+  assert.deepEqual(result.slides.map(s => s.section), expected.slides.map(s => s.section));
+
+  const bytes = Uint8Array.of(1, 2, 3);
+  const taken = await loaded(deckInfo({ sections: [{ name: 'Default-1', slideCount: 1 }, { name: 'Body', slideCount: 2 }] }), bytes);
+  const slide = taken.pres.addSlide({ sectionTitle: 'Body' });
+  const before = await taken.plan();
+  assert.throws(() => slide.addTable(rows, pageOpts), refusal('INVALID_VALUE', 'slide.addTable', 'sectionTitle'));
+  assert.deepEqual(await taken.plan(), before);
+  assert.deepEqual(taken.calls.map(c => c.base), [[1, 2, 3], [1, 2, 3]]);
+  assert.deepEqual([...bytes], [1, 2, 3]);
+});
+
+// PR #948 round 2 M1: any page without rows is refused, as upstream's
+// addTable([]) throws (src/gen-objects.ts:746-749,982). An oversized first
+// word estimates a line without words (src/gen-tables.ts:146-151), which
+// alone fills a one-line page and leaves it empty.
+test('autoPage refuses an empty middle page before recording', async () => {
+  const bytes = Uint8Array.of(1, 2, 3);
+  const { pres, plan, calls } = await loaded(deckInfo(), bytes);
+  const slide = pres.addSlide();
+  assert.throws(() => slide.addTable([['A'], ['B'], ['C'], ['dddddddddd']],
+    { ...pageOpts, colW: [0.5], autoPageSlideStartY: 0.85 }), refusal('INVALID_VALUE', 'slide.addTable', 'autoPage'));
+  assert.equal(calls.length, 0);
+  assert.deepEqual((await plan()).slides.map(s => s.objects), [[]]);
+  assert.deepEqual(calls[0].base, [1, 2, 3]);
+  assert.deepEqual([...bytes], [1, 2, 3]);
+});
+
+// PR #948 round 2 m1: upstream finds `hyperlink` in the cell options a
+// padded fragment keeps (src/gen-objects.ts:833), so that page gets no black.
+test('autoPage counts the cell link of a padded cell as a link on its page', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([
+    [{ text: 'L', options: { hyperlink: { url: 'https://example.com' } } }, 'a\nb\nc\nd\ne'],
+  ], { ...pageOpts, colW: [1, 1] });
+  const { slides } = await plan();
+  const cells = slides.map(s => s.objects[0].rows[0].cells.map(c => c.paragraphs.flatMap(p => p.runs.map(r => [r.text, r.color?.rgb]))));
+  assert.deepEqual(cells, [
+    [[['L', undefined]], [['a', undefined], ['b', undefined], ['c', undefined]]],
+    [[], [['d', undefined], ['e', undefined]]],
+  ]);
+});

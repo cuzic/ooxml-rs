@@ -1,13 +1,13 @@
 import { DocxJSCompatError, ENUMS } from './contract.mjs';
 import {
-  bookmark, convertInchesToTwip, convertMillimetersToTwip, document, hyperlink, imageRun, pageReference, paragraph, record, sequentialIdentifier,
-  styleLevel, table, tableCell, tableOfContents, tableRow, textRun,
+  bookmark, column, convertInchesToTwip, convertMillimetersToTwip, document, hyperlink, imageRun, pageReference, paragraph, record, sequentialIdentifier,
+  story, styleLevel, table, tableCell, tableOfContents, tableRow, textRun,
 } from './normalize.mjs';
 
 // paragraph/formatting/tab-stop.ts:TabStopPosition
 export const TabStopPosition = Object.freeze({ MAX: 9026 });
 export { DocxJSCompatError, convertInchesToTwip, convertMillimetersToTwip };
-export const { LevelFormat, HeadingLevel, AlignmentType, UnderlineType, LineRuleType, HighlightColor, PageOrientation, SectionType, WidthType, TableLayoutType, HeightRule, VerticalAlignTable, VerticalAlign, BorderStyle, ShadingType, TabStopType, LeaderType } = ENUMS;
+export const { LevelFormat, NumberFormat, PageNumber, HeadingLevel, AlignmentType, UnderlineType, LineRuleType, HighlightColor, PageOrientation, SectionType, WidthType, TableLayoutType, HeightRule, VerticalAlignTable, VerticalAlign, BorderStyle, ShadingType, TabStopType, LeaderType } = ENUMS;
 
 // Constructors only record normalized options (ADR-0038 §1); a refused option records nothing.
 export class TextRun {
@@ -79,4 +79,17 @@ export class TableRow {
 
 export class Table {
   constructor(input) { record(this, table(input)); }
+}
+
+// src/file/header.ts:42-73
+export class Header {
+  constructor(input = { children: [] }) { record(this, story(input, 'Header')); }
+}
+
+export class Footer {
+  constructor(input = { children: [] }) { record(this, story(input, 'Footer')); }
+}
+
+export class Column {
+  constructor(input) { record(this, column(input)); }
 }
