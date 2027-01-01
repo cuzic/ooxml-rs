@@ -781,7 +781,22 @@ impl Document {
         self.check_paragraph_mark(at, &p, true)
     }
 
+    /// [`Self::check_structure_neighbour`] for a block inserted at a boundary beside `at` (#1017): a neighbour
+    /// that holds a whole field is fine, only a boundary inside a field (the paragraph after it starts in one) is refused.
+    pub(crate) fn check_boundary_neighbour(&self, at: ParaRef, after: bool) -> Result<()> {
+        let p = self.paragraph_at(at).ok_or(Error::NoSuchParagraph(at.index))?;
+        let next = at.index + usize::from(after);
+        if self.stories[at.story.0].index.paragraphs.get(next).is_some_and(|i| i.starts_in_field) {
+            return Err(Error::InsideField);
+        }
+        self.check_paragraph_mark_with(at, &p, true, false)
+    }
+
     pub(crate) fn check_paragraph_mark(&self, at: ParaRef, p: &crate::Paragraph<'_>, structural: bool) -> Result<()> {
+        self.check_paragraph_mark_with(at, p, structural, structural)
+    }
+
+    fn check_paragraph_mark_with(&self, at: ParaRef, p: &crate::Paragraph<'_>, structural: bool, fields: bool) -> Result<()> {
         if p.in_separator_note() {
             let ancestor = if self.stories[at.story.0].id.kind == StoryKind::Endnotes {
                 "w:endnote (separator)"
@@ -791,7 +806,7 @@ impl Document {
             return Err(Error::UnsupportedContext { ancestor });
         }
         let info = &self.stories[at.story.0].index.paragraphs[at.index];
-        if structural && (info.starts_in_field || p.runs().any(|r| r.in_field())) {
+        if fields && (info.starts_in_field || p.runs().any(|r| r.in_field())) {
             return Err(Error::InsideField);
         }
         if let Some(ppr) = p.raw().elements().find(|e| is::<ParagraphProperties>(e)) {

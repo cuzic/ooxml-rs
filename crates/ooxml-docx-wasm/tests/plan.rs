@@ -1377,19 +1377,21 @@ fn a_header_image_on_a_loaded_base() {
     refused_media(&plan, PNG, "DanglingReference", &format!("{at}/media"));
 }
 
-/// m1: a page field directly before or after a TOC is refused by ooxml-docx, with no output.
+/// m1 of PR #937, replaced by #1017: a page field or PAGEREF directly before or after a TOC is written, in
+/// both orders, with the TOC and the field in their plan places.
 #[test]
-fn a_page_field_next_to_a_toc_is_refused() {
+fn a_page_field_next_to_a_toc_is_written() {
     let toc = json!({"kind":"toc","alias":"","switches":{},"fill":"cached","cachedEntries":[]});
-    let page = para(json!({}), json!([run("a ", json!({})), field("page")]));
-    for blocks in [json!([toc.clone(), page.clone()]), json!([page, toc])] {
-        let plan = with_blocks(blocks);
-        let e = build(None, &plan.to_string()).expect_err("refused");
-        assert_eq!(e.code, "InsideField", "{e:?}");
-        // a paragraph between them is fine
-        let mut ok = plan["sections"][0]["blocks"].as_array().unwrap().clone();
-        ok.insert(1, para(json!({}), json!([run("between", json!({}))])));
-        make(&with_blocks(json!(ok)));
+    let pageref = json!({"kind":"field","field":"pageRef","bookmark":"bm"});
+    let target = para(json!({}), json!([{"kind":"bookmark","name":"bm","inlines":[run("t", json!({}))]}]));
+    for f in [field("page"), pageref] {
+        let page = para(json!({}), json!([run("a ", json!({})), f]));
+        for toc_first in [true, false] {
+            let blocks = if toc_first { json!([toc, page, target]) } else { json!([page, toc, target]) };
+            let xml = body(&make(&with_blocks(blocks)));
+            let (sdt, end, text) = (xml.find("<w:sdt>").unwrap(), xml.find("</w:sdt>").unwrap(), xml.find(">a </w:t>").unwrap());
+            assert!(if toc_first { end < text } else { text < sdt }, "{xml}");
+        }
     }
 }
 

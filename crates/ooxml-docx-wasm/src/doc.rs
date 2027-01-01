@@ -2211,6 +2211,34 @@ mod tests {
         assert!(toc < id_of(&foot, "nb"), "{doc}{foot}");
     }
 
+    /// #1017: a field in the paragraph right after a TOC (or in a table cell after one) must not refuse the TOC.
+    #[test]
+    fn field_right_after_a_toc_builds() {
+        let toc = json!({"kind":"toc","alias":"","switches":{},"fill":"fromHeadings"});
+        let head = json!({"kind":"paragraph","style":"Heading1","inlines":[text_run("H")]});
+        let page = json!({"kind":"field","field":"page"});
+        let pageref = json!({"kind":"field","field":"pageRef","bookmark":"bm"});
+        let target = json!({"kind":"paragraph","inlines":[{"kind":"bookmark","name":"bm","inlines":[text_run("t")]}]});
+        let after = |f: &Value| json!({"kind":"paragraph","inlines":[text_run("p "), f]});
+        let table = |f: &Value| json!({"kind":"table","columnWidths":[1000],"rows":[{"header":false,"cantSplit":false,"cells":[{"span":1,"vMerge":null,"blocks":[after(f)]}]}]});
+        let cases = [
+            ("page", json!([head, toc, after(&page)])),
+            ("pageref", json!([head, toc, after(&pageref), target])),
+            ("page at start", json!([toc, after(&page)])),
+            ("two tocs", json!([head, toc, toc, after(&page)])),
+            ("field before and after", json!([after(&page), toc, after(&page)])),
+            ("field before only", json!([after(&page), toc])),
+            ("cell", json!([head, toc, table(&page)])),
+        ];
+        for (name, blocks) in cases {
+            let text = plan(blocks);
+            match (build_with(None, &text, &[], true), build_with(None, &text, &[], false)) {
+                (Ok(a), Ok(b)) => assert_eq!(a, b, "{name}: batch and loop agree"),
+                (a, b) => panic!("{name}: {:?} / {:?}", a.err(), b.err()),
+            }
+        }
+    }
+
     /// #859: 4 times the plan must not take 16 times as long. The best of three runs per size, and a
     /// loose bound (a linear build gives about 4, a quadratic one about 16).
     #[test]
