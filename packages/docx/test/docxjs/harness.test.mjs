@@ -309,6 +309,8 @@ test('known differences: SEQ_FIELD_SHAPE joins the runs and unquotes the identif
   const up = dump([para([text('a'), joined('SEQ Caption')]), sect]);
   const ours = dump([para([text('a'), ...fld('SEQ "Caption"')]), sect]);
   assert.deepEqual(compare(up, ours), { diffs: [], applied: ['SEQ_FIELD_SHAPE'] });
+  // n3 of #980: recorded when only the upstream side changed (the shapes are swapped here)
+  assert.deepEqual(compare(ours, up), { diffs: [], applied: ['SEQ_FIELD_SHAPE'] });
   // not SEQ: the runs and the quotes are differences
   const page = dump([para([...fld(' PAGE ')]), sect]);
   assert.notEqual(compare(dump([para([joined(' PAGE ')]), sect]), page).diffs.length, 0);

@@ -178,7 +178,7 @@ export function compare(up, ours) {
   const seqOurs = joinSeqFields(ours);
   up = seqUp.value;
   ours = seqOurs.value;
-  if (seqOurs.changed) applied.push('SEQ_FIELD_SHAPE');
+  if (seqUp.changed || seqOurs.changed) applied.push('SEQ_FIELD_SHAPE');
   const extra = withoutExtraEmptyParagraph(up, ours);
   if (extra) { ours = extra; applied.push('TRAILING_EMPTY_PARAGRAPH'); }
   const story = withoutExtraStoryParagraphs(up, ours);

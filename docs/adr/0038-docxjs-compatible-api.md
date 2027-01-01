@@ -1325,7 +1325,8 @@ existing restrictions on formatting a base with several sections or no trailing 
   Harness: a bare `w:vMerge` equals `w:vMerge w:val="continue"` and `w:shd` `fill="auto"` equals no fill (spellings, both
   dumps); the known difference `EMPTY_RUN` (upstream's run with an empty `w:t`, du1/du2 above) is applied to upstream's dump.
   `replace_run_with_page_field` refuses an anchor run that holds anything but `w:rPr` and `w:t` (`RunNotTextOnly`),
-  and the refusal writes nothing (PR #969 round 1, M1); ADR-0015 §7 has the note.
+  and the refusal writes nothing (PR #969 round 1, M1; since #980 a `w:lastRenderedPageBreak` in it is
+  dropped instead); ADR-0015 §7 has the note.
   Left: the two ragged-row refusals (done below). `fields__sequential-captions` is a known difference now (owner decision taken
   as recommended, PR #969): see `SEQ_FIELD_SHAPE` below.
 
