@@ -1383,4 +1383,4 @@ contracts `Document.load` (the twelve options of § 4) and `Document.load.styles
   short next row (upstream puts the continuation in the last cell of that row, `columnIndexToRootIndex`, table-row.ts)
   and a row wider than explicit `columnWidths` (upstream writes it as given). Both are `INVALID_VALUE` at
   `rows[i].children`; no demo needs them. du13 (`Document.load`, PR #978) is merged.
-  SCORE_PLACEHOLDER
+  Score (regenerated scoreboard): M1 43 of 43 demos pass; all demos 46 of 182.
