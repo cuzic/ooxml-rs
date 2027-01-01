@@ -184,6 +184,7 @@ impl Workbook {
         cache: crate::edit::FormulaCache,
     ) -> Result<(CellOp, Extra)> {
         self.check_editable()?;
+        range.ensure_ordered("set_array_formula")?;
         if self.census.implicit_references.contains(&sheet) {
             return Err(Error::MissingReference {
                 part: self.sheets[sheet].part.clone().expect("worksheet"),

@@ -43,7 +43,7 @@ pub enum FormulaRead {
     Text,
 }
 
-/// Every coordinate of a normalized rectangle, in row-major order.
+/// Every coordinate of a rectangle (none for an inverted range), in row-major order.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct RangeRead {
@@ -270,7 +270,9 @@ impl Worksheet<'_> {
         opts: &ReadOptions,
         would_strip: Option<&mut CacheMask<'_>>,
     ) -> Result<RangeRead> {
-        let range = normalized(range)?;
+        let Some(range) = ordered(range)? else {
+            return Ok(RangeRead { range, width: 0, cells: Vec::new(), roles_incomplete: None, role_error: None });
+        };
         let width = range.last.col - range.first.col + 1;
         let rows = range.last.row - range.first.row + 1;
         let area = u64::from(width) * u64::from(rows);
@@ -481,19 +483,12 @@ impl Worksheet<'_> {
     }
 }
 
-pub(crate) fn normalized(range: CellRange) -> Result<CellRange> {
-    let a = CellIndex::new(range.first.row, range.first.col)?;
-    let z = CellIndex::new(range.last.row, range.last.col)?;
-    Ok(CellRange {
-        first: CellIndex {
-            row: a.row.min(z.row),
-            col: a.col.min(z.col),
-        },
-        last: CellIndex {
-            row: a.row.max(z.row),
-            col: a.col.max(z.col),
-        },
-    })
+/// The range with both corners checked on the sheet; `None` for an inverted one, which reads as
+/// empty (openpyxl `ws["C3:A1"]` is `()`, #926).
+pub(crate) fn ordered(range: CellRange) -> Result<Option<CellRange>> {
+    CellIndex::new(range.first.row, range.first.col)?;
+    CellIndex::new(range.last.row, range.last.col)?;
+    Ok((!range.is_inverted()).then_some(range))
 }
 
 impl RangeRead {

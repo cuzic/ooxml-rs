@@ -23,6 +23,19 @@ const COUNT: QName = QName::new("", "count");
 const REF: QName = QName::new("", "ref");
 
 impl CellRange {
+    /// `first` after `last` in a row or a column: a range built by hand (`parse` orders its corners).
+    pub(crate) fn is_inverted(&self) -> bool {
+        self.first.row > self.last.row || self.first.col > self.last.col
+    }
+
+    /// Edit APIs refuse an inverted range, as openpyxl's `CellRange` does (#907, #926); reads take it as empty.
+    pub(crate) fn ensure_ordered(&self, api: &str) -> Result<()> {
+        if self.is_inverted() {
+            return Err(Error::invalid_argument(None, format!("{api}: the range {self} is inverted")));
+        }
+        Ok(())
+    }
+
     /// Do the two ranges share a cell?
     pub fn intersects(&self, other: &CellRange) -> bool {
         self.first.row <= other.last.row
@@ -132,6 +145,10 @@ impl Workbook {
 
     /// Cells of `r` that hold a value or a formula (`v`, `is` or `f`).
     pub fn filled_cells(&mut self, sheet: usize, r: &CellRange) -> Result<Vec<CellIndex>> {
+        // an inverted range holds no cell (openpyxl `ws["C3:A1"]` is `()`, #926)
+        if r.is_inverted() {
+            return Ok(Vec::new());
+        }
         self.ensure_index(sheet)?;
         let part = self.sheet_part(sheet);
         let doc = self.pkg.xml_part(&part)?;
@@ -578,6 +595,7 @@ impl Worksheet<'_> {
 
     /// Removes all merged ranges that intersect the selection.
     pub fn unmerge_intersecting(&mut self, selection: CellRange) -> Result<()> {
+        selection.ensure_ordered("unmerge_intersecting")?;
         self.wb.check_editable()?;
         self.wb.remove_merges(self.sheet, selection, true)
     }
@@ -587,6 +605,7 @@ impl Worksheet<'_> {
         use crate::edit::Extra;
         use crate::registry::styles::StyleRequest;
 
+        selection.ensure_ordered("reset_merge_follower_styles")?;
         let merges: Vec<_> = self.merged_ranges().into_iter()
             .filter(|range| range.intersects(&selection))
             .collect();
