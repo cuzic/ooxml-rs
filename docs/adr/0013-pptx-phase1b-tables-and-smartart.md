@@ -209,6 +209,23 @@
   frame). Codegen: `a:CT_NonVisualGraphicFrameProperties/p:cNvGraphicFramePr`
   joins `pml.toml` `[write]`; no other addition was needed.
 
+- **Post-acceptance note (#905, 2026-12-31, `set_solid_fill`; recorded
+  2027-01-01):** `TableMut::set_solid_fill(r, c, &ColorSpec) -> Result<()>`
+  (ADR-0037 M2 unit 1, for PptxGenJS cell fills with `transparency`)
+  replaces the fill of cell (r, c) with an `a:solidFill` holding the colour
+  and its DrawingML transforms (e.g. `a:alpha`), which `set_fill`'s
+  `CellFill::Solid` cannot carry. As in `set_fill`, every existing fill
+  choice of `a:tcPr` (`noFill`, `solidFill`, `gradFill`, `blipFill`,
+  `pattFill`, `grpFill`) is removed first and `a:tcPr` is created when
+  missing. **Refusals**, all before anything is written, so the saved
+  package is byte-identical to the input (`set_solid_fill_writes_transforms_and_refuses_unchanged`
+  in `tests/add_table.rs`): the placeholder scheme colour
+  (`InvalidSchemeColor`) and any transform `ColorSpec::validate` refuses,
+  then a cell outside the grid (`CellNotFound`). **Locality:** the edit
+  goes through the same guarded `a:tcPr` edit as `set_fill`; only that
+  cell's `a:tcPr` changes, and its other children (margins, borders) keep
+  their bytes. `set_fill` is unchanged.
+
 ## Context
 
 Phase 0 reads tables (`TableRef`/`CellRef`: grid, spans, merges) and edits

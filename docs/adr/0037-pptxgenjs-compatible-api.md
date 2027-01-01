@@ -7,7 +7,7 @@
 - Owner decisions of 2026-12-26 are recorded in § "Owner decisions"; the owner answered Q1–Q8 on 2026-12-26 (§ "Open questions", § "Post-acceptance notes").
 - Tracks [#676](https://github.com/cuzic/ooxml-rs/issues/676) (G9 is decided here; G1–G8 are the Rust work this ADR builds on)
 - Depends on [ADR-0001](0001-lossless-round-trip-architecture.md) (locality), [ADR-0012](0012-pptx-phase2-slides-and-shapes.md) (slide and shape creation), [ADR-0016](0016-pptx-phase3-formatting-and-links.md) (formatting), [ADR-0021](0021-xlsx-browser-js-compatibility.md) (the compatibility-API precedent this ADR follows), [ADR-0028](0028-pptx-template-fill-wasm.md) (`ooxml-pptx-wasm`, `@ooxml-rs/pptx`), [ADR-0035](0035-pptx-slide-size.md) (slide size), [ADR-0036](0036-pptx-layout-creation.md) (layout creation)
-- Spike: `spikes/0037-pptxgenjs/` (S1, not yet run; every number this ADR leaves open is measured there)
+- Spike: `spikes/0037-pptxgenjs/` (S1a run in #693, S1b in #724; results in § "Spike S1b results (note)", see the note "Criterion 1: S1 ran")
 
 ## Revision history
 
@@ -2318,3 +2318,15 @@ criterion 5. Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1).
   of 356, expected refusals 489 of 489 (unchanged); M2 38 of 40 M2 demo slides; M2 cases compared 397 of
   414, expected refusals 197 of 197 (611 M2 cases). The scoreboard run takes about 16 s instead of 10 s on the
   development machine.
+
+### Criterion 1: S1 ran (correction, 2027-01-01)
+
+Three sentences of this ADR still say S1 has not run: the header's "Spike" line (updated above, as
+ADR-0039 did), § "Open questions"' "The numbers of § 8 (spike S1) are not decided yet; they remain
+acceptance criterion 1", and § "Acceptance (owner, 2026-12-26)"'s "Spike S1 has not run. Its
+numbers (§8) are still open". The other two are left as written and are superseded here: S1a
+(#693) and S1b (#724) ran on 2026-12-26/27, and § "Spike S1b results (note)" fixed the § 8 numbers
+there, the rendering threshold above all ("Rendering threshold (fixed)": mean pixel difference
+≤ 0.01 and changed-pixel fraction ≤ 0.03, LibreOffice 25.2.7.2, 1281×720), with § 8 items 1–5
+settled by S1a. What S1b left unmeasured (per-demo build times, the 50-slide loaded deck, WebKit)
+stays as that note says. No behaviour, test or threshold changes.

@@ -10,7 +10,7 @@ use std::io::{Cursor, Read, Write};
 
 use ooxml_pptx::{
     CellFill, ColorSpec, ColorTransform, Edge, Error, Line, Presentation, Rect, SchemeColor,
-    ShapeKind, SlideMut, TableColor, WriteColor,
+    ShapeKind, Side, SlideMut, TableColor, WriteColor,
 };
 
 const FIX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/fixtures/pptx");
@@ -339,6 +339,30 @@ fn set_solid_fill_writes_transforms_and_refuses_unchanged() {
         assert_matches!(t.set_solid_fill(5, 0, &ok), Err(Error::CellNotFound { .. }));
     });
     assert_eq!(refused, baseline);
+}
+
+/// ADR-0013 note "set_solid_fill" (PR #1007 m1): only the fill of `a:tcPr` changes; its
+/// margins and borders keep their bytes, exactly as `set_fill` of the same colour writes them.
+#[test]
+fn set_solid_fill_keeps_the_other_tcpr_children() {
+    let setup = |t: &mut ooxml_pptx::TableMut<'_>, fill: [u8; 3]| {
+        t.set_margin(0, 1, Side::Left, Some(12_700)).unwrap();
+        let line = Line::Solid { width: 12_700, color: TableColor::Rgb([255, 0, 0]) };
+        t.set_cell_edge(0, 1, Edge::Left, &line).unwrap();
+        t.set_cell_edge(0, 1, Edge::Bottom, &line).unwrap();
+        t.set_fill(0, 1, &CellFill::Solid(TableColor::Rgb(fill))).unwrap();
+    };
+    let expected = part(&with_table(|t| setup(t, [1, 2, 3])), FIRST_SLIDE);
+    let spec = ColorSpec { color: WriteColor::Rgb([1, 2, 3]), transforms: vec![] };
+    let replaced = part(
+        &with_table(|t| {
+            setup(t, [9, 9, 9]);
+            t.set_solid_fill(0, 1, &spec).unwrap();
+        }),
+        FIRST_SLIDE,
+    );
+    assert!(expected.contains(r#"marL="12700""#) && expected.contains("<a:lnB "), "{expected}");
+    assert_eq!(replaced, expected);
 }
 
 #[test]
