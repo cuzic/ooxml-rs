@@ -95,6 +95,10 @@ impl StringPlan {
     }
 }
 
+// (full insertability checks, tail appends) on this thread, to pin the #984 speed-up in tests.
+#[cfg(test)]
+thread_local!(pub(crate) static COUNTS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) });
+
 /// Where `insert::<si>()` would place a new `si`, found from the tail (the first listed child
 /// after the last `si`), or `None` when the tail is not simple (then the lens scans).
 fn append_index(table: &RawNode) -> Option<usize> {
@@ -104,11 +108,11 @@ fn append_index(table: &RawNode) -> Option<usize> {
     let mut at = table.children().len();
     for (i, item) in table.children().iter().enumerate().rev() {
         let Some(n) = item.as_element() else { continue };
-        let ranks: Vec<usize> = slots.iter().enumerate().filter(|(_, s)| s.names.iter().any(|x| n.is(*x))).map(|(i, _)| i).collect();
-        match ranks[..] {
-            [r] if r == slot => return Some(at),
-            [r] if r > slot => at = i,
-            [] if slots.iter().all(|s| s.wildcard.is_none()) => {}
+        let mut ranks = slots.iter().enumerate().filter(|(_, s)| s.names.iter().any(|x| n.is(*x))).map(|(i, _)| i);
+        match (ranks.next(), ranks.next()) {
+            (Some(r), None) if r == slot => return Some(at),
+            (Some(r), None) if r > slot => at = i,
+            (None, _) if slots.iter().all(|s| s.wildcard.is_none()) => {}
             _ => return None,
         }
     }
@@ -117,7 +121,11 @@ fn append_index(table: &RawNode) -> Option<usize> {
 
 fn build_si(parent: &mut LensMut<'_, sml::SharedStringTable>, content: &SiContent) -> Result<()> {
     let mut si = match append_index(parent.node()) {
-        Some(at) => parent.insert_at::<sml::SharedStringItem>(at)?,
+        Some(at) => {
+            #[cfg(test)]
+            COUNTS.with(|c| c.set((c.get().0, c.get().1 + 1)));
+            parent.insert_at::<sml::SharedStringItem>(at)?
+        }
         None => parent.insert::<sml::SharedStringItem>()?,
     };
     match content {
@@ -1781,6 +1789,30 @@ mod append_tests {
         let mut doc = XmlDocument::parse(format!("<sst {NS}/>").as_bytes()).unwrap();
         build_si(&mut doc.lens_mut::<sml::SharedStringTable>().unwrap(), &SiContent::Plain("a".into())).unwrap();
         assert!(doc.serialize().contains("<si><t>a</t></si>"));
+    }
+
+    #[test]
+    fn append_index_takes_the_fast_path_for_normal_tables() {
+        for body in ["", "<si><t>x</t></si>", "<si><t>x</t></si>\n", "<si><t>x</t></si><extLst/>", "<si><t>x</t></si><unknown xmlns=\"urn:u\"/><extLst/>"] {
+            let doc = XmlDocument::parse(format!("<sst {NS}>{body}</sst>").as_bytes()).unwrap();
+            assert!(append_index(doc.root()).is_some(), "{body}");
+        }
+    }
+
+    /// N writes of new strings: one full check, and every append from the tail (#984).
+    #[test]
+    fn many_writes_check_once_and_append_from_the_tail() {
+        COUNTS.with(|c| c.set((0, 0)));
+        let mut wb = crate::Workbook::new().unwrap();
+        {
+            let mut ws = wb.add_worksheet().unwrap();
+            for r in 0..50 {
+                ws.write_string(r, 0, &format!("s{r}")).unwrap();
+            }
+        }
+        let (checks, appends) = COUNTS.with(|c| c.get());
+        assert_eq!(checks, 1);
+        assert!(appends >= 50, "{appends}"); // plan renders and apply each append
     }
 
     #[test]
