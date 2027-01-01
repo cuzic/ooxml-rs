@@ -1224,7 +1224,8 @@ existing restrictions on formatting a base with several sections or no trailing 
   run. Relationship ids of header/footer references are excluded (§ "Semantic comparison"). Of
   `packages/docx/known-differences.json`, the harness applies `TRAILING_EMPTY_PARAGRAPH` (one extra empty
   body paragraph in ours) and marks a refusal as explained when an
-  entry with its code names its option; it does not turn either into a pass.
+  entry with its code names its option; a refusal is not turned into a pass (only `TRAILING_EMPTY_PARAGRAPH` can turn a
+  failing comparison into one).
   `docs/compat/docxjs-scoreboard.md` is generated (`--write`, `--check`). CI job `docx-docxjs` builds the Wasm,
   runs the unit tests, `gen-contracts --check`, `classify.py --check` and `scoreboard.mjs --check`.
 - **Classifier** (review m1/m2 of #956). Upstream's option names are extracted once into `upstream-names.json`
@@ -1234,3 +1235,38 @@ existing restrictions on formatting a base with several sections or no trailing 
   `classification.json` from the contract and fails on a difference.
 - **Score at this commit.** M1: 18 of 51 demos pass (23 fail, 10 refused). All demos: 20 of 182 pass. M1 is not complete; the
   demos that fail are recorded, not fixed, in the scoreboard.
+
+### Harness review round 1 (#963, 2027-01-01)
+
+- **Owner decision on M3 (recommended option, owner away).** The dump is extended and the goldens regenerated; the
+  scoreboard does not merely label style and settings demos. `dump.py` now also holds, per used style and per style
+  it is based on, `name`, `type`, `basedOn`, `next`, `link` and `pPr`/`rPr`/`tblPr`/`trPr`/`tcPr`; `doc_defaults`;
+  and the whole settings part except `rsids` (evenAndOddHeaders, updateFields, defaultTabStop, compat, ...).
+  Not compared: styles nothing uses, latent styles, theme, font table, numbering definitions that no paragraph
+  uses. The 162 goldens were made again in the S1 sandbox (`node:26-slim`, `--network none`, `--read-only`, source
+  read-only, `tools/heavy.sh`, tsx 4.23.16 from the offline npm cache); they differ from the old ones only in the new fields.
+  Mutations: dropping paragraph shading from the style now fails `styles__paragraph-style-with-shading-and-borders`,
+  dropping `evenAndOddHeaders` fails `headers-and-footers__odd-and-even-headers-and-footers`.
+- **Known-difference scope (M2).** `TRAILING_EMPTY_PARAGRAPH` applies only to one empty paragraph that is the last
+  paragraph of the body, right after a table (before the body `sectPr`). An extra empty paragraph in the middle, at the
+  start, or at the end without a table before it is a difference.
+- **Comparison normalization.** Spellings of one value are normalized in both dumps, not listed in
+  `known-differences.json`: `space="0"` on a border is absent (schema default); `sectPr/type` `nextPage` is absent;
+  `cols` `equalWidth`/`sep` "1"/"0" are "true"/"false", and an absent `equalWidth` is "true" when `w:cols` has no
+  `w:col` child; hex colours (`color`, `fill`) compare case-insensitively. Header/footer reference ids are excluded only
+  when both sides have one.
+- **Classifier (m2).** Shorthand properties (`{ wrapText }`) count as option keys. Seven M1 demos whose names are
+  in the contract but whose usage is not are `later` (reason per demo in `classify.py`, `USAGE_OUTSIDE_CONTRACT`):
+  both note-reference demos (`FootnoteReferenceRun({ children })`), `lists-with-their-own-definitions`
+  (`numbering.reference` is an object), `character-styles` (`TextRun.style`), `default-and-paragraph-styles` and
+  `paragraph-styles` (`underline.color`), `highlighting-text` (`font.name`); `cell-text-that-doesnt-wrap` leaves M1
+  through the shorthand `wrapText`. Counts: M1 43, M2 7, later 98, not planned 34. Matching is still by name
+  without the owning object, so the M1 denominator can still hold a demo the contract does not cover. The two
+  `image-in-*-table-cell` demos stay M1: a contract-conforming table that we refuse is an implementation gap.
+- **Runner limits (m1, m3).** A demo that runs past 120 s is killed with SIGKILL together with its process group
+  (its own group via `detached`); the job has `timeout-minutes: 30`. Node's permission model does not restrict
+  signals: a demo can still signal any process of the same user. Vendored demos are reviewed data, so this is
+  documented rather than closed. A separate user or PID namespace needs root or `unshare`, which CI does not give us
+  here; wrap the run in `systemd-run --user --scope` locally if that matters. Other limits: the environment is
+  `PATH` and `HOME` only; Python dumps run with a 120 s SIGKILL timeout. CI pins `python-docx==1.2.0` and `lxml==6.1.3`.
+- **Score.** M1: 23 of 43 demos pass (18 fail, 2 refused); all demos 26 of 182. The M1 denominator fell from 51 to 43 (classifier), and the pass count rose from 18 because of the normalization (endnotes, new-headers-in-new-section, multiple-columns, page-sizes, different-width-columns, footnotes); `styles__paragraph-style-with-shading-and-borders` was a pass and is now a fail on the style's shading (`fill` "auto" in ours); `text__languages` now fails on `doc_defaults.pPrDefault` only (the colour case is normalized).

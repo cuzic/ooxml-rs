@@ -78,6 +78,10 @@
   "subject": "",
   "title": ""
  },
+ "doc_defaults": {
+  "pPrDefault": true,
+  "rPrDefault": true
+ },
  "endnotes": {
   "-1": {
    "content": [
@@ -316,17 +320,95 @@
    "start": "NEW_PAGE (2)"
   }
  ],
+ "settings": {
+  "compat": {
+   "_": {
+    "compatSetting": {
+     "name": "compatibilityMode",
+     "uri": "http://schemas.microsoft.com/office/word",
+     "val": "15"
+    }
+   }
+  },
+  "defaultTabStop": {
+   "val": "720"
+  },
+  "displayBackgroundShape": true,
+  "evenAndOddHeaders": {
+   "val": "false"
+  }
+ },
+ "styles_based_on": {
+  "DefaultParagraphFont": {
+   "basedOn": null,
+   "link": null,
+   "name": "Default Paragraph Font",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  }
+ },
  "styles_used": {
   "EndnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "endnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "FootnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "footnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "numberedListParagraph": {
+   "basedOn": null,
+   "link": null,
    "name": "Numbered List Paragraph",
+   "next": null,
+   "pPr": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "spacing": {
+     "after": "120"
+    }
+   },
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   }
  }

@@ -8239,6 +8239,10 @@
   "subject": "",
   "title": ""
  },
+ "doc_defaults": {
+  "pPrDefault": true,
+  "rPrDefault": true
+ },
  "endnotes": {
   "-1": {
    "content": [
@@ -9504,37 +9508,200 @@
    "start": "NEW_PAGE (2)"
   }
  ],
+ "settings": {
+  "compat": {
+   "_": {
+    "compatSetting": {
+     "name": "compatibilityMode",
+     "uri": "http://schemas.microsoft.com/office/word",
+     "val": "15"
+    }
+   }
+  },
+  "defaultTabStop": {
+   "val": "720"
+  },
+  "displayBackgroundShape": true,
+  "evenAndOddHeaders": {
+   "val": "false"
+  }
+ },
+ "styles_based_on": {
+  "DefaultParagraphFont": {
+   "basedOn": null,
+   "link": null,
+   "name": "Default Paragraph Font",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "Normal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  }
+ },
  "styles_used": {
   "EndnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "endnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "FootnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "footnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "FootnoteText": {
+   "basedOn": "Normal",
+   "link": "FootnoteTextChar",
    "name": "footnote text",
+   "next": null,
+   "pPr": {
+    "spacing": {
+     "after": "0",
+     "line": "240",
+     "lineRule": "auto"
+    }
+   },
+   "rPr": {
+    "sz": {
+     "val": "20"
+    },
+    "szCs": {
+     "val": "20"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   },
   "Heading1": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "heading 1",
+   "next": "Normal",
+   "pPr": null,
+   "rPr": {
+    "color": {
+     "val": "2E74B5"
+    },
+    "sz": {
+     "val": "32"
+    },
+    "szCs": {
+     "val": "32"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   },
   "Heading2": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "heading 2",
+   "next": "Normal",
+   "pPr": null,
+   "rPr": {
+    "color": {
+     "val": "2E74B5"
+    },
+    "sz": {
+     "val": "26"
+    },
+    "szCs": {
+     "val": "26"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   },
   "Hyperlink": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "Hyperlink",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "color": {
+     "val": "0563C1"
+    },
+    "u": {
+     "val": "single"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "ListParagraph": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "List Paragraph",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   },
   "Title": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "Title",
+   "next": "Normal",
+   "pPr": null,
+   "rPr": {
+    "sz": {
+     "val": "56"
+    },
+    "szCs": {
+     "val": "56"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   }
  }

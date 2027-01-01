@@ -1107,6 +1107,10 @@
   "subject": "",
   "title": ""
  },
+ "doc_defaults": {
+  "pPrDefault": true,
+  "rPrDefault": true
+ },
  "endnotes": {
   "-1": {
    "content": [
@@ -1385,21 +1389,145 @@
    "start": "NEW_PAGE (2)"
   }
  ],
+ "settings": {
+  "compat": {
+   "_": {
+    "compatSetting": {
+     "name": "compatibilityMode",
+     "uri": "http://schemas.microsoft.com/office/word",
+     "val": "15"
+    }
+   }
+  },
+  "defaultTabStop": {
+   "val": "720"
+  },
+  "displayBackgroundShape": true,
+  "evenAndOddHeaders": {
+   "val": "false"
+  }
+ },
+ "styles_based_on": {
+  "DefaultParagraphFont": {
+   "basedOn": null,
+   "link": null,
+   "name": "Default Paragraph Font",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "Normal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  }
+ },
  "styles_used": {
   "EndnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "endnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "FootnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "footnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "Heading1": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "heading 1",
+   "next": "Normal",
+   "pPr": {
+    "pBdr": {
+     "_": {
+      "bottom": {
+       "color": "58B8D9",
+       "space": "4",
+       "sz": "8",
+       "themeColor": "accent1",
+       "themeTint": "99",
+       "val": "single"
+      }
+     }
+    }
+   },
+   "rPr": {
+    "color": {
+     "themeColor": "accent1",
+     "themeShade": "BF",
+     "val": "175368"
+    },
+    "sz": {
+     "val": "32"
+    },
+    "szCs": {
+     "val": "32"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   },
   "Heading2": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "heading 2",
+   "next": "Normal",
+   "pPr": {
+    "spacing": {
+     "before": "240"
+    }
+   },
+   "rPr": {
+    "color": {
+     "themeColor": "accent1",
+     "val": "1F6F8B"
+    },
+    "sz": {
+     "val": "26"
+    },
+    "szCs": {
+     "val": "26"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   }
  }

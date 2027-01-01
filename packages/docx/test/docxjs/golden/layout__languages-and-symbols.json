@@ -3608,6 +3608,41 @@
   "subject": "",
   "title": ""
  },
+ "doc_defaults": {
+  "pPrDefault": {
+   "_": {
+    "pPr": {
+     "_": {
+      "spacing": {
+       "after": "160",
+       "line": "259",
+       "lineRule": "auto"
+      }
+     }
+    }
+   }
+  },
+  "rPrDefault": {
+   "_": {
+    "rPr": {
+     "_": {
+      "rFonts": {
+       "ascii": "Calibri",
+       "cs": "Calibri",
+       "eastAsia": "Calibri",
+       "hAnsi": "Calibri"
+      },
+      "sz": {
+       "val": "22"
+      },
+      "szCs": {
+       "val": "22"
+      }
+     }
+    }
+   }
+  }
+ },
  "endnotes": {
   "-1": {
    "content": [
@@ -4362,21 +4397,131 @@
    "start": "NEW_PAGE (2)"
   }
  ],
+ "settings": {
+  "compat": {
+   "_": {
+    "compatSetting": {
+     "name": "compatibilityMode",
+     "uri": "http://schemas.microsoft.com/office/word",
+     "val": "15"
+    }
+   }
+  },
+  "defaultTabStop": {
+   "val": "720"
+  },
+  "displayBackgroundShape": true,
+  "evenAndOddHeaders": {
+   "val": "false"
+  }
+ },
+ "styles_based_on": {
+  "DefaultParagraphFont": {
+   "basedOn": null,
+   "link": null,
+   "name": "Default Paragraph Font",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "Normal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  }
+ },
  "styles_used": {
   "EndnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "endnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "FootnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "footnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "Heading1": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "heading 1",
+   "next": "Normal",
+   "pPr": {
+    "keepNext": true,
+    "spacing": {
+     "after": "0",
+     "before": "240"
+    }
+   },
+   "rPr": {
+    "color": {
+     "val": "2F5496"
+    },
+    "rFonts": {
+     "ascii": "Calibri",
+     "cs": "Calibri",
+     "eastAsia": "Calibri",
+     "hAnsi": "Calibri"
+    },
+    "sz": {
+     "val": "32"
+    },
+    "szCs": {
+     "val": "32"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   },
   "TOC1": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "toc 1",
+   "next": "Normal",
+   "pPr": {
+    "spacing": {
+     "after": "100"
+    }
+   },
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   }
  }

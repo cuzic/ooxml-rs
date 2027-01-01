@@ -1,4 +1,4 @@
-"""Spike S1 (ADR-0038 § Semantic comparison): python-docx dump of a .docx.
+"""Spike S1 (ADR-0038 § Semantic comparison): python-docx dump of a .docx (body, sections, notes, used styles with their definitions, docDefaults, settings).
 
 Usage: python3 -I dump.py FILE.docx > dump.json   (needs python-docx, lxml)
 
@@ -185,6 +185,17 @@ def blocks(ctx, part, e):
 def sect_props(sp):
     return {"props": props(sp)}
 
+def style_dump(ctx, sid):
+    """A style definition: name, type, basedOn/next/link and its pPr/rPr/tblPr/trPr/tcPr as canonical dicts."""
+    e = ctx.styles[sid]
+    def val(t):
+        c = e.find(qn("w:" + t))
+        return c.get(qn("w:val")) if c is not None else None
+    out = {"name": val("name"), "type": e.get(qn("w:type")), "basedOn": val("basedOn"), "next": val("next"), "link": val("link")}
+    for t in ("pPr", "rPr", "tblPr", "trPr", "tcPr"):
+        out[t] = props(e.find(qn("w:" + t)))
+    return out
+
 def hf_text(ctx, hf):
     try:
         if hf.is_linked_to_previous: return "linked"
@@ -242,7 +253,14 @@ def dump(path):
         elif isinstance(x, list):
             for v in x: collect(v)
     collect(out)
-    out["styles_used"] = {s: {"name": ctx.styles[s].find(qn("w:name")).get(qn("w:val")), "type": ctx.styles[s].get(qn("w:type"))} for s in sorted(used) if s in ctx.styles}
+    out["styles_used"] = {s: style_dump(ctx, s) for s in sorted(used) if s in ctx.styles}
+    # docDefaults, every style a used style is based on, and the settings part (rsids left out)
+    based = {b.get(qn("w:styleId")) for s in used for b in ctx.chain(s)} - used
+    out["styles_based_on"] = {s: style_dump(ctx, s) for s in sorted(based)}
+    dd = d.styles.element.find(qn("w:docDefaults"))
+    out["doc_defaults"] = props(dd)
+    st = props(d.settings.element) or {}
+    out["settings"] = {k: v for k, v in st.items() if k != "rsids"}
     # python-docx's own reading of paragraph-format lengths (item 4): twips or ERR
     pf = []
     for p in d.paragraphs:

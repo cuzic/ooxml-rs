@@ -708,6 +708,39 @@
   "subject": "",
   "title": ""
  },
+ "doc_defaults": {
+  "pPrDefault": {
+   "_": {
+    "pPr": {
+     "_": {
+      "spacing": {
+       "after": "120"
+      }
+     }
+    }
+   }
+  },
+  "rPrDefault": {
+   "_": {
+    "rPr": {
+     "_": {
+      "rFonts": {
+       "asciiTheme": "minorHAnsi",
+       "cstheme": "minorBidi",
+       "eastAsiaTheme": "minorEastAsia",
+       "hAnsiTheme": "minorHAnsi"
+      },
+      "sz": {
+       "val": "22"
+      },
+      "szCs": {
+       "val": "22"
+      }
+     }
+    }
+   }
+  }
+ },
  "endnotes": {
   "-1": {
    "content": [
@@ -1054,21 +1087,141 @@
    "start": "NEW_PAGE (2)"
   }
  ],
+ "settings": {
+  "compat": {
+   "_": {
+    "compatSetting": {
+     "name": "compatibilityMode",
+     "uri": "http://schemas.microsoft.com/office/word",
+     "val": "15"
+    }
+   }
+  },
+  "defaultTabStop": {
+   "val": "720"
+  },
+  "displayBackgroundShape": true,
+  "evenAndOddHeaders": {
+   "val": "false"
+  }
+ },
+ "styles_based_on": {
+  "DefaultParagraphFont": {
+   "basedOn": null,
+   "link": null,
+   "name": "Default Paragraph Font",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "character"
+  },
+  "Normal": {
+   "basedOn": null,
+   "link": null,
+   "name": "Normal",
+   "next": null,
+   "pPr": null,
+   "rPr": null,
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
+   "type": "paragraph"
+  }
+ },
  "styles_used": {
   "EndnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "endnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "FootnoteReference": {
+   "basedOn": "DefaultParagraphFont",
+   "link": null,
    "name": "footnote reference",
+   "next": null,
+   "pPr": null,
+   "rPr": {
+    "vertAlign": {
+     "val": "superscript"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "character"
   },
   "Heading1": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "heading 1",
+   "next": "Normal",
+   "pPr": null,
+   "rPr": {
+    "color": {
+     "val": "1B3A4B"
+    },
+    "rFonts": {
+     "asciiTheme": "majorHAnsi",
+     "cstheme": "majorBidi",
+     "eastAsiaTheme": "majorEastAsia",
+     "hAnsiTheme": "majorHAnsi"
+    },
+    "sz": {
+     "val": "32"
+    },
+    "szCs": {
+     "val": "32"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   },
   "Heading2": {
+   "basedOn": "Normal",
+   "link": null,
    "name": "heading 2",
+   "next": "Normal",
+   "pPr": {
+    "spacing": {
+     "before": "240"
+    }
+   },
+   "rPr": {
+    "color": {
+     "val": "1F6F8B"
+    },
+    "rFonts": {
+     "asciiTheme": "majorHAnsi",
+     "cstheme": "majorBidi",
+     "eastAsiaTheme": "majorEastAsia",
+     "hAnsiTheme": "majorHAnsi"
+    },
+    "sz": {
+     "val": "26"
+    },
+    "szCs": {
+     "val": "26"
+    }
+   },
+   "tblPr": null,
+   "tcPr": null,
+   "trPr": null,
    "type": "paragraph"
   }
  }
