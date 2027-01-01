@@ -453,6 +453,9 @@ def sp_of(shape, part, media):
     return {"geometry": geometry_of(spPr),
             # `isTextBox` (PptxGenJS src/gen-xml.ts:422); xsd:boolean.
             "txBox": tx_box in ("1", "true"),
+            # A p:style's lnRef/fillRef would supply a missing dash or fill
+            # (PR #976 round 1 n1); neither library writes one today.
+            "style": one(el, "./p:style") is not None,
             "fill": fill_of(spPr, part, media), "line": line_of(spPr),
             "shadow": shadow_of(spPr),
             "bodyPr": body_pr_of(txBody),
@@ -522,9 +525,11 @@ def cell_of(tc, part):
             borders[key] = stroke_of(one(tcPr, f"./{tag}"))
     txBody = one(tc, "./a:txBody")
     return {
-        "gridSpan": opt_int(tcPr.get("gridSpan")) if tcPr is not None else None,
-        "hMerge": opt_bool(tcPr.get("hMerge")) if tcPr is not None else None,
-        "vMerge": tcPr.get("vMerge") if tcPr is not None else None,
+        # Merge attributes are on a:tc, not a:tcPr (PR #976 round 1 M1).
+        "gridSpan": opt_int(tc.get("gridSpan")),
+        "rowSpan": opt_int(tc.get("rowSpan")),
+        "hMerge": opt_bool(tc.get("hMerge")),
+        "vMerge": opt_bool(tc.get("vMerge")),
         "margins": ({"l": opt_int(tcPr.get("marL")), "r": opt_int(tcPr.get("marR")),
                      "t": opt_int(tcPr.get("marT")), "b": opt_int(tcPr.get("marB"))}
                     if tcPr is not None else None),

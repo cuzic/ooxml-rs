@@ -147,6 +147,14 @@ test('harness known differences: empty bodies are really empty, fillRect, prstDa
   const cell = (extra = {}) => ({ hMerge: true, borders: { l: null, r: null, t: null, b: null }, ...none, ...extra });
   const table = c => slide({ rows: [{ cells: [c] }] });
   assert.deepEqual(differs(table(cell()), table(cell(body()))), []);
+  // PR #976 round 1 M1: only when the cell is covered on both sides.
+  assert.deepEqual(differs(table(cell()), table(cell({ ...body(), hMerge: null }))),
+    ['slides.*.shapes.*.rows.*.cells.*.hMerge', 'slides.*.shapes.*.rows.*.cells.*.bodyPr', 'slides.*.shapes.*.rows.*.cells.*.paragraphs']);
+  assert.deepEqual(differs(table(cell({ hMerge: null })), table(cell(body()))),
+    ['slides.*.shapes.*.rows.*.cells.*.hMerge', 'slides.*.shapes.*.rows.*.cells.*.bodyPr', 'slides.*.shapes.*.rows.*.cells.*.paragraphs']);
+  assert.deepEqual(differs(table(cell({ hMerge: null })), table(cell({ ...body(), hMerge: null }))),
+    ['slides.*.shapes.*.rows.*.cells.*.bodyPr', 'slides.*.shapes.*.rows.*.cells.*.paragraphs']);
+  assert.deepEqual(differs(table(cell({ hMerge: null, vMerge: true })), table(cell({ ...body(), hMerge: null, vMerge: true }))), []);
   assert.deepEqual(differs(table(cell()), table(cell(body(rule.bodyPr, [{ ...blank, runs: [{ text: 'a' }] }])))),
     ['slides.*.shapes.*.rows.*.cells.*.bodyPr', 'slides.*.shapes.*.rows.*.cells.*.paragraphs']);
   // A covered cell's border is not known (issue #973: ours writes none there now).
@@ -160,8 +168,13 @@ test('harness known differences: empty bodies are really empty, fillRect, prstDa
   assert.deepEqual(differs(slide({ fillRect: { ...zero, b: 1 } }), slide({ fillRect: zero })), ['slides.*.shapes.*.fillRect.b']);
   assert.deepEqual(differs(slide({ fillRect: zero }), slide({ fillRect: null })), ['slides.*.shapes.*.fillRect']);
   // src/gen-objects.ts:688, src/gen-xml.ts:511: upstream's default solid dash against none.
-  const line = dash => slide({ line: { w: 12700, dash } });
+  const line = (dash, extra = {}) => slide({ style: false, placeholder: null, line: { w: 12700, dash }, ...extra });
   assert.deepEqual(differs(line('solid'), line(null)), []);
+  // PR #976 round 1 n1: a p:style or a placeholder could supply another dash.
+  assert.deepEqual(differs(line('solid', { style: true }), line(null, { style: true })), ['slides.*.shapes.*.line.dash']);
+  const ph = { placeholder: { type: 2, layoutName: 'n' } };
+  assert.deepEqual(differs(line('solid', ph), line(null, ph)), ['slides.*.shapes.*.line.dash']);
+  assert.deepEqual(differs(slide({ line: { w: 12700, dash: 'solid' } }), slide({ line: { w: 12700, dash: null } })), ['slides.*.shapes.*.line.dash']);
   assert.deepEqual(differs(line('dash'), line(null)), ['slides.*.shapes.*.line.dash']);
   assert.deepEqual(differs(line('solid'), line('sysDash')), ['slides.*.shapes.*.line.dash']);
   assert.deepEqual(differs(line(null), line('solid')), ['slides.*.shapes.*.line.dash']);
@@ -260,6 +273,11 @@ test('dump.py sees slide-number run formatting, border fills, line ends, underli
     const shapeLine = /(<a:ln w="12700"><a:solidFill><a:srgbClr val="00FF00"\/><\/a:solidFill>)<a:prstDash val="solid"\/>/;
     assert.deepEqual(await changed(xml => xml.replace(shapeLine, '$1')), []);
     assert.deepEqual(await changed(xml => xml.replace(shapeLine, '$1<a:prstDash val="sysDash"/>')), ['slides.*.shapes.*.line.dash']);
+    // PR #976 round 1 n1: with a p:style (lnRef) the missing dash is not known.
+    const style = '<p:style><a:lnRef idx="1"><a:schemeClr val="accent1"/></a:lnRef><a:fillRef idx="0"><a:schemeClr val="accent1"/></a:fillRef>'
+      + '<a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"><a:schemeClr val="tx1"/></a:fontRef></p:style>';
+    assert.deepEqual(await changed(xml => xml.replace(shapeLine, '$1').replace(/(<a:srgbClr val="00FF00"\/><\/a:solidFill><\/a:ln><\/p:spPr>)/, `$1${style}`)),
+      ['slides.*.shapes.*.style', 'slides.*.shapes.*.line.dash']);
     // src/gen-xml.ts:291-293: the covered cell may carry an empty body, not a border or text.
     const covered = inner => xml => xml.replace('<a:tc hMerge="1"><a:tcPr/></a:tc>', `<a:tc hMerge="1">${inner}</a:tc>`);
     assert.deepEqual(await changed(covered('<a:txBody><a:bodyPr/><a:lstStyle/><a:p/></a:txBody><a:tcPr/>')), []);
@@ -269,6 +287,46 @@ test('dump.py sees slide-number run formatting, border fills, line ends, underli
       ['slides.*.shapes.*.rows.*.cells.*.borders.r']);
     // src/gen-xml.ts:422: `isTextBox` is compared (M1 unit B).
     assert.deepEqual(await changed(xml => xml.replace('<p:cNvSpPr/>', '<p:cNvSpPr txBox="1"/>')), ['slides.*.shapes.*.txBox']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// PR #976 round 1 M1: merges are compared. demo_table's real output on both
+// libraries, with ours' merge attributes removed by hand, must differ from
+// upstream on the merge fields. Needs PYTHON and the built package (ci.sh).
+test('dump.py compares table merges on the demo_table output', { skip: !process.env.PYTHON && 'PYTHON not set' }, async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { default: JSZip } = await import('jszip');
+  const here = new URL('.', import.meta.url).pathname;
+  const dir = mkdtempSync(join(tmpdir(), 'pptxgenjs-merge-'));
+  const dumpOf = file => JSON.parse(execFileSync(process.env.PYTHON, ['-I', join(here, 'dump.py'), file],
+    { encoding: 'utf8', maxBuffer: 1 << 28 }))[0];
+  try {
+    for (const lib of ['upstream', 'ours']) {
+      execFileSync(process.execPath, [join(here, 'run-demo.mjs'), lib, 'demo_table', join(dir, `${lib}.pptx`), join(dir, `${lib}.json`)]);
+    }
+    const zip = await JSZip.loadAsync(readFileSync(join(dir, 'ours.pptx')));
+    let edited = 0;
+    for (const name of Object.keys(zip.files).filter(n => /^ppt\/slides\/slide\d+\.xml$/.test(n))) {
+      const xml = await zip.file(name).async('string');
+      const bare = xml.replace(/ (gridSpan|rowSpan|hMerge|vMerge)="[^"]*"/g, '');
+      if (bare !== xml) { zip.file(name, bare); edited++; }
+    }
+    assert.ok(edited > 0, 'ours writes merges in demo_table');
+    writeFileSync(join(dir, 'unmerged.pptx'), await zip.generateAsync({ type: 'nodebuffer' }));
+    const [up, ours, unmerged] = ['upstream', 'ours', 'unmerged'].map(n => dumpOf(join(dir, `${n}.pptx`)));
+    const fields = (a, b) => new Set(a.slides.flatMap((s, i) => b.slides[i] ? compare(s, b.slides[i], `slides.${i}`, 'slides.*') : [])
+      .map(d => d.generic.replace(/^slides\.\*\.shapes\.\*\.rows\.\*\.cells\.\*\./, '')));
+    const merge = ['gridSpan', 'rowSpan', 'hMerge', 'vMerge'];
+    // Against upstream, ours has no merge-field difference; without its merges it has.
+    assert.deepEqual(merge.filter(f => fields(up, ours).has(f)), []);
+    assert.deepEqual(merge.filter(f => fields(up, unmerged).has(f)), merge);
+    // Covered cells' empty bodies are no longer dropped once the cells are not covered.
+    assert.ok(fields(up, unmerged).has('paragraphs'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
