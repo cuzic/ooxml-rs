@@ -244,8 +244,13 @@ export function tablePages(rows, input, size) {
     const taken = row.map(() => 0);
     let lo = row.map(() => START);
     let added = row.map(() => 0);
+    // src/gen-tables.ts:441,473-476: a cell the loop never reached on this page keeps `text: []`,
+    // which src/gen-xml.ts:1340-1342 writes as `<a:p><a:endParaRPr/></a:p>` (default size), the
+    // same paragraph as normalize.mjs gives an empty run array.
     const fragment = hi => {
-      const part = { cells: normalized.cells.map((cell, i) => slice(cell, trace[r][i], lo[i], hi[i])) };
+      const part = { cells: normalized.cells.map((cell, i) => added[i]
+        ? slice(cell, trace[r][i], lo[i], hi[i])
+        : { ...cell, paragraphs: [{ runs: [], endPara: { lang: 'en-US' } }] }) };
       origin.set(part, source);
       return part;
     };

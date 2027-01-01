@@ -3194,6 +3194,18 @@ test('autoPage charges a line only at the last column and uses the tallest cell'
   assert.deepEqual((await plan()).slides.map(pageRows), [['firstsecond', 'B'], ['C']]);
 });
 
+// v4.0.1 src/gen-tables.ts:441,473-476: after a page break the loop may finish the row before it
+// reaches a cell again, which keeps `text: []` and is written as `<a:p><a:endParaRPr/></a:p>` (src/gen-xml.ts:
+// 1340-1342), so the empty line takes the 18 pt default. A cell reached without lines is padded instead.
+test('autoPage writes a cell the row never reaches on a page as a bare paragraph', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([['A\nB\nC\nD', 'x']], { ...pageOpts, colW: [1, 1] });
+  const pages = (await plan()).slides.map(s => s.objects[0].rows[0].cells[1].paragraphs);
+  assert.equal(pages.length, 2);
+  assert.deepEqual(pages[0].map(p => p.runs.map(r => r.text)), [['x']]);
+  assert.deepEqual(pages[1], [{ runs: [], endPara: { lang: 'en-US' } }]);
+});
+
 // v4.0.1 src/gen-tables.ts:56-62,80-94,159-161,479-487.
 test('autoPage counts an empty run array in the last column as one line', async () => {
   const { pres, plan } = fixture();
