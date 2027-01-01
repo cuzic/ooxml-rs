@@ -47,6 +47,7 @@ class Ctx:
             self.styles[s.get(qn("w:styleId"))] = s
         dd = d.styles.element.find(qn("w:docDefaults"))
         self.dd_r = dd.find(".//" + qn("w:rPr")) if dd is not None else None
+        self.tbl_styles = set()  # w:tblStyle of every table met in any story (body, headers, footers, notes)
         self.numbering = None
         try: self.numbering = d.part.numbering_part.element
         except Exception: pass
@@ -96,7 +97,7 @@ class Ctx:
         g = lambda t: (lvl[0].find(qn(t)).get(qn("w:val")) if lvl[0].find(qn(t)) is not None else None)
         return {"fmt": g("w:numFmt"), "text": g("w:lvlText"), "start": g("w:start"),
                 "startOverride": ov[0] if ov else None, "level": int(ilvl),
-                "pPr": props(lvl[0].find(qn("w:pPr"))), "rPr": props(lvl[0].find(qn("w:rPr")))}
+                "lvl": props(lvl[0])}  # the whole level: lvlJc, suff, isLgl, pPr, rPr, ...
 
 def rel_target(part, rid):
     r = part.rels.get(rid)
@@ -178,6 +179,7 @@ def block(ctx, part, e):
         for l in [s.find(qn("w:tblPr")) for s in reversed(ctx.chain(ts.get(qn("w:val")) if ts is not None else ctx.default_id("table")))] + [tp]:
             for k, v in (props(l) or {}).items(): eff[k] = v
         eff.pop("tblStyle", None)
+        if ts is not None: ctx.tbl_styles.add(ts.get(qn("w:val")))
         t = {"t": "tbl", "props": props(tp), "eff": eff,
              "grid": [g.get(qn("w:w")) for g in e.findall(qn("w:tblGrid") + "/" + qn("w:gridCol"))], "rows": []}
         for tr in e.findall(qn("w:tr")):
@@ -215,13 +217,12 @@ def hf_text(ctx, hf):
         return blocks(ctx, hf.part, hf._element)
     except Exception as ex: return f"ERR:{type(ex).__name__}"
 
-def note_parts(d, reltype):
+def note_parts(ctx, d, reltype):
     out = {}
     for rel in d.part.rels.values():
         if rel.reltype.endswith("/" + reltype):
             root = etree.fromstring(rel.target_part.blob, etree.XMLParser(resolve_entities=False, no_network=True)) if b"<!DOCTYPE" not in rel.target_part.blob else None
             if root is None: return "SKIPPED_DOCTYPE"
-            ctx = Ctx(d)
             for n in root:
                 if isinstance(n.tag, str):
                     out[n.get(qn("w:id"))] = {"type": n.get(qn("w:type")), "content": blocks(ctx, rel.target_part, n)}
@@ -256,8 +257,8 @@ def dump(path):
                "first_header": hf_text(ctx, s.first_page_header), "first_footer": hf_text(ctx, s.first_page_footer),
                "even_header": hf_text(ctx, s.even_page_header), "even_footer": hf_text(ctx, s.even_page_footer)}
         out["sections"].append(sec)
-    out["footnotes"] = note_parts(d, "footnotes")
-    out["endnotes"] = note_parts(d, "endnotes")
+    out["footnotes"] = note_parts(ctx, d, "footnotes")
+    out["endnotes"] = note_parts(ctx, d, "endnotes")
     used = set()
     def collect(x):
         if isinstance(x, dict):
@@ -266,7 +267,7 @@ def dump(path):
         elif isinstance(x, list):
             for v in x: collect(v)
     collect(out)
-    for tv in X(d.element.body, ".//w:tblStyle/@w:val"): used.add(tv)
+    used |= ctx.tbl_styles  # every table met above, in the body, headers, footers and notes
     for kind in ("paragraph", "character", "table", "numbering"):  # the defaults apply to everything without a style
         if ctx.default_id(kind): used.add(ctx.default_id(kind))
     out["styles_used"] = {s: style_dump(ctx, s) for s in sorted(used) if s in ctx.styles}

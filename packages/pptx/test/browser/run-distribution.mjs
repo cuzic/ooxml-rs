@@ -1,7 +1,8 @@
 // Playwright check for the packed @ooxml-rs/pptx in one engine. Usage:
 // node run-distribution.mjs ENGINE ORIGIN (chromium|firefox). Native ESM, the
-// esbuild bundle and the single-file bundle each write bytes; a missing Wasm
-// asset rejects the import; the single-file bundle fetches no Wasm.
+// esbuild bundle and the single-file bundle each write bytes; native ESM loads
+// no ./template JS; a missing Wasm asset rejects the import; the single-file
+// bundle fetches no Wasm.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -28,7 +29,15 @@ async function bytes(page, path) {
 try {
   const page = await browser.newPage();
   page.on('pageerror', (error) => { throw error; });
+  // ADR-0037 criterion 8: the native module graph must not reach ./template JS.
+  const templateJs = [];
+  const recordTemplateJs = (request) => {
+    if (/\/src\/(api|prompt|template[^/]*)\.js$/.test(request.url())) templateJs.push(request.url());
+  };
+  page.on('request', recordTemplateJs);
   console.log(engine, 'native', await bytes(page, '/native.html'));
+  page.off('request', recordTemplateJs);
+  assert.deepEqual(templateJs, [], 'native ESM must not load ./template JS');
   console.log(engine, 'esbuild', await bytes(page, '/check-esbuild.html'));
   let wasmRequests = 0;
   page.on('request', (request) => { if (request.url().endsWith('.wasm')) wasmRequests++; });

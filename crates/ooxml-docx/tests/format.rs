@@ -1364,3 +1364,15 @@ fn settings_refusals() {
         write(&mut doc).unwrap();
     }
 }
+
+#[test]
+fn hex_colour_constructor_is_the_only_way_and_validates() {
+    use ooxml_docx::Color;
+    for bad in ["#ff0000", "fff", "GGGGGG", "ff00\0f", "é1234", "ff0000 ", ""] {
+        assert!(Color::hex(bad).is_none(), "{bad:?}");
+    }
+    let Some(Color::Hex(h)) = Color::hex("aB12cD") else { panic!("valid colour refused") };
+    assert_eq!(h.as_str(), "aB12cD");
+    assert_ne!(Color::hex("ff0000"), Color::hex("FF0000"));
+    assert_ne!(Color::hex("ff0000"), Some(Color::Rgb(255, 0, 0)));
+}

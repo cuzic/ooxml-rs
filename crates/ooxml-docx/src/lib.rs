@@ -115,7 +115,7 @@ pub use notes::NoteId;
 pub use numbering::{AbstractNumId, LevelSpec, LevelSuffix, ListTemplate, NumId, NumberFormat};
 pub use format::{
     Border, BorderStyle, Lang, ParagraphBorders, Shading, ShadingPattern, TabKind, TabLeader, TabStop,
-    Alignment, Color, FirstLine, FontSlots, HalfPoints, Highlight, LineSpacing, ParagraphFormat, Prop, RunFormat,
+    Alignment, Color, FirstLine, FontSlots, HalfPoints, Highlight, HexColor, LineSpacing, ParagraphFormat, Prop, RunFormat,
     Underline, VertAlign,
 };
 pub use notes::{NoteBatchError, NoteItem};

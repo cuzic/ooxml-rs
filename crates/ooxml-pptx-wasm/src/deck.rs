@@ -407,7 +407,10 @@ impl Shape {
         self.apply_shadow(&mut pic, path)
     }
 
-    fn apply(&self, slide: &mut Canvas<'_, '_>, media: &[&[u8]], targets: &HashMap<i64, LinkTarget>, path: &str) -> Result<()> {
+    /// `in_call_order`: a placeholder this object fills moves to the front of the slide's z-order,
+    /// as upstream writes a defineSlideMaster slide's objects in call order (src/gen-xml.ts:106)
+    /// while `add_slide` cloned the placeholders first.
+    fn apply(&self, slide: &mut Canvas<'_, '_>, media: &[&[u8]], targets: &HashMap<i64, LinkTarget>, path: &str, in_call_order: bool) -> Result<()> {
         if self.kind == "picture" {
             return self.apply_picture(slide, media, targets, path);
         }
@@ -423,6 +426,9 @@ impl Shape {
             }
             let id = found.ok_or_else(|| error("PlaceholderNotFound", &p, "missing slide placeholder"))?;
             let mut shape = slide.shape_mut(&id).at(&p)?;
+            if in_call_order {
+                shape.bring_to_front().at(&p)?;
+            }
             if let Some(r) = &self.rect {
                 shape.set_rect(rectangle(r)).at(&format!("{path}/rect"))?;
             }
@@ -852,7 +858,7 @@ fn create_layouts(pres: &mut Presentation, defs: &[Definition], info: &DeckInfo,
             let q = format!("{p}/objects/{j}");
             if obj.placeholder.is_some() { return Err(invalid(&format!("{q}/placeholder"), "fixed object required")); }
             obj.validate(&[], &mut [], kinds, total, &q)?;
-            obj.apply(&mut Canvas::Layout(&mut out), media, &HashMap::new(), &q)?;
+            obj.apply(&mut Canvas::Layout(&mut out), media, &HashMap::new(), &q, false)?;
         }
         let mut slots = std::collections::HashSet::new();
         for (j, slot) in def.placeholders.iter().enumerate() {
@@ -1222,7 +1228,10 @@ pub fn build_with_media(base: Option<&[u8]>, text: &str, compressed: Option<bool
         for (j, obj) in slide.objects.iter().enumerate() {
             let op = format!("{p}/objects/{j}");
             match obj.decoded() {
-                TypedObject::Shape(shape) => shape.apply(&mut Canvas::Slide(&mut out), &media, &targets, &op)?,
+                TypedObject::Shape(shape) => {
+                    let in_call_order = matches!(slide.layout, Layout::Defined(_));
+                    shape.apply(&mut Canvas::Slide(&mut out), &media, &targets, &op, in_call_order)?
+                }
                 TypedObject::Table(table) => table.apply(&mut out, &targets, &op)?,
             }
         }

@@ -1156,6 +1156,10 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   each new check are listed in the PR body. CI wiring (a `pptx-browser` job on
   ubuntu-24.04 running `test/ci-browser.sh`) is proposed in the PR body;
   `.github` is untouched.
+- **CI job (follow-up).** The `pptx-browser` job in `.github/workflows/ci.yml` (ubuntu-24.04,
+  Node 24) now runs `test/ci-browser.sh` on pushes to main and on PRs touching the PPTX package,
+  and the native ESM page additionally asserts that no `./template` JS (`src/api.js`,
+  `src/prompt.js`, `src/template*.js`) is requested.
 
 ### M1 unit 5 (sections)
 
@@ -2187,3 +2191,46 @@ those modules failed as "setup refused". Sources are PptxGenJS v4.0.1 (`src/…`
 - **Cases**: `case_table_width_named` (LAYOUT_WIDE, the setup's) and `case_table_width_defined`
   (`defineLayout`) compare both behaviours with upstream; both pass. Result: M1 10 of 10, all slides
   29 of 81; M1 cases compared 345 of 356, expected refusals 489 of 489.
+
+### M2 remaining failures: triage and `verbose` unit (2027-01-01)
+
+Triage of every failing slide of `demo_master` and `demo_table` after "M2 setup unit". Sources are
+PptxGenJS v4.0.1 (`src/…`, tag v4.0.1).
+
+| Slides | Cause | M2 scope | Handling |
+|---|---|---|---|
+| `demo_table` 8.x, 11.x, 12.x, 16.x, 17.x | `addTable` `verbose: false` refused | § Milestones M2 row: `autoPage` "reproduced in JS from `src/gen-tables.ts`"; `verbose` is a table option read only there | fixed here |
+| `demo_table` 9, 9.1, 9.2 | filled footer placeholder first in ours, in call order upstream | M2 row `defineSlideMaster`; the slide's z-order is drawn | next unit (z-order) |
+| `demo_master` 5 | `addChart` | M3 ("`addChart` — separate ADR") | refused, out of scope |
+| `demo_master` 4 | `addImage({ placeholder })` | not in the M2 row; `addImage` is M1 and its `placeholder` "stays refused" (note "M1 unit 12", known difference (3)) | refused, out of scope |
+| `demo_master` 3 | run `valign` (`demo_master.mjs:53`) | upstream never reads a run's `valign` (only the object's, `src/gen-objects.ts:1086-1095`; `src/gen-xml.ts:1154-1300`), so accepting it would ignore it silently (§5) | left failing |
+| `demo_table` 13, 13.1 | cell `colW` (`demo_table.mjs:545`) | not a `TableCellProps` key in `types/index.d.ts`; upstream never reads it (`src/gen-xml.ts:302`, `src/gen-tables.ts`) | left failing (§5) |
+| `demo_table` 4 | the demo sets `optsSub.y` after `addText` (`demo_table.mjs:371, 406`) | upstream keeps the option object by reference, so all three labels take the last `y` | left failing: ours validates and records at the call (§5) |
+| `demo_table` 12 (new, after `verbose`) | header cells' `fontFace` Arial upstream | EX-5 (`demo_table.mjs:632-650`, slide 11) passes table `fontFace`; `src/gen-xml.ts:302` writes it into the header cells' own option objects, which `arrRows` shares with EX-6 (slide 12) | left failing, same reason as 4 |
+
+**`verbose`.** `verbose` only prints the autoPage layout to the console (`src/gen-tables.ts:64-163,
+216-505, 549-724`; `types/index.d.ts:1760`). `slide.addTable` now accepts `verbose: false`, which is what
+ours does; the plan is the same as without it. Any other value is `UNSUPPORTED_OPTION` at `verbose` (`true`
+asks for output ours does not write), nothing recorded. The TypeScript type is `verbose?: false`.
+
+**Result** (2027-01-01): `demo_table` 32 of 39 (was 16), `demo_master` 3 of 6; M1 10 of 10, all slides
+45 of 81; M1 cases compared 345 of 356 (with #995 merged), expected refusals 489 of 489.
+
+### M2 z-order unit (2027-01-01)
+
+`demo_table` 9, 9.1 and 9.2 (triage above): upstream writes a slide's objects in call order
+(`src/gen-xml.ts:106`), the slots a `defineSlideMaster` slide leaves empty after them (`src/pptxgen.ts:495-498`)
+and the slide number last. Ours cloned the layout's placeholders at `add_slide`, so a filled placeholder
+stayed behind every object added before it. Now, on a slide whose layout the plan defines (`layout.defined`),
+the wasm builder brings each object that fills a placeholder to the front when it applies it, with the new
+`ShapeMut::bring_to_front` (ADR-0012 note "ADR-0037 M2 z-order unit"); later objects are appended after it,
+so the slide keeps call order. Empty `title` and `body` slots are plan objects at the end (note "M2 setup
+unit", `withPlaceholders` in `index.mjs`), so they also follow upstream. Empty `pic`, `chart`, `tbl` and
+`media` placeholders get no plan object: ours leaves them where `add_slide` cloned them, at the start of
+`p:spTree`, while upstream writes them at the end with the other empty slots (PR #998 round 1 m1). Empty
+placeholders are not drawn in a slide show, so only the stacking order in PowerPoint's editing view differs.
+Follow-up: move unfilled placeholders to the end as well. Plan format and JS are unchanged. Slides on a loaded deck's layout keep the clone order:
+upstream has no counterpart for them, and `addText(…, { placeholder })` there keeps its earlier output.
+
+**Result** (2027-01-01): `demo_table` 35 of 39 (was 32), `demo_master` 3 of 6; M1 10 of 10, all slides
+48 of 81; M1 cases compared 345 of 356 (with #995 merged), expected refusals 489 of 489.
