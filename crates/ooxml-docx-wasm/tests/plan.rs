@@ -1216,9 +1216,10 @@ fn even_and_odd_headers_setting_and_sections_refuse_without_output() {
     p["settings"] = json!({"evenAndOddHeaders":true,"updateFields":true});
     let bytes = make(&p);
     let settings = part(&bytes, "word/settings.xml");
-    assert!(settings.contains("evenAndOddHeaders") && settings.contains("updateFields"), "{settings}");
+    // the blank writes it off; on means no `w:val="false"`
+    assert!(settings.contains("<w:evenAndOddHeaders") && !settings.contains(r#"<w:evenAndOddHeaders w:val="false""#) && settings.contains("updateFields"), "{settings}");
     p["settings"] = json!({"evenAndOddHeaders":false});
-    assert!(part(&make(&p), "word/settings.xml").contains("evenAndOddHeaders"));
+    assert!(part(&make(&p), "word/settings.xml").contains(r#"<w:evenAndOddHeaders w:val="false""#));
     // a bad style in the third section names its own path
     let mut bad = empty();
     bad["sections"] = json!([{"blocks":[]},{"blocks":[]},{"blocks":[{"kind":"paragraph","style":"Nope","inlines":[]}]}]);
