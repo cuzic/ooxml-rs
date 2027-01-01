@@ -3399,7 +3399,11 @@ pub(crate) fn build_fill(p: &mut LensMut<'_, sml::Fills>, f: &Fill) -> Result<()
         Fill::Pattern { pattern, fg, bg } => {
             // rust_xlsxwriter's forms: a bare pattern without colours; a
             // solid/none pattern gets the default `bgColor indexed="64"`
-            pf.set_attr(QName::new("", "patternType"), pattern)?;
+            // "none" with colours is a colour-only fill as openpyxl writes it: no patternType, no default bgColor
+            let colour_only = pattern == "none" && (fg.is_some() || bg.is_some());
+            if !colour_only {
+                pf.set_attr(QName::new("", "patternType"), pattern)?;
+            }
             if fg.is_none() && bg.is_none() && pattern != "none" {
                 return Ok(());
             }
@@ -3408,7 +3412,7 @@ pub(crate) fn build_fill(p: &mut LensMut<'_, sml::Fills>, f: &Fill) -> Result<()
             }
             match bg {
                 Some(c) => color(&mut pf.insert::<sml::BackgroundColor>()?, c)?,
-                None if pattern == "solid" || pattern == "none" => {
+                None if !colour_only && (pattern == "solid" || pattern == "none") => {
                     pf.insert::<sml::BackgroundColor>()?.set_attr(QName::new("", "indexed"), "64")?;
                 }
                 None => {}
@@ -5138,6 +5142,26 @@ mod compact_styles_tests {
         let mut again = Workbook::from_bytes(wb.to_bytes().unwrap()).unwrap();
         let Some(crate::FormatRead::Expressible(g)) = again.worksheet_by_index(0).unwrap().format(0, 0).unwrap() else { panic!("{styles}") };
         assert_eq!(g.border, Some(b));
+    }
+
+    /// #992: a `none` pattern with colours is written as openpyxl writes a
+    /// `PatternFill` without `patternType`: colour elements only, no attribute
+    /// and no default `bgColor`; an explicit `none` without colours is unchanged.
+    #[test]
+    fn colour_only_fill_has_no_pattern_type() {
+        let mut wb = Workbook::new().unwrap();
+        let f = |fg, bg| crate::Fill::Pattern { pattern: "none".into(), fg, bg };
+        let mut ws = wb.worksheet_by_index(0).unwrap();
+        ws.cell_mut(0, 0).unwrap().set_fill(&f(Some(crate::Color::rgb(0xFF0000)), Some(crate::Color::rgb(0x0000FF)))).unwrap();
+        ws.cell_mut(0, 1).unwrap().set_fill(&f(Some(crate::Color::rgb(0x00FF00)), None)).unwrap();
+        ws.cell_mut(0, 2).unwrap().set_fill(&crate::Fill::NoFill).unwrap();
+        let styles = styles_of(&wb.to_bytes().unwrap());
+        let fills = entry_bytes(&styles, "fills", sml::Fill::QNAME);
+        let both = fills.iter().find(|x| x.contains("FFFF0000")).unwrap();
+        assert!(!both.contains("patternType") && both.contains("FF0000FF"), "{styles}");
+        let fg_only = fills.iter().find(|x| x.contains("FF00FF00")).unwrap();
+        assert!(!fg_only.contains("patternType") && !fg_only.contains("bgColor"), "{styles}");
+        assert!(fills.iter().filter(|x| x.contains("patternType=\"none\"")).count() == 1, "{styles}");
     }
 
     /// m1: with a single Base fill (`none`), the reserved gray125 pins at

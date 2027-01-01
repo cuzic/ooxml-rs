@@ -58,7 +58,6 @@ def test_alignment_assignment_and_replacement():
 
 
 @pytest.mark.parametrize("attr,value", [
-    ("fill", PatternFill(fgColor="FF0000")),  # colour without a pattern
     ("border", Border(start=Side("thin"))),
     ("border", Border(end=Side("thin"))),
     ("border", Border(outline=False)),

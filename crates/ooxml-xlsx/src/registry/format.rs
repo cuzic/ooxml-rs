@@ -261,7 +261,7 @@ pub enum Fill {
     /// A pattern (`solid`, `gray125`, `darkGray`, …) with optional
     /// foreground and background colours.
     Pattern {
-        /// `patternType`.
+        /// `patternType`. `"none"` with at least one colour is written without the attribute (a colour-only fill, as openpyxl writes it).
         pattern: String,
         /// `fgColor`.
         fg: Option<Color>,

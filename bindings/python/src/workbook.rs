@@ -1505,7 +1505,8 @@ pub(crate) fn fill_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Fill> {
             _ => bg = opt_color(&v)?,
         }
     }
-    Ok(if pattern == "none" { Fill::NoFill } else { Fill::Pattern { pattern, fg, bg } })
+    // "none" with colours is upstream's colour-only fill (no patternType written)
+    Ok(if pattern == "none" && fg.is_none() && bg.is_none() { Fill::NoFill } else { Fill::Pattern { pattern, fg, bg } })
 }
 
 pub(crate) fn border_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<Border> {
