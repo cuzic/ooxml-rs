@@ -455,12 +455,18 @@ fn merged_borders_go_on_the_origin() {
         t.merge(5, 1, 6, 2)
     });
     r.unwrap();
+    // (4, 2)-(5, 2) rowSpan=2 runs past (2, 3)'s left edge (rows 2-4)
+    let (r, mixed) = edit(&src, |t| {
+        t.unmerge(5, 1)?;
+        t.merge(4, 2, 5, 2)
+    });
+    r.unwrap();
     let line = Line::Solid { width: 12700, color: TableColor::Rgb([0x11, 0x22, 0x33]) };
     let ln = |e: &str| format!("<a:{e} w=\"12700\"><a:solidFill><a:srgbClr val=\"112233\"/>");
     // (case, input, r, c, edge, cells that must get a line)
     type Lines<'a> = &'a [(usize, usize, &'a str)];
     type Case<'a> = (&'a str, &'a [u8], usize, usize, Edge, Lines<'a>, Lines<'a>);
-    let cases: [Case; 9] = [
+    let cases: [Case; 10] = [
         // horizontal (1, 3) gridSpan=2, asked on covered (1, 4): origin + (1, 5)
         ("h border", &src, 1, 4, Edge::Right, &[(1, 3, "lnR"), (1, 5, "lnL")], &[(1, 3, "lnR")]),
         // horizontal, neighbour is a covered cell: its range's origin (1, 1) gets it
@@ -473,6 +479,9 @@ fn merged_borders_go_on_the_origin() {
         // above (3, 1); neither origin gets a line
         ("long right", &src, 3, 2, Edge::Right, &[(3, 2, "lnR")], &[(3, 2, "lnR")]),
         ("long top", &src, 3, 1, Edge::Top, &[(3, 1, "lnT")], &[(3, 1, "lnT")]),
+        // mixed (PR #986 round 2 m1): (2, 1) and (3, 2) fit the edge and are
+        // paired, (4, 2) runs past it and keeps its line, so row 4 differs
+        ("mixed", &mixed, 3, 3, Edge::Left, &[(2, 3, "lnL"), (2, 1, "lnR"), (3, 2, "lnR")], &[(2, 3, "lnL")]),
         // same length: (1, 1)-(1, 2) beside (1, 3)-(1, 4), both one row
         ("same length", &src, 1, 1, Edge::Right, &[(1, 1, "lnR"), (1, 3, "lnL")], &[(1, 1, "lnR")]),
         // vertical, left: neighbour (2, 2) is covered by (2, 1), (3, 2) and (4, 2) are plain

@@ -160,7 +160,11 @@
   plain cell) gets no paired line: its origin's line would cover the
   whole range, longer than the edge asked for, and break §3's "a shared
   edge never differs" outside it (PR #986 M1); a neighbour range of the
-  same length or shorter is paired as before. This is the rule of
+  same length or shorter is paired as before. Where a skipped
+  neighbour meets the edge, the shared edge is left differing (this
+  side's new line against the neighbour's line as found): with a mix of
+  fitting and overhanging neighbours §3 cannot hold along the whole
+  edge either way (PR #986 round 2 m1). This is the rule of
   `set_cell_edge_full` (ADR-0012, #973) and the way PowerPoint saved
   `reference/fixtures/pptx/poi/table_test2.pptx`: (1, 1) and (1, 3) with
   `gridSpan="2"` carry `a:lnR` while the covered (1, 2) and (1, 4) carry
