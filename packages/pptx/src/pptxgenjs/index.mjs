@@ -70,9 +70,14 @@ function slideModel(record, size, layout, addTables) {
     // drop a value silently (§5), so ours refuses the assignment that loses:
     // `bkgd` over a set background, and a `background` colour after `bkgd`.
     // The object form has no output of its own upstream: refused by the
-    // colour check.
+    // colour check. `null` only clears the string (no output), and the
+    // string already in effect again changes nothing: both are accepted.
     get bkgd() { return bkgdSrc; },
     set bkgd(value) {
+      if (value === null || (value === bkgdSrc && backgroundSrc?.color === value)) {
+        bkgdSrc = value;
+        return;
+      }
       const solid = slideColor(value, 'slide.bkgd');
       check(backgroundSrc === null, 'slide.bkgd', undefined, value);
       record.background = { solid };
@@ -92,7 +97,7 @@ function slideModel(record, size, layout, addTables) {
     set background(value) {
       // null clears the setting, as upstream (src/slide.ts:108-112).
       const { plan, src } = value === null ? { plan: null, src: null } : backgroundProp(value);
-      check(!(bkgdSrc !== undefined && plan?.solid), 'slide.background', 'color', value?.color);
+      check(!(bkgdSrc != null && plan?.solid), 'slide.background', 'color', value?.color);
       record.background = plan;
       backgroundSrc = deepFreeze(src);
     },

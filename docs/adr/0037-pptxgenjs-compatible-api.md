@@ -1820,14 +1820,17 @@ No plan field, schema or Rust change: each option maps onto the existing plan v1
   `bkgd` while a background is set (upstream keeps the old colour, or the image wins,
   `src/gen-xml.ts:90-93`); a `background` colour after `bkgd` (upstream replaces it with the
   `bkgd` string, `src/gen-objects.ts:1144-1147`); the object form (no output of its own,
-  `src/slide.ts:90`, `src/gen-objects.ts:1148-1152`), and any value that is not a colour. An image
-  background or `null` after `bkgd` is accepted (the image wins upstream too); a cleared slide takes
-  a new `bkgd`. This replaces the refusal of M1 unit 6.
+  `src/slide.ts:90`, `src/gen-objects.ts:1148-1152`), and any value that is not a colour. Accepted
+  because upstream loses nothing (PR #970 review m1): `bkgd = null` (clears the string and stops the
+  replacement above; the background stays), the string already in effect again, and an image
+  background or `background = null` after `bkgd` (the image wins upstream too); a cleared slide
+  takes a new `bkgd`. This replaces the refusal of M1 unit 6.
 - **`slide.color`**. The default text colour of later `addText` calls, after the run's and the
-  shape's own colour and before black (`src/gen-objects.ts:1013`, read at the call). It also
-  colours the runs of a placeholder text, as upstream's run-level fallback does (a placeholder
-  without it still inherits the layout's colour, unchanged); tables ignore it as upstream does
-  (`src/gen-objects.ts:834`). A colour string or `null` (clears); anything else is
+  shape's own colour and before black (`src/gen-objects.ts:1013`, read at the call). In a
+  placeholder it colours only the runs of an array text (they carry no `placeholder`); a string or
+  number text gets the top-level options, `placeholder` included, as its run options
+  (`src/slide.ts:242`), so upstream sets no colour and the layout's applies (`:1012-1014`, PR #970
+  review M1). Tables ignore it as upstream does (`src/gen-objects.ts:834`). A colour string or `null` (clears); anything else is
   `INVALID_VALUE`.
 - **`addText` `isTextBox`** (boolean, `src/core-interfaces.ts:1035`) sets the plan's existing
   `textBox`, written as `cNvSpPr@txBox="1"` (`src/gen-xml.ts:422`) through

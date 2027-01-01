@@ -1054,6 +1054,7 @@ function placeholderOf(value, layout) {
 // Accepted with BorderProps values (src/core-interfaces.ts:94-115) and
 // otherwise ignored, as upstream; `pt` may be a numeric string ("1" there).
 function textBorder(value) {
+  check(value && typeof value === 'object' && !Array.isArray(value), api, 'border', value);
   const { type, color: ink, pt } = options(api, value, 'textBorder', 'border.');
   if (type !== undefined) check(['none', 'dash', 'solid'].includes(type), api, 'border.type', type);
   if (ink !== undefined) color(ink, api, 'border.');
@@ -1083,7 +1084,11 @@ export function textObject(text, input, size, index, layout, slideInk) {
     object = frame(api, shape, o, size, index);
     object.body = body(o);
   }
-  const defaults = style(o, '', { color: slideInk }, inherit);
+  // Upstream passes the top-level options (with `placeholder`) as a string's
+  // only run options (src/slide.ts:242), so cleanOpts skips the colour there
+  // (src/gen-objects.ts:1012-1014); array runs lack `placeholder` and get it.
+  const runsOwnOptions = typeof text !== 'string' && typeof text !== 'number';
+  const defaults = style(o, '', { color: inherit && !runsOwnOptions ? undefined : slideInk }, inherit);
   const paraDefaults = paragraphOpts(o, '');
   if (o.align !== undefined) choice(alignments, o.align, 'align');
   // src/slide.ts:242, src/gen-xml.ts:1202-1211,1065: numeric zero becomes empty.

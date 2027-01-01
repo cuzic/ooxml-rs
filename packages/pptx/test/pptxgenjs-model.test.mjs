@@ -875,7 +875,7 @@ test('slide.bkgd refusals record nothing', async () => {
   const bare = pres.addSlide();
   const before = await plan();
   assert.throws(() => { set.bkgd = '00FF00'; }, refusal('INVALID_VALUE', 'slide.bkgd'));
-  for (const value of [{ path: 'a.png' }, 'red', '', null, 3]) {
+  for (const value of [{ path: 'a.png' }, 'red', '', 3]) {
     assert.throws(() => { bare.bkgd = value; }, refusal('INVALID_VALUE', 'slide.bkgd'));
   }
   assert.equal(bare.bkgd, undefined);
@@ -885,7 +885,29 @@ test('slide.bkgd refusals record nothing', async () => {
   const withBkgd = await plan();
   assert.throws(() => { bare.background = { color: '0000FF' }; }, refusal('INVALID_VALUE', 'slide.background', 'color'));
   assert.deepEqual(bare.background, { color: '00FF00' });
+  // A different string over it is dropped upstream: refused.
+  assert.throws(() => { bare.bkgd = '0000FF'; }, refusal('INVALID_VALUE', 'slide.bkgd'));
   assert.deepEqual(await plan(), withBkgd);
+});
+
+// Review m1 (PR #970): src/slide.ts:86-92. Assignments that lose nothing upstream are
+// accepted: the string in effect again, and null (clears `_bkgd`, writes nothing).
+test('slide.bkgd accepts null and the same string again', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.bkgd = null;
+  assert.equal(slide.bkgd, null);
+  assert.equal(slide.background, null);
+  slide.bkgd = '030303';
+  slide.bkgd = '030303';
+  assert.deepEqual((await plan()).slides[0].background, { solid: { rgb: '030303' } });
+  // After null the background stays, and a later background colour is no longer replaced (:1144).
+  slide.bkgd = null;
+  assert.equal(slide.bkgd, null);
+  slide.background = { color: 'FF0000' };
+  assert.deepEqual((await plan()).slides[0].background, { solid: { rgb: 'FF0000' } });
+  // Set over a background it did not write: still refused.
+  assert.throws(() => { slide.bkgd = 'FF0000'; }, refusal('INVALID_VALUE', 'slide.bkgd'));
 });
 
 // src/gen-objects.ts:1013: run, then shape, then slide colour, then black, read
@@ -918,6 +940,24 @@ test('slide.color is the default text colour of later addText calls', async () =
   assert.equal(slide.color, null);
 });
 
+// Review M1 (PR #970): src/slide.ts:242 passes a string's options (with `placeholder`)
+// as its run options, so src/gen-objects.ts:1012-1014 sets no colour and the layout's
+// applies; array runs have no `placeholder` and take the slide colour.
+test('slide.color and placeholder text', async () => {
+  const { pres, plan } = fixture();
+  pres.defineSlideMaster({ title: 'P', objects: [{ placeholder: { options: { name: 'body', type: 'body' } } }] });
+  const runColors = async make => {
+    const slide = pres.addSlide({ masterName: 'P' });
+    slide.color = '00FF00';
+    make(slide);
+    return (await plan()).slides.at(-1).objects.at(-1).paragraphs.flatMap(p => p.runs.map(r => r.color));
+  };
+  assert.deepEqual(await runColors(s => s.addText('ph', { placeholder: 'body' })), [undefined]);
+  assert.deepEqual(await runColors(s => s.addText(5, { placeholder: 'body' })), [undefined]);
+  assert.deepEqual(await runColors(s => s.addText([{ text: 'a' }, { text: 'b', options: { color: 'FF0000' } }], { placeholder: 'body' })),
+    [{ rgb: '00FF00' }, { rgb: 'FF0000' }]);
+});
+
 // src/gen-xml.ts:422 (txBox="1"); src/core-interfaces.ts:1035 (boolean, addText only).
 test('addText isTextBox marks a text box', async () => {
   const { pres, plan } = fixture();
@@ -946,7 +986,7 @@ test('addText border is validated and, as upstream, not written', async () => {
   const before = await plan();
   for (const [border, option] of [
     [{ type: 'dotted' }, 'border.type'], [{ color: 'red' }, 'border.color'], [{ pt: -1 }, 'border.pt'],
-    [{ pt: 'x' }, 'border.pt'], [{ pt: '' }, 'border.pt'], [[{ pt: 1 }], 'border.'], ['solid', 'border.'],
+    [{ pt: 'x' }, 'border.pt'], [{ pt: '' }, 'border.pt'], [[{ pt: 1 }], 'border'], ['solid', 'border'], [null, 'border'],
   ]) {
     assert.throws(() => slide.addText('bad', { border }), refusal('INVALID_VALUE', 'slide.addText', option));
   }
