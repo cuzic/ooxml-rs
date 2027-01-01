@@ -1401,7 +1401,7 @@ contracts `Document.load` (the twelve options of § 4) and `Document.load.styles
   gates, style resolution, section fields) and `docxjs-load-e2e.test.mjs` (the real Wasm, python-docx read-back, the
   refusals with the base unchanged). The Word-made fixture and "Word opens without repair" (c) are owner work.
 
-- **Ragged table rows accepted (2027-01-01; owner asleep, recommended option taken: match upstream).** Rows of a table
+- **Ragged table rows accepted (2027-01-01; recommended option taken while the owner was away, then confirmed as an owner decision the same day: match upstream, short rows stay short, no `gridAfter` padding).** Rows of a table
   may have different cell counts (grid spans included). docx 9.21.0 writes each row's cells as given and takes the grid
   from the widest row (`countGridColumns`, `column-widths.ts`); a short row is not padded. `table()` in `normalize.mjs`
   now checks each row against `columnWidths` when given and otherwise only against 16384; `grid()` and the byte estimate
