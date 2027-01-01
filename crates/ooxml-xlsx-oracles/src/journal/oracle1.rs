@@ -3302,3 +3302,105 @@ fn named_spec(k: u8) -> crate::NamedStyleSpec {
         _ => spec("GEN0"),
     }
 }
+
+/// #939 item 1 (main's minimal failing case): the Base's inline `D2` is rewritten unchanged, a
+/// column is inserted before it, then an array is anchored at `D2` over `D2:E2`.
+#[test]
+fn array_anchor_after_a_column_insert_is_in_the_changed_set() {
+    let case = Case {
+        fx: Fx::Oracle("A1:C5"),
+        ops: vec![
+            GenOp::Content(Where::Hot(8), Value::Revert),
+            GenOp::Structural(SGen { sheet: 0, row: false, insert: true, at: 0, count: 1 }),
+            GenOp::Content(Where::Hot(8), Value::Lit(Lit::Array("X1:X3+1", 0, 1))),
+        ],
+        fault: None,
+    };
+    drive_with_mutant(&case, None);
+}
+
+/// #939 item 1 (the 20k run's minimal case after the array fix): a group workbook, a move over
+/// shared-formula groups, a link barrier.
+#[test]
+fn group_move_then_link_keeps_the_changed_set_whole() {
+    let case = Case {
+        fx: Fx::Group,
+        ops: vec![
+            GenOp::Content(Where::Hot(4), Value::Revert),
+            GenOp::Content(Where::Hot(4), Value::Revert),
+            GenOp::Groups(vec![(Where::Hot(4), WVal::Number(1.0))]),
+            GenOp::Content(Where::Hot(2), Value::Revert),
+            GenOp::Content(Where::Hot(4), Value::Revert),
+            GenOp::Style(Where::Hot(0), StyleK::Font(false)),
+            GenOp::Move(MoveG { sheet: 0, kind: 40, r: 192, c: 183, h: 28, w: 22, dr: -73, dc: -15, translate: false }),
+            GenOp::Style(Where::Hot(0), StyleK::Font(false)),
+            GenOp::Barrier(BGen::Link { r: 9, kind: 0, text: 1 }),
+        ],
+        fault: None,
+    };
+    drive_with_mutant(&case, None);
+}
+
+/// #939 item 1 (20k, sensitive fixture): an array over `A1:A2`, then a sheet op.
+#[test]
+fn array_result_cell_after_a_sheet_op_is_in_the_changed_set() {
+    let case = Case {
+        fx: Fx::Sensitive,
+        ops: vec![
+            GenOp::Groups(vec![(Where::Sheet2(1, 0), WVal::Remove)]),
+            GenOp::Bait(0),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Content(Where::Hot(0), Value::Lit(Lit::Number(2.0))),
+            GenOp::Content(Where::Hot(0), Value::Lit(Lit::Array("X1:X3+1", 1, 0))),
+            GenOp::SheetOp(SheetG { kind: 8, which: 0, name: 183 }),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+        ],
+        fault: None,
+    };
+    drive_with_mutant(&case, None);
+}
+
+/// #939 item 1 (20k, oracle fixture): an array at `Sheet2!A1` over `A1:B1` after a move.
+#[test]
+fn array_on_the_second_sheet_after_a_move_keeps_the_upper_bound() {
+    let case = Case {
+        fx: Fx::Oracle("A1:C5"),
+        ops: vec![
+            GenOp::Content(Where::Earlier(0), Value::Revert),
+            GenOp::Move(MoveG { sheet: 1, kind: 86, r: 0, c: 1, h: 0, w: 0, dr: 0, dc: -80, translate: false }),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Content(Where::Sheet2(0, 0), Value::Lit(Lit::Array("X1:X3+1", 0, 1))),
+        ],
+        fault: None,
+    };
+    drive_with_mutant(&case, None);
+}
+
+/// #939 item 1 (20k, sensitive fixture): a sheet copied after an array write; the copy's result
+/// cell is covered through the copy's anchor.
+#[test]
+fn array_result_cell_on_a_sheet_copy_is_in_the_changed_set() {
+    let case = Case {
+        fx: Fx::Sensitive,
+        ops: vec![
+            GenOp::TwoHalf(Where::Earlier(0), 0),
+            GenOp::Content(Where::Earlier(0), Value::Revert),
+            GenOp::SharedBait,
+            GenOp::Content(Where::Earlier(2), Value::Revert),
+            GenOp::Write(vec![(Where::Hot(0), WVal::Number(1.0)), (Where::Earlier(19), WVal::Number(1.0)), (Where::Hot(0), WVal::Number(1.0))], true),
+            GenOp::Style(Where::Earlier(4), StyleK::DeclaredFont(false)),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Style(Where::Hot(0), StyleK::Font(false)),
+            GenOp::Content(Where::Hot(0), Value::Revert),
+            GenOp::Block { kind: 0, write: false },
+            GenOp::Content(Where::Earlier(17), Value::Lit(Lit::Array("X1:X3+1", 0, 1))),
+            GenOp::SheetOp(SheetG { kind: 8, which: 50, name: 140 }),
+        ],
+        fault: None,
+    };
+    drive_with_mutant(&case, None);
+}

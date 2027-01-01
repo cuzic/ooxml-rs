@@ -71,8 +71,16 @@ pub(crate) struct SideRecord {
     pub(crate) dynamic_formula: bool,
     /// ADR-0039 A-write, Journal side: the anchors an applied array write of the log targeted.
     pub(crate) array_anchors: BTreeSet<Cell>,
+    /// Journal side: the anchors a sheet copy took from its source's array writes (#939). They
+    /// exempt the result cells from the changed set, but the copy's `dimension` is not asked to
+    /// reach their corner.
+    pub(crate) copy_array_anchors: BTreeSet<Cell>,
     /// A structural op ran (none in J1).
     pub(crate) structural_ops: bool,
+    /// Journal side: a `move_range` is in the log. It rewrites the formula text of cells outside
+    /// its blocks without a write, as a structural op does: for a cell no call wrote, the formula
+    /// text is not compared (#939).
+    pub(crate) moved_ranges: bool,
     /// Journal side: the sheets a structural op moved cells of (the upper bound of the
     /// `dimension` is not checked on them; PR #513 round 1 m3).
     pub(crate) structural_sheets: BTreeSet<usize>,
@@ -143,6 +151,8 @@ impl SideRecord {
             dynamic_formula: false,
             array_anchors: BTreeSet::new(),
             structural_ops: false,
+            moved_ranges: false,
+            copy_array_anchors: BTreeSet::new(),
             structural_sheets: BTreeSet::new(),
             loosened_sheets: BTreeSet::new(),
             structural_strips: BTreeSet::new(),
@@ -1120,7 +1130,7 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                         || cell_differs(base, out, (s, at))
                         // formula text too, unless a structural op ran: it
                         // rewrites formula text without a write (round 8, M3)
-                        || out.content_differs_in(base, (s, at), true, !(rec.structural_ops || rec.loosened_sheets.contains(&s))))
+                        || out.content_differs_in(base, (s, at), true, !(rec.structural_ops || (rec.moved_ranges && !rec.content_written.contains(&(s, at))) || rec.loosened_sheets.contains(&s))))
             })
             .map(|(_, at)| *at)
             .collect();
@@ -1156,11 +1166,13 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             for at in &differing {
                 // ADR-0039 A-write: an array's result range is covered through its anchor (the C5 corner)
                 // (a non-anchor cell of an array written in this session)
+                // `at` is an id; the ranges are output positions (#939)
+                let here = out.pos((i, *at)).map_or(*at, |p| p.1);
                 let in_array = sh.result_ranges.iter().any(|(a, z)| {
-                    a != at
-                        && (a.row..=z.row).contains(&at.row)
-                        && (a.col..=z.col).contains(&at.col)
-                        && rec.array_anchors.contains(&out.id((i, *a)))
+                    *a != here
+                        && (a.row..=z.row).contains(&here.row)
+                        && (a.col..=z.col).contains(&here.col)
+                        && { let id = out.id((position, *a)); rec.array_anchors.contains(&id) || rec.copy_array_anchors.contains(&id) }
                 });
                 if !in_array && out.raw((i, *at)).is_some() && !rec.changed.contains(&(i, *at)) {
                     return Err(format!(

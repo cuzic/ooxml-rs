@@ -297,6 +297,8 @@ pub(crate) struct Pair {
     /// The targets a copy took from its source, by the copy's ids (ADR-0031 C1): the cells the
     /// log targeted on the source are the copy's too, as far as `dimension` and the probe go.
     pub(crate) copy_targets: BTreeSet<Cell>,
+    /// The copies' array anchors (an array written on a source sheet before the copy, #939).
+    copy_array_anchors: BTreeSet<Cell>,
 }
 
 /// Does the generator draw structural ops, and does [`Pair`] run them on the
@@ -673,6 +675,7 @@ impl Pair {
             chart_origins: Default::default(),
             copy_guids: BTreeMap::new(),
             copy_targets: BTreeSet::new(),
+            copy_array_anchors: BTreeSet::new(),
         }
     }
 
@@ -907,6 +910,17 @@ impl Pair {
                 .map(|(_, at)| self.model.id_of((position, at)))
                 .collect();
             self.seq_rec.content_written.extend(written);
+            // an array the session wrote on the source is one on the copy (#939)
+            if let Some(m) = &model_pre_copy {
+                let anchors: Vec<Cell> = journal_record_in(&self.j, m)
+                    .array_anchors
+                    .into_iter()
+                    .filter(|c| c.0 == source_id)
+                    .filter_map(|c| m.pos_of(c))
+                    .map(|(_, at)| self.model.id_of((position, at)))
+                    .collect();
+                self.copy_array_anchors.extend(anchors);
+            }
             copied_from = Some((source_id, position));
         }
         if sheet_op && rs.is_ok() {
@@ -1099,11 +1113,13 @@ impl Pair {
         // dependent's Base cache
         rec.style_targets = self.net_style.clone();
         rec.structural_ops = !self.struct_log.is_empty();
+        rec.moved_ranges = j.log().iter().any(|l| matches!(l.ts_op(), Op::MoveRange { .. }));
         rec.structural_sheets = self.struct_sheet_ids.clone();
         rec.loosened_sheets = self.loosened_sheets.clone();
         rec.dimension_barrier_cells = self.dimension_barrier_cells.clone();
         rec.dimension_carries = self.dimension_carries.clone();
         rec.targets.extend(self.copy_targets.iter().copied());
+        rec.copy_array_anchors = self.copy_array_anchors.clone();
         // The sequential op's record lists the cells holding a cache when it
         // ran; one an earlier write already stripped is missing (round 1, M2:
         // write A1, revert, insert a row: `OFFSET(A1,2,0)` moves, its Base
