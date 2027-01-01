@@ -2246,8 +2246,12 @@ criterion 5. Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1).
   types, master keys) state their rule and source next to the set. A key without a set throws when the
   cases load, and a harness test checks that every M2 option and the three M2 call shapes
   (`slide.addTable:rows`, `tableCell:string`, `tableCell.text:runs`) have a case. Every value is a slide of
-  its own, in decks named `case_m2_…`, so no M1 deck gains an M2 call. Two hand-written cases
-  (`case_m2_combinations`) combine spans, fills, borders and `valign`, and the cell `fontSize: 0` rules below.
+  its own, in decks named `case_m2_…`, so no M1 deck gains an M2 call. Boundaries beyond the value sets
+  (PR #1009 m5): a `colspan` past the grid in a later row, `autoPageHeaderRows` up to and past the row
+  count, and addText into a `defineSlideMaster` slot with a key the slot already sets (`UNSUPPORTED_OPTION`;
+  the expected-refusal check ignores the layout's empty slots the slide writes). Three hand-written cases
+  (`case_m2_combinations`) combine spans, fills, borders and `valign`, the cell `fontSize: 0` rules, and an
+  empty run array in a linked cell.
 - **Setup per case.** A `defineSlideMaster` case defines its own master and then adds its slide on it
   (`masterName`). `run-demo.mjs` records a case's presentation calls made before its `addSlide` on that
   case's slide (they went to the module before), so a refused definition fails only its case and the
@@ -2257,14 +2261,20 @@ criterion 5. Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1).
   tables, and the differences of failing M2 slides and cases. All counts are computed from the recorded
   classification.
 - **Golden refusals** (criterion 5: "A refusal counts as a failure unless the slide's golden expects that
-  refusal with the same code"). `packages/pptx/test/pptxgenjs/golden/<module>/<slide>.json` is
+  refusal with the same code"). `packages/pptx/test/pptxgenjs/golden/refusals/<module>/<slide>.json` is
   `{ "refusals": [{ "code", "path" }, …], "reason" }`, where `path` is the refusal's `api.option` as the
   scoreboard prints it (e.g. `slide.addTable.rows[0][0].options.colW`) and `reason` records why the
   refusal is the expected result (the owner decision). A slide ours refuses passes only when its refusals
-  are exactly the golden's, in order, with the same code and path; a different code, path, count, an
-  exception of the demo, or no refusal at all fails. A module-level refusal (setup, presentation call,
-  write) still fails every slide. A golden whose slide does not exist fails the scoreboard run, and a
-  malformed file stops it. Nothing else of the slide is compared. The mechanism applies to demo modules and
+  are exactly the golden's, in order, with the same code and path, and the refused calls left nothing on
+  the slide (the `leftover` check of expected refusals, PR #1009 m1); a different code, path, count, an
+  exception of the demo, or no refusal at all fails. A module-level refusal (setup, presentation call) and
+  a write refusal, of the deck or of the slide's own deck, still fail every slide, golden or not (PR #1009
+  M1). This replaces "unless the golden expects them" of § Conformance "Matching" for presentation-level
+  refusals: a golden is per slide and never excuses a refusal outside its slide (PR #1009 m2). A golden
+  whose slide does not exist, or whose slide is a case that expects a refusal itself, fails the scoreboard
+  run (nit1), and a malformed file stops it. Nothing else of the slide is compared. The golden dumps of
+  § "Upstream-defect slides" get a directory of their own under `golden/` when the first one is added;
+  `golden/refusals/` holds only refusals, so a dump never stops the scoreboard (m2). The mechanism applies to demo modules and
   case decks alike. **No golden is committed**: `demo_table` 4, 12, 13, 13.1 and `demo_master` 3, 4, 5
   (run `valign`, cell `colW`, the shared option objects, `addImage({ placeholder })`, `addChart`) stay
   failing until the owner decides; the tests use goldens in a temporary directory.
@@ -2273,7 +2283,7 @@ criterion 5. Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1).
   | Difference | Decision | Upstream source |
   |---|---|---|
   | a cell's own `fontSize: 0`: upstream keeps the table's size out (`!cellOpts[name] && cellOpts[name] !== 0`), writes no `sz` on the runs or `endParaRPr`, and a run's own size then sticks to the cell for later runs and the end size; ours wrote 12 pt | fixed (the text is drawn at another size) | `src/gen-xml.ts:302-303, 965, 1288-1305` |
-  | a cell whose text is an empty run array: upstream writes `<a:p><a:endParaRPr/></a:p>`; ours wrote the paragraph defaults and a 12 pt end size. Under autoPage upstream pads the cell instead, as ours does | fixed (the empty line's height sets the row height) | `src/gen-xml.ts:1340-1342`, `src/gen-tables.ts:56-62, 473-476` |
+  | a cell whose text is an empty run array: upstream writes `<a:p><a:endParaRPr/></a:p>`; ours wrote the paragraph defaults and a 12 pt end size. Also with a cell or table `hyperlink`: upstream writes no run and no link relationship, while the cell's own `hyperlink` still keeps the table's default black off (PR #1009 m3; ours kept an empty linked run before, so a slide target there is no longer checked). Under autoPage upstream pads the cell instead, as ours does | fixed (the empty line's height sets the row height) | `src/gen-xml.ts:1340-1342`, `src/gen-objects.ts:832-835`, `src/gen-tables.ts:56-62, 473-476` |
   | a master title (and so a `masterName`) with `<`, `&` or `"`: upstream writes it unescaped into the layout's `p:cSld@name` | upstream defect, left failing without a golden dump (`case_defect_10`, `_11`) | `src/gen-xml.ts:86` |
 
   No known difference was added. Left failing:
@@ -2281,8 +2291,12 @@ criterion 5. Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1).
     `src/gen-xml.ts:302` are inherited); ours' extension is M2 unit 1's known difference. `underline: true`
     (a boolean) on the table, a cell or a table run: upstream converts it to `{ style: 'sng' }` only in
     addText (`src/gen-objects.ts:1083`), so in tables it writes no underline (`src/gen-xml.ts:970-977`). Both
-    are values upstream ignores; they wait for the owner decision on ignored keys, and ours' behaviour is
-    unchanged.
+    are values upstream ignores; they wait for the owner decision on ignored keys (owner decision 2), and
+    ours' behaviour is unchanged. That decision reopens M2 unit 1's decision that table-level `italic` and
+    `hyperlink` serve as defaults (and ours' table-level `underline: true`): as long as this extension
+    stays, the 9 cases above cannot pass, and criterion 5 ("every M2 case passes") cannot be met for M2;
+    the owner chooses between dropping the extension to match upstream and an exception to the criterion
+    (PR #1009 m4).
   - an empty `pic`, `chart`, `tbl` or `media` slot of a `defineSlideMaster` layout: upstream writes it at the
     end of the slide as a full text shape (`src/pptxgen.ts:495-498`, `src/gen-objects.ts:1121-1133`); ours
     leaves the cloned placeholder first (the follow-up of "M2 z-order unit").
@@ -2293,7 +2307,7 @@ criterion 5. Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1).
   whatever its type (ours' existing behaviour; the case expects it); the master `background` is checked as
   `slide.background`, so its errors name that API's keys (`color`, `path`); the golden lists every refusal
   of the slide rather than one; the scoreboard counts a case deck's M2 cases in the new M2 line only.
-- **Result** (2027-01-01): M1 10 of 10, all slides 48 of 81, M1 cases compared 345 of 356, expected
-  refusals 489 of 489 (unchanged); M2 38 of 40 M2 demo slides; M2 cases compared 389 of 406, expected
-  refusals 191 of 191 (597 M2 cases). The scoreboard run takes about 16 s instead of 10 s on the
+- **Result** (2027-01-01, after PR #1009 round 1): M1 10 of 10, all slides 48 of 81, M1 cases compared 345
+  of 356, expected refusals 489 of 489 (unchanged); M2 38 of 40 M2 demo slides; M2 cases compared 397 of
+  414, expected refusals 197 of 197 (611 M2 cases). The scoreboard run takes about 16 s instead of 10 s on the
   development machine.

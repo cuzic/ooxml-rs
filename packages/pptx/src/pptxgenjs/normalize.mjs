@@ -801,10 +801,13 @@ function tableCell(input, base, defaults, trace) {
   }
   for (const p of paragraphs) finishBullet(p);
   // src/gen-xml.ts:1340-1342: a cell whose text is an empty run array writes `<a:p><a:endParaRPr/></a:p>`:
-  // no paragraph properties and an end run without a size (the empty line takes the default size).
-  // Not under autoPage (`trace`), which rebuilds the cell as a blank line (src/gen-tables.ts:56-62,473-476).
-  if (!trace && Array.isArray(text) && !text.length && !paragraphs[0].runs.length) paragraphs[0] = { runs: [], endPara: { lang: 'en-US' } };
-  return { paragraphs, margins, borders, anchor, fill, colspan: o.colspan, rowspan: o.rowspan };
+  // no paragraph properties, an end run without a size (the empty line takes the default size) and
+  // no link, also with a cell or table hyperlink (PR #1009 m3). Not under autoPage (`trace`), which
+  // rebuilds the cell as a blank line (src/gen-tables.ts:56-62,473-476).
+  if (!trace && Array.isArray(text) && !text.length) paragraphs[0] = { runs: [], endPara: { lang: 'en-US' } };
+  // `ownLink`: the cell's options name a hyperlink, which keeps upstream's default black off the
+  // table even when no run carries it (src/gen-objects.ts:832-835).
+  return { paragraphs, margins, borders, anchor, fill, colspan: o.colspan, rowspan: o.rowspan, ownLink: o.hyperlink !== undefined };
 }
 
 function sameBorder(a, b) {
@@ -835,7 +838,7 @@ export function tableObject(rows, input, size, trace) {
     for (const [i, item] of row.entries()) {
       const base = path + '[' + i + ']';
       const cellTrace = trace && {};
-      const cell = tableCell(item, base, defaults, cellTrace);
+      const { ownLink, ...cell } = tableCell(item, base, defaults, cellTrace);
       if (trace) (trace[r] ??= []).push(cellTrace);
       const start = c;
       while (until[c] > r) c++;
@@ -850,7 +853,7 @@ export function tableObject(rows, input, size, trace) {
       }
       while (c < end) until[c++] = bottom;
       cells.push(cell);
-      linked ||= cell.paragraphs.some(p => p.runs.some(run => run.link));
+      linked ||= ownLink || cell.paragraphs.some(p => p.runs.some(run => run.link));
     }
     check(until.every(n => n > r), tableApi, path, row);
     normalized.push({ cells });

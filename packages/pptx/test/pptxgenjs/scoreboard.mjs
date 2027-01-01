@@ -197,14 +197,16 @@ export function expectedRefusal(expect, refusals, write, leftover = []) {
 // ----------------------------------------------------------------- golden refusals
 
 // ADR-0037 criterion 5: "A refusal counts as a failure unless the slide's golden
-// expects that refusal with the same code." `golden/<module>/<slide>.json` holds
+// expects that refusal with the same code." `golden/refusals/<module>/<slide>.json` holds
 // `{ "refusals": [{ "code", "path" }, ...], "reason" }`: every refusal ours
 // records on the slide, in order, with its code and path (`api.option`, as the
 // scoreboard prints it), and why the refusal is the expected result. The slide
-// passes when ours' refusals are exactly these; nothing else is compared.
+// passes when ours' refusals are exactly these and the refused calls left nothing on
+// the slide; nothing else is compared. Golden dumps (§ "Upstream-defect slides") get a
+// directory of their own under golden/, which this does not read (PR #1009 m2).
 const refusalPath = r => [r.api, r.option].filter(Boolean).join('.');
 
-export function loadGoldens(dir = new URL('golden/', import.meta.url)) {
+export function loadGoldens(dir = new URL('golden/refusals/', import.meta.url)) {
   const goldens = new Map();
   if (!existsSync(dir)) return goldens;
   for (const module of readdirSync(dir)) {
@@ -214,7 +216,7 @@ export function loadGoldens(dir = new URL('golden/', import.meta.url)) {
         && Array.isArray(golden.refusals) && golden.refusals.length
         && golden.refusals.every(r => typeof r.code === 'string' && typeof r.path === 'string' && Object.keys(r).length === 2)
         && Object.keys(golden).length === 2;
-      if (!valid) throw new Error(`golden/${module}/${file}: expected { "refusals": [{ "code", "path" }, ...], "reason" }`);
+      if (!valid) throw new Error(`golden/refusals/${module}/${file}: expected { "refusals": [{ "code", "path" }, ...], "reason" }`);
       goldens.set(`${module}/${file.slice(0, -'.json'.length)}`, golden);
     }
   }
@@ -229,9 +231,10 @@ export function goldenRefusal(golden, refusals) {
   return `golden expects ${want.join('; ')}, got ${got.length ? got.join('; ') : 'no refusal'}`;
 }
 
-// Goldens naming no scored slide (a renamed module or a slide the demo no longer adds).
+// Goldens naming no scored slide (a renamed module or a slide the demo no longer adds), or
+// a case that expects a refusal itself, which the golden cannot change (PR #1009 nit1).
 export function unusedGoldens(goldens, slides) {
-  const ids = new Set(slides.map(s => `${s.module}/${s.id}`));
+  const ids = new Set(slides.filter(s => !s.expect).map(s => `${s.module}/${s.id}`));
   return [...goldens.keys()].filter(key => !ids.has(key));
 }
 
@@ -266,13 +269,17 @@ export function scoreModule(name, records, dumps, goldens = new Map()) {
       const wrong = expectedRefusal(about.expect, refusals, oursById.get(origin)?.write ?? ours.write, oursById.get(origin)?.leftover);
       return wrong ? fail(wrong) : { ...slide, pass: true };
     }
+    // A write refusal fails every slide, also one whose golden expects its refusals (PR #1009 M1).
+    const write = ours.write ?? oursById.get(origin)?.write;
+    if (write) return fail('write refused: ' + refusalText(write));
     const golden = goldens.get(`${name}/${id}`);
     if (golden) {
-      const wrong = goldenRefusal(golden, refusals);
+      const left = oursById.get(origin)?.leftover ?? [];
+      const wrong = goldenRefusal(golden, refusals)
+        ?? (left.length ? `refused as the golden expects, but ours' slide has ${left.join(', ')}` : null);
       return wrong ? fail(wrong) : { ...slide, pass: true, golden: true };
     }
     if (refusals.length) return fail('refused: ' + refusalText(refusals[0]));
-    if (ours.write) return fail('write refused: ' + refusalText(ours.write));
     // A case deck's slides are independent: only the case's own upstream calls count.
     const upRefused = about ? upById.get(origin)?.refusals[0] : up.slides.find(s => s.refusals.length)?.refusals[0];
     // A case whose upstream output is defective has no usable reference until a golden dump exists.
@@ -344,7 +351,7 @@ function render(all, declared) {
     '`dump.py` (python-pptx 1.0.2) and compared with `known-differences.json` applied. A slide passes when ours',
     'refused nothing and the dumps are equal. A slide is M1 when every API and option it used is M1 in',
     '`pptxgenjs-option-contracts.mjs` (`milestones`), M2 when it also uses an M2 one; the denominator is every slide of',
-    'every module. A slide ours refuses passes only when its golden (`golden/<module>/<slide>.json`) expects exactly',
+    'every module. A slide ours refuses passes only when its golden (`golden/refusals/<module>/<slide>.json`) expects exactly',
     'those refusals (ADR-0037 criterion 5).',
     '',
     `M1: ${m1.filter(s => s.pass).length} of ${m1.length} M1 slides pass. All slides: ${slides.filter(s => s.pass).length} of ${slides.length} pass.`,

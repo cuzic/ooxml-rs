@@ -3217,6 +3217,21 @@ test('a cell fontSize 0 writes no size and an empty run array a bare paragraph',
   assert.deepEqual(rows[1][1].map(p => [p.bullet, p.endPara]), [[{ none: true }, { lang: 'en-US', sz: 1200 }]]);
 });
 
+// PR #1009 m3: checked against pptxgenjs@4.0.1 output.
+test('an empty run array writes no link, and its cell hyperlink still keeps the default black off', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([[{ text: [], options: { hyperlink: { url: 'https://example.com/' } } }, 'x']], { x: 1, y: 1, colW: [2, 2], fontSize: 18 });
+  pres.addSlide().addTable([[{ text: [], options: { hyperlink: { slide: 99 } } }, 'y']], { x: 1, y: 1, colW: [2, 2] });
+  const slides = (await plan()).slides;
+  const [empty, other] = slides[0].objects[0].rows[0].cells;
+  assert.deepEqual(empty.paragraphs, [{ runs: [], endPara: { lang: 'en-US' } }]);
+  // src/gen-objects.ts:832-835: 'hyperlink' occurs in the rows, so no cell gets 000000.
+  assert.deepEqual(other.paragraphs[0].runs.map(r => [r.text, r.color]), [['x', undefined]]);
+  // No run carries the link, so the slide target is not checked (upstream writes no relationship).
+  assert.deepEqual(slides[1].objects[0].rows[0].cells[0].paragraphs, [{ runs: [], endPara: { lang: 'en-US' } }]);
+  assert.equal('ownLink' in empty, false);
+});
+
 // Regression inputs from the failed loop task m2u3 (docs/reviews/m2u3-loop-failure.md).
 const cellLinks = slide => slide.objects.at(-1).rows.map(row => row.cells.map(cell =>
   cell.paragraphs.flatMap(p => p.runs.map(r => [r.text, r.link?.slide]))));

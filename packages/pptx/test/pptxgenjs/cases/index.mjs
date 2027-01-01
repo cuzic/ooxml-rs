@@ -340,7 +340,8 @@ const m2Values = {
   // src/gen-tables.ts:189-505, src/gen-objects.ts:947-989 (M2 unit 3).
   'slide.addTable.autoPage': [[true, false], [['yes', UNSUPPORTED]]],
   'slide.addTable.autoPageRepeatHeader': [[true, false], [['yes', UNSUPPORTED]]],
-  'slide.addTable.autoPageHeaderRows': [[0, 1, 2], [[-1, INVALID], [1.5, INVALID]]],
+  // Up to and past the table's 30 rows (PR #1009 m5).
+  'slide.addTable.autoPageHeaderRows': [[0, 1, 2, 29, 30, 31], [[-1, INVALID], [1.5, INVALID]]],
   'slide.addTable.autoPageLineWeight': [[-1, -0.5, 0, 0.5, 1], [[NaN, INVALID], ['0.5', INVALID]]],
   'slide.addTable.autoPageCharWeight': [[-1, -0.5, 0, 0.5, 1], [[NaN, INVALID], ['0.5', INVALID]]],
   'slide.addTable.autoPageSlideStartY': [[0, 0.5, 1.5, 100, 914400], [[-1, INVALID], [NaN, INVALID]]],
@@ -415,6 +416,10 @@ for (const contract of ['slide.addTable', 'tableCellOptions', 'tableRun']) {
     add(contract, key, valuesOf(contract, key), tableMakers[contract](key), { perSlide: true, deck: m2Deck(contract), path: (paths[contract] ?? '') + key });
   }
 }
+// A colspan past the grid's width in a later row (src/gen-xml.ts:216-258; PR #1009 m5): 2 fits, 3 does not.
+add('tableCellOptions', 'colspan', [[2], [[3, INVALID, 'rows[1][0].options.colspan']]],
+  (s, v) => s.addTable([[text2(label('colspan', v)), text2('b')], [text2('span', { colspan: v })]], { ...at, colW: [3, 3] }),
+  { perSlide: true, deck: m2Deck('tableCellOptions'), name: 'tableCellOptions.colspan in a later row' });
 // tableFill on a cell and on the table (src/gen-xml.ts:303-305,317-318).
 for (const key of contracts.tableFill) {
   const base = key === 'color' ? {} : { color: 'FF0000' };
@@ -459,6 +464,13 @@ for (const [contract, maker] of Object.entries(masterMakers)) {
     add(contract, key, valuesOf(contract, key), make, { own: true, deck: m2Deck(contract) });
   }
 }
+// addText into a slot passes a key the slot already sets (M2 setup unit: cleanOpts sets bullet,
+// objectName, line and the spacing, the slot its style keys): refused with UNSUPPORTED_OPTION (PR #1009 m5).
+add('pres.defineSlideMaster.placeholder', 'fontSize', [[], [{ fontSize: 14 }, { color: 'FF0000' }, { bullet: true }, { objectName: 'n' }, { lineSpacing: 20 }]
+  .map(v => [v, UNSUPPORTED, Object.keys(v)[0]])], (pres, v) => {
+  pres.defineSlideMaster({ title: `Styled ${++masters}`, objects: [slot({ fontSize: 20, color: '0000FF' })] });
+  pres.addSlide({ masterName: `Styled ${masters}` }).addText('x', { placeholder: 'slot', ...v });
+}, { own: true, deck: m2Deck('pres.defineSlideMaster.placeholder'), name: 'addText into a styled slot' });
 // addSlide({ masterName }): the value names a master the case defined before (or not).
 add('pres.addSlide.defined', 'masterName', valuesOf('pres.addSlide.defined', 'masterName'), (pres, v, refused) => {
   const title = refused ? `Defined ${++masters}` : v;
@@ -746,6 +758,10 @@ const m2HandWritten = {
       [text2('zero', { fontSize: 0 }), { text: [], options: {} }],
       [{ text: [text2('own', { fontSize: 20 }), text2(' inherits')], options: { fontSize: 0 } }, { text: [text2('')], options: {} }],
     ], { x: 1, y: 1, colW: [3, 3], fontSize: 0 }) },
+    // src/gen-xml.ts:1340-1342, src/gen-objects.ts:832-835 (PR #1009 m3).
+    { name: 'empty run array in a linked cell', option: 'tableCell.text:runs', run: pres => pres.addSlide().addTable([
+      [{ text: [], options: { hyperlink: { url: 'https://example.com/' } } }, text2('no default black')],
+    ], { x: 1, y: 1, colW: [3, 3], fontSize: 18 }) },
     { name: 'spans, fills, borders and valign together', option: 'tableCellOptions.colspan', run: pres => pres.addSlide().addTable([
       [text2('span 2 × 2', { colspan: 2, rowspan: 2, fill: { color: 'DDEEFF' }, valign: 'middle', align: 'center' }), text2('c', { color: 'FF0000' })],
       [text2('d', { fill: 'accent2', bold: true })],

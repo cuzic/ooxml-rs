@@ -271,9 +271,13 @@ async function leftover(bytes) {
   const slide = await zip.file('ppt/slides/slide1.xml')?.async('string');
   if (slide === undefined) return [];
   const rels = await zip.file('ppt/slides/_rels/slide1.xml.rels')?.async('string') ?? '';
+  // An empty placeholder is the layout's slot (a defineSlideMaster slide writes its empty text
+  // slots), not something the refused call added (PR #1009 m5).
+  const emptySlot = /<p:sp>(?:(?!<\/p:sp>)[\s\S])*?<p:ph[ >/](?:(?!<\/p:sp>)(?!<a:t>)[\s\S])*<\/p:sp>/g;
+  const rest = slide.replace(emptySlot, '');
   return [
     [/<p:(sp|pic|graphicFrame|cxnSp|grpSp)[ >]/, 'a shape'], [/<p:bg[ >]/, 'a background'], [/<p:sld [^>]*show="0"/, 'the hidden flag'],
-  ].filter(([pattern]) => pattern.test(slide)).map(([, what]) => what).concat(/notesSlide/.test(rels) ? ['notes'] : []);
+  ].filter(([pattern]) => pattern.test(rest)).map(([, what]) => what).concat(/notesSlide/.test(rels) ? ['notes'] : []);
 }
 
 // Setup per § "Running a demo": the docProps assignments and layout of

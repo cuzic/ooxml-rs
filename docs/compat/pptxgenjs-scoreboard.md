@@ -6,16 +6,16 @@ Each vendored demo module (`packages/pptx/test/pptxgenjs/upstream/`) runs on Ppt
 `dump.py` (python-pptx 1.0.2) and compared with `known-differences.json` applied. A slide passes when ours
 refused nothing and the dumps are equal. A slide is M1 when every API and option it used is M1 in
 `pptxgenjs-option-contracts.mjs` (`milestones`), M2 when it also uses an M2 one; the denominator is every slide of
-every module. A slide ours refuses passes only when its golden (`golden/<module>/<slide>.json`) expects exactly
+every module. A slide ours refuses passes only when its golden (`golden/refusals/<module>/<slide>.json`) expects exactly
 those refusals (ADR-0037 criterion 5).
 
 M1: 10 of 10 M1 slides pass. All slides: 48 of 81 pass.
 
 M2: 38 of 40 M2 slides pass.
 
-Cases compared with upstream: 345 of 356 M1 cases pass. Cases where ours refuses the call: 489 of 489 refused as expected (upstream accepts 394 of them silently). 1455 cases in all; § "Our own cases".
+Cases compared with upstream: 345 of 356 M1 cases pass. Cases where ours refuses the call: 489 of 489 refused as expected (upstream accepts 394 of them silently). 1469 cases in all; § "Our own cases".
 
-M2 cases compared with upstream: 389 of 406 M2 cases pass. M2 cases where ours refuses the call: 191 of 191 refused as expected (upstream accepts 148 of them silently).
+M2 cases compared with upstream: 397 of 414 M2 cases pass. M2 cases where ours refuses the call: 197 of 197 refused as expected (upstream accepts 154 of them silently).
 
 ## Per module
 
@@ -144,7 +144,7 @@ that one call with the expected code and option (nothing is compared); the Upstr
 
 Expected refusals: 489 of 489 pass. Upstream accepts 394 of them silently, warns on 59, throws on 11 and fails to write 25.
 
-M2: expected refusals 191 of 191 pass. Upstream accepts 148 of them silently, warns on 26, throws on 4 and fails to write 13.
+M2: expected refusals 197 of 197 pass. Upstream accepts 154 of them silently, warns on 26, throws on 4 and fails to write 13.
 
 | Deck | Cases | M1 cases | Pass (M1) | M2 cases | Pass (M2) | Expected refusals (pass) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -172,8 +172,8 @@ M2: expected refusals 191 of 191 pass. Upstream accepts 148 of them silently, wa
 | `case_slide.background` | 21 | 21 | 21 | 0 | 0 | 8 (8) |
 | `case_slide.slideNumber` | 53 | 53 | 53 | 0 | 0 | 14 (14) |
 | `case_slide` | 18 | 17 | 17 | 0 | 0 | 6 (6) |
-| `case_m2_slide.addTable` | 192 | 0 | 0 | 191 | 182 | 56 (56) |
-| `case_m2_tableCellOptions` | 87 | 0 | 0 | 86 | 85 | 34 (34) |
+| `case_m2_slide.addTable` | 198 | 0 | 0 | 197 | 188 | 56 (56) |
+| `case_m2_tableCellOptions` | 89 | 0 | 0 | 88 | 87 | 35 (35) |
 | `case_m2_tableRun` | 76 | 0 | 0 | 76 | 75 | 28 (28) |
 | `case_m2_tableFill` | 44 | 0 | 0 | 44 | 44 | 16 (16) |
 | `case_m2_tableBorder` | 8 | 0 | 0 | 8 | 8 | 3 (3) |
@@ -181,7 +181,7 @@ M2: expected refusals 191 of 191 pass. Upstream accepts 148 of them silently, wa
 | `case_defect_10` | 1 | 0 | 0 | 1 | 0 | 0 (0) |
 | `case_m2_pres.defineSlideMaster.object` | 18 | 0 | 0 | 15 | 15 | 7 (7) |
 | `case_m2_pres.defineSlideMaster.text` | 8 | 0 | 0 | 8 | 8 | 2 (2) |
-| `case_m2_pres.defineSlideMaster.placeholder` | 105 | 0 | 0 | 105 | 101 | 30 (30) |
+| `case_m2_pres.defineSlideMaster.placeholder` | 110 | 0 | 0 | 110 | 106 | 35 (35) |
 | `case_m2_pres.addSlide.defined` | 4 | 0 | 0 | 4 | 4 | 2 (2) |
 | `case_defect_11` | 1 | 0 | 0 | 1 | 0 | 0 (0) |
 | `case_m2_pres.addSlide.defined.sectionTitle` | 2 | 0 | 0 | 2 | 2 | 1 (1) |
@@ -223,7 +223,7 @@ M2: expected refusals 191 of 191 pass. Upstream accepts 148 of them silently, wa
 | `case_combinations` | 24 | 23 | 23 | 1 | 1 | 0 (0) |
 | `case_table_width_named` | 1 | 1 | 1 | 0 | 0 | 0 (0) |
 | `case_table_width_defined` | 1 | 1 | 1 | 0 | 0 | 0 (0) |
-| `case_m2_combinations` | 2 | 0 | 0 | 2 | 2 | 0 (0) |
+| `case_m2_combinations` | 3 | 0 | 0 | 3 | 3 | 0 (0) |
 
 ### Per case
 
@@ -1031,105 +1031,111 @@ M2: expected refusals 191 of 191 pass. Upstream accepts 148 of them silently, wa
 | `case_m2_slide.addTable` | 41.1 | slide.addTable.autoPageHeaderRows = 1 | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 42 | slide.addTable.autoPageHeaderRows = 2 | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 42.1 | slide.addTable.autoPageHeaderRows = 2 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 45 | slide.addTable.autoPageLineWeight = -1 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 46 | slide.addTable.autoPageLineWeight = -0.5 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 46.1 | slide.addTable.autoPageLineWeight = -0.5 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 47 | slide.addTable.autoPageLineWeight = 0 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 47.1 | slide.addTable.autoPageLineWeight = 0 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 48 | slide.addTable.autoPageLineWeight = 0.5 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 48.1 | slide.addTable.autoPageLineWeight = 0.5 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 49 | slide.addTable.autoPageLineWeight = 1 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 49.1 | slide.addTable.autoPageLineWeight = 1 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 52 | slide.addTable.autoPageCharWeight = -1 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 52.1 | slide.addTable.autoPageCharWeight = -1 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 53 | slide.addTable.autoPageCharWeight = -0.5 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 53.1 | slide.addTable.autoPageCharWeight = -0.5 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 54 | slide.addTable.autoPageCharWeight = 0 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 54.1 | slide.addTable.autoPageCharWeight = 0 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 55 | slide.addTable.autoPageCharWeight = 0.5 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 55.1 | slide.addTable.autoPageCharWeight = 0.5 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 56 | slide.addTable.autoPageCharWeight = 1 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 56.1 | slide.addTable.autoPageCharWeight = 1 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 59 | slide.addTable.autoPageSlideStartY = 0 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 59.1 | slide.addTable.autoPageSlideStartY = 0 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 60 | slide.addTable.autoPageSlideStartY = 0.5 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 60.1 | slide.addTable.autoPageSlideStartY = 0.5 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 61 | slide.addTable.autoPageSlideStartY = 1.5 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 61.1 | slide.addTable.autoPageSlideStartY = 1.5 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 62 | slide.addTable.autoPageSlideStartY = 100 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 62.1 | slide.addTable.autoPageSlideStartY = 100 | M2 | fail | differs (4 fields) | accepts |
-| `case_m2_slide.addTable` | 62.2 | slide.addTable.autoPageSlideStartY = 100 | M2 | fail | differs (4 fields) | accepts |
-| `case_m2_slide.addTable` | 63 | slide.addTable.autoPageSlideStartY = 914400 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 63.1 | slide.addTable.autoPageSlideStartY = 914400 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 66 | slide.addTable.verbose = false | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 66.1 | slide.addTable.verbose = false | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 69 | slide.addTable.fontSize = 1 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 70 | slide.addTable.fontSize = 1.01 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 71 | slide.addTable.fontSize = 10.5 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 72 | slide.addTable.fontSize = 12 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 73 | slide.addTable.fontSize = 3999.99 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 74 | slide.addTable.fontSize = 4000 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 75 | slide.addTable.fontSize = "14" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 76 | slide.addTable.fontSize = 0 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 81 | slide.addTable.fontFace = "Arial" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 82 | slide.addTable.fontFace = "Noto Sans JP" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 83 | slide.addTable.fontFace = "Courier New" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 84 | slide.addTable.fontFace = "" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 86 | slide.addTable.bold = true | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 87 | slide.addTable.bold = false | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 90 | slide.addTable.italic = true | M2 | fail | differs (4 fields) | accepts |
-| `case_m2_slide.addTable` | 91 | slide.addTable.italic = false | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 94 | slide.addTable.underline = true | M2 | fail | differs (4 fields) | accepts |
-| `case_m2_slide.addTable` | 95 | slide.addTable.underline = false | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 96 | slide.addTable.underline = {"style":"sng"} | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 97 | slide.addTable.underline = {"style":"dbl"} | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 98 | slide.addTable.underline = {"style":"wavyDbl"} | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 99 | slide.addTable.underline = {"style":"none"} | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 100 | slide.addTable.underline = {"style":"sng","color":"FF0000"} | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 104 | slide.addTable.color = "FF0000" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 105 | slide.addTable.color = "#00ff00" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 106 | slide.addTable.color = "0088CC" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 107 | slide.addTable.color = "accent1" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 108 | slide.addTable.color = "accent6" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 109 | slide.addTable.color = "tx1" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 110 | slide.addTable.color = "bg2" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 115 | slide.addTable.hyperlink = {"url":"https://example.com/"} | M2 | fail | differs (8 fields) | accepts |
-| `case_m2_slide.addTable` | 116 | slide.addTable.hyperlink = {"url":"https://example.com/","tooltip":"Tip <&>"} | M2 | fail | differs (8 fields) | accepts |
-| `case_m2_slide.addTable` | 117 | slide.addTable.hyperlink = {"url":"https://example.com/?a=1&b=2"} | M2 | fail | differs (8 fields) | accepts |
-| `case_m2_slide.addTable` | 118 | slide.addTable.hyperlink = {"slide":1} | M2 | fail | differs (8 fields) | accepts |
-| `case_m2_slide.addTable` | 119 | slide.addTable.hyperlink = {"slide":2,"tooltip":""} | M2 | fail | differs (8 fields) | accepts |
-| `case_m2_slide.addTable` | 125 | slide.addTable.margin = 0 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 126 | slide.addTable.margin = 0.5 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 127 | slide.addTable.margin = 0.99 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 128 | slide.addTable.margin = 1 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 129 | slide.addTable.margin = 5 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 130 | slide.addTable.margin = 100 | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 132 | slide.addTable.align = "left" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 133 | slide.addTable.align = "center" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 134 | slide.addTable.align = "right" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 136 | slide.addTable.border = [null,null,null,null] | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 137 | slide.addTable.border = [0,0,0,0] | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 138 | slide.addTable.border = [{"pt":1,"color":"FF0000"},null,{"pt":"1","color":"00FF00"}, | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 139 | slide.addTable.border = {"pt":1,"color":"FF0000"} | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 143 | slide.addTable.fill = "FF0000" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 144 | slide.addTable.fill = "accent1" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 145 | slide.addTable.fill = {"color":"00FF00"} | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 146 | slide.addTable.fill = {"color":"accent1","transparency":50} | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 147 | slide.addTable.fill = {"color":"FF0000","type":"solid"} | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 148 | slide.addTable.fill = {"type":"none"} | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 149 | slide.addTable.fill = {"type":"none","color":"FF0000","transparency":50} | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 156 | slide.addTable.valign = "top" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 157 | slide.addTable.valign = "middle" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 158 | slide.addTable.valign = "center" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 159 | slide.addTable.valign = "bottom" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 160 | slide.addTable.valign = "btm" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 161 | slide.addTable.valign = "c" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 162 | slide.addTable.valign = "m" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 163 | slide.addTable.valign = "C" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 164 | slide.addTable.valign = "M" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 165 | slide.addTable.valign = "t" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 166 | slide.addTable.valign = "b" | M2 | pass |  | accepts |
-| `case_m2_slide.addTable` | 167 | slide.addTable.valign = "ctr" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 43 | slide.addTable.autoPageHeaderRows = 29 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 43.1 | slide.addTable.autoPageHeaderRows = 29 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 44 | slide.addTable.autoPageHeaderRows = 30 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 44.1 | slide.addTable.autoPageHeaderRows = 30 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 45 | slide.addTable.autoPageHeaderRows = 31 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 45.1 | slide.addTable.autoPageHeaderRows = 31 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 48 | slide.addTable.autoPageLineWeight = -1 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 49 | slide.addTable.autoPageLineWeight = -0.5 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 49.1 | slide.addTable.autoPageLineWeight = -0.5 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 50 | slide.addTable.autoPageLineWeight = 0 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 50.1 | slide.addTable.autoPageLineWeight = 0 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 51 | slide.addTable.autoPageLineWeight = 0.5 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 51.1 | slide.addTable.autoPageLineWeight = 0.5 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 52 | slide.addTable.autoPageLineWeight = 1 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 52.1 | slide.addTable.autoPageLineWeight = 1 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 55 | slide.addTable.autoPageCharWeight = -1 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 55.1 | slide.addTable.autoPageCharWeight = -1 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 56 | slide.addTable.autoPageCharWeight = -0.5 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 56.1 | slide.addTable.autoPageCharWeight = -0.5 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 57 | slide.addTable.autoPageCharWeight = 0 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 57.1 | slide.addTable.autoPageCharWeight = 0 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 58 | slide.addTable.autoPageCharWeight = 0.5 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 58.1 | slide.addTable.autoPageCharWeight = 0.5 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 59 | slide.addTable.autoPageCharWeight = 1 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 59.1 | slide.addTable.autoPageCharWeight = 1 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 62 | slide.addTable.autoPageSlideStartY = 0 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 62.1 | slide.addTable.autoPageSlideStartY = 0 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 63 | slide.addTable.autoPageSlideStartY = 0.5 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 63.1 | slide.addTable.autoPageSlideStartY = 0.5 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 64 | slide.addTable.autoPageSlideStartY = 1.5 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 64.1 | slide.addTable.autoPageSlideStartY = 1.5 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 65 | slide.addTable.autoPageSlideStartY = 100 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 65.1 | slide.addTable.autoPageSlideStartY = 100 | M2 | fail | differs (4 fields) | accepts |
+| `case_m2_slide.addTable` | 65.2 | slide.addTable.autoPageSlideStartY = 100 | M2 | fail | differs (4 fields) | accepts |
+| `case_m2_slide.addTable` | 66 | slide.addTable.autoPageSlideStartY = 914400 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 66.1 | slide.addTable.autoPageSlideStartY = 914400 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 69 | slide.addTable.verbose = false | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 69.1 | slide.addTable.verbose = false | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 72 | slide.addTable.fontSize = 1 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 73 | slide.addTable.fontSize = 1.01 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 74 | slide.addTable.fontSize = 10.5 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 75 | slide.addTable.fontSize = 12 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 76 | slide.addTable.fontSize = 3999.99 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 77 | slide.addTable.fontSize = 4000 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 78 | slide.addTable.fontSize = "14" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 79 | slide.addTable.fontSize = 0 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 84 | slide.addTable.fontFace = "Arial" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 85 | slide.addTable.fontFace = "Noto Sans JP" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 86 | slide.addTable.fontFace = "Courier New" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 87 | slide.addTable.fontFace = "" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 89 | slide.addTable.bold = true | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 90 | slide.addTable.bold = false | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 93 | slide.addTable.italic = true | M2 | fail | differs (4 fields) | accepts |
+| `case_m2_slide.addTable` | 94 | slide.addTable.italic = false | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 97 | slide.addTable.underline = true | M2 | fail | differs (4 fields) | accepts |
+| `case_m2_slide.addTable` | 98 | slide.addTable.underline = false | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 99 | slide.addTable.underline = {"style":"sng"} | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 100 | slide.addTable.underline = {"style":"dbl"} | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 101 | slide.addTable.underline = {"style":"wavyDbl"} | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 102 | slide.addTable.underline = {"style":"none"} | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 103 | slide.addTable.underline = {"style":"sng","color":"FF0000"} | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 107 | slide.addTable.color = "FF0000" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 108 | slide.addTable.color = "#00ff00" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 109 | slide.addTable.color = "0088CC" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 110 | slide.addTable.color = "accent1" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 111 | slide.addTable.color = "accent6" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 112 | slide.addTable.color = "tx1" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 113 | slide.addTable.color = "bg2" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 118 | slide.addTable.hyperlink = {"url":"https://example.com/"} | M2 | fail | differs (8 fields) | accepts |
+| `case_m2_slide.addTable` | 119 | slide.addTable.hyperlink = {"url":"https://example.com/","tooltip":"Tip <&>"} | M2 | fail | differs (8 fields) | accepts |
+| `case_m2_slide.addTable` | 120 | slide.addTable.hyperlink = {"url":"https://example.com/?a=1&b=2"} | M2 | fail | differs (8 fields) | accepts |
+| `case_m2_slide.addTable` | 121 | slide.addTable.hyperlink = {"slide":1} | M2 | fail | differs (8 fields) | accepts |
+| `case_m2_slide.addTable` | 122 | slide.addTable.hyperlink = {"slide":2,"tooltip":""} | M2 | fail | differs (8 fields) | accepts |
+| `case_m2_slide.addTable` | 128 | slide.addTable.margin = 0 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 129 | slide.addTable.margin = 0.5 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 130 | slide.addTable.margin = 0.99 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 131 | slide.addTable.margin = 1 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 132 | slide.addTable.margin = 5 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 133 | slide.addTable.margin = 100 | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 135 | slide.addTable.align = "left" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 136 | slide.addTable.align = "center" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 137 | slide.addTable.align = "right" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 139 | slide.addTable.border = [null,null,null,null] | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 140 | slide.addTable.border = [0,0,0,0] | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 141 | slide.addTable.border = [{"pt":1,"color":"FF0000"},null,{"pt":"1","color":"00FF00"}, | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 142 | slide.addTable.border = {"pt":1,"color":"FF0000"} | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 146 | slide.addTable.fill = "FF0000" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 147 | slide.addTable.fill = "accent1" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 148 | slide.addTable.fill = {"color":"00FF00"} | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 149 | slide.addTable.fill = {"color":"accent1","transparency":50} | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 150 | slide.addTable.fill = {"color":"FF0000","type":"solid"} | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 151 | slide.addTable.fill = {"type":"none"} | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 152 | slide.addTable.fill = {"type":"none","color":"FF0000","transparency":50} | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 159 | slide.addTable.valign = "top" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 160 | slide.addTable.valign = "middle" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 161 | slide.addTable.valign = "center" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 162 | slide.addTable.valign = "bottom" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 163 | slide.addTable.valign = "btm" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 164 | slide.addTable.valign = "c" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 165 | slide.addTable.valign = "m" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 166 | slide.addTable.valign = "C" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 167 | slide.addTable.valign = "M" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 168 | slide.addTable.valign = "t" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 169 | slide.addTable.valign = "b" | M2 | pass |  | accepts |
+| `case_m2_slide.addTable` | 170 | slide.addTable.valign = "ctr" | M2 | pass |  | accepts |
 | `case_m2_slide.addTable` | 10 | slide.addTable.w = 0 | M2 | pass | refused as expected | accepts |
 | `case_m2_slide.addTable` | 11 | slide.addTable.w = -1 | M2 | pass | refused as expected | accepts |
 | `case_m2_slide.addTable` | 12 | slide.addTable.w = "abc" | M2 | pass | refused as expected | accepts |
@@ -1141,51 +1147,51 @@ M2: expected refusals 191 of 191 pass. Upstream accepts 148 of them silently, wa
 | `case_m2_slide.addTable` | 33 | slide.addTable.rowH = "x" | M2 | pass | refused as expected | accepts |
 | `case_m2_slide.addTable` | 36 | slide.addTable.autoPage = "yes" | M2 | pass | refused as expected | accepts |
 | `case_m2_slide.addTable` | 39 | slide.addTable.autoPageRepeatHeader = "yes" | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 43 | slide.addTable.autoPageHeaderRows = -1 | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 44 | slide.addTable.autoPageHeaderRows = 1.5 | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 50 | slide.addTable.autoPageLineWeight = NaN | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 51 | slide.addTable.autoPageLineWeight = "0.5" | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 57 | slide.addTable.autoPageCharWeight = NaN | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 58 | slide.addTable.autoPageCharWeight = "0.5" | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 64 | slide.addTable.autoPageSlideStartY = -1 | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 65 | slide.addTable.autoPageSlideStartY = NaN | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 67 | slide.addTable.verbose = true | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 68 | slide.addTable.verbose = "no" | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 77 | slide.addTable.fontSize = 0.99 | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 78 | slide.addTable.fontSize = 4000.01 | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 79 | slide.addTable.fontSize = -12 | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 80 | slide.addTable.fontSize = "x" | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 85 | slide.addTable.fontFace = 12 | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 88 | slide.addTable.bold = "yes" | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 89 | slide.addTable.bold = 1 | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 92 | slide.addTable.italic = "yes" | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 93 | slide.addTable.italic = 1 | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 101 | slide.addTable.underline = "sng" | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 102 | slide.addTable.underline = {"style":"bogus"} | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 103 | slide.addTable.underline = {} | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 111 | slide.addTable.color = "F00" | M2 | pass | refused as expected | warns: "F00" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
-| `case_m2_slide.addTable` | 112 | slide.addTable.color = "accent7" | M2 | pass | refused as expected | warns: "accent7" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.Scheme |
-| `case_m2_slide.addTable` | 113 | slide.addTable.color = "red" | M2 | pass | refused as expected | warns: "red" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
-| `case_m2_slide.addTable` | 114 | slide.addTable.color = 1 | M2 | pass | refused as expected | write throws: (colorStr \|\| "").replace is not a function |
-| `case_m2_slide.addTable` | 120 | slide.addTable.hyperlink = {"url":""} | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 121 | slide.addTable.hyperlink = {"url":"https://example.com/","slide":1} | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 122 | slide.addTable.hyperlink = {"slide":0} | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 123 | slide.addTable.hyperlink = {"tooltip":"t"} | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 124 | slide.addTable.hyperlink = "https://example.com/" | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 131 | slide.addTable.margin = -1 | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 135 | slide.addTable.align = "middle" | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 140 | slide.addTable.border = [null,null,null] | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 141 | slide.addTable.border = "x" | M2 | pass | refused as expected | throws: Cannot create property '1' on string 'x' |
-| `case_m2_slide.addTable` | 142 | slide.addTable.border = [{"pt":0,"color":"000000"},{"pt":2,"color":"accent1"},{"pt": | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 150 | slide.addTable.fill = "bogus" | M2 | pass | refused as expected | warns: "bogus" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeCo |
-| `case_m2_slide.addTable` | 151 | slide.addTable.fill = {"transparency":50} | M2 | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
-| `case_m2_slide.addTable` | 152 | slide.addTable.fill = {"type":"solid"} | M2 | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
-| `case_m2_slide.addTable` | 153 | slide.addTable.fill = {"type":"gradient","color":"FF0000"} | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 154 | slide.addTable.fill = {"type":"none","color":"bogus"} | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 155 | slide.addTable.fill = {"glow":1} | — | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
-| `case_m2_slide.addTable` | 168 | slide.addTable.valign = "bogus" | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 169 | slide.addTable.valign = "Top" | M2 | pass | refused as expected | accepts |
-| `case_m2_slide.addTable` | 170 | slide.addTable.valign = 1 | M2 | pass | refused as expected | write throws: cellOpts.valign.replace is not a function |
+| `case_m2_slide.addTable` | 46 | slide.addTable.autoPageHeaderRows = -1 | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 47 | slide.addTable.autoPageHeaderRows = 1.5 | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 53 | slide.addTable.autoPageLineWeight = NaN | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 54 | slide.addTable.autoPageLineWeight = "0.5" | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 60 | slide.addTable.autoPageCharWeight = NaN | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 61 | slide.addTable.autoPageCharWeight = "0.5" | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 67 | slide.addTable.autoPageSlideStartY = -1 | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 68 | slide.addTable.autoPageSlideStartY = NaN | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 70 | slide.addTable.verbose = true | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 71 | slide.addTable.verbose = "no" | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 80 | slide.addTable.fontSize = 0.99 | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 81 | slide.addTable.fontSize = 4000.01 | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 82 | slide.addTable.fontSize = -12 | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 83 | slide.addTable.fontSize = "x" | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 88 | slide.addTable.fontFace = 12 | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 91 | slide.addTable.bold = "yes" | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 92 | slide.addTable.bold = 1 | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 95 | slide.addTable.italic = "yes" | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 96 | slide.addTable.italic = 1 | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 104 | slide.addTable.underline = "sng" | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 105 | slide.addTable.underline = {"style":"bogus"} | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 106 | slide.addTable.underline = {} | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 114 | slide.addTable.color = "F00" | M2 | pass | refused as expected | warns: "F00" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
+| `case_m2_slide.addTable` | 115 | slide.addTable.color = "accent7" | M2 | pass | refused as expected | warns: "accent7" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.Scheme |
+| `case_m2_slide.addTable` | 116 | slide.addTable.color = "red" | M2 | pass | refused as expected | warns: "red" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColo |
+| `case_m2_slide.addTable` | 117 | slide.addTable.color = 1 | M2 | pass | refused as expected | write throws: (colorStr \|\| "").replace is not a function |
+| `case_m2_slide.addTable` | 123 | slide.addTable.hyperlink = {"url":""} | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 124 | slide.addTable.hyperlink = {"url":"https://example.com/","slide":1} | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 125 | slide.addTable.hyperlink = {"slide":0} | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 126 | slide.addTable.hyperlink = {"tooltip":"t"} | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 127 | slide.addTable.hyperlink = "https://example.com/" | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 134 | slide.addTable.margin = -1 | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 138 | slide.addTable.align = "middle" | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 143 | slide.addTable.border = [null,null,null] | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 144 | slide.addTable.border = "x" | M2 | pass | refused as expected | throws: Cannot create property '1' on string 'x' |
+| `case_m2_slide.addTable` | 145 | slide.addTable.border = [{"pt":0,"color":"000000"},{"pt":2,"color":"accent1"},{"pt": | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 153 | slide.addTable.fill = "bogus" | M2 | pass | refused as expected | warns: "bogus" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeCo |
+| `case_m2_slide.addTable` | 154 | slide.addTable.fill = {"transparency":50} | M2 | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
+| `case_m2_slide.addTable` | 155 | slide.addTable.fill = {"type":"solid"} | M2 | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
+| `case_m2_slide.addTable` | 156 | slide.addTable.fill = {"type":"gradient","color":"FF0000"} | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 157 | slide.addTable.fill = {"type":"none","color":"bogus"} | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 158 | slide.addTable.fill = {"glow":1} | — | pass | refused as expected | warns: "" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeColor'  |
+| `case_m2_slide.addTable` | 171 | slide.addTable.valign = "bogus" | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 172 | slide.addTable.valign = "Top" | M2 | pass | refused as expected | accepts |
+| `case_m2_slide.addTable` | 173 | slide.addTable.valign = 1 | M2 | pass | refused as expected | write throws: cellOpts.valign.replace is not a function |
 | `case_m2_tableCellOptions` | 1 | tableCellOptions.fontSize = 1 | M2 | pass |  | accepts |
 | `case_m2_tableCellOptions` | 2 | tableCellOptions.fontSize = 1.01 | M2 | pass |  | accepts |
 | `case_m2_tableCellOptions` | 3 | tableCellOptions.fontSize = 10.5 | M2 | pass |  | accepts |
@@ -1239,6 +1245,7 @@ M2: expected refusals 191 of 191 pass. Upstream accepts 148 of them silently, wa
 | `case_m2_tableCellOptions` | 81 | tableCellOptions.rowspan = 1 | M2 | pass |  | accepts |
 | `case_m2_tableCellOptions` | 82 | tableCellOptions.rowspan = 2 | M2 | pass |  | accepts |
 | `case_m2_tableCellOptions` | 83 | tableCellOptions.rowspan = 3 | M2 | pass |  | accepts |
+| `case_m2_tableCellOptions` | 88 | tableCellOptions.colspan in a later row = 2 | M2 | pass |  | accepts |
 | `case_m2_tableCellOptions` | 9 | tableCellOptions.fontSize = 0.99 | M2 | pass | refused as expected | accepts |
 | `case_m2_tableCellOptions` | 10 | tableCellOptions.fontSize = 4000.01 | M2 | pass | refused as expected | accepts |
 | `case_m2_tableCellOptions` | 11 | tableCellOptions.fontSize = -12 | M2 | pass | refused as expected | accepts |
@@ -1273,6 +1280,7 @@ M2: expected refusals 191 of 191 pass. Upstream accepts 148 of them silently, wa
 | `case_m2_tableCellOptions` | 85 | tableCellOptions.rowspan = 1.5 | M2 | pass | refused as expected | accepts |
 | `case_m2_tableCellOptions` | 86 | tableCellOptions.rowspan = 4 | M2 | pass | refused as expected | accepts |
 | `case_m2_tableCellOptions` | 87 | tableCellOptions.rowspan = 1001 | M2 | pass | refused as expected | accepts |
+| `case_m2_tableCellOptions` | 89 | tableCellOptions.colspan in a later row = 3 | M2 | pass | refused as expected | accepts |
 | `case_m2_tableRun` | 1 | tableRun.fontSize = 1 | M2 | pass |  | accepts |
 | `case_m2_tableRun` | 2 | tableRun.fontSize = 1.01 | M2 | pass |  | accepts |
 | `case_m2_tableRun` | 3 | tableRun.fontSize = 10.5 | M2 | pass |  | accepts |
@@ -1571,6 +1579,11 @@ M2: expected refusals 191 of 191 pass. Upstream accepts 148 of them silently, wa
 | `case_m2_pres.defineSlideMaster.placeholder` | 99 | pres.defineSlideMaster.placeholder.fontSize = -12 | M2 | pass | refused as expected | accepts |
 | `case_m2_pres.defineSlideMaster.placeholder` | 100 | pres.defineSlideMaster.placeholder.fontSize = "x" | M2 | pass | refused as expected | accepts |
 | `case_m2_pres.defineSlideMaster.placeholder` | 105 | pres.defineSlideMaster.placeholder.fontFace = 12 | M2 | pass | refused as expected | accepts |
+| `case_m2_pres.defineSlideMaster.placeholder` | 106 | addText into a styled slot = {"fontSize":14} | M2 | pass | refused as expected | accepts |
+| `case_m2_pres.defineSlideMaster.placeholder` | 107 | addText into a styled slot = {"color":"FF0000"} | M2 | pass | refused as expected | accepts |
+| `case_m2_pres.defineSlideMaster.placeholder` | 108 | addText into a styled slot = {"bullet":true} | M2 | pass | refused as expected | accepts |
+| `case_m2_pres.defineSlideMaster.placeholder` | 109 | addText into a styled slot = {"objectName":"n"} | M2 | pass | refused as expected | accepts |
+| `case_m2_pres.defineSlideMaster.placeholder` | 110 | addText into a styled slot = {"lineSpacing":20} | M2 | pass | refused as expected | accepts |
 | `case_m2_pres.addSlide.defined` | 1 | pres.addSlide.defined.masterName = "Named" | M2 | pass |  | accepts |
 | `case_m2_pres.addSlide.defined` | 2 | pres.addSlide.defined.masterName = "Named ü" | M2 | pass |  | accepts |
 | `case_m2_pres.addSlide.defined` | 3 | pres.addSlide.defined.masterName = "nope" | M2 | pass | refused as expected | accepts |
@@ -1683,7 +1696,8 @@ M2: expected refusals 191 of 191 pass. Upstream accepts 148 of them silently, wa
 | `case_table_width_named` | 1 | addTable without w or colW on LAYOUT_WIDE (0 EMU frame) | M1 | pass |  | accepts |
 | `case_table_width_defined` | 1 | addTable without w or colW on a defineLayout layout | M1 | pass |  | accepts |
 | `case_m2_combinations` | 1 | cell fontSize 0 under a table fontSize 0, a run size, empty run arrays | M2 | pass |  | accepts |
-| `case_m2_combinations` | 2 | spans, fills, borders and valign together | M2 | pass |  | accepts |
+| `case_m2_combinations` | 2 | empty run array in a linked cell | M2 | pass |  | accepts |
+| `case_m2_combinations` | 3 | spans, fills, borders and valign together | M2 | pass |  | accepts |
 
 ### Differences of failing M1 and M2 cases
 
@@ -1705,49 +1719,49 @@ M2: expected refusals 191 of 191 pass. Upstream accepts 148 of them silently, wa
 - `deck.sections.*: "A" != "Default Section"`
 - `slides.*.section: null != "Default Section"`
 
-#### case_m2_slide.addTable 62.1: slide.addTable.autoPageSlideStartY = 100
+#### case_m2_slide.addTable 65.1: slide.addTable.autoPageSlideStartY = 100
 
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.marL: null != 0`
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.indent: null != 0`
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.bullet: null != {"type":"none"}`
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara.sz: null != 1200`
 
-#### case_m2_slide.addTable 62.2: slide.addTable.autoPageSlideStartY = 100
+#### case_m2_slide.addTable 65.2: slide.addTable.autoPageSlideStartY = 100
 
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.marL: null != 0`
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.indent: null != 0`
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.bullet: null != {"type":"none"}`
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara.sz: null != 1200`
 
-#### case_m2_slide.addTable 90: slide.addTable.italic = true
+#### case_m2_slide.addTable 93: slide.addTable.italic = true
 
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.i: null != true` (4×)
 
-#### case_m2_slide.addTable 94: slide.addTable.underline = true
+#### case_m2_slide.addTable 97: slide.addTable.underline = true
 
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.u: null != "sng"` (4×)
 
-#### case_m2_slide.addTable 115: slide.addTable.hyperlink = {"url":"https://example.com/"}
+#### case_m2_slide.addTable 118: slide.addTable.hyperlink = {"url":"https://example.com/"}
 
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.u: null != "sng"` (4×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.link: null != {"target":{"url":"https://example.com/"},"tooltip":null,"action":null}` (4×)
 
-#### case_m2_slide.addTable 116: slide.addTable.hyperlink = {"url":"https://example.com/","tooltip":"Tip <&>"}
+#### case_m2_slide.addTable 119: slide.addTable.hyperlink = {"url":"https://example.com/","tooltip":"Tip <&>"}
 
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.u: null != "sng"` (4×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.link: null != {"target":{"url":"https://example.com/"},"tooltip":"Tip <&>","action":null}` (4×)
 
-#### case_m2_slide.addTable 117: slide.addTable.hyperlink = {"url":"https://example.com/?a=1&b=2"}
+#### case_m2_slide.addTable 120: slide.addTable.hyperlink = {"url":"https://example.com/?a=1&b=2"}
 
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.u: null != "sng"` (4×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.link: null != {"target":{"url":"https://example.com/?a=1&b=2"},"tooltip":null,"action":null}` (4×)
 
-#### case_m2_slide.addTable 118: slide.addTable.hyperlink = {"slide":1}
+#### case_m2_slide.addTable 121: slide.addTable.hyperlink = {"slide":1}
 
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.u: null != "sng"` (4×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.link: null != {"target":{"part":"slide1.xml"},"tooltip":null,"action":"ppaction://hlinksldjump"}` (4×)
 
-#### case_m2_slide.addTable 119: slide.addTable.hyperlink = {"slide":2,"tooltip":""}
+#### case_m2_slide.addTable 122: slide.addTable.hyperlink = {"slide":2,"tooltip":""}
 
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.u: null != "sng"` (4×)
 - `slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.link: null != {"target":{"part":"slide2.xml"},"tooltip":"","action":"ppaction://hlinksldjump"}` (4×)

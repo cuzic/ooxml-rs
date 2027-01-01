@@ -344,7 +344,7 @@ test('a golden refusal passes only with the same codes and paths, in order', () 
   assert.equal(goldenRefusal({ refusals: [{ code: 'UNSUPPORTED_API', path: 'slide.addChart' }], reason: 'r' }, [at('UNSUPPORTED_API', 'slide.addChart')]), null);
 });
 
-test('goldens are read from golden/<module>/<slide>.json and checked', async () => {
+test('goldens are read from golden/refusals/<module>/<slide>.json and checked', async () => {
   const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
@@ -360,16 +360,18 @@ test('goldens are read from golden/<module>/<slide>.json and checked', async () 
     for (const bad of [{ refusals: [], reason: 'r' }, { refusals: golden.refusals }, { ...golden, extra: 1 },
       { refusals: [{ code: 'X' }], reason: 'r' }, { refusals: [{ code: 'X', path: 'p', option: 'o' }], reason: 'r' }, { ...golden, reason: '' }]) {
       write('demo_x/13.1.json', bad);
-      assert.throws(() => loadGoldens(url), /golden\/demo_x\/13.1.json: expected/);
+      assert.throws(() => loadGoldens(url), /golden\/refusals\/demo_x\/13.1.json: expected/);
     }
     write('demo_x/13.1.json', golden);
     write('demo_x/note.txt', golden);
-    assert.throws(() => loadGoldens(url), /golden\/demo_x\/note.txt/);
+    assert.throws(() => loadGoldens(url), /golden\/refusals\/demo_x\/note.txt/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
   const goldens = new Map([['demo_x/2', {}], ['demo_y/1', {}]]);
   assert.deepEqual(unusedGoldens(goldens, [{ module: 'demo_x', id: '2' }, { module: 'demo_x', id: '3' }]), ['demo_y/1']);
+  // PR #1009 nit1: a golden on a case that expects a refusal is reported too.
+  assert.deepEqual(unusedGoldens(goldens, [{ module: 'demo_x', id: '2', expect: { code: 'X' } }, { module: 'demo_y', id: '1' }]), ['demo_x/2']);
 });
 
 test('the scoreboard passes a refused slide only through its golden', () => {
@@ -392,6 +394,16 @@ test('the scoreboard passes a refused slide only through its golden', () => {
   // A golden does not excuse a setup refusal of the module.
   const setup = { ...records, ours: { ...records.ours, module_: { features: [], refusals: [{ ...refusal, phase: 'setup' }] } } };
   assert.match(scoreModule('demo_x', setup, dumps, new Map([['demo_x/1', { refusals: [{ code: 'UNSUPPORTED_OPTION', path }] }]]))[0].reason, /^setup refused/);
+  // PR #1009 M1: a write refusal fails the slide whatever its golden says, the deck's or the slide's own.
+  const one = new Map([['demo_x/1', { refusals: [{ code: 'UNSUPPORTED_OPTION', path }] }]]);
+  const writeRefusal = { phase: 'write', code: 'BUILD', api: 'pres.write', rust: 'InvalidPlan', message: 'm' };
+  const deckWrite = { ...records, ours: { ...records.ours, write: writeRefusal } };
+  assert.match(scoreModule('demo_x', deckWrite, dumps, one)[0].reason, /^write refused: BUILD/);
+  const slideWrite = { ...records, ours: { ...records.ours, slides: [{ ...slide(1, [refusal]), write: writeRefusal }, slide(2, [refusal])] } };
+  assert.match(scoreModule('demo_x', slideWrite, dumps, one)[0].reason, /^write refused: BUILD/);
+  // PR #1009 m1: the refused call must have left nothing on the slide, as for an expected refusal.
+  const left = { ...records, ours: { ...records.ours, slides: [{ ...slide(1, [refusal]), leftover: ['a shape'] }, slide(2, [refusal])] } };
+  assert.match(scoreModule('demo_x', left, dumps, one)[0].reason, /ours' slide has a shape/);
   // A golden for a slide ours does not refuse fails.
   const accepted = { ...records, ours: record([slide(1), slide(2)]) };
   assert.match(scoreModule('demo_x', accepted, dumps, new Map([['demo_x/1', { refusals: [{ code: 'UNSUPPORTED_OPTION', path }] }]]))[0].reason, /got no refusal/);
