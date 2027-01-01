@@ -1362,6 +1362,8 @@ use std::fmt::NumBuffer;
 pub enum TableWidth {
     #[default]
     Auto,
+    /// `type="auto"` with a nonzero `w:w` (docx-js writes its default table width as 100).
+    AutoSized(u32),
     Nil,
     Dxa(u32),
     Pct(u32),
@@ -1371,6 +1373,7 @@ impl TableWidth {
     fn write(self, mut node: LensMut<'_, impl ooxml_core::ElementSpec>) -> Result<()> {
         let (kind, value) = match self {
             Self::Auto => ("auto", 0),
+            Self::AutoSized(n) => ("auto", n),
             Self::Nil => ("nil", 0),
             Self::Dxa(n) => ("dxa", n),
             Self::Pct(n) => ("pct", n),

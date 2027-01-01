@@ -79,7 +79,7 @@ mirror!(Rule => docx::RowHeightRule { Auto = "auto", AtLeast = "atLeast", Exact 
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 enum Width {
-    Auto {},
+    Auto { size: Option<u32> },
     Nil {},
     Dxa { size: Twips },
     Pct { size: u32 },
@@ -88,7 +88,8 @@ enum Width {
 impl Width {
     fn value(&self) -> docx::TableWidth {
         match self {
-            Self::Auto {} => docx::TableWidth::Auto,
+            Self::Auto { size: None | Some(0) } => docx::TableWidth::Auto,
+            Self::Auto { size: Some(n) } => docx::TableWidth::AutoSized(*n),
             Self::Nil {} => docx::TableWidth::Nil,
             Self::Dxa { size } => docx::TableWidth::Dxa(size.0 as u32),
             Self::Pct { size } => docx::TableWidth::Pct(*size),

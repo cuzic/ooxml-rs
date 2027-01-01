@@ -1038,7 +1038,8 @@ function width(input, api, key) {
     return { type, size: Math.round(n * 50), [PERCENT]: Number(n) };
   }
   const size = twips(o.size, api, key + '.size');
-  return type === 'dxa' ? { type, size } : { type };
+  // upstream writes the size of an auto width as given (default table width: size 100)
+  return type === 'dxa' || (type === 'auto' && size) ? { type, size } : { type };
 }
 
 // src/file/table/table-properties/table-cell-margin.ts:92-107, table-borders.ts:41-45,94-111;
@@ -1127,7 +1128,7 @@ export function table(input) {
   const o = options(api, input);
   const rows = children(api, o.rows, 'rows', ['row']);
   check(rows.length > 0, api, 'rows', o.rows);
-  const t = { kind: 'table', width: { type: 'auto' }, ...box(o, api), rows: [] };
+  const t = { kind: 'table', width: { type: 'auto', size: 100 }, ...box(o, api), rows: [] };
   if (o.layout !== undefined) t.layout = enumValue('TableLayoutType', o.layout, api, 'layout');
   if (o.indent !== undefined) t.indent = width(o.indent, api, 'indent');
   if (o.alignment !== undefined) {
