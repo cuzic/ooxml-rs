@@ -3108,6 +3108,8 @@ test('autoPage slides join the section a plain addSlide would, or refuse before 
   const before = await taken.plan();
   assert.throws(() => slide.addTable(rows, pageOpts), refusal('INVALID_VALUE', 'slide.addTable', 'sectionTitle'));
   assert.deepEqual(await taken.plan(), before);
+  // PR #982 m1: the late refusal leaves newAutoPagedSlides unset.
+  assert.equal(slide.newAutoPagedSlides, undefined);
   assert.deepEqual(taken.calls.map(c => c.base), [[1, 2, 3], [1, 2, 3]]);
   assert.deepEqual([...bytes], [1, 2, 3]);
 });
