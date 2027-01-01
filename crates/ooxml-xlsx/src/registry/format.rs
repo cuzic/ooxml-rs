@@ -273,7 +273,7 @@ pub enum Fill {
 /// One border side: `style` (`thin`, `medium`, `dashed`, …) and colour.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Side {
-    /// `style`.
+    /// `style`. An empty string is a colour-only side (`<left><color/></left>`, no `style` attribute, as openpyxl writes `Side(color=...)`).
     pub style: String,
     /// `color`.
     pub color: Option<Color>,
@@ -292,6 +292,10 @@ pub struct Border {
     pub bottom: Option<Side>,
     /// Diagonal.
     pub diagonal: Option<Side>,
+    /// Inner vertical line of a range (`vertical`; written only when set, after `diagonal`).
+    pub vertical: Option<Side>,
+    /// Inner horizontal line of a range (`horizontal`; written only when set, after `vertical`).
+    pub horizontal: Option<Side>,
     /// `diagonalUp`.
     pub diagonal_up: bool,
     /// `diagonalDown`.
@@ -566,8 +570,10 @@ impl Format {
             }
         }
         if let Some(b) = &self.border {
-            for s in [&b.left, &b.right, &b.top, &b.bottom, &b.diagonal].into_iter().flatten() {
-                one_of::<BorderStyleValues>("border style", &s.style)?;
+            for s in [&b.left, &b.right, &b.top, &b.bottom, &b.diagonal, &b.vertical, &b.horizontal].into_iter().flatten() {
+                if !s.style.is_empty() {
+                    one_of::<BorderStyleValues>("border style", &s.style)?;
+                }
                 color(&s.color)?;
             }
         }

@@ -105,6 +105,8 @@ pub(crate) fn border<'py>(py: Python<'py>, b: &Border) -> PyResult<Bound<'py, Py
     d.set_item("top", side(&b.top)?)?;
     d.set_item("bottom", side(&b.bottom)?)?;
     d.set_item("diagonal", side(&b.diagonal)?)?;
+    d.set_item("vertical", side(&b.vertical)?)?;
+    d.set_item("horizontal", side(&b.horizontal)?)?;
     d.set_item("diagonal_up", b.diagonal_up)?;
     d.set_item("diagonal_down", b.diagonal_down)?;
     Ok(d.into_any())

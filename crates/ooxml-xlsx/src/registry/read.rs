@@ -332,7 +332,8 @@ pub(crate) fn border_from_node(n: &RawNode) -> Result<Border, String> {
         };
         let side = match style.as_deref() {
             None | Some("none") if color.is_none() => None,
-            None | Some("none") => return Err("border colour without a style".into()),
+            // a colour without a style (openpyxl's `Side(color=...)`): a colour-only side (`style` empty)
+            None | Some("none") => Some(Side { style: String::new(), color }),
             Some(s) => Some(Side { style: s.to_owned(), color }),
         };
         let slot = match e.name().local() {
@@ -341,7 +342,9 @@ pub(crate) fn border_from_node(n: &RawNode) -> Result<Border, String> {
             "top" => &mut b.top,
             "bottom" => &mut b.bottom,
             "diagonal" => &mut b.diagonal,
-            // `start`/`end` (bidi) and `vertical`/`horizontal` (ranges)
+            "vertical" => &mut b.vertical,
+            "horizontal" => &mut b.horizontal,
+            // `start`/`end` (bidi)
             other if side.is_none() => {
                 let _ = other;
                 continue;
