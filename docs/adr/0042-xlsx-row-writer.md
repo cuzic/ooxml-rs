@@ -1,6 +1,6 @@
 # ADR-0042 — An append-only row writer for new workbooks (`RowWriter`)
 
-- Status: **Proposed** (revision 2)
+- Status: **Proposed** (revision 3)
 - Date: 2027-01-01
 - Repository baseline: `bbe92e78`
 - Tracks [#1000](https://github.com/cuzic/ooxml-rs/issues/1000) candidate 5. Owner decision (2027-01-01,
@@ -47,9 +47,10 @@ Revision 2 addresses the [round 1 review](0042-opus-review-round1.md): M1 and M4
 through one new core entry and is equal to D1 by construction), M2 (the sheet's own XML comes from
 the existing `Workbook` code, so the element order is the schema's), M3 (§8 refuses a sheet past
 4 GiB), M5 (§8 is recomputed for the assembly that §7 actually uses), M6 (ids are bound to their
-writer), and m1–m9, n1, n2. The two owner questions of that round are answered in §13 with the
-recommended options, following the owner's standing instruction to proceed with recommended
-options and record them; the owner may revisit them before W4/W5.
+writer), and m1–m9, n1, n2. Revision 3 addresses the [round 2 review](0042-opus-review-round2.md):
+M1 (§4 and §8 count the shared-string text built at finish), M2 (OQ1 rested on a wrong fact about
+openpyxl; the owner answered again, §13), m1–m5 and the nit. §13 records the owner's answers of
+2027-01-01.
 
 ### 1. A separate type, not a mode of `Workbook`
 
@@ -73,11 +74,17 @@ let bytes: Vec<u8> = w.finish()?;                  // or finish_to(impl Write + 
 - Internally the writer owns a **private** `Workbook` made by `Workbook::new_empty_at` (the embedded
   template without `Sheet1`). Everything except the rows goes through that workbook's existing
   public API: `add_format` through the styles registry (as `Cell::set_format` does), sheets through
-  `add_worksheet`, column and sheet settings, merged ranges, hyperlinks, autofilter, defined names
-  and properties through their existing calls. Each such sheet's `sheetData` stays empty. So the
+  `add_sheet`, column and sheet settings, merged ranges, hyperlinks, autofilter, defined names
+  (`set_defined_name`) and core properties (`set_core_text_property`) through their existing calls. Each such sheet's `sheetData` stays empty. So the
   writer reuses the existing validation, the existing `Err ⇒ byte-identical` guarantee of those
   calls, and the existing serializer, which writes the elements in schema order (round 1 M2) and the
   sheet rels that hyperlinks need. Nothing of that workbook is reachable from outside.
+- The private workbook never holds a cell (round 2 m3). So the writer calls `set_hyperlink` without
+  link text (the cell shows what the caller wrote to it), and a merge does not check or clear the
+  covered cells: the caller's rows are written as given, as rust_xlsxwriter and openpyxl `write_only`
+  do. This is the one refusal of the existing `merge` that the writer does not have.
+- A panic in the private workbook poisons it; the writer then returns `Err(Poisoned)` for every later
+  call, as for a panic of its own (§5, round 2 m4).
 - Rejected alternative: a `Workbook` method that streams one sheet of a caller's workbook
   (templates, charts, everything else through the existing API). It needs every existing op that reads
   or rewrites a worksheet to handle a sheet whose rows are only compressed bytes. It can be a later
@@ -98,7 +105,7 @@ let bytes: Vec<u8> = w.finish()?;                  // or finish_to(impl Write + 
 | Columns | width, hidden, outline level, style, for a column range | `set_column_*` |
 | Sheet | freeze panes, tab colour, hidden/very hidden state | `set_freeze_panes`, … |
 | Cells across rows | merged ranges, hyperlinks to URLs, an autofilter range | through the private workbook |
-| Workbook | defined names, core document properties | `define_name`, `set_properties` |
+| Workbook | defined names, core document properties | `set_defined_name`, `set_core_text_property` |
 
 Everything else (tables, conditional formats, data validations, comments, images, charts, pivot
 parts, VBA, themes other than the default, external links) is not offered in M1; a later unit may
@@ -126,9 +133,12 @@ Rows and columns are 0-based in the API, as in the rest of the Rust API (round 1
 
 `RowWriterOptions::strings` is `Shared` (default) or `Inline`.
 
-- `Shared` interns through `SharedTextWriter` and writes `xl/sharedStrings.xml` at finish, in batches
-  through `items_xml(start, count)` so the table is never one `String` (round 1 M5 (4)). Memory grows
-  with the **distinct** strings. This is what Excel writes and gives the smallest file.
+- `Shared` interns through `SharedTextWriter` and writes `xl/sharedStrings.xml` at finish as an
+  ordinary part of the private workbook, so its bytes are what `Package` writes for that text (one
+  stream, or D1 chunks if a chunk rule is ever registered for it). The whole table's XML is built
+  once at finish and counted in §8 (round 2 M1; about 4.5 MB for the 100k distinct strings of the #1000
+  workload). Memory grows with the **distinct** strings. This is what Excel writes and gives the
+  smallest file.
 - `Inline` writes `t="inlineStr"` and keeps no table. rust_xlsxwriter `constant_memory` always writes
   inline strings.
 
@@ -181,9 +191,11 @@ outline level above 7. Each refusal has a test of §5.
   against `Package` at 1 MiB − 1 and 1 MiB, at level 6 and another level.
 - `Package::write_to_with_entries(writer, entries)`: writes the package as `write_to` does, except that
   each part named in `entries` is taken from its `ChunkedEntry`. The chunked entry's spool is laid out
-  as the one-entry zip of `one_entry_zip` from the start (its local header is reserved at the front and
-  patched at finish), so it reaches the output through one `raw_copy_file` and no second copy (round 1
-  M5 (1)). ZIP64 follows §8's limit.
+  as `one_entry_zip`'s input: at finish, the local header and the header chunk (known only then) are
+  written into a new buffer, the spool is appended to it and freed, and the central directory follows;
+  the result reaches the output through one `raw_copy_file` (round 2 m1). So each sheet's compressed
+  bytes are copied once inside the writer and once into the output, one sheet at a time; §8 counts it.
+  ZIP64 follows §8's limit.
 - `ooxml-xlsx` gets no direct `flate2`, `crc32fast` or `zip` dependency for this; `ooxml-core` owns the
   `ZipWriter`.
 
@@ -209,8 +221,14 @@ outline level above 7. Each refusal has a test of §5.
 
 ### 8. Limits and memory
 
-**Limit (round 1 M3).** A row whose text would bring its sheet's uncompressed text to `u32::MAX` bytes
-or more is refused with `Err(InvalidArgument)` and the writer unchanged. So no worksheet entry needs
+**Limit (round 1 M3, round 2 m2).** A row whose text would bring its sheet's row text to
+`u32::MAX − 64 MiB` bytes or more is refused with `Err(InvalidArgument)` and the writer unchanged; a
+row that `SharedTextWriter` already interned is rolled back the same way (round 2 m5: the limit is
+checked before the row is committed, and a refusal drains the strings it added). The 64 MiB reserve
+is for the header and footer written at finish: a column, merge or hyperlink call that would bring a
+sheet's header plus footer text past 64 MiB is refused too. So the whole text stays below
+`u32::MAX`; its compressed size does too, because DEFLATE's stored-block worst case adds 5 bytes per
+64 KiB plus 5 per chunk, far less than the reserve. So no worksheet entry needs
 ZIP64; the archive's offsets still may, and `zip` writes ZIP64 for those as it does for any package.
 The limit is a crate-internal parameter so a test can use a small value. (Adding ZIP64 entries to the
 one-entry helper is a later option.)
@@ -226,7 +244,9 @@ one-entry helper is a later option.)
   of MB (round 1 M5 (2)(3)). The writer does not cut inside a group, because D1's bytes are defined by
   its groups;
 - the shared-string table (Shared only): the distinct strings, about 160 bytes each for short strings
-  in the spike, plus one batch of `items_xml` at finish;
+  in the spike, plus, at finish, the table's XML (about 45 bytes per short string) and its compressed
+  copy;
+- at finish, one sheet's compressed bytes a second time while §7 assembles its one-entry zip;
 - the private workbook: the template, the formats, merged ranges, hyperlinks, defined names and column
   settings the caller added.
 
@@ -257,7 +277,7 @@ each run (owner rule 2026-12-27), on the #1000 workload (100k rows × 10 columns
 - Python: a native `RowWriter` class mirroring §1, and in `ooxml_rs.openpyxl`,
   `Workbook(write_only=True)` returns a write-only workbook over it: `create_sheet`, `ws.append`,
   `WriteOnlyCell` with a style, `column_dimensions[...].width`, `freeze_panes`, `save`. Strings are
-  Shared (§13 OQ1). Other write-only features raise `UnsupportedFeatureError`. This reverses ADR-0039
+  Inline by default, as upstream openpyxl 3.1.5 writes them (§13 OQ1). Other write-only features raise `UnsupportedFeatureError`. This reverses ADR-0039
   Q2's M1 answer, as its M4 row planned; ADR-0039 gets a post-acceptance note in that unit.
 - wasm/JS: none. ADR-0021's ExcelJS `WorkbookWriter` keeps its own assembly in JavaScript.
 
@@ -292,18 +312,27 @@ each run (owner rule 2026-12-27), on the #1000 workload (100k rows × 10 columns
 
 W2 and W3 can run in parallel. Each unit is one PR with its own review (round 1 m8).
 
-### 13. Questions of round 1 settled with the recommended option
+### 13. Owner decisions (2027-01-01)
 
-- **OQ1 — string default of `Workbook(write_only=True)`.** (A, recommended; **chosen**) Shared, as
-  upstream openpyxl writes a shared-string table in write-only mode too, so the file matches what the
-  script's author gets from openpyxl; (B) Inline, as rust_xlsxwriter `constant_memory`: flat memory but
-  a different file. A caller who needs flat memory uses the native `RowWriter` with `Inline`.
+The owner answered these on 2027-01-01, each with the recommended option.
+
+- **OQ1 — string default of `Workbook(write_only=True)`** (round 1 OQ1, asked again after round 2 M2).
+  (A, recommended; **chosen**) Inline: upstream openpyxl 3.1.5, which CI pins, writes every string as
+  `t="inlineStr"` in both modes and writes no shared-string part, so the file has the shape upstream
+  writes and memory stays flat; (B) Shared, as the normal compatible path writes: a file about 3%
+  smaller in the spike, memory growing with distinct strings. The native `RowWriter` keeps `Shared` as
+  its default (§4); only the openpyxl surface chooses Inline.
 - **OQ2 — worker threads between calls.** (A, recommended; **chosen**) no: M1 deflates each completed
   group on the calling thread, inside the call that completes it, and starts no thread. The spike met
   the target without threads, a call's cost stays predictable, and a panic cannot happen on another
   thread. (B) a worker pool alive across calls with `parallel-deflate`: faster on many cores, but a
   background thread outlives calls and its panics must be carried to the next call. (B) can be a later
   measured change; the bytes would not change.
+- **M1 scope.** (A, recommended; **chosen**) §2's table as written; (B) narrower (values, styles,
+  column widths, freeze panes); (C) wider (conditional formats, data validations, …).
+- **Wide rows.** (A, recommended; **chosen**) document §8's bound (memory grows with 1,024 rows of the
+  widest row) and keep §7's equality with D1; (B) cut inside a group to keep memory flat, giving up
+  that equality and its tests.
 
 ## Consequences
 
