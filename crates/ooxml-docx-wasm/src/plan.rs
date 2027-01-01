@@ -1129,11 +1129,7 @@ fn color(s: &str, path: &str) -> Result<docx::Color> {
     if s == "auto" {
         return Ok(docx::Color::Auto);
     }
-    if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(invalid(path, "expected six hex digits or \"auto\""));
-    }
-    let [_, r, g, b] = u32::from_str_radix(s, 16).unwrap().to_be_bytes();
-    Ok(docx::Color::Rgb(r, g, b))
+    docx::Color::hex(s).ok_or_else(|| invalid(path, "expected six hex digits or \"auto\""))
 }
 
 fn prop<T>(value: Option<T>) -> docx::Prop<T> {

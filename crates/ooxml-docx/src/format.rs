@@ -45,13 +45,22 @@ pub enum Color {
     Auto,
     /// `RRGGBB`.
     Rgb(u8, u8, u8),
+    /// Six ASCII hex digits, case kept as given (see [`Color::hex`]).
+    Hex([u8; 6]),
 }
 
 impl Color {
+    /// `RRGGBB` text written as given (no upper-casing); `None` unless six ASCII hex digits.
+    pub fn hex(s: &str) -> Option<Self> {
+        let b: [u8; 6] = s.as_bytes().try_into().ok()?;
+        b.iter().all(u8::is_ascii_hexdigit).then_some(Color::Hex(b))
+    }
+
     fn lexical(self) -> String {
         match self {
             Color::Auto => "auto".into(),
             Color::Rgb(r, g, b) => format!("{r:02X}{g:02X}{b:02X}"),
+            Color::Hex(b) => b.iter().map(|&c| c as char).collect(),
         }
     }
 }
