@@ -2759,7 +2759,7 @@ test('defineSlideMaster placeholder style: the prompt format, and text in the sl
     { placeholder: { options: { name: 'plain', x: 1, y: 5, w: 4, h: 1 } } },
   ] });
   const slide = pres.addSlide({ masterName: 'S' });
-  slide.addText('Hello', { placeholder: 'head', color: 'FF0000', valign: 'bottom' });
+  slide.addText('Hello', { placeholder: 'head', bold: true });
   const first = await plan();
   const [head, body, plain] = first.layouts[0].placeholders;
   // The layout keeps the prompt's paragraph and run format only (no valign, no margin).
@@ -2769,29 +2769,53 @@ test('defineSlideMaster placeholder style: the prompt format, and text in the sl
   assert.equal(body.paragraphs[0].endPara.sz, 1800);
   assert.equal(plain.paragraphs, undefined);
   const [text, ...empty] = first.slides[0].objects;
-  // The layout's options win over the slide's own (color, valign).
+  // The text takes the slot's options.
   assert.deepEqual(text.rect, head.rect);
   assert.deepEqual([text.geometry, text.fill, text.line], [{ preset: 'rect' }, { none: true }, {}]);
   assert.deepEqual(text.body, { anchor: 'ctr', wrap: 'square', insets: [63500, 63500, 63500, 63500] });
-  assert.deepEqual(text.paragraphs[0].runs.map(r => [r.text, r.sz, r.color, r.font]), [['Hello', 2800, { rgb: '404040' }, 'Arial']]);
+  assert.deepEqual(text.paragraphs[0].runs.map(r => [r.text, r.sz, r.color, r.font, r.b]), [['Hello', 2800, { rgb: '404040' }, 'Arial', true]]);
   // Slots the slide left empty get empty text at export, once per write.
   assert.deepEqual(empty.map(o => [o.placeholder, o.paragraphs.map(p => p.runs.length), o.paragraphs[0].endPara.sz]),
     [[{ name: 'body' }, [0], 1800], [{ name: 'plain' }, [0], undefined]]);
   assert.deepEqual(await plan(), first);
+  // A.3 also carries cleanOpts' bullet, objectName, lineSpacing and lineSpacingMultiple of the
+  // slot (src/gen-objects.ts:1017-1019,1032,1061-1063): upstream drops the caller's silently,
+  // and a style key the slot sets (PR #988 round 1 M1). Refused, nothing recorded.
+  const other = pres.addSlide({ masterName: 'S' });
+  const before = await plan();
+  for (const [placeholder, key, value] of [['body', 'bullet', true], ['body', 'lineSpacing', 40],
+    ['body', 'lineSpacingMultiple', 2], ['body', 'objectName', 'Mine'], ['body', 'fontSize', 20],
+    ['head', 'color', 'FF0000'], ['plain', 'bullet', false]]) {
+    assert.throws(() => other.addText('x', { placeholder, [key]: value }), refusal('UNSUPPORTED_OPTION', 'slide.addText', key));
+  }
+  assert.deepEqual(await plan(), before);
+  // Run options are not merged: a run's own bullet and spacing stay.
+  other.addText([{ text: 'a', options: { bullet: true, lineSpacing: 40 } }], { placeholder: 'body', color: '00FF00' });
+  const [, runs] = (await plan()).slides.map(s => s.objects.find(o => o.placeholder?.name === 'body'));
+  assert.ok(runs.paragraphs[0].bullet?.char);
+  assert.deepEqual(runs.paragraphs[0].lineSpacing, { points: 4000 });
+  const last = await plan();
   for (const options of [{ name: 'x', color: 'nope' }, { name: 'x', fontSize: -1 }, { name: 'x', valign: 'up' },
     { name: 'x', align: 1 }, { name: 'x', margin: [1, 2, 3, 4, 5] }, { name: 'x', fontFace: 3 }]) {
     assert.throws(() => pres.defineSlideMaster({ title: 'Bad', objects: [{ placeholder: { options } }] }), { code: 'INVALID_VALUE' });
   }
-  assert.deepEqual(await plan(), first);
+  assert.deepEqual(await plan(), last);
 });
 
 // src/gen-tables.ts:55-63,117-128: autoPage writes a cell's trimmed text.
 test('autoPage trims a single-line cell as upstream rebuilds it from words', async () => {
-  for (const [autoPage, texts] of [[true, ['A B', 'C', 'D\n E ']], [false, [' A B ', ' C', 'D\n E ']]]) {
+  // src/gen-tables.ts:56-60,81-92: the whole string, then each run without a line break (PR #988 round 1 M2).
+  const cells = [' A B ', { text: ' C' }, '  x\ny  ', 'D\n E ', '  ',
+    { text: [{ text: 'Acc' }, { text: ' Col ', options: { bold: true } }] },
+    { text: [{ text: 'Acc ' }, { text: ' Col' }] }, { text: [{ text: ' p\n q ' }] }];
+  for (const [autoPage, texts] of [
+    [true, ['A B', 'C', 'x\ny', 'D\n E', '  ', 'Acc|Col', 'Acc|Col', ' p\n q ']],
+    [false, [' A B ', ' C', '  x\ny  ', 'D\n E ', '  ', 'Acc| Col ', 'Acc | Col', ' p\n q ']],
+  ]) {
     const { pres, plan } = fixture();
-    pres.addSlide().addTable([[' A B ', { text: ' C' }, 'D\n E ']], { autoPage });
+    pres.addSlide().addTable([cells], { autoPage });
     const [row] = (await plan()).slides[0].objects[0].rows;
-    assert.deepEqual(row.cells.map(c => c.paragraphs.map(p => p.runs.map(r => r.text).join('')).join('\n')), texts);
+    assert.deepEqual(row.cells.map(c => c.paragraphs.map(p => p.runs.map(r => r.text).join('|')).join('\n')), texts);
   }
 });
 
@@ -3058,8 +3082,9 @@ test('autoPage keeps numeric runs and their links without charging extra lines',
 test('autoPage on one page plans exactly the ordinary table', async () => {
   const rows = [
     [{ text: 'Head', options: { hyperlink: { slide: 2 }, align: 'center' } }, 'p\n\nq'],
-    [{ text: [{ text: 7, options: { hyperlink: { slide: 1 } } }, { text: ' a  b ', options: { bold: true } }] },
-      { text: 'x\r\n\r\ny\rz\n', options: { hyperlink: { url: 'https://example.com' } } }],
+    // No space or break at the ends: autoPage trims them (src/gen-tables.ts:60,92).
+    [{ text: [{ text: 7, options: { hyperlink: { slide: 1 } } }, { text: 'a  b', options: { bold: true } }] },
+      { text: 'x\r\n\r\ny\rz', options: { hyperlink: { url: 'https://example.com' } } }],
     [{ text: [] }, ''],
     [{ text: 0, options: { colspan: 2 } }],
   ];

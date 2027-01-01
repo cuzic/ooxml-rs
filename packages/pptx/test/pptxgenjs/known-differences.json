@@ -207,7 +207,7 @@
       "rule": "equivalent",
       "upstream": 7,
       "ours": 2,
-      "reason": "A defineSlideMaster placeholder without `type`: upstream writes p:ph without a type (OBJECT, 7), ours `body` (BODY, 2; PlaceholderKind has no object kind, ADR-0037 M2 unit 2). Both take the master's body text style, and the slide's text carries its own format (src/gen-objects.ts:1021-1026). Any other pair of types still fails.",
+      "reason": "A defineSlideMaster placeholder without `type`: upstream writes p:ph without a type (OBJECT, 7), ours `body` (BODY, 2; ooxml-pptx's PlaceholderKind has no object kind, accepted in ADR-0037 M2 unit 2). Slide show, print and thumbnails draw the same: both take the master's body text style, and the filled slot restates its xfrm, geometry, fill, line, bodyPr and run format (src/gen-objects.ts:1021-1026). Only PowerPoint's editing view differs: an empty `obj` slot shows the content-insert icons and also takes a table, chart or picture, a `body` slot takes text only. Any other pair of types still fails.",
       "source": ["src/gen-xml.ts:1359-1366"]
     },
     {

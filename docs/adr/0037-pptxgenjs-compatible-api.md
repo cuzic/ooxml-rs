@@ -2065,8 +2065,13 @@ those modules failed as "setup refused". Sources are PptxGenJS v4.0.1 (`src/…`
   `bodyPr` ignores `valign` and `margin` (`src/gen-xml.ts:1076, 1122-1125`), with the prompt's paragraph
   and run format and the same format as the level-1 list style (`:1174`). Ours writes the prompt with its
   format (plan layout placeholder `paragraphs`, below) and no list style: layout placeholders are not
-  dumped, and the slide text carries its own format. Text added to such a slot merges the slot's options
-  over the call's, the slot winning (`src/gen-objects.ts:1021-1026`, "A.3"), and is written as a full
+  dumped, and the slide text carries its own format. Text added to such a slot takes the slot's options
+  (`src/gen-objects.ts:1021-1026`, "A.3"). Those options also hold what `cleanOpts` set at definition:
+  `bullet: false`, `objectName: 'Text N'`, `line: {}`, `lineSpacing` and `lineSpacingMultiple` `null`
+  (`:1017-1019, 1032, 1061-1063`). Upstream therefore drops the call's own value of each of them and of
+  every style key the slot sets; ours refuses such a call (`UNSUPPORTED_OPTION` at the key, nothing
+  recorded, §5; `line` and the position were already refused). Run options are not merged, so a run's
+  own `bullet` and spacing still apply (PR #988 round 1 M1). The text is written as a full
   shape: the slot's rectangle, `rect` geometry, no fill, a bare line and `wrap="square"` (upstream writes
   the placeholder like an `addText` shape, `src/gen-xml.ts:390-500`). Slots the slide leaves empty get an
   empty text shape at write time (`src/pptxgen.ts:495-498`, `src/gen-objects.ts:1121-1133`), without
@@ -2084,16 +2089,18 @@ those modules failed as "setup refused". Sources are PptxGenJS v4.0.1 (`src/…`
     last slide is in it (`src/pptxgen.ts:387-396`). Ours now does so, and otherwise keeps addSlide's
     Default-N rule. This replaces the section sentence of "M2 unit 3 follow-up" for autoPage pages only;
     `addSlide({ sectionTitle })` for an earlier section stays `SECTION_ORDER`.
-  - Cell text. Upstream rebuilds a cell's text word by word from the trimmed text (`src/gen-tables.ts:55-63,
-    117-128`), so leading and trailing spaces disappear. With `autoPage`, ours trims a single-line,
-    nonblank string cell text (plain or `{ text }`). This replaces "Text keeps its normalized spaces" of
-    M2 unit 3; multi-line text and runs keep their spaces.
+  - Cell text. Upstream rebuilds a cell's text word by word (`src/gen-tables.ts:117-128`) after trimming
+    a string cell's whole text (`:60`, then split at line breaks, `:81-82`) and each run without a line
+    break (`:92`); a blank string stays (`:56-58`). With `autoPage`, ours trims the same way before the one
+    normalization (PR #988 round 1 M2): `'  x\ny  '` is `x` / `y`, runs `'Acc '` and `' Col'` are `Acc`
+    and `Col`. This replaces "Text keeps its normalized spaces" of M2 unit 3; a run with a line break
+    keeps its spaces, as upstream.
 - **Known differences** (`known-differences.json`; another value still fails; harness tests show it):
 
   | Id | Fields | Upstream | Ours | Why the drawing is the same | Source |
   |---|---|---|---|---|---|
   | `placeholder-layout-name` | slide placeholder's `layoutName` | `Text N` | the slot's name | The layout shape's name is not drawn; the slot is matched by idx. Another upstream name still fails. | `src/gen-objects.ts:76-83, 1029-1032` |
-  | `placeholder-obj-type` | slide placeholder `type` | 7 (no `type`, OBJECT) | 2 (BODY) | M2 unit 2's known difference, now in the harness. The slide text carries its own format. | `src/gen-xml.ts:1359-1366` |
+  | `placeholder-obj-type` | slide placeholder `type` | 7 (no `type`, OBJECT) | 2 (BODY) | M2 unit 2's known difference, now in the harness: `PlaceholderKind` has no object kind. Slide show, print and thumbnails are the same (the filled slot restates its geometry, body and run format). Only PowerPoint's editing view differs: an empty `obj` slot shows the content-insert icons and also takes a table, chart or picture; `body` takes text only. | `src/gen-xml.ts:1359-1366` |
   | `table-cell-word-runs` | table cell runs | one run per word | the normalized runs | Rule `merge-equal-runs`: adjacent runs whose other fields are equal are joined on both sides before comparing, so the text and every format field are still compared. | `src/gen-tables.ts:117-128, 466-477` |
 
   `link-empty-tooltip` and `run-link-empty-action` now also cover runs in table cells (same values).

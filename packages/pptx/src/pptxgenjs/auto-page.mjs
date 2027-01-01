@@ -144,13 +144,16 @@ export function tablePages(rows, input, size) {
   check(Number.isInteger(count) && count >= 0, api, 'autoPageHeaderRows', count);
   const start = o.autoPageSlideStartY;
   if (start !== undefined) check(start >= 0 && inches(start) <= 2147483647, api, 'autoPageSlideStartY', start);
-  // src/gen-tables.ts:55-63,117-128: autoPage rebuilds a cell from the words of its
-  // trimmed text (a string without line breaks), so the space around it is not written.
-  const trim = t => typeof t === 'string' && !t.includes('\n') && t.trim() !== '' ? t.trim() : t;
+  // src/gen-tables.ts:55-63,79-98: autoPage rebuilds a cell from the words of its text,
+  // trimming a string cell's whole text before splitting it at line breaks (:60,81-82) and each
+  // run without a line break (:92); a blank string stays a space (:56-58).
+  const plain = v => v && typeof v === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(v));
+  const trim = t => typeof t === 'string' && t.trim() !== '' ? t.trim() : t;
+  const text = t => !Array.isArray(t) ? trim(t) : t.map(run =>
+    plain(run) && typeof run.text === 'string' && !run.text.includes('\n') ? { ...run, text: run.text.trim() } : run);
   if (o.autoPage && Array.isArray(rows)) {
     rows = rows.map(row => !Array.isArray(row) ? row : row.map(cell =>
-      cell && typeof cell === 'object' ? ([Object.prototype, null].includes(Object.getPrototypeOf(cell))
-        && typeof cell.text === 'string' ? { ...cell, text: trim(cell.text) } : cell) : trim(cell)));
+      cell && typeof cell === 'object' ? (plain(cell) ? { ...cell, text: text(cell.text) } : cell) : trim(cell)));
   }
   // The one normalization of runs, links, line breaks and formats.
   const trace = o.autoPage ? [] : undefined;

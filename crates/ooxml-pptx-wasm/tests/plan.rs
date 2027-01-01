@@ -1180,6 +1180,10 @@ fn defined_layout_formatted_prompt() {
     let mut bad = p.clone();
     bad["layouts"][0]["placeholders"][0]["paragraphs"][0]["runs"][0]["sz"] = json!(50);
     reject(bad, "ValueOutOfRange", "/layouts/0/placeholders/0/paragraphs/0/runs/0/sz");
+    // Checked by validate_paragraphs only (PR #988 round 1 m2).
+    let mut bad = p.clone();
+    bad["layouts"][0]["placeholders"][0]["paragraphs"][0]["runs"][0]["text"] = json!("a\nb");
+    reject(bad, "InvalidPlan", "/layouts/0/placeholders/0/paragraphs/0/runs/0/text");
 }
 
 #[test]

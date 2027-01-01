@@ -1122,9 +1122,18 @@ export function textObject(text, input, size, index, layout, slideInk) {
   if (o.placeholder !== undefined) {
     target = placeholderOf(o.placeholder, layout);
     check(!layout.used.has(target.index), api, 'placeholder', o.placeholder);
-    // src/gen-objects.ts:1021-1026: text in a defineSlideMaster placeholder takes over the
-    // placeholder's options, which win over its own (the style keys of the contract).
-    if (layout.defined) o = { ...o, ...layout.placeholders[target.index].style };
+    // src/gen-objects.ts:1021-1026 (A.3): text in a defineSlideMaster placeholder takes over the
+    // placeholder's options, which win over its own. Those options hold the slot's style keys and
+    // what cleanOpts put there at definition (:1017-1019,1032,1061-1063): `bullet: false`,
+    // `objectName: 'Text N'`, `line: {}`, `lineSpacing`/`lineSpacingMultiple: null`. Upstream
+    // drops the caller's value of each of them silently (§5: refused; `line` is refused below).
+    if (layout.defined) {
+      const { style } = layout.placeholders[target.index];
+      for (const key of ['bullet', 'lineSpacing', 'lineSpacingMultiple', 'objectName', ...Object.keys(style)]) {
+        if (o[key] !== undefined) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, key, o[key]);
+      }
+      o = { ...o, ...style };
+    }
     // The layout supplies geometry and style; overriding them is not in the contract.
     for (const key of ['x', 'y', 'w', 'h', 'fill', 'line', 'shape', 'rectRadius', 'rotate', 'flipH', 'flipV', 'shadow', 'hyperlink', 'isTextBox']) {
       if (o[key] !== undefined) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, key, o[key]);
