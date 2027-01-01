@@ -8,12 +8,13 @@
 // Needs the built package (packages/pptx/build.sh) and PYTHON (default python3)
 // with python-pptx 1.0.2 (crates/ooxml-pptx/tests/oracle/requirements.txt).
 import { execFile } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { contracts, milestones } from '../../pptxgenjs-option-contracts.mjs';
+import { contracts } from '../../pptxgenjs-option-contracts.mjs';
+import { milestoneOf } from './milestones.mjs';
 import { decks } from './cases/index.mjs';
 
 const run = promisify(execFile);
@@ -27,19 +28,7 @@ const LIBS = ['upstream', 'ours'];
 
 // ----------------------------------------------------------------- classification
 
-// The milestone of one recorded feature (`api`, `contract.key` or a call shape):
-// an exact entry of `milestones`, else a key of a contract, whose milestone is
-// that of the longest listed prefix (M1 when none), else unsupported (null).
-export function milestoneOf(feature) {
-  if (milestones[feature]) return milestones[feature];
-  const dot = feature.lastIndexOf('.');
-  const contract = feature.slice(0, dot);
-  if (dot < 0 || !contracts[contract]?.includes(feature.slice(dot + 1))) return null;
-  for (let prefix = contract; prefix; prefix = prefix.slice(0, Math.max(prefix.lastIndexOf('.'), 0))) {
-    if (milestones[prefix]) return milestones[prefix];
-  }
-  return 'M1';
-}
+export { milestoneOf };
 
 function classify(features) {
   const outside = features.filter(f => milestoneOf(f) === null);
@@ -205,7 +194,51 @@ export function expectedRefusal(expect, refusals, write, leftover = []) {
   return `expected refusal ${want}, got ${actual}`;
 }
 
-function scoreModule(name, records, dumps) {
+// ----------------------------------------------------------------- golden refusals
+
+// ADR-0037 criterion 5: "A refusal counts as a failure unless the slide's golden
+// expects that refusal with the same code." `golden/refusals/<module>/<slide>.json` holds
+// `{ "refusals": [{ "code", "path" }, ...], "reason" }`: every refusal ours
+// records on the slide, in order, with its code and path (`api.option`, as the
+// scoreboard prints it), and why the refusal is the expected result. The slide
+// passes when ours' refusals are exactly these and the refused calls left nothing on
+// the slide; nothing else is compared. Golden dumps (§ "Upstream-defect slides") get a
+// directory of their own under golden/, which this does not read (PR #1009 m2).
+const refusalPath = r => [r.api, r.option].filter(Boolean).join('.');
+
+export function loadGoldens(dir = new URL('golden/refusals/', import.meta.url)) {
+  const goldens = new Map();
+  if (!existsSync(dir)) return goldens;
+  for (const module of readdirSync(dir)) {
+    for (const file of readdirSync(new URL(module + '/', dir))) {
+      const golden = JSON.parse(readFileSync(new URL(`${module}/${file}`, dir), 'utf8'));
+      const valid = file.endsWith('.json') && typeof golden.reason === 'string' && golden.reason
+        && Array.isArray(golden.refusals) && golden.refusals.length
+        && golden.refusals.every(r => typeof r.code === 'string' && typeof r.path === 'string' && Object.keys(r).length === 2)
+        && Object.keys(golden).length === 2;
+      if (!valid) throw new Error(`golden/refusals/${module}/${file}: expected { "refusals": [{ "code", "path" }, ...], "reason" }`);
+      goldens.set(`${module}/${file.slice(0, -'.json'.length)}`, golden);
+    }
+  }
+  return goldens;
+}
+
+// null when ours' refusals are exactly the golden's (code and path, in order), else why not.
+export function goldenRefusal(golden, refusals) {
+  const want = golden.refusals.map(r => `${r.code} at ${r.path}`);
+  const got = refusals.map(r => `${r.code} at ${refusalPath(r)}`);
+  if (refusals.every(r => r.phase !== 'exception') && JSON.stringify(want) === JSON.stringify(got)) return null;
+  return `golden expects ${want.join('; ')}, got ${got.length ? got.join('; ') : 'no refusal'}`;
+}
+
+// Goldens naming no scored slide (a renamed module or a slide the demo no longer adds), or
+// a case that expects a refusal itself, which the golden cannot change (PR #1009 nit1).
+export function unusedGoldens(goldens, slides) {
+  const ids = new Set(slides.filter(s => !s.expect).map(s => `${s.module}/${s.id}`));
+  return [...goldens.keys()].filter(key => !ids.has(key));
+}
+
+export function scoreModule(name, records, dumps, goldens = new Map()) {
   const [up, ours] = LIBS.map(lib => records[lib]);
   const [upDump, oursDump] = LIBS.map(lib => dumps[lib]);
   const upIds = outputIds(up), oursIds = outputIds(ours);
@@ -236,8 +269,17 @@ function scoreModule(name, records, dumps) {
       const wrong = expectedRefusal(about.expect, refusals, oursById.get(origin)?.write ?? ours.write, oursById.get(origin)?.leftover);
       return wrong ? fail(wrong) : { ...slide, pass: true };
     }
+    // A write refusal fails every slide, also one whose golden expects its refusals (PR #1009 M1).
+    const write = ours.write ?? oursById.get(origin)?.write;
+    if (write) return fail('write refused: ' + refusalText(write));
+    const golden = goldens.get(`${name}/${id}`);
+    if (golden) {
+      const left = oursById.get(origin)?.leftover ?? [];
+      const wrong = goldenRefusal(golden, refusals)
+        ?? (left.length ? `refused as the golden expects, but ours' slide has ${left.join(', ')}` : null);
+      return wrong ? fail(wrong) : { ...slide, pass: true, golden: true };
+    }
     if (refusals.length) return fail('refused: ' + refusalText(refusals[0]));
-    if (ours.write) return fail('write refused: ' + refusalText(ours.write));
     // A case deck's slides are independent: only the case's own upstream calls count.
     const upRefused = about ? upById.get(origin)?.refusals[0] : up.slides.find(s => s.refusals.length)?.refusals[0];
     // A case whose upstream output is defective has no usable reference until a golden dump exists.
@@ -291,10 +333,15 @@ function render(all, declared) {
   const slides = all.filter(s => MODULES.includes(s.module));
   const cases = all.filter(s => !MODULES.includes(s.module));
   const m1 = slides.filter(s => s.milestone === 'M1');
+  const m2 = slides.filter(s => s.milestone === 'M2');
   const m1Cases = cases.filter(s => s.milestone === 'M1');
   const expected = m1Cases.filter(s => s.expect);
   const compared = m1Cases.filter(s => !s.expect);
-  const upstreamSays = prefix => expected.filter(s => s.upstream.startsWith(prefix)).length;
+  const m2Cases = cases.filter(s => s.milestone === 'M2');
+  const m2Expected = m2Cases.filter(s => s.expect);
+  const m2Compared = m2Cases.filter(s => !s.expect);
+  const passing = list => list.filter(s => s.pass).length;
+  const upstreamSays = (prefix, list = expected) => list.filter(s => s.upstream.startsWith(prefix)).length;
   const lines = [
     '# PptxGenJS 4.0.1 compatibility scoreboard (ADR-0037)',
     '',
@@ -303,23 +350,30 @@ function render(all, declared) {
     '`@ooxml-rs/pptx/pptxgenjs` with the setup of ADR-0037 § Conformance "Running a demo"; both decks are dumped by',
     '`dump.py` (python-pptx 1.0.2) and compared with `known-differences.json` applied. A slide passes when ours',
     'refused nothing and the dumps are equal. A slide is M1 when every API and option it used is M1 in',
-    '`pptxgenjs-option-contracts.mjs` (`milestones`); the denominator is every slide of every module.',
+    '`pptxgenjs-option-contracts.mjs` (`milestones`), M2 when it also uses an M2 one; the denominator is every slide of',
+    'every module. A slide ours refuses passes only when its golden (`golden/refusals/<module>/<slide>.json`) expects exactly',
+    'those refusals (ADR-0037 criterion 5).',
     '',
     `M1: ${m1.filter(s => s.pass).length} of ${m1.length} M1 slides pass. All slides: ${slides.filter(s => s.pass).length} of ${slides.length} pass.`,
     '',
+    `M2: ${passing(m2)} of ${m2.length} M2 slides pass.`,
+    '',
     // Compared cases and expected refusals apart: a refusal passing says nothing about output (m1 of PR #975).
     `Cases compared with upstream: ${compared.filter(s => s.pass).length} of ${compared.length} M1 cases pass. Cases where ours refuses the call: ${expected.filter(s => s.pass).length} of ${expected.length} refused as expected (upstream accepts ${upstreamSays('accepts')} of them silently). ${cases.length} cases in all; § "Our own cases".`,
+    '',
+    `M2 cases compared with upstream: ${passing(m2Compared)} of ${m2Compared.length} M2 cases pass. M2 cases where ours refuses the call: ${passing(m2Expected)} of ${m2Expected.length} refused as expected (upstream accepts ${upstreamSays('accepts', m2Expected)} of them silently).`,
     '',
     '## Per module',
     '',
     'The rendering comparison (ADR-0037 criterion 6) has not run yet: no rendering job exists.',
     '',
-    '| Module | Slides | M1 slides | Semantic pass (all) | Semantic pass (M1) | Rendering |',
-    '| --- | --- | --- | --- | --- | --- |',
+    '| Module | Slides | M1 slides | M2 slides | Semantic pass (all) | Semantic pass (M1) | Semantic pass (M2) | Rendering |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- |',
     ...MODULES.map(name => {
       const mine = slides.filter(s => s.module === name);
       const mineM1 = mine.filter(s => s.milestone === 'M1');
-      return `| ${code(name)} | ${mine.length} | ${mineM1.length} | ${mine.filter(s => s.pass).length} | ${mineM1.filter(s => s.pass).length} | not run |`;
+      const mineM2 = mine.filter(s => s.milestone === 'M2');
+      return `| ${code(name)} | ${mine.length} | ${mineM1.length} | ${mineM2.length} | ${passing(mine)} | ${passing(mineM1)} | ${passing(mineM2)} | not run |`;
     }),
     '',
     '## Per slide',
@@ -329,11 +383,11 @@ function render(all, declared) {
     '',
     '| Module | Slide | Milestone | Semantic | Reason | Not M1 |',
     '| --- | --- | --- | --- | --- | --- |',
-    ...slides.map(s => `| ${code(s.module)} | ${s.id} | ${s.milestone ?? '—'} | ${s.pass ? 'pass' : 'fail'} | ${cell(s.pass ? '' : s.reason + (s.differences ? ` (${s.differences.length} fields)` : ''))} | ${s.because.map(code).join(', ')} |`),
+    ...slides.map(s => `| ${code(s.module)} | ${s.id} | ${s.milestone ?? '—'} | ${s.pass ? 'pass' : 'fail'} | ${cell(s.pass ? (s.golden ? 'refused as its golden expects' : '') : s.reason + (s.differences ? ` (${s.differences.length} fields)` : ''))} | ${s.because.map(code).join(', ')} |`),
     '',
-    '## Differences of failing M1 slides',
+    '## Differences of failing M1 and M2 slides',
     '',
-    ...m1.filter(s => s.differences).flatMap(s => [
+    ...[...m1, ...m2].filter(s => s.differences).flatMap(s => [
       `### ${s.module} ${s.id}`,
       '',
       // Grouped by field (list positions as `*`) and values; the count is the number of places.
@@ -346,19 +400,23 @@ function render(all, declared) {
     'ADR-0037 § Conformance "Inputs" (m5): `packages/pptx/test/pptxgenjs/cases/index.mjs` generates one case per M1 option of',
     'the contract, its accepted values at and around each boundary side by side on one slide (one slide per value for',
     'slide-wide options), and one case per value ours refuses at the call; hand-written cases combine options the demos',
-    'do not. Each deck runs like a demo module, with the M1 setup. A case that expects a refusal passes when ours refuses',
+    'do not. The M2 options (`case_m2_…` decks) get one slide per value; a `defineSlideMaster` case defines its own master',
+    'before its slide. Each deck runs like a demo module, with the M1 setup. A case that expects a refusal passes when ours refuses',
     'that one call with the expected code and option (nothing is compared); the Upstream column shows what PptxGenJS',
     '4.0.1 did with the same call.',
     '',
     `Expected refusals: ${expected.filter(s => s.pass).length} of ${expected.length} pass. Upstream accepts ${upstreamSays('accepts')} of them silently, warns on ${upstreamSays('warns')}, throws on ${upstreamSays('throws')} and fails to write ${upstreamSays('write throws')}.`,
     '',
-    '| Deck | Cases | M1 cases | Pass (M1) | Expected refusals (pass) |',
-    '| --- | --- | --- | --- | --- |',
+    `M2: expected refusals ${passing(m2Expected)} of ${m2Expected.length} pass. Upstream accepts ${upstreamSays('accepts', m2Expected)} of them silently, warns on ${upstreamSays('warns', m2Expected)}, throws on ${upstreamSays('throws', m2Expected)} and fails to write ${upstreamSays('write throws', m2Expected)}.`,
+    '',
+    '| Deck | Cases | M1 cases | Pass (M1) | M2 cases | Pass (M2) | Expected refusals (pass) |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
     ...CASE_DECKS.map(name => {
       const mine = cases.filter(s => s.module === name);
       const mineM1 = mine.filter(s => s.milestone === 'M1');
+      const mineM2 = mine.filter(s => s.milestone === 'M2');
       const refused = mine.filter(s => s.expect);
-      return `| ${code(name)} | ${mine.length} | ${mineM1.length} | ${mineM1.filter(s => s.pass).length} | ${refused.length} (${refused.filter(s => s.pass).length}) |`;
+      return `| ${code(name)} | ${mine.length} | ${mineM1.length} | ${passing(mineM1)} | ${mineM2.length} | ${passing(mineM2)} | ${refused.length} (${passing(refused)}) |`;
     }),
     '',
     '### Per case',
@@ -367,9 +425,9 @@ function render(all, declared) {
     '| --- | --- | --- | --- | --- | --- | --- |',
     ...cases.map(s => `| ${code(s.module)} | ${s.id} | ${cell(s.case)} | ${s.milestone ?? '—'} | ${s.pass ? 'pass' : 'fail'} | ${cell(s.pass ? (s.expect ? 'refused as expected' : '') : s.reason + (s.differences ? ` (${s.differences.length} fields)` : ''))} | ${cell(s.upstream.replaceAll(here, '').slice(0, 120))} |`),
     '',
-    '### Differences of failing M1 cases',
+    '### Differences of failing M1 and M2 cases',
     '',
-    ...m1Cases.filter(s => s.differences).flatMap(s => [
+    ...[...m1Cases, ...m2Cases].filter(s => s.differences).flatMap(s => [
       `#### ${s.module} ${s.id}: ${cell(s.case)}`,
       '',
       ...Object.entries(Object.groupBy(s.differences, d => d.generic + ': ' + d.text))
@@ -424,7 +482,13 @@ async function main() {
       }
     });
     if (keep) writeFileSync(join(work, 'dumps.json'), JSON.stringify(dumps, null, 1));
-    const slides = [...MODULES, ...CASE_DECKS].flatMap(name => scoreModule(name, records[name], dumps[name]));
+    const goldens = loadGoldens();
+    const slides = [...MODULES, ...CASE_DECKS].flatMap(name => scoreModule(name, records[name], dumps[name], goldens));
+    const stale = unusedGoldens(goldens, slides);
+    if (stale.length) {
+      console.error(`Goldens for slides that do not exist: ${stale.join(', ')}`);
+      process.exitCode = 1;
+    }
     const generated = render(slides, declaredKeys());
     let original = null;
     try { original = readFileSync(scoreboardUrl, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -439,8 +503,11 @@ async function main() {
     const demo = slides.filter(s => MODULES.includes(s.module));
     const m1 = demo.filter(s => s.milestone === 'M1');
     const m1Cases = slides.filter(s => !MODULES.includes(s.module) && s.milestone === 'M1');
+    const m2 = demo.filter(s => s.milestone === 'M2');
+    const m2Cases = slides.filter(s => !MODULES.includes(s.module) && s.milestone === 'M2');
     const share = list => `${list.filter(s => s.pass).length}/${list.length}`;
     console.log(`M1 ${share(m1)}, all ${share(demo)}, cases compared ${share(m1Cases.filter(s => !s.expect))}, refused ${share(m1Cases.filter(s => s.expect))}`);
+    console.log(`M2 ${share(m2)}, M2 cases compared ${share(m2Cases.filter(s => !s.expect))}, refused ${share(m2Cases.filter(s => s.expect))}`);
   } finally {
     if (!keep) rmSync(work, { recursive: true, force: true });
   }

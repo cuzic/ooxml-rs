@@ -134,6 +134,62 @@ impl ParagraphPlan<'_> {
     }
 }
 
+/// A block for [`Document::append_blocks`].
+#[derive(Clone, Debug)]
+pub enum NewBlock {
+    Paragraph(NewParagraph),
+    /// A table; `cells` are `(row, cell, blocks)` of the cells that hold blocks (the others keep
+    /// their one empty paragraph, as do those given no blocks).
+    Table { spec: crate::tables::TableSpec, cells: Vec<(usize, usize, Vec<NewBlock>)> },
+}
+
+enum Planned<'a> {
+    Paragraph(ParagraphSpec, ParagraphPlan<'a>, Option<(crate::NumId, u8)>),
+    Table(&'a crate::tables::TableSpec, std::collections::HashMap<(usize, usize), Vec<Planned<'a>>>),
+}
+
+/// Writes the blocks at the end of `parent` (before its `w:sectPr` for the body): the first insert is a full
+/// insert (it validates the container), each next one follows it by item index. A table last in its
+/// container gets an empty paragraph after it, as `insert_table` gives a table before the last paragraph.
+fn write_planned<E: ElementSpec>(parent: &mut LensMut<'_, E>, blocks: &[Planned<'_>]) -> Result<()>
+where
+    P: ChildOf<E>,
+    Table: ChildOf<E>,
+{
+    let mut next = None;
+    for block in blocks {
+        match block {
+            Planned::Paragraph(spec, plan, list) => {
+                let mut p = match next {
+                    None => parent.insert::<P>()?,
+                    Some(index) => parent.insert_at::<P>(index)?,
+                };
+                next = p.path().last().map(|i| i + 1);
+                write_paragraph_properties(&mut p, spec, None)?;
+                plan.write(&mut p)?;
+                if let Some((num, level)) = *list {
+                    crate::numbering::write_num_props(&mut p, num, Some(level))?;
+                }
+            }
+            Planned::Table(spec, cells) => {
+                let t = match next {
+                    None => parent.insert::<Table>()?,
+                    Some(index) => parent.insert_at::<Table>(index)?,
+                };
+                next = t.path().last().map(|i| i + 1);
+                spec.write_with(t, &mut |r, c, tc| match cells.get(&(r, c)) {
+                    Some(blocks) if !blocks.is_empty() => write_planned::<TableCell>(tc, blocks),
+                    _ => tc.insert::<P>().map(drop).map_err(Error::from),
+                })?;
+            }
+        }
+    }
+    if let (Some(Planned::Table(..)), Some(index)) = (blocks.last(), next) {
+        parent.insert_at::<P>(index)?;
+    }
+    Ok(())
+}
+
 /// The step of one item that [`Document::append_paragraphs_at`] refused (the calls of the
 /// one-by-one sequence: append, set style, format, insert runs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,6 +243,11 @@ impl Document {
     // New containers have no existing slots or namespace overrides. Check
     // the deepest descendant and any attribute prefix at the insertion site.
     fn check_new_content(&self, story: StoryIndex, path: &[usize], runs: &[PlannedRun<'_>], props: Option<&ContainerPlan>) -> Result<()> {
+        self.check_new_content_at(story, path, 0, runs, props)
+    }
+
+    /// [`Self::check_new_content`] for a container `below` elements deeper than `path` (not written yet).
+    fn check_new_content_at(&self, story: StoryIndex, path: &[usize], below: usize, runs: &[PlannedRun<'_>], props: Option<&ContainerPlan>) -> Result<()> {
         let formatted = runs.iter().any(|r| r.style.is_some() || !r.format.props.is_empty());
         for plan in props.into_iter().chain(runs.iter().map(|r| &r.format)) {
             self.check_prefixes(story, path, None, plan)?;
@@ -197,7 +258,7 @@ impl Document {
         if attributes && !crate::format::wml_prefix_in_scope(self.story_root_node(story), path) {
             return Err(ooxml_core::Error::NamespaceNotInScope(NS_W.into()).into());
         }
-        let paragraph_depth = path.len() + 1 + usize::from(props.is_some());
+        let paragraph_depth = path.len() + below + 1 + usize::from(props.is_some());
         let extra = if formatted || props.is_some_and(ContainerPlan::has_nested_children) {
             3
         } else if !runs.is_empty() || props.is_some_and(|p| !p.props.is_empty()) {
@@ -350,6 +411,118 @@ impl Document {
             self.bump(ParaRef::new(StoryIndex::MAIN, i));
         }
         Ok(first)
+    }
+
+    /// Appends paragraphs and tables (with the blocks of their cells) at the end of the main story
+    /// with one re-index for the whole batch, as a loop of [`Self::append_paragraph`],
+    /// [`Self::insert_table`] and [`Self::insert_paragraph_with`] would place them (the same bytes):
+    /// a table is followed by the next block, or by an empty paragraph when it is the last block of
+    /// its container. Returns the index of the first new paragraph.
+    ///
+    /// Every refusal is decided before the first write (nothing is written on `Err`). The batch is
+    /// at least as strict as the loop (it refuses whatever the loop refuses) but does not name the
+    /// step: on `Err` run the loop to get its error. It also refuses what the loop would accept but
+    /// the batch does not reproduce: a list on a paragraph in a table cell, a cell given twice or
+    /// outside the grid, a body that [`Self::can_append_paragraphs`] refuses, and one that ends in
+    /// an open revision range.
+    pub fn append_blocks(&mut self, blocks: &[NewBlock]) -> Result<usize> {
+        let first = self.stories[0].index.paragraphs.len();
+        if blocks.is_empty() {
+            return Ok(first);
+        }
+        for op in [Operation::Append, Operation::Structure, Operation::Format] {
+            self.write_gate_for(op)?;
+        }
+        let index = &self.stories[0].index;
+        let b = index.body.ok_or(Error::NoBody)?;
+        if index.open_fields_at_end > 0 {
+            return Err(Error::InsideField);
+        }
+        if ends_with_section_break(self.story_root_node(StoryIndex::MAIN), index) {
+            return Err(Error::SectionBreakAtEnd);
+        }
+        if !self.can_append_paragraphs() {
+            return Err(Error::Core(ooxml_core::Error::UnresolvedSibling(Body::QNAME)));
+        }
+        if index.in_revision_range_at_end {
+            return Err(Error::InsideRevision { context: crate::RunContext::Direct });
+        }
+        let mut lists = (None, None);
+        let plans = self.plan_blocks(blocks, b, 1, &mut lists)?;
+        let part = self.main_part_name().to_owned();
+        let mut body = self.pkg.xml_part_mut(&part)?.lens_mut::<wml::Document>()?.into_child_at::<Body>(b).ok_or(Error::NoBody)?;
+        write_planned(&mut body, &plans)?;
+        self.reindex_counted(StoryIndex::MAIN);
+        let n = self.stories[0].index.paragraphs.len();
+        self.generations[0].resize(n, 0);
+        for i in first..n {
+            self.bump(ParaRef::new(StoryIndex::MAIN, i));
+        }
+        Ok(first)
+    }
+
+    /// The checks of every block, for a container `depth` elements deep (the body is 1).
+    fn plan_blocks<'a>(&mut self, blocks: &'a [NewBlock], b: usize, depth: usize, lists: &mut (Option<crate::NumId>, Option<Option<String>>)) -> Result<Vec<Planned<'a>>> {
+        let limit = self.pkg.parse_options().max_depth;
+        let mut out = Vec::with_capacity(blocks.len());
+        for block in blocks {
+            out.push(match block {
+                NewBlock::Paragraph(item) => {
+                    if let Some(id) = &item.style {
+                        self.write_gate()?;
+                        if self.styles_ambiguous {
+                            return Err(Error::AmbiguousStylesPart);
+                        }
+                        self.resolve_style(id, StyleKind::Paragraph)?;
+                        if !crate::format::wml_prefix_in_scope(self.story_root_node(StoryIndex::MAIN), &[b]) {
+                            return Err(Error::Core(ooxml_core::Error::NamespaceNotInScope(NS_W.into())));
+                        }
+                        if depth + 4 > limit {
+                            return Err(Error::Core(ooxml_core::Error::TooDeep { limit, position: 0 }));
+                        }
+                    }
+                    let inherited = |el, attr| self.inherited_ppr_attr(item.style.as_deref(), el, attr);
+                    let format = plan_paragraph(None, &item.format, &inherited)?;
+                    if !item.runs.is_empty() {
+                        let structural = item.runs.iter().flat_map(|r| &r.pieces).any(|piece| matches!(piece, RunPiece::Break(BreakKind::Page | BreakKind::Column)));
+                        self.write_gate_for(if structural { Operation::Structure } else { Operation::Text })?;
+                    }
+                    let runs = self.plan_new_runs(&item.runs)?;
+                    self.check_new_content_at(StoryIndex::MAIN, &[b], depth - 1, &runs, Some(&format))?;
+                    if let Some((num, level)) = item.list {
+                        if depth != 1 {
+                            return Err(Error::InvalidValue { what: "list", value: "in a table cell".into() });
+                        }
+                        self.check_batch_list(num, level, &mut lists.0, &mut lists.1)?;
+                        if !crate::format::wml_prefix_in_scope(self.story_root_node(StoryIndex::MAIN), &[b]) {
+                            return Err(Error::Core(ooxml_core::Error::NamespaceNotInScope(NS_W.into())));
+                        }
+                    }
+                    let spec = item.style.clone().map_or(ParagraphSpec::Plain, ParagraphSpec::Style);
+                    Planned::Paragraph(spec, ParagraphPlan { format, runs }, item.list)
+                }
+                NewBlock::Table { spec, cells } => {
+                    spec.validate()?;
+                    if !crate::format::wml_prefix_in_scope(self.story_root_node(StoryIndex::MAIN), &[b]) {
+                        return Err(Error::Core(ooxml_core::Error::NamespaceNotInScope(NS_W.into())));
+                    }
+                    self.check_table_depth(spec, depth)?;
+                    let mut planned = std::collections::HashMap::new();
+                    for (r, c, children) in cells {
+                        if spec.rows.get(*r).and_then(|row| row.cells.get(*c)).is_none() {
+                            return Err(Error::InvalidValue { what: "table cell", value: format!("{r},{c}") });
+                        }
+                        // The tr and tc and the table itself sit between the container and the cell's blocks.
+                        let blocks = self.plan_blocks(children, b, depth + 3, lists)?;
+                        if planned.insert((*r, *c), blocks).is_some() {
+                            return Err(Error::InvalidValue { what: "table cell", value: format!("{r},{c} twice") });
+                        }
+                    }
+                    Planned::Table(spec, planned)
+                }
+            });
+        }
+        Ok(out)
     }
 
     /// Inserts a nonempty sequence of runs and returns the first new run.
