@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   Table, TableCell, TableRow, AlignmentType, BorderStyle, Bookmark, convertInchesToTwip, Document, DocxJSCompatError, ExternalHyperlink, HeadingLevel, InternalHyperlink, LeaderType, LevelFormat, Packer, PageOrientation, PageReference, Paragraph,
   SequentialIdentifier, ShadingType, TabStopPosition, TabStopType, TextRun, TableOfContents, StyleLevel,
+  Header, Footer, PageNumber, SectionType, NumberFormat,
 } from '@ooxml-rs/docx/docxjs';
 
 const reader = fileURLToPath(new URL('./docxjs-readback.py', import.meta.url));
@@ -462,4 +463,75 @@ test('m4: a cell keeps its paragraphs, nested table and neighbours in plan order
   assert.deepEqual(result.tables[0].nested[0].cells, [['inner']]);
   const text = result.body.match(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g).map(t => t.replace(/<[^>]*>/g, ''));
   assert.deepEqual(text, ['before', 'a1', 'a2', 'inner', 'b1', 'b2', 'c', 'after']);
+});
+
+test('two sections with first, even and default headers and footers', async () => {
+  const header = (...labels) => new Header({ children: labels.map(t => new Paragraph(t)) });
+  const footer = t => new Footer({ children: [new Paragraph(t)] });
+  const pages = new Paragraph({ children: [new TextRun({ children: [
+    'Page ', PageNumber.CURRENT, '/', PageNumber.TOTAL_PAGES, ' in ', PageNumber.TOTAL_PAGES_IN_SECTION,
+  ] })] });
+  const doc = new Document({ evenAndOddHeaderAndFooters: true, sections: [
+    { children: [new Paragraph('A')], properties: { titlePage: true, column: { count: 2, separate: true },
+      page: { pageNumbers: { start: 5, formatType: NumberFormat.UPPER_ROMAN } } },
+      headers: { default: header('head', 'line'), first: new Header({ children: [pages, new Paragraph('intro')] }), even: header('left') },
+      footers: { default: new Footer({ children: [pages, new Paragraph('tail')] }), first: footer('start'), even: footer('end') } },
+    { children: [new Paragraph('B')], properties: { type: SectionType.ODD_PAGE, page: { size: { orientation: PageOrientation.LANDSCAPE } } },
+      headers: { default: header('second') }, footers: { even: footer('other') } },
+  ] });
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-sections-'));
+  try {
+    const result = await readback(await Packer.toBuffer(doc), dir);
+    assert.equal(result.even, true);
+    assert.deepEqual(result.paragraphs.map(p => p.text), ['A', 'B']);
+    assert.deepEqual(result.sections, [
+      ['NEW_PAGE', true, 'PORTRAIT', [['head', 'line'], ['Page 1/1 in 1', 'intro'], ['left'], ['Page 1/1 in 1', 'tail'], ['start'], ['end']]],
+      ['ODD_PAGE', false, 'LANDSCAPE', [['second'], ['Page 1/1 in 1', 'intro'], ['left'], ['Page 1/1 in 1', 'tail'], ['start'], ['other']]],
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('page field at a section break before a populated or empty section', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-break-'));
+  try {
+    for (const children of [[new Paragraph('next')], []]) {
+      const page = new Paragraph({ children: [new TextRun({ children: [PageNumber.CURRENT] })] });
+      const doc = new Document({ sections: [{ children: [page] }, { children }] });
+      const result = await readback(await Packer.toBuffer(doc), dir);
+      assert.equal(result.sections.length, 2);
+      assert.deepEqual(result.paragraphs.map(p => p.text), ['1', children.length ? 'next' : '']);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('lists, links, bookmarks, a table and a TOC work in a later section and a list in no header', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-later-'));
+  try {
+    const doc = new Document({
+      numbering: { config: [{ reference: 'n', levels: [{ level: 0, format: LevelFormat.DECIMAL, text: '%1.' }] }] },
+      sections: [
+        { children: [new Paragraph('first'), new TableOfContents('Contents', { hyperlink: true, headingStyleRange: '1-3' })] },
+        { children: [
+          new Paragraph({ numbering: { reference: 'n', level: 0 }, text: 'item' }),
+          new Paragraph({ children: [new Bookmark({ id: 'bm', children: [new TextRun('marked')] }), new ExternalHyperlink({ link: 'https://example.com/', children: [new TextRun('web')] })] }),
+          new Table({ rows: [new TableRow({ children: [new TableCell({ children: [new Paragraph('cell')] })] })] }),
+        ] },
+        { children: [
+          new Paragraph({ children: [new InternalHyperlink({ anchor: 'bm', children: [new TextRun('back')] })] }),
+          new Paragraph({ children: [new TextRun({ children: ['page ', PageNumber.CURRENT] })] }),
+        ] },
+      ],
+    });
+    const result = await readback(await Packer.toBuffer(doc), dir);
+    assert.equal(result.sections.length, 3);
+    const texts = result.paragraphs.map(p => p.text);
+    for (const t of ['first', 'item', 'marked', 'web', 'back', 'page 1']) assert.ok(texts.some(x => x.includes(t)), t + ' in ' + JSON.stringify(texts));
+    assert.deepEqual(result.tables.map(t => t.cells), [[['cell']]]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

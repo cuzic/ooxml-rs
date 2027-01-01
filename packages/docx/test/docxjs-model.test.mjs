@@ -6,6 +6,7 @@ import {
   Bookmark, ExternalHyperlink, InternalHyperlink, PageReference, SequentialIdentifier,
   PageBreak, Paragraph, Tab, TextRun, UnderlineType, PageOrientation, LineRuleType, SectionType,
   BorderStyle, ShadingType, TabStopType, LeaderType, TabStopPosition, TableOfContents, StyleLevel,
+  Header, Footer, Column, NumberFormat, PageNumber, LevelFormat,
 } from '../src/docxjs/index.mjs';
 import { toPlan } from '../src/docxjs/normalize.mjs';
 import { CONTRACTS, ENUMS } from '../src/docxjs/contract.mjs';
@@ -148,7 +149,7 @@ test('section type and titlePage (section-properties.ts:309-311,334-336)', () =>
   assert.equal('type' in s({}), false);
   refused(() => s({ type: 'nextColumn' }), 'UNSUPPORTED_OPTION', 'sections[0].properties.type');
   refused(() => s({ titlePage: 'yes' }), 'INVALID_VALUE', 'sections[0].properties.titlePage');
-  refused(() => s({ column: { count: 2 } }), 'UNSUPPORTED_OPTION', 'sections[0].properties.column');
+  assert.deepEqual(s({ column: { count: 2.5 } }).columns, { count: 2 });
 });
 
 test('colours: with and without #, auto, invalid (values.ts:373-381)', () => {
@@ -249,8 +250,8 @@ test('options outside the contract are UNSUPPORTED_OPTION and record nothing (AD
     refused(() => new Class({ [option]: {} }), 'UNSUPPORTED_OPTION', option);
   }
   refused(() => one([], { styles: {} }), 'UNSUPPORTED_OPTION', 'styles');
-  refused(() => new Document({ sections: [{ children: [], headers: {} }] }), 'UNSUPPORTED_OPTION', 'sections[0].headers');
-  refused(() => new Document({ sections: [{ children: [] }, { children: [] }] }), 'UNSUPPORTED_OPTION', 'sections');
+  assert.deepEqual(plan(new Document({ sections: [{ children: [], headers: {} }] })).sections[0].headers, {});
+  assert.deepEqual(plan(new Document({ sections: [{ children: [] }, { children: [] }] })).sections, [plan(one([])).sections[0], plan(one([])).sections[0]]);
   refused(() => new Document({ sections: [] }), 'UNSUPPORTED_OPTION', 'sections');
   refused(() => one([{ not: 'a paragraph' }]), 'UNSUPPORTED_OPTION', 'sections[0].children[0]');
   refused(() => new Document({}), 'INVALID_VALUE', 'sections');
@@ -263,14 +264,15 @@ test('options outside the contract are UNSUPPORTED_OPTION and record nothing (AD
 
 test('every contracted option is accepted and every other key refused', () => {
   const ok = {
-    Document: { numbering: { config: [] }, styles: { default: {} }, features: {}, title: 't', subject: 's', creator: 'c', keywords: 'k', description: 'd', lastModifiedBy: 'l', sections: [{ children: [] }] },
+    Header: { children: [] }, Footer: { children: [] }, Column: { width: 100, space: 0 },
+    Document: { numbering: { config: [] }, styles: { default: {} }, features: {}, evenAndOddHeaderAndFooters: true, title: 't', subject: 's', creator: 'c', keywords: 'k', description: 'd', lastModifiedBy: 'l', sections: [{ children: [] }] },
     Paragraph: { bullet: undefined, numbering: { reference: 'a', level: 0 }, text: 'x', children: [], heading: 'Heading1', style: 's', alignment: 'left', spacing: {}, indent: {}, keepNext: true, keepLines: true, pageBreakBefore: true,
       border: {}, shading: {}, tabStops: [], leftTabStop: 1, rightTabStop: 2, outlineLevel: 0, widowControl: true, bidirectional: false, thematicBreak: false },
     TextRun: { text: 'x', children: ['x'], break: 1, bold: true, italics: true, underline: {}, strike: true, color: 'auto', size: 2, font: 'F', highlight: 'red',
       allCaps: true, smallCaps: true, doubleStrike: true, characterSpacing: 1, kern: 1, language: {}, border: { style: 'single' }, shading: {},
       superScript: true, subScript: false, sizeComplexScript: true },
   };
-  const classes = { Document, Paragraph, TextRun };
+  const classes = { Header, Footer, Column, Document, Paragraph, TextRun };
   for (const [name, options] of Object.entries(ok)) {
     assert.deepEqual(Object.keys(options).sort(), [...CONTRACTS[name]].sort(), name);
     new classes[name](options);
@@ -311,10 +313,11 @@ test('M1: exported enums have every upstream member; plan-less values are refuse
   assert.equal(body([new Paragraph({ alignment: AlignmentType.LEFT })])[0].pPr.jc, 'left');
 });
 
-test('M2: page-number field strings in TextRun children are refused until du9 (run.ts:129-154)', () => {
-  for (const f of ['CURRENT', 'TOTAL_PAGES', 'TOTAL_PAGES_IN_SECTION', 'SECTION']) {
-    refused(() => new TextRun({ children: ['Page ', f] }), 'UNSUPPORTED_OPTION', 'children[1]');
-  }
+test('page-number field strings in TextRun children (run.ts:129-154)', () => {
+  const fields = [PageNumber.CURRENT, PageNumber.TOTAL_PAGES, PageNumber.TOTAL_PAGES_IN_SECTION];
+  assert.deepEqual(body([new Paragraph({ children: [new TextRun({ children: fields })] })])[0].inlines,
+    ['page', 'numPages', 'sectionPages'].map(field => ({ kind: 'field', field })));
+  refused(() => new TextRun({ children: ['Page ', 'SECTION'] }), 'UNSUPPORTED_OPTION', 'children[1]');
   // as `text` they are plain text upstream too (run.ts:247)
   assert.deepEqual(body([new Paragraph({ children: [new TextRun({ text: 'CURRENT' })] })])[0].inlines, [{ kind: 'run', text: 'CURRENT' }]);
   assert.equal(body([new Paragraph({ children: [new TextRun({ children: ['CURRENT_SECTION'] })] })])[0].inlines[0].text, 'CURRENT_SECTION');
@@ -991,4 +994,81 @@ test('du7 m3: numbering errors inside cells point at the index in the input', ()
   const bad = new Paragraph({ text: 'a', numbering: { reference: 'nope', level: 0 } });
   const t = new Table({ rows: [row(cell({ rowSpan: 2 }), cell()), row(cell({ children: [bad] }))] });
   refused(() => one([t]), 'UNKNOWN_NUMBERING', 'sections[0].children[0].rows[1].children[0].children[0].numbering.reference');
+});
+
+test('sections, stories, columns and page numbering', () => {
+  const make = properties => new Document({ evenAndOddHeaderAndFooters: false, sections: [{ children: [] }, {
+    properties, children: [], headers: { first: new Header() }, footers: { even: new Footer() },
+  }] });
+  const p = plan(make({ column: { space: '1pt', separate: true, equalWidth: false,
+    children: [new Column({ width: '1in', space: 0 }), new Column({ width: 2000 })] },
+    page: { pageNumbers: { start: 0.9, formatType: NumberFormat.LOWER_ROMAN } } }));
+  assert.deepEqual(p.settings, { evenAndOddHeaders: false });
+  assert.deepEqual(p.sections[1].headers, { first: { blocks: [] } });
+  assert.deepEqual(p.sections[1].footers, { even: { blocks: [] } });
+  assert.deepEqual(p.sections[1].pageNumbers, { start: 0, fmt: 'lowerRoman' });
+  assert.deepEqual(p.sections[1].columns, { count: 2, space: 20, separate: true, equalWidth: false,
+    children: [{ width: 1440, space: 0 }, { width: 2000 }] });
+  refused(() => make({ page: { pageNumbers: { formatType: NumberFormat.CUSTOM } } }), 'UNSUPPORTED_OPTION', 'sections[1].properties.page.pageNumbers.formatType');
+  refused(() => make({ lineNumbers: {} }), 'UNSUPPORTED_OPTION', 'sections[1].properties.lineNumbers');
+  refused(() => make({ column: { children: [{}] } }), 'UNSUPPORTED_OPTION', 'sections[1].properties.column.children[0]');
+  refused(() => new Header({ children: [new TextRun('x')] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Document({ sections: [{ children: [], headers: { even: new Footer() } }] }), 'UNSUPPORTED_OPTION', 'sections[0].headers.even');
+});
+
+test('field formatting, column defaults and the shared break budget', () => {
+  const run = new TextRun({ bold: true, children: [PageNumber.CURRENT] });
+  assert.deepEqual(body([new Paragraph({ children: [run] })])[0].inlines,
+    [{ kind: 'field', field: 'page', rPr: { b: true, bCs: true } }]);
+  const column = { equalWidth: true, children: [new Column({ width: 3000 })] };
+  assert.deepEqual(plan(new Document({ sections: [{ properties: { column }, children: [] }] })).sections[0].columns,
+    { count: 1, equalWidth: true });
+  const p = new Paragraph({ children: [new TextRun({ break: 100000 })] });
+  const h = new Header({ children: [p, p] });
+  const doc = new Document({ sections: [{ children: [p] }, { children: [p], headers: { first: h, even: h } }] });
+  refused(() => toPlan(doc, created), 'INVALID_VALUE', 'break');
+});
+
+test('m1 of PR #937: what the plan cannot hold is refused when the option is built', () => {
+  const sec = properties => new Document({ sections: [{ properties, children: [] }] });
+  refused(() => sec({ column: { count: 2, equalWidth: false } }), 'UNSUPPORTED_OPTION', 'sections[0].properties.column.children');
+  refused(() => sec({ column: { count: 3, children: [new Column({ width: 1 }), new Column({ width: 1 })] } }), 'UNSUPPORTED_OPTION', 'sections[0].properties.column.children');
+  refused(() => sec({ column: { count: 0 } }), 'UNSUPPORTED_OPTION', 'sections[0].properties.column.count');
+  assert.equal(plan(sec({ column: { count: 2 } })).sections[0].columns.count, 2); // equal columns need no widths
+  refused(() => sec({ page: { pageNumbers: { start: -1 } } }), 'UNSUPPORTED_OPTION', 'sections[0].properties.page.pageNumbers.start');
+  // the accepted edges
+  assert.equal(plan(sec({ column: { count: 1 } })).sections[0].columns.count, 1);
+  assert.equal(plan(sec({ page: { pageNumbers: { start: 0 } } })).sections[0].pageNumbers.start, 0);
+});
+
+test('m4 of PR #937: evenAndOddHeaderAndFooters is read as a truth value (file.ts:277)', () => {
+  const even = v => plan(new Document({ evenAndOddHeaderAndFooters: v, sections: [{ children: [] }] })).settings;
+  assert.deepEqual(even(null), { evenAndOddHeaders: false });
+  assert.deepEqual(even(0), { evenAndOddHeaders: false });
+  assert.deepEqual(even(1), { evenAndOddHeaders: true });
+  assert.deepEqual(even('x'), { evenAndOddHeaders: true });
+  assert.equal(plan(new Document({ sections: [{ children: [] }] })).settings, undefined);
+});
+
+test('NumberFormat has the values of LevelFormat, the one mapping', () => {
+  assert.deepEqual([...Object.values(NumberFormat)].sort(), [...Object.values(LevelFormat)].sort());
+});
+
+test('a header or footer holds only what its writer can place', () => {
+  const p = children => new Paragraph({ children });
+  const run = new TextRun('x');
+  refused(() => new Header({ children: [p([new ExternalHyperlink({ link: 'https://a.b', children: [run] })])] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Header({ children: [p([new Bookmark({ id: 'b', children: [run] })])] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Footer({ children: [p([new SequentialIdentifier('Figure')])] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Footer({ children: [new Paragraph({ bullet: { level: 0 }, text: 'x' })] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  const cell = child => new Table({ rows: [new TableRow({ children: [new TableCell({ children: [child] })] })] });
+  // a table is accepted, its cells are held to the same rules
+  assert.equal(plan(new Document({ sections: [{ children: [], footers: { default: new Footer({ children: [cell(new Paragraph('x'))] }) } }] })).sections[0].footers.default.blocks[0].kind, 'table');
+  refused(() => new Header({ children: [cell(new Paragraph({ bullet: { level: 0 }, text: 'x' }))] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Header({ children: [new Paragraph('ok'), cell(p([new ExternalHyperlink({ link: 'https://a.b', children: [run] })]))] }), 'UNSUPPORTED_OPTION', 'children[1]');
+  refused(() => new Header({ children: [new TableOfContents('c')] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  // a page field next to a link in a body paragraph
+  refused(() => p([new TextRun('a'), new TextRun({ children: [PageNumber.CURRENT] }), new ExternalHyperlink({ link: 'https://a.b', children: [run] })]), 'UNSUPPORTED_OPTION', 'children[1]');
+  // an image or a bookmark may share a paragraph with a page field
+  assert.equal(body([p([new TextRun({ children: [PageNumber.CURRENT] }), new Bookmark({ id: 'b', children: [run] })])])[0].inlines.length, 2);
 });

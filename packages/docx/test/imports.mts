@@ -39,3 +39,9 @@ const table = new Table({
   rows: [new TableRow({ children: [new TableCell({ children: [para] })] })],
 });
 void new Document({ sections: [{ children: [table] }] });
+
+// n1: NumberFormat has literal keys, so a misspelled one is a type error
+import { NumberFormat } from "@ooxml-rs/docx/docxjs";
+void NumberFormat.UPPER_ROMAN;
+// @ts-expect-error no such key
+void NumberFormat.UPPER_ROMANN;
