@@ -7,7 +7,7 @@ Each vendored demo module (`packages/pptx/test/pptxgenjs/upstream/`) runs on Ppt
 refused nothing and the dumps are equal. A slide is M1 when every API and option it used is M1 in
 `pptxgenjs-option-contracts.mjs` (`milestones`); the denominator is every slide of every module.
 
-M1: 3 of 4 M1 slides pass. All slides: 3 of 81 pass.
+M1: 4 of 7 M1 slides pass. All slides: 4 of 81 pass.
 
 ## Per module
 
@@ -17,7 +17,7 @@ The rendering comparison (ADR-0037 criterion 6) has not run yet: no rendering jo
 | --- | --- | --- | --- | --- | --- |
 | `demo_text` | 6 | 2 | 2 | 2 | not run |
 | `demo_shape` | 2 | 0 | 0 | 0 | not run |
-| `demo_image` | 5 | 2 | 1 | 1 | not run |
+| `demo_image` | 5 | 5 | 2 | 2 | not run |
 | `demo_master` | 6 | 0 | 0 | 0 | not run |
 | `demo_table` | 39 | 0 | 0 | 0 | not run |
 | `demo_chart` | 21 | 0 | 0 | 0 | not run |
@@ -30,89 +30,101 @@ Milestone `—` means the slide uses something outside the contract (listed).
 
 | Module | Slide | Milestone | Semantic | Reason | Not M1 |
 | --- | --- | --- | --- | --- | --- |
-| `demo_text` | 1 | — | fail | refused: UNSUPPORTED_API at slide.bkgd | `runOptions.charSpacing`, `runOptions.subscript`, `runOptions.superscript`, `slide.addText.isTextBox`, `slide.bkgd`, `slide.color` |
+| `demo_text` | 1 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.text[1].options.charSpacing | `runOptions.charSpacing`, `runOptions.subscript`, `runOptions.superscript` |
 | `demo_text` | 2 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.text[5].options.strike | `runOptions.highlight`, `runOptions.strike`, `underline.color` |
 | `demo_text` | 3 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.bullet.numberStartAt | `bullet.numberStartAt`, `runOptions.softBreakBefore` |
 | `demo_text` | 4 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.outline | `slide.addText.glow`, `slide.addText.outline` |
 | `demo_text` | 5 | M1 | pass |  |  |
 | `demo_text` | 6 | M1 | pass |  |  |
-| `demo_shape` | 1 | — | fail | refused: UNSUPPORTED_API at pres.shapes | `fill.type`, `line.type`, `pres.shapes`, `slide.addShape.angleRange`, `slide.addShape.lineHead`, `slide.addShape.lineSize`, `slide.addShape.points`, `slide.addShape.shapeName` |
-| `demo_shape` | 2 | — | fail | refused: UNSUPPORTED_API at pres.shapes | `fill.alpha`, `fill.type`, `line.size`, `line.transparency`, `pres.shapes`, `slide.addText.angleRange`, `slide.addText.points` |
+| `demo_shape` | 1 | — | fail | refused: UNSUPPORTED_OPTION at slide.addShape.line.type | `fill.type`, `line.type`, `slide.addShape.angleRange`, `slide.addShape.lineHead`, `slide.addShape.lineSize`, `slide.addShape.points`, `slide.addShape.shapeName` |
+| `demo_shape` | 2 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.fill.type | `fill.alpha`, `fill.type`, `line.size`, `line.transparency`, `slide.addText.angleRange`, `slide.addText.points` |
 | `demo_image` | 1 | M1 | fail | refused: UNSUPPORTED_OPTION at slide.addImage.transparency |  |
-| `demo_image` | 2 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.border | `slide.addText.border` |
-| `demo_image` | 3 | — | fail | refused: UNSUPPORTED_API at pres.shapes | `pres.shapes` |
+| `demo_image` | 2 | M1 | pass |  |  |
+| `demo_image` | 3 | M1 | fail | differs (8 fields) |  |
 | `demo_image` | 4 | M1 | pass |  |  |
-| `demo_image` | 5 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.border | `slide.addText.border` |
-| `demo_master` | 1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes` |
-| `demo_master` | 2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes` |
-| `demo_master` | 3 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions.valign` |
-| `demo_master` | 4 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addImage.placeholder` |
-| `demo_master` | 5 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_master` | 6 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes` |
-| `demo_table` | 1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes` |
-| `demo_table` | 2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes` |
-| `demo_table` | 3 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes` |
-| `demo_table` | 4 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes` |
-| `demo_table` | 5 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes` |
-| `demo_table` | 6 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes` |
-| `demo_table` | 7 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes` |
-| `demo_table` | 7.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes` |
-| `demo_table` | 8 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addTable.verbose` |
-| `demo_table` | 8.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addTable.verbose` |
-| `demo_table` | 8.2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addTable.verbose` |
-| `demo_table` | 8.3 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addTable.verbose` |
-| `demo_table` | 9 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes` |
-| `demo_table` | 9.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes` |
-| `demo_table` | 9.2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes` |
-| `demo_table` | 10 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `tableCellOptions.autoPageCharWeight` |
-| `demo_table` | 11 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose`, `tableCellOptions.autoPageCharWeight` |
-| `demo_table` | 11.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose`, `tableCellOptions.autoPageCharWeight` |
-| `demo_table` | 11.2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose`, `tableCellOptions.autoPageCharWeight` |
-| `demo_table` | 12 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose`, `tableCellOptions.autoPageCharWeight` |
-| `demo_table` | 12.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose`, `tableCellOptions.autoPageCharWeight` |
-| `demo_table` | 12.2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose`, `tableCellOptions.autoPageCharWeight` |
-| `demo_table` | 13 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `tableCellOptions.autoPageCharWeight`, `tableCellOptions.colW` |
-| `demo_table` | 13.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `tableCellOptions.autoPageCharWeight`, `tableCellOptions.colW` |
-| `demo_table` | 14 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName` |
-| `demo_table` | 14.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName` |
-| `demo_table` | 14.2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName` |
-| `demo_table` | 14.3 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName` |
-| `demo_table` | 15 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName` |
-| `demo_table` | 15.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName` |
-| `demo_table` | 15.2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName` |
-| `demo_table` | 15.3 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName` |
-| `demo_table` | 16 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose` |
-| `demo_table` | 16.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose` |
-| `demo_table` | 16.2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose` |
-| `demo_table` | 17 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose` |
-| `demo_table` | 17.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose` |
-| `demo_table` | 17.2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose` |
-| `demo_table` | 17.3 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose` |
-| `demo_chart` | 1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 3 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 4 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 5 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 6 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 7 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 8 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 9 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 10 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 11 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 12 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 13 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 14 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 15 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 16 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 17 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 18 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 19 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 20 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_chart` | 21 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addChart` |
-| `demo_media` | 1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addMedia`, `slide.addMedia.cover`, `slide.addMedia.h`, `slide.addMedia.path`, `slide.addMedia.type`, `slide.addMedia.w`, `slide.addMedia.x`, `slide.addMedia.y`, `slide.addText.border` |
-| `demo_media` | 2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `pres.shapes`, `slide.addMedia`, `slide.addMedia.cover`, `slide.addMedia.h`, `slide.addMedia.path`, `slide.addMedia.type`, `slide.addMedia.w`, `slide.addMedia.x`, `slide.addMedia.y`, `slide.addText.border` |
+| `demo_image` | 5 | M1 | fail | differs (4 fields) |  |
+| `demo_master` | 1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin` |
+| `demo_master` | 2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin` |
+| `demo_master` | 3 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions.valign` |
+| `demo_master` | 4 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `slide.addImage.placeholder` |
+| `demo_master` | 5 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_master` | 6 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin` |
+| `demo_table` | 1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin` |
+| `demo_table` | 2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin` |
+| `demo_table` | 3 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin` |
+| `demo_table` | 4 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin` |
+| `demo_table` | 5 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin` |
+| `demo_table` | 6 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin` |
+| `demo_table` | 7 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin` |
+| `demo_table` | 7.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin` |
+| `demo_table` | 8 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `slide.addTable.verbose` |
+| `demo_table` | 8.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `slide.addTable.verbose` |
+| `demo_table` | 8.2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `slide.addTable.verbose` |
+| `demo_table` | 8.3 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `slide.addTable.verbose` |
+| `demo_table` | 9 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin` |
+| `demo_table` | 9.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin` |
+| `demo_table` | 9.2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin` |
+| `demo_table` | 10 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `tableCellOptions.autoPageCharWeight` |
+| `demo_table` | 11 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose`, `tableCellOptions.autoPageCharWeight` |
+| `demo_table` | 11.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose`, `tableCellOptions.autoPageCharWeight` |
+| `demo_table` | 11.2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose`, `tableCellOptions.autoPageCharWeight` |
+| `demo_table` | 12 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose`, `tableCellOptions.autoPageCharWeight` |
+| `demo_table` | 12.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose`, `tableCellOptions.autoPageCharWeight` |
+| `demo_table` | 12.2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose`, `tableCellOptions.autoPageCharWeight` |
+| `demo_table` | 13 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `tableCellOptions.autoPageCharWeight`, `tableCellOptions.colW` |
+| `demo_table` | 13.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `tableCellOptions.autoPageCharWeight`, `tableCellOptions.colW` |
+| `demo_table` | 14 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName` |
+| `demo_table` | 14.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName` |
+| `demo_table` | 14.2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName` |
+| `demo_table` | 14.3 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName` |
+| `demo_table` | 15 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName` |
+| `demo_table` | 15.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName` |
+| `demo_table` | 15.2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName` |
+| `demo_table` | 15.3 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName` |
+| `demo_table` | 16 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose` |
+| `demo_table` | 16.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose` |
+| `demo_table` | 16.2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose` |
+| `demo_table` | 17 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose` |
+| `demo_table` | 17.1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose` |
+| `demo_table` | 17.2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose` |
+| `demo_table` | 17.3 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions._bodyProp`, `runOptions.line`, `runOptions.objectName`, `slide.addTable.verbose` |
+| `demo_chart` | 1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 3 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 4 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 5 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 6 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 7 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 8 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 9 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 10 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 11 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 12 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 13 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 14 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 15 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 16 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 17 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 18 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 19 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 20 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_chart` | 21 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.charts`, `pres.defineSlideMaster.margin`, `slide.addChart` |
+| `demo_media` | 1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `slide.addMedia`, `slide.addMedia.cover`, `slide.addMedia.h`, `slide.addMedia.path`, `slide.addMedia.type`, `slide.addMedia.w`, `slide.addMedia.x`, `slide.addMedia.y` |
+| `demo_media` | 2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `slide.addMedia`, `slide.addMedia.cover`, `slide.addMedia.h`, `slide.addMedia.path`, `slide.addMedia.type`, `slide.addMedia.w`, `slide.addMedia.x`, `slide.addMedia.y` |
 
 ## Differences of failing M1 slides
+
+### demo_image 3
+
+- `slides.*.shapes.*.bodyPr: null != {"anchor":null,"anchorCtr":null,"insets":{"l":null,"t":null,"r":null,"b":null},"wrap":null,"vert":null,"autofit":null}` (4×)
+- `slides.*.shapes.*.paragraphs: 0 items != 1 items` (4×)
+
+### demo_image 5
+
+- `slides.*.shapes.*.shadow.sx: 100000 != null`
+- `slides.*.shapes.*.shadow.sy: 100000 != null`
+- `slides.*.shapes.*.shadow.kx: 0 != null`
+- `slides.*.shapes.*.shadow.ky: 0 != null`
 
 ## Option coverage against `types/index.d.ts`
 
@@ -120,7 +132,7 @@ Keys PptxGenJS 4.0.1 declares for each API that our contract accepts; the rest i
 
 | Contract | Declaration | Accepted | Declared keys not accepted |
 | --- | --- | --- | --- |
-| `slide.addText` | `TextPropsOptions` | 34 of 58 | `path`, `data`, `breakLine`, `highlight`, `lang`, `softBreakBefore`, `textDirection`, `baseline`, `charSpacing`, `glow`, `isTextBox`, `outline`, `rtlMode`, `strike`, `subscript`, `superscript`, `vert`, `autoFit`, `shrinkText`, `inset`, `lineDash`, `lineHead`, `lineSize`, `lineTail` |
+| `slide.addText` | `TextPropsOptions` | 35 of 58 | `path`, `data`, `breakLine`, `highlight`, `lang`, `softBreakBefore`, `textDirection`, `baseline`, `charSpacing`, `glow`, `outline`, `rtlMode`, `strike`, `subscript`, `superscript`, `vert`, `autoFit`, `shrinkText`, `inset`, `lineDash`, `lineHead`, `lineSize`, `lineTail` |
 | `slide.addShape` | `ShapeProps` | 13 of 22 | `align`, `angleRange`, `arcThicknessRatio`, `points`, `lineSize`, `lineDash`, `lineHead`, `lineTail`, `shapeName` |
 | `slide.addImage` | `ImageProps` | 16 of 17 | `placeholder` |
 | `slide.addTable` | `TableProps` | 23 of 34 | `breakLine`, `bullet`, `highlight`, `lang`, `softBreakBefore`, `tabStops`, `textDirection`, `transparency`, `objectName`, `verbose`, `newSlideStartY` |
