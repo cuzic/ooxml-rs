@@ -1395,8 +1395,12 @@ contracts `Document.load` (the twelve options of § 4) and `Document.load.styles
   output byte-identical: empty, a digit first, a space or punctuation, longer than 40 characters.
 - **Colour case (#965, owner away, recommended option taken).** Upstream docx 9.21.0 `hexColorValue` strips one leading `#`
   and writes the digits as given; it never changes case. Ours upper-cased (`ff0000` became `FF0000`) because
-  `docx::Color::Rgb(u8, u8, u8)` lost the text. Now `docx::Color::Hex([u8; 6])` (`Color::hex(&str)`) keeps the six digits
-  as given, and the wasm plan converter uses it for every colour (run `color`, `bdr`, `shd` `color`/`fill`, `pBdr`,
+  `docx::Color::Rgb(u8, u8, u8)` lost the text. Now `docx::Color::Hex(HexColor)` keeps the six digits
+  as given; `HexColor` has a private field and `Color::hex(&str) -> Option<Color>` is the only constructor, so an invalid value
+  cannot exist (review M1/M2), and the wasm plan converter uses it for every colour (run `color`, `bdr`, `shd` `color`/`fill`, `pBdr`,
   table, row and cell borders and shading, docDefaults and style `rPr`). `Color::Rgb` still writes upper case for Rust
   callers. The no-op test for an equal existing run colour stays case-insensitive. The scoreboard comparison stays
   case-insensitive; M1 is unchanged (41 of 43).
+  API note (m1): `Color` gains a variant and becomes `#[non_exhaustive]` (nothing in the workspace matches on it). Equality
+  compares the representation: `Hex("ff0000")`, `Hex("FF0000")` and `Rgb(255,0,0)` are unequal; no code depends on colour
+  equality, and the existing-colour no-op check is case-insensitive.
