@@ -720,11 +720,16 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
     }) {
         ensure_hyperlink_style(&mut doc, path)?;
     }
-    let plain = prepared.paragraphs.iter().all(|p| p.3.is_none());
+    // #942: runs and note references only (a reference after a run, at most one after each) ride the batch too.
+    let plain = prepared.paragraphs.iter().all(|p| p.3.as_deref().is_none_or(note_batchable));
     let start = doc.paragraph_count();
     let mut w = Written::new(&prepared.notes);
     if batch && plain && doc.can_append_paragraphs() {
-        let items: Vec<_> = prepared.paragraphs.iter().map(|(_, style, p, ..)| docx::NewParagraph { style: style.clone(), ..p.clone() }).collect();
+        let items: Vec<_> = prepared.paragraphs.iter().map(|(_, style, p, items, _)| docx::NewParagraph {
+            style: style.clone(),
+            runs: items.as_deref().map_or_else(|| p.runs.clone(), |items| items.iter().filter_map(|i| if let Item::Run(r, _) = i { Some(r.clone()) } else { None }).collect()),
+            ..p.clone()
+        }).collect();
         if let Err(e) = doc.append_paragraphs_at(&items) {
             let path = &prepared.paragraphs[e.index].0;
             let path = match e.step {
@@ -736,6 +741,7 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
             };
             return at(Err(e.error), &path);
         }
+        write_batch_notes(&mut doc, &prepared, start, &mut w)?;
     } else {
         append_one_by_one(&mut doc, &prepared.paragraphs, &media, base.is_none(), &mut w)?;
     }
@@ -763,6 +769,62 @@ fn build_with(base: Option<&[u8]>, plan_text: &str, media: &[u8], batch: bool) -
     }
     write_notes(&mut doc, &prepared.notes, &w.noted, &media, base.is_none())?;
     at(doc.to_bytes(), "")
+}
+
+/// Runs and note references, each reference after a run and at most one after the same run (one after the
+/// last run, or several at the end, are placed at the end): what `add_notes_at` places like the one-by-one loop.
+fn note_batchable(items: &[Item]) -> bool {
+    if !items.iter().all(|i| matches!(i, Item::Run(..) | Item::NoteRef { .. })) {
+        return false;
+    }
+    let total = items.iter().filter(|i| matches!(i, Item::Run(..))).count();
+    let (mut runs, mut last) = (0, None);
+    for item in items {
+        match item {
+            Item::Run(..) => runs += 1,
+            _ if runs == 0 => return false,
+            _ if runs < total && last == Some(runs) => return false,
+            _ => last = Some(runs),
+        }
+    }
+    true
+}
+
+/// The references of the batch-appended paragraphs, one `add_notes_at` for all (ids in plan order, as the loop).
+fn write_batch_notes(doc: &mut Document, prepared: &Prepared, start: usize, w: &mut Written<'_>) -> Result<()> {
+    let mut blocks: Vec<Vec<docx::NewParagraph>> = Vec::new();
+    let mut at_ = Vec::new();
+    for (k, (.., items, _)) in prepared.paragraphs.iter().enumerate() {
+        let p = ParaRef::new(docx::StoryIndex::MAIN, start + k);
+        let total = items.iter().flatten().filter(|i| matches!(i, Item::Run(..))).count();
+        let mut runs = 0;
+        for item in items.iter().flatten() {
+            match item {
+                Item::Run(..) => runs += 1,
+                Item::NoteRef { path, endnote, key } => {
+                    let (index, def) = prepared.notes.find(*endnote, key).expect("checked by check_refs");
+                    blocks.push(note_blocks(def));
+                    let pos = if runs == total { RunPosition::EndOf(p) } else { RunPosition::After(docx::RunRef::new(p, runs - 1)) };
+                    at_.push((pos, *endnote, path, index));
+                }
+                _ => unreachable!("note_batchable"),
+            }
+        }
+    }
+    let batch: Vec<_> = at_.iter().zip(&blocks).map(|((at, endnote, ..), b)| docx::NoteItem { at: *at, endnote: *endnote, blocks: b }).collect();
+    match doc.add_notes_at(&batch) {
+        Ok(ids) => w.noted.extend(at_.iter().zip(ids).map(|((_, endnote, _, index), id)| (*endnote, *index, id))),
+        Err(e) => return at(Err(e.error), at_[e.index].2),
+    }
+    Ok(())
+}
+
+/// The blocks a note is written with; the list and the items of a paragraph are written into the note afterwards (`write_notes`).
+fn note_blocks(def: &NoteDef) -> Vec<docx::NewParagraph> {
+    def.nodes.iter().map(|n| match n {
+        Node::Para { style, new, .. } => docx::NewParagraph { style: style.clone(), list: None, ..new.clone() },
+        _ => unreachable!("paragraphs only"),
+    }).collect()
 }
 
 /// Checks each numbered paragraph against its list and stores `(numId, level)` in its
@@ -1329,11 +1391,7 @@ fn apply_items<'a>(doc: &mut Document, p: ParaRef, items: &'a [Item], media: &[&
                 }
                 imgs.push(at_offset);
                 let (index, def) = notes.find(*endnote, key).expect("checked by check_refs");
-                // The list and the items of a paragraph are written into the note afterwards (`write_notes`).
-                let blocks: Vec<docx::NewParagraph> = def.nodes.iter().map(|n| match n {
-                    Node::Para { style, new, .. } => docx::NewParagraph { style: style.clone(), list: None, ..new.clone() },
-                    _ => unreachable!("paragraphs only"),
-                }).collect();
+                let blocks = note_blocks(def);
                 let id = at(if *endnote { doc.add_endnote_blocks(RunPosition::EndOf(p), &blocks) } else { doc.add_footnote_blocks(RunPosition::EndOf(p), &blocks) }, path)?;
                 noted.push((*endnote, index, id));
                 runs += 1;
@@ -1693,6 +1751,56 @@ mod tests {
             s
         };
         assert_eq!(xml.matches("<w:t>t0</w:t>").count(), 1, "{xml}");
+    }
+
+    /// `n` paragraphs with one note each; `shape` is the inlines around the reference (`#` is the reference).
+    fn noted_plan(n: usize, shape: &[&str], note: Value) -> String {
+        let mut footnotes = Vec::new();
+        let mut endnotes = Vec::new();
+        let paragraphs: Vec<Value> = (0..n).map(|i| {
+            let endnote = i % 3 == 2;
+            let key = i.to_string();
+            let refs = json!([{"kind": if endnote { "endnoteRef" } else { "footnoteRef" }, "key": key}]);
+            (if endnote { &mut endnotes } else { &mut footnotes }).push(json!({"key":key,"blocks":[{"kind":"paragraph","inlines":[run(i)]}, {"kind":"paragraph","style":"Heading1","inlines":[run(i + 1)]}]}));
+            let inlines: Vec<Value> = shape.iter().enumerate().flat_map(|(j, s)| if *s == "#" { refs.as_array().unwrap().clone() } else { vec![run(j)] }).collect();
+            json!({"kind":"paragraph","inlines":inlines})
+        }).collect();
+        let mut p: Value = serde_json::from_str(&plan(Value::Array(paragraphs))).unwrap();
+        p["footnotes"] = Value::Array(footnotes);
+        p["endnotes"] = Value::Array(endnotes);
+        if !note.is_null() {
+            p["footnotes"][0]["blocks"][0]["style"] = note;
+        }
+        p.to_string()
+    }
+
+    /// #942: references ride `add_notes_at` (after a run, at the end, several at the end) and the loop takes the
+    /// rest (first in the paragraph, two after one run); both write the same bytes and refuse at the same path.
+    #[test]
+    fn notes_batch_matches_one_by_one() {
+        for shape in [&["r", "#"][..], &["r", "#", "r"], &["r", "r", "#", "r", "#", "r"], &["r", "#", "#"], &["#", "r"], &["r", "#", "#", "r"], &["r", "#", "r", "#"]] {
+            for bad in [Value::Null, json!("NoSuchStyle")] {
+                let text = noted_plan(7, shape, bad);
+                match (build_with(None, &text, &[], true), build_with(None, &text, &[], false)) {
+                    (Ok(a), Ok(b)) => assert_eq!(a, b, "{shape:?}"),
+                    (Err(a), Err(b)) => assert_eq!((a.code, a.path), (b.code, b.path), "{shape:?}"),
+                    (a, b) => panic!("{shape:?}: {a:?} vs {b:?}"),
+                }
+            }
+        }
+    }
+
+    /// #942: the body and the notes of a build with notes walk the story a constant number of times.
+    #[test]
+    fn noted_build_walks_the_story_a_constant_number_of_times() {
+        let walks = |n: usize, batch: bool| {
+            let text = noted_plan(n, &["r", "#", "r"], Value::Null);
+            let before = docx::reindex_count();
+            build_with(None, &text, &[], batch).unwrap();
+            docx::reindex_count() - before
+        };
+        assert_eq!(walks(300, true), walks(10, true));
+        assert!(walks(300, false) >= 300);
     }
 
     /// M1 of PR #913: numbered paragraphs ride the one-re-index batch (dg15). The work is counted,

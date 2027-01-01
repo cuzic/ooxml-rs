@@ -774,6 +774,24 @@ takes the one-by-one loop (an item, like a hyperlink). Measured (Node, Wasm, one
 each): 100 notes 110 ms (6 ms for the same body with no notes), 400 notes 978 ms (16 ms), 1,600 notes 14.1 s
 (51 ms). The follow-up is #942 (a batch note API in ooxml-docx).
 
+Post-acceptance note (#942, 2027-01-01, decisions taken as recommended while the owner was away): ooxml-docx has
+`Document::add_notes_at(&[NoteItem { at, endnote, blocks }])` (and `add_notes` without the item index), the
+note counterpart of dg15's `append_paragraphs_at`. One scan for the highest id per kind, one clone and one
+re-index for the whole batch; every refusal is decided before the first write (`Err` writes nothing, `NoteBatchError`
+names the item); ids go in item order after the highest id of the kind; the bytes are those of the one-by-one
+calls, which are now a batch of one (`add_footnote_blocks` and friends share the code). Positions refer to the
+document before the batch: any number of `EndOf` in a paragraph, and `After` distinct runs (two notes `After` the
+same run are refused, `InvalidValue`, since the one-by-one calls would shift the second). `ooxml-docx-wasm` takes
+the batch when a plan has no table and every paragraph holds only runs and note references, each reference after
+a run and at most one after the same run (references after the last run go at the end); a paragraph that
+starts with a reference, or has two after one run, or holds any other item takes the one-by-one loop as before.
+When a plan has several refusals the batch may report a different one than the loop (the paragraphs are checked
+before the notes); each refusal is still byte-neutral. Measured (release, Rust `build`, one paragraph and one
+note each, main and PR alternated three times): 1,600 notes 7.8 to 8.2 s before, 0.14 s after; 5,000 notes more than
+115 s before, 0.83 s after; 10,000 notes 2.8 s after. Not yet linear: each item still runs the structure check of
+its paragraph (`revisions::check_path` scans the siblings of every ancestor, here the body), so the time is
+near-linear with a small quadratic term. The body with a table (du7) is the separate limit of #945.
+
 ### M1 unit du3 (entry, `Packer`, Wasm, e2e)
 
 `@ooxml-rs/docx/docxjs` is now importable: `exports["./docxjs"]` maps `node` to `src/docxjs-node.js`
