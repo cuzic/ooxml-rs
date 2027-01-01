@@ -224,6 +224,9 @@ pub struct Journal {
     epoch: Epoch,
     /// Carried marks of cells whose snapshot a structural op closed.
     carried: BTreeMap<CellKey, Carry>,
+    /// The anchors a sheet copy inherited from an array this session wrote, chained through copies
+    /// (#944): C5 extends the copy's `dimension` to their corner.
+    copy_arrays: std::collections::BTreeSet<CellKey>,
     /// The Base open tag of each cell that was edited when a table rename
     /// re-parsed the sheets (`None`: the session made the cell), the first
     /// rename's: C7 reads it in place of the re-parsed text (#665). Cleared
@@ -453,6 +456,7 @@ impl Journal {
             mark_maps,
             epoch: Epoch(0),
             carried: BTreeMap::new(),
+            copy_arrays: std::collections::BTreeSet::new(),
             rename_tags: BTreeMap::new(),
             rename_row_tags: BTreeMap::new(),
             rename_col_tags: BTreeMap::new(),

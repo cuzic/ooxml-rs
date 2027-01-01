@@ -665,6 +665,17 @@
             "null"
           ]
         },
+        "alpha": {
+          "description": "Picture only: `a:blip/a:alphaModFix@amt`, opacity in thousandths of a percent\n(PptxGenJS `transparency`, ADR-0037 M1 additional unit C).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_100000"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "altText": {
           "type": [
             "string",
@@ -1462,6 +1473,24 @@
         },
         "startAt": {
           "$ref": "#/$defs/Number_1_32767"
+        },
+        "sizePct": {
+          "description": "`a:buSzPct` of the numbers (ADR-0037 M1 additional unit C).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_25000_400000"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "font": {
+          "description": "`a:buFont@typeface` of the numbers, e.g. `+mj-lt`.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -1684,6 +1713,79 @@
               "type": "null"
             }
           ]
+        },
+        "strike": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Token_TextStrikeValues"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "baseline": {
+          "description": "Thousandths of a percent of the font size (`a:rPr@baseline`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_m400000_400000"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spc": {
+          "description": "Hundredths of a point (`a:rPr@spc`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_m400000_400000"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kern": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_400000"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "highlight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uFill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "breakBefore": {
+          "description": "An `a:br` before the run. An empty unlinked run with a break writes only the break.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/True"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1713,6 +1815,28 @@
         "wavyHeavy",
         "wavyDbl"
       ]
+    },
+    "Token_TextStrikeValues": {
+      "type": "string",
+      "enum": [
+        "noStrike",
+        "sngStrike",
+        "dblStrike"
+      ]
+    },
+    "Number_m400000_400000": {
+      "type": "integer",
+      "minimum": -400000,
+      "maximum": 400000
+    },
+    "Number_0_400000": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 400000
+    },
+    "True": {
+      "type": "boolean",
+      "const": true
     },
     "Slot": {
       "type": "object",

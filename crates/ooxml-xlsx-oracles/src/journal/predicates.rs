@@ -71,11 +71,6 @@ pub(crate) struct SideRecord {
     pub(crate) dynamic_formula: bool,
     /// ADR-0039 A-write, Journal side: the anchors an applied array write of the log targeted.
     pub(crate) array_anchors: BTreeSet<Cell>,
-    /// Journal side: the anchors a sheet copy took from its source's array writes (#939). They
-    /// exempt the result cells from the changed set. The copy's `dimension` is not asked to reach
-    /// the array's corner: a known product difference, the Journal's copy misses it where the
-    /// sequential one has it (#944; `the_copy_dimension_reaches_the_array_corner`).
-    pub(crate) copy_array_anchors: BTreeSet<Cell>,
     /// A structural op ran (none in J1).
     pub(crate) structural_ops: bool,
     /// Journal side: a `move_range` is in the log. A shared-formula group member whose formula
@@ -87,6 +82,8 @@ pub(crate) struct SideRecord {
     /// Journal side: the sheets a structural op moved cells of (the upper bound of the
     /// `dimension` is not checked on them; PR #513 round 1 m3).
     pub(crate) structural_sheets: BTreeSet<usize>,
+    /// Journal side: a copy's extent at the copy, by sheet id: the copy's upper bound starts from it (#944).
+    pub(crate) copy_extents: BTreeMap<usize, CellRange>,
     /// The sheets an accepted sheet op (add, delete, rename, move) affected: the formula-text
     /// and dimension clauses are loosened for them only (PR #270 round 1 m3).
     pub(crate) loosened_sheets: BTreeSet<usize>,
@@ -155,7 +152,7 @@ impl SideRecord {
             array_anchors: BTreeSet::new(),
             structural_ops: false,
             moved_ranges: false,
-            copy_array_anchors: BTreeSet::new(),
+            copy_extents: BTreeMap::new(),
             structural_sheets: BTreeSet::new(),
             loosened_sheets: BTreeSet::new(),
             structural_strips: BTreeSet::new(),
@@ -1175,7 +1172,7 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
                     *a != here
                         && (a.row..=z.row).contains(&here.row)
                         && (a.col..=z.col).contains(&here.col)
-                        && { let id = out.id((position, *a)); rec.array_anchors.contains(&id) || rec.copy_array_anchors.contains(&id) }
+                        && rec.array_anchors.contains(&out.id((position, *a)))
                 });
                 if !in_array && out.raw((i, *at)).is_some() && !rec.changed.contains(&(i, *at)) {
                     return Err(format!(
@@ -1228,6 +1225,7 @@ pub(crate) fn p_dimension(base: &Doc, out: &Doc, rec: &SideRecord) -> Res {
             if !(rec.structural_sheets.contains(&i) || rec.loosened_sheets.contains(&i)) && !differing.is_empty() {
                 let parse = |raw: &RawSheet| raw.dim_ref.as_deref().and_then(|t| CellRange::parse(t).ok());
                 if let (Some(base_ref), Some(out_ref)) = (parse(bs), parse(sh)) {
+                    let base_ref = rec.copy_extents.get(&i).map_or(base_ref, |e| base_ref.union(e.first).union(e.last));
                     let carried = rec.dimension_carries.must.iter().chain(&rec.dimension_carries.may);
                     let grown = rec
                         .changed

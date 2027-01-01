@@ -1,7 +1,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ooxml_core::{EnumType, value::{DmlPercent, first_invalid_xml_char, is_xml_char}};
-use ooxml_pptx::{BulletSize, BulletSpec, ColorSpec, ColorTransform, SchemeColor, Spacing, TableColor, WriteColor};
+use ooxml_pptx::{BulletSize, BulletSpec, ColorSpec, ColorTransform, FontRef, SchemeColor, Spacing, TableColor, WriteColor};
 use ooxml_schema::{dml, pml};
 use serde::{Deserialize, Deserializer, Serialize, de::{Error, MapAccess, Visitor}};
 use serde_json::{Value, value::RawValue};
@@ -64,6 +64,26 @@ impl<const MIN: i64, const MAX: i64> schemars::JsonSchema for Number<MIN, MAX> {
     }
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({ "type": "integer", "minimum": MIN, "maximum": MAX })
+    }
+}
+
+/// JSON `true`: a flag whose only written value is on (`false` is `InvalidPlan`).
+#[derive(Clone, Copy)]
+pub struct True;
+
+impl<'de> Deserialize<'de> for True {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        if bool::deserialize(d)? { Ok(Self) } else { Err(D::Error::custom("expected true")) }
+    }
+}
+
+#[cfg(test)]
+impl schemars::JsonSchema for True {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "True".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "boolean", "const": true })
     }
 }
 
@@ -426,6 +446,9 @@ pub struct Shape {
     pub crop: Option<Crop>,
     /// Picture only: clip to an ellipse (PptxGenJS `rounding`).
     pub rounding: Option<bool>,
+    /// Picture only: `a:blip/a:alphaModFix@amt`, opacity in thousandths of a percent
+    /// (PptxGenJS `transparency`, ADR-0037 M1 additional unit C).
+    pub alpha: Option<Number<0, 100_000>>,
     pub alt_text: Option<String>,
     #[serde(default)]
     pub body: Body,
@@ -644,6 +667,10 @@ pub struct CharBullet {
 pub struct AutoNum {
     pub scheme: Token<dml::TextAutoNumberSchemeValues>,
     pub start_at: Number<1, 32_767>,
+    /// `a:buSzPct` of the numbers (ADR-0037 M1 additional unit C).
+    pub size_pct: Option<Number<25_000, 400_000>>,
+    /// `a:buFont@typeface` of the numbers, e.g. `+mj-lt`.
+    pub font: Option<String>,
 }
 
 impl Bullet {
@@ -667,7 +694,17 @@ impl Bullet {
                     color: None,
                 })
             }
-            Self::AutoNum(b) => Ok(BulletSpec::AutoNumber { scheme: b.scheme.0, start_at: b.start_at.0 as i32 }),
+            Self::AutoNum(b) => {
+                if b.font.as_deref() == Some("") {
+                    return Err(invalid(&format!("{path}/autoNum/font"), "expected a typeface"));
+                }
+                Ok(BulletSpec::AutoNumber {
+                    scheme: b.scheme.0,
+                    start_at: b.start_at.0 as i32,
+                    font: b.font.clone().map(FontRef::Typeface),
+                    size: b.size_pct.map(|v| BulletSize::Percent(DmlPercent::Thousandths(v.0 as i32))),
+                })
+            }
         }
     }
 }
@@ -710,6 +747,18 @@ pub struct Run {
     pub color: Option<Color>,
     pub font: Option<String>,
     pub link: Option<Link>,
+    pub strike: Option<Token<dml::TextStrikeValues>>,
+    /// Thousandths of a percent of the font size (`a:rPr@baseline`).
+    pub baseline: Option<Number<{-400_000}, 400_000>>,
+    /// Hundredths of a point (`a:rPr@spc`).
+    pub spc: Option<Number<{-400_000}, 400_000>>,
+    pub kern: Option<Number<0, 400_000>>,
+    pub highlight: Option<Color>,
+    #[serde(rename = "uFill")]
+    pub u_fill: Option<Color>,
+    /// An `a:br` before the run. An empty unlinked run with a break writes only the break.
+    #[serde(rename = "breakBefore")]
+    pub break_before: Option<True>,
 }
 
 /// Rows contain only span origins. Covered positions are implicit.

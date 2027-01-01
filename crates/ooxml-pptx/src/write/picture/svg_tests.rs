@@ -33,6 +33,7 @@ fn svg_fallback_crop_and_geometry() {
                         right: 99998,
                         bottom: 4,
                     }),
+                    alpha: None,
                 },
             )
             .unwrap();

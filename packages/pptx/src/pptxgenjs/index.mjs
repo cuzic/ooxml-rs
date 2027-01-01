@@ -1,8 +1,8 @@
 import { tablePages } from './auto-page.mjs';
 import { IMG_BROKEN } from './img-broken.mjs';
 import { canRasterize, loadMedia, rasterizeSvg, sniffKind } from './media.mjs';
-import { backgroundProp, check, imageObject, masterDefinition, mediaSources, options, PptxGenJSCompatError, shapeObject, slideNumberProp, textObject } from './normalize.mjs';
-import { ShapeType } from './presets.mjs';
+import { backgroundProp, check, imageObject, masterDefinition, mediaSources, options, PptxGenJSCompatError, shapeObject, slideColor, slideNumberProp, textObject } from './normalize.mjs';
+import { shapes, ShapeType } from './presets.mjs';
 
 export { PptxGenJSCompatError };
 
@@ -61,17 +61,43 @@ function slideModel(record, size, layout, addTables) {
   const objects = record.objects;
   // Getters return the assigned options in input shape, as upstream does,
   // but deeply frozen (see deepFreeze); the normalized plan lives on the
-  // record. `bkgd` stays refused: its string form is a deprecated alias of
-  // `background` (src/slide.ts:86-92) and its object form is silently
-  // ignored upstream, which §5 forbids.
-  let backgroundSrc = null, slideNumberSrc = layout.numberSrc ?? null;
+  // record.
+  let backgroundSrc = null, slideNumberSrc = layout.numberSrc ?? null, bkgdSrc, colorSrc, ink;
   return facade({
+    // src/slide.ts:86-92: the deprecated string form fills in the background
+    // colour only when the background has none, and a later `background`
+    // colour is replaced by it (src/gen-objects.ts:1144-1147). Both would
+    // drop a value silently (§5), so ours refuses the assignment that loses:
+    // `bkgd` over a set background, and a `background` colour after `bkgd`.
+    // The object form has no output of its own upstream: refused by the
+    // colour check. `null` only clears the string (no output), and the
+    // string already in effect again changes nothing: both are accepted.
+    get bkgd() { return bkgdSrc; },
+    set bkgd(value) {
+      if (value === null || (value === bkgdSrc && backgroundSrc?.color === value)) {
+        bkgdSrc = value;
+        return;
+      }
+      const solid = slideColor(value, 'slide.bkgd');
+      check(backgroundSrc === null, 'slide.bkgd', undefined, value);
+      record.background = { solid };
+      backgroundSrc = deepFreeze({ color: value });
+      bkgdSrc = value;
+    },
+    // src/slide.ts:122-125; src/gen-objects.ts:1013: the text colour of later
+    // addText calls that set none (after the run's and the shape's own).
+    get color() { return colorSrc; },
+    set color(value) {
+      ink = value === null ? undefined : slideColor(value, 'slide.color');
+      colorSrc = value;
+    },
     get hidden() { return record.hidden; },
     set hidden(value) { record.hidden = check(typeof value === 'boolean', 'slide.hidden', undefined, value); },
     get background() { return backgroundSrc; },
     set background(value) {
       // null clears the setting, as upstream (src/slide.ts:108-112).
       const { plan, src } = value === null ? { plan: null, src: null } : backgroundProp(value);
+      check(!(bkgdSrc != null && plan?.solid), 'slide.background', 'color', value?.color);
       record.background = plan;
       backgroundSrc = deepFreeze(src);
     },
@@ -101,7 +127,7 @@ function slideModel(record, size, layout, addTables) {
       return this;
     },
     addText(text, opts = {}) {
-      objects.push(textObject(text, opts, size, objects.length, layout));
+      objects.push(textObject(text, opts, size, objects.length, layout, ink));
       return this;
     },
   }, 'slide');
@@ -365,7 +391,7 @@ export function createPptxGenJS(backend, clock = () => new Date(), probe = undef
         },
       });
       Object.assign(this, {
-        ShapeType, SchemeColor, colors,
+        ShapeType, shapes, SchemeColor, colors,
         defineLayout(input) {
           const { name, width, height } = options('pres.defineLayout', input);
           check(typeof name === 'string' && name.length, 'pres.defineLayout', 'name', name);

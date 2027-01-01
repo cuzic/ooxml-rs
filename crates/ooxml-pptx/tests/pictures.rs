@@ -565,17 +565,19 @@ fn layout_picture_with_options_writes_svg_crop_and_ellipse() {
         crop: Some(PictureCrop { left: 1000, top: 0, right: 2000, bottom: 5 }),
         geometry: PictureGeometry::Ellipse,
         svg: Some(svg),
+        alpha: Some(50_000),
     };
     deck.layout_mut(&layout).unwrap().add_picture_with_options(RECT, &png(2, 3, None), options).unwrap();
     let out = deck.to_bytes().unwrap();
     let xml = part(&out, &layout.part);
-    for token in ["<a:srcRect l=\"1000\" t=\"0\" r=\"2000\" b=\"5\"", "asvg:svgBlip", "prst=\"ellipse\""] {
+    // ADR-0037 M1 additional unit C: alphaModFix comes before the blip's extLst (CT_Blip order).
+    for token in ["<a:srcRect l=\"1000\" t=\"0\" r=\"2000\" b=\"5\"", "asvg:svgBlip", "prst=\"ellipse\"", "<a:alphaModFix amt=\"50000\"/><a:extLst>"] {
         assert!(xml.contains(token), "{token}: {xml}");
     }
     let reopened = Presentation::from_bytes(out).unwrap();
     assert_eq!(image_rels(&reopened, &layout.part).len(), 2);
 
-    // Refusals (a DTD in the svg, an unsniffable fallback, crossing crop edges) leave the bytes identical.
+    // Refusals (a DTD in the svg, an unsniffable fallback, crossing crop edges, alpha out of 0..=100000) leave the bytes identical.
     let base = deck.to_bytes().unwrap();
     let bad_svg: &[u8] = b"<!DOCTYPE svg [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><svg xmlns=\"http://www.w3.org/2000/svg\">&x;</svg>";
     let crossing = PictureCrop { left: 50_000, top: 0, right: 50_000, bottom: 0 };
@@ -583,6 +585,8 @@ fn layout_picture_with_options_writes_svg_crop_and_ellipse() {
         (png(2, 3, None), PictureOptions { svg: Some(bad_svg), ..Default::default() }, true),
         (b"not an image".to_vec(), PictureOptions { svg: Some(svg), ..Default::default() }, true),
         (png(2, 3, None), PictureOptions { crop: Some(crossing), ..Default::default() }, false),
+        (png(2, 3, None), PictureOptions { alpha: Some(100_001), ..Default::default() }, false),
+        (png(2, 3, None), PictureOptions { alpha: Some(-1), ..Default::default() }, false),
     ] {
         let mut d = Presentation::from_bytes(base.clone()).unwrap();
         let layout = d.layouts().unwrap().into_iter().find(|l| l.name.as_deref() == Some("Pic Layout")).unwrap();

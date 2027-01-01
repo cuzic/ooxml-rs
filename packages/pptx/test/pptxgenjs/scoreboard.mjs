@@ -50,8 +50,9 @@ function classify(features) {
 
 const RECT = /^slides\.\*\.shapes\.\*\.rect\.(x|y|cx|cy)$/;
 
+// `path` is one dump path or a list of them (one decision covering several fields).
 function rulesFor(path) {
-  return knownDifferences.filter(rule => rule.path === path);
+  return knownDifferences.filter(rule => [rule.path].flat().includes(path));
 }
 
 // `run-format-in-list-style`: upstream's slide number carries its format in
@@ -69,6 +70,22 @@ export function liftListStyle(up, ours, fields) {
   const lift = run => run.field === undefined ? run
     : { ...run, ...Object.fromEntries(fields.filter(f => run[f] == null).map(f => [f, defRPr[f]])) };
   return { ...up, listStyle: null, paragraphs: up.paragraphs?.map(p => ({ ...p, runs: p.runs.map(lift) })) };
+}
+
+// `empty-text-body`: upstream writes no p:txBody for a shape without text
+// (src/gen-objects.ts:676, src/gen-xml.ts:1160); ours writes a body with one
+// empty paragraph (`<a:bodyPr/><a:lstStyle/><a:p/>`). When upstream has no
+// body and ours' body is exactly that (the listed `bodyPr`, no list style, one
+// paragraph with no runs and every other field null), ours' body is dropped
+// before comparing.
+// Otherwise the shape is unchanged and every field is compared.
+export function dropEmptyTextBody(up, ours, bodyPr) {
+  if (up.bodyPr !== null || up.listStyle !== null || up.paragraphs?.length !== 0) return ours;
+  if (ours.listStyle !== null || ours.paragraphs?.length !== 1) return ours;
+  if (JSON.stringify(ours.bodyPr) !== JSON.stringify(bodyPr)) return ours;
+  const { runs, ...rest } = ours.paragraphs[0];
+  if (runs.length || Object.values(rest).some(v => v !== null)) return ours;
+  return { ...ours, bodyPr: null, paragraphs: [] };
 }
 
 // Differences between two dump values as `path: upstream != ours` lines.
@@ -91,6 +108,9 @@ function diff(up, ours, path, generic, parents, out) {
   if (isObject(up) && isObject(ours) && !Array.isArray(up) && !Array.isArray(ours)) {
     for (const rule of rulesFor(`${generic}.listStyle`)) {
       if (rule.rule === 'run-format-in-list-style') up = liftListStyle(up, ours, rule.fields);
+    }
+    for (const rule of rulesFor(`${generic}.paragraphs`)) {
+      if (rule.rule === 'empty-text-body') ours = dropEmptyTextBody(up, ours, rule.bodyPr);
     }
     for (const key of new Set([...Object.keys(up), ...Object.keys(ours)])) {
       diff(up[key] ?? null, ours[key] ?? null, `${path}.${key}`, `${generic}.${key}`, [up, ours], out);
