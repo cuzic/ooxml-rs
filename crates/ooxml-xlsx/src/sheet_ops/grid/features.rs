@@ -1200,7 +1200,9 @@ pub(super) fn objects(
             continue;
         }
         let chart_doc;
-        let parsed = if chart || note_patches.contains_key(&name) {
+        // a part the session replaced (a new note's comments) has no tree to parse in place
+        let replaced = matches!(wb.pkg.state(&name), Some(ooxml_core::PartStateKind::Replaced));
+        let parsed = if chart || replaced || note_patches.contains_key(&name) {
             // Parts rewritten in this session may have staged bytes.
             // Parse the current part so successive grid edits see the last rewrite.
             chart_doc = wb

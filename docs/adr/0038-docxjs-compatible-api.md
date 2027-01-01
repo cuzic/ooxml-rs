@@ -765,6 +765,13 @@ A body with a table is written block by block (du7), and each block re-walks the
 one-by-one loop. Measured: 4,000 paragraphs plus one table took 9 s, and a 1,000 x 4 table took
 11 s. A body with no table keeps the linear batch. The follow-up is #945 (batch block API).
 
+Known limit (du11, owner decision 2027-01-01): a build with notes is quadratic in the number of notes.
+`add_footnote_blocks` / `add_endnote_blocks` write one note per call, and each call scans every part for
+the highest note id, clones `document.xml` and re-indexes the stories; a paragraph with a reference also
+takes the one-by-one loop (an item, like a hyperlink). Measured (Node, Wasm, one paragraph and one note
+each): 100 notes 110 ms (6 ms for the same body with no notes), 400 notes 978 ms (16 ms), 1,600 notes 14.1 s
+(51 ms). The follow-up is #942 (a batch note API in ooxml-docx).
+
 ### M1 unit du3 (entry, `Packer`, Wasm, e2e)
 
 `@ooxml-rs/docx/docxjs` is now importable: `exports["./docxjs"]` maps `node` to `src/docxjs-node.js`
@@ -1133,3 +1140,146 @@ existing restrictions on formatting a base with several sections or no trailing 
 - Tests: `every_block_works_in_a_later_section`, `a_header_refuses_what_it_cannot_hold`,
   `a_section_break_after_a_table_or_toc_gets_a_paragraph`, `page_fields_keep_their_instructions_in_order`
   (Rust); the model tests for m1, m4 and the story rules; two e2e read-backs.
+
+### M1 unit du11 (footnotes and endnotes)
+
+`FootnoteReferenceRun(id)` and `EndnoteReferenceRun(id)` (`src/file/footnotes/footnote/run/reference-run.ts:117-125`,
+`src/file/endnotes/endnote/run/reference-run.ts:48-56`) and the `Document` options `footnotes` / `endnotes`
+(`src/file/file.ts:340-352`: one note per key, `parseFloat(key)` as its id, written in `for...in` order).
+
+- **Plan fields**: `footnotes[]` and `endnotes[]` (`{ key, blocks[] }`, `key` the id as a decimal string, `blocks`
+  paragraphs) and the inlines `{ kind: "footnoteRef" | "endnoteRef", key }`. The reference is an `Item::NoteRef` of du10's
+  item model: a paragraph holding one is built item by item (the whole plan then takes the one-by-one loop, as with a
+  hyperlink). Rust writes the note with `add_footnote_blocks` / `add_endnote_blocks` (G9) at the end of the paragraph so
+  far, so the order inside the paragraph is the plan's. A reference has no text, so it is placed like an image: a field
+  or a link to a later bookmark at the same offset, and a bookmark that begins or ends on it, are refused
+  (`UnsupportedInUnit`). `write_notes` then finishes the note paragraphs last, once all notes exist (no story is added
+  after a note story's index is looked up): their hyperlinks, fields, bookmarks and images are applied item by item, and
+  their `numPr` with `apply_list` (`add_note` refuses a list in a block), so a note paragraph keeps everything a body
+  paragraph keeps. Ids are allocated by ooxml-docx in the order the references are written; in a body with a table the
+  cells are written last to first (du7), so ids then need not follow the document order (Word numbers by position).
+- **Refusals**: JS `UNKNOWN_FOOTNOTE` (option `sections[n].children[i]`, any section, cell or bookmark) for a missing
+  footnote or endnote; `INVALID_VALUE` for an id that is not an integer in `1..=2147483647` (0 and -1 are the separators)
+  and for two keys with one id (`"1"`, `"01"`); `UNSUPPORTED_OPTION` for a note object in place of the id
+  (`FootnoteReferenceRun({ children })`), an empty note, a missing or non-paragraph child, a note reference inside a note,
+  a note reference in a header or footer (upstream does not support it either), an unreferenced note (reported with its
+  original input path and value) and a note referenced twice. Rust: `UnknownFootnote` / `UnknownEndnote` (at the reference),
+  `UnsupportedInUnit` (the cases above, and a TOC, a table or a page field in a note, at the path of the block or inline), `InvalidPlan`
+  (duplicate key), and ooxml-docx's own kinds at the reference that writes the note (for example `UnknownStyle`).
+- **Style**: the reference run and the note's mark use the style named `footnote reference` / `endnote reference`
+  (`FootnoteReference`), found by name. A du5 style that replaces `FootnoteReference` under another name or type would make
+  ooxml-docx add `FootnoteReference1` next to it; that plan is refused (`UnsupportedInUnit`, `/styles/replace/N/name`) when the
+  plan has notes of that kind. A replacement that keeps the name (any case) is used as it is.
+- **Known differences**: ooxml-docx allocates note ids in reference order (high water + 1), so the `w:id`s are 1, 2, …
+  and not the keys; the numbers Word shows are the same. Upstream writes a note nobody references, and a
+  reference twice to one note; ooxml-docx has no way to write either (a note exists only with its one reference),
+  so both remain refused by owner decision (2026-12-31). No new Rust API is planned for either case.
+  A page field, a TOC and a table in a note are refused.
+- **Not covered here**: LibreOffice's crash on endnotes (S1 note) concerns the rendering skip set only.
+
+### Vendored demos and golden dumps (du14 part 1, 2027-01-01)
+
+- **Owner approval (2027-01-01).** The upstream demos were run to make the golden dumps, in the S1 sandbox
+  (`node:26-slim` digest `sha256:a74d6378…`, `--network none`, `--read-only`, source mounted read-only).
+- **Source.** Tag `9.21.0`, commit `1d3f2939a40346a825143378a41bf58406676abb`, tarball sha256
+  `ff3b2622…553771c` (both as S1 recorded). `packages/docx/test/docxjs/upstream/` holds all 182 demos,
+  produced by `vendor-upstream.sh`, which executes nothing from the tarball. Every demo was read before
+  vendoring (network, `child_process`/`eval`/dynamic import, writes outside the working directory,
+  obfuscation); none was excluded. Not vendored: `demo/index.ts` (the interactive runner, imports `execa` and
+  `inquirer`) and `exporting/browser.html` (loads a CDN script; not a demo).
+- **Assets.** Every image is a generated one of the same format and pixel size (`make-images.py`), including
+  the 128x128 PNG that three demos inline as base64. The only other edit to demo code replaces the personal
+  contact details in `getting-started/cv.ts` (the author's phone, profile URL, name, website and a third
+  party's referee line) with placeholders (`upstream/NOTICE`, `replacements.txt`). The OFL font Kaushan Script
+  is vendored with a licence file (added from its name table); Crimson Text is not, as no demo uses it. Not vendored, origin or licence not stated: the `.docx`/`.dotx` templates,
+  `custom-styles.xml`, `numbered-headings/*.xml`, `vbaProject.bin`, `budget.xlsx`, `tone.wav` and `Pacifico.ttf`
+  (its name table says "All rights reserved"). The 20 demos that read them have golden files
+  `{"skipped": "asset"}`: `templates/*` except `generate-template`, `replace-image`, `sections` and
+  `table-rows` (9), `charts/charts-in-templates`, `html/html-in-templates`, `styles/{xml-styles, xml-numbering,
+  theme-from-a-document}`, `tables/{table-look, table-xml-styles}`, `embedded-files`, `macros-from-docm`,
+  `text/{custom-fonts, custom-fonts-in-styles}`. None of them is M1 (two are M2).
+- **Golden dumps.** One run of the vendored demos (images already replaced) with `spikes/0038-docxjs/in-container.sh`
+  (tsx 4.23.16 and the S1 dependency versions, installed offline from the npm cache); 162 exit 0, the 20 above
+  fail on the missing asset. `make-golden.py` normalizes each output with `normalize.py` and dumps it with
+  `dump.py` (python-docx 1.2.0, `python3 -I`) into `packages/docx/test/docxjs/golden/<topic>__<name>.json`.
+  The `.docx` outputs are not committed.
+- **Classification.** `classify.py` now reads the generated contract (`docxjs-option-contracts.mjs`) instead of
+  S1's draft list, and upstream's `src/` for its option names and enum values: M1 51, M2 4, later 93 (S1 of part 1; see part 2 for the current counts), not
+  planned 34 (`classification.json`). Against S1's draft (70 / 9 / 69 / 34): 23 draft-M1 demos are later,
+  mostly because the contract does not yet hold `AlignmentType.START` and
+  `THAI_DISTRIBUTE` (`enumValuesNotInPlan`), `tooltip`, `defaultTabStop`, `textDirection` or run effects;
+  4 are M1 that the draft was not (columns, multiple sections, page number format, from du9). 12 of the
+  16 `patchDocument` demos are later or not planned because they also use names or options outside the contract. The option check matches
+  key names only, so demo data keys that share a name with an upstream option (`items`, `fields`, `city`)
+  push a few demos to later; the list changes with the contract.
+
+### Semantic harness and scoreboard (du14 part 2, 2027-01-01)
+
+- **Harness** (`packages/docx/test/docxjs/`). `scoreboard.mjs` runs each vendored demo against
+  `@ooxml-rs/docx/docxjs` in its own process (`run-demo.mjs`: a resolve hook points `"docx"` at our Node entry;
+  Node 26 type stripping, no new dependency), with a scratch directory as cwd that holds a `demo` link, and under
+  Node's permission model (read: the package and the demos; write: the scratch directory; no network, child
+  process or worker). The output is normalized and dumped by `dump-docx.py` (`normalize.py` and `dump.py`, moved
+  from `spikes/0038-docxjs/`; python-docx 1.2.0, `python3 -I`) and compared with the golden dump. Upstream is not
+  run. Relationship ids of header/footer references are excluded (§ "Semantic comparison"). Of
+  `packages/docx/known-differences.json`, the harness applies `TRAILING_EMPTY_PARAGRAPH` (one extra empty
+  body paragraph in ours) and marks a refusal as explained when an
+  entry with its code names its option; a refusal is not turned into a pass (only `TRAILING_EMPTY_PARAGRAPH` can turn a
+  failing comparison into one).
+  `docs/compat/docxjs-scoreboard.md` is generated (`--write`, `--check`). CI job `docx-docxjs` builds the Wasm,
+  runs the unit tests, `gen-contracts --check`, `classify.py --check` and `scoreboard.mjs --check`.
+- **Classifier** (review m1/m2 of #956). Upstream's option names are extracted once into `upstream-names.json`
+  (`classify.py --extract`; the upstream source is not vendored) and leave out names declared only under the later and
+  not-planned entries, so a demo's data key `items` no longer counts as an option. Counts are now M1 51, M2 7, later 90,
+  not planned 34 (three `templates/*` demos moved from later to M2; M1 is unchanged). `--check` regenerates
+  `classification.json` from the contract and fails on a difference.
+- **Score at this commit.** M1: 18 of 51 demos pass (23 fail, 10 refused). All demos: 20 of 182 pass. M1 is not complete; the
+  demos that fail are recorded, not fixed, in the scoreboard.
+
+### Harness review round 1 (#963, 2027-01-01)
+
+- **Owner decision on M3 (recommended option, owner away).** The dump is extended and the goldens regenerated; the
+  scoreboard does not merely label style and settings demos. `dump.py` now also holds, per used style and per style
+  it is based on, `name`, `type`, `basedOn`, `next`, `link` and `pPr`/`rPr`/`tblPr`/`trPr`/`tcPr`; `doc_defaults`;
+  and the whole settings part except `rsids` (evenAndOddHeaders, updateFields, defaultTabStop, compat, ...).
+  Not compared: styles nothing uses (the default styles of each type, e.g. Normal, DefaultParagraphFont, TableNormal and NoList, are always dumped: see round 2), latent styles, theme, font table, numbering definitions that no paragraph
+  uses. The 162 goldens were made again in the S1 sandbox (`node:26-slim`, `--network none`, `--read-only`, source
+  read-only, `tools/heavy.sh`, tsx 4.23.16 from the offline npm cache); they differ from the old ones only in the new fields.
+  Mutations: dropping paragraph shading from the style now fails `styles__paragraph-style-with-shading-and-borders`,
+  dropping `evenAndOddHeaders` fails `headers-and-footers__odd-and-even-headers-and-footers`.
+- **Known-difference scope (M2).** `TRAILING_EMPTY_PARAGRAPH` applies only to one empty paragraph that is the last
+  paragraph of the body, right after a table (before the body `sectPr`). An extra empty paragraph in the middle, at the
+  start, or at the end without a table before it is a difference.
+- **Comparison normalization.** Spellings of one value are normalized in both dumps, not listed in
+  `known-differences.json`: `space="0"` on a border is absent (schema default); `sectPr/type` `nextPage` is absent;
+  `cols` `equalWidth`/`sep` "1"/"0" are "true"/"false", and an absent `equalWidth` is "true" when `w:cols` has no
+  `w:col` child; hex colours (`color`, `fill`) compare case-insensitively. Header/footer reference ids are excluded only
+  when both sides have one.
+- **Classifier (m2).** Shorthand properties (`{ wrapText }`) count as option keys. Seven M1 demos whose names are
+  in the contract but whose usage is not are `later` (reason per demo in `classify.py`, `USAGE_OUTSIDE_CONTRACT`):
+  both note-reference demos (`FootnoteReferenceRun({ children })`), `lists-with-their-own-definitions`
+  (`numbering.reference` is an object), `character-styles` (`TextRun.style`), `default-and-paragraph-styles` and
+  `paragraph-styles` (`underline.color`), `highlighting-text` (`font.name`); `cell-text-that-doesnt-wrap` leaves M1
+  through the shorthand `wrapText`. Counts: M1 43, M2 7, later 98, not planned 34. Matching is still by name
+  without the owning object, so the M1 denominator can still hold a demo the contract does not cover. The two
+  `image-in-*-table-cell` demos stay M1: a contract-conforming table that we refuse is an implementation gap.
+- **Round 2 (#963, 2027-01-01).**
+  - *M1 (owner away, recommended option taken).* The dump always holds the style with `w:default` of each type
+    (Normal, DefaultParagraphFont, TableNormal, NoList) and every style a `w:tblStyle` names. A run's `eff` takes
+    the default paragraph (character) style when there is no `pStyle` (`rStyle`); a table gets `eff`, its `tblPr`
+    resolved through the table style chain (TableNormal when unstyled). Goldens were made again in the S1 sandbox
+    (same image, flags and offline cache as round 1) and differ from the old ones only by added keys.
+    Mutations: Normal at 20 pt, red and centred fails `page-layout__landscape` and `paragraphs__paragraph-spacing`;
+    TableNormal's left cell margin 108 to 2000 fails `tables__percentage-width-table`. The score is unchanged (M1 23 of 43).
+  - *m1.* Each `USAGE_OUTSIDE_CONTRACT` entry names the contract option it lacks; `classify.py` (so `--check`) fails
+    once the contract has it. `lists-with-their-own-definitions` is a value shape and has no option to check.
+  - *m2 (implementation gap).* The comparison treats hex colours case-insensitively, but our output writes
+    `w:color`/`w:fill` upper-cased (`ff0000` becomes `FF0000`), where this ADR says "case kept". Not fixed here;
+    tracked in #965.
+- **Runner limits (m1, m3).** A demo that runs past 120 s is killed with SIGKILL together with its process group
+  (its own group via `detached`); the job has `timeout-minutes: 30`. Node's permission model does not restrict
+  signals: a demo can still signal any process of the same user. Vendored demos are reviewed data, so this is
+  documented rather than closed. A separate user or PID namespace needs root or `unshare`, which CI does not give us
+  here; wrap the run in `systemd-run --user --scope` locally if that matters. Other limits: the environment is
+  `PATH` and `HOME` only; Python dumps run with a 120 s SIGKILL timeout. CI pins `python-docx==1.2.0` and `lxml==6.1.3`.
+- **Score.** M1: 23 of 43 demos pass (18 fail, 2 refused); all demos 26 of 182. The M1 denominator fell from 51 to 43 (classifier), and the pass count rose from 18 because of the normalization (endnotes, new-headers-in-new-section, multiple-columns, page-sizes, different-width-columns, footnotes); `styles__paragraph-style-with-shading-and-borders` was a pass and is now a fail on the style's shading (`fill` "auto" in ours); `text__languages` now fails on `doc_defaults.pPrDefault` only (the colour case is normalized).

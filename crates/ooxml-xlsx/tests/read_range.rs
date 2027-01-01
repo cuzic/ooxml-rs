@@ -82,8 +82,8 @@ fn dense_shared_merge_and_array_roles_are_independent() {
     );
     let mut wb = Workbook::from_bytes(input.clone()).unwrap();
     let bounds = CellRange {
-        first: at("H4"),
-        last: at("A1"),
+        first: at("A1"),
+        last: at("H4"),
     };
     let rw = wb
         .read_range(

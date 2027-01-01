@@ -17,7 +17,7 @@ const run = { text: true, sz: true, b: true, i: true, u: true, font: true, color
 const borderLine = { w: true, solid: color, dash: true };
 const tableCell = {
   anchor: true, fill: color, colspan: true, rowspan: true,
-  paragraphs: [{ align: true, level: true, marL: true, indent: true, runs: [run],
+  paragraphs: [{ align: true, level: true, marL: true, indent: true, runs: [run], endPara: { lang: true, sz: true, font: true },
     bullet: { none: true, char: { char: true, sizePct: true }, autoNum: { scheme: true, startAt: true } } }],
   margins: [true],
   borders: { left: borderLine, top: borderLine, right: borderLine, bottom: borderLine },
@@ -37,7 +37,7 @@ const shape = {
     bullet: { none: true, char: { char: true, sizePct: true }, autoNum: { scheme: true, startAt: true } },
     spaceBefore: { points: true, percent: true }, spaceAfter: { points: true, percent: true },
     lineSpacing: { points: true, percent: true }, tabStops: [{ pos: true, algn: true }],
-    marL: true, indent: true, runs: [run],
+    marL: true, indent: true, runs: [run], endPara: { lang: true, sz: true, font: true },
   }],
   grid: [true], rowHeights: [true], rows: [{ cells: [tableCell] }],
 };
@@ -140,8 +140,8 @@ test('Hello plan', async () => {
   assert.deepEqual(await plan(), expected({
     kind: 'shape', name: 'Text 0', textBox: false, geometry: { preset: 'rect' },
     rect: { x: 914400, y: 914400, cx: 3657600, cy: 914400 },
-    fill: { none: true }, body: { anchor: 'ctr', wrap: 'square' },
-    paragraphs: [{ runs: [{ text: 'Hello', sz: 2400, color: { rgb: '0088CC' } }] }],
+    fill: { none: true }, line: {}, body: { anchor: 'ctr', wrap: 'square' },
+    paragraphs: [{ bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 2400 }, runs: [{ text: 'Hello', sz: 2400, color: { rgb: '0088CC' } }] }],
   }));
 });
 
@@ -155,11 +155,11 @@ test('two paragraphs with styled runs', async () => {
   ]);
   assert.deepEqual(await plan(), expected({
     kind: 'shape', name: 'Text 0', textBox: false, geometry: { preset: 'rect' },
-    rect: { x: 0, y: 0, cx: 6858000, cy: 0 }, fill: { none: true },
+    rect: { x: 0, y: 0, cx: 6858000, cy: 0 }, fill: { none: true }, line: {},
     body: { anchor: 'ctr', wrap: 'square' },
     paragraphs: [
-      { runs: [{ text: 'First', b: true, color: { rgb: '000000' } }] },
-      { runs: [
+      { bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US' }, runs: [{ text: 'First', b: true, color: { rgb: '000000' } }] },
+      { bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US' }, runs: [
         { text: 'Second', i: true, u: 'sng', color: { rgb: '000000' } },
         { text: '!', u: 'dbl', color: { rgb: '000000' } },
       ] },
@@ -409,10 +409,11 @@ test('shape percentages capture a custom size even across layout redefinition', 
   assert.deepEqual((await plan()).slides[0].objects[0].rect, { x: 0, y: 0, cx: 1828800, cy: 1371600 });
 });
 
-// src/gen-objects.ts:1062; src/gen-xml.ts:508-511
+// src/gen-objects.ts:1062; src/gen-xml.ts:507-515: a bare `<a:ln>` without width or color.
 test('text lines never borrow shape defaults', async () => {
-  assert.ok(!Object.hasOwn(await text({ line: {} }), 'line'));
-  assert.ok(!Object.hasOwn(await text({ line: { width: 0 } }), 'line'));
+  assert.deepEqual((await text({})).line, {});
+  assert.deepEqual((await text({ line: {} })).line, {});
+  assert.deepEqual((await text({ line: { width: 0 } })).line, {});
   const line = { color: 'FF0000', width: 2 };
   assert.deepEqual((await text({ line })).line, { w: 25400, solid: { rgb: 'FF0000' } });
   const { pres, plan } = fixture();
@@ -423,6 +424,14 @@ test('text lines never borrow shape defaults', async () => {
       refusal('UNSUPPORTED_OPTION', 'slide.addText', 'line'));
   }
   assert.deepEqual(await plan(), before);
+});
+
+// src/gen-objects.ts:671 gives a shape without a line `{ type: 'none' }`, which
+// src/gen-xml.ts:507-515 writes as a bare `<a:ln>`.
+test('a shape without a line records an empty line', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addShape('rect', {});
+  assert.deepEqual((await plan()).slides[0].objects[0].line, {});
 });
 
 // src/gen-objects.ts:676,684-692; src/gen-xml.ts:1160 returns before src/gen-xml.ts:1080.
@@ -541,8 +550,8 @@ test('heading table frame and grid on LAYOUT_WIDE', async () => {
     rect: { x: 457200, y: 118872, cx: 9144000, cy: 914400 },
     grid: [8229600, 3044952], rowHeights: [0],
     rows: [{ cells: [
-      { paragraphs: [{ runs: [{ text: 'Demo', sz: 1200, color: { rgb: '9F9F9F' } }] }], margins, borders },
-      { paragraphs: [{ align: 'r', runs: [{ text: 'PptxGenJS', sz: 1200, color: { rgb: '9F9F9F' } }] }], margins, borders },
+      { paragraphs: [{ bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 1200 }, runs: [{ text: 'Demo', sz: 1200, color: { rgb: '9F9F9F' } }] }], margins, borders },
+      { paragraphs: [{ align: 'r', bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 1200 }, runs: [{ text: 'PptxGenJS', sz: 1200, color: { rgb: '9F9F9F' } }] }], margins, borders },
     ] }],
   });
 });
@@ -675,15 +684,17 @@ test('cell text defaults and alignment', async () => {
     text: 'a\nb', options,
   }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0];
   assert.deepEqual((await cell({})).paragraphs, [
-    { runs: [{ text: 'a', sz: 1200, color: { rgb: '000000' } }] },
-    { runs: [{ text: 'b', sz: 1200, color: { rgb: '000000' } }] },
+    { bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 1200 }, runs: [{ text: 'a', sz: 1200, color: { rgb: '000000' } }] },
+    { bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 1200 }, runs: [{ text: 'b', sz: 1200, color: { rgb: '000000' } }] },
   ]);
   assert.deepEqual((await cell({ color: 'tx1', align: 'center' })).paragraphs[0].align, 'ctr');
   assert.deepEqual((await cell({ align: 'left' })).paragraphs[0].align, 'l');
+  // src/gen-xml.ts:1311-1319: the cell's size and face close each paragraph.
+  assert.deepEqual((await cell({ fontFace: 'Arial', fontSize: 9 })).paragraphs[1].endPara, { lang: 'en-US', sz: 900, font: 'Arial' });
   const empty = await table([[{
     text: '', options: {},
   }]], { ...TABLE_OPTS, colW: [9] });
-  assert.deepEqual(empty.rows[0].cells[0].paragraphs, [{ runs: [] }]);
+  assert.deepEqual(empty.rows[0].cells[0].paragraphs, [{ bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 1200 }, runs: [] }]);
 });
 
 // A lone CR splits paragraphs like LF, so no recorded run keeps a line
@@ -693,8 +704,8 @@ test('lone CR in cell text splits paragraphs', async () => {
     text, options: {},
   }]], { ...TABLE_OPTS, colW: [9] })).rows[0].cells[0];
   assert.deepEqual((await cell('a\rb')).paragraphs, [
-    { runs: [{ text: 'a', sz: 1200, color: { rgb: '000000' } }] },
-    { runs: [{ text: 'b', sz: 1200, color: { rgb: '000000' } }] },
+    { bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 1200 }, runs: [{ text: 'a', sz: 1200, color: { rgb: '000000' } }] },
+    { bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 1200 }, runs: [{ text: 'b', sz: 1200, color: { rgb: '000000' } }] },
   ]);
   assert.deepEqual((await cell('a\r\nb')).paragraphs.map(p => p.runs.map(r => r.text)), [['a'], ['b']]);
   assert.deepEqual((await cell('a\r')).paragraphs.map(p => p.runs.length), [1, 0]);
@@ -1187,10 +1198,10 @@ test('bullet true, false, and the default object form', async () => {
   const empty = await text({ bullet: {} });
   assert.deepEqual(empty.paragraphs[0].bullet, on.paragraphs[0].bullet);
   assert.deepEqual([empty.paragraphs[0].marL, empty.paragraphs[0].indent], [342900, -342900]);
+  // src/gen-xml.ts:930-935: a falsy bullet writes indent="0" marL="0" and a:buNone.
   const omitted = await text({});
-  assert.ok(!Object.hasOwn(omitted.paragraphs[0], 'bullet'));
-  assert.ok(!Object.hasOwn(omitted.paragraphs[0], 'marL'));
-  assert.ok(!Object.hasOwn(omitted.paragraphs[0], 'indent'));
+  assert.deepEqual(omitted.paragraphs[0].bullet, { none: true });
+  assert.deepEqual([omitted.paragraphs[0].marL, omitted.paragraphs[0].indent], [0, 0]);
 });
 
 // src/gen-xml.ts:890-896; types/index.d.ts:1127-1150
@@ -1251,7 +1262,7 @@ test('bullet indent scales marL with the level', async () => {
   assert.deepEqual([both.paragraphs[0].marL, both.paragraphs[0].indent], [254000, -127000]);
   const plain = await text({ indentLevel: 3 });
   assert.equal(plain.paragraphs[0].level, 3);
-  assert.ok(!Object.hasOwn(plain.paragraphs[0], 'marL'));
+  assert.deepEqual([plain.paragraphs[0].marL, plain.paragraphs[0].indent], [0, 0]);
   assert.deepEqual((await text({ bullet: { indent: 0 } })).paragraphs[0].marL, 342900);
   for (const indent of [-1, 'abc', NaN]) {
     assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { indent } }),
@@ -1872,6 +1883,20 @@ test('placeholders are selected by type, idx or name', async () => {
   assert.deepEqual(sub.body, { anchor: 't' });
   assert.deepEqual(title.paragraphs[0].runs[0], { text: 'Heading', color: { rgb: 'FF0000' } });
   assert.deepEqual(body.paragraphs[0].runs[0], { text: 'Body', sz: 2000 });
+});
+
+// Review M2 (PR #962): upstream's buNone/marL/indent defaults (src/gen-xml.ts:930-935) are
+// for the shapes upstream writes; a template placeholder keeps inheriting its bullets.
+test('template placeholders keep their bullets, text boxes get buNone', async () => {
+  const { pres, plan } = await loaded();
+  const slide = pres.addSlide({ layoutPart: part(1) });
+  slide.addText('Body', { placeholder: { idx: 2 } });
+  slide.addText('Box', { x: 1, y: 1, w: 2, h: 1 });
+  slide.addText('Off', { placeholder: { type: 'ctrTitle' }, bullet: false });
+  const [body, box, off] = (await plan()).slides[0].objects;
+  for (const key of ['bullet', 'marL', 'indent']) assert.ok(!(key in body.paragraphs[0]), key);
+  assert.deepEqual([box.paragraphs[0].bullet, box.paragraphs[0].marL, box.paragraphs[0].indent], [{ none: true }, 0, 0]);
+  assert.deepEqual([off.paragraphs[0].bullet, off.paragraphs[0].marL, off.paragraphs[0].indent], [{ none: true }, 0, 0]);
 });
 
 test('placeholder refusals record nothing', async () => {
@@ -2809,7 +2834,8 @@ test('m2u3 regression 4 and 5: padding on any page carries no cell link', async 
     [[[['42', 1]], [['a', undefined]]], [[['b', 1]], [['c', undefined], ['d', undefined]]]],
     [[[], [['e', undefined], ['f', undefined]]]],
   ]);
-  assert.deepEqual(slides[1].objects[0].rows[0].cells[0].paragraphs, [{ runs: [] }]);
+  // src/gen-xml.ts:930-935: the padding paragraph has no bullet, so marL/indent 0 and buNone.
+  assert.deepEqual(slides[1].objects[0].rows[0].cells[0].paragraphs, [{ bullet: { none: true }, marL: 0, indent: 0, endPara: { lang: 'en-US', sz: 1200 }, runs: [] }]);
 });
 
 test('m2u3 regression 6: CRLF splits into one paragraph per line on every page', async () => {

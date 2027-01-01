@@ -503,11 +503,24 @@ pub enum Fill {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Line {
-    pub w: Number<0, 20_116_800>,
-    pub solid: Color,
+    /// With `solid`, or neither: `{}` is an empty `a:ln` (PptxGenJS v4.0.1
+    /// src/gen-objects.ts:671,1062 and src/gen-xml.ts:507-515).
+    pub w: Option<Number<0, 20_116_800>>,
+    pub solid: Option<Color>,
     pub dash: Option<Token<dml::PresetLineDashValues>>,
     pub head: Option<Token<dml::LineEndValues>>,
     pub tail: Option<Token<dml::LineEndValues>>,
+}
+
+impl Line {
+    pub fn check(&self, path: &str) -> Result<()> {
+        match (&self.w, &self.solid) {
+            (Some(_), Some(c)) => c.spec(&format!("{path}/solid")).map(drop),
+            (None, None) if self.dash.is_none() && self.head.is_none() && self.tail.is_none() => Ok(()),
+            (None, None) => Err(invalid(path, "an empty line has no dash or ends")),
+            _ => Err(invalid(path, "expected both w and solid, or neither")),
+        }
+    }
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -613,7 +626,19 @@ pub struct Paragraph {
     pub tab_stops: Option<Vec<TabStopValue>>,
     pub mar_l: Option<Number<0, 51_206_400>>,
     pub indent: Option<Number<{-51_206_400}, 51_206_400>>,
+    pub end_para: Option<EndPara>,
     pub runs: Vec<Run>,
+}
+
+/// `a:endParaRPr`: the paragraph mark's language, size and face (the face
+/// goes to latin, ea and cs). PptxGenJS 4.0.1 src/gen-xml.ts:1308-1326.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndPara {
+    pub lang: String,
+    pub sz: Option<Number<100, 400_000>>,
+    pub font: Option<String>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]

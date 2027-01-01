@@ -782,3 +782,29 @@ fn dt5_rows_kill_the_truncate_mutants() {
         }
     }
 }
+
+/// #939 item 2: a note added in the session sits in a comments part the package holds as replaced
+/// bytes. `move_range` refused it (`PartNotEditable`) until a save made it a parsed part, so the
+/// same ops were accepted or refused by where an earlier save fell, and oracle 8's rebuild (which
+/// saves at another point than the run did) took a call the run had refused, then refused the
+/// `delete_cols` whose band held the moved note's anchor ("accepted => replays").
+#[test]
+fn a_move_over_a_session_note_does_not_depend_on_an_earlier_save() {
+    use super::barrier::barrier;
+    use crate::Note;
+    use crate::lib_journal::op::BarrierCall;
+    let run = |saved: bool| {
+        let mut j = open(&oracle());
+        put(&mut j, barrier(0, Some("A1"), BarrierCall::AddNote(Note::new("n").author("Ana"))));
+        if saved {
+            j.save().unwrap();
+        }
+        let moved = j.append(Api::Native, super::move_range::mv(0, "A1:A12", 0, 3, false)).map(drop);
+        let cut = journal_structural(&mut j, &StructOp { sheet: 0, axis: Axis::Col, insert: false, at: 4, count: 3 });
+        (format!("{moved:?}"), format!("{cut:?}"), j.save().unwrap())
+    };
+    let (fresh, saved) = (run(false), run(true));
+    assert_eq!(fresh.0, "Ok(())", "the move is accepted: {}", fresh.0);
+    assert_eq!((&fresh.0, &fresh.1), (&saved.0, &saved.1));
+    assert_eq!(fresh.2, saved.2, "the same bytes");
+}

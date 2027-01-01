@@ -129,7 +129,8 @@ test('Wasm writes readable decks through all Node paths', async t => {
       slides: [
         { hidden: false, background: null, slideNumber: null, notes: 'Speaker notes', shapes: [
           { rect: [914400, 1828800, 2743200, 914400], text: 'Heading', fill: 'ABCDEF',
-            paragraphs: [[['Heading', 24, '123456', true]]] },
+            // src/gen-xml.ts:930-935: no bullet writes marL/indent 0 and buNone.
+            paragraphs: [[['Heading', 24, '123456', true]]], paraProps: [{ bullet: 'none', marL: 0, indent: 0 }] },
           { rect: [1828800, 3657600, 4572000, 1828800], text: '', fill: 'AABBCC', line: ['112233', 2] },
           { rect: [914400, 914400, 1828800, 1828800], text: '', fill: 'AABBCC', line: ['112233', 1],
             rot: 2700000, flipH: true, adj: [['adj', 'val 25000']],
@@ -138,9 +139,10 @@ test('Wasm writes readable decks through all Node paths', async t => {
         ] },
         { hidden: true, background: null, slideNumber: null, notes: null, shapes: [
           { rect: [0, 914400, 6096000, 2743200], text: 'First\nSecond', fill: 'ABCDEF',
-            paragraphs: [[['First', 24, '123456', true]], [['Second', 18, '654321', true]]] },
+            paragraphs: [[['First', 24, '123456', true]], [['Second', 18, '654321', true]]],
+            paraProps: [{ bullet: 'none', marL: 0, indent: 0 }, { bullet: 'none', marL: 0, indent: 0 }] },
           { rect: [0, 3657600, 2743200, 914400], text: 'Shadowed', fill: 'ABCDEF', flipV: true,
-            paragraphs: [[['Shadowed', 24, '123456', true]]],
+            paragraphs: [[['Shadowed', 24, '123456', true]]], paraProps: [{ bullet: 'none', marL: 0, indent: 0 }],
             shadow: { type: 'inner', blur: 101600, dist: 50800, dir: 16200000, color: '000000', alpha: 75000 } },
         ] },
       ],
@@ -295,17 +297,19 @@ test('paragraph formatting reads back paragraph by paragraph', async t => {
   await writeFile(path, await deck.write({ outputType: 'uint8array' }));
   const shapes = JSON.parse(execFileSync('python3', ['-I', reader, path, ...await pythonArgs()])).slides[0].shapes;
   assert.deepEqual(shapes.map(shape => shape.text), cases.map(([value]) => value));
+  const none = { bullet: 'none', marL: 0, indent: 0 };
   assert.deepEqual(shapes.map(shape => shape.paraProps), [
     [{ bullet: { char: '•' }, marL: 342900, indent: -342900 }],
     [{ bullet: { scheme: 'romanUcPeriod', startAt: 3 }, marL: 342900, indent: -342900 }],
     [{ bullet: { char: '►' }, marL: 342900, indent: -342900 }],
     [{ bullet: 'none', marL: 0, indent: 0 }],
-    [{ space_before: 152400, space_after: 76200 }],
-    [{ line_spacing: 355600 }],
-    [{ line_spacing: 1.5 }],
-    [{ tabStops: [{ pos: 914400, algn: 'l' }, { pos: 1828800, algn: 'r' }] }],
+    // src/gen-xml.ts:930-935: a paragraph without a bullet writes marL/indent 0 and buNone.
+    [{ space_before: 152400, space_after: 76200, ...none }],
+    [{ line_spacing: 355600, ...none }],
+    [{ line_spacing: 1.5, ...none }],
+    [{ tabStops: [{ pos: 914400, algn: 'l' }, { pos: 1828800, algn: 'r' }], ...none }],
     [{ level: 2, bullet: { char: '•' }, marL: 1028700, indent: -342900 }],
-    [{ level: 1 }],
+    [{ level: 1, ...none }],
   ]);
 });
 
@@ -701,6 +705,32 @@ test('defineSlideMaster creates a layout on blank and loaded decks', async () =>
   }
 });
 
+// src/gen-xml.ts:930-935 (PR #962 round 2 M1): on a master with bullets, a
+// defineSlideMaster placeholder gets upstream's buNone and zero indents, and
+// an existing placeholder of the loaded deck keeps inheriting the bullet.
+test('defineSlideMaster placeholders write buNone, loaded placeholders inherit bullets', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const zip = new PizZip(await new PptxGenJS().write('uint8array'));
+  const master = 'ppt/slideMasters/slideMaster1.xml';
+  const xml = zip.file(master).asText();
+  const bulleted = xml.replace(/(<p:bodyStyle><a:lvl1pPr)(.*?)<a:buNone\/>/s,
+    '$1 marL="228600" indent="-228600"$2<a:buFont typeface="Arial"/><a:buChar char="&#8226;"/>');
+  assert.notEqual(bulleted, xml);
+  zip.file(master, bulleted);
+  const pres = await PptxGenJS.load(zip.generate({ type: 'uint8array' }));
+  pres.addSlide({ layoutPart: '/ppt/slideLayouts/slideLayout2.xml' }).addText('Kept', { placeholder: { idx: 1 } });
+  pres.defineSlideMaster({ title: 'Custom', objects: [{ placeholder: { options: { name: 'topic', type: 'body', w: '50%', h: 1 } } }] });
+  pres.addSlide({ masterName: 'Custom' }).addText('Defined', { placeholder: 'topic' });
+  const parts = zipParts(await pres.write('uint8array'));
+  const para = text => {
+    const slide = [...parts].find(([name, data]) => /^ppt\/slides\/slide\d+\.xml$/.test(name) && data.includes(text))[1].toString();
+    return slide.match(new RegExp(`<a:p>(?:(?!</a:p>).)*${text}`, 's'))[0];
+  };
+  assert.doesNotMatch(para('Kept'), /buNone|marL|indent/);
+  assert.match(para('Defined'), /<a:pPr(?=[^>]*marL="0")(?=[^>]*indent="0")[^>]*><a:buNone\/>/);
+  assert.match(parts.get(master).toString(), /buChar/);
+});
+
 // PR #903 M1: SVG, crop and rounding on a layout image; an SVG Rust refuses leaves no output.
 test('defineSlideMaster image accepts svg, sizing and rounding', async () => {
   const svg = 'image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>').toString('base64');
@@ -839,8 +869,9 @@ test('demo table color constants and dashed horizontal edges reach XML', async (
     assert.ok(line.includes('<a:schemeClr val="' + color + '"'));
     assert.match(line, /<a:prstDash val="sysDash"/);
   }
-  assert.match(xml, /<a:lnL><a:noFill\/><\/a:lnL>/);
-  assert.match(xml, /<a:lnR><a:noFill\/><\/a:lnR>/);
+  // src/gen-xml.ts:361: an edge without a border is written in full with w="0".
+  assert.match(xml, /<a:lnL w="0" cap="flat" cmpd="sng" algn="ctr"><a:noFill\/><\/a:lnL>/);
+  assert.match(xml, /<a:lnR w="0" cap="flat" cmpd="sng" algn="ctr"><a:noFill\/><\/a:lnR>/);
 });
 
 test('M2 multiline table run followed by another run writes three XML paragraphs', async () => {

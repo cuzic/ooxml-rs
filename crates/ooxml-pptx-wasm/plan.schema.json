@@ -998,10 +998,25 @@
       "type": "object",
       "properties": {
         "w": {
-          "$ref": "#/$defs/Number_0_20116800"
+          "description": "With `solid`, or neither: `{}` is an empty `a:ln` (PptxGenJS v4.0.1\nsrc/gen-objects.ts:671,1062 and src/gen-xml.ts:507-515).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_20116800"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "solid": {
-          "$ref": "#/$defs/Color"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "dash": {
           "anyOf": [
@@ -1034,11 +1049,7 @@
           ]
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "w",
-        "solid"
-      ]
+      "additionalProperties": false
     },
     "Number_0_20116800": {
       "type": "integer",
@@ -1349,6 +1360,16 @@
             }
           ]
         },
+        "endPara": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EndPara"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "runs": {
           "type": "array",
           "items": {
@@ -1570,6 +1591,35 @@
       "type": "integer",
       "minimum": -51206400,
       "maximum": 51206400
+    },
+    "EndPara": {
+      "description": "`a:endParaRPr`: the paragraph mark's language, size and face (the face\ngoes to latin, ea and cs). PptxGenJS 4.0.1 src/gen-xml.ts:1308-1326.",
+      "type": "object",
+      "properties": {
+        "lang": {
+          "type": "string"
+        },
+        "sz": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_100_400000"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "font": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "lang"
+      ]
     },
     "Run": {
       "type": "object",

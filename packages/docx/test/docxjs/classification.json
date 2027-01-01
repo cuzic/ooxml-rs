@@ -1,0 +1,1922 @@
+{
+ "counts": {
+  "M1": 43,
+  "M2": 7,
+  "later": 98,
+  "not planned": 34
+ },
+ "demos": {
+  "bibliography__citations-and-bibliography": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import Bibliography from docx/bibliography",
+     "import Citation from docx/bibliography",
+     "import CitationStyle from docx/bibliography",
+     "import SourceType from docx/bibliography",
+     "import createBibliography from docx/bibliography"
+    ],
+    "later": [
+     "option sources not in contract",
+     "option tag not in contract"
+    ]
+   }
+  },
+  "charts__chart-data-in-templates": {
+   "class": "later",
+   "reasons": {
+    "M2": [
+     "patchDocument",
+     "PatchType",
+     "patchDocument option outputType",
+     "patchDocument option patches"
+    ],
+    "later": [
+     "import ChartDataPatch from docx/charts",
+     "import ChartRun from docx/charts",
+     "option markers not in contract",
+     "option numberFormat not in contract",
+     "option shape not in contract",
+     "option values not in contract"
+    ]
+   }
+  },
+  "charts__chart-options": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import ChartRun from docx/charts",
+     "option colors not in contract",
+     "option darker not in contract",
+     "option markers not in contract",
+     "option numberFormat not in contract",
+     "option shape not in contract",
+     "option theme not in contract",
+     "option values not in contract",
+     "option x not in contract",
+     "option y not in contract"
+    ]
+   }
+  },
+  "charts__charts": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "HorizontalPositionAlign not in contract",
+     "HorizontalPositionRelativeFrom not in contract",
+     "TextWrappingSide not in contract",
+     "TextWrappingType not in contract",
+     "VerticalPositionRelativeFrom not in contract",
+     "import ChartRun from docx/charts",
+     "option align not in contract",
+     "option floating not in contract",
+     "option horizontalPosition not in contract",
+     "option lighter not in contract",
+     "option markers not in contract",
+     "option numberFormat not in contract",
+     "option offset not in contract",
+     "option relative not in contract",
+     "option side not in contract",
+     "option theme not in contract",
+     "option values not in contract",
+     "option verticalPosition not in contract",
+     "option wrap not in contract",
+     "option x not in contract",
+     "option y not in contract"
+    ]
+   }
+  },
+  "charts__charts-in-templates": {
+   "class": "later",
+   "reasons": {
+    "M2": [
+     "patchDocument",
+     "PatchType",
+     "patchDocument option outputType",
+     "patchDocument option patches",
+     "patchDocument option table"
+    ],
+    "later": [
+     "import ChartRun from docx/charts",
+     "option markers not in contract",
+     "option values not in contract"
+    ]
+   }
+  },
+  "charts__more-charts": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import ChartRun from docx/charts",
+     "option markers not in contract",
+     "option numberFormat not in contract",
+     "option values not in contract",
+     "option x not in contract",
+     "option y not in contract"
+    ]
+   }
+  },
+  "comments__comment-replies": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "CommentRangeEnd not in contract",
+     "CommentRangeStart not in contract",
+     "CommentReference not in contract",
+     "option author not in contract",
+     "option comments not in contract",
+     "option date not in contract",
+     "option parentId not in contract",
+     "option resolved not in contract"
+    ]
+   }
+  },
+  "comments__comments": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "CommentRangeStart not in contract",
+     "CommentRangeEnd not in contract",
+     "CommentReference not in contract",
+     "option author not in contract",
+     "option comments not in contract",
+     "option date not in contract"
+    ]
+   }
+  },
+  "document-settings__background-color": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option background not in contract"
+    ]
+   }
+  },
+  "document-settings__compatibility-options": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option adjustLineHeightInTable not in contract",
+     "option alignTablesRowByRow not in contract",
+     "option allowSpaceOfSameStyleInTable not in contract",
+     "option applyBreakingRules not in contract",
+     "option autoSpaceLikeWord95 not in contract",
+     "option autofitToFirstFixedWidthCell not in contract",
+     "option balanceSingleByteDoubleByteWidth not in contract",
+     "option cachedColumnBalance not in contract",
+     "option compatibility not in contract",
+     "option convertMailMergeEsc not in contract",
+     "option displayHangulFixedWidth not in contract",
+     "option doNotAutofitConstrainedTables not in contract",
+     "option doNotBreakConstrainedForcedTable not in contract",
+     "option doNotBreakWrappedTables not in contract",
+     "option doNotExpandShiftReturn not in contract",
+     "option doNotLeaveBackslashAlone not in contract",
+     "option doNotSnapToGridInCell not in contract",
+     "option doNotSuppressIndentation not in contract",
+     "option doNotSuppressParagraphBorders not in contract",
+     "option doNotUseEastAsianBreakRules not in contract",
+     "option doNotUseHTMLParagraphAutoSpacing not in contract",
+     "option doNotUseIndentAsNumberingTabStop not in contract",
+     "option doNotVerticallyAlignCellWithSp not in contract",
+     "option doNotWrapTextWithPunctuation not in contract",
+     "option footnoteLayoutLikeWW8 not in contract",
+     "option forgetLastTabAlignment not in contract",
+     "option growAutofit not in contract",
+     "option ignoreVerticalAlignmentInTextboxes not in contract",
+     "option layoutRawTableWidth not in contract",
+     "option layoutTableRowsApart not in contract",
+     "option lineWrapLikeWord6 not in contract",
+     "option macWordSmallCaps not in contract",
+     "option noColumnBalance not in contract",
+     "option noExtraLineSpacing not in contract",
+     "option noLeading not in contract",
+     "option noSpaceRaiseLower not in contract",
+     "option noTabStopForHangingIndent not in contract",
+     "option printBodyTextBeforeHeader not in contract",
+     "option printColorsBlack not in contract",
+     "option selectFieldWithFirstOrLastCharacter not in contract",
+     "option shapeLayoutLikeWW8 not in contract",
+     "option showBreaksInFrames not in contract",
+     "option spaceForUnderline not in contract",
+     "option spaceWidth not in contract",
+     "option spacingInWholePoints not in contract",
+     "option splitPgBreakAndParaMark not in contract",
+     "option subFontBySize not in contract",
+     "option suppressBottomSpacing not in contract",
+     "option suppressSpBfAfterPgBrk not in contract",
+     "option suppressSpacingAtTopOfPage not in contract",
+     "option suppressTopSpacing not in contract",
+     "option suppressTopSpacingWP not in contract",
+     "option swapBordersFacingPages not in contract",
+     "option truncateFontHeightsLikeWP6 not in contract",
+     "option underlineTabInNumberingList not in contract",
+     "option underlineTrailingSpaces not in contract",
+     "option useAlternateEastAsianLineBreakRules not in contract",
+     "option useAnsiKerningPairs not in contract",
+     "option useFELayout not in contract",
+     "option useNormalStyleForList not in contract",
+     "option usePrinterMetrics not in contract",
+     "option useSingleBorderforContiguousCells not in contract",
+     "option useWord2002TableStyleRules not in contract",
+     "option useWord97LineBreakRules not in contract",
+     "option wordPerfectJustification not in contract",
+     "option wrapTrailSpaces not in contract"
+    ]
+   }
+  },
+  "document-settings__custom-properties": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option customProperties not in contract"
+    ]
+   }
+  },
+  "document-settings__document-protection": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "DocumentProtectionType not in contract",
+     "EditableRangeEnd not in contract",
+     "EditableRangeStart not in contract",
+     "option password not in contract",
+     "option protection not in contract"
+    ]
+   }
+  },
+  "editor__edit-document": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import editDocument from docx/editor",
+     "import readDocument from docx/editor"
+    ],
+    "later": [
+     "option at not in contract",
+     "option author not in contract",
+     "option initials not in contract",
+     "option outputType not in contract"
+    ]
+   }
+  },
+  "editor__fill-in-a-form": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import DocumentEdit from docx/editor",
+     "import editDocument from docx/editor",
+     "import readDocument from docx/editor"
+    ],
+    "later": [
+     "option at not in contract",
+     "option outputType not in contract"
+    ]
+   }
+  },
+  "embedded-files__embedded-files": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import EmbeddedFileRun from docx/embedded-files",
+     "option fileName not in contract"
+    ]
+   }
+  },
+  "exporting__base64-string": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "exporting__node-stream": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "fields__captions-and-cross-references": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "NumberedItemReference not in contract",
+     "NumberedItemReferenceFormat not in contract",
+     "option referenceFormat not in contract"
+    ]
+   }
+  },
+  "fields__fields": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "SimpleField not in contract"
+    ]
+   }
+  },
+  "fields__sequential-captions": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "fields__table-of-contents": {
+   "class": "not planned",
+   "reasons": {
+    "later": [
+     "File not in contract"
+    ],
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "footnotes-and-endnotes__endnotes": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "footnotes-and-endnotes__footnotes": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "AlignmentType.START not in contract"
+    ]
+   }
+  },
+  "footnotes-and-endnotes__notes-with-their-content": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "FootnoteReferenceRun({ children }): the contract takes the id only"
+    ]
+   }
+  },
+  "footnotes-and-endnotes__tables-in-notes": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "EndnoteReferenceRun({ children }): the contract takes the id only"
+    ]
+   }
+  },
+  "getting-started__basic-document": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "getting-started__cv": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "getting-started__readme-example": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "headers-and-footers__continuous-header": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "headers-and-footers__full-page-background-image": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "HorizontalPositionRelativeFrom not in contract",
+     "VerticalPositionRelativeFrom not in contract",
+     "option behindDocument not in contract",
+     "option floating not in contract",
+     "option horizontalPosition not in contract",
+     "option offset not in contract",
+     "option relative not in contract",
+     "option verticalPosition not in contract"
+    ]
+   }
+  },
+  "headers-and-footers__header-and-footer": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "AlignmentType.START not in contract"
+    ]
+   }
+  },
+  "headers-and-footers__header-and-footer-margins": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "headers-and-footers__new-headers-in-new-section": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "headers-and-footers__odd-and-even-headers-and-footers": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "html__editors": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import htmlToContent from docx/html"
+    ]
+   }
+  },
+  "html__footnotes": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import htmlToContent from docx/html"
+    ]
+   }
+  },
+  "html__html-in-templates": {
+   "class": "not planned",
+   "reasons": {
+    "M2": [
+     "patchDocument",
+     "PatchType",
+     "patchDocument option outputType",
+     "patchDocument option patches"
+    ],
+    "not planned": [
+     "import htmlToContent from docx/html",
+     "import htmlToRuns from docx/html"
+    ]
+   }
+  },
+  "html__html-to-content": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import htmlToContent from docx/html",
+     "import htmlToRuns from docx/html"
+    ],
+    "later": [
+     "option images not in contract"
+    ]
+   }
+  },
+  "html__style-map": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import htmlToContent from docx/html"
+    ]
+   }
+  },
+  "html__tracked-changes": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import htmlToContent from docx/html"
+    ],
+    "later": [
+     "option author not in contract",
+     "option date not in contract"
+    ]
+   }
+  },
+  "images__base64-images": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "images__image-from-buffer": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "images__image-in-header-table-cell": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "images__image-in-merged-table-cell": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "images__image-in-table-cell": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "images__image-links": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "HorizontalPositionRelativeFrom not in contract",
+     "VerticalPositionRelativeFrom not in contract",
+     "option decorative not in contract",
+     "option floating not in contract",
+     "option horizontalPosition not in contract",
+     "option offset not in contract",
+     "option relative not in contract",
+     "option verticalPosition not in contract"
+    ]
+   }
+  },
+  "images__image-locks": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "HorizontalPositionAlign not in contract",
+     "HorizontalPositionRelativeFrom not in contract",
+     "VerticalPositionAlign not in contract",
+     "VerticalPositionRelativeFrom not in contract",
+     "option align not in contract",
+     "option cropping not in contract",
+     "option floating not in contract",
+     "option horizontalPosition not in contract",
+     "option lockAnchor not in contract",
+     "option locks not in contract",
+     "option relative not in contract",
+     "option selection not in contract",
+     "option verticalPosition not in contract"
+    ]
+   }
+  },
+  "images__images": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "HorizontalPositionAlign not in contract",
+     "HorizontalPositionRelativeFrom not in contract",
+     "VerticalPositionAlign not in contract",
+     "VerticalPositionRelativeFrom not in contract",
+     "option align not in contract",
+     "option fallback not in contract",
+     "option floating not in contract",
+     "option horizontalPosition not in contract",
+     "option offset not in contract",
+     "option outline not in contract",
+     "option relative not in contract",
+     "option solidFillType not in contract",
+     "option verticalPosition not in contract",
+     "option zIndex not in contract"
+    ]
+   }
+  },
+  "images__images-in-header-and-footer": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "images__scaling-images": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "images__several-images-in-header": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "images__text-wrapping": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "TextWrappingSide not in contract",
+     "TextWrappingType not in contract",
+     "option floating not in contract",
+     "option horizontalPosition not in contract",
+     "option offset not in contract",
+     "option side not in contract",
+     "option verticalPosition not in contract",
+     "option wrap not in contract"
+    ]
+   }
+  },
+  "layout__columns": {
+   "class": "not planned",
+   "reasons": {
+    "later": [
+     "ColumnBreak not in contract"
+    ],
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "layout__columns-of-different-widths": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "layout__embedded-fonts": {
+   "class": "not planned",
+   "reasons": {
+    "later": [
+     "CharacterSet not in contract",
+     "option characterSet not in contract",
+     "option fonts not in contract"
+    ],
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "layout__fonts-from-files": {
+   "class": "not planned",
+   "reasons": {
+    "later": [
+     "CharacterSet not in contract",
+     "option characterSet not in contract",
+     "option fonts not in contract"
+    ],
+    "not planned": [
+     "import estimatePageNumbersWith from docx/layout"
+    ]
+   }
+  },
+  "layout__footnotes-and-endnotes": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "layout__footnotes-in-columns": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "layout__keeping-text-together": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "layout__kerning": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "layout__languages-and-symbols": {
+   "class": "not planned",
+   "reasons": {
+    "later": [
+     "NoBreakHyphen not in contract"
+    ],
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "layout__long-table-of-contents": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "layout__merged-cells-across-pages": {
+   "class": "not planned",
+   "reasons": {
+    "later": [
+     "VerticalMergeType not in contract",
+     "option verticalMerge not in contract"
+    ],
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "layout__sections-headers-and-footers": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "layout__table-formatting": {
+   "class": "not planned",
+   "reasons": {
+    "later": [
+     "TextDirection not in contract",
+     "option textDirection not in contract"
+    ],
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "layout__table-of-contents-page-numbers": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "layout__tables-across-pages": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "layout__tables-in-cells": {
+   "class": "not planned",
+   "reasons": {
+    "later": [
+     "TableBorders not in contract"
+    ],
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "layout__tables-lists-and-pictures": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ],
+    "later": [
+     "AlignmentType.START not in contract"
+    ]
+   }
+  },
+  "layout__template-page-numbers": {
+   "class": "not planned",
+   "reasons": {
+    "M2": [
+     "PatchType",
+     "patchDocument",
+     "patchDocument option outputType",
+     "patchDocument option patches"
+    ],
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "layout__text-and-spacing": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ],
+    "later": [
+     "option contextualSpacing not in contract"
+    ]
+   }
+  },
+  "layout__text-around-pictures": {
+   "class": "not planned",
+   "reasons": {
+    "later": [
+     "HorizontalPositionAlign not in contract",
+     "HorizontalPositionRelativeFrom not in contract",
+     "TextWrappingSide not in contract",
+     "TextWrappingType not in contract",
+     "VerticalPositionRelativeFrom not in contract",
+     "option align not in contract",
+     "option floating not in contract",
+     "option horizontalPosition not in contract",
+     "option offset not in contract",
+     "option relative not in contract",
+     "option side not in contract",
+     "option verticalPosition not in contract",
+     "option wrap not in contract"
+    ],
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "links-and-bookmarks__bookmarks": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option tooltip not in contract"
+    ]
+   }
+  },
+  "links-and-bookmarks__hyperlinks": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option tooltip not in contract"
+    ]
+   }
+  },
+  "lists__lists-with-their-own-definitions": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "numbering.reference is an object (a definition), not a string"
+    ]
+   }
+  },
+  "lists__multi-level-number-text": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "lists__numbered-lists": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option contextualSpacing not in contract",
+     "AlignmentType.START not in contract"
+    ]
+   }
+  },
+  "lists__numbering-and-bullet-points": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "AlignmentType.START not in contract"
+    ]
+   }
+  },
+  "lists__numbering-instances-and-starting-number": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "lists__numbering-level-paragraph-style": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "AlignmentType.START not in contract"
+    ]
+   }
+  },
+  "lists__parent-number-in-sub-levels": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "AlignmentType.START not in contract"
+    ]
+   }
+  },
+  "lists__restarting-a-list": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "AlignmentType.START not in contract"
+    ]
+   }
+  },
+  "macros__macros": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import createMacros from docx/macros",
+     "option macros (docx/macros, .docm)"
+    ],
+    "later": [
+     "option code not in contract",
+     "option macros not in contract"
+    ]
+   }
+  },
+  "macros__macros-from-docm": {
+   "class": "not planned",
+   "reasons": {
+    "later": [
+     "option events not in contract",
+     "option macros not in contract",
+     "option project not in contract"
+    ],
+    "not planned": [
+     "option macros (docx/macros, .docm)"
+    ]
+   }
+  },
+  "math__latex": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import Math from docx/math",
+     "import MathParagraph from docx/math",
+     "import MathParagraphAlignment from docx/math",
+     "import latexToMath from docx/math"
+    ]
+   }
+  },
+  "math__math": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import Math from docx/math",
+     "import MathAngledBrackets from docx/math",
+     "import MathCurlyBrackets from docx/math",
+     "import MathFraction from docx/math",
+     "import MathFunction from docx/math",
+     "import MathPreSubSuperScript from docx/math",
+     "import MathRadical from docx/math",
+     "import MathRoundBrackets from docx/math",
+     "import MathRun from docx/math",
+     "import MathSquareBrackets from docx/math",
+     "import MathSubScript from docx/math",
+     "import MathSubSuperScript from docx/math",
+     "import MathSum from docx/math",
+     "import MathIntegral from docx/math",
+     "import MathSuperScript from docx/math",
+     "import MathLimitLower from docx/math",
+     "import MathLimitUpper from docx/math",
+     "option degree not in contract",
+     "option denominator not in contract",
+     "option limit not in contract",
+     "option numerator not in contract"
+    ]
+   }
+  },
+  "math__matrices-and-alignment": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import Math from docx/math",
+     "import MathBrackets from docx/math",
+     "import MathCases from docx/math",
+     "import MathComponent from docx/math",
+     "import MathEquationArray from docx/math",
+     "import MathMatrix from docx/math",
+     "import MathRun from docx/math",
+     "import MathSuperScript from docx/math",
+     "option brackets not in contract",
+     "option items not in contract",
+     "option normalText not in contract",
+     "option parts not in contract",
+     "option separator not in contract"
+    ]
+   }
+  },
+  "page-layout__column-break": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "ColumnBreak not in contract"
+    ]
+   }
+  },
+  "page-layout__different-width-columns": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "page-layout__landscape": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "page-layout__line-numbers": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "LineNumberRestartFormat not in contract",
+     "option countBy not in contract",
+     "option lineNumbers not in contract"
+    ]
+   }
+  },
+  "page-layout__line-numbers-suppression": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "LineNumberRestartFormat not in contract",
+     "option countBy not in contract",
+     "option lineNumbers not in contract",
+     "option suppressLineNumbers not in contract"
+    ]
+   }
+  },
+  "page-layout__multiple-columns": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "page-layout__multiple-pages": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "MultiplePagesType not in contract",
+     "option multiplePages not in contract"
+    ]
+   }
+  },
+  "page-layout__multiple-sections": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "page-layout__page-border-styles": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "PageBorderDisplay not in contract",
+     "PageBorderOffsetFrom not in contract",
+     "PageBorderZOrder not in contract",
+     "option display not in contract",
+     "option offsetFrom not in contract",
+     "option pageBorderBottom not in contract",
+     "option pageBorderLeft not in contract",
+     "option pageBorderRight not in contract",
+     "option pageBorderTop not in contract",
+     "option pageBorders not in contract",
+     "option zOrder not in contract"
+    ]
+   }
+  },
+  "page-layout__page-borders": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "page-layout__page-sizes": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "page-layout__section-types": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "page-layout__vertical-align": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "VerticalAlignSection not in contract"
+    ]
+   }
+  },
+  "page-numbers__page-number-format": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "page-numbers__page-numbers": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "page-numbers__restart-page-numbers": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "PageNumberSeparator not in contract",
+     "option separator not in contract"
+    ]
+   }
+  },
+  "page-numbers__total-pages-in-section": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import estimatePageNumbers from docx/layout"
+    ]
+   }
+  },
+  "paragraphs__page-break-before": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "paragraphs__paragraph-borders": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "paragraphs__paragraph-spacing": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "paragraphs__positional-tabs": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "PositionalTab not in contract",
+     "PositionalTabAlignment not in contract",
+     "PositionalTabRelativeTo not in contract",
+     "PositionalTabLeader not in contract",
+     "option relativeTo not in contract"
+    ]
+   }
+  },
+  "paragraphs__tab-stops": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option defaultTabStop not in contract"
+    ]
+   }
+  },
+  "shapes__custom-shapes": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import CustomShapePath from docx/shapes",
+     "import IShapeCanvasChildOptions from docx/shapes",
+     "import ShapeCanvasRun from docx/shapes",
+     "import ShapeRun from docx/shapes",
+     "option offset not in contract",
+     "option path not in contract",
+     "option to not in contract",
+     "option x not in contract",
+     "option y not in contract"
+    ]
+   }
+  },
+  "shapes__inline-shapes": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import ShapeRun from docx/shapes"
+    ]
+   }
+  },
+  "shapes__shape-connectors": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import IShapeCanvasChildOptions from docx/shapes",
+     "import ShapeCanvasRun from docx/shapes",
+     "import ShapeGroupRun from docx/shapes",
+     "option offset not in contract",
+     "option side not in contract",
+     "option to not in contract"
+    ]
+   }
+  },
+  "shapes__shape-diagrams": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import IShapeCanvasChildOptions from docx/shapes",
+     "import IShapeGroupChildOptions from docx/shapes",
+     "import ShapeCanvasRun from docx/shapes",
+     "import ShapeGroupRun from docx/shapes",
+     "option decorative not in contract",
+     "option image not in contract",
+     "option offset not in contract",
+     "option side not in contract",
+     "option to not in contract",
+     "option x not in contract",
+     "option y not in contract"
+    ]
+   }
+  },
+  "shapes__shape-document-styles": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import ShapeCanvasRun from docx/shapes",
+     "import ShapeGroupRun from docx/shapes",
+     "import ShapeRun from docx/shapes",
+     "option direction not in contract",
+     "option to not in contract"
+    ]
+   }
+  },
+  "shapes__shape-groups": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "HorizontalPositionAlign not in contract",
+     "HorizontalPositionRelativeFrom not in contract",
+     "TextWrappingType not in contract",
+     "VerticalPositionRelativeFrom not in contract",
+     "import IShapeGroupChildOptions from docx/shapes",
+     "import ShapeGroupRun from docx/shapes",
+     "option align not in contract",
+     "option floating not in contract",
+     "option horizontalPosition not in contract",
+     "option offset not in contract",
+     "option relative not in contract",
+     "option to not in contract",
+     "option verticalPosition not in contract",
+     "option wrap not in contract"
+    ]
+   }
+  },
+  "shapes__shape-layout": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import IShapeCanvasChildOptions from docx/shapes",
+     "import ShapeCanvasRun from docx/shapes",
+     "import ShapeGroupRun from docx/shapes",
+     "import ShapeRun from docx/shapes",
+     "option direction not in contract",
+     "option to not in contract"
+    ]
+   }
+  },
+  "shapes__shape-page-layout": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "HorizontalPositionRelativeFrom not in contract",
+     "TextWrappingType not in contract",
+     "VerticalPositionRelativeFrom not in contract",
+     "import ShapePercentage from docx/shapes",
+     "import ShapeRun from docx/shapes",
+     "option allowOverlap not in contract",
+     "option floating not in contract",
+     "option horizontalPosition not in contract",
+     "option offset not in contract",
+     "option relative not in contract",
+     "option verticalPosition not in contract",
+     "option wrap not in contract"
+    ]
+   }
+  },
+  "shapes__shape-styles": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import ShapeRun from docx/shapes",
+     "option angle not in contract",
+     "option cap not in contract",
+     "option compound not in contract",
+     "option decorative not in contract",
+     "option direction not in contract",
+     "option distance not in contract",
+     "option image not in contract",
+     "option join not in contract",
+     "option path not in contract",
+     "option scale not in contract",
+     "option shadow not in contract",
+     "option stops not in contract",
+     "option wrap not in contract"
+    ]
+   }
+  },
+  "shapes__shape-swimlanes": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import IShapeCanvasChildOptions from docx/shapes",
+     "import ShapeCanvasRun from docx/shapes",
+     "option direction not in contract",
+     "option side not in contract",
+     "option to not in contract"
+    ]
+   }
+  },
+  "shapes__shapes": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "HorizontalPositionRelativeFrom not in contract",
+     "TextWrappingSide not in contract",
+     "TextWrappingType not in contract",
+     "VerticalPositionRelativeFrom not in contract",
+     "import ShapeRun from docx/shapes",
+     "option angle not in contract",
+     "option floating not in contract",
+     "option horizontalPosition not in contract",
+     "option offset not in contract",
+     "option path not in contract",
+     "option relative not in contract",
+     "option side not in contract",
+     "option stops not in contract",
+     "option verticalPosition not in contract",
+     "option wrap not in contract"
+    ]
+   }
+  },
+  "signature-lines__signature-lines": {
+   "class": "not planned",
+   "reasons": {
+    "not planned": [
+     "import SignatureLine from docx/signature-lines"
+    ]
+   }
+  },
+  "styles__character-styles": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "TextRun `style` (a character style): `style` is a Paragraph option in the contract"
+    ]
+   }
+  },
+  "styles__default-and-paragraph-styles": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "styles run.underline.color: `color` is a contract option of other objects"
+    ]
+   }
+  },
+  "styles__default-styles": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option emphasisMark not in contract",
+     "option scale not in contract",
+     "option vanish not in contract"
+    ]
+   }
+  },
+  "styles__paragraph-style-with-shading-and-borders": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "styles__paragraph-styles": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "styles run.underline.color: `color` is a contract option of other objects"
+    ]
+   }
+  },
+  "styles__table-styles": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option table not in contract",
+     "option tableStyles not in contract",
+     "option uiPriority not in contract"
+    ]
+   }
+  },
+  "styles__theme": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import ShapeColor from docx/shapes",
+     "import ShapeCanvasRun from docx/shapes",
+     "import ShapeRun from docx/shapes",
+     "import ShapeThemeColorName from docx/shapes",
+     "option accent1 not in contract",
+     "option accent2 not in contract",
+     "option accent3 not in contract",
+     "option accent4 not in contract",
+     "option accent5 not in contract",
+     "option accent6 not in contract",
+     "option body not in contract",
+     "option colors not in contract",
+     "option dark2 not in contract",
+     "option darker not in contract",
+     "option direction not in contract",
+     "option fonts not in contract",
+     "option headings not in contract",
+     "option light2 not in contract",
+     "option lighter not in contract",
+     "option side not in contract",
+     "option theme not in contract",
+     "option to not in contract"
+    ]
+   }
+  },
+  "styles__theme-colors": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "ThemeColor not in contract",
+     "option accent1 not in contract",
+     "option accent2 not in contract",
+     "option accent3 not in contract",
+     "option background not in contract",
+     "option colors not in contract",
+     "option dark2 not in contract",
+     "option darker not in contract",
+     "option light2 not in contract",
+     "option lighter not in contract",
+     "option options not in contract",
+     "option theme not in contract"
+    ]
+   }
+  },
+  "styles__theme-from-a-document": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option darker not in contract",
+     "option lighter not in contract",
+     "option theme not in contract"
+    ]
+   }
+  },
+  "styles__xml-numbering": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option externalNumbering not in contract",
+     "option externalStyles not in contract"
+    ]
+   }
+  },
+  "styles__xml-styles": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option externalStyles not in contract"
+    ]
+   }
+  },
+  "tables__basic-table": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "tables__cell-alignment-and-text-direction": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "TextDirection not in contract",
+     "option textDirection not in contract"
+    ]
+   }
+  },
+  "tables__cell-text-that-doesnt-wrap": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option wrapText not in contract"
+    ]
+   }
+  },
+  "tables__diagonal-cell-borders": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "tables__floating-tables": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "OverlapType not in contract",
+     "RelativeHorizontalPosition not in contract",
+     "RelativeVerticalPosition not in contract",
+     "TableAnchorType not in contract",
+     "option bottomFromText not in contract",
+     "option float not in contract",
+     "option horizontalAnchor not in contract",
+     "option leftFromText not in contract",
+     "option overlap not in contract",
+     "option relativeHorizontalPosition not in contract",
+     "option relativeVerticalPosition not in contract",
+     "option rightFromText not in contract",
+     "option topFromText not in contract",
+     "option verticalAnchor not in contract"
+    ]
+   }
+  },
+  "tables__keep-merged-rows-together": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option items not in contract"
+    ]
+   }
+  },
+  "tables__merge-and-shade-cells": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "tables__merge-many-cells": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "tables__percentage-width-table": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "tables__side-by-side-tables": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "TableBorders not in contract"
+    ]
+   }
+  },
+  "tables__table-borders": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "TableBorders not in contract",
+     "TextDirection not in contract",
+     "option textDirection not in contract"
+    ]
+   }
+  },
+  "tables__table-cell-borders": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "tables__table-from-data-source": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "TextDirection not in contract",
+     "option textDirection not in contract"
+    ]
+   }
+  },
+  "tables__table-look": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option externalStyles not in contract",
+     "option firstColumn not in contract",
+     "option firstRow not in contract",
+     "option lastColumn not in contract",
+     "option lastRow not in contract",
+     "option noHBand not in contract",
+     "option noVBand not in contract",
+     "option tableLook not in contract"
+    ]
+   }
+  },
+  "tables__table-xml-styles": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option externalStyles not in contract"
+    ]
+   }
+  },
+  "templates__comments": {
+   "class": "later",
+   "reasons": {
+    "M2": [
+     "patchDocument",
+     "PatchType",
+     "patchDocument option comments",
+     "patchDocument option outputType",
+     "patchDocument option patches"
+    ],
+    "later": [
+     "option author not in contract",
+     "option initials not in contract"
+    ]
+   }
+  },
+  "templates__custom-placeholder-delimiters": {
+   "class": "later",
+   "reasons": {
+    "M2": [
+     "patchDocument",
+     "PatchType",
+     "patchDocument option end",
+     "patchDocument option outputType",
+     "patchDocument option patches",
+     "patchDocument option placeholderDelimiters",
+     "patchDocument option table"
+    ],
+    "later": [
+     "TextDirection not in contract",
+     "option textDirection not in contract"
+    ]
+   }
+  },
+  "templates__document-properties": {
+   "class": "M2",
+   "reasons": {
+    "M2": [
+     "patchDocument",
+     "PatchType",
+     "patchDocument option customProperties",
+     "patchDocument option outputType",
+     "patchDocument option patches"
+    ]
+   }
+  },
+  "templates__field-trip-form": {
+   "class": "M2",
+   "reasons": {
+    "M2": [
+     "patchDocument",
+     "PatchType",
+     "patchDocument option outputType",
+     "patchDocument option patches"
+    ]
+   }
+  },
+  "templates__footnotes-and-endnotes": {
+   "class": "M2",
+   "reasons": {
+    "M2": [
+     "patchDocument",
+     "PatchType",
+     "patchDocument option outputType",
+     "patchDocument option patches"
+    ]
+   }
+  },
+  "templates__generate-template": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "templates__keep-original-styles": {
+   "class": "M2",
+   "reasons": {
+    "M2": [
+     "IPatch",
+     "patchDocument",
+     "PatchType",
+     "patchDocument option keepOriginalStyles",
+     "patchDocument option outputType",
+     "patchDocument option patches"
+    ]
+   }
+  },
+  "templates__patch-document": {
+   "class": "later",
+   "reasons": {
+    "M2": [
+     "patchDocument",
+     "PatchType",
+     "patchDocument option outputType",
+     "patchDocument option patches",
+     "patchDocument option table"
+    ],
+    "later": [
+     "TextDirection not in contract",
+     "option textDirection not in contract"
+    ]
+   }
+  },
+  "templates__patches-from-data": {
+   "class": "M2",
+   "reasons": {
+    "M2": [
+     "IPatch",
+     "patchDocument",
+     "PatchType",
+     "patchDocument option outputType",
+     "patchDocument option patches"
+    ]
+   }
+  },
+  "templates__repeated-placeholder": {
+   "class": "M2",
+   "reasons": {
+    "M2": [
+     "patchDocument",
+     "PatchType",
+     "patchDocument option outputType",
+     "patchDocument option patches"
+    ]
+   }
+  },
+  "templates__replace-image": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "HorizontalPositionAlign not in contract",
+     "HorizontalPositionRelativeFrom not in contract",
+     "TextWrappingSide not in contract",
+     "TextWrappingType not in contract",
+     "VerticalPositionRelativeFrom not in contract",
+     "option align not in contract",
+     "option fallback not in contract",
+     "option floating not in contract",
+     "option horizontalPosition not in contract",
+     "option offset not in contract",
+     "option outline not in contract",
+     "option relative not in contract",
+     "option side not in contract",
+     "option solidFillType not in contract",
+     "option verticalPosition not in contract",
+     "option wrap not in contract"
+    ],
+    "M2": [
+     "ImagePatch",
+     "patchDocument",
+     "PatchType",
+     "patchDocument option outputType",
+     "patchDocument option patches"
+    ]
+   }
+  },
+  "templates__sections": {
+   "class": "M2",
+   "reasons": {
+    "M2": [
+     "patchDocument",
+     "PatchType",
+     "patchDocument option body",
+     "patchDocument option outputType",
+     "patchDocument option patches"
+    ]
+   }
+  },
+  "templates__table-rows": {
+   "class": "later",
+   "reasons": {
+    "M2": [
+     "IPatch",
+     "patchDocument",
+     "PatchType",
+     "patchDocument option outputType",
+     "patchDocument option patches"
+    ],
+    "later": [
+     "option items not in contract"
+    ]
+   }
+  },
+  "text-boxes__text-box": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "Textbox not in contract",
+     "option visibility not in contract",
+     "option zIndex not in contract"
+    ]
+   }
+  },
+  "text-boxes__text-frame": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "FrameAnchorType not in contract",
+     "HorizontalPositionAlign not in contract",
+     "VerticalPositionAlign not in contract",
+     "option frame not in contract",
+     "option x not in contract",
+     "option y not in contract"
+    ]
+   }
+  },
+  "text-boxes__wps-text-box": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "HorizontalPositionRelativeFrom not in contract",
+     "VerticalAnchor not in contract",
+     "VerticalPositionRelativeFrom not in contract",
+     "WpsShapeRun not in contract",
+     "option bodyProperties not in contract",
+     "option floating not in contract",
+     "option horizontalPosition not in contract",
+     "option offset not in contract",
+     "option outline not in contract",
+     "option relative not in contract",
+     "option solidFill not in contract",
+     "option solidFillType not in contract",
+     "option verticalAnchor not in contract",
+     "option verticalPosition not in contract"
+    ]
+   }
+  },
+  "text__check-boxes": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "CheckBox not in contract",
+     "option alias not in contract",
+     "option checked not in contract",
+     "option checkedState not in contract",
+     "option uncheckedState not in contract"
+    ]
+   }
+  },
+  "text__chinese": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option theme not in contract"
+    ]
+   }
+  },
+  "text__custom-fonts": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "CharacterSet not in contract",
+     "option characterSet not in contract",
+     "option fonts not in contract"
+    ]
+   }
+  },
+  "text__custom-fonts-in-styles": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option characterSet not in contract",
+     "option fonts not in contract"
+    ]
+   }
+  },
+  "text__fit-text": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option fitText not in contract",
+     "option group not in contract"
+    ]
+   }
+  },
+  "text__highlighting-text": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "TextRun font: { name }: `name` is a contract option of other objects"
+    ]
+   }
+  },
+  "text__japanese": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "text__languages": {
+   "class": "M1",
+   "reasons": {}
+  },
+  "text__right-to-left-text": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option rightToLeft not in contract",
+     "option visuallyRightToLeft not in contract"
+    ]
+   }
+  },
+  "text__shading-text": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option emboss not in contract",
+     "option imprint not in contract"
+    ]
+   }
+  },
+  "text__thai-distributed": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "AlignmentType.THAI_DISTRIBUTE not in contract"
+    ]
+   }
+  },
+  "text__thai-distributed-with-indent": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "AlignmentType.THAI_DISTRIBUTE not in contract"
+    ]
+   }
+  },
+  "text__two-lines-in-one": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "PageTextDirectionType not in contract",
+     "TwoLinesInOneBrackets not in contract",
+     "option brackets not in contract",
+     "option eastAsianLayout not in contract",
+     "option group not in contract",
+     "option horizontalInVertical not in contract",
+     "option textDirection not in contract",
+     "option twoLinesInOne not in contract"
+    ]
+   }
+  },
+  "text__word-wrap": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option wordWrap not in contract"
+    ]
+   }
+  },
+  "track-changes__track-formatting-and-table-revisions": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "DeletedTextRun not in contract",
+     "InsertedTextRun not in contract",
+     "option author not in contract",
+     "option date not in contract",
+     "option deletion not in contract",
+     "option insertion not in contract",
+     "option revision not in contract",
+     "option trackRevisions not in contract"
+    ]
+   }
+  },
+  "track-changes__track-image-revisions": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "option author not in contract",
+     "option date not in contract",
+     "option deletion not in contract",
+     "option insertion not in contract",
+     "option trackRevisions not in contract"
+    ]
+   }
+  },
+  "track-changes__track-revisions": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "DeletedTextRun not in contract",
+     "InsertedTextRun not in contract",
+     "option author not in contract",
+     "option date not in contract",
+     "option revision not in contract",
+     "option trackRevisions not in contract"
+    ]
+   }
+  },
+  "watermarks__image-watermark": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import ImageWatermark from docx/watermarks"
+    ]
+   }
+  },
+  "watermarks__text-watermark": {
+   "class": "later",
+   "reasons": {
+    "later": [
+     "import TextWatermark from docx/watermarks"
+    ]
+   }
+  }
+ }
+}

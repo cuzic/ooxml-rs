@@ -2042,7 +2042,7 @@ impl Workbook {
             }
             let ct = self.pkg.content_type(part).unwrap_or_default();
             let ct = ct.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
-            let kind = if ct == CT_WORKSHEET && self.sheets.iter().any(|sheet| sheet.part.as_deref() == Some(part)) {
+            let kind = if ct == CT_WORKSHEET {
                 PartKind::Worksheet
             } else if ct == CT_CHART {
                 PartKind::Chart

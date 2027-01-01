@@ -650,7 +650,6 @@ fields; a difference without an entry is a harness `fail`.
 | `formula1="=X"` (a custom rule, u44); `operator="between"`; `errorStyle="stop"` (DV) | the text, the attributes as typed | the leading `=` is dropped (the file holds `X`); the attributes of the default value are not written | the native writes formulas without `=` and no attribute for a default; the harness reads `operator` and `errorStyle` with their defaults |
 | A list longer than 255 characters, an item with a comma, a message over 255 characters, a formula on another sheet (DV) | written | refused, nothing changed | Excel's limits; the native checks them (ADR-0014 §5) |
 | `insert_rows`/`delete_rows`/`insert_cols`/`delete_cols` on a sheet with validations (DV, c99) | the validations stay where they were | the native moves them (ADR-0018); a `DataValidation` registered before the edit is detached, even when the edit is refused (the generation is advanced first, as for `StaleCell`): a later `add` or assignment raises `UnsupportedFeatureError` (register a new one) | owner decision 4 of 2026-12-27 (no silent inconsistency); `move_range` detaches the same way (ADR-0041 § 4) |
-| `move_range` on a sheet with a note added since the last save (c121) | upstream moves | refused: `RefusedError` `("xlsx", "PartNotEditable")`, nothing changed (the comments part is new); a save lifts it | the comments part cannot be edited in place before it is saved (ADR-0041 § 4) |
 | `move_range(..., translate=True)` with offsets of mixed sign and a reference that leaves the sheet above or left (c122) | `TranslatorError` | `RefusedError` `("move", "OffSheet")` (`TranslatorError` when both offsets are <= 0) | `OffSheet` carries no direction (ADR-0041 § 4) |
 | Order of validations in the file; `ws.data_validations` of a loaded sheet (DV) | registration order; a live list | a validation that is rewritten moves to the end; the read is a snapshot list of new objects (changing one does not reach the file); a rule with an x14 rule or a value outside ECMA-376 (an `imeMode` of the 11 values reads) raises `UnsupportedFeatureError` at the read | the harness does not compare the order; § "M3 scope" decision 3 |
 | Registering the same `DataValidation` twice or on another sheet (DV); a rule of a file with an invalid `sqref` (DV) | the list gets it again (both sheets get it); (the read keeps the rule) | `UnsupportedFeatureError` for the second registration, nothing changed; reading a rule with an invalid `sqref` raises `ValueError` (`CellRange`) | a `DataValidation` is bound to one sheet at a time (it is live); the read builds each rule's `sqref` as upstream's `MultiCellRange` does |
@@ -954,9 +953,24 @@ texts are kept below for the record.
   upstream's number (`count of the sheet's standard rules + 1`, or the rule's own) moved to the next number no rule (x14
   included) uses, and set on the rule. Differences are in § 10 (c100-c105, u45-u54).
 
+- **Inverted `CellRange` (#926, 2026-12-31; owner: "match openpyxl").** `CellRange::parse` orders its corners, so only a
+  range built by hand (`first` after `last`) is inverted. openpyxl's `CellRange(...)`, `merge_cells`, `unmerge_cells` and
+  `move_range` raise `ValueError` for one; `ws["C3:A1"]` is `()` and `iter_rows(min_row > max_row)` is `[]`. So: edit APIs
+  (`unmerge_intersecting`, `reset_merge_follower_styles`, `remove_cell_hyperlinks`, `clear_static_array_row`,
+  `set_shared_formula`, `set_shared_formula_master`, Journal `merge`/`unmerge`) refuse with `InvalidArgument` before any
+  mutation or log entry (`Err` is byte-identical; `move_range` refused since #907, `set_array_formula` refuses as before);
+  reads (`Workbook`/`Worksheet::read_range`, `filled_cells`, Journal `declared_rich_text`, `cell_styles`, `read_range`)
+  return empty, `clear_range` (both) clears nothing and changes no bytes. Behaviour change: `read_range`, `clear_range`
+  and `cell_styles` used to normalise an inverted range to the same rectangle. `cells_in_range` no longer panics.
+
 ## Sources
 
 - openpyxl 3.1.5, installed from PyPI (`pip install openpyxl==3.1.5`); line numbers above refer to
   that release.
 - [ADR-0023](0023-xlsx-range-io-and-python-binding.md) §10–§12, U8a, U8b-1;
   [ADR-0024](0024-xlsx-edit-journal.md) §4.1 Part B; [ADR-0037](0037-pptxgenjs-compatible-api.md).
+
+## Post-acceptance note: c121 lifted (#958, #939 item 2)
+
+- The § 10 row "`move_range` on a sheet with a note added since the last save (c121)" is gone: the move is now accepted (the native reads a part the session replaced from its current bytes, ADR-0041 post-acceptance note on #939). Case c121 matches upstream and is no longer a known difference.
+- Public behaviour change: `insert_rows`/`delete_rows`/`insert_cols`/`delete_cols` on a sheet with a note added since the last save no longer refuse with `PartNotEditable` when the note is outside the band; the result no longer depends on whether a save came first.

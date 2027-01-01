@@ -441,6 +441,35 @@ fn set_cell_edge_writes_one_side_only() {
     assert_eq!(out, unchanged(&src));
 }
 
+/// PptxGenJS 4.0.1 `src/gen-xml.ts:354-362`: every addTable edge in full.
+#[test]
+fn set_cell_edge_full_writes_the_pptxgenjs_outline() {
+    let src = fixture(TT2);
+    let solid = Line::Solid { width: 12700, color: TableColor::Rgb([0x11, 0x22, 0x33]) };
+    let dash = Line::SysDash { width: 12700, color: TableColor::Rgb([0x11, 0x22, 0x33]) };
+    let (r, out) = edit(&src, |t| {
+        t.set_cell_edge_full(0, 0, Edge::Right, &solid)?;
+        t.set_cell_edge_full(0, 0, Edge::Bottom, &dash)?;
+        t.set_cell_edge_full(0, 1, Edge::Left, &Line::None)
+    });
+    r.unwrap();
+    let g = grid(&part(&out, SLIDE));
+    let ends = "<a:headEnd type=\"none\" w=\"med\" len=\"med\"/><a:tailEnd type=\"none\" w=\"med\" len=\"med\"/>";
+    let color = "<a:solidFill><a:srgbClr val=\"112233\"/></a:solidFill>";
+    let want = format!("<a:lnR w=\"12700\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\">{color}<a:prstDash val=\"solid\"/>{ends}</a:lnR>");
+    assert!(g[0][0].1.contains(&want), "{}", g[0][0].1);
+    let want = format!("<a:lnB w=\"12700\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\">{color}<a:prstDash val=\"sysDash\"/>{ends}</a:lnB>");
+    assert!(g[0][0].1.contains(&want), "{}", g[0][0].1);
+    assert!(g[0][1].1.contains("<a:lnL w=\"0\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\"><a:noFill/></a:lnL>"), "{}", g[0][1].1);
+    // refusals are byte-identical
+    let (r, out) = edit(&src, |t| t.set_cell_edge_full(99, 0, Edge::Top, &solid));
+    assert_matches!(r, Err(Error::CellNotFound { .. }));
+    assert_eq!(out, unchanged(&src));
+    let (r, out) = edit(&src, |t| t.set_cell_edge_full(0, 0, Edge::Top, &Line::Solid { width: -1, color: TableColor::Rgb([0, 0, 0]) }));
+    assert_matches!(r, Err(Error::ValueOutOfRange { .. }));
+    assert_eq!(out, unchanged(&src));
+}
+
 #[test]
 fn fills_margins_anchor_flags() {
     let src = fixture(TT2);

@@ -13,6 +13,8 @@ export const contracts = {
       "numbering",
       "styles",
       "sections",
+      "footnotes",
+      "endnotes",
       "features",
       "evenAndOddHeaderAndFooters",
       "title",
@@ -22,6 +24,7 @@ export const contracts = {
       "description",
       "lastModifiedBy"
     ],
+    "EndnoteReferenceRun": [],
     "ExternalHyperlink": [
       "children",
       "link"
@@ -29,6 +32,7 @@ export const contracts = {
     "Footer": [
       "children"
     ],
+    "FootnoteReferenceRun": [],
     "Header": [
       "children"
     ],
@@ -192,6 +196,12 @@ export const contracts = {
     ],
     "Document.features": [
       "updateFields"
+    ],
+    "Document.footnotes": [
+      "children"
+    ],
+    "Document.endnotes": [
+      "children"
     ],
     "TableOfContents.cachedEntries": [
       "title",

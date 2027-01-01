@@ -300,7 +300,7 @@ impl Shape {
             _ => {}
         }
         if let Some(line) = &self.line {
-            line.solid.spec(&format!("{path}/line/solid"))?;
+            line.check(&format!("{path}/line"))?;
         }
         if let Some(link) = &self.link {
             link.check(total, &format!("{path}/link"))?;
@@ -444,8 +444,10 @@ impl Shape {
             let end = |end: Option<Token<ooxml_schema::dml::LineEndValues>>| {
                 end.map(|v| LineEnd { kind: Some(v.0), ..LineEnd::default() })
             };
+            // An empty line is a bare `a:ln` (PptxGenJS v4.0.1 src/gen-xml.ts:507-515).
             shape.set_line(Some(&LineSpec {
-                width: Some(line.w.0 as i32), fill: Some(RunFill::Solid(line.solid.spec(path)?)),
+                width: line.w.map(|w| w.0 as i32),
+                fill: line.solid.as_ref().map(|c| c.spec(path)).transpose()?.map(RunFill::Solid),
                 dash: line.dash.map(|v| v.0), head: end(line.head), tail: end(line.tail),
                 ..LineSpec::default()
             })).at(&format!("{path}/line"))?;
@@ -517,6 +519,10 @@ fn validate_paragraphs(paragraphs: &[Paragraph], total: usize, path: &str) -> Re
         if let Some(stops) = &para.tab_stops
             && stops.len() > 32 {
             return Err(error("ValueOutOfRange", &format!("{p}/tabStops"), "at most 32 tab stops"));
+        }
+        if let Some(end) = &para.end_para
+            && end.lang.is_empty() {
+            return Err(invalid(&format!("{p}/endPara/lang"), "expected a non-empty language"));
         }
         for (j, run) in para.runs.iter().enumerate() {
             if run.text.contains(['\r', '\n']) {
@@ -594,7 +600,10 @@ fn write_paragraphs(body: &mut TextBodyMut<'_>, paragraphs: &[Paragraph], target
                 baseline: run.baseline.map(|v| Set(DmlPercent::Thousandths(v.0 as i32))),
                 spacing: run.spc.map(|v| Set(v.0 as i32)),
                 kerning: run.kern.map(|v| Set(v.0 as i32)),
+                // PptxGenJS v4.0.1 src/gen-xml.ts:996-999 writes fontFace to all three scripts.
                 latin: run.font.clone().map(|s| Set(FontRef::Typeface(s))),
+                east_asian: run.font.clone().map(|s| Set(FontRef::Typeface(s))),
+                complex_script: run.font.clone().map(|s| Set(FontRef::Typeface(s))),
                 fill: color.map(|c| Set(RunFill::Solid(c))),
                 highlight: highlight.map(Set),
                 underline_fill: u_fill.map(|c| Set(UnderlineFill::Solid(c))),
@@ -606,6 +615,15 @@ fn write_paragraphs(body: &mut TextBodyMut<'_>, paragraphs: &[Paragraph], target
                 out.run_mut(written).at(&r)?.set_link(LinkEvent::Click, Some(&spec)).at(&p)?;
             }
             written += 1;
+        }
+        if let Some(end) = &para.end_para {
+            let font = || end.font.clone().map(|s| Set(FontRef::Typeface(s)));
+            out.end_format(&RunFormat {
+                lang: Some(Set(end.lang.clone())),
+                size: end.sz.map(|v| Set(v.0 as i32)),
+                latin: font(), east_asian: font(), complex_script: font(),
+                ..RunFormat::default()
+            }).at(&format!("{p}/endPara"))?;
         }
     }
     Ok(())
@@ -723,7 +741,9 @@ impl Table {
                     None => TableLine::None,
                     Some(l) => l.line(&bp)?,
                 };
-                table.set_cell_edge(r, c, edge, &line).at(&bp)?;
+                // PptxGenJS v4.0.1 src/gen-objects.ts:793 gives every addTable cell a border
+                // array, so src/gen-xml.ts:346-362 writes all four edges in full.
+                table.set_cell_edge_full(r, c, edge, &line).at(&bp)?;
             }
             Ok(())
         })
@@ -904,6 +924,8 @@ fn apply_slide_number(slide: &mut SlideMut<'_>, sn: &SlideNumber, path: &str) ->
 }
 
 fn format_number(mut shape: ShapeMut<'_>, sn: &SlideNumber, path: &str) -> Result<()> {
+    // PptxGenJS v4.0.1 src/gen-xml.ts:713 writes `prstGeom rect` on every slide number.
+    shape.set_preset(ooxml_schema::dml::ShapeTypeValues::Rectangle).at(path)?;
     let mut body = shape.text_body_mut().at(path)?;
     if let Some(anchor) = sn.body.anchor {
         body.set_anchor(Some(anchor.0)).at(&format!("{path}/body/anchor"))?;
@@ -930,6 +952,8 @@ fn format_number(mut shape: ShapeMut<'_>, sn: &SlideNumber, path: &str) -> Resul
             ..RunFormat::default()
         }).at(&format!("{path}/run"))?;
     }
+    // PptxGenJS v4.0.1 src/gen-xml.ts:747 closes the number's paragraph with `<a:endParaRPr lang="en-US"/>`.
+    para.end_format(&RunFormat { lang: Some(Set("en-US".into())), ..RunFormat::default() }).at(path)?;
     Ok(())
 }
 
