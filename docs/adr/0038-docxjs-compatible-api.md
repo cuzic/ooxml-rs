@@ -1390,8 +1390,11 @@ contracts `Document.load` (the twelve options of § 4) and `Document.load.styles
   style of the wrong type, is `STYLE_AMBIGUOUS`; any other id resolves by id and is left to Rust when the base lacks it
   (`UnknownStyle` at the paragraph). A built-in the base lacks (absent or latent only) is added with upstream's definition
   (`builtins`), `basedOn`/`next`/`link` resolved by name in the base and omitted when they do not resolve; under a fresh id
-  (`Heading11`) when upstream's id is taken by a style of another name, and the references follow. A definition error in such a style would be reported at `styles.default.<id>`, a path a load caller cannot set;
-  upstream's own definitions are valid, so it cannot occur today (#981 n4, documented rather than re-pathed). The caller's
+  (`Heading11`) when upstream's id is taken by a style of another name, and the references follow. A definition error in such a style is reported at `styles.default.<id>`, a path a load caller cannot set.
+  Upstream's own definitions are valid, but a base can still cause one: for example, two base styles whose names differ only
+  in case (a paragraph "Normal" and a character "normal") make `basedOn` ambiguous, giving `STYLE_AMBIGUOUS` at
+  `Document.load.styles.default.Heading1.basedOn`. It is a refusal, so nothing is written (#981 n4, #1019 m1:
+  documented, not re-pathed). The caller's
   `paragraphStyles`/`characterStyles` are added (`w:customStyle`); a style whose id or name (ignoring case) the base has is
   `STYLE_EXISTS` (JS and, as a second line, Rust); `basedOn`/`next`/`link` resolve the same way and an unresolved one is
   `UNKNOWN_STYLE`; a caller style with an upstream built-in id stands for that id. The hyperlink, note-reference and TOC
