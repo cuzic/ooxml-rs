@@ -239,6 +239,9 @@ test('an expected refusal passes only with its code, option and Rust code', () =
   assert.match(expectedRefusal(shadow, [at('INVALID_VALUE', 'shadow'), at('INVALID_VALUE', 'shadow')]), /expected refusal/);
   assert.match(expectedRefusal(shadow, [at('INVALID_VALUE', 'shadow', { phase: 'exception' })]), /expected refusal/);
   assert.equal(expectedRefusal({ code: 'NOT_FOUND' }, [at('NOT_FOUND', undefined)]), null);
+  // m5 of PR #975: the refused call left nothing on ours' slide.
+  assert.equal(expectedRefusal(shadow, [at('INVALID_VALUE', 'shadow')], undefined, []), null);
+  assert.match(expectedRefusal(shadow, [at('INVALID_VALUE', 'shadow')], undefined, ['a shape', 'notes']), /ours' slide has a shape, notes/);
   // At write: the build's refusal with its Rust code.
   const write = { code: 'BUILD', at: 'write', rust: 'LinkSlideNotFound' };
   assert.equal(expectedRefusal(write, [], { phase: 'write', code: 'BUILD', rust: 'LinkSlideNotFound' }), null);

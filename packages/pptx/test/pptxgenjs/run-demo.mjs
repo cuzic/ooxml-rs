@@ -257,6 +257,19 @@ function wrapPres(pres) {
 
 // ----------------------------------------------------------------- run
 
+// What a written one-slide deck holds beyond an empty slide: shapes, a
+// background, the hidden flag, notes (a deck without slides holds nothing).
+async function leftover(bytes) {
+  const { default: JSZip } = await import('jszip');
+  const zip = await JSZip.loadAsync(bytes);
+  const slide = await zip.file('ppt/slides/slide1.xml')?.async('string');
+  if (slide === undefined) return [];
+  const rels = await zip.file('ppt/slides/_rels/slide1.xml.rels')?.async('string') ?? '';
+  return [
+    [/<p:(sp|pic|graphicFrame|cxnSp|grpSp)[ >]/, 'a shape'], [/<p:bg[ >]/, 'a background'], [/<p:sld [^>]*show="0"/, 'the hidden flag'],
+  ].filter(([pattern]) => pattern.test(slide)).map(([, what]) => what).concat(/notesSlide/.test(rels) ? ['notes'] : []);
+}
+
 // Setup per § "Running a demo": the docProps assignments and layout of
 // demos.mjs:31-69 (`execGenSlidesFuncs`), then createMasterSlides for M2+ modules.
 function setup(pres) {
@@ -298,7 +311,9 @@ if (deck) {
     record.case = about;
     if (isolated) {
       phase = 'write';
-      await instance.write({ outputType: 'nodebuffer' }).catch(error => { record.write = refusal(error); });
+      const bytes = await instance.write({ outputType: 'nodebuffer' }).catch(error => { record.write = refusal(error); });
+      // A refusal records nothing: ours' slide carries no trace of the refused call (m5 of PR #975).
+      if (bytes && lib === 'ours') record.leftover = await leftover(bytes);
       phase = 'demo';
       record.index = null;
       slideCount = mainCount;

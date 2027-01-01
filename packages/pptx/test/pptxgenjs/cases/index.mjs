@@ -99,12 +99,12 @@ const style = {
 // src/gen-xml.ts:870-935
 const paragraph = {
   bullet: [[true, false, {}, { type: 'number' }, { code: '25BA' }, { characterCode: '2605' }, { indent: 10 }], [['yes', INVALID], [{ type: 'letter' }, INVALID], [{ code: '25BA', characterCode: '2605' }, INVALID]]],
-  // spcPts in 1/100 pt, 1..158400.
-  paraSpaceBefore: [[0, 0.01, 6, 1584, '6'], [[0.004, INVALID], [1584.01, INVALID], [-1, INVALID]]],
-  paraSpaceAfter: [[0, 0.01, 6, 1584, '6'], [[0.004, INVALID], [1584.01, INVALID], [-1, INVALID]]],
-  lineSpacing: [[0, 0.01, 18, 1584, '18'], [[0.004, INVALID], [1584.01, INVALID], [-1, INVALID]]],
-  // spcPct in 1/1000 %, 1..13200000.
-  lineSpacingMultiple: [[0, 0.00001, 0.5, 1, 1.5, 132], [[0.000001, INVALID], [132.00001, INVALID], [-0.5, INVALID]]],
+  // spcPts in 1/100 pt, 0..158400; 0 is omitted, a nonzero value rounding to 0 writes val="0".
+  paraSpaceBefore: [[0, 0.004, 0.01, 6, 1584, '6'], [[1584.01, INVALID], [-1, INVALID]]],
+  paraSpaceAfter: [[0, 0.004, 0.01, 6, 1584, '6'], [[1584.01, INVALID], [-1, INVALID]]],
+  lineSpacing: [[0, 0.004, 0.01, 18, 1584, '18'], [[1584.01, INVALID], [-1, INVALID]]],
+  // spcPct in 1/1000 %, 0..13200000.
+  lineSpacingMultiple: [[0, 0.000001, 0.00001, 0.5, 1, 1.5, 132], [[132.00001, INVALID], [-0.5, INVALID]]],
   tabStops: [[[], [{}], [{ position: 0 }], [{ position: 2, alignment: 'r' }], Array.from({ length: 32 }, (_, k) => ({ position: k + 1 }))],
     [[Array.from({ length: 33 }, (_, k) => ({ position: k + 1 })), INVALID], ['x', INVALID], [[1], INVALID]]],
   indentLevel: [[0, 1, 8, '2'], [[9, INVALID], [-1, INVALID], [1.5, INVALID], ['', INVALID]]],
@@ -265,12 +265,13 @@ add('tableBorder', 'pt', [[0, 0.5, 1, '1', 'x', 1584], [[-1, INVALID], [1584.01,
 add('tableBorder', 'color', [['FF0000', 'accent1', '#00ff00'], [['bogus', INVALID]]], border('color'), { perSlide: true, deck: 'case_slide.addTable', path: 'rows[0][0].options.border[0].color' });
 
 // Slide-wide options: one slide per value.
-const slideProp = key => (s, v) => { s[key] = v; s.addText(label(key, v), box(0)); };
+// A refused value adds no label, so the refused case's slide stays empty (m5 of PR #975).
+const slideProp = key => (s, v, i, pres, refused) => { s[key] = v; if (!refused) s.addText(label(key, v), box(0)); };
 add('slide.background', 'color', [['FF0000', '#00ff00', 'accent1', 'bg2'], [['bogus', INVALID], [1, INVALID]]], (s, v) => { s.background = { color: v }; }, { perSlide: true, path: 'color' });
 add('slide.background', 'transparency', [[0, 0.5, 50, 100], [[-1, INVALID], [101, INVALID]]], (s, v) => { s.background = { color: 'FF0000', transparency: v }; }, { perSlide: true });
 add('slide.background', 'data', [[PNG, dataOf('ccLogo', 'image/jpeg')], [['nobase64', INVALID], [dataOf('wikimedia_svg', 'image/svg+xml'), UNSUPPORTED]]], (s, v) => { s.background = { data: v }; }, { perSlide: true });
 add('slide.background', 'path', [[image('peace4'), image('starlabsBkgd'), image('ccCopyRemix')], [['http://example.com/a.png', INVALID], [image('wikimedia_svg'), UNSUPPORTED]]], (s, v) => { s.background = { path: v }; }, { perSlide: true });
-const number = key => (s, v) => { s.slideNumber = { x: 0.5, y: 6.8, [key]: v }; s.addText(label(key, v), box(0)); };
+const number = key => (s, v, i, pres, refused) => { s.slideNumber = { x: 0.5, y: 6.8, [key]: v }; if (!refused) s.addText(label(key, v), box(0)); };
 add('slide.slideNumber', 'x', [[0, 0.5, 99.99, 100, '50%'], [['abc', INVALID]]], (s, v) => { s.slideNumber = { x: v, y: 6.8 }; }, { perSlide: true });
 add('slide.slideNumber', 'y', [[0, 0.5, 99.99, 100, '50%'], [['abc', INVALID]]], (s, v) => { s.slideNumber = { x: 0.5, y: v }; }, { perSlide: true });
 add('slide.slideNumber', 'w', [[0, '', 0.5, 2, '10%'], [[-1, INVALID]]], number('w'), { perSlide: true });
@@ -316,7 +317,7 @@ function generated() {
     for (const [value, code, at = path] of refused) {
       cases.push({
         name: `${title} = ${show(value)}`, option, expect: { code, ...(at === null ? {} : { option: at }) },
-        run: pres => make(pres.addSlide(), value, 0, pres),
+        run: pres => make(pres.addSlide(), value, 0, pres, true),
       });
     }
   }
@@ -495,6 +496,13 @@ const handWritten = {
     } },
     { name: 'addText with shape line and a line', option: 'slide.addText.shape', run: pres => pres.addSlide().addText('line', {
       x: 1, y: 1, w: 4, h: 0, shape: 'line', line: { width: 2, color: 'FF0000', dashType: 'dash', endArrowType: 'triangle' } }) },
+    // src/gen-xml.ts:1065,1211-1222: empty text writes no run, also with a top-level link (m2 of PR #975).
+    { name: 'top-level hyperlink on empty, zero and blank-line text', option: 'slide.addText.hyperlink', run: pres => {
+      const s = pres.addSlide();
+      s.addText('', { ...box(0), hyperlink: { url: 'https://example.com/empty' } });
+      s.addText(0, { ...box(1), hyperlink: { url: 'https://example.com/zero' } });
+      s.addText('a\n\nb', { ...box(2), h: 2, hyperlink: { slide: 1 } });
+    } },
     { name: 'percent coordinates on every side', option: 'slide.addText.x', run: pres => pres.addSlide().addText('percent', { x: '10%', y: '20%', w: '50%', h: '30%', fill: 'DDDDDD' }) },
     { name: 'heading table as in the demos with an image background', option: 'slide.addTable', run: pres => {
       const s = pres.addSlide();

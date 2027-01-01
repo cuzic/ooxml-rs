@@ -156,12 +156,14 @@ export function upstreamHandling(slide, write) {
 
 // A case that expects a refusal passes when ours refused exactly its one call
 // (or, `at: 'write'`, the deck's build) with the expected code, option and Rust code.
-export function expectedRefusal(expect, refusals, write) {
+export function expectedRefusal(expect, refusals, write, leftover = []) {
   const got = expect.at === 'write' ? write : refusals.length === 1 ? refusals[0] : null;
   const matches = got && got.phase !== 'exception' && got.code === expect.code
     // The refusal names the option under test or a field inside it (`shadow` covers `shadow.type`).
     && (expect.option === undefined || [expect.option, expect.option + '.', expect.option + '['].some(o => o === got.option || (o !== expect.option && got.option?.startsWith(o))))
     && (expect.rust === undefined || got.rust === expect.rust);
+  // The refused call recorded nothing: ours' slide holds nothing the case added (m5 of PR #975).
+  if (matches && expect.at !== 'write' && leftover.length) return `refused as expected, but ours' slide has ${leftover.join(', ')}`;
   if (matches) return null;
   const want = refusalText({ code: expect.code, option: expect.option, rust: expect.rust });
   const actual = expect.at === 'write' ? (write ? refusalText(write) : 'no write refusal')
@@ -197,7 +199,7 @@ function scoreModule(name, records, dumps) {
     if (phase('demo')) return fail('presentation call refused: ' + refusalText(phase('demo')));
     if (phase('exception')) return fail('demo threw: ' + refusalText(phase('exception')));
     if (about?.expect) {
-      const wrong = expectedRefusal(about.expect, refusals, oursById.get(origin)?.write ?? ours.write);
+      const wrong = expectedRefusal(about.expect, refusals, oursById.get(origin)?.write ?? ours.write, oursById.get(origin)?.leftover);
       return wrong ? fail(wrong) : { ...slide, pass: true };
     }
     if (refusals.length) return fail('refused: ' + refusalText(refusals[0]));
@@ -257,6 +259,7 @@ function render(all, declared) {
   const m1 = slides.filter(s => s.milestone === 'M1');
   const m1Cases = cases.filter(s => s.milestone === 'M1');
   const expected = m1Cases.filter(s => s.expect);
+  const compared = m1Cases.filter(s => !s.expect);
   const upstreamSays = prefix => expected.filter(s => s.upstream.startsWith(prefix)).length;
   const lines = [
     '# PptxGenJS 4.0.1 compatibility scoreboard (ADR-0037)',
@@ -270,7 +273,8 @@ function render(all, declared) {
     '',
     `M1: ${m1.filter(s => s.pass).length} of ${m1.length} M1 slides pass. All slides: ${slides.filter(s => s.pass).length} of ${slides.length} pass.`,
     '',
-    `Cases: ${m1Cases.filter(s => s.pass).length} of ${m1Cases.length} M1 cases pass (${cases.length} cases in all; § "Our own cases").`,
+    // Compared cases and expected refusals apart: a refusal passing says nothing about output (m1 of PR #975).
+    `Cases compared with upstream: ${compared.filter(s => s.pass).length} of ${compared.length} M1 cases pass. Cases where ours refuses the call: ${expected.filter(s => s.pass).length} of ${expected.length} refused as expected (upstream accepts ${upstreamSays('accepts')} of them silently). ${cases.length} cases in all; § "Our own cases".`,
     '',
     '## Per module',
     '',
@@ -401,7 +405,8 @@ async function main() {
     const demo = slides.filter(s => MODULES.includes(s.module));
     const m1 = demo.filter(s => s.milestone === 'M1');
     const m1Cases = slides.filter(s => !MODULES.includes(s.module) && s.milestone === 'M1');
-    console.log(`M1 ${m1.filter(s => s.pass).length}/${m1.length}, all ${demo.filter(s => s.pass).length}/${demo.length}, cases ${m1Cases.filter(s => s.pass).length}/${m1Cases.length}`);
+    const share = list => `${list.filter(s => s.pass).length}/${list.length}`;
+    console.log(`M1 ${share(m1)}, all ${share(demo)}, cases compared ${share(m1Cases.filter(s => !s.expect))}, refused ${share(m1Cases.filter(s => s.expect))}`);
   } finally {
     if (!keep) rmSync(work, { recursive: true, force: true });
   }

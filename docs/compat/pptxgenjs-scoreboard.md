@@ -9,7 +9,7 @@ refused nothing and the dumps are equal. A slide is M1 when every API and option
 
 M1: 10 of 10 M1 slides pass. All slides: 10 of 81 pass.
 
-Cases: 818 of 834 M1 cases pass (840 cases in all; § "Our own cases").
+Cases compared with upstream: 336 of 352 M1 cases pass. Cases where ours refuses the call: 475 of 475 refused as expected (upstream accepts 382 of them silently). 833 cases in all; § "Our own cases".
 
 ## Per module
 
@@ -125,16 +125,16 @@ do not. Each deck runs like a demo module, with the M1 setup. A case that expect
 that one call with the expected code and option (nothing is compared); the Upstream column shows what PptxGenJS
 4.0.1 did with the same call.
 
-Expected refusals: 483 of 483 pass. Upstream accepts 389 of them silently, warns on 58, throws on 11 and fails to write 25.
+Expected refusals: 475 of 475 pass. Upstream accepts 382 of them silently, warns on 57, throws on 11 and fails to write 25.
 
 | Deck | Cases | M1 cases | Pass (M1) | Expected refusals (pass) |
 | --- | --- | --- | --- | --- |
-| `case_slide.addText` | 160 | 158 | 158 | 117 (117) |
+| `case_slide.addText` | 156 | 154 | 154 | 113 (113) |
 | `case_defect_1` | 1 | 1 | 0 | 0 (0) |
 | `case_defect_2` | 1 | 1 | 0 | 0 (0) |
 | `case_slide.addShape` | 48 | 46 | 45 | 35 (35) |
 | `case_defect_3` | 1 | 1 | 0 | 0 (0) |
-| `case_runOptions` | 96 | 96 | 96 | 71 (71) |
+| `case_runOptions` | 92 | 92 | 92 | 67 (67) |
 | `case_defect_4` | 1 | 1 | 0 | 0 (0) |
 | `case_fill` | 12 | 12 | 12 | 9 (9) |
 | `case_line` | 14 | 14 | 10 | 9 (9) |
@@ -187,7 +187,7 @@ Expected refusals: 483 of 483 pass. Upstream accepts 389 of them silently, warns
 | `case_pres_refused` | 16 | 15 | 15 | 16 (16) |
 | `case_pres.addSection` | 13 | 13 | 13 | 7 (7) |
 | `case_defect_sections` | 1 | 1 | 0 | 0 (0) |
-| `case_combinations` | 22 | 22 | 22 | 0 (0) |
+| `case_combinations` | 23 | 23 | 23 | 0 (0) |
 
 ### Per case
 
@@ -221,21 +221,21 @@ Expected refusals: 483 of 483 pass. Upstream accepts 389 of them silently, warns
 | `case_slide.addText` | 93 | slide.addText.superscript | M1 | pass |  | accepts |
 | `case_slide.addText` | 96 | slide.addText.bullet | M1 | pass |  | accepts |
 | `case_slide.addText` | 100 | slide.addText.paraSpaceBefore | M1 | pass |  | accepts |
-| `case_slide.addText` | 104 | slide.addText.paraSpaceAfter | M1 | pass |  | accepts |
-| `case_slide.addText` | 108 | slide.addText.lineSpacing | M1 | pass |  | accepts |
-| `case_slide.addText` | 112 | slide.addText.lineSpacingMultiple | M1 | pass |  | accepts |
-| `case_slide.addText` | 116 | slide.addText.tabStops | M1 | pass |  | accepts |
-| `case_slide.addText` | 120 | slide.addText.indentLevel | M1 | pass |  | accepts |
-| `case_slide.addText` | 125 | slide.addText.valign | M1 | pass |  | accepts |
-| `case_slide.addText` | 128 | slide.addText.margin | M1 | pass |  | accepts |
-| `case_slide.addText` | 133 | slide.addText.shape | M1 | pass |  | accepts |
-| `case_slide.addText` | 138 | slide.addText.fit | M1 | pass |  | accepts |
-| `case_slide.addText` | 141 | slide.addText.wrap | M1 | pass |  | accepts |
-| `case_slide.addText` | 144 | slide.addText.isTextBox | M1 | pass |  | accepts |
-| `case_slide.addText` | 147 | slide.addText.border | M1 | pass |  | accepts |
-| `case_slide.addText` | 154 | textBorder.type | M1 | pass |  | accepts |
-| `case_slide.addText` | 156 | textBorder.color | M1 | pass |  | accepts |
-| `case_slide.addText` | 158 | textBorder.pt | M1 | pass |  | accepts |
+| `case_slide.addText` | 103 | slide.addText.paraSpaceAfter | M1 | pass |  | accepts |
+| `case_slide.addText` | 106 | slide.addText.lineSpacing | M1 | pass |  | accepts |
+| `case_slide.addText` | 109 | slide.addText.lineSpacingMultiple | M1 | pass |  | accepts |
+| `case_slide.addText` | 112 | slide.addText.tabStops | M1 | pass |  | accepts |
+| `case_slide.addText` | 116 | slide.addText.indentLevel | M1 | pass |  | accepts |
+| `case_slide.addText` | 121 | slide.addText.valign | M1 | pass |  | accepts |
+| `case_slide.addText` | 124 | slide.addText.margin | M1 | pass |  | accepts |
+| `case_slide.addText` | 129 | slide.addText.shape | M1 | pass |  | accepts |
+| `case_slide.addText` | 134 | slide.addText.fit | M1 | pass |  | accepts |
+| `case_slide.addText` | 137 | slide.addText.wrap | M1 | pass |  | accepts |
+| `case_slide.addText` | 140 | slide.addText.isTextBox | M1 | pass |  | accepts |
+| `case_slide.addText` | 143 | slide.addText.border | M1 | pass |  | accepts |
+| `case_slide.addText` | 150 | textBorder.type | M1 | pass |  | accepts |
+| `case_slide.addText` | 152 | textBorder.color | M1 | pass |  | accepts |
+| `case_slide.addText` | 154 | textBorder.pt | M1 | pass |  | accepts |
 | `case_slide.addText` | 2 | slide.addText.x = "abc" | M1 | pass | refused as expected | accepts |
 | `case_slide.addText` | 3 | slide.addText.x = true | M1 | pass | refused as expected | accepts |
 | `case_slide.addText` | 4 | slide.addText.x = 27273042316901 | M1 | pass | refused as expected | accepts |
@@ -308,51 +308,47 @@ Expected refusals: 483 of 483 pass. Upstream accepts 389 of them silently, warns
 | `case_slide.addText` | 97 | slide.addText.bullet = "yes" | M1 | pass | refused as expected | accepts |
 | `case_slide.addText` | 98 | slide.addText.bullet = {"type":"letter"} | M1 | pass | refused as expected | accepts |
 | `case_slide.addText` | 99 | slide.addText.bullet = {"code":"25BA","characterCode":"2605"} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 101 | slide.addText.paraSpaceBefore = 0.004 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 102 | slide.addText.paraSpaceBefore = 1584.01 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 103 | slide.addText.paraSpaceBefore = -1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 105 | slide.addText.paraSpaceAfter = 0.004 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 106 | slide.addText.paraSpaceAfter = 1584.01 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 107 | slide.addText.paraSpaceAfter = -1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 109 | slide.addText.lineSpacing = 0.004 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 110 | slide.addText.lineSpacing = 1584.01 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 111 | slide.addText.lineSpacing = -1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 113 | slide.addText.lineSpacingMultiple = 0.000001 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 114 | slide.addText.lineSpacingMultiple = 132.00001 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 115 | slide.addText.lineSpacingMultiple = -0.5 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 117 | slide.addText.tabStops = [{"position":1},{"position":2},{"position":3},{"position":4} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 118 | slide.addText.tabStops = "x" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 119 | slide.addText.tabStops = [1] | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 121 | slide.addText.indentLevel = 9 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 122 | slide.addText.indentLevel = -1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 123 | slide.addText.indentLevel = 1.5 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 124 | slide.addText.indentLevel = "" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 126 | slide.addText.valign = "center" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 127 | slide.addText.valign = "t" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 129 | slide.addText.margin = -1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 130 | slide.addText.margin = 169094 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 131 | slide.addText.margin = [1,2,3,4,5] | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 132 | slide.addText.margin = "5" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 134 | slide.addText.shape = "custGeom" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 135 | slide.addText.shape = "folderCorner" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 136 | slide.addText.shape = "bogus" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 137 | slide.addText.shape = "RECTANGLE" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 139 | slide.addText.fit = "auto" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 140 | slide.addText.fit = true | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 142 | slide.addText.wrap = "yes" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 143 | slide.addText.wrap = 1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 145 | slide.addText.isTextBox = "yes" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 146 | slide.addText.isTextBox = 1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 148 | slide.addText.border = "solid" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 149 | slide.addText.border = {"width":1} | — | pass | refused as expected | accepts |
-| `case_slide.addText` | 150 | slide.addText.placeholder = "body" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 151 | slide.addText.placeholder = {"type":"body"} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 152 | slide.addText.placeholder = {"type":"sldNum"} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 153 | slide.addText.placeholder = {"idx":99} | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 155 | textBorder.type = "double" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 157 | textBorder.color = "bogus" | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 159 | textBorder.pt = -1 | M1 | pass | refused as expected | accepts |
-| `case_slide.addText` | 160 | textBorder.pt = "x" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 101 | slide.addText.paraSpaceBefore = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 102 | slide.addText.paraSpaceBefore = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 104 | slide.addText.paraSpaceAfter = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 105 | slide.addText.paraSpaceAfter = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 107 | slide.addText.lineSpacing = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 108 | slide.addText.lineSpacing = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 110 | slide.addText.lineSpacingMultiple = 132.00001 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 111 | slide.addText.lineSpacingMultiple = -0.5 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 113 | slide.addText.tabStops = [{"position":1},{"position":2},{"position":3},{"position":4} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 114 | slide.addText.tabStops = "x" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 115 | slide.addText.tabStops = [1] | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 117 | slide.addText.indentLevel = 9 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 118 | slide.addText.indentLevel = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 119 | slide.addText.indentLevel = 1.5 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 120 | slide.addText.indentLevel = "" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 122 | slide.addText.valign = "center" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 123 | slide.addText.valign = "t" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 125 | slide.addText.margin = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 126 | slide.addText.margin = 169094 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 127 | slide.addText.margin = [1,2,3,4,5] | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 128 | slide.addText.margin = "5" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 130 | slide.addText.shape = "custGeom" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 131 | slide.addText.shape = "folderCorner" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 132 | slide.addText.shape = "bogus" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 133 | slide.addText.shape = "RECTANGLE" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 135 | slide.addText.fit = "auto" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 136 | slide.addText.fit = true | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 138 | slide.addText.wrap = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 139 | slide.addText.wrap = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 141 | slide.addText.isTextBox = "yes" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 142 | slide.addText.isTextBox = 1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 144 | slide.addText.border = "solid" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 145 | slide.addText.border = {"width":1} | — | pass | refused as expected | accepts |
+| `case_slide.addText` | 146 | slide.addText.placeholder = "body" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 147 | slide.addText.placeholder = {"type":"body"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 148 | slide.addText.placeholder = {"type":"sldNum"} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 149 | slide.addText.placeholder = {"idx":99} | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 151 | textBorder.type = "double" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 153 | textBorder.color = "bogus" | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 155 | textBorder.pt = -1 | M1 | pass | refused as expected | accepts |
+| `case_slide.addText` | 156 | textBorder.pt = "x" | M1 | pass | refused as expected | accepts |
 | `case_defect_1` | 1 | slide.addText.objectName = "<&>\"" | M1 | fail | upstream defect, no golden dump: addText escapes objectName twice, the name reads "&lt;&amp;…" (src/gen-objects.ts:1030-1032, src/gen-xml.ts:412) (1 fields) | accepts |
 | `case_defect_2` | 1 | slide.addText.shadow = {"type":"inner"} | M1 | fail | upstream defect, no golden dump: a:innerShdw closed with </a:outerShdw>, malformed XML (src/gen-xml.ts:528, 531) | accepts |
 | `case_slide.addShape` | 1 | slide.addShape.x | M1 | pass |  | accepts |
@@ -419,16 +415,16 @@ Expected refusals: 483 of 483 pass. Upstream accepts 389 of them silently, warns
 | `case_runOptions` | 44 | runOptions.superscript | M1 | pass |  | accepts |
 | `case_runOptions` | 47 | runOptions.bullet | M1 | pass |  | accepts |
 | `case_runOptions` | 51 | runOptions.paraSpaceBefore | M1 | pass |  | accepts |
-| `case_runOptions` | 55 | runOptions.paraSpaceAfter | M1 | pass |  | accepts |
-| `case_runOptions` | 59 | runOptions.lineSpacing | M1 | pass |  | accepts |
-| `case_runOptions` | 63 | runOptions.lineSpacingMultiple | M1 | pass |  | accepts |
-| `case_runOptions` | 67 | runOptions.tabStops | M1 | pass |  | accepts |
-| `case_runOptions` | 71 | runOptions.indentLevel | M1 | pass |  | accepts |
-| `case_runOptions` | 76 | runOptions.breakLine | M1 | pass |  | accepts |
-| `case_runOptions` | 79 | runOptions.softBreakBefore | M1 | pass |  | accepts |
-| `case_runOptions` | 82 | runOptions.hyperlink | M1 | pass |  | accepts |
-| `case_runOptions` | 88 | run.text | M1 | pass |  | accepts |
-| `case_runOptions` | 94 | run.options | M1 | pass |  | accepts |
+| `case_runOptions` | 54 | runOptions.paraSpaceAfter | M1 | pass |  | accepts |
+| `case_runOptions` | 57 | runOptions.lineSpacing | M1 | pass |  | accepts |
+| `case_runOptions` | 60 | runOptions.lineSpacingMultiple | M1 | pass |  | accepts |
+| `case_runOptions` | 63 | runOptions.tabStops | M1 | pass |  | accepts |
+| `case_runOptions` | 67 | runOptions.indentLevel | M1 | pass |  | accepts |
+| `case_runOptions` | 72 | runOptions.breakLine | M1 | pass |  | accepts |
+| `case_runOptions` | 75 | runOptions.softBreakBefore | M1 | pass |  | accepts |
+| `case_runOptions` | 78 | runOptions.hyperlink | M1 | pass |  | accepts |
+| `case_runOptions` | 84 | run.text | M1 | pass |  | accepts |
+| `case_runOptions` | 90 | run.options | M1 | pass |  | accepts |
 | `case_runOptions` | 2 | runOptions.fontSize = 0.99 | M1 | pass | refused as expected | accepts |
 | `case_runOptions` | 3 | runOptions.fontSize = 4000.01 | M1 | pass | refused as expected | accepts |
 | `case_runOptions` | 4 | runOptions.fontSize = -12 | M1 | pass | refused as expected | accepts |
@@ -465,41 +461,37 @@ Expected refusals: 483 of 483 pass. Upstream accepts 389 of them silently, warns
 | `case_runOptions` | 48 | runOptions.bullet = "yes" | M1 | pass | refused as expected | accepts |
 | `case_runOptions` | 49 | runOptions.bullet = {"type":"letter"} | M1 | pass | refused as expected | accepts |
 | `case_runOptions` | 50 | runOptions.bullet = {"code":"25BA","characterCode":"2605"} | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 52 | runOptions.paraSpaceBefore = 0.004 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 53 | runOptions.paraSpaceBefore = 1584.01 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 54 | runOptions.paraSpaceBefore = -1 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 56 | runOptions.paraSpaceAfter = 0.004 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 57 | runOptions.paraSpaceAfter = 1584.01 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 58 | runOptions.paraSpaceAfter = -1 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 60 | runOptions.lineSpacing = 0.004 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 61 | runOptions.lineSpacing = 1584.01 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 62 | runOptions.lineSpacing = -1 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 64 | runOptions.lineSpacingMultiple = 0.000001 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 65 | runOptions.lineSpacingMultiple = 132.00001 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 66 | runOptions.lineSpacingMultiple = -0.5 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 68 | runOptions.tabStops = [{"position":1},{"position":2},{"position":3},{"position":4} | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 69 | runOptions.tabStops = "x" | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 70 | runOptions.tabStops = [1] | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 72 | runOptions.indentLevel = 9 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 73 | runOptions.indentLevel = -1 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 74 | runOptions.indentLevel = 1.5 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 75 | runOptions.indentLevel = "" | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 77 | runOptions.breakLine = "yes" | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 78 | runOptions.breakLine = 1 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 80 | runOptions.softBreakBefore = "yes" | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 81 | runOptions.softBreakBefore = 1 | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 83 | runOptions.hyperlink = {"url":""} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
-| `case_runOptions` | 84 | runOptions.hyperlink = {"url":"https://example.com/","slide":1} | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 85 | runOptions.hyperlink = {"slide":0} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
-| `case_runOptions` | 86 | runOptions.hyperlink = {"tooltip":"t"} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
-| `case_runOptions` | 87 | runOptions.hyperlink = "https://example.com/" | M1 | pass | refused as expected | write throws: ERROR: text `hyperlink` option should be an object. Ex: `hyperlink:{url:'https://github.com'}`  |
-| `case_runOptions` | 89 | run.text = "trailing\n" | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 90 | run.text = "a\nb\r\n" | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 91 | run.text = null | M1 | pass | refused as expected | accepts |
-| `case_runOptions` | 92 | run.text = {} | M1 | pass | refused as expected | write throws: itext.text.includes is not a function |
-| `case_runOptions` | 93 | run.text = true | M1 | pass | refused as expected | write throws: itext.text.includes is not a function |
-| `case_runOptions` | 95 | run.options = "x" | M1 | pass | refused as expected | throws: Cannot create property 'color' on string 'x' |
-| `case_runOptions` | 96 | run.options = [] | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 52 | runOptions.paraSpaceBefore = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 53 | runOptions.paraSpaceBefore = -1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 55 | runOptions.paraSpaceAfter = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 56 | runOptions.paraSpaceAfter = -1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 58 | runOptions.lineSpacing = 1584.01 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 59 | runOptions.lineSpacing = -1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 61 | runOptions.lineSpacingMultiple = 132.00001 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 62 | runOptions.lineSpacingMultiple = -0.5 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 64 | runOptions.tabStops = [{"position":1},{"position":2},{"position":3},{"position":4} | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 65 | runOptions.tabStops = "x" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 66 | runOptions.tabStops = [1] | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 68 | runOptions.indentLevel = 9 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 69 | runOptions.indentLevel = -1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 70 | runOptions.indentLevel = 1.5 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 71 | runOptions.indentLevel = "" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 73 | runOptions.breakLine = "yes" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 74 | runOptions.breakLine = 1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 76 | runOptions.softBreakBefore = "yes" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 77 | runOptions.softBreakBefore = 1 | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 79 | runOptions.hyperlink = {"url":""} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
+| `case_runOptions` | 80 | runOptions.hyperlink = {"url":"https://example.com/","slide":1} | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 81 | runOptions.hyperlink = {"slide":0} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
+| `case_runOptions` | 82 | runOptions.hyperlink = {"tooltip":"t"} | M1 | pass | refused as expected | write throws: ERROR: 'hyperlink requires either `url` or `slide`' |
+| `case_runOptions` | 83 | runOptions.hyperlink = "https://example.com/" | M1 | pass | refused as expected | write throws: ERROR: text `hyperlink` option should be an object. Ex: `hyperlink:{url:'https://github.com'}`  |
+| `case_runOptions` | 85 | run.text = "trailing\n" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 86 | run.text = "a\nb\r\n" | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 87 | run.text = null | M1 | pass | refused as expected | accepts |
+| `case_runOptions` | 88 | run.text = {} | M1 | pass | refused as expected | write throws: itext.text.includes is not a function |
+| `case_runOptions` | 89 | run.text = true | M1 | pass | refused as expected | write throws: itext.text.includes is not a function |
+| `case_runOptions` | 91 | run.options = "x" | M1 | pass | refused as expected | throws: Cannot create property 'color' on string 'x' |
+| `case_runOptions` | 92 | run.options = [] | M1 | pass | refused as expected | accepts |
 | `case_defect_4` | 1 | slide.addText.shape = "line" | M1 | fail | reference failed: ERROR at Cannot read properties of undefined (reading 'type') | throws: Cannot read properties of undefined (reading 'type') |
 | `case_fill` | 1 | fill.color (slide.addShape) | M1 | pass |  | accepts |
 | `case_fill` | 5 | fill.color (slide.addText) | M1 | pass |  | accepts |
@@ -948,7 +940,7 @@ Expected refusals: 483 of 483 pass. Upstream accepts 389 of them silently, warns
 | `case_slide` | 4 | slide.hidden = 1 | M1 | pass | refused as expected | accepts |
 | `case_slide` | 8 | slide.bkgd = "bogus" | M1 | pass | refused as expected | warns: "bogus" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeCo |
 | `case_slide` | 9 | slide.bkgd = {"color":"FF0000"} | — | pass | refused as expected | accepts |
-| `case_slide` | 13 | slide.color = "bogus" | M1 | pass | refused as expected | warns: "bogus" is not a valid scheme color or hex RGB! "000000" used instead. Only provide 6-digit RGB or 'pptx.SchemeCo |
+| `case_slide` | 13 | slide.color = "bogus" | M1 | pass | refused as expected | accepts |
 | `case_slide` | 18 | slide.addNotes = 1 | M1 | pass | refused as expected | accepts |
 | `case_pres.title_1` | 1 | pres.title = "" | M1 | pass |  | accepts |
 | `case_pres.title_2` | 1 | pres.title = "<&>\"' ü" | M1 | pass |  | accepts |
@@ -1031,8 +1023,9 @@ Expected refusals: 483 of 483 pass. Upstream accepts 389 of them silently, warns
 | `case_combinations` | 18 | run formatting together | M1 | pass |  | accepts |
 | `case_combinations` | 19 | hidden slide with notes and a slide number | M1 | pass |  | accepts |
 | `case_combinations` | 20 | addText with shape line and a line | M1 | pass |  | accepts |
-| `case_combinations` | 21 | percent coordinates on every side | M1 | pass |  | accepts |
-| `case_combinations` | 22 | heading table as in the demos with an image background | M1 | pass |  | accepts |
+| `case_combinations` | 21 | top-level hyperlink on empty, zero and blank-line text | M1 | pass |  | accepts |
+| `case_combinations` | 22 | percent coordinates on every side | M1 | pass |  | accepts |
+| `case_combinations` | 23 | heading table as in the demos with an image background | M1 | pass |  | accepts |
 
 ### Differences of failing M1 cases
 

@@ -1982,6 +1982,8 @@ v4.0.1 (`src/…`, tag v4.0.1).
   | `action=""` on a run's URL link; ours writes none | known `run-link-empty-action` (only `""` against absent) | `src/gen-xml.ts:1008` |
   | a top-level `hyperlink` on `addText` with string or number text also links and underlines the run | fixed: the run takes the shape's link and `u="sng"` unless it has its own underline; array items still do not (upstream writes `rIdundefined`). Supersedes the known difference of M1 unit 9 | `src/slide.ts:242`, `src/gen-xml.ts:975-977, 1003-1012` |
   | text ending in a newline: upstream writes its line breaks inside one `a:t`; ours' build refused it (`line break in run`), failing the whole deck | refused at the call (`INVALID_VALUE` at `text[N].text`, nothing recorded) | `src/gen-xml.ts:1214-1222` |
+  | empty-string or `0` text (and blank lines) with a top-level `hyperlink`: upstream writes no run; ours wrote an empty linked run | fixed: only a run's own link keeps an empty run (review m2) | `src/gen-xml.ts:1065, 1211-1222` |
+  | a nonzero spacing that rounds to 0 (`paraSpaceBefore: 0.004`, `lineSpacingMultiple: 0.000001`): upstream writes `val="0"`; ours refused it | fixed: written as `val="0"`; exactly 0 is still omitted (review m3) | `src/gen-xml.ts:860-868` |
   | `prstDash solid` on a shape line without `dashType` | left to #973 (its scope); the cases fail until it lands | `src/gen-xml.ts:511` |
 
   Upstream defects, left failing without a golden dump: `a:innerShdw` closed with `</a:outerShdw>` on
@@ -1991,6 +1993,9 @@ v4.0.1 (`src/…`, tag v4.0.1).
   (`src/gen-xml.ts:1498`); a slide added before the first section left outside every section
   (`src/pptxgen.ts:693-710`); addText with `shape: 'line'` and no `line` throwing a TypeError
   (`src/gen-objects.ts:1035-1045`).
-- **Result** (2027-01-01): M1 demo slides 10 of 10; M1 cases 818 of 834 (840 cases in all, 483 expected
-  refusals, all passing; upstream accepts 389 of those silently, warns on 58, throws on 11 and fails to
-  write 25). The 16 failing cases are the five `prstDash` cases and the eleven upstream defects above.
+- **Result** (2027-01-01, after review round 1): M1 demo slides 10 of 10. The scoreboard reports the
+  cases compared with upstream apart from the expected refusals (review m1): compared M1 cases 336 of 352;
+  expected refusals 475 of 475 (833 cases in all). Upstream accepts 382 of the refusals silently, warns on
+  57, throws on 11 and fails to write 25. An expected refusal passes only when ours' slide for that case
+  holds no shape, background, hidden flag or notes (review m5). The 16 failing cases are the five
+  `prstDash` cases and the eleven upstream defects above.

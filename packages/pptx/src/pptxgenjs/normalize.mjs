@@ -857,13 +857,14 @@ export function tableObject(rows, input, size, trace) {
 const schemes = 'alphaLcParenBoth alphaUcParenBoth alphaLcParenR alphaUcParenR alphaLcPeriod alphaUcPeriod arabicParenBoth arabicParenR arabicPeriod arabicPlain romanLcParenBoth romanUcParenBoth romanLcParenR romanUcParenR romanLcPeriod romanUcPeriod circleNumDbPlain circleNumWdBlackPlain circleNumWdWhitePlain arabicDbPeriod arabicDbPlain ea1ChsPeriod ea1ChsPlain ea1ChtPeriod ea1ChtPlain ea1JpnChsDbPeriod ea1JpnKorPlain ea1JpnKorPeriod arabic1Minus arabic2Minus hebrew2Minus thaiAlphaPeriod thaiAlphaParenR thaiAlphaParenBoth thaiNumPeriod thaiNumParenR thaiNumParenBoth hindiAlphaPeriod hindiNumPeriod hindiNumParenR hindiAlpha1Period'.split(' ');
 
 // src/gen-xml.ts:865-866,877-882; src/gen-objects.ts:1063. Zero is omitted
-// like upstream; other values that round to zero are refused.
+// like upstream; other values that round to zero write val="0" like upstream.
 function spacingPoints(value, key) {
   if (value === undefined) return undefined;
   const n = typeof value === 'string' ? Number(value) : value;
   if (n === 0) return undefined;
-  const pts = Math.round(check(Number.isFinite(n), api, key, value) * 100);
-  check(pts >= 1 && pts <= 158400, api, key, value);
+  // A nonzero value that rounds to 0 is written as val="0", as upstream does (m3 of PR #975).
+  const pts = Math.round(check(Number.isFinite(n), api, key, value) * 100) || 0;
+  check(pts >= 0 && pts <= 158400, api, key, value);
   return { points: pts };
 }
 
@@ -872,8 +873,8 @@ function spacingPercent(value, key) {
   if (value === undefined) return undefined;
   const n = typeof value === 'string' ? Number(value) : value;
   if (n === 0) return undefined;
-  const pct = Math.round(check(Number.isFinite(n), api, key, value) * 100000);
-  check(pct >= 1 && pct <= 13200000, api, key, value);
+  const pct = Math.round(check(Number.isFinite(n), api, key, value) * 100000) || 0;
+  check(pct >= 0 && pct <= 13200000, api, key, value);
   return { percent: pct };
 }
 
@@ -1210,7 +1211,9 @@ export function textObject(text, input, size, index, layout, slideInk) {
       // src/slide.ts:242, src/gen-xml.ts:1065: empty fragments are dropped.
       // A linked empty run is kept anyway so Rust validates the target
       // (LinkSlideNotFound); dropping it would discard the link (fail closed).
-      if (line || run.link !== undefined || breakBefore) paragraph.runs.push({ text: line, ...run, breakBefore });
+      // A run's own link keeps an empty run (for Rust's target check); a link inherited
+      // from the shape does not: upstream writes no run for empty text (m2 of PR #975).
+      if (line || r.hyperlink !== undefined || breakBefore) paragraph.runs.push({ text: line, ...run, breakBefore });
       if (r.breakLine || lines.length > 1) paragraph = undefined;
     }
   }
