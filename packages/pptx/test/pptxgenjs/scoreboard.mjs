@@ -74,10 +74,12 @@ export function liftListStyle(up, ours, fields) {
 
 // `empty-text-body`: upstream writes no p:txBody for a shape without text
 // (src/gen-objects.ts:676, src/gen-xml.ts:1160); ours writes a body with one
-// empty paragraph (`<a:bodyPr/><a:lstStyle/><a:p/>`). When upstream has no
-// body and ours' body is exactly that (the listed `bodyPr`, no list style, one
-// paragraph with no runs and every other field null), ours' body is dropped
-// before comparing.
+// empty paragraph (`<a:bodyPr/><a:lstStyle/><a:p/>`); so for a table cell
+// covered by a merge (src/gen-xml.ts:291-293). When upstream has no body and
+// ours' body is exactly that (the listed `bodyPr`, whose `other` is null: no
+// bodyPr attribute or child beyond the read ones; no list style, one paragraph
+// with no runs and every other field null), ours' body is dropped before
+// comparing.
 // Otherwise the shape is unchanged and every field is compared.
 export function dropEmptyTextBody(up, ours, bodyPr) {
   if (up.bodyPr !== null || up.listStyle !== null || up.paragraphs?.length !== 0) return ours;
@@ -88,11 +90,14 @@ export function dropEmptyTextBody(up, ours, bodyPr) {
   return { ...ours, bodyPr: null, paragraphs: [] };
 }
 
+// Dump values are JSON; dump.py writes object keys in a fixed order.
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
 // Differences between two dump values as `path: upstream != ours` lines.
 function diff(up, ours, path, generic, parents, out) {
   for (const rule of rulesFor(generic)) {
     if (rule.rule === 'ignore') return;
-    if (rule.rule === 'equivalent' && up === rule.upstream && ours === rule.ours) return;
+    if (rule.rule === 'equivalent' && same(up, rule.upstream) && same(ours, rule.ours)) return;
     if (rule.rule === 'ignore-when-upstream-matches' && typeof up === 'string' && new RegExp(rule.pattern).test(up)) return;
     if (rule.rule === 'ignore-when-svg' && parents[0]?.svg && parents[1]?.svg) return;
   }

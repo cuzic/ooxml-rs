@@ -9,10 +9,12 @@ section names. Per slide: layout name, hidden flag, background, section, notes
 text. Per shape in z-order: kind (sp, pic, table frame), placeholder type and
 layout placeholder name (not idx), position and size, rotation and flips,
 preset and adjustments, fill and line (type, colour, alpha, width, dash),
-shadow, body properties (anchor, insets, wrap, vert, autofit), paragraphs
+shadow, body properties (anchor, insets, wrap, vert, autofit, and every other
+attribute or child as found), paragraphs
 (alignment, level, bullet, spacing) and runs (text, size, bold, italic,
 underline, strike, baseline, colour, font, link target), table cells (text
-with runs, spans, fills, borders, margins), picture SHA-256, crop and alt text.
+with runs, spans, fills, borders, margins), picture SHA-256, crop, stretch
+fill rectangle and alt text.
 
 Where python-pptx has no accessor (alpha, shadow, bullets) the script reads
 the shape's XML with lxml. Relationship ids, slide ids and cNvPr ids of
@@ -335,7 +337,24 @@ def body_pr_of(txBody):
             "insets": {"l": opt_int(bpr.get("lIns")), "t": opt_int(bpr.get("tIns")),
                        "r": opt_int(bpr.get("rIns")), "b": opt_int(bpr.get("bIns"))},
             "wrap": bpr.get("wrap"), "vert": bpr.get("vert"),
-            "autofit": autofit}
+            "autofit": autofit,
+            "other": body_pr_other_of(bpr)}
+
+
+BODY_PR_READ_ATTRS = {"anchor", "anchorCtr", "lIns", "tIns", "rIns", "bIns", "wrap", "vert"}
+BODY_PR_READ_CHILDREN = {"noAutofit", "spAutoFit", "normAutofit"}
+
+
+def body_pr_other_of(bpr):
+    """Attributes and children of a:bodyPr that body_pr_of does not read
+    (rot, numCol, vertOverflow, a:prstTxWarp, ...; PR #971 round 1 m1):
+    attribute name -> value, child local name -> its exclusive C14N, or None."""
+    other = {k: v for k, v in sorted(bpr.attrib.items()) if k not in BODY_PR_READ_ATTRS}
+    for c in bpr:
+        if isinstance(c.tag, str) and etree.QName(c).localname not in BODY_PR_READ_CHILDREN:
+            other[etree.QName(c).localname] = etree.tostring(
+                c, method="c14n", exclusive=True, with_comments=False).decode()
+    return other or None
 
 
 def list_style_of(txBody, part):
@@ -447,6 +466,8 @@ def pic_of(shape, part, media):
     blip = one(blipFill, "./a:blip") if blipFill is not None else None
     srcRect = one(blipFill, "./a:srcRect") if blipFill is not None else None
     stretch = one(blipFill, "./a:stretch") is not None if blipFill is not None else False
+    # a:stretch/a:fillRect (PR #971 round 1 m2): absent attributes are 0.
+    fill_rect = one(blipFill, "./a:stretch/a:fillRect") if blipFill is not None else None
     alphaMod = one(blip, "./a:alphaModFix") if blip is not None else None
     embed = blip.get(f"{{{R}}}embed") if blip is not None else None
 
@@ -481,6 +502,8 @@ def pic_of(shape, part, media):
             "svg": svg,
             "crop": crop_pptx,
             "stretch": stretch,
+            "fillRect": ({k: opt_int(fill_rect.get(k)) or 0 for k in ("l", "t", "r", "b")}
+                         if fill_rect is not None else None),
             "alphaMod": opt_int(alphaMod.get("amt")) if alphaMod is not None else None,
             "altText": cnv_pr_of(el)["descr"],
             "geometry": geometry_of(spPr), "fill": fill_of(spPr, part, media),
