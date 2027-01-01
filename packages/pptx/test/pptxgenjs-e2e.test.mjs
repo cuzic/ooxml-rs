@@ -907,3 +907,19 @@ test('autoPage keeps the cell link a numeric run inherits next to an overriding 
   await assert.rejects(deck.write(), { code: 'BUILD', rustCode: 'LinkSlideNotFound' });
   assert.deepEqual(base, copy);
 });
+
+test('autoPage padding does not revive an overridden cell link on any page', async () => {
+  const { default: PizZip } = await import('pizzip');
+  const source = new PptxGenJS();
+  source.addSlide();
+  const deck = await PptxGenJS.load(await source.write('uint8array'));
+  const linked = { options: { hyperlink: { slide: 99 } } };
+  deck.addSlide().addTable([
+    [{ ...linked, text: [{ text: 42, options: { hyperlink: { slide: 1 } } }] }, 'a'],
+    [{ ...linked, text: [{ text: 'b', options: { hyperlink: { slide: 1 } } }] }, 'c\nd\ne\nf'],
+  ], { w: 2, h: 1.65, margin: 0, colW: [1, 1], autoPage: true });
+  const zip = new PizZip(await deck.write('uint8array'));
+  assert.equal(zip.file(/^ppt\/slides\/slide\d+\.xml$/).length, 3);
+  // The continuation slide holds e and f; its padded cell has no run.
+  assert.deepEqual(Array.from(zip.file('ppt/slides/slide3.xml').asText().matchAll(/<a:t>(.*?)<\/a:t>/gs), m => m[1]), ['e', 'f']);
+});

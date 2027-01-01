@@ -1668,37 +1668,45 @@ raise `InvalidPlan`. Omission preserves the solid heading border format.
 
 The JS facade now accepts `autoPage`, `autoPageRepeatHeader`,
 `autoPageHeaderRows`, `autoPageLineWeight`, `autoPageCharWeight` and
-`autoPageSlideStartY`. It expands a call into ordinary v1 tables and
-slides before recording anything. No plan fields or Rust errors change.
+`autoPageSlideStartY`. No plan fields or Rust errors change: a call
+expands into ordinary v1 tables and slides before anything is recorded.
 Following slides are reused in order. Additional slides use the source
-layout and the default section rules. Repeated headers consume no
-estimated height in v4.0.1. A final partial column cycle consumes no
-line height. The fixed examples in the model tests trace these rules
-from src/gen-tables.ts:194-214,319-364,408-503.
+layout and the default section rules. The facade does not expose
+references to generated slides.
 
-Known differences from upstream include refusing nonboolean switches
-(`UNSUPPORTED_OPTION`), nonfinite numeric options, fractional or negative
-header counts, negative or oversized start coordinates, fragments with
-invalid spans and table expansion beyond the 16 MiB plan budget
-(`INVALID_VALUE`). The existing table limits apply to the input and each
-fragment. An empty first page leaves the slide without a table.
-Words in the same estimated line of one run stay together in the plan.
-The facade does not expose references to generated slides.
+Rebuilt outside the loop after m2u3 failed (PR #946). The split uses
+the upstream line estimate only (src/gen-tables.ts:16-171,194-214,
+319-364,408-503) to decide where each cell is cut. Runs, links, line
+breaks (CRLF included), formats and the default black colour come from
+one normalization of the whole table, the same as without `autoPage`.
+Each page takes slices of the normalized cells. A run cut by a page break
+becomes two runs with the same properties. A table that fits on one
+page therefore plans exactly like the same call without `autoPage`, and
+the model tests pin that. Each page's frame, grid and row heights go
+through the ordinary table normalization with the page's spans.
 
-For M2 unit 3, an empty run array counts as one blank line
-(src/gen-tables.ts:56-62,80-94,159-161). In the last column this
-completes the cycle and charges the row height, just like an empty
-string. No plan fields or refusal codes change.
+Repeated headers consume no estimated height. A final partial column
+cycle consumes no line height. An empty run array counts as one blank
+line (src/gen-tables.ts:56-62,80-94,159-161). Array `rowH` keeps the
+input length check. Each page indexes it from zero; a row without a value
+(a repeated split header) falls back to `Number(rowH)`, and otherwise to
+the share of `h` (src/gen-objects.ts:981-982, src/gen-xml.ts:259-268).
 
-M2 unit 3 keeps the input length check for array `rowH`. Each generated
-page indexes the array from zero. If repeating a split header creates
-an extra row, its height falls back to numeric conversion of the array
-(src/gen-objects.ts:981-982, src/gen-xml.ts:259-268). A single value
-therefore repeats. For multiple values the conversion yields NaN and
-the facade uses its existing zero-height default.
+Known differences from upstream:
 
-M2 unit 3 skips numeric rich-text runs in line estimates
-(src/gen-tables.ts:80). The facade appends their explicit hyperlinks
-as empty runs to the cell's final fragment so completed-deck validation
-can report `LinkSlideNotFound` without changing page breaks.
-No plan fields or refusal codes change.
+- Numeric rich-text runs have no estimated lines (src/gen-tables.ts:80),
+  but unlike upstream they keep their text and link, with the text
+  before them (or on the cell's first page). Their links are validated, so an unknown slide
+  gives `LinkSlideNotFound` and no output.
+- Text keeps its normalized spaces: upstream rebuilds runs word by word
+  from trimmed text.
+- A cell with no line on a page (upstream pads it with an empty run) is
+  an empty paragraph without runs, so it inherits no cell link.
+- A row that only rowspans cover crashes upstream; here it stays on the
+  current page without height.
+- Refused here: nonboolean switches (`UNSUPPORTED_OPTION`), nonfinite
+  numeric options, fractional or negative header counts, negative or
+  oversized start coordinates, pages whose spans do not close, and
+  expansion beyond the 16 MiB plan budget (`INVALID_VALUE`). The
+  existing table limits apply to the input and each page. An empty
+  first page leaves the slide without a table.

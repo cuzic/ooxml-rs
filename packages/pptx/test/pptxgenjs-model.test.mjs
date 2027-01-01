@@ -2728,18 +2728,101 @@ test('autoPage counts an empty run array in the last column as one line', async 
   assert.deepEqual((await plan()).slides.map(pageRows), [['A', 'B', 'C'], ['D', 'E', 'F'], ['G']]);
 });
 
-test('autoPage preserves numeric run links without charging extra lines', async () => {
+// Numeric runs have no estimated lines (src/gen-tables.ts:80) but keep their
+// text and link, as in the ordinary addTable.
+test('autoPage keeps numeric runs and their links without charging extra lines', async () => {
   const { pres, plan } = fixture();
   const rows = [...'ABCDEFG'].map(label => [{ text: [
     { text: label }, { text: 42, options: { hyperlink: { slide: 3 } } },
   ] }]);
   pres.addSlide().addTable(rows, pageOpts);
   const { slides } = await plan();
-  assert.deepEqual(slides.map(pageRows), [['A', 'B', 'C'], ['D', 'E', 'F'], ['G']]);
+  assert.deepEqual(slides.map(pageRows), [['A42', 'B42', 'C42'], ['D42', 'E42', 'F42'], ['G42']]);
   for (const slide of slides) {
     for (const row of slide.objects[0].rows) {
       const runs = row.cells[0].paragraphs.flatMap(p => p.runs);
       assert.deepEqual(runs.map(r => r.link?.slide), [undefined, 3]);
     }
   }
+});
+
+// The pages share one normalization: a table that fits on one page gives
+// the plan of the same call without autoPage.
+test('autoPage on one page plans exactly the ordinary table', async () => {
+  const rows = [
+    [{ text: 'Head', options: { hyperlink: { slide: 2 }, align: 'center' } }, 'p\n\nq'],
+    [{ text: [{ text: 7, options: { hyperlink: { slide: 1 } } }, { text: ' a  b ', options: { bold: true } }] },
+      { text: 'x\r\n\r\ny\rz\n', options: { hyperlink: { url: 'https://example.com' } } }],
+    [{ text: [] }, ''],
+    [{ text: 0, options: { colspan: 2 } }],
+  ];
+  const opts = { x: 1, y: 0.5, w: 4, colW: [2, 2], rowH: [0.3, 0, 0.2, 0.4], fontSize: 10, margin: 0.02 };
+  const plans = [];
+  for (const extra of [{}, { autoPage: true }, { autoPage: true, autoPageRepeatHeader: true }]) {
+    const { pres, plan } = fixture();
+    pres.addSlide().addTable(rows, { ...opts, ...extra });
+    plans.push((await plan()).slides);
+  }
+  assert.equal(plans[0].length, 1);
+  assert.deepEqual(plans[1], plans[0]);
+  assert.deepEqual(plans[2], plans[0]);
+});
+
+// Regression inputs from the failed loop task m2u3 (docs/reviews/m2u3-loop-failure.md).
+const cellLinks = slide => slide.objects.at(-1).rows.map(row => row.cells.map(cell =>
+  cell.paragraphs.flatMap(p => p.runs.map(r => [r.text, r.link?.slide]))));
+
+test('m2u3 regression 1: rowH with autoPageRepeatHeader follows upstream per page', async () => {
+  // The single-value case is 'autoPage repeats a split header and extends rowH ...' above.
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([['A\nB\nC\nD'], ['X']], { ...pageOpts, rowH: [0.3, 0.2], autoPageRepeatHeader: true });
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(pageRows), [['ABC'], ['ABCD', 'D', 'X']]);
+  // src/gen-xml.ts:259-268: page rows index rowH from zero. The extra row
+  // finds no value, Number([0.3, 0.2]) is NaN, so h is shared by the rows.
+  assert.deepEqual(slides.map(s => s.objects[0].rowHeights), [[274320], [274320, 182880, 502920]]);
+});
+
+test('m2u3 regression 2 and 3: numeric runs keep their own or the inherited cell link', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([
+    [{ text: [{ text: 42, options: { hyperlink: { slide: 99 } } }] }],
+    [{ options: { hyperlink: { slide: 98 } }, text: [{ text: 43 }, { text: 'ok', options: { hyperlink: { slide: 1 } } }] }],
+  ], { ...pageOpts, autoPage: true });
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(cellLinks), [[[[['42', 99]]], [[['43', 98], ['ok', 1]]]]]);
+});
+
+test('m2u3 regression 4 and 5: padding on any page carries no cell link', async () => {
+  const { pres, plan } = fixture();
+  const linked = { options: { hyperlink: { slide: 99 } } };
+  pres.addSlide().addTable([
+    // Only a numeric run: no estimated line, so upstream pads this cell.
+    [{ ...linked, text: [{ text: 42, options: { hyperlink: { slide: 1 } } }] }, 'a'],
+    // The long second cell continues on the next page, the first is padded there.
+    [{ ...linked, text: [{ text: 'b', options: { hyperlink: { slide: 1 } } }] }, 'c\nd\ne\nf'],
+  ], { ...pageOpts, colW: [1, 1] });
+  const { slides } = await plan();
+  assert.deepEqual(slides.map(cellLinks), [
+    [[[['42', 1]], [['a', undefined]]], [[['b', 1]], [['c', undefined], ['d', undefined]]]],
+    [[[], [['e', undefined], ['f', undefined]]]],
+  ]);
+  assert.deepEqual(slides[1].objects[0].rows[0].cells[0].paragraphs, [{ runs: [] }]);
+});
+
+test('m2u3 regression 6: CRLF splits into one paragraph per line on every page', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([['A\r\nB\r\nC\r\nD\r\nE']], pageOpts);
+  const { slides } = await plan();
+  const paragraphs = slides.map(s => s.objects[0].rows[0].cells[0].paragraphs.map(p => p.runs.map(r => r.text)));
+  assert.deepEqual(paragraphs, [[['A'], ['B'], ['C']], [['D'], ['E']]]);
+});
+
+test('autoPage splits a wrapped run inside a paragraph and keeps its format', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([['A'], ['B'], [{ text: [{ text: 'abcdefg hijklmn', options: { bold: true, hyperlink: { slide: 2 } } }] }]], pageOpts);
+  const { slides } = await plan();
+  const last = slides.map(s => s.objects[0].rows.at(-1).cells[0].paragraphs);
+  assert.deepEqual(last.map(ps => ps.map(p => p.runs.map(r => [r.text, r.b, r.link.slide]))),
+    [[[['abcdefg ', true, 2]]], [[['hijklmn', true, 2]]]]);
 });

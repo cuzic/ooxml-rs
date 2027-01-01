@@ -28,36 +28,86 @@ const EMU = 914400;
 // PptxGenJS v4.0.1 src/gen-utils.ts:74-89
 const inches = n => n > 100 ? n : Math.round(n * EMU);
 
-// src/gen-tables.ts:21-22,355-364. Character width uses the cell font
-// or 12pt, even when the table font is larger (src/core-enums.ts:23).
+// Positions are [item index, offset in String(item text)], as recorded by
+// tableCell's trace in normalize.mjs. The estimate below only decides where
+// a cell is cut; the content always comes from the one normalized table.
+const START = [-Infinity, 0];
+const END = [Infinity, 0];
+const cmp = (a, b) => a[0] - b[0] || a[1] - b[1];
+const within = (at, lo, hi) => cmp(at, lo) >= 0 && cmp(at, hi) < 0;
+
+// src/gen-tables.ts:16-171 (parseTextToLines). Returns the estimated lines
+// of a raw cell as { at, words }. Character width uses the cell font or 12pt,
+// even when the table font is larger (:22, src/core-enums.ts:23).
 function lines(cell, width, weight) {
   const limit = Math.floor(width / 12700 * EMU) / ((cell.options?.fontSize || 12) / (2.3 + weight));
   const result = [];
-  // src/gen-objects.ts:774-790; src/gen-tables.ts:56-109,117-162.
-  // Each run starts a new estimated line. A space belongs to the
-  // preceding word, and an oversized first word emits an empty line.
-  // src/gen-tables.ts:56-62,80-94. An empty array stringifies to ''
-  // and enters the whitespace branch before the array branch.
-  const runs = Array.isArray(cell.text) && cell.text.length
-    ? cell.text : [{ text: String(cell.text || '').trim() }];
-  for (const run of runs) {
-    if (typeof run.text !== 'string') continue;
-    const parts = run.text.includes('\n') ? run.text.split('\n') : [run.text.trim()];
-    for (const part of parts) {
-      const words = part.split(' ');
-      let line = '';
-      for (const [i, word] of words.entries()) {
-        const token = word + (i + 1 < words.length ? ' ' : '');
-        if (line.length + token.length > limit) {
-          result.push(line ? { text: line, options: { ...run.options, breakLine: false } } : null);
-          line = '';
-        }
-        line += token;
+  // :139-162. A word keeps its trailing space; an oversized first word
+  // emits a line without words (:146-151).
+  function wrap(item, piece, offset) {
+    const words = piece.split(' ');
+    let length = 0, count = 0, start = offset;
+    for (const [k, word] of words.entries()) {
+      const token = word + (k + 1 < words.length ? ' ' : '');
+      if (length + token.length > limit) {
+        result.push({ at: [item, start], words: count });
+        length = count = 0;
+        start = offset;
       }
-      result.push({ text: line, options: parts.length > 1 ? { ...run.options, breakLine: true } : run.options });
+      count++;
+      length += token.length;
+      offset += token.length;
     }
+    result.push({ at: [item, start], words: count });
+  }
+  // :55-63. Whitespace (and an empty run array, which stringifies to '')
+  // counts as one ' ' line; other scalar text is trimmed first.
+  const { text } = cell;
+  const lead = s => s.length - s.trimStart().length;
+  let items;
+  if (text && String(text).trim() === '') items = [[0, ' ', 0]];
+  else if (typeof text === 'number' || typeof text === 'string') {
+    const s = String(text || '');
+    items = [[0, s.trim(), lead(s)]];
+  } else items = text.map((run, i) => [i, run.text, 0]);
+  for (const [item, s, base] of items) {
+    // :78-109. Numeric runs have no lines; each '\n' piece keeps its
+    // spaces (and a CR before the LF), a single piece is trimmed.
+    if (typeof s !== 'string') continue;
+    if (s.includes('\n')) {
+      let offset = base;
+      for (const piece of s.split('\n')) {
+        wrap(item, piece, offset);
+        offset += piece.length + 1;
+      }
+    } else wrap(item, s.trim(), base + lead(s));
   }
   return result;
+}
+
+// The part of a normalized cell between two positions. A run that
+// straddles a cut is split into two runs with the same properties; a
+// paragraph without runs goes to the page its start falls on.
+function slice(cell, trace, lo, hi) {
+  const paragraphs = [];
+  for (const [p, { at, runs }] of trace.paragraphs.entries()) {
+    const source = cell.paragraphs[p];
+    const kept = [];
+    for (const [k, [item, from]] of runs.entries()) {
+      const run = source.runs[k];
+      if (!run.text) {
+        if (within([item, from], lo, hi)) kept.push({ ...run });
+        continue;
+      }
+      const a = item > lo[0] ? 0 : item < lo[0] ? Infinity : Math.max(0, lo[1] - from);
+      const b = item < hi[0] ? run.text.length : item > hi[0] ? 0 : Math.min(run.text.length, hi[1] - from);
+      if (a < b) kept.push({ ...run, text: run.text.slice(a, b) });
+    }
+    if (kept.length || within(at, lo, hi)) paragraphs.push({ ...source, runs: kept });
+  }
+  // src/gen-tables.ts:472-477 pads a cell without lines with an empty run.
+  // Here that is an empty paragraph: no run, so no inherited cell link.
+  return { ...cell, paragraphs: paragraphs.length ? paragraphs : [{ align: trace.align, runs: [] }] };
 }
 
 // src/gen-tables.ts:319-334. A scalar cell margin has no indexed
@@ -92,25 +142,34 @@ export function tablePages(rows, input, size) {
   check(Number.isInteger(count) && count >= 0, api, 'autoPageHeaderRows', count);
   const start = o.autoPageSlideStartY;
   if (start !== undefined) check(start >= 0 && inches(start) <= 2147483647, api, 'autoPageSlideStartY', start);
-  const table = tableObject(rows, o, size);
+  // The one normalization of runs, links, line breaks and formats.
+  const trace = [];
+  const table = tableObject(rows, o, size, trace);
   if (!o.autoPage) return [table];
 
   const weight = Math.max(-1, Math.min(1, o.autoPageLineWeight ?? 0));
-  const headers = o.autoPageRepeatHeader ? rows.slice(0, count) : [];
+  const headers = o.autoPageRepeatHeader ? table.rows.slice(0, count) : [];
   const pages = [];
   let page = [];
   let bytes = 0;
-  // src/gen-objects.ts:965-982. Validate each fragment before recording.
-  // Bound expansion from repeated headers by the v1 plan byte limit.
+  // src/gen-objects.ts:965-982. Each page is an ordinary table: a skeleton
+  // with the page's spans goes through tableObject for the frame, grid,
+  // rowH and span checks, then takes the normalized rows.
   function finish() {
-    const part = page.length ? tableObject(page, {
-      ...o, autoPage: false, y: pages.length ? inches(start || 0.5) : o.y,
-      // src/gen-objects.ts:981-982, src/gen-xml.ts:259-268. Each page
-      // restarts at index zero. A repeated header can add an extra row.
-      rowH: Array.isArray(o.rowH)
-        ? page.map((_, i) => o.rowH[i] ?? (Number(o.rowH) || 0))
-        : o.rowH,
-    }, size) : null;
+    let part = null;
+    if (page.length) {
+      const skeleton = page.map(({ cells }) => cells.map(({ colspan, rowspan }) =>
+        ({ text: '', options: { ...colspan && { colspan }, ...rowspan && { rowspan } } })));
+      part = tableObject(skeleton, {
+        ...o, autoPage: false, y: pages.length ? inches(start || 0.5) : o.y,
+        // src/gen-objects.ts:981-982, src/gen-xml.ts:259-268. Each page
+        // restarts at index zero. A repeated header can add an extra row.
+        rowH: Array.isArray(o.rowH)
+          ? page.map((_, i) => o.rowH[i] ?? (Number(o.rowH) || 0))
+          : o.rowH,
+      }, size);
+      part.rows = page;
+    }
     bytes += new TextEncoder().encode(JSON.stringify(part)).length;
     check(bytes <= 16 * 1024 * 1024, api, 'autoPage', true);
     pages.push(part);
@@ -134,50 +193,45 @@ export function tablePages(rows, input, size) {
   const widths = Array.isArray(o.colW) && o.colW.length === cols
     ? o.colW : Array(cols).fill(table.rect.cx / EMU / cols);
   let used = 0;
-  for (const source of rows) {
-    if (!source.length) { page.push([]); continue; }
+  for (const [r, source] of rows.entries()) {
+    const normalized = table.rows[r];
+    if (!source.length) { page.push(normalized); continue; }
     const row = source.map(cell => typeof cell === 'object' ? cell : { text: String(cell) });
     used += margins(row, o.margin);
     // src/gen-tables.ts:342-355,416-418; src/core-enums.ts:14.
     const height = Math.max(0, ...row.map(({ options: c }) => c?.rowspan ? 0
       : inches((c?.fontSize || o.fontSize || 12) * (1.67 + weight) / 100)));
-    const columns = row.map((cell, i) => lines(cell, cell.options?.colspan
+    const estimated = row.map((cell, i) => lines(cell, cell.options?.colspan
       ? widths.slice(i).reduce((a, b) => a + b, 0) : widths[i], o.autoPageCharWeight ?? 0));
-    const blank = () => row.map(cell => ({ options: cell.options, text: [] }));
-    let fragment = blank();
+    const taken = row.map(() => 0);
+    let lo = row.map(() => START);
+    let added = row.map(() => 0);
+    const fragment = hi => ({ cells: normalized.cells.map((cell, i) => slice(cell, trace[r][i], lo[i], hi[i])) });
     // src/gen-tables.ts:408-491. Stop immediately after the final
     // available line, even mid-cycle. Only the last column charges height.
-    let remaining = columns.reduce((sum, col) => sum + col.length, 0);
-    for (let step = 0; step === 0 || remaining; step++) {
+    const remaining = () => estimated.reduce((sum, list, i) => sum + list.length - taken[i], 0);
+    for (let step = 0; step === 0 || remaining(); step++) {
       const i = step % row.length;
       if (used + height > capacity()) {
-        if (fragment.some(c => c.text.length)) page.push(fragment);
+        // :429-430 keeps the fragment only if it got words or padding. A
+        // dropped fragment keeps its start, so its content moves on.
+        if (added.some(Boolean)) {
+          const next = estimated.map((list, c) => list[taken[c]]?.at ?? END);
+          page.push(fragment(next));
+          lo = next;
+        }
         // src/gen-tables.ts:449-463. Original headers have no _lineHeight.
         finish();
         page = headers.slice();
-        fragment = blank();
+        added = row.map(() => 0);
         used = 0;
       }
-      const line = columns[i][Math.floor(step / row.length)];
-      if (line !== undefined) remaining--;
-      if (line) fragment[i].text.push(line);
-      else if (line === undefined && !fragment[i].text.length) fragment[i].text.push({ text: '' });
+      // :469-477. Padding counts as content for :430.
+      if (taken[i] < estimated[i].length) added[i] += estimated[i][taken[i]++].words;
+      else added[i] ||= 1;
       if (i === row.length - 1) used += height;
     }
-    // src/gen-tables.ts:80 skips numeric runs when estimating lines.
-    // Keep their links for completed-deck validation only after splitting,
-    // so even an otherwise empty fragment cannot create another page.
-    for (const [i, cell] of row.entries()) {
-      if (!Array.isArray(cell.text)) continue;
-      for (const run of cell.text) {
-        // Effective link as in normalize.mjs:680: the run's own link, else the cell's.
-        const hyperlink = run.options?.hyperlink ?? cell.options?.hyperlink;
-        if (typeof run.text === 'number' && hyperlink !== undefined) {
-          fragment[i].text.push({ text: '', options: { hyperlink } });
-        }
-      }
-    }
-    page.push(fragment);
+    page.push(fragment(row.map(() => END)));
   }
 
   finish();
