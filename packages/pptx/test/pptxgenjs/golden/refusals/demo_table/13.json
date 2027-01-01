@@ -1,0 +1,6 @@
+{
+  "refusals": [
+    { "code": "UNSUPPORTED_OPTION", "path": "slide.addTable.rows[0][0].options.colW" }
+  ],
+  "reason": "Owner decision 2 (2027-01-01): keys upstream ignores stay refused. demo_table.mjs:545 passes colW in a cell's options; it is not a TableCellProps key (types/index.d.ts) and PptxGenJS 4.0.1 never reads it (src/gen-xml.ts:302, src/gen-tables.ts), so it drops the key silently. Ours refuses it at the call (ADR-0037 §5)."
+}

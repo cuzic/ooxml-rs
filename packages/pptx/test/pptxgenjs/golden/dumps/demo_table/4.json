@@ -1,0 +1,4947 @@
+{
+ "slide": {
+  "layout": "Blank",
+  "hidden": false,
+  "section": "Tables",
+  "background": {
+   "type": "none"
+  },
+  "notes": "API Docs: https://gitbrent.github.io/PptxGenJS/docs/api-tables.html",
+  "shapes": [
+   {
+    "kind": "table",
+    "id": 2,
+    "name": "Table 1",
+    "rect": {
+     "x": 457200,
+     "y": 118872,
+     "cx": 9144000,
+     "cy": 914400,
+     "rot": 0,
+     "flipH": false,
+     "flipV": false
+    },
+    "placeholder": null,
+    "link": null,
+    "firstRow": null,
+    "bandRow": null,
+    "styleId": null,
+    "grid": [
+     8229600,
+     3044952
+    ],
+    "rows": [
+     {
+      "h": 0,
+      "cells": [
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 38100,
+         "r": 38100,
+         "t": 38100,
+         "b": 38100
+        },
+        "anchor": null,
+        "vert": null,
+        "fill": null,
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "r": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "t": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "CFCFCF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": null,
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "Table Examples 4",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "9F9F9F",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       },
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 38100,
+         "r": 38100,
+         "t": 38100,
+         "b": 38100
+        },
+        "anchor": null,
+        "vert": null,
+        "fill": null,
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "r": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "t": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "CFCFCF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": "r",
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "PptxGenJS",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "9F9F9F",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "sp",
+    "id": 3,
+    "name": "Text 1",
+    "rect": {
+     "x": 457200,
+     "y": 640080,
+     "cx": 3657600,
+     "cy": 274320,
+     "rot": 0,
+     "flipH": false,
+     "flipV": false
+    },
+    "placeholder": null,
+    "link": null,
+    "geometry": {
+     "preset": "rect",
+     "adj": null
+    },
+    "txBox": false,
+    "style": false,
+    "fill": {
+     "type": "solid",
+     "color": {
+      "srgb": "FFFFFF",
+      "alpha": null,
+      "mods": null
+     }
+    },
+    "line": {
+     "fill": {
+      "type": "default"
+     },
+     "w": null,
+     "cap": null,
+     "cmpd": null,
+     "join": null,
+     "dash": null,
+     "head": null,
+     "tail": null
+    },
+    "shadow": null,
+    "bodyPr": {
+     "anchor": "ctr",
+     "anchorCtr": null,
+     "insets": {
+      "l": null,
+      "t": null,
+      "r": null,
+      "b": null
+     },
+     "wrap": "square",
+     "vert": null,
+     "autofit": null,
+     "other": null
+    },
+    "listStyle": null,
+    "paragraphs": [
+     {
+      "align": null,
+      "level": null,
+      "marL": 0,
+      "marR": null,
+      "indent": 0,
+      "rtl": null,
+      "spaceBefore": null,
+      "spaceAfter": null,
+      "lineSpacing": null,
+      "tabs": null,
+      "bullet": {
+       "type": "none"
+      },
+      "runs": [
+       {
+        "text": "Cell Margins:",
+        "sz": 1800,
+        "b": null,
+        "i": null,
+        "u": null,
+        "strike": null,
+        "baseline": null,
+        "cap": null,
+        "spc": null,
+        "kern": null,
+        "color": {
+         "srgb": "0088CC",
+         "alpha": null,
+         "mods": null
+        },
+        "uFill": null,
+        "highlight": null,
+        "font": {
+         "latin": "Arial",
+         "eastAsian": "Arial",
+         "cs": "Arial"
+        },
+        "link": null
+       }
+      ],
+      "endPara": {
+       "sz": 1800,
+       "b": null,
+       "i": null,
+       "u": null,
+       "strike": null,
+       "baseline": null,
+       "cap": null,
+       "spc": null,
+       "kern": null,
+       "color": null,
+       "uFill": null,
+       "highlight": null,
+       "font": null,
+       "link": null
+      }
+     }
+    ]
+   },
+   {
+    "kind": "table",
+    "id": 4,
+    "name": "Table 3",
+    "rect": {
+     "x": 457200,
+     "y": 1005840,
+     "cx": 1097280,
+     "cy": 914400,
+     "rot": 0,
+     "flipH": false,
+     "flipV": false
+    },
+    "placeholder": null,
+    "link": null,
+    "firstRow": null,
+    "bandRow": null,
+    "styleId": null,
+    "grid": [
+     1097280
+    ],
+    "rows": [
+     {
+      "h": 0,
+      "cells": [
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 0,
+         "r": 0,
+         "t": 0,
+         "b": 0
+        },
+        "anchor": null,
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "FFFCCC",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "666666",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "r": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "666666",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "t": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "666666",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "666666",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": null,
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "margin:0",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "000000",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "table",
+    "id": 5,
+    "name": "Table 4",
+    "rect": {
+     "x": 2286000,
+     "y": 1005840,
+     "cx": 1828800,
+     "cy": 914400,
+     "rot": 0,
+     "flipH": false,
+     "flipV": false
+    },
+    "placeholder": null,
+    "link": null,
+    "firstRow": null,
+    "bandRow": null,
+    "styleId": null,
+    "grid": [
+     1828800
+    ],
+    "rows": [
+     {
+      "h": 0,
+      "cells": [
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 274320,
+         "r": 0,
+         "t": 0,
+         "b": 0
+        },
+        "anchor": null,
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "FFFCCC",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "r": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "t": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "b": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": "r",
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "margin:[0, 0, 0, 0.3]",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "000000",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "table",
+    "id": 6,
+    "name": "Table 5",
+    "rect": {
+     "x": 5029200,
+     "y": 1005840,
+     "cx": 914400,
+     "cy": 914400,
+     "rot": 0,
+     "flipH": false,
+     "flipV": false
+    },
+    "placeholder": null,
+    "link": null,
+    "firstRow": null,
+    "bandRow": null,
+    "styleId": null,
+    "grid": [
+     914400
+    ],
+    "rows": [
+     {
+      "h": 0,
+      "cells": [
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 45720,
+         "r": 45720,
+         "t": 45720,
+         "b": 45720
+        },
+        "anchor": null,
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "scheme": "bg2",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "r": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "t": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "b": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": null,
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "margin:0.05",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "000000",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "table",
+    "id": 7,
+    "name": "Table 6",
+    "rect": {
+     "x": 6492240,
+     "y": 1005840,
+     "cx": 2377440,
+     "cy": 914400,
+     "rot": 0,
+     "flipH": false,
+     "flipV": false
+    },
+    "placeholder": null,
+    "link": null,
+    "firstRow": null,
+    "bandRow": null,
+    "styleId": null,
+    "grid": [
+     2377440
+    ],
+    "rows": [
+     {
+      "h": 0,
+      "cells": [
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 274320,
+         "r": 45720,
+         "t": 548640,
+         "b": 45720
+        },
+        "anchor": null,
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F1F1F1",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "r": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "t": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "b": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": null,
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "margin:[0.6, 0.05, 0.05, 0.3]",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "000000",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "table",
+    "id": 8,
+    "name": "Table 7",
+    "rect": {
+     "x": 9235440,
+     "y": 1005840,
+     "cx": 2377440,
+     "cy": 914400,
+     "rot": 0,
+     "flipH": false,
+     "flipV": false
+    },
+    "placeholder": null,
+    "link": null,
+    "firstRow": null,
+    "bandRow": null,
+    "styleId": null,
+    "grid": [
+     2377440
+    ],
+    "rows": [
+     {
+      "h": 0,
+      "cells": [
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 411480,
+         "r": 45720,
+         "t": 411480,
+         "b": 45720
+        },
+        "anchor": null,
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F1F1F1",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "r": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "t": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "b": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": null,
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "margin:[0.45, 0.05, 0.05, 0.45]",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "000000",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "table",
+    "id": 9,
+    "name": "Table 8",
+    "rect": {
+     "x": 457200,
+     "y": 1737360,
+     "cx": 9144000,
+     "cy": 914400,
+     "rot": 0,
+     "flipH": false,
+     "flipV": false
+    },
+    "placeholder": null,
+    "link": null,
+    "firstRow": null,
+    "bandRow": null,
+    "styleId": null,
+    "grid": [
+     2286000,
+     457200
+    ],
+    "rows": [
+     {
+      "h": 0,
+      "cells": [
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 45720,
+         "r": 45720,
+         "t": 45720,
+         "b": 45720
+        },
+        "anchor": null,
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F2F9FC",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "r": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "t": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "b": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": null,
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "no border and number zero",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "000000",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       },
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 45720,
+         "r": 45720,
+         "t": 45720,
+         "b": 45720
+        },
+        "anchor": null,
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F2F9FC",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "r": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "t": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "b": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": null,
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "table",
+    "id": 10,
+    "name": "Table 9",
+    "rect": {
+     "x": 3657600,
+     "y": 1737360,
+     "cx": 1828800,
+     "cy": 914400,
+     "rot": 0,
+     "flipH": false,
+     "flipV": false
+    },
+    "placeholder": null,
+    "link": null,
+    "firstRow": null,
+    "bandRow": null,
+    "styleId": null,
+    "grid": [
+     1828800
+    ],
+    "rows": [
+     {
+      "h": 0,
+      "cells": [
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 0,
+         "r": 0,
+         "t": 0,
+         "b": 0
+        },
+        "anchor": null,
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F2F9FC",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "r": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "t": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "b": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": null,
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "text-obj margin:0",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "000000",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "table",
+    "id": 11,
+    "name": "Table 10",
+    "rect": {
+     "x": 457200,
+     "y": 2468880,
+     "cx": 11201400,
+     "cy": 914400,
+     "rot": 0,
+     "flipH": false,
+     "flipV": false
+    },
+    "placeholder": null,
+    "link": null,
+    "firstRow": null,
+    "bandRow": null,
+    "styleId": null,
+    "grid": [
+     3733800,
+     3733800,
+     3733800
+    ],
+    "rows": [
+     {
+      "h": 0,
+      "cells": [
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 101600,
+         "r": 101600,
+         "t": 101600,
+         "b": 101600
+        },
+        "anchor": null,
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F1F1F1",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "r": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "t": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": null,
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "Plain text",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": null,
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       },
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 101600,
+         "r": 101600,
+         "t": 101600,
+         "b": 101600
+        },
+        "anchor": null,
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F1F1F1",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "r": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "t": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": null,
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "Cell 2",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": null,
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       },
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 101600,
+         "r": 101600,
+         "t": 101600,
+         "b": 101600
+        },
+        "anchor": null,
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F1F1F1",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "r": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "t": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": null,
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "3",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": null,
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "h": 0,
+      "cells": [
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 101600,
+         "r": 101600,
+         "t": 101600,
+         "b": 101600
+        },
+        "anchor": null,
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F1F1F1",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "r": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "t": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": "r",
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "Text Objects",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "99ABCC",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       },
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 101600,
+         "r": 101600,
+         "t": 101600,
+         "b": 101600
+        },
+        "anchor": null,
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F1F1F1",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "r": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "t": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": "ctr",
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "2nd cell",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "0000EE",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       },
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 101600,
+         "r": 101600,
+         "t": 101600,
+         "b": 101600
+        },
+        "anchor": null,
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F1F1F1",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "r": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "t": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "696969",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": null,
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "Hyperlink",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": "sng",
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": null,
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": {
+             "target": {
+              "url": "https://github.com/gitbrent/pptxgenjs"
+             },
+             "tooltip": null,
+             "action": null
+            }
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "sp",
+    "id": 12,
+    "name": "Text 10",
+    "rect": {
+     "x": 457200,
+     "y": 3566160,
+     "cx": 3657600,
+     "cy": 274320,
+     "rot": 0,
+     "flipH": false,
+     "flipV": false
+    },
+    "placeholder": null,
+    "link": null,
+    "geometry": {
+     "preset": "rect",
+     "adj": null
+    },
+    "txBox": false,
+    "style": false,
+    "fill": {
+     "type": "solid",
+     "color": {
+      "srgb": "FFFFFF",
+      "alpha": null,
+      "mods": null
+     }
+    },
+    "line": {
+     "fill": {
+      "type": "default"
+     },
+     "w": null,
+     "cap": null,
+     "cmpd": null,
+     "join": null,
+     "dash": null,
+     "head": null,
+     "tail": null
+    },
+    "shadow": null,
+    "bodyPr": {
+     "anchor": "ctr",
+     "anchorCtr": null,
+     "insets": {
+      "l": null,
+      "t": null,
+      "r": null,
+      "b": null
+     },
+     "wrap": "square",
+     "vert": null,
+     "autofit": null,
+     "other": null
+    },
+    "listStyle": null,
+    "paragraphs": [
+     {
+      "align": null,
+      "level": null,
+      "marL": 0,
+      "marR": null,
+      "indent": 0,
+      "rtl": null,
+      "spaceBefore": null,
+      "spaceAfter": null,
+      "lineSpacing": null,
+      "tabs": null,
+      "bullet": {
+       "type": "none"
+      },
+      "runs": [
+       {
+        "text": "Complex Cell Borders:",
+        "sz": 1800,
+        "b": null,
+        "i": null,
+        "u": null,
+        "strike": null,
+        "baseline": null,
+        "cap": null,
+        "spc": null,
+        "kern": null,
+        "color": {
+         "srgb": "0088CC",
+         "alpha": null,
+         "mods": null
+        },
+        "uFill": null,
+        "highlight": null,
+        "font": {
+         "latin": "Arial",
+         "eastAsian": "Arial",
+         "cs": "Arial"
+        },
+        "link": null
+       }
+      ],
+      "endPara": {
+       "sz": 1800,
+       "b": null,
+       "i": null,
+       "u": null,
+       "strike": null,
+       "baseline": null,
+       "cap": null,
+       "spc": null,
+       "kern": null,
+       "color": null,
+       "uFill": null,
+       "highlight": null,
+       "font": null,
+       "link": null
+      }
+     }
+    ]
+   },
+   {
+    "kind": "table",
+    "id": 13,
+    "name": "Table 12",
+    "rect": {
+     "x": 457200,
+     "y": 3931920,
+     "cx": 5486400,
+     "cy": 914400,
+     "rot": 0,
+     "flipH": false,
+     "flipV": false
+    },
+    "placeholder": null,
+    "link": null,
+    "firstRow": null,
+    "bandRow": null,
+    "styleId": null,
+    "grid": [
+     5486400
+    ],
+    "rows": [
+     {
+      "h": 1371600,
+      "cells": [
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 91440,
+         "r": 91440,
+         "t": 45720,
+         "b": 45720
+        },
+        "anchor": "ctr",
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "scheme": "bg2",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "9E9E9E",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 88900,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "r": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "00FF00",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 38100,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "t": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FF0000",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "0000FF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 63500,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": "ctr",
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "Borders 4!",
+            "sz": 1800,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "3D3D3D",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1800,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "table",
+    "id": 14,
+    "name": "Table 13",
+    "rect": {
+     "x": 6172200,
+     "y": 3931920,
+     "cx": 5486400,
+     "cy": 914400,
+     "rot": 0,
+     "flipH": false,
+     "flipV": false
+    },
+    "placeholder": null,
+    "link": null,
+    "firstRow": null,
+    "bandRow": null,
+    "styleId": null,
+    "grid": [
+     5486400
+    ],
+    "rows": [
+     {
+      "h": 1371600,
+      "cells": [
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 91440,
+         "r": 91440,
+         "t": 45720,
+         "b": 45720
+        },
+        "anchor": "ctr",
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "scheme": "bg2",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "r": {
+          "fill": {
+           "type": "none"
+          },
+          "w": 0,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": null,
+          "head": null,
+          "tail": null
+         },
+         "t": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FF0000",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 25400,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "sysDash",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "0000FF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 63500,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "sysDash",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": "ctr",
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "Borders 2!",
+            "sz": 1800,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "3D3D3D",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1800,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "sp",
+    "id": 15,
+    "name": "Text 13",
+    "rect": {
+     "x": 457200,
+     "y": 5577840,
+     "cx": 3657600,
+     "cy": 274320,
+     "rot": 0,
+     "flipH": false,
+     "flipV": false
+    },
+    "placeholder": null,
+    "link": null,
+    "geometry": {
+     "preset": "rect",
+     "adj": null
+    },
+    "txBox": false,
+    "style": false,
+    "fill": {
+     "type": "solid",
+     "color": {
+      "srgb": "FFFFFF",
+      "alpha": null,
+      "mods": null
+     }
+    },
+    "line": {
+     "fill": {
+      "type": "default"
+     },
+     "w": null,
+     "cap": null,
+     "cmpd": null,
+     "join": null,
+     "dash": null,
+     "head": null,
+     "tail": null
+    },
+    "shadow": null,
+    "bodyPr": {
+     "anchor": "ctr",
+     "anchorCtr": null,
+     "insets": {
+      "l": null,
+      "t": null,
+      "r": null,
+      "b": null
+     },
+     "wrap": "square",
+     "vert": null,
+     "autofit": null,
+     "other": null
+    },
+    "listStyle": null,
+    "paragraphs": [
+     {
+      "align": null,
+      "level": null,
+      "marL": 0,
+      "marR": null,
+      "indent": 0,
+      "rtl": null,
+      "spaceBefore": null,
+      "spaceAfter": null,
+      "lineSpacing": null,
+      "tabs": null,
+      "bullet": {
+       "type": "none"
+      },
+      "runs": [
+       {
+        "text": "Escaped Special Chars:",
+        "sz": 1800,
+        "b": null,
+        "i": null,
+        "u": null,
+        "strike": null,
+        "baseline": null,
+        "cap": null,
+        "spc": null,
+        "kern": null,
+        "color": {
+         "srgb": "0088CC",
+         "alpha": null,
+         "mods": null
+        },
+        "uFill": null,
+        "highlight": null,
+        "font": {
+         "latin": "Arial",
+         "eastAsian": "Arial",
+         "cs": "Arial"
+        },
+        "link": null
+       }
+      ],
+      "endPara": {
+       "sz": 1800,
+       "b": null,
+       "i": null,
+       "u": null,
+       "strike": null,
+       "baseline": null,
+       "cap": null,
+       "spc": null,
+       "kern": null,
+       "color": null,
+       "uFill": null,
+       "highlight": null,
+       "font": null,
+       "link": null
+      }
+     }
+    ]
+   },
+   {
+    "kind": "table",
+    "id": 16,
+    "name": "Table 15",
+    "rect": {
+     "x": 457200,
+     "y": 5943600,
+     "cx": 11247120,
+     "cy": 914400,
+     "rot": 0,
+     "flipH": false,
+     "flipV": false
+    },
+    "placeholder": null,
+    "link": null,
+    "firstRow": null,
+    "bandRow": null,
+    "styleId": null,
+    "grid": [
+     1874520,
+     1874520,
+     1874520,
+     1874520,
+     1874520,
+     1874520
+    ],
+    "rows": [
+     {
+      "h": 457200,
+      "cells": [
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 91440,
+         "r": 91440,
+         "t": 45720,
+         "b": 45720
+        },
+        "anchor": "ctr",
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F9F9F9",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "r": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "t": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": "ctr",
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "<",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "3D3D3D",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       },
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 91440,
+         "r": 91440,
+         "t": 45720,
+         "b": 45720
+        },
+        "anchor": "ctr",
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F9F9F9",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "r": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "t": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": "ctr",
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": ">",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "3D3D3D",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       },
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 91440,
+         "r": 91440,
+         "t": 45720,
+         "b": 45720
+        },
+        "anchor": "ctr",
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F9F9F9",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "r": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "t": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": "ctr",
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "\"",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "3D3D3D",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       },
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 91440,
+         "r": 91440,
+         "t": 45720,
+         "b": 45720
+        },
+        "anchor": "ctr",
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F9F9F9",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "r": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "t": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": "ctr",
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "'",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "3D3D3D",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       },
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 91440,
+         "r": 91440,
+         "t": 45720,
+         "b": 45720
+        },
+        "anchor": "ctr",
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F9F9F9",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "r": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "t": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": "ctr",
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "&",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "3D3D3D",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       },
+       {
+        "gridSpan": null,
+        "rowSpan": null,
+        "hMerge": null,
+        "vMerge": null,
+        "margins": {
+         "l": 91440,
+         "r": 91440,
+         "t": 45720,
+         "b": 45720
+        },
+        "anchor": "ctr",
+        "vert": null,
+        "fill": {
+         "type": "solid",
+         "color": {
+          "srgb": "F9F9F9",
+          "alpha": null,
+          "mods": null
+         }
+        },
+        "borders": {
+         "l": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "r": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "t": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "b": {
+          "fill": {
+           "type": "solid",
+           "color": {
+            "srgb": "FFFFFF",
+            "alpha": null,
+            "mods": null
+           }
+          },
+          "w": 12700,
+          "cap": "flat",
+          "cmpd": "sng",
+          "join": null,
+          "dash": "solid",
+          "head": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          },
+          "tail": {
+           "type": "none",
+           "w": "med",
+           "len": "med"
+          }
+         },
+         "tlToBr": null,
+         "blToTr": null
+        },
+        "bodyPr": {
+         "anchor": null,
+         "anchorCtr": null,
+         "insets": {
+          "l": null,
+          "t": null,
+          "r": null,
+          "b": null
+         },
+         "wrap": null,
+         "vert": null,
+         "autofit": null,
+         "other": null
+        },
+        "listStyle": null,
+        "paragraphs": [
+         {
+          "align": "ctr",
+          "level": null,
+          "marL": 0,
+          "marR": null,
+          "indent": 0,
+          "rtl": null,
+          "spaceBefore": null,
+          "spaceAfter": null,
+          "lineSpacing": null,
+          "tabs": null,
+          "bullet": {
+           "type": "none"
+          },
+          "runs": [
+           {
+            "text": "plain",
+            "sz": 1200,
+            "b": null,
+            "i": null,
+            "u": null,
+            "strike": null,
+            "baseline": null,
+            "cap": null,
+            "spc": null,
+            "kern": null,
+            "color": {
+             "srgb": "3D3D3D",
+             "alpha": null,
+             "mods": null
+            },
+            "uFill": null,
+            "highlight": null,
+            "font": null,
+            "link": null
+           }
+          ],
+          "endPara": {
+           "sz": 1200,
+           "b": null,
+           "i": null,
+           "u": null,
+           "strike": null,
+           "baseline": null,
+           "cap": null,
+           "spc": null,
+           "kern": null,
+           "color": null,
+           "uFill": null,
+           "highlight": null,
+           "font": null,
+           "link": null
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "allowedDiffs": [
+  "slides.*.shapes.*.rect.y"
+ ],
+ "reason": "Owner decision (2027-01-01): upstream keeps options by reference, ours writes the values at call time (ADR-0037 §5). demo_table.mjs:371 and :406 assign optsSub.y after slide.addText(…, optsSub). PptxGenJS 4.0.1 stores the caller's option object itself (src/gen-objects.ts:1005, pushed at :1114) and reads y only when it writes the slide (src/gen-xml.ts:137), so the three labels all take the last y (6.1 in, 5577840 EMU). Ours validates and records each call's values when the call is made, so each label keeps the y it had then (0.7, 3.9 and 6.1 in). This is ours' dump of the slide, checked instead of the comparison with upstream."
+}
