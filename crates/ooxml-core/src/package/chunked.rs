@@ -458,6 +458,145 @@ fn one_entry_zip(name: &str, data: &[u8], crc: u32, size: u32) -> Vec<u8> {
     out
 }
 
+/// A part's text built piece by piece and deflated as it goes (ADR-0042 §7).
+///
+/// The caller gives the rows group by group with [`Self::push_group`] and the
+/// text around them with [`Self::set_header_footer`]. Once the rows held reach
+/// [`MIN_CHUNKED_LEN`] every completed group is deflated and only its bytes are
+/// kept; the newest group is held back so the footer joins it, where D1's cuts
+/// put it. The bytes written equal what [`write_fresh`] writes for the same text
+/// at the same level: a part below 1 MiB (or with no group) is the short path.
+#[doc(hidden)]
+pub struct ChunkedEntry {
+    level: u32,
+    header: Vec<u8>,
+    footer: Vec<u8>,
+    /// Text of the groups not yet deflated, and where each starts in it.
+    held: Vec<u8>,
+    cuts: Vec<usize>,
+    streaming: bool,
+    /// Compressed groups, and the CRC-32 and length of the text they came from.
+    spool: Vec<u8>,
+    rows_crc: crc32fast::Hasher,
+    rows_len: u64,
+    scratch: Vec<u8>,
+}
+
+impl std::fmt::Debug for ChunkedEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChunkedEntry").field("rows_len", &self.rows_len).field("streaming", &self.streaming).finish_non_exhaustive()
+    }
+}
+
+impl ChunkedEntry {
+    /// An empty entry that deflates at `level` (0-9; the caller checks it).
+    pub fn new(level: u8) -> Self {
+        Self {
+            level: u32::from(level),
+            header: Vec::new(),
+            footer: Vec::new(),
+            held: Vec::new(),
+            cuts: Vec::new(),
+            streaming: false,
+            spool: Vec::new(),
+            rows_crc: crc32fast::Hasher::new(),
+            rows_len: 0,
+            scratch: Vec::new(),
+        }
+    }
+
+    /// The text before the first row and the text after the last group; known at finish.
+    pub fn set_header_footer(&mut self, header: Vec<u8>, footer: Vec<u8>) {
+        self.header = header;
+        self.footer = footer;
+    }
+
+    /// The bytes of the rows given so far (the limit of ADR-0042 §8 counts them).
+    pub fn rows_len(&self) -> u64 {
+        self.rows_len
+    }
+
+    /// Appends one group of rows. `key` names the group as the registered
+    /// boundary function would; only D3's reuse reads it, so it is not kept.
+    pub fn push_group(&mut self, _key: ChunkKey, text: &[u8]) {
+        self.cuts.push(self.held.len());
+        self.held.extend_from_slice(text);
+        self.rows_len += text.len() as u64;
+        self.streaming |= self.held.len() >= MIN_CHUNKED_LEN;
+        if self.streaming {
+            self.flush_held(true);
+        }
+    }
+
+    /// Deflates the held groups, all but the newest with `keep_last`.
+    fn flush_held(&mut self, keep_last: bool) {
+        let n = self.cuts.len() - usize::from(keep_last);
+        if n == 0 {
+            return;
+        }
+        let end = self.cuts.get(n).copied().unwrap_or(self.held.len());
+        for i in 0..n {
+            let stop = self.cuts.get(i + 1).copied().unwrap_or(end);
+            self.deflate_group(self.cuts[i]..stop);
+        }
+        self.held.drain(..end);
+        self.cuts.drain(..n);
+        for c in &mut self.cuts {
+            *c -= end;
+        }
+    }
+
+    fn deflate_group(&mut self, range: Range<usize>) {
+        let chunk = &self.held[range];
+        self.spool.extend_from_slice(&deflate_chunk(chunk, self.level, bound(chunk.len()), &mut self.scratch));
+        let mut one = crc32fast::Hasher::new();
+        one.update(chunk);
+        self.rows_crc.combine(&one);
+    }
+
+    /// Writes the entry as `name`. Errors with [`crate::Error::Package`] when a size
+    /// reaches [`ZIP32_LIMIT`] (ADR-0042 §8 keeps callers below it).
+    pub(crate) fn write_into<W: Write + Seek>(mut self, zw: &mut ZipWriter<W>, name: &str) -> Result<()> {
+        let (header, footer) = (std::mem::take(&mut self.header), std::mem::take(&mut self.footer));
+        let total = header.len() as u64 + self.rows_len + footer.len() as u64;
+        let (stream, crc) = if self.streaming {
+            // the newest group takes the footer, then the header chunk goes in front of the spool
+            self.held.extend_from_slice(&footer);
+            self.deflate_group(0..self.held.len());
+            let mut stream = deflate_chunk(&header, self.level, bound(header.len()), &mut self.scratch);
+            stream.append(&mut self.spool);
+            stream.extend_from_slice(&[0x03, 0x00]);
+            let mut crc = crc32fast::Hasher::new();
+            crc.update(&header);
+            crc.combine(&self.rows_crc);
+            (stream, crc.finalize())
+        } else {
+            let mut text = header;
+            let h = text.len();
+            text.append(&mut self.held);
+            text.extend_from_slice(&footer);
+            if total >= MIN_CHUNKED_LEN as u64 && !self.cuts.is_empty() {
+                let mut starts: Vec<usize> = std::iter::once(0).chain(self.cuts.iter().map(|c| h + c)).collect();
+                starts.push(text.len());
+                let ranges: Vec<Range<usize>> = starts.windows(2).map(|w| w[0]..w[1]).collect();
+                let (stream, crc, _) = deflate_chunks(&text, &ranges, self.level, &[], this_build, None);
+                (stream, crc)
+            } else {
+                write_fresh(zw, name, &text, CompressionMethod::Deflated, None, ZIP32_LIMIT, None, self.level)?;
+                return Ok(());
+            }
+        };
+        if total >= ZIP32_LIMIT || (stream.len() + 30 + name.len()) as u64 >= ZIP32_LIMIT {
+            return Err(crate::Error::Package(format!("part {name:?} is too large for a one-entry zip")));
+        }
+        let size = u32::try_from(total).expect("below the limit");
+        let mut one = ZipArchive::new(Cursor::new(one_entry_zip(name, &stream, crc, size)))?;
+        drop(stream);
+        zw.raw_copy_file(one.by_index_raw(0)?)?;
+        Ok(())
+    }
+}
+
 /// Writes a fresh part the way `write_with_compression(None, None, true)` does,
 /// at DEFLATE `level`: chunked when `boundaries` cuts it (§2) and every size
 /// stays below `limit`, otherwise `start_file` with the default options. A

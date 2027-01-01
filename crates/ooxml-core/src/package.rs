@@ -40,7 +40,7 @@ mod rebase;
 #[doc(hidden)]
 pub use memo::{ArchiveId, PartMemo, PartRev, PartView, SourceId};
 #[doc(hidden)]
-pub use chunked::{ChunkBoundaries, ChunkKey};
+pub use chunked::{ChunkBoundaries, ChunkKey, ChunkedEntry};
 pub use rebase::{Rebase, RebaseDeclined, RebasableBytes};
 pub use add::{
     IncomingRelationship, PartContent, PartNameRequest, RELATIONSHIPS_CONTENT_TYPE, RegistryPlan, RegistryRefusal, RemovedParts, Target,
@@ -833,9 +833,32 @@ impl Package {
     fn write_with_compression<W: Write + Seek>(
         &self, writer: W, compression: Option<CompressionMethod>, deflate_level: Option<i64>, chunk: bool, fresh_only: bool,
     ) -> Result<W> {
+        self.write_parts(writer, compression, deflate_level, chunk, fresh_only, Vec::new())
+    }
+
+    /// Writes the package as [`Self::write_to`] does, except that each part
+    /// named in `entries` is taken from its [`ChunkedEntry`] (ADR-0042 §7): the
+    /// part's own state is neither read nor serialized. Every name must be a
+    /// part, or nothing is written.
+    #[doc(hidden)]
+    pub fn write_to_with_entries<W: Write + Seek>(&self, writer: W, entries: Vec<(String, ChunkedEntry)>) -> Result<W> {
+        if let Some((name, _)) = entries.iter().find(|(name, _)| self.find(name).is_none()) {
+            return Err(Error::PartNotFound(name.clone()));
+        }
+        self.write_parts(writer, None, None, true, false, entries)
+    }
+
+    fn write_parts<W: Write + Seek>(
+        &self, writer: W, compression: Option<CompressionMethod>, deflate_level: Option<i64>, chunk: bool, fresh_only: bool,
+        mut entries: Vec<(String, ChunkedEntry)>,
+    ) -> Result<W> {
         let mut zw = ZipWriter::new(writer);
         let mut archive = self.archive.clone();
         for part in &self.parts {
+            if let Some(i) = entries.iter().position(|(name, _)| *name == part.name) {
+                entries.swap_remove(i).1.write_into(&mut zw, &part.name)?;
+                continue;
+            }
             let directory = part.name.ends_with('/');
             let requested = compression.map(|method| if directory { CompressionMethod::Stored } else { method });
             let rewrite_raw = !fresh_only && requested.is_some_and(|method| {

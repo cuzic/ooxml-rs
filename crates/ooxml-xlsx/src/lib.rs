@@ -119,6 +119,8 @@ mod snapshot;
 mod workbook;
 mod worksheet;
 pub mod streaming;
+mod row_writer;
+pub use row_writer::{FinishError, RowOptions, RowStrings, RowValue, RowWriter, RowWriterOptions, SheetId};
 mod streaming_rows;
 mod streaming_manifest;
 mod tables;

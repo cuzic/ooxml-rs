@@ -139,14 +139,24 @@ impl SharedTextWriter {
         cells: impl IntoIterator<Item = (u32, RowCell)>,
         layout: RowLayout,
     ) -> Result<String> {
-        let checkpoint = self.entries.len();
+        let checkpoint = self.checkpoint();
         let result = encode_row_inner(row, cells, layout, Some(self));
         if result.is_err() {
-            for (rich, text) in self.entries.drain(checkpoint..) {
-                self.indexes[usize::from(rich)].remove(&text);
-            }
+            self.rollback(checkpoint);
         }
         result
+    }
+
+    /// The table's length, to give back to [`Self::rollback`].
+    pub(crate) fn checkpoint(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Drops the strings interned since `checkpoint`.
+    pub(crate) fn rollback(&mut self, checkpoint: usize) {
+        for (rich, text) in self.entries.drain(checkpoint..) {
+            self.indexes[usize::from(rich)].remove(&text);
+        }
     }
 
     fn intern(&mut self, text: String, rich: bool) -> Result<u32> {
@@ -179,13 +189,37 @@ fn encode_row_inner(
     row: u32,
     cells: impl IntoIterator<Item = (u32, RowCell)>,
     layout: RowLayout,
-    mut strings: Option<&mut SharedTextWriter>,
+    strings: Option<&mut SharedTextWriter>,
 ) -> Result<String> {
+    let mut xml = String::new();
+    encode_row_into(&mut xml, row, cells, layout, strings)?;
+    Ok(xml)
+}
+
+/// What a row wrote, for `RowWriter`: the first and last column of the cells
+/// written (a cell with nothing to write is skipped) and the cells that
+/// point into the shared-string table.
+#[derive(Default)]
+pub(crate) struct RowStats {
+    pub(crate) columns: Option<(u32, u32)>,
+    pub(crate) shared_refs: u64,
+}
+
+/// [`encode_row_inner`] appending to `xml`, which the caller reuses. On `Err`
+/// `xml` holds a partial row: the caller truncates it.
+pub(crate) fn encode_row_into(
+    xml: &mut String,
+    row: u32,
+    cells: impl IntoIterator<Item = (u32, RowCell)>,
+    layout: RowLayout,
+    mut strings: Option<&mut SharedTextWriter>,
+) -> Result<RowStats> {
+    let mut stats = RowStats::default();
     CellIndex::new(row, 0)?;
     if layout.outline_level > 7 {
         return Err(Error::InvalidOutlineLevel(layout.outline_level));
     }
-    let mut xml = format!("<row r=\"{}\"", row + 1);
+    write!(xml, "<row r=\"{}\"", row + 1).unwrap();
     if let Some(height) = layout.height {
         if !(0.0..=409.0).contains(&height) {
             return Err(Error::InvalidSetting {
@@ -333,9 +367,11 @@ fn encode_row_inner(
             write!(xml, "<v>{}</v>", escape_xml(&content)).unwrap();
         }
         xml.push_str("</c>");
+        stats.columns = Some(stats.columns.map_or((column, column), |(first, _)| (first, column)));
+        stats.shared_refs += u64::from(kind == CellValues::SharedString);
     }
     xml.push_str("</row>");
-    Ok(xml)
+    Ok(stats)
 }
 
 fn escape_xml(text: &str) -> Cow<'_, str> {
