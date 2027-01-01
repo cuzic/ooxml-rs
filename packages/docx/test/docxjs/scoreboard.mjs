@@ -60,6 +60,48 @@ export function withoutEmptyRuns(up) {
   return found ? out : null;
 }
 
+// SEQ_FIELD_SHAPE (known-differences.json): docx 9.21.0 writes a SEQ field as one run holding begin, instruction,
+// separate and end with the identifier unquoted; ours writes one run per part with a quoted identifier (ADR-0015
+// §7, D3e). Applied to both dumps, to SEQ instructions only: the four runs of a SEQ field (same props and style)
+// are joined and `SEQ "X"` reads `SEQ X`. Returns the value, and whether a run was joined or an instruction unquoted.
+const only = (r, kind) => r?.run?.items?.length === 1 && r.run.items[0]?.fldChar === kind;
+const isSeq = r => r?.run?.items?.length === 1 && /^SEQ\s/.test(r.run.items[0]?.instr ?? '');
+export function joinSeqFields(v) {
+  let changed = false;
+  const walk = v => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== 'object') return v;
+    const out = {};
+    for (const [k, x] of Object.entries(v)) {
+      if (k !== 'content' || !Array.isArray(x)) { out[k] = walk(x); continue; }
+      const runs = [];
+      for (let i = 0; i < x.length; i++) {
+        const [b, n, s, e] = x.slice(i, i + 4);
+        const same = [n, s, e].every(r => JSON.stringify({ ...r?.run, items: 0 }) === JSON.stringify({ ...b?.run, items: 0 }));
+        if (only(b, 'begin') && isSeq(n) && only(s, 'separate') && only(e, 'end') && same) {
+          runs.push({ run: { ...b.run, items: [b, n, s, e].map(r => r.run.items[0]) } });
+          i += 3;
+          changed = true;
+        } else runs.push(walk(x[i]));
+      }
+      out[k] = runs;
+    }
+    return out;
+  };
+  const unquote = v => {
+    if (Array.isArray(v)) return v.map(unquote);
+    if (!v || typeof v !== 'object') return v;
+    const out = {};
+    for (const [k, x] of Object.entries(v)) {
+      const m = k === 'instr' && typeof x === 'string' && /^SEQ "([^"]*)"(.*)$/.exec(x);
+      if (m) { out[k] = `SEQ ${m[1]}${m[2]}`; changed = true; } else out[k] = unquote(x);
+    }
+    return out;
+  };
+  const out = unquote(walk(v));
+  return { value: out, changed };
+}
+
 // Spellings of one value (review of #963, ADR-0038 note "Comparison normalization"): applied to both dumps.
 //  - CT_Border/@w:space "0" is the schema default: same as absent.
 //  - sectPr/type nextPage: same as no w:type element.
@@ -114,6 +156,11 @@ export function compare(up, ours) {
   ours = normalizeSpellings(ours);
   const stripped = withoutEmptyRuns(up);
   if (stripped) { up = stripped; applied.push('EMPTY_RUN'); }
+  const seqUp = joinSeqFields(up);
+  const seqOurs = joinSeqFields(ours);
+  up = seqUp.value;
+  ours = seqOurs.value;
+  if (seqOurs.changed) applied.push('SEQ_FIELD_SHAPE');
   const extra = withoutExtraEmptyParagraph(up, ours);
   if (extra) { ours = extra; applied.push('TRAILING_EMPTY_PARAGRAPH'); }
   const diffs = [];

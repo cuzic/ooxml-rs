@@ -206,6 +206,28 @@ test('known differences: EMPTY_RUN drops empty runs of upstream only, and only w
   // an empty run that carries formatting is a difference, and so is a non-empty one
   const bold = { run: { eff: { b: true }, items: [''], props: { b: true }, style: null } };
   assert.notEqual(compare(dump([para([bold]), sect]), dump([para([]), sect])).diffs.length, 0);
+  // m3 of #969: a styled empty run is a difference too
+  const styled = { run: { eff: {}, items: [''], props: null, style: 'Strong' } };
+  assert.notEqual(compare(dump([para([styled]), sect]), dump([para([]), sect])).diffs.length, 0);
   assert.notEqual(compare(dump([para([text('a')]), sect]), dump([para([]), sect])).diffs.length, 0);
   assert.notEqual(compare(up, dump([para([text('b')]), para([]), sect])).diffs.length, 0);
+});
+
+test('known differences: SEQ_FIELD_SHAPE joins the runs and unquotes the identifier of SEQ fields only', () => {
+  const r = (item, props = null) => ({ run: { eff: {}, items: [item], props, style: null } });
+  const fld = (instr, props) => [r({ fldChar: 'begin' }, props), r({ instr }, props), r({ fldChar: 'separate' }, props), r({ fldChar: 'end' }, props)];
+  const joined = instr => ({ run: { eff: {}, items: [{ fldChar: 'begin' }, { instr }, { fldChar: 'separate' }, { fldChar: 'end' }], props: null, style: null } });
+  const up = dump([para([text('a'), joined('SEQ Caption')]), sect]);
+  const ours = dump([para([text('a'), ...fld('SEQ "Caption"')]), sect]);
+  assert.deepEqual(compare(up, ours), { diffs: [], applied: ['SEQ_FIELD_SHAPE'] });
+  // not SEQ: the runs and the quotes are differences
+  const page = dump([para([...fld(' PAGE ')]), sect]);
+  assert.notEqual(compare(dump([para([joined(' PAGE ')]), sect]), page).diffs.length, 0);
+  assert.notEqual(compare(dump([para([joined('REF "x"')]), sect]), dump([para(fld('REF x')), sect])).diffs.length, 0);
+  assert.notEqual(compare(dump([para([joined('REF x')]), sect]), dump([para(fld('REF "x"')), sect])).diffs.length, 0);
+  assert.notEqual(compare(dump([para(fld('REF "x"')), sect]), dump([para(fld('REF x')), sect])).diffs.length, 0);
+  // a different identifier, and runs with different formatting, are differences
+  assert.notEqual(compare(dump([para([joined('SEQ Other')]), sect]), dump([para(fld('SEQ "Caption"')), sect])).diffs.length, 0);
+  const mixed = [...fld('SEQ "Caption"')]; mixed[3] = r({ fldChar: 'end' }, { b: true });
+  assert.notEqual(compare(dump([para([joined('SEQ Caption')]), sect]), dump([para(mixed), sect])).diffs.length, 0);
 });
