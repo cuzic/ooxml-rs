@@ -461,6 +461,19 @@ fn set_cell_edge_full_writes_the_pptxgenjs_outline() {
     let want = format!("<a:lnB w=\"12700\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\">{color}<a:prstDash val=\"sysDash\"/>{ends}</a:lnB>");
     assert!(g[0][0].1.contains(&want), "{}", g[0][0].1);
     assert!(g[0][1].1.contains("<a:lnL w=\"0\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\"><a:noFill/></a:lnL>"), "{}", g[0][1].1);
+    // Issue #973: a merged range's edge goes on its origin only, also when a
+    // covered cell names it (upstream src/gen-xml.ts:291-293, PowerPoint).
+    let (r, out) = edit(&src, |t| {
+        t.set_cell_edge_full(0, 2, Edge::Right, &solid)?;
+        t.set_cell_edge_full(4, 0, Edge::Bottom, &solid)
+    });
+    r.unwrap();
+    let g = grid(&part(&out, SLIDE));
+    let full = |tag: &str| format!("<{tag} w=\"12700\" cap=\"flat\"");
+    assert!(g[0][1].1.contains(&full("a:lnR")), "{}", g[0][1].1);
+    assert!(!g[0][2].1.contains("<a:lnR"), "{}", g[0][2].1);
+    assert!(g[3][0].1.contains(&full("a:lnB")), "{}", g[3][0].1);
+    assert!(!g[4][0].1.contains("<a:lnB"), "{}", g[4][0].1);
     // refusals are byte-identical
     let (r, out) = edit(&src, |t| t.set_cell_edge_full(99, 0, Edge::Top, &solid));
     assert_matches!(r, Err(Error::CellNotFound { .. }));

@@ -106,6 +106,8 @@ fn hyperlink_switch(enabled: bool) -> &'static str {
 enum FieldMode {
     Cached(Option<u32>),
     DirtyOnly,
+    /// A pagination field with no result run, in place of its anchor run (docx-js writes it so).
+    ReplaceAnchor,
 }
 
 impl Document {
@@ -134,6 +136,16 @@ impl Document {
         self.insert_field_impl(at, f, FieldMode::Cached(Some(cache)))
     }
 
+    /// Replaces the run `anchor` with a pagination field (Page, NumPages or SectionPages)
+    /// that has no result run: begin, instruction, separate and end, in the anchor's
+    /// formatting. The anchor run's text is dropped. The anchor may hold only `w:rPr` and
+    /// `w:t`; any other child (field characters, references, tabs, breaks, symbols)
+    /// returns [Error::RunNotTextOnly]. Readers that skip recalculation show
+    /// an empty result.
+    pub fn replace_run_with_page_field(&mut self, anchor: crate::RunRef, f: FieldSpec) -> Result<()> {
+        self.insert_field_impl(RunPosition::After(anchor), f, FieldMode::ReplaceAnchor)
+    }
+
     /// Inserts a REF, PAGEREF, SEQ or TOC with a dirty begin marker and an
     /// empty result without requiring or changing the updateFields setting.
     /// Readers that skip recalculation will show an empty result.
@@ -152,7 +164,7 @@ impl Document {
         mode: FieldMode,
     ) -> Result<()> {
         self.write_gate_for(Operation::Text)?;
-        if matches!(mode, FieldMode::Cached(Some(_))) && f.page_code().is_none() {
+        if matches!(mode, FieldMode::Cached(Some(_)) | FieldMode::ReplaceAnchor) && f.page_code().is_none() {
             return Err(Error::InvalidValue {
                 what: "pagination field",
                 value: format!("{f:?}"),
@@ -166,7 +178,7 @@ impl Document {
                     value: format!("{f:?}"),
                 });
             }
-            FieldMode::DirtyOnly => None,
+            FieldMode::DirtyOnly | FieldMode::ReplaceAnchor => None,
             FieldMode::Cached(cache) => cache,
         };
         if mode != FieldMode::DirtyOnly
@@ -204,6 +216,12 @@ impl Document {
                     run: reference.index(),
                 })?;
                 crate::revisions::check_run_revision(&run)?;
+                if mode == FieldMode::ReplaceAnchor
+                    && let Some(other) = run.raw().elements().find(|e| !e.is(w("rPr")) && !e.is(w("t")))
+                {
+                    // The anchor is dropped whole, so anything but formatting and text would be lost (M1 of #969).
+                    return Err(Error::RunNotTextOnly { child: crate::names::display_name(other) });
+                }
                 if let Some(wrapper) = run.wrappers().first() {
                     return Err(Error::UnsupportedContext {
                         ancestor: wrapper.qname(),
@@ -238,7 +256,7 @@ impl Document {
         let (instruction, cached, refresh_property) =
             self.field_value(f, page_cache.unwrap_or(1), preceding, (p.raw(), index))?;
         let pieces = match mode {
-            FieldMode::DirtyOnly => None,
+            FieldMode::DirtyOnly | FieldMode::ReplaceAnchor => None,
             FieldMode::Cached(_) => Some(map_text(&cached)?),
         };
         let part = data.id.part.clone();
@@ -258,6 +276,9 @@ impl Document {
             dirty.is_some() || refresh_property,
             pieces.as_deref(),
         )?;
+        if mode == FieldMode::ReplaceAnchor {
+            p.remove_at(index - 1);
+        }
 
         let mut plan = RegistryPlan::new(&self.pkg);
         plan.stage_part(&self.pkg, &part, xml)?;
@@ -605,6 +626,56 @@ mod tests {
                     assert_eq!(child.attr(w("dirty")), (pos == 0).then_some("true"));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn page_field_replaces_its_anchor_run_and_has_no_result_run() {
+        let source = crate::test_package::docx(
+            "<w:p><w:r><w:t>a</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t> </w:t></w:r><w:r><w:t>z</w:t></w:r></w:p>",
+            None,
+        );
+        let mut doc = Document::from_bytes(source.clone()).unwrap();
+        let para = doc.paragraph(0).unwrap().para_ref();
+        let anchor = crate::RunRef::new(para, 1);
+        // A field that is not a pagination field, and a missing anchor, change nothing.
+        let seq = FieldSpec::Seq { identifier: "S".into() };
+        assert!(doc.replace_run_with_page_field(anchor, seq).is_err());
+        assert!(doc.replace_run_with_page_field(crate::RunRef::new(para, 9), FieldSpec::Page).is_err());
+        assert_eq!(doc.to_bytes().unwrap(), source);
+        doc.replace_run_with_page_field(anchor, FieldSpec::Page).unwrap();
+        let doc = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+        let runs: Vec<_> = doc.paragraph(0).unwrap().raw().elements().collect();
+        // a, begin, instr, separate, end, z: no anchor run, no result run
+        assert_eq!(runs.len(), 6);
+        let kinds: Vec<_> = runs[1..5].iter().map(|r| r.elements().last().unwrap().attr(w("fldCharType"))).collect();
+        assert_eq!(kinds, [Some("begin"), None, Some("separate"), Some("end")]);
+        assert!(runs[1..5].iter().all(|r| r.elements().next().unwrap().is(w("rPr"))), "the anchor's format is kept");
+    }
+
+    #[test]
+    fn page_field_refuses_an_anchor_run_that_holds_more_than_text() {
+        // M1 of #969: each refusal leaves the output byte-identical.
+        let anchors = [
+            ("<w:r><w:fldChar w:fldCharType='begin'/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType='separate'/></w:r><w:r><w:t>3</w:t></w:r><w:r><w:fldChar w:fldCharType='end'/></w:r>", "w:fldChar"),
+            ("<w:r><w:footnoteReference w:id='1'/></w:r>", "w:footnoteReference"),
+            ("<w:r><w:endnoteReference w:id='1'/></w:r>", "w:endnoteReference"),
+            ("<w:r><w:commentReference w:id='0'/></w:r>", "w:commentReference"),
+            ("<w:r><w:t>a</w:t><w:tab/></w:r>", "w:tab"),
+            ("<w:r><w:t>a</w:t><w:br/></w:r>", "w:br"),
+            ("<w:r><w:sym w:font='Symbol' w:char='F0B7'/></w:r>", "w:sym"),
+        ];
+        for (run, name) in anchors {
+            let source = crate::test_package::docx(&format!("<w:p><w:r><w:t>a</w:t></w:r>{run}<w:r><w:t>z</w:t></w:r></w:p>"), None);
+            let mut doc = Document::from_bytes(source.clone()).unwrap();
+            // the field case anchors on its end run (index 5); the others on the run after "a"
+            let at = if name == "w:fldChar" { 5 } else { 1 };
+            let anchor = crate::RunRef::new(doc.paragraph(0).unwrap().para_ref(), at);
+            match doc.replace_run_with_page_field(anchor, FieldSpec::Page) {
+                Err(Error::RunNotTextOnly { child }) => assert_eq!(child, name),
+                other => panic!("{name}: {other:?}"),
+            }
+            assert_eq!(doc.to_bytes().unwrap(), source, "{name}");
         }
     }
 

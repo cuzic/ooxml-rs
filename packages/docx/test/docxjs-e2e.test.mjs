@@ -394,7 +394,7 @@ test('python-docx reads table widths, mixed spans, nested blocks and trailing pa
   children.splice(1, 0, new Paragraph('between'));
   const result = await readback(await Packer.toBuffer(new Document({ sections: [{ children }] })), dir);
   assert.deepEqual(result.paragraphs.map(p => p.text), ['between', '']);
-  assert.deepEqual(result.tables.map(t => t.width), [['auto', '0'], ['nil', '0'], ['dxa', '6000'], ['pct', '2500']]);
+  assert.deepEqual(result.tables.map(t => t.width), [['auto', '6000'], ['nil', '0'], ['dxa', '6000'], ['pct', '2500']]);
   for (const table of result.tables) {
     assert.deepEqual(table.grid, [1000, 2000, 3000]);
     assert.deepEqual(table.cells, [['A', 'A', 'B'], ['A', 'A', 'B'], ['C', 'C', 'D\n']]);
@@ -485,8 +485,8 @@ test('two sections with first, even and default headers and footers', async () =
     assert.equal(result.even, true);
     assert.deepEqual(result.paragraphs.map(p => p.text), ['A', 'B']);
     assert.deepEqual(result.sections, [
-      ['NEW_PAGE', true, 'PORTRAIT', [['head', 'line'], ['Page 1/1 in 1', 'intro'], ['left'], ['Page 1/1 in 1', 'tail'], ['start'], ['end']]],
-      ['ODD_PAGE', false, 'LANDSCAPE', [['second'], ['Page 1/1 in 1', 'intro'], ['left'], ['Page 1/1 in 1', 'tail'], ['start'], ['other']]],
+      ['NEW_PAGE', true, 'PORTRAIT', [['head', 'line'], ['Page / in ', 'intro'], ['left'], ['Page / in ', 'tail'], ['start'], ['end']]],
+      ['ODD_PAGE', false, 'LANDSCAPE', [['second'], ['Page / in ', 'intro'], ['left'], ['Page / in ', 'tail'], ['start'], ['other']]],
     ]);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -501,7 +501,7 @@ test('page field at a section break before a populated or empty section', async 
       const doc = new Document({ sections: [{ children: [page] }, { children }] });
       const result = await readback(await Packer.toBuffer(doc), dir);
       assert.equal(result.sections.length, 2);
-      assert.deepEqual(result.paragraphs.map(p => p.text), ['1', children.length ? 'next' : '']);
+      assert.deepEqual(result.paragraphs.map(p => p.text), ['', children.length ? 'next' : '']);
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -529,7 +529,7 @@ test('lists, links, bookmarks, a table and a TOC work in a later section and a l
     const result = await readback(await Packer.toBuffer(doc), dir);
     assert.equal(result.sections.length, 3);
     const texts = result.paragraphs.map(p => p.text);
-    for (const t of ['first', 'item', 'marked', 'web', 'back', 'page 1']) assert.ok(texts.some(x => x.includes(t)), t + ' in ' + JSON.stringify(texts));
+    for (const t of ['first', 'item', 'marked', 'web', 'back', 'page ']) assert.ok(texts.some(x => x.includes(t)), t + ' in ' + JSON.stringify(texts));
     assert.deepEqual(result.tables.map(t => t.cells), [[['cell']]]);
   } finally {
     await rm(dir, { recursive: true, force: true });

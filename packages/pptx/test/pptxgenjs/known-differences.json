@@ -1,5 +1,5 @@
 {
-  "about": "ADR-0037 § Conformance \"Semantic comparison\": fields excluded from the comparison of the two dumps, each with its reason and the PptxGenJS 4.0.1 source it comes from (tag v4.0.1, commit 3c9ec1b6). A new entry needs review like code and an owner decision (ADR-0037 note of 2026-12-28). `path` uses the dump's keys with `*` for list positions; a list of paths applies one decision to each. Rules: `ignore` skips the field; `equivalent` accepts the upstream value `upstream` against our `ours`; `ignore-when-upstream-matches` skips the field when the upstream value matches `pattern`; `ignore-when-svg` skips the field of a picture that carries an svgBlip on both sides; `run-format-in-list-style` accepts upstream's level-1 `defRPr` of a slide number's list style when ours has no list style and every field in `fields` of the defRPr equals the same field of ours' field runs (the defRPr values are compared as the field runs' own); `empty-text-body` drops ours' text body from a shape for which upstream writes none, when ours' body is `bodyPr` as listed, no list style and one paragraph without runs or other fields; `not-dumped` documents a difference outside what dump.py reads.",
+  "about": "ADR-0037 § Conformance \"Semantic comparison\": fields excluded from the comparison of the two dumps, each with its reason and the PptxGenJS 4.0.1 source it comes from (tag v4.0.1, commit 3c9ec1b6). A new entry needs review like code and an owner decision (ADR-0037 note of 2026-12-28). `path` uses the dump's keys with `*` for list positions; a list of paths applies one decision to each. Rules: `ignore` skips the field; `equivalent` accepts the upstream value `upstream` against our `ours` (equal as JSON, so an object value must match as a whole); `ignore-when-upstream-matches` skips the field when the upstream value matches `pattern`; `ignore-when-svg` skips the field of a picture that carries an svgBlip on both sides; `run-format-in-list-style` accepts upstream's level-1 `defRPr` of a slide number's list style when ours has no list style and every field in `fields` of the defRPr equals the same field of ours' field runs (the defRPr values are compared as the field runs' own); `empty-text-body` drops ours' text body from a shape (or a table cell covered by a merge on both sides) for which upstream writes none, when ours' body is `bodyPr` as listed (its `other` lists every bodyPr attribute and child dump.py does not read otherwise), no list style and one paragraph without runs or other fields; `not-dumped` documents a difference outside what dump.py reads. A rule with `when` applies only to a shape whose listed fields hold the listed values on both sides.",
   "entries": [
     {
       "id": "cnvpr-id",
@@ -150,11 +150,39 @@
     },
     {
       "id": "empty-text-body",
-      "path": "slides.*.shapes.*.paragraphs",
+      "path": ["slides.*.shapes.*.paragraphs", "slides.*.shapes.*.rows.*.cells.*.paragraphs"],
       "rule": "empty-text-body",
-      "bodyPr": {"anchor": null, "anchorCtr": null, "insets": {"l": null, "t": null, "r": null, "b": null}, "wrap": null, "vert": null, "autofit": null},
-      "reason": "addShape without text: upstream writes no p:txBody, ours writes `<a:bodyPr/><a:lstStyle/><a:p/>`. An empty paragraph draws nothing, and the empty bodyPr sets no autofit that could resize the shape. Text, a paragraph field or another bodyPr still fails.",
-      "source": ["src/gen-objects.ts:676", "src/gen-xml.ts:1160"]
+      "bodyPr": {"anchor": null, "anchorCtr": null, "insets": {"l": null, "t": null, "r": null, "b": null}, "wrap": null, "vert": null, "autofit": null, "other": null},
+      "reason": "addShape without text, and a cell covered by a colspan/rowspan: upstream writes no p:txBody (a covered cell is `<a:tcPr/>`), ours writes `<a:bodyPr/><a:lstStyle/><a:p/>`. An empty paragraph draws nothing, a covered cell's text is not drawn, and the empty bodyPr sets no autofit that could resize the shape. Text, a paragraph field or any bodyPr attribute or child (`other` included: rot, numCol, vertOverflow, a:prstTxWarp, ...) still fails.",
+      "source": ["src/gen-objects.ts:676", "src/gen-xml.ts:1160", "src/gen-xml.ts:291-293"]
+    },
+    {
+      "id": "picture-sizing-fill-rect",
+      "path": "slides.*.shapes.*.fillRect",
+      "rule": "equivalent",
+      "upstream": null,
+      "ours": {"l": 0, "t": 0, "r": 0, "b": 0},
+      "reason": "A picture with `sizing` (contain, cover, crop): upstream writes `<a:srcRect .../><a:stretch/>`, ours `<a:stretch><a:fillRect/></a:stretch>` as upstream does for every other picture (src/gen-xml.ts:603). A stretch without a fill rectangle fills the whole frame, the same as a fillRect with zero offsets. A fillRect with an offset on ours' side, or one on upstream's, still fails.",
+      "source": ["src/gen-xml.ts:55", "src/gen-xml.ts:65", "src/gen-xml.ts:76"]
+    },
+    {
+      "id": "shape-line-solid-dash",
+      "path": "slides.*.shapes.*.line.dash",
+      "rule": "equivalent",
+      "upstream": "solid",
+      "ours": null,
+      "when": {"style": false, "placeholder": null},
+      "reason": "addShape with a line: upstream defaults `dashType` to 'solid' and writes `<a:prstDash val=\"solid\"/>`; ours writes no prstDash for a solid line. Only for a shape that is not a placeholder and has no p:style on either side (`when`): nothing then supplies another dash, so a line without a dash is solid. Another dash upstream, any dash written by ours, a p:style or a placeholder still fails.",
+      "source": ["src/gen-objects.ts:688", "src/gen-xml.ts:511"]
+    },
+    {
+      "id": "body-rtl-col",
+      "path": "slides.*.shapes.*.bodyPr.other",
+      "rule": "equivalent",
+      "upstream": {"rtlCol": "0"},
+      "ours": null,
+      "reason": "Upstream writes rtlCol=\"0\" on every text box's a:bodyPr; ours omits it. false is the schema default of CT_TextBodyProperties@rtlCol, so columns run left to right either way. Another attribute or child on either side, or rtlCol=\"1\", still fails.",
+      "source": ["src/gen-xml.ts:1089", "src/gen-xml.ts:1124"]
     }
   ]
 }

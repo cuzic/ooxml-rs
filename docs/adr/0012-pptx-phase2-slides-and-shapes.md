@@ -960,8 +960,11 @@ line, `w="0"` on `Line::None`, and on a drawn line an explicit `a:prstDash`
 (`solid` or `sysDash`) and `a:headEnd`/`a:tailEnd` of type `none` with
 `w`/`len` `med`. Upstream's `a:round` join is not written (no generated type
 for it; it does not change a straight border). Its checks and refusals are
-those of `set_cell_edge`. `set_border`, `set_cell_edge` and `set_borders`
-are unchanged.
+those of `set_cell_edge`. On a merged range it writes the edge on the
+range's origin cell only and none on the covered cells, as upstream
+(`src/gen-xml.ts:291-293` writes `<a:tcPr/>` for them) and PowerPoint do
+(#973); `set_cell_edge` writes the covered cells along the edge instead.
+`set_border`, `set_cell_edge` and `set_borders` are unchanged.
 
 ### Post-acceptance note — ADR-0037 M1 additional unit C
 

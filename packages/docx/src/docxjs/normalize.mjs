@@ -249,26 +249,34 @@ export function textRun(input) {
     // kept as a count and expanded by toPlan after the document total is checked
     if (n > 0) inlines.push({ kind: 'breaks', count: Math.ceil(n) });
   }
+  const joinBreaks = () => { if (inlines[0]?.kind === 'breaks' && inlines[1]?.kind === 'run') inlines[0].joined = true; };
   // run.ts:206 (`children`) and 247 (`else if`): `children` wins over `text`
   if (o.children) {
     check(Array.isArray(o.children), api, 'children', o.children);
+    // B: upstream writes the strings and tabs of `children` into one w:r; a plan run keeps a tab as "\t" in its text
+    let pending = '';
+    const flush = () => { if (pending !== '') inlines.push(run(pending)); pending = ''; };
     for (const [i, child] of o.children.entries()) {
       if (typeof child === 'string') {
         // run.ts:129-154 and 206-247: only `children` recognize these strings; the field takes the run's rPr
         const field = PAGE_FIELDS.get(child);
         if (child === 'SECTION') throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children[' + i + ']', child);
-        if (field) inlines.push({ kind: 'field', field, ...(Object.keys(rPr).length ? { rPr } : {}) });
-        else if (child !== '') inlines.push(run(child));
+        if (field) {
+          flush();
+          inlines.push({ kind: 'field', field, ...(Object.keys(rPr).length ? { rPr } : {}) });
+        } else pending += child;
       } else if (records.get(child)?.kind === 'tab') {
-        inlines.push({ kind: 'tab' });
+        pending += '\t';
       } else {
         throw new DocxJSCompatError('UNSUPPORTED_OPTION', api, 'children[' + i + ']', child);
       }
     }
+    flush();
   } else if (o.text !== undefined) {
     check(typeof o.text === 'string', api, 'text', o.text);
     if (o.text !== '') inlines.push(run(o.text)); // a plan run cannot be empty (du1 known difference)
   }
+  joinBreaks();
   return { kind: 'runs', inlines };
 }
 
@@ -793,8 +801,12 @@ export function countBreaks(blocks) {
 }
 
 // A bookmark holds inlines too, so the counts expand at every depth.
-const expand = inlines => inlines.flatMap(i => i.kind === 'breaks' ? Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' }))
-  : i.kind === 'bookmark' ? [{ ...i, inlines: expand(i.inlines) }] : [i]);
+// D: a `break` and the text of the same TextRun are one w:r upstream, so a joined count becomes leading "\n"s of
+// the run that follows (a newline in plan text is a line break).
+const expand = inlines => inlines.flatMap((i, at) => i.kind === 'breaks'
+  ? (i.joined ? [] : Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' })))
+  : i.kind === 'bookmark' ? [{ ...i, inlines: expand(i.inlines) }]
+  : i.kind === 'run' && inlines[at - 1]?.joined ? [{ ...i, text: '\n'.repeat(inlines[at - 1].count) + i.text }] : [i]);
 
 // The document plan (plan.schema.json). `created` is `YYYY-MM-DDTHH:MM:SSZ`, supplied by the Packer.
 export function toPlan(doc, created, base = null) {
@@ -1271,7 +1283,8 @@ function width(input, api, key) {
     return { type, size: Math.round(n * 50), [PERCENT]: Number(n) };
   }
   const size = twips(o.size, api, key + '.size');
-  return type === 'dxa' ? { type, size } : { type };
+  // upstream writes the size of an auto width as given (default table width: size 100)
+  return type === 'dxa' || (type === 'auto' && size) ? { type, size } : { type };
 }
 
 // src/file/table/table-properties/table-cell-margin.ts:92-107, table-borders.ts:41-45,94-111;
@@ -1360,7 +1373,7 @@ export function table(input) {
   const o = options(api, input);
   const rows = children(api, o.rows, 'rows', ['row']);
   check(rows.length > 0, api, 'rows', o.rows);
-  const t = { kind: 'table', width: { type: 'auto' }, ...box(o, api), rows: [] };
+  const t = { kind: 'table', width: { type: 'auto', size: 100 }, ...box(o, api), rows: [] };
   if (o.layout !== undefined) t.layout = enumValue('TableLayoutType', o.layout, api, 'layout');
   if (o.indent !== undefined) t.indent = width(o.indent, api, 'indent');
   if (o.alignment !== undefined) {
