@@ -1189,10 +1189,13 @@ fn blocks(nodes: &[Node]) -> Option<Vec<docx::NewBlock>> {
 
 /// Resolve the deferred items of the body and the notes, with `toc` (G10) run on the finished body.
 /// Main's order: body items, TOCs, then the notes' paragraphs and items (so bookmark ids are as before). Only when a body
-/// link names a bookmark that is not in the body (#959: one in a note) do the notes go in first.
+/// link or PAGEREF names a bookmark that is not in the body (#959: one in a note) do the notes go in first.
 fn resolve_later<'a>(doc: &mut Document, later: Vec<Later<'a>>, notes: &'a Notes<'a>, noted: &[(bool, usize, docx::NoteId)], media: &[&[u8]], blank: bool, toc: impl FnOnce(&mut Document) -> Result<()>) -> Result<()> {
     let names: Vec<String> = doc.bookmark_names().iter().map(|n| n.to_lowercase()).collect();
-    let cross = later.iter().any(|l| matches!(&l.what, What::Link { target: docx::HyperlinkTarget::Bookmark(n), .. } if !names.contains(&n.to_lowercase())));
+    let cross = later.iter().any(|l| match &l.what {
+        What::Link { target: docx::HyperlinkTarget::Bookmark(n), .. } | What::Field(docx::FieldSpec::PageRef { bookmark: n, .. }) => !names.contains(&n.to_lowercase()),
+        _ => false,
+    });
     if cross {
         let mut all = later;
         all.extend(write_notes(doc, notes, noted, media, blank)?);
@@ -2165,6 +2168,27 @@ mod tests {
         let (doc, foot, end) = (part(&b, "word/document.xml"), part(&b, "word/footnotes.xml"), part(&b, "word/endnotes.xml"));
         assert!(doc.contains(r#"w:anchor="nf""#) && doc.contains(r#"PAGEREF "ne""#), "{doc}");
         assert!(foot.contains(r#"w:anchor="tb""#) && end.contains(r#"PAGEREF "tb""#) && end.contains(r#"w:anchor="nf""#), "{foot}{end}");
+    }
+
+    /// #1011 round 2 M1: a body PAGEREF alone (no body link) to a note's bookmark, flat and in a table cell.
+    #[test]
+    fn pageref_alone_reaches_a_note_bookmark() {
+        let pageref = |a: &str| json!({"kind":"field","field":"pageRef","bookmark":a});
+        let para = |inlines: Value| json!({"kind":"paragraph","inlines":inlines});
+        let fnref = para(json!([text_run("a"), {"kind":"footnoteRef","key":"f"}]));
+        let note = json!([{"key":"f","blocks":[para(json!([{"kind":"bookmark","name":"nf","inlines":[text_run("x")]}]))]}]);
+        for blocks in [
+            json!([fnref.clone(), para(json!([text_run("p"), pageref("nf")]))]),
+            json!([fnref.clone(), grid(vec![vec![para(json!([text_run("p"), pageref("nf")]))]]), para(json!([text_run("z")]))]),
+        ] {
+            let mut p: Value = serde_json::from_str(&plan(blocks)).unwrap();
+            p["footnotes"] = note.clone();
+            let text = p.to_string();
+            let b = build(None, &text).unwrap();
+            assert_eq!(b, build_with(None, &text, &[], false).unwrap(), "batch and loop agree");
+            assert!(part(&b, "word/document.xml").contains(r#"PAGEREF "nf""#));
+            assert!(part(&b, "word/footnotes.xml").contains(r#"w:name="nf""#));
+        }
     }
 
     /// #1011 M1: without a link that crosses stories, a TOC's `_Toc` bookmarks get their ids before a note's bookmark, as before #959.
