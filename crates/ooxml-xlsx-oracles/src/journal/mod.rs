@@ -919,6 +919,8 @@ impl Pair {
             let anchors: Vec<Cell> = journal_record_in(&self.j, &self.model)
                 .array_anchors
                 .into_iter()
+                // (a copy of a copy: the source's own anchors came from an earlier copy)
+                .chain(self.copy_array_anchors.iter().copied())
                 .filter(|c| c.0 == source_id)
                 .filter_map(|c| self.model.pos_of(c))
                 .map(|(_, at)| self.model.id_of((position, at)))
