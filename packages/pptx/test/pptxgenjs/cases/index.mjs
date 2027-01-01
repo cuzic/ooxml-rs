@@ -115,7 +115,9 @@ const frame = {
   w: extent,
   h: extent,
   objectName: [['Named', defect('<&>"', NAME_TWICE, ['slide.addText']), ''], [[1, INVALID]]],
-  fill: [['FF0000', 'accent1', { color: '00FF00' }, { color: 'accent1', transparency: 50 }], [['bogus', INVALID], [{ transparency: 50 }, INVALID], [{ color: 'FF0000', type: 'solid' }, UNSUPPORTED]]],
+  // src/gen-utils.ts:198,206-213: `type: 'none'` writes no fill and ignores the colour (#979).
+  fill: [['FF0000', 'accent1', { color: '00FF00' }, { color: 'accent1', transparency: 50 }, { color: 'FF0000', type: 'solid' }, { type: 'none' }, { type: 'none', color: 'FF0000', transparency: 50 }],
+    [['bogus', INVALID], [{ transparency: 50 }, INVALID], [{ type: 'solid' }, INVALID], [{ type: 'gradient', color: 'FF0000' }, INVALID], [{ type: 'none', color: 'bogus' }, INVALID], [{ glow: 1 }, UNSUPPORTED]]],
   rotate,
   flipH: flag,
   flipV: flag,
@@ -187,6 +189,9 @@ const sub = (contract, outer, key, values, apis, base = {}) => {
 };
 sub('fill', 'fill', 'color', [['FF0000', '#00ff00', 'accent1', 'bg1'], [['red', INVALID], ['accent0', INVALID], [undefined, INVALID]]], ['slide.addShape', 'slide.addText']);
 sub('fill', 'fill', 'transparency', transparency, ['slide.addShape'], { color: 'FF0000' });
+// ShapeFillProps.type is 'none' | 'solid' (src/core-interfaces.ts:190-194); upstream writes nothing
+// for any other truthy value and solid for a falsy one (src/gen-utils.ts:198,206-213).
+sub('fill', 'fill', 'type', [['solid', 'none'], [['gradient', INVALID], ['', INVALID], ['None', INVALID], [null, INVALID]]], ['slide.addShape', 'slide.addText'], { color: 'FF0000' });
 sub('line', 'line', 'color', [['FF0000', '#0000ff', 'accent2'], [['bogus', INVALID]]], ['slide.addShape']);
 // 20116800 EMU = 1584 pt.
 sub('line', 'line', 'width', [[0, 0.25, 1, 1584, '2', '0'], [[1584.01, INVALID], [-1, INVALID], ['x', INVALID]]], ['slide.addShape']);
@@ -504,6 +509,13 @@ const handWritten = {
       s.addText('a\n\nb', { ...box(2), h: 2, hyperlink: { slide: 1 } });
     } },
     { name: 'percent coordinates on every side', option: 'slide.addText.x', run: pres => pres.addSlide().addText('percent', { x: '10%', y: '20%', w: '50%', h: '30%', fill: 'DDDDDD' }) },
+    // src/gen-xml.ts:303-305,317-318: a cell's own `{ type: 'none' }` keeps the table's fill out (#979).
+    { name: 'table fill.type none on the table and on a cell', option: 'slide.addTable', run: pres => {
+      const s = pres.addSlide();
+      s.addTable([[{ text: 'none', options: { fill: { type: 'none', color: 'FF0000' } } }, { text: 'table', options: {} },
+        { text: 'solid', options: { fill: { type: 'solid', color: '00FF00', transparency: 40 } } }]], { x: 0.5, y: 0.5, colW: [3, 3, 3], fill: { color: 'DDEEFF' } });
+      s.addTable([[{ text: 'none', options: {} }, { text: 'own', options: { fill: 'accent1' } }]], { x: 0.5, y: 2, colW: [3, 3], fill: { type: 'none' } });
+    } },
     { name: 'heading table as in the demos with an image background', option: 'slide.addTable', run: pres => {
       const s = pres.addSlide();
       s.background = { data: PNG };

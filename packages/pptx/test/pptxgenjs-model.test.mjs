@@ -181,6 +181,31 @@ test('roundRect plan and point width', async () => {
   }));
 });
 
+// #979: ShapeFillProps.type (src/core-interfaces.ts:190-194). src/gen-utils.ts:198,206-213
+// writes no fill element for 'none' (src/gen-xml.ts:505), the plain solid fill for 'solid'.
+test('fill.type on shapes and text', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.addShape('rect', { fill: { type: 'none' } });
+  slide.addShape('rect', { fill: { type: 'none', color: 'FF0000', transparency: 50 } });
+  slide.addText('t', { fill: { type: 'none' } });
+  slide.addShape('rect', { fill: { type: 'solid', color: 'accent1', transparency: 25 } });
+  const before = await plan();
+  const objects = before.slides[0].objects;
+  for (const object of objects.slice(0, 3)) assert.ok(!('fill' in object));
+  assert.deepEqual(objects[3].fill, { solid: { scheme: 'accent1', alpha: 75000 } });
+  for (const [api, add] of [['slide.addShape', fill => slide.addShape('rect', { fill })], ['slide.addText', fill => slide.addText('t', { fill })]]) {
+    // Outside the d.ts union, or `solid` with no colour (upstream warns and writes black).
+    for (const type of ['gradient', '', null, 'NONE']) {
+      assert.throws(() => add({ type, color: 'FF0000' }), refusal('INVALID_VALUE', api, 'fill.type'));
+    }
+    assert.throws(() => add({ type: 'solid' }), refusal('INVALID_VALUE', api, 'fill.color'));
+    assert.throws(() => add({ type: 'none', color: 'bad' }), refusal('INVALID_VALUE', api, 'fill.color'));
+    assert.throws(() => add({ type: 'none', transparency: 101 }), refusal('INVALID_VALUE', api, 'fill.transparency'));
+  }
+  assert.deepEqual(await plan(), before);
+});
+
 async function text(opts, value = 'X') {
   const { pres, plan } = fixture();
   pres.addSlide().addText(value, opts);
@@ -2793,6 +2818,22 @@ test('table defaults apply to each run and explicit sizes leave the grid indepen
   assert.deepEqual(cell.paragraphs[0].runs, [
     { ...format, text: 'A' }, { ...format, text: 'B', color: { rgb: 'FFFFFF' } },
   ]);
+});
+
+// #979: a cell's own `{ type: 'none' }` is truthy, so it is not replaced by the table's
+// fill (src/gen-xml.ts:303-305) and writes none (src/gen-xml.ts:317-318, src/gen-utils.ts:206-213).
+test('table fill.type', async () => {
+  const t = await table([[{ text: 'a', options: { fill: { type: 'none', color: 'FF0000' } } }, 'b',
+    { text: 'c', options: { fill: { type: 'solid', color: '00FF00' } } }]], { fill: { color: 'ABCDEF' } });
+  assert.deepEqual(t.rows[0].cells.map(c => c.fill), [undefined, { rgb: 'ABCDEF' }, { rgb: '00FF00' }]);
+  const none = await table([['a', { text: 'b', options: { fill: 'accent1' } }]], { fill: { type: 'none' } });
+  assert.deepEqual(none.rows[0].cells.map(c => c.fill), [undefined, { scheme: 'accent1' }]);
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  const before = await plan();
+  assert.throws(() => slide.addTable([['a']], { fill: { type: 'pattern', color: 'FF0000' } }), refusal('INVALID_VALUE', 'slide.addTable', 'fill.type'));
+  assert.throws(() => slide.addTable([[{ text: 'a', options: { fill: { type: 'solid' } } }]]), refusal('INVALID_VALUE', 'slide.addTable', 'rows[0][0].options.fill.color'));
+  assert.deepEqual(await plan(), before);
 });
 
 test('M2 table run paragraphs and translucent fill', async () => {

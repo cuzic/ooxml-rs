@@ -69,6 +69,23 @@ function color(value, api, prefix, key = prefix + 'color') {
   return { scheme: token };
 }
 
+// A ShapeFillProps object (src/core-interfaces.ts:175-200) as the solid colour,
+// or undefined for `type: 'none'`, which upstream writes as no fill element
+// (src/gen-utils.ts:198,206-213). A colour or transparency next to 'none' is
+// still checked, then unused, as upstream ignores it (like `shadow.type: 'none'`).
+function fillColor(api, input, contract, prefix) {
+  const f = options(api, input, contract, prefix);
+  check(f.type === undefined || f.type === 'solid' || f.type === 'none', api, prefix + 'type', f.type);
+  if (f.type === 'none') {
+    if (f.color !== undefined) color(f.color, api, prefix);
+    if (f.transparency !== undefined) alpha(f.transparency, api, prefix + 'transparency');
+    return undefined;
+  }
+  const solid = color(f.color, api, prefix);
+  if (f.transparency !== undefined) solid.alpha = alpha(f.transparency, api, prefix + 'transparency');
+  return solid;
+}
+
 // `slide.bkgd` and `slide.color` (src/slide.ts:86-92,122-125) take a bare colour.
 export function slideColor(value, api) {
   try {
@@ -217,10 +234,9 @@ function frame(api, preset, o, size, index) {
     // src/gen-utils.ts:195 (genXmlColorSelection), src/gen-xml.ts:505: a string is the solid colour.
     fill = { solid: color(o.fill, api, '', 'fill') };
   } else if (o.fill !== undefined) {
-    const f = options(api, o.fill, 'fill', 'fill.');
-    const solid = color(f.color, api, 'fill.');
-    if (f.transparency !== undefined) solid.alpha = alpha(f.transparency, api, 'fill.transparency');
-    fill = { solid };
+    const solid = fillColor(api, o.fill, 'fill', 'fill.');
+    // src/gen-utils.ts:198,206-213: `type: 'none'` writes no fill element at all (src/gen-xml.ts:505).
+    fill = solid && { solid };
   }
   const line = outline(api, o.line);
   const rot = rotation(api, o);
@@ -696,9 +712,9 @@ function cellDefaults(o, prefix, parent = {}) {
   }
   if (o.fill !== undefined) {
     // src/gen-utils.ts:197-200
-    const f = typeof o.fill === 'string' ? { color: o.fill } : options(tableApi, o.fill, 'tableFill', prefix + 'fill.');
-    result.fill = color(f.color, tableApi, prefix + 'fill.');
-    if (f.transparency !== undefined) result.fill.alpha = alpha(f.transparency, tableApi, prefix + 'fill.transparency');
+    // `type: 'none'` also drops the table's fill: the cell's own object wins (src/gen-xml.ts:303-305,318).
+    result.fill = typeof o.fill === 'string' ? color(o.fill, tableApi, prefix + 'fill.')
+      : fillColor(tableApi, o.fill, 'tableFill', prefix + 'fill.');
   }
   if (o.hyperlink !== undefined) result.target = link(o.hyperlink, tableApi, prefix + 'hyperlink');
   if (o.margin !== undefined || !parent.margins) result.margins = cellMargins(o.margin, prefix);
