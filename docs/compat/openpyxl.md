@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=112, known=62, unsupported=1, fail=0 (total 175)
+pass=113, known=61, unsupported=1, fail=0 (total 175)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -140,7 +140,7 @@ pass=112, known=62, unsupported=1, fail=0 (total 175)
 | u08_formulae_simple | pass |  |
 | u09_formulae_array | pass |  |
 | u10_datetime_iso_epoch | known | compat raises UnsupportedFeatureError: iso_dates (ADR section 10) |
-| u11_styles_defaults | known | compat raises UnsupportedFeatureError: Border.vertical (ADR section 10) |
+| u11_styles_defaults | pass |  |
 | u12_styles_cell_styles | pass |  |
 | u13_styles_colours | pass |  |
 | u14_styles_apply_rows_columns | pass |  |
