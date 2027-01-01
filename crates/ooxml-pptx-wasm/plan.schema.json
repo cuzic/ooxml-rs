@@ -665,6 +665,17 @@
             "null"
           ]
         },
+        "alpha": {
+          "description": "Picture only: `a:blip/a:alphaModFix@amt`, opacity in thousandths of a percent\n(PptxGenJS `transparency`, ADR-0037 M1 additional unit C).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_100000"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "altText": {
           "type": [
             "string",
@@ -1462,6 +1473,24 @@
         },
         "startAt": {
           "$ref": "#/$defs/Number_1_32767"
+        },
+        "sizePct": {
+          "description": "`a:buSzPct` of the numbers (ADR-0037 M1 additional unit C).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_25000_400000"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "font": {
+          "description": "`a:buFont@typeface` of the numbers, e.g. `+mj-lt`.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,

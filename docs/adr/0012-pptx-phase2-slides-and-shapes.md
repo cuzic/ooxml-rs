@@ -962,3 +962,18 @@ line, `w="0"` on `Line::None`, and on a drawn line an explicit `a:prstDash`
 for it; it does not change a straight border). Its checks and refusals are
 those of `set_cell_edge`. `set_border`, `set_cell_edge` and `set_borders`
 are unchanged.
+
+### Post-acceptance note — ADR-0037 M1 additional unit C
+
+- `PictureOptions` gains `alpha: Option<i32>`: the picture's opacity, written as
+  `a:blip/a:alphaModFix@amt` in thousandths of a percent (100000 is opaque), before the
+  blip's SVG `a:extLst`. It is checked before anything is written: outside 0–100000 is
+  `Error::ValueOutOfRange { what: "picture alpha" }` and the package is unchanged. The
+  generated `dml::AlphaModulationFixed` (`a:CT_AlphaModulateFixedEffect/a:alphaModFix`)
+  is new in the allowlist. Struct literals that list every field must add `alpha`.
+- `BulletSpec::AutoNumber` (ADR-0016) gains `font: Option<FontRef>` and
+  `size: Option<BulletSize>`, written as `a:buFont` and `a:buSz*` before `a:buAutoNum`
+  with the same checks as a character bullet's (`buSzPct` 25–400 %, `buSzPts`
+  100–400000, XML-safe typeface). PptxGenJS 4.0.1 writes `buSzPct 100000` and
+  `buFont +mj-lt` on every numbered bullet (`src/gen-xml.ts:894`). Patterns and
+  literals of the variant must name the new fields (or use `..`).

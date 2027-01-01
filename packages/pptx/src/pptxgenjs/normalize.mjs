@@ -344,12 +344,10 @@ export function imageObject(input, size, imageCount) {
     x: number(o.x, size.cx, 'x', 0), y: number(o.y, size.cy, 'y', 0),
     cx: number(o.w, size.cx, 'w', 914400), cy: number(o.h, size.cy, 'h', 914400),
   };
-  // src/gen-xml.ts:588-590 writes alphaModFix for it; ooxml-pptx has no picture
-  // transparency API yet (PR Open questions), so only zero is accepted.
-  if (o.transparency !== undefined) {
-    check(typeof o.transparency === 'number' && Number.isFinite(o.transparency), imageApi, 'transparency', o.transparency);
-    if (o.transparency) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', imageApi, 'transparency', o.transparency);
-  }
+  // src/gen-objects.ts:459, src/gen-xml.ts:581,590: a truthy transparency writes
+  // `a:alphaModFix amt=round((100 - t) * 1000)`; ImageProps documents 0-100
+  // (src/core-interfaces.ts:562-569), so other values are refused (§5).
+  const opacity = o.transparency === undefined ? undefined : alpha(o.transparency, imageApi, 'transparency');
   // src/gen-objects.ts:429: `typeof opt.rounding === 'boolean' ? opt.rounding : false`;
   // ours refuses other types. src/gen-xml.ts:611 writes an ellipse for true.
   if (o.rounding !== undefined) check(typeof o.rounding === 'boolean', imageApi, 'rounding', o.rounding);
@@ -359,6 +357,7 @@ export function imageObject(input, size, imageCount) {
     kind: 'picture', name: o.objectName || 'Image ' + imageCount, rect,
     ...(crop ? { crop: crop.srcRect } : {}), ...(o.rounding ? { rounding: true } : {}),
     rot: rotation(imageApi, o), flipH: o.flipH || undefined, flipV: o.flipV || undefined,
+    alpha: opacity,
     // src/gen-xml.ts:559: `altText || image`, where image is the path or 'preencoded.png'
     // (src/gen-objects.ts:416).
     altText: o.altText || source.path || 'preencoded.png',
@@ -943,8 +942,9 @@ function bullet(value, prefix, api = 'slide.addText') {
     };
     const numberStartAt = start('numberStartAt');
     const startAt = start('startAt');
-    // src/gen-xml.ts:894 `numberStartAt || startAt || '1'`: numeric zero falls through.
-    return pack({ autoNum: { scheme: style, startAt: numberStartAt || startAt || 1 } });
+    // src/gen-xml.ts:894 `numberStartAt || startAt || '1'`: numeric zero falls through;
+    // the numbers are written at 100% in the theme's major Latin face.
+    return pack({ autoNum: { scheme: style, startAt: numberStartAt || startAt || 1, sizePct: 100000, font: '+mj-lt' } });
   }
   check(b.style === undefined, api, key + '.style', b.style);
   check(b.startAt === undefined, api, key + '.startAt', b.startAt);

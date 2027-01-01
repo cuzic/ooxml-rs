@@ -1906,3 +1906,42 @@ No plan field, schema or Rust change: each option maps onto the existing plan v1
   (M1: 7 of 10; all slides: 7 of 81). `demo_image` 03 differs only in the text body ours writes
   on an `addShape` rectangle (upstream writes none, `src/gen-objects.ts:676`, `src/gen-xml.ts:1160`)
   and `demo_image` 05 only in the image shadow's `sx`/`sy`/`kx`/`ky`; neither comes from this unit.
+
+### M1 追加 unit C（画像の transparency と known の追加）
+
+Owner decision (2027-01-01): options the M1 demos use are implemented as M1; differences from
+upstream that change neither rendering nor meaning are known differences with the upstream
+file:line, differences that change what is drawn are fixed in ours. Sources are PptxGenJS
+v4.0.1 (`src/…`, tag v4.0.1).
+
+- **`addImage` `transparency`** (`demo_image` 01 passes 50). Upstream keeps `opt.transparency || 0`
+  (`src/gen-objects.ts:459`) and, when it is truthy, writes
+  `a:alphaModFix amt=round((100 - t) * 1000)` in the blip (`src/gen-xml.ts:581` for SVG, `:590`).
+  `ImageProps.transparency` is a number documented as 0–100 (`src/core-interfaces.ts:562-569`).
+  Ours takes a finite number 0–100 (0 writes nothing, 100 writes `amt="0"`); anything else is
+  `INVALID_VALUE` at call time, nothing recorded (§5), replacing the earlier refusal of nonzero
+  values (M1 unit 10). The plan picture gains `alpha` (0–100000, picture only: `InvalidPlan` on a
+  shape, `ValueOutOfRange` outside the range), applied through `PictureOptions::alpha`
+  (ADR-0012 note).
+- **Numbered bullets** (PR #964 round 2 m1). `dump.py` now reads a bullet's size
+  (`buSzPct`/`buSzPts`/`buSzTx`) and face (`buFont`/`buFontTx`). Upstream writes
+  `buSzPct 100000` and `buFont +mj-lt` before every `buAutoNum` (`src/gen-xml.ts:894`); the face
+  changes the numbers' glyphs, so ours now writes both. This supersedes the known difference of
+  M1 unit 7. Plan `autoNum` gains `sizePct` (25000–400000) and `font` (non-empty), applied through
+  `BulletSpec::AutoNumber { font, size }` (ADR-0012 note).
+- **Known differences** (`known-differences.json`; each holds only for the value listed, so
+  another value still fails):
+
+  | Id | Fields | Upstream | Ours | Why the drawing is the same | Source |
+  |---|---|---|---|---|---|
+  | `shadow-scale` | outer shadow `sx`, `sy` | 100000 | absent | 100000 is the schema default: an unscaled shadow. | `src/gen-xml.ts:528, 623` |
+  | `shadow-skew` | outer shadow `kx`, `ky` | 0 | absent | 0 is the schema default: no skew. | `src/gen-xml.ts:528, 623` |
+  | `table-border-join` | `borders.{l,r,t,b}.join` of table cells | `round` | absent | A join shapes corners only; a cell edge is one straight segment (decided in "ハーネスの差の仕分け"). Shape outlines keep their join compared. | `src/gen-xml.ts:358` |
+  | `empty-text-body` | `bodyPr`, `paragraphs` of a shape | no `p:txBody` | `<a:bodyPr/><a:lstStyle/><a:p/>` | An empty paragraph draws nothing and the empty `bodyPr` sets no autofit. Text, a paragraph field, a list style or another `bodyPr` still fails. | `src/gen-objects.ts:676`, `src/gen-xml.ts:1160` |
+
+  Known-difference paths may now be a list (one decision over several fields). The new rule
+  `empty-text-body` drops ours' body before comparing only when upstream has none and ours' is
+  exactly the empty body above.
+- **Result** (harness, with M1 unit B merged): `demo_image` 01, 03 and 05 pass; M1 10 of 10,
+  all slides 10 of 81. 03 differed only in the empty text bodies, 05 only in the shadow scale
+  and skew, both now known.

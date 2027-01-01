@@ -7,7 +7,7 @@ Each vendored demo module (`packages/pptx/test/pptxgenjs/upstream/`) runs on Ppt
 refused nothing and the dumps are equal. A slide is M1 when every API and option it used is M1 in
 `pptxgenjs-option-contracts.mjs` (`milestones`); the denominator is every slide of every module.
 
-M1: 7 of 10 M1 slides pass. All slides: 7 of 81 pass.
+M1: 10 of 10 M1 slides pass. All slides: 10 of 81 pass.
 
 ## Per module
 
@@ -17,7 +17,7 @@ The rendering comparison (ADR-0037 criterion 6) has not run yet: no rendering jo
 | --- | --- | --- | --- | --- | --- |
 | `demo_text` | 6 | 5 | 5 | 5 | not run |
 | `demo_shape` | 2 | 0 | 0 | 0 | not run |
-| `demo_image` | 5 | 5 | 2 | 2 | not run |
+| `demo_image` | 5 | 5 | 5 | 5 | not run |
 | `demo_master` | 6 | 0 | 0 | 0 | not run |
 | `demo_table` | 39 | 0 | 0 | 0 | not run |
 | `demo_chart` | 21 | 0 | 0 | 0 | not run |
@@ -38,11 +38,11 @@ Milestone `—` means the slide uses something outside the contract (listed).
 | `demo_text` | 6 | M1 | pass |  |  |
 | `demo_shape` | 1 | — | fail | refused: UNSUPPORTED_OPTION at slide.addShape.line.type | `fill.type`, `line.type`, `slide.addShape.angleRange`, `slide.addShape.lineHead`, `slide.addShape.lineSize`, `slide.addShape.points`, `slide.addShape.shapeName` |
 | `demo_shape` | 2 | — | fail | refused: UNSUPPORTED_OPTION at slide.addText.fill.type | `fill.alpha`, `fill.type`, `line.size`, `line.transparency`, `slide.addText.angleRange`, `slide.addText.points` |
-| `demo_image` | 1 | M1 | fail | refused: UNSUPPORTED_OPTION at slide.addImage.transparency |  |
+| `demo_image` | 1 | M1 | pass |  |  |
 | `demo_image` | 2 | M1 | pass |  |  |
-| `demo_image` | 3 | M1 | fail | differs (8 fields) |  |
+| `demo_image` | 3 | M1 | pass |  |  |
 | `demo_image` | 4 | M1 | pass |  |  |
-| `demo_image` | 5 | M1 | fail | differs (4 fields) |  |
+| `demo_image` | 5 | M1 | pass |  |  |
 | `demo_master` | 1 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin` |
 | `demo_master` | 2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin` |
 | `demo_master` | 3 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `runOptions.valign` |
@@ -113,18 +113,6 @@ Milestone `—` means the slide uses something outside the contract (listed).
 | `demo_media` | 2 | — | fail | setup refused: UNSUPPORTED_OPTION at pres.defineSlideMaster.margin | `pres.defineSlideMaster.margin`, `slide.addMedia`, `slide.addMedia.cover`, `slide.addMedia.h`, `slide.addMedia.path`, `slide.addMedia.type`, `slide.addMedia.w`, `slide.addMedia.x`, `slide.addMedia.y` |
 
 ## Differences of failing M1 slides
-
-### demo_image 3
-
-- `slides.*.shapes.*.bodyPr: null != {"anchor":null,"anchorCtr":null,"insets":{"l":null,"t":null,"r":null,"b":null},"wrap":null,"vert":null,"autofit":null}` (4×)
-- `slides.*.shapes.*.paragraphs: 0 items != 1 items` (4×)
-
-### demo_image 5
-
-- `slides.*.shapes.*.shadow.sx: 100000 != null`
-- `slides.*.shapes.*.shadow.sy: 100000 != null`
-- `slides.*.shapes.*.shadow.kx: 0 != null`
-- `slides.*.shapes.*.shadow.ky: 0 != null`
 
 ## Option coverage against `types/index.d.ts`
 

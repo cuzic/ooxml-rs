@@ -39,7 +39,7 @@ export interface ShapeOptions {
   flipV?: boolean;
   shadow?: ShadowOptions;
 }
-// PNG, JPEG, GIF and SVG. `transparency` accepts 0 only (no picture transparency API yet).
+// PNG, JPEG, GIF and SVG. `transparency` is 0-100 percent (written as a:alphaModFix).
 // Signed srcRect edges allow padding when the sizing box extends beyond the image.
 export interface ImageSizing {
   type: 'contain' | 'cover' | 'crop';
@@ -60,7 +60,7 @@ export interface ImageOptions {
   rotate?: number;
   flipH?: boolean;
   flipV?: boolean;
-  transparency?: 0;
+  transparency?: number;
   shadow?: ShadowOptions;
   hyperlink?: HyperlinkOptions;
   sizing?: ImageSizing;

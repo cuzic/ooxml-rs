@@ -158,6 +158,9 @@ def stroke_of(ln):
     # a bare <a:ln/> for `line: { type: 'none' }`).
     return {"fill": fill_of(ln) or {"type": "default"},
             "w": opt_int(ln.get("w")), "cap": ln.get("cap"), "cmpd": ln.get("cmpd"),
+            # Line join (PR #964 round 2 m1): a:round, a:bevel or a:miter.
+            "join": next((etree.QName(c).localname for c in ln if isinstance(c.tag, str)
+                          and etree.QName(c).localname in ("round", "bevel", "miter")), None),
             "dash": dash.get("val") if dash is not None else (
                 "custom" if one(ln, "./a:custDash") is not None else None),
             "head": end_of(one(ln, "./a:headEnd")),
@@ -219,16 +222,28 @@ def spacing_of(ppr, tag):
     return {}
 
 
+def bullet_appearance_of(ppr):
+    """a:buSzPct/buSzPts/buSzTx and a:buFont/buFontTx (PR #964 round 2 m1)."""
+    pct, pts = one(ppr, "./a:buSzPct"), one(ppr, "./a:buSzPts")
+    size = ({"pct": opt_int(pct.get("val"))} if pct is not None
+            else {"pts": opt_int(pts.get("val"))} if pts is not None
+            else {"text": True} if one(ppr, "./a:buSzTx") is not None else None)
+    font = one(ppr, "./a:buFont")
+    face = (font.get("typeface") if font is not None
+            else "+text" if one(ppr, "./a:buFontTx") is not None else None)
+    return {"size": size, "font": face}
+
+
 def bullet_of(ppr):
     if ppr is None:
         return None
     ch = one(ppr, "./a:buChar")
     if ch is not None:
-        return {"type": "char", "char": ch.get("char")}
+        return {"type": "char", "char": ch.get("char"), **bullet_appearance_of(ppr)}
     num = one(ppr, "./a:buAutoNum")
     if num is not None:
         return {"type": "autoNum", "numType": num.get("type"),
-                "startAt": opt_int(num.get("startAt"))}
+                "startAt": opt_int(num.get("startAt")), **bullet_appearance_of(ppr)}
     if one(ppr, "./a:buBlip") is not None:
         return {"type": "blip"}
     if one(ppr, "./a:buNone") is not None:

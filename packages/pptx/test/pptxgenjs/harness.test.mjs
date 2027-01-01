@@ -1,7 +1,8 @@
 // Unit checks of the ADR-0037 harness's classification and comparison rules.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compare, milestoneOf } from './scoreboard.mjs';
+import { readFileSync } from 'node:fs';
+import { compare, dropEmptyTextBody, milestoneOf } from './scoreboard.mjs';
 
 test('features are classified from the contract and its milestones', () => {
   assert.equal(milestoneOf('slide.addText'), 'M1');
@@ -27,6 +28,7 @@ test('features are classified from the contract and its milestones', () => {
   assert.equal(milestoneOf('slide.addChart'), null);
 });
 
+const knownDifferences = JSON.parse(readFileSync(new URL('known-differences.json', import.meta.url), 'utf8')).entries;
 const slide = (shape, extra = {}) => ({ layout: 'Blank', notes: null, ...extra, shapes: [shape] });
 const differs = (up, ours) => compare(up, ours, 'slides.1', 'slides.*').map(d => d.generic);
 
@@ -85,9 +87,53 @@ test('harness known differences: lastModifiedBy, slide number names and format',
     ['slides.*.shapes.*.listStyle', 'slides.*.shapes.*.paragraphs.*.runs.*.sz']);
 });
 
+// ADR-0037 M1 additional unit C: known differences that hold only for the default values.
+test('harness known differences: shadow scale and skew, table border join, empty text body', () => {
+  // src/gen-xml.ts:528,623: upstream writes sx/sy 100000 and kx/ky 0 on every outer shadow.
+  const shadow = extra => ({ kind: 'outer', blurRad: 1, dist: 1, dir: 1, algn: 'bl', rotWithShape: false,
+    sx: null, sy: null, kx: null, ky: null, color: null, ...extra });
+  const defaults = { sx: 100000, sy: 100000, kx: 0, ky: 0 };
+  assert.deepEqual(differs(slide({ shadow: shadow(defaults) }), slide({ shadow: shadow() })), []);
+  for (const [key, value] of [['sx', 50000], ['sy', 0], ['kx', 1], ['ky', -60000]]) {
+    assert.deepEqual(differs(slide({ shadow: shadow({ ...defaults, [key]: value }) }), slide({ shadow: shadow() })),
+      [`slides.*.shapes.*.shadow.${key}`]);
+  }
+  // Ours writing another value still fails against upstream's default.
+  assert.deepEqual(differs(slide({ shadow: shadow(defaults) }), slide({ shadow: shadow({ sx: 90000 }) })), ['slides.*.shapes.*.shadow.sx']);
+  // src/gen-xml.ts:358: a:round on table cell edges only; a straight edge draws the same with any join.
+  const edge = join => ({ w: 12700, join });
+  const table = join => slide({ rows: [{ cells: [{ borders: { l: edge(join), r: edge(join), t: edge(join), b: edge(join) } }] }] });
+  assert.deepEqual(differs(table('round'), table(null)), []);
+  assert.deepEqual(differs(table('bevel'), table(null)), ['l', 'r', 't', 'b'].map(k => `slides.*.shapes.*.rows.*.cells.*.borders.${k}.join`));
+  assert.deepEqual(differs(table('round'), table('miter')), ['l', 'r', 't', 'b'].map(k => `slides.*.shapes.*.rows.*.cells.*.borders.${k}.join`));
+  // A shape's outline has corners: its join is compared.
+  assert.deepEqual(differs(slide({ line: edge('round') }), slide({ line: edge(null) })), ['slides.*.shapes.*.line.join']);
+  // src/gen-objects.ts:676, src/gen-xml.ts:1160: no p:txBody for a shape without text.
+  const rule = knownDifferences.find(r => r.id === 'empty-text-body');
+  const blank = { align: null, level: null, marL: null, marR: null, indent: null, rtl: null, spaceBefore: null,
+    spaceAfter: null, lineSpacing: null, tabs: null, bullet: null, runs: [], endPara: null };
+  const none = { bodyPr: null, listStyle: null, paragraphs: [] };
+  const body = (paragraphs = [blank], bodyPr = rule.bodyPr) => ({ bodyPr, listStyle: null, paragraphs });
+  assert.deepEqual(differs(slide(none), slide(body())), []);
+  assert.deepEqual(dropEmptyTextBody(none, body(), rule.bodyPr), { ...none });
+  // Text, a second paragraph, a paragraph field or another bodyPr keep the body compared.
+  assert.deepEqual(differs(slide(none), slide(body([{ ...blank, runs: [{ text: 'a' }] }]))),
+    ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
+  assert.deepEqual(differs(slide(none), slide(body([blank, blank]))), ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
+  for (const field of [{ bullet: { type: 'none' } }, { endPara: { sz: 4800 } }]) {
+    assert.deepEqual(differs(slide(none), slide(body([{ ...blank, ...field }]))), ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
+  }
+  assert.deepEqual(differs(slide(none), slide({ ...body(), listStyle: [] })), ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.listStyle', 'slides.*.shapes.*.paragraphs']);
+  assert.deepEqual(differs(slide(none), slide(body([blank], { ...rule.bodyPr, autofit: { mode: 'shape' } }))),
+    ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
+  // Upstream with a body is compared as before, also against ours' empty body.
+  assert.deepEqual(differs(slide(body()), slide(none)), ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
+  assert.deepEqual(differs(slide(body([{ ...blank, runs: [{ text: 'a' }] }])), slide(body())), ['slides.*.shapes.*.paragraphs.*.runs']);
+});
+
 // Review M1 (PR #950 round 1): hand-edited upstream output must show up in the
 // dump comparison. Needs PYTHON with python-pptx 1.0.2 (ci.sh sets it).
-test('dump.py sees slide-number run formatting, border fills, line ends, underline and strike', { skip: !process.env.PYTHON && 'PYTHON not set' }, async () => {
+test('dump.py sees slide-number run formatting, border fills, line ends, underline, strike, bullets, joins, alpha and shadows', { skip: !process.env.PYTHON && 'PYTHON not set' }, async () => {
   const { execFileSync } = await import('node:child_process');
   const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
@@ -100,6 +146,10 @@ test('dump.py sees slide-number run formatting, border fills, line ends, underli
   s.addTable([[{ text: 'a', options: { border: [null, 0, { pt: '1', color: 'CFCFCF' }, null] } }]], { x: 0.5, y: 0.5, colW: [3] });
   s.addShape('line', { x: 1, y: 3, w: 3, h: 0, line: { color: 'FF0000', width: 2, beginArrowType: 'arrow', endArrowType: 'oval' } });
   s.addText([{ text: 'x', options: { strike: true, underline: { style: 'sng' } } }], { x: 1, y: 4, w: 3, h: 1 });
+  s.addText('n', { x: 1, y: 5, w: 3, h: 1, bullet: { type: 'number' } });
+  const png = 'image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  s.addImage({ data: png, x: 4, y: 1, w: 1, h: 1, transparency: 50, shadow: { type: 'outer' } });
+  s.addShape('rect', { x: 5, y: 5, w: 1, h: 1, objectName: 'Rect' });
   const original = await pres.write({ outputType: 'nodebuffer' });
   const dir = mkdtempSync(join(tmpdir(), 'pptxgenjs-dump-'));
   const dumpOf = async edit => {
@@ -128,6 +178,22 @@ test('dump.py sees slide-number run formatting, border fills, line ends, underli
     // Review m1 (PR #964 round 1): u and strike are attributes of a:rPr.
     assert.deepEqual(await changed(xml => xml.replace('strike="sngStrike"', 'strike="dblStrike"')), ['slides.*.shapes.*.paragraphs.*.runs.*.strike']);
     assert.deepEqual(await changed(xml => xml.replace('u="sng"', 'u="dbl"')), ['slides.*.shapes.*.paragraphs.*.runs.*.u']);
+    // PR #964 round 2 m1: numbered bullets' size and face, table edges' join (src/gen-xml.ts:894, :358).
+    assert.deepEqual(await changed(xml => xml.replace('<a:buSzPct val="100000"/><a:buFont typeface="+mj-lt"/>', '<a:buSzPct val="50000"/><a:buFont typeface="+mj-lt"/>')),
+      ['slides.*.shapes.*.paragraphs.*.bullet.size.pct']);
+    assert.deepEqual(await changed(xml => xml.replace('<a:buFont typeface="+mj-lt"/>', '<a:buFont typeface="Arial"/>')),
+      ['slides.*.shapes.*.paragraphs.*.bullet.font']);
+    assert.deepEqual(await changed(xml => xml.replace('<a:buFont typeface="+mj-lt"/>', '')), ['slides.*.shapes.*.paragraphs.*.bullet.font']);
+    assert.deepEqual(await changed(xml => xml.replace('<a:round/>', '<a:bevel/>')), ['slides.*.shapes.*.rows.*.cells.*.borders.b.join']);
+    // ADR-0037 M1 additional unit C: picture transparency and outer shadow scale/skew (src/gen-xml.ts:590, :623).
+    assert.deepEqual(await changed(xml => xml.replace('<a:alphaModFix amt="50000"/>', '<a:alphaModFix amt="40000"/>')), ['slides.*.shapes.*.alphaMod']);
+    assert.deepEqual(await changed(xml => xml.replace(/<a:outerShdw sx="100000" sy="100000" kx="0" ky="0"/, '<a:outerShdw sx="50000" sy="100000" kx="0" ky="600000"')),
+      ['slides.*.shapes.*.shadow.sx', 'slides.*.shapes.*.shadow.ky']);
+    // src/gen-objects.ts:676, src/gen-xml.ts:1160: ours' empty body on a shape without text is known; text in it is not.
+    const body = inner => xml => xml.replace(/(name="Rect"[\s\S]*?<\/p:spPr>)<\/p:sp>/, `$1<p:txBody><a:bodyPr/><a:lstStyle/>${inner}</p:txBody></p:sp>`);
+    assert.deepEqual(await changed(body('<a:p/>')), []);
+    assert.deepEqual(await changed(body('<a:p><a:r><a:t>x</a:t></a:r></a:p>')), ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
+    assert.deepEqual(await changed(body('<a:p><a:pPr algn="ctr"/></a:p>')), ['slides.*.shapes.*.bodyPr', 'slides.*.shapes.*.paragraphs']);
     // src/gen-xml.ts:422: `isTextBox` is compared (M1 unit B).
     assert.deepEqual(await changed(xml => xml.replace('<p:cNvSpPr/>', '<p:cNvSpPr txBox="1"/>')), ['slides.*.shapes.*.txBox']);
   } finally {
