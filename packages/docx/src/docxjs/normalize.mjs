@@ -249,6 +249,7 @@ export function textRun(input) {
     // kept as a count and expanded by toPlan after the document total is checked
     if (n > 0) inlines.push({ kind: 'breaks', count: Math.ceil(n) });
   }
+  const joinBreaks = () => { if (inlines[0]?.kind === 'breaks' && inlines[1]?.kind === 'run') inlines[0].joined = true; };
   // run.ts:206 (`children`) and 247 (`else if`): `children` wins over `text`
   if (o.children) {
     check(Array.isArray(o.children), api, 'children', o.children);
@@ -275,6 +276,7 @@ export function textRun(input) {
     check(typeof o.text === 'string', api, 'text', o.text);
     if (o.text !== '') inlines.push(run(o.text)); // a plan run cannot be empty (du1 known difference)
   }
+  joinBreaks();
   return { kind: 'runs', inlines };
 }
 
@@ -763,8 +765,12 @@ export function countBreaks(blocks) {
 }
 
 // A bookmark holds inlines too, so the counts expand at every depth.
-const expand = inlines => inlines.flatMap(i => i.kind === 'breaks' ? Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' }))
-  : i.kind === 'bookmark' ? [{ ...i, inlines: expand(i.inlines) }] : [i]);
+// D: a `break` and the text of the same TextRun are one w:r upstream, so a joined count becomes leading "\n"s of
+// the run that follows (a newline in plan text is a line break).
+const expand = inlines => inlines.flatMap((i, at) => i.kind === 'breaks'
+  ? (i.joined ? [] : Array.from({ length: i.count }, () => ({ kind: 'break', type: 'line' })))
+  : i.kind === 'bookmark' ? [{ ...i, inlines: expand(i.inlines) }]
+  : i.kind === 'run' && inlines[at - 1]?.joined ? [{ ...i, text: '\n'.repeat(inlines[at - 1].count) + i.text }] : [i]);
 
 // The document plan (plan.schema.json). `created` is `YYYY-MM-DDTHH:MM:SSZ`, supplied by the Packer.
 export function toPlan(doc, created, base = null) {
