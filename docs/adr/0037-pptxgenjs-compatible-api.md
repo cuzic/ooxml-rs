@@ -1697,3 +1697,69 @@ raise `InvalidPlan`. Omission preserves the solid heading border format.
   (`demo_text` 05, 06; `demo_image` 01, 04), against 10 in the table of § "Running a demo", and none
   passes. The remaining differences are listed in the PR and wait for an owner decision; no
   known difference was added beyond this ADR's list.
+
+### M2 unit 3 — autoPage (continuation of M1 unit 11 and M2 unit 1)
+
+The JS facade now accepts `autoPage`, `autoPageRepeatHeader`,
+`autoPageHeaderRows`, `autoPageLineWeight`, `autoPageCharWeight` and
+`autoPageSlideStartY`. No plan fields or Rust errors change: a call
+expands into ordinary v1 tables and slides before anything is recorded.
+Following slides are reused in order. Additional slides use the source
+layout and the default section rules. The facade does not expose
+references to generated slides.
+
+Rebuilt outside the loop after m2u3 failed (PR #946). The split uses
+the upstream line estimate only (src/gen-tables.ts:16-171,194-214,
+319-364,408-503) to decide where each cell is cut. Runs, links, line
+breaks (CRLF included) and formats come from one normalization of the
+whole table, the same as without `autoPage`.
+Each page takes slices of the normalized cells. A run cut by a page break
+becomes two runs with the same properties. A table that fits on one
+page therefore plans exactly like the same call without `autoPage`, and
+the model tests pin that. Each page's frame, grid and row heights go
+through the ordinary table normalization with the page's spans.
+As upstream builds each page as its own table, the default black is
+decided per page (src/gen-objects.ts:833-835,982): a page without links
+gets it even when another page has links. As upstream finds `hyperlink`
+in the page rows' JSON, a page counts as linked when one of its runs has
+a link or one of its source cells has `options.hyperlink`, including a
+cell that is only padding on that page.
+Added slides join the section a plain `addSlide()` would. If that needs
+a `Default-N` section whose name the loaded deck already uses, the call
+is refused as `slide.addTable` `INVALID_VALUE` (`sectionTitle`) before
+anything is recorded.
+
+Repeated headers consume no estimated height. A final partial column
+cycle consumes no line height. An empty run array counts as one blank
+line (src/gen-tables.ts:56-62,80-94,159-161). Array `rowH` keeps the
+input length check. Each page indexes it from zero; a row without a value
+(a repeated split header) falls back to `Number(rowH)`, and otherwise to
+the share of `h` (src/gen-objects.ts:981-982, src/gen-xml.ts:259-268).
+
+Known differences from upstream:
+
+- Numeric rich-text runs have no estimated lines (src/gen-tables.ts:80),
+  but unlike upstream they keep their text and link, with the text
+  before them (or on the cell's first page). Their links are
+  validated, so an unknown slide gives `LinkSlideNotFound` and no output.
+- Text keeps its normalized spaces: upstream rebuilds runs word by word
+  from trimmed text.
+- A cell with no line on a page (upstream pads it with an empty run) is
+  an empty paragraph without runs, so it inherits no cell link.
+
+Refused here (`INVALID_VALUE` unless noted; nothing is recorded):
+
+- nonboolean switches (`UNSUPPORTED_OPTION`), nonfinite numeric options,
+  fractional or negative header counts, negative or oversized start
+  coordinates, pages whose spans do not close, and expansion beyond the
+  16 MiB plan budget. The existing table limits apply to the input and
+  each page.
+- two inputs on which upstream v4.0.1 throws: a row that rowspans cover
+  entirely, `[]` (path `rows[N]`; upstream hits an undefined `srcCell`,
+  src/gen-tables.ts:412,470), and a split that leaves any page without
+  rows (option `autoPage`; upstream then calls `addTable([])`, which
+  throws `Array expected!`, src/gen-objects.ts:746-749,982). That
+  happens on the first page when its first line does not fit, and on a
+  later page when the only line that fits is one without words (an
+  oversized first word, src/gen-tables.ts:146-151). Without `autoPage`
+  these stay ordinary tables.
