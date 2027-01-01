@@ -709,7 +709,7 @@ impl Workbook {
     #[pyo3(signature = (sheet, cells, **fields))]
     fn set_declared_font(&self, py: Python<'_>, sheet: &Bound<'_, PyAny>, cells: &Bound<'_, PyAny>, fields: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
         let (sheet, cells) = (SheetArg::parse(sheet)?, cells_arg(py, cells)?);
-        let font = declared_font_arg(fields)?;
+        let font = declared_font_arg(fields, true)?;
         self.on_sheet(py, &sheet, |j| j.set_declared_font(sheet.as_ref(), &cells, &font))
     }
 
@@ -797,7 +797,7 @@ impl Workbook {
     ) -> PyResult<()> {
         let font = match font {
             None => None,
-            Some(d) => Some(declared_font_arg(Some(d))?),
+            Some(d) => Some(declared_font_arg(Some(d), true)?),
         };
         let alignment = alignment
             .map(|d| -> PyResult<Alignment> {
@@ -939,7 +939,7 @@ impl Workbook {
         for run in runs.try_iter()? {
             let run = run?;
             let (text, fields): (String, Option<Bound<'_, PyDict>>) = run.extract()?;
-            let font = fields.as_ref().map(|f| declared_font_arg(Some(f))).transpose()?;
+            let font = fields.as_ref().map(|f| declared_font_arg(Some(f), false)).transpose()?;
             parsed.push((font, text));
         }
         self.on_sheet(py, &sheet, |j| j.set_rich_string_declared(sheet.as_ref(), at, &parsed))
@@ -1416,7 +1416,7 @@ pub(crate) fn font_parts(fields: Option<&Bound<'_, PyDict>>, declared: bool) -> 
     let (mut name, mut size) = (None, None);
     // ADR-0039 M2 C: the fields of a font Excel made; condense/extend are for `set_declared_font` only
     let allowed: &[&str] = if declared {
-        &["name", "size", "bold", "italic", "strike", "underline", "color", "family", "scheme", "charset", "vert_align", "condense", "extend", "off"]
+        &["name", "size", "bold", "italic", "strike", "underline", "color", "family", "scheme", "charset", "vert_align", "condense", "extend"]
     } else {
         &["name", "size", "bold", "italic", "strike", "underline", "color"]
     };
@@ -1427,7 +1427,6 @@ pub(crate) fn font_parts(fields: Option<&Bound<'_, PyDict>>, declared: bool) -> 
             "charset" => f.charset = v.extract()?,
             "condense" => f.condense = v.extract()?,
             "extend" => f.extend = v.extract()?,
-            "off" => {} // read by `declared_font_arg`
             "vert_align" => {
                 f.vert_align = match v.extract::<Option<String>>()?.as_deref() {
                     None => None,
@@ -1464,8 +1463,17 @@ pub(crate) fn font_parts(fields: Option<&Bound<'_, PyDict>>, declared: bool) -> 
 }
 
 // ADR-0039 M3 RT: the declared font of `set_declared_font`'s keywords.
-fn declared_font_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<DeclaredFont> {
-    let (mut font, name, size) = font_parts(fields, true)?;
+// `allow_off`: `off` is a `set_declared_font` keyword; a rich-text run refuses it (`build_rpr` writes no `val="0"`).
+fn declared_font_arg(fields: Option<&Bound<'_, PyDict>>, allow_off: bool) -> PyResult<DeclaredFont> {
+    let off = fields.and_then(|d| d.get_item("off").ok().flatten());
+    if off.is_some() && !allow_off {
+        return Err(PyValueError::new_err("a rich-text run cannot carry `off` (it writes no val=\"0\")"));
+    }
+    let rest = fields.map(|d| d.copy()).transpose()?;
+    if off.is_some() {
+        rest.as_ref().map(|d| d.del_item("off")).transpose()?;
+    }
+    let (mut font, name, size) = font_parts(rest.as_ref(), true)?;
     let mut declared = if font.condense { DECLARED_FONT_CONDENSE } else { 0 } | if font.extend { DECLARED_FONT_EXTEND } else { 0 };
     if let Some(name) = name {
         (font.name, declared) = (name, declared | DECLARED_FONT_NAME);
@@ -1474,7 +1482,7 @@ fn declared_font_arg(fields: Option<&Bound<'_, PyDict>>) -> PyResult<DeclaredFon
         (font.size, declared) = (font_size(size)?, declared | DECLARED_FONT_SIZE);
     }
     // ADR-0039 u11: `off=("strike", "condense", "extend")` writes those flags as `val="0"` (upstream does for an explicit False)
-    if let Some(off) = fields.and_then(|d| d.get_item("off").ok().flatten()) {
+    if let Some(off) = off {
         for k in off.extract::<Vec<String>>()? {
             declared |= match k.as_str() {
                 "strike" if !font.strike => DECLARED_FONT_STRIKE,
@@ -1552,7 +1560,7 @@ fn line_style_arg(group: &str, code: Option<String>, fields: Option<&Bound<'_, P
     use ooxml_xlsx::LineStyle as L;
     Ok(match group {
         "number_format" => L::NumFormat(code.ok_or_else(|| PyTypeError::new_err("number_format needs a code"))?),
-        "font" => L::DeclaredFont(declared_font_arg(fields)?),
+        "font" => L::DeclaredFont(declared_font_arg(fields, true)?),
         "fill" => L::Fill(fill_arg(fields)?),
         "border" => L::Border(border_arg(fields)?),
         "alignment" => {

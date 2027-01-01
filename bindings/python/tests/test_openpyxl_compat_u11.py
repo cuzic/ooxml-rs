@@ -56,3 +56,21 @@ def test_differential_font_still_refuses_false_flags():
     wb = Workbook()
     with pytest.raises(UnsupportedFeatureError):
         wb.active.conditional_formatting.add("A1", CellIsRule(operator="equal", formula=["1"], font=Font(strike=False)))
+
+
+def test_off_is_refused_by_rich_text_and_differential_fonts_and_changes_nothing():
+    wb = Workbook()
+    ws = wb.active
+    ws["A1"] = "x"
+    n = wb._native
+    before = n.to_bytes()
+    with pytest.raises(ValueError):
+        n.set_rich_text(0, (1, 1), [("a", {"bold": True, "off": ("strike",)})])
+    assert n.to_bytes() == before
+    from ooxml_rs.openpyxl.formatting.rule import CellIsRule
+
+    rule, dxf = CellIsRule(operator="equal", formula=["1"], font=Font(bold=True))._native(1)
+    before = n.to_bytes()
+    with pytest.raises(TypeError):  # an unknown key of the differential font
+        n.add_conditional_format(0, "B1", rule, {**dxf, "font": {**dxf["font"], "off": ("strike",)}})
+    assert n.to_bytes() == before

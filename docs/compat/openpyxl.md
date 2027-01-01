@@ -144,7 +144,7 @@ pass=112, known=62, unsupported=1, fail=0 (total 175)
 | u12_styles_cell_styles | pass |  |
 | u13_styles_colours | pass |  |
 | u14_styles_apply_rows_columns | pass |  |
-| u15_styles_merged | known | a colour given in lowercase hex (`Side(color="ff0000")`) is stored uppercase by the native writer; upstream keeps the case as typed (ADR-0039 M2 G: the gradient |
+| u15_styles_merged | known | a colour given in lowercase hex (`Side(color="ff0000")`) is stored uppercase: openpyxl saves the colour string as written, while the native keeps colours as `Co |
 | u16_styles_number_formats | pass |  |
 | u17_styles_page_setup | pass |  |
 | u18_styles_named_style | pass |  |

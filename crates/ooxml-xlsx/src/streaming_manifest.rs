@@ -112,7 +112,7 @@ pub fn read_shared_text(bytes: &[u8]) -> Result<Vec<SharedText>> {
 /// Reads shared strings with one flag byte per rich text run.
 /// The bits are [`crate::DeclaredFont::fields`]: bit 0 marks an explicit font
 /// name, bit 1 an explicit size, and the higher bits `outline`, `shadow`,
-/// `condense` and `extend`. Run fonts are read as written.
+/// `condense`, `extend` and `strike`. Run fonts are read as written.
 pub fn read_shared_text_with_font_fields(bytes: &[u8]) -> Result<Vec<(SharedText, Vec<u8>)>> {
     read_shared_text_records(bytes, true, |text, fields| (text, fields))
 }
