@@ -35,7 +35,8 @@ These rows list the option keys each API accepts. A listed key can have value re
 | `tableRun` | `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `hyperlink`, `breakLine`, `align`, `bullet` | `UNSUPPORTED_OPTION` |
 | `tableFill` | `color`, `transparency` | `UNSUPPORTED_OPTION` |
 | `tableBorder` | `pt`, `color`, `type` | `UNSUPPORTED_OPTION` |
-| `slide.addText` | `x`, `y`, `w`, `h`, `objectName`, `fill`, `line`, `rectRadius`, `rotate`, `flipH`, `flipV`, `shadow`, `hyperlink`, `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `transparency`, `align`, `valign`, `margin`, `shape`, `fit`, `wrap`, `placeholder`, `bullet`, `paraSpaceBefore`, `paraSpaceAfter`, `lineSpacing`, `lineSpacingMultiple`, `tabStops`, `indentLevel` | `UNSUPPORTED_OPTION` |
+| `slide.addText` | `x`, `y`, `w`, `h`, `objectName`, `fill`, `line`, `rectRadius`, `rotate`, `flipH`, `flipV`, `shadow`, `hyperlink`, `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `transparency`, `align`, `valign`, `margin`, `shape`, `fit`, `wrap`, `placeholder`, `isTextBox`, `border`, `bullet`, `paraSpaceBefore`, `paraSpaceAfter`, `lineSpacing`, `lineSpacingMultiple`, `tabStops`, `indentLevel` | `UNSUPPORTED_OPTION` |
+| `textBorder` | `type`, `color`, `pt` | `UNSUPPORTED_OPTION` |
 | `run` | `text`, `options` | `UNSUPPORTED_OPTION` |
 | `runOptions` | `fontSize`, `fontFace`, `bold`, `italic`, `underline`, `color`, `transparency`, `align`, `breakLine`, `bullet`, `paraSpaceBefore`, `paraSpaceAfter`, `lineSpacing`, `lineSpacingMultiple`, `tabStops`, `indentLevel`, `hyperlink` | `UNSUPPORTED_OPTION` |
 | `hyperlink` | `url`, `slide`, `tooltip` | `UNSUPPORTED_OPTION` |

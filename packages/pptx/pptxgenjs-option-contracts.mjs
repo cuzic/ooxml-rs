@@ -30,7 +30,8 @@ export const contracts = {
   tableRun: [...tableStyle, 'breakLine', 'align', 'bullet'],
   tableFill: ['color', 'transparency'],
   tableBorder: ['pt', 'color', 'type'],
-  'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap', 'placeholder', ...paragraph],
+  'slide.addText': [...frame, ...style, 'valign', 'margin', 'shape', 'fit', 'wrap', 'placeholder', 'isTextBox', 'border', ...paragraph],
+  textBorder: ['type', 'color', 'pt'],
   run: ['text', 'options'],
   runOptions: [...style, 'breakLine', ...paragraph, 'hyperlink'],
   hyperlink: ['url', 'slide', 'tooltip'],
@@ -52,8 +53,8 @@ export const milestones = {
   ...Object.fromEntries([
     'pres.author', 'pres.company', 'pres.revision', 'pres.subject', 'pres.title', 'pres.layout',
     'pres.rtlMode', 'pres.theme', 'pres.defineLayout', 'pres.addSection', 'pres.addSlide',
-    'pres.write', 'pres.writeFile', 'pres.stream', 'pres.ShapeType', 'pres.SchemeColor', 'pres.colors',
-    'slide.background', 'slide.hidden', 'slide.slideNumber', 'slide.addText', 'slide.addShape',
+    'pres.write', 'pres.writeFile', 'pres.stream', 'pres.ShapeType', 'pres.shapes', 'pres.SchemeColor', 'pres.colors',
+    'slide.background', 'slide.bkgd', 'slide.color', 'slide.hidden', 'slide.slideNumber', 'slide.addText', 'slide.addShape',
     'slide.addImage', 'slide.addNotes', 'slide.addTable',
   ].map(api => [api, 'M1'])),
   // The heading table (§ Milestones "Heading table"): one row of

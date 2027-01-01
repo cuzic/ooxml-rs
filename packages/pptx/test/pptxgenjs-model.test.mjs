@@ -284,7 +284,7 @@ function refusal(code, api, option) {
 // src/pptxgen.ts:640,742; src/slide.ts:86-92,146-244
 for (const [scope, names] of [
   ['pres', ['defineSlideMaster']],
-  ['slide', ['bkgd', 'addTable', 'addChart', 'addMedia']],
+  ['slide', ['addTable', 'addChart', 'addMedia']],
 ]) {
   for (const name of names) test('refuse ' + scope + '.' + name, async () => {
     const { pres, plan } = fixture();
@@ -303,7 +303,7 @@ test('reject unknown options and invalid values atomically', async () => {
   const before = await plan();
   assert.throws(() => pres.addSlide({ masterName: 'A' }), refusal('UNSUPPORTED_OPTION', 'pres.addSlide', 'masterName'));
   assert.throws(() => pres.addSlide({ sectionTitle: 'A' }), refusal('NOT_FOUND', 'pres.addSlide', 'sectionTitle'));
-  for (const key of ['lang', 'strike', 'isTextBox', 'constructor']) {
+  for (const key of ['lang', 'strike', 'autoFit', 'constructor']) {
     assert.throws(() => slide.addText('bad', { [key]: false }), refusal('UNSUPPORTED_OPTION', 'slide.addText', key));
   }
   for (const key of ['glow']) {
@@ -843,6 +843,132 @@ test('slide background plan', async () => {
     { solid: { rgb: 'AABBCC', alpha: 75000 } },
     { solid: { scheme: 'accent1' } },
   ]);
+});
+
+// M1 unit B. src/slide.ts:86-92 (the bkgd setter), src/gen-xml.ts:92-93 (the
+// solid background it fills in), src/gen-utils.ts:136-159 (hex or scheme).
+test('slide.bkgd fills in a solid background', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  assert.equal(slide.bkgd, undefined);
+  slide.bkgd = '030303';
+  assert.equal(slide.bkgd, '030303');
+  assert.deepEqual(slide.background, { color: '030303' });
+  const second = pres.addSlide();
+  second.bkgd = 'accent2';
+  // A cleared background takes a new bkgd again (`!this._background`, :88-89).
+  second.background = null;
+  second.bkgd = '#a1b2c3';
+  assert.deepEqual((await plan()).slides.map(s => s.background), [
+    { solid: { rgb: '030303' } },
+    { solid: { rgb: 'A1B2C3' } },
+  ]);
+});
+
+// src/slide.ts:86-92; src/gen-objects.ts:1144-1153; src/gen-xml.ts:90-93. Upstream
+// drops a bkgd over a background colour, replaces a later background colour with
+// the bkgd string, and writes nothing for the object form; each is refused (§5).
+test('slide.bkgd refusals record nothing', async () => {
+  const { pres, plan } = fixture();
+  const set = pres.addSlide();
+  set.background = { color: 'FF0000' };
+  const bare = pres.addSlide();
+  const before = await plan();
+  assert.throws(() => { set.bkgd = '00FF00'; }, refusal('INVALID_VALUE', 'slide.bkgd'));
+  for (const value of [{ path: 'a.png' }, 'red', '', null, 3]) {
+    assert.throws(() => { bare.bkgd = value; }, refusal('INVALID_VALUE', 'slide.bkgd'));
+  }
+  assert.equal(bare.bkgd, undefined);
+  assert.equal(set.bkgd, undefined);
+  assert.deepEqual(await plan(), before);
+  bare.bkgd = '00FF00';
+  const withBkgd = await plan();
+  assert.throws(() => { bare.background = { color: '0000FF' }; }, refusal('INVALID_VALUE', 'slide.background', 'color'));
+  assert.deepEqual(bare.background, { color: '00FF00' });
+  assert.deepEqual(await plan(), withBkgd);
+});
+
+// src/gen-objects.ts:1013: run, then shape, then slide colour, then black, read
+// when addText is called; placeholders and tables do not use it (:834).
+test('slide.color is the default text colour of later addText calls', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.addText('before');
+  slide.color = '9f9f9f';
+  assert.equal(slide.color, '9f9f9f');
+  slide.addText([{ text: 'a' }, { text: 'b', options: { color: 'FF0000' } }]);
+  slide.addText('shape', { color: 'FFFFFF', transparency: 50 });
+  slide.addText('alpha', { transparency: 50 });
+  slide.addTable([[{ text: 'cell' }]], { x: 1, y: 1, w: 1 });
+  slide.color = null;
+  slide.addText('after');
+  const colors = (await plan()).slides[0].objects.map(o => o.paragraphs?.[0]?.runs.map(r => r.color)
+    ?? o.rows[0].cells[0].paragraphs[0].runs.map(r => r.color));
+  assert.deepEqual(colors, [
+    [{ rgb: '000000' }],
+    [{ rgb: '9F9F9F' }, { rgb: 'FF0000' }],
+    [{ rgb: 'FFFFFF', alpha: 50000 }],
+    [{ rgb: '9F9F9F', alpha: 50000 }],
+    [{ rgb: '000000' }],
+    [{ rgb: '000000' }],
+  ]);
+  for (const value of ['red', '', 7, { color: 'FFFFFF' }]) {
+    assert.throws(() => { slide.color = value; }, refusal('INVALID_VALUE', 'slide.color'));
+  }
+  assert.equal(slide.color, null);
+});
+
+// src/gen-xml.ts:422 (txBox="1"); src/core-interfaces.ts:1035 (boolean, addText only).
+test('addText isTextBox marks a text box', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.addText('box', { isTextBox: true, shape: 'roundRect' });
+  slide.addText('shape', { isTextBox: false });
+  const before = await plan();
+  assert.deepEqual(before.slides[0].objects.map(o => [o.textBox, o.geometry.preset]), [[true, 'roundRect'], [false, 'rect']]);
+  for (const value of [1, 'true', null]) {
+    assert.throws(() => slide.addText('bad', { isTextBox: value }), refusal('INVALID_VALUE', 'slide.addText', 'isTextBox'));
+  }
+  assert.throws(() => slide.addShape('rect', { isTextBox: true }), refusal('UNSUPPORTED_OPTION', 'slide.addShape', 'isTextBox'));
+  assert.deepEqual(await plan(), before);
+});
+
+// src/core-interfaces.ts:94-115 (BorderProps), :979-1100 (no `border` in
+// TextPropsOptions); src/gen-xml.ts reads `border` only for table cells (:345-362).
+test('addText border is validated and, as upstream, not written', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.addText('code', { x: 1, fill: { color: 'F1F1F1' } });
+  const plain = structuredClone(await plan());
+  slide.addText('code', { x: 1, fill: { color: 'F1F1F1' }, border: { pt: '1', color: 'CFCFCF', type: 'dash' } });
+  const objects = (await plan()).slides[0].objects;
+  assert.deepEqual({ ...objects[1], name: 'Text 0' }, plain.slides[0].objects[0]);
+  const before = await plan();
+  for (const [border, option] of [
+    [{ type: 'dotted' }, 'border.type'], [{ color: 'red' }, 'border.color'], [{ pt: -1 }, 'border.pt'],
+    [{ pt: 'x' }, 'border.pt'], [{ pt: '' }, 'border.pt'], [[{ pt: 1 }], 'border.'], ['solid', 'border.'],
+  ]) {
+    assert.throws(() => slide.addText('bad', { border }), refusal('INVALID_VALUE', 'slide.addText', option));
+  }
+  assert.throws(() => slide.addText('bad', { border: { width: 1 } }), refusal('UNSUPPORTED_OPTION', 'slide.addText', 'border.width'));
+  assert.deepEqual(await plan(), before);
+});
+
+// src/pptxgen.ts:309-312, src/core-enums.ts:329-515
+test('pres.shapes mirrors SHAPE_TYPE', async () => {
+  const { pres, plan } = fixture();
+  assert.equal(Object.keys(pres.shapes).length, 184);
+  assert.ok(Object.isFrozen(pres.shapes));
+  assert.equal(pres.shapes.RECTANGLE, 'rect');
+  assert.equal(pres.shapes.TEAR, 'teardrop');
+  assert.equal(pres.shapes.LINE_CALLOUT_4_ACCENT_BAR, 'accentCallout3=4');
+  const slide = pres.addSlide().addShape(pres.shapes.OVAL);
+  const before = await plan();
+  assert.equal(before.slides[0].objects[0].geometry.preset, 'ellipse');
+  // Upstream writes these values verbatim, which is not a valid preset.
+  assert.throws(() => slide.addShape(pres.shapes.LINE_CALLOUT_4), refusal('INVALID_VALUE', 'slide.addShape', 'shape'));
+  assert.throws(() => slide.addShape(pres.shapes.FOLDED_CORNER), refusal('UNSUPPORTED_OPTION', 'slide.addShape', 'shape'));
+  assert.deepEqual(await plan(), before);
 });
 
 // src/slide.ts:108-112; src/gen-objects.ts:1142-1176
