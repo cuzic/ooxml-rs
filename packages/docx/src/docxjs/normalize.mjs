@@ -1,4 +1,4 @@
-import { copiesTables, listRequest, resolveLists } from './numbering.mjs';
+import { copiesTables, listRequest, resolveLists, userCell } from './numbering.mjs';
 import { CONTRACTS, check, DocxJSCompatError, enumValue, options } from './contract.mjs';
 
 // Normalized records, kept off the public objects. A constructor stores what it normalized;
@@ -457,7 +457,8 @@ export function countBreaks(blocks) {
     if (block.kind === 'toc') {
       bytes = JSON.stringify(block).length;
     } else if (block.kind === 'paragraph') {
-      const { inlines, ...props } = block;
+      // `list` never reaches the plan (it becomes numbering {num, ilvl}), so its names are not counted.
+      const { inlines, list, ...props } = block;
       bytes = JSON.stringify(props).length;
       // A bookmark holds inlines too.
       const walk = list => {
@@ -851,7 +852,9 @@ export function table(input) {
     let col = 0;
     let j = 0;
     while (j < cells.length || pending.has(col)) {
-      const { kind, rowSpan, ...cell } = pending.get(col) ?? cells[j++];
+      const carried = pending.get(col);
+      const { kind, rowSpan, ...cell } = carried ?? cells[j++];
+      if (!carried) userCell.set(cell, j - 1);
       pending.delete(col);
       check(rowSpan <= rows.length - i, api, 'rows[' + i + '].children', rowSpan);
       if (rowSpan > 1) {

@@ -974,3 +974,21 @@ test('M1: list numbering reaches paragraphs in cells without changing shared rec
   assert.deepEqual(other.sections[0].blocks[0].rows[0].cells[0].blocks.map(x => x.pPr?.numbering), [{ num: 1, ilvl: 0 }, { num: 0, ilvl: 0 }]);
   assert.deepEqual(plan(d), p);
 });
+
+test('du7 M1: a body of 200000 paragraphs is built (no argument spreading)', () => {
+  const p = new Paragraph('x');
+  assert.equal(one(Array(200000).fill(p)) instanceof Document, true);
+});
+
+test('du7 m2: numbering reference names are not counted as plan bytes inside tables', () => {
+  const reference = 'r'.repeat(200000);
+  const config = [{ reference, levels: [{ level: 0, format: 'decimal', text: '%1.' }] }];
+  const t = new Table({ rows: [row(cell({ children: [new Paragraph({ text: 'a', numbering: { reference, level: 0 } })] }))] });
+  assert.equal(plan(one(Array(200).fill(t), { numbering: { config } })).sections[0].blocks.length, 200);
+});
+
+test('du7 m3: numbering errors inside cells point at the index in the input', () => {
+  const bad = new Paragraph({ text: 'a', numbering: { reference: 'nope', level: 0 } });
+  const t = new Table({ rows: [row(cell({ rowSpan: 2 }), cell()), row(cell({ children: [bad] }))] });
+  refused(() => one([t]), 'UNKNOWN_NUMBERING', 'sections[0].children[0].rows[1].children[0].children[0].numbering.reference');
+});

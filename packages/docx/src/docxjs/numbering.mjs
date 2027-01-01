@@ -83,6 +83,9 @@ function anyList(blocks, test) {
   return walk(blocks);
 }
 
+// Expanded cell -> its index in the user's TableRow (rowSpan adds cells the user never wrote); keeps error paths honest.
+export const userCell = new WeakMap();
+
 export const copiesTables = blocks => blocks.some(b => b.kind === 'table' && hasList(b));
 
 export function resolveLists(input, blocks, formats) {
@@ -126,7 +129,7 @@ export function resolveLists(input, blocks, formats) {
       if (!hasList(block)) return block;
       const at = prefix + '[' + i + '].rows[';
       return { ...block, rows: block.rows.map((row, r) => ({ ...row, cells: row.cells.map((cell, c) =>
-        ({ ...cell, blocks: visit(cell.blocks, at + r + '].children[' + c + '].children') })) })) };
+        ({ ...cell, blocks: visit(cell.blocks, at + r + '].children[' + (userCell.get(cell) ?? c) + '].children') })) })) };
     }
     if (!block.list) return block;
     const { list, ...paragraph } = block;
@@ -145,6 +148,7 @@ export function resolveLists(input, blocks, formats) {
     const numbering = { num: def.instances.get(key), ilvl: list.level };
     return { ...paragraph, pPr: { ...paragraph.pPr, numbering } };
   });
-  blocks.splice(0, blocks.length, ...visit(blocks, 'sections[0].children'));
+  // Assign by index: spreading every block into splice overflows the stack on huge bodies.
+  for (const [i, b] of visit(blocks, 'sections[0].children').entries()) blocks[i] = b;
   return abstractNums.length ? { abstractNums, nums } : {};
 }
