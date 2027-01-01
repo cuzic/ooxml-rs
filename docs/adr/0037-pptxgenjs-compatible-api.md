@@ -1781,7 +1781,8 @@ table: `demo_text` 01–03).
   - `strike` (:969): `true` is `sngStrike`, `'sngStrike'`/`'dblStrike'` are written as given.
   - `subscript`/`superscript` (:978-984): `baseline` −40000 / 30000; on the merged shape and
     run options subscript wins.
-  - `charSpacing` (:985): `spc` = round(value × 100) with `kern="0"`; zero is omitted.
+  - `charSpacing` (:985): `spc` = round(value × 100) with `kern="0"`; only zero is omitted
+    (the test is on the value before rounding, so 0.004 writes `spc="0" kern="0"`, review n1).
   - `highlight` (:988,993): `a:highlight` with a hex or scheme colour, written only when the
     run has a colour, a font or an underline colour (placeholder runs may have none).
   - `underline.color` (:970-971,994): `a:uFill` solid colour. The underline object is inherited
@@ -1798,12 +1799,16 @@ table: `demo_text` 01–03).
   `underline_fill`, `ParagraphMut::add_break`); no `ooxml-pptx` change.
   An empty unlinked run with `breakBefore` writes only the break. Range violations are
   `ValueOutOfRange`, bad tokens, colours and `breakBefore: false` are `InvalidPlan`, with the
-  field path.
+  field path; the plan schema has `breakBefore` as `const: true` to match (review m2).
+  `dump.py` reads `u` and `strike` as `a:rPr` attributes (review m1; they were read as child
+  elements and never compared).
 - **Value forms the demos need.** To let `demo_text` 02 and 03 reach the comparison, two value
   forms of existing M1 keys are accepted: a string `fill` is the solid colour (`fill: "F2F2F2"`,
   `src/gen-utils.ts:195`, `src/gen-xml.ts:505`), on `addText` and `addShape` alike; a numeric
-  string `line.width` is its number (`width: "2"`, `valToPts`, `src/gen-utils.ts:87-89`). Other
-  strings stay `INVALID_VALUE`.
+  string `line.width` is its number (`width: "2"`, `valToPts`, `src/gen-utils.ts:87-89`). Upstream
+  tests the option before converting it (`width || 1`, `line.width ?`), so the string `"0"` writes
+  `w="0"` on shapes and text, while numeric 0 stays the 1 pt shape default (and a refused text line,
+  unit 8) (review M1). Other strings stay `INVALID_VALUE`.
 - **Refused** (`INVALID_VALUE`, nothing recorded): `strike` other than a boolean or the two
   strings (upstream's type has no `noStrike`), non-boolean `subscript`/`superscript`/
   `softBreakBefore`, non-number or non-finite `charSpacing` (upstream coerces strings),

@@ -44,7 +44,7 @@ test('known differences apply only where they are listed', () => {
 
 // Review M1 (PR #950 round 1): hand-edited upstream output must show up in the
 // dump comparison. Needs PYTHON with python-pptx 1.0.2 (ci.sh sets it).
-test('dump.py sees slide-number run formatting, border fills and line ends', { skip: !process.env.PYTHON && 'PYTHON not set' }, async () => {
+test('dump.py sees slide-number run formatting, border fills, line ends, underline and strike', { skip: !process.env.PYTHON && 'PYTHON not set' }, async () => {
   const { execFileSync } = await import('node:child_process');
   const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
@@ -56,6 +56,7 @@ test('dump.py sees slide-number run formatting, border fills and line ends', { s
   s.slideNumber = { x: 1, y: 1, color: '0088CC', fontSize: 12 };
   s.addTable([[{ text: 'a', options: { border: [null, 0, { pt: '1', color: 'CFCFCF' }, null] } }]], { x: 0.5, y: 0.5, colW: [3] });
   s.addShape('line', { x: 1, y: 3, w: 3, h: 0, line: { color: 'FF0000', width: 2, beginArrowType: 'arrow', endArrowType: 'oval' } });
+  s.addText([{ text: 'x', options: { strike: true, underline: { style: 'sng' } } }], { x: 1, y: 4, w: 3, h: 1 });
   const original = await pres.write({ outputType: 'nodebuffer' });
   const dir = mkdtempSync(join(tmpdir(), 'pptxgenjs-dump-'));
   const dumpOf = async edit => {
@@ -78,6 +79,9 @@ test('dump.py sees slide-number run formatting, border fills and line ends', { s
       ['slides.*.shapes.*.rows.*.cells.*.borders.r.fill.type', 'slides.*.shapes.*.rows.*.cells.*.borders.r.fill.stops']);
     assert.deepEqual(await changed(xml => xml.replace('<a:headEnd type="arrow"/>', '<a:headEnd type="triangle"/>')), ['slides.*.shapes.*.line.head.type']);
     assert.deepEqual(await changed(xml => xml.replace('<a:tailEnd type="oval"/>', '')), ['slides.*.shapes.*.line.tail']);
+    // Review m1 (PR #964 round 1): u and strike are attributes of a:rPr.
+    assert.deepEqual(await changed(xml => xml.replace('strike="sngStrike"', 'strike="dblStrike"')), ['slides.*.shapes.*.paragraphs.*.runs.*.strike']);
+    assert.deepEqual(await changed(xml => xml.replace('u="sng"', 'u="dbl"')), ['slides.*.shapes.*.paragraphs.*.runs.*.u']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

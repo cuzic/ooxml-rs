@@ -3033,3 +3033,41 @@ test('a numeric string line width is its number', async () => {
       refusal('INVALID_VALUE', 'slide.addText', 'line.width'));
   }
 });
+
+// Review M1 (PR #964 round 1), checked against PptxGenJS 4.0.1 output: numeric 0 on a shape is
+// the 1 pt default (`width || 1`), the string "0" is truthy and writes w="0" on shapes and text.
+test('line width zero follows upstream for numbers and strings', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.addShape('rect', { line: { color: 'FF0000', width: 0 } });
+  slide.addShape('rect', { line: { color: 'FF0000', width: '0' } });
+  slide.addText('t', { line: { color: 'FF0000', width: '0' } });
+  const [num, str, txt] = (await plan()).slides[0].objects;
+  assert.deepEqual([num.line.w, str.line.w, txt.line.w], [12700, 0, 0]);
+  // Numeric 0 on text writes a width-less a:ln upstream, which plan v1 cannot carry (unit 8).
+  assert.throws(() => slide.addText('t', { line: { color: 'FF0000', width: 0 } }),
+    refusal('UNSUPPORTED_OPTION', 'slide.addText', 'line'));
+});
+
+// Review n1 (PR #964 round 1): upstream tests charSpacing before rounding (src/gen-xml.ts:985).
+test('a tiny charSpacing writes spc 0 like upstream', async () => {
+  const [run] = (await text({ charSpacing: 0.004 })).paragraphs[0].runs;
+  assert.deepEqual([run.spc, run.kern], [0, 0]);
+  const [inherited] = (await text({ charSpacing: 0.004 }, [{ text: 'x', options: { charSpacing: 0 } }])).paragraphs[0].runs;
+  assert.deepEqual([inherited.spc, inherited.kern], [0, 0]);
+});
+
+// Review m2 (PR #964 round 1): the schema takes only what Rust takes. Rust refuses
+// `breakBefore: false` (tests/runs.rs run_option_refusals); the schema must as well.
+test('the plan schema takes breakBefore true only', async () => {
+  const plan = await (async () => {
+    const { pres, plan } = fixture();
+    pres.addSlide().addText([{ text: 'a' }, { text: 'b', options: { softBreakBefore: true } }]);
+    return plan();
+  })();
+  const runs = plan.slides[0].objects[0].paragraphs[0].runs;
+  assert.equal(runs[1].breakBefore, true);
+  validatePlan(plan);
+  runs[1].breakBefore = false;
+  assert.throws(() => validatePlan(plan));
+});

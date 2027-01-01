@@ -1699,9 +1699,13 @@
         },
         "breakBefore": {
           "description": "An `a:br` before the run. An empty unlinked run with a break writes only the break.",
-          "type": [
-            "boolean",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/True"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -1750,6 +1754,10 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 400000
+    },
+    "True": {
+      "type": "boolean",
+      "const": true
     },
     "Slot": {
       "type": "object",

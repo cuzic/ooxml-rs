@@ -81,6 +81,9 @@ function outline(api, input) {
   const { width: raw, color: ink, dashType, beginArrowType, endArrowType } = options(api, input, 'line', 'line.');
   // src/gen-utils.ts:87-89 (valToPts): a numeric string is its number (demo_text.mjs:182 `width: "2"`).
   const width = typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(Number(raw)) ? Number(raw) : raw;
+  // Upstream tests the option before converting it (`width || 1`, src/gen-objects.ts:684-692;
+  // `line.width ?`, src/gen-xml.ts:508): the string "0" is truthy and writes w="0" (review M1).
+  const unset = width === undefined || (width === 0 && typeof raw !== 'string');
   // src/gen-xml.ts:511-513 writes dash and arrowheads verbatim when present.
   const dashes = ['solid', 'dash', 'dashDot', 'lgDash', 'lgDashDot', 'lgDashDotDot', 'sysDash', 'sysDot'];
   const arrows = ['none', 'arrow', 'diamond', 'oval', 'stealth', 'triangle'];
@@ -91,15 +94,15 @@ function outline(api, input) {
   };
   // src/gen-objects.ts:684-692 supplies both defaults only for addShape here.
   if (api === 'slide.addShape') {
-    const w = points(width === undefined || width === 0 ? 1 : width, api, 'line.width', 20116800);
+    const w = points(unset ? 1 : width, api, 'line.width', 20116800);
     return { w, solid: color(ink === undefined ? '333333' : ink, api, 'line.'), ...extras };
   }
   // src/gen-objects.ts:1062 and src/gen-xml.ts:508-511 omit width and
   // color independently. Plan v1 requires both for every recorded text line.
-  const bare = (width === undefined || width === 0) && ink === undefined
+  const bare = unset && ink === undefined
     && extras.dash === undefined && extras.head === undefined && extras.tail === undefined;
   if (bare) return undefined;
-  if (width === undefined || width === 0 || ink === undefined) {
+  if (unset || ink === undefined) {
     throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, 'line', input);
   }
   return { w: points(width, api, 'line.width', 20116800), solid: color(ink, api, 'line.'), ...extras };
@@ -471,12 +474,13 @@ function strike(value, key, apiName) {
   return value === true ? 'sngStrike' : value || undefined;
 }
 
-// src/gen-xml.ts:985: `spc` is charSpacing × 100 and kerning is disabled; zero is omitted.
+// src/gen-xml.ts:985: `spc` is charSpacing × 100 and kerning is disabled. Upstream tests the
+// value before rounding, so only zero is omitted; 0.004 writes spc="0" (review n1).
 function charSpacing(value, key, apiName) {
   check(typeof value === 'number' && Number.isFinite(value), apiName, key, value);
-  const spc = Math.round(value * 100);
+  const spc = Math.round(value * 100) || 0;
   check(spc >= -400000 && spc <= 400000, apiName, key, value);
-  return spc || undefined;
+  return value ? spc : undefined;
 }
 
 // src/gen-objects.ts:1013; src/gen-xml.ts:846-857,965-998,1292-1305.
@@ -509,8 +513,8 @@ function style(o, prefix, defaults = {}, inherit = false, apiName = api) {
     ...line,
     strike: (o.strike === undefined ? undefined : strike(o.strike, prefix + 'strike', apiName)) || defaults.strike,
     baseline: sub ? -40000 : sup ? 30000 : undefined,
-    spc: spc || defaults.spc,
-    kern: spc || defaults.spc ? 0 : undefined,
+    spc: spc ?? defaults.spc,
+    kern: (spc ?? defaults.spc) === undefined ? undefined : 0,
     // src/gen-xml.ts:988,993: a:highlight is written only inside the colour/font/underline-colour branch.
     highlight: fill || font || line.uFill ? highlight : undefined,
   };

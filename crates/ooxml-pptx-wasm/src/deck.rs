@@ -527,9 +527,6 @@ fn validate_paragraphs(paragraphs: &[Paragraph], total: usize, path: &str) -> Re
                     c.spec(&format!("{p}/runs/{j}/{key}"))?;
                 }
             }
-            if run.break_before == Some(false) {
-                return Err(invalid(&format!("{p}/runs/{j}/breakBefore"), "expected true"));
-            }
             if let Some(link) = &run.link {
                 link.check(total, &format!("{p}/runs/{j}/link"))?;
             }
@@ -580,7 +577,7 @@ fn write_paragraphs(body: &mut TextBodyMut<'_>, paragraphs: &[Paragraph], target
         let mut written = 0;
         for (j, run) in para.runs.iter().enumerate() {
             let r = format!("{p}/runs/{j}");
-            if run.break_before == Some(true) {
+            if run.break_before.is_some() {
                 out.add_break().at(&format!("{r}/breakBefore"))?;
                 if run.text.is_empty() && run.link.is_none() {
                     continue;
