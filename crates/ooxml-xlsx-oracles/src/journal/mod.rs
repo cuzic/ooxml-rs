@@ -299,6 +299,8 @@ pub(crate) struct Pair {
     pub(crate) copy_targets: BTreeSet<Cell>,
     /// The copies' array anchors (an array written on a source sheet before the copy, #939).
     copy_array_anchors: BTreeSet<Cell>,
+    /// The cells a copy took as written from its source (the Journal side's `content_written`, m2).
+    copy_written: BTreeSet<Cell>,
 }
 
 /// Does the generator draw structural ops, and does [`Pair`] run them on the
@@ -676,6 +678,7 @@ impl Pair {
             copy_guids: BTreeMap::new(),
             copy_targets: BTreeSet::new(),
             copy_array_anchors: BTreeSet::new(),
+            copy_written: BTreeSet::new(),
         }
     }
 
@@ -909,18 +912,18 @@ impl Pair {
                 .filter_map(|&c| model_pre_copy.as_ref().and_then(|m| m.pos_of(c)))
                 .map(|(_, at)| self.model.id_of((position, at)))
                 .collect();
+            self.copy_written.extend(written.iter().copied());
             self.seq_rec.content_written.extend(written);
-            // an array the session wrote on the source is one on the copy (#939)
-            if let Some(m) = &model_pre_copy {
-                let anchors: Vec<Cell> = journal_record_in(&self.j, m)
-                    .array_anchors
-                    .into_iter()
-                    .filter(|c| c.0 == source_id)
-                    .filter_map(|c| m.pos_of(c))
-                    .map(|(_, at)| self.model.id_of((position, at)))
-                    .collect();
-                self.copy_array_anchors.extend(anchors);
-            }
+            // an array the session wrote on the source is one on the copy (#939); everything is
+            // read after the copy, with the model after it (M1 of PR #943)
+            let anchors: Vec<Cell> = journal_record_in(&self.j, &self.model)
+                .array_anchors
+                .into_iter()
+                .filter(|c| c.0 == source_id)
+                .filter_map(|c| self.model.pos_of(c))
+                .map(|(_, at)| self.model.id_of((position, at)))
+                .collect();
+            self.copy_array_anchors.extend(anchors);
             copied_from = Some((source_id, position));
         }
         if sheet_op && rs.is_ok() {
@@ -1120,6 +1123,7 @@ impl Pair {
         rec.dimension_carries = self.dimension_carries.clone();
         rec.targets.extend(self.copy_targets.iter().copied());
         rec.copy_array_anchors = self.copy_array_anchors.clone();
+        rec.content_written.extend(self.copy_written.iter().copied());
         // The sequential op's record lists the cells holding a cache when it
         // ran; one an earlier write already stripped is missing (round 1, M2:
         // write A1, revert, insert a row: `OFFSET(A1,2,0)` moves, its Base

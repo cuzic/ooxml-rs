@@ -72,14 +72,17 @@ pub(crate) struct SideRecord {
     /// ADR-0039 A-write, Journal side: the anchors an applied array write of the log targeted.
     pub(crate) array_anchors: BTreeSet<Cell>,
     /// Journal side: the anchors a sheet copy took from its source's array writes (#939). They
-    /// exempt the result cells from the changed set, but the copy's `dimension` is not asked to
-    /// reach their corner.
+    /// exempt the result cells from the changed set. The copy's `dimension` is not asked to reach
+    /// the array's corner: a known product difference, the Journal's copy misses it where the
+    /// sequential one has it (#944; `the_copy_dimension_reaches_the_array_corner`).
     pub(crate) copy_array_anchors: BTreeSet<Cell>,
     /// A structural op ran (none in J1).
     pub(crate) structural_ops: bool,
-    /// Journal side: a `move_range` is in the log. It rewrites the formula text of cells outside
-    /// its blocks without a write, as a structural op does: for a cell no call wrote, the formula
-    /// text is not compared (#939).
+    /// Journal side: a `move_range` is in the log. A shared-formula group member whose formula
+    /// text changed through its master's rewrite is not in the changed set (its XML bytes are
+    /// unchanged; the master is, ADR-0041 Delivery 3), so the formula text of a cell no call
+    /// wrote is not compared. Everything else still is; `journal::move_range` guards the
+    /// rewritten cells' marks (#939, PR #943 m1).
     pub(crate) moved_ranges: bool,
     /// Journal side: the sheets a structural op moved cells of (the upper bound of the
     /// `dimension` is not checked on them; PR #513 round 1 m3).

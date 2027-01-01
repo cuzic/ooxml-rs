@@ -3382,6 +3382,7 @@ fn array_on_the_second_sheet_after_a_move_keeps_the_upper_bound() {
 /// cell is covered through the copy's anchor.
 #[test]
 fn array_result_cell_on_a_sheet_copy_is_in_the_changed_set() {
+    for name in 140..=144 {
     let case = Case {
         fx: Fx::Sensitive,
         ops: vec![
@@ -3398,9 +3399,44 @@ fn array_result_cell_on_a_sheet_copy_is_in_the_changed_set() {
             GenOp::Content(Where::Hot(0), Value::Revert),
             GenOp::Block { kind: 0, write: false },
             GenOp::Content(Where::Earlier(17), Value::Lit(Lit::Array("X1:X3+1", 0, 1))),
-            GenOp::SheetOp(SheetG { kind: 8, which: 50, name: 140 }),
+            GenOp::SheetOp(SheetG { kind: 8, which: 50, name }),
         ],
         fault: None,
     };
     drive_with_mutant(&case, None);
+    }
+}
+
+/// PR #943 M1: the copy lands before, at and after the source sheet (`name` is the position mod n+1).
+#[test]
+fn array_result_cell_on_a_copy_at_every_position() {
+    for name in [0u8, 1, 2, 140, 141, 144] {
+        for which in [0u8, 1] {
+            let case = Case {
+                fx: Fx::Oracle("A1:C5"),
+                ops: vec![
+                    GenOp::Content(Where::Hot(8), Value::Lit(Lit::Array("X1:X3+1", 0, 1))),
+                    GenOp::SheetOp(SheetG { kind: 8, which, name }),
+                ],
+                fault: None,
+            };
+            drive_with_mutant(&case, None);
+        }
+    }
+}
+
+/// #944: the sequential copy's `dimension` reaches the array's corner (`A1:E5`), the Journal's
+/// does not (`A1:D5`).
+#[test]
+#[ignore = "#944"]
+fn the_copy_dimension_reaches_the_array_corner() {
+    use crate::journal::fixtures::oracle_workbook;
+    let mut p = Pair::new(&oracle_workbook("A1:C5"));
+    p.step(c1("D2", CellCall::ArrayFormula { text: "X1:X3+1".into(), rows: 0, cols: 1 })).unwrap();
+    let copy = crate::lib_journal::op::SheetCall::Copy { source: 0, new_name: "Cb".into(), position: 2 };
+    p.step(OpInput::ts_new(0, OpKind::Sheet(copy))).unwrap();
+    let seq = p.seq.to_bytes().unwrap();
+    let journal = journal_save(&mut p.j);
+    let dim = |bytes: &[u8]| Doc::of_model(bytes, &p.model).dimension(2);
+    assert_eq!(dim(&journal), dim(&seq));
 }
