@@ -950,3 +950,15 @@ The table writer (ADR-0013 §3) adds `Line::SysDash { width, color }` for
 table borders. It applies the same width and color checks as `Line::Solid`
 and writes `a:prstDash val="sysDash"` after the fill. Exhaustive matches on
 the public enum must handle the new variant.
+
+### Post-acceptance note — ADR-0037 harness differences
+
+`TableMut::set_cell_edge_full(r, c, edge, &Line)` is `set_cell_edge` with
+the outline written in full, as PptxGenJS 4.0.1 writes every `addTable`
+edge (`src/gen-xml.ts:354-362`): `cap="flat" cmpd="sng" algn="ctr"` on every
+line, `w="0"` on `Line::None`, and on a drawn line an explicit `a:prstDash`
+(`solid` or `sysDash`) and `a:headEnd`/`a:tailEnd` of type `none` with
+`w`/`len` `med`. Upstream's `a:round` join is not written (no generated type
+for it; it does not change a straight border). Its checks and refusals are
+those of `set_cell_edge`. `set_border`, `set_cell_edge` and `set_borders`
+are unchanged.
