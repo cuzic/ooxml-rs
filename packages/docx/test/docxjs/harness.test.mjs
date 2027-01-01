@@ -49,6 +49,17 @@ test('known differences: one extra empty paragraph in ours is applied, a second 
   assert.notEqual(compare(up, dump([para([text('b')]), { t: 'tbl' }, para([]), sect])).diffs.length, 0);
 });
 
+test('known differences: a header that ends in a table may hold one extra empty paragraph in ours', () => {
+  const story = items => ({ ...dump([sect]), sections: [{ header: items }] });
+  const up = story([{ t: 'tbl' }]);
+  assert.deepEqual(compare(up, story([{ t: 'tbl' }, para([])])), { diffs: [], applied: ['TRAILING_EMPTY_PARAGRAPH'] });
+  assert.notEqual(compare(up, story([{ t: 'tbl' }, para([text('x')])])).diffs.length, 0);
+  assert.notEqual(compare(up, story([para([]), { t: 'tbl' }])).diffs.length, 0);
+  // An empty paragraph after a paragraph (not a table) is a real difference.
+  const ends = story([para([text('a')])]);
+  assert.notEqual(compare(ends, story([para([text('a')]), para([])])).diffs.length, 0);
+});
+
 test('relationship ids of header and footer references are excluded, other ids are not', () => {
   const ref = id => dump([{ t: 'sectPr', props: { footerReference: [{ type: 'default', id }] } }]);
   assert.deepEqual(compare(ref('rId7'), ref('rId9')).diffs, []);

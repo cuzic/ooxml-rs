@@ -891,6 +891,14 @@ test('unsupported table options refuse at construction', () => {
   refused(() => new TableRow({ children: [], height: { extra: 1 } }), 'UNSUPPORTED_OPTION', 'height.extra');
   refused(() => new Table({ rows: [row(cell())], style: 'x' }), 'UNSUPPORTED_OPTION', 'style');
   refused(() => new Table({ rows: [row(cell({ rowSpan: 2 }))] }), 'INVALID_VALUE', 'rows[0].children');
+  // Ragged rows are written as given; the grid is the widest row (upstream countGridColumns).
+  const [r] = body([new Table({ rows: [row(cell(), cell(), cell()), row(cell()), row(cell(), cell({ columnSpan: 2 }))] })]);
+  assert.deepEqual(r.rows.map(x => x.cells.length), [3, 1, 2]);
+  // A table with 130,000 rows must not overflow the call stack (no spread of a row-sized array).
+  const big = row(cell());
+  assert.equal(body([new Table({ rows: Array(130000).fill(big) })])[0].rows.length, 130000);
+  // A row wider than explicit columnWidths is still refused.
+  refused(() => new Table({ rows: [row(cell(), cell())], columnWidths: [100] }), 'INVALID_VALUE', 'rows[0].children');
 });
 
 test('reused table records count once per occurrence before expansion', () => {
@@ -923,7 +931,7 @@ test('refusal values do not expose records of an earlier document', () => {
   const r = row(cell({ children: [para1] }));
   const d = one([new Table({ rows: [r] })]);
   const before = JSON.stringify(toPlan(d, created));
-  for (const make of [() => new Table({ rows: [r], columnWidths: [1, 2] }), () => new Table({ rows: [row(cell({ rowSpan: 3 }))] })]) {
+  for (const make of [() => new Table({ rows: [row(cell({ children: [para1] }), cell())], columnWidths: [1] }), () => new Table({ rows: [row(cell({ rowSpan: 3 }))] })]) {
     try { make(); assert.fail('accepted'); } catch (e) {
       assert.ok(e instanceof DocxJSCompatError);
       if (Array.isArray(e.value)) e.value.length = 0;

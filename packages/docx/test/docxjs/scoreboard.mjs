@@ -26,6 +26,8 @@ const STATUSES = ['pass', 'fail', 'refused', 'error', 'skipped'];
 
 // ----------------------------------------------------------------- comparison
 
+// Equal apart from the excluded ids.
+const same = (a, b) => { const out = []; diff(a, b, '', '', out); return out.length === 0; };
 const isEmptyParagraph = x => x?.t === 'p' && !x.content?.length && !x.style && (!x.props || !Object.keys(x.props).length);
 
 // TRAILING_EMPTY_PARAGRAPH (known-differences.json): ours ends the body with one empty paragraph that upstream
@@ -36,9 +38,25 @@ export function withoutExtraEmptyParagraph(up, ours) {
   const i = ours.body.length - 2; // the last element is the body's sectPr
   if (ours.body.at(-1)?.t !== 'sectPr' || !isEmptyParagraph(ours.body[i]) || ours.body[i - 1]?.t !== 'tbl') return null;
   const body = ours.body.toSpliced(i, 1);
-  if (JSON.stringify(body) !== JSON.stringify(up.body)) return null;
+  if (!same(body, up.body)) return null;
   const row = ours.body.slice(0, i).filter(x => x.t === 'p').length;
   return { ...ours, body, pyd_paragraph_format: ours.pyd_paragraph_format?.toSpliced(row, 1) };
+}
+
+// TRAILING_EMPTY_PARAGRAPH, header/footer form: a header or footer that ends in a table keeps one empty paragraph
+// after it too (the story must end in a paragraph). Returns `ours` without those paragraphs, or null when none matched.
+export function withoutExtraStoryParagraphs(up, ours) {
+  if (!Array.isArray(up?.sections) || !Array.isArray(ours?.sections) || up.sections.length !== ours.sections.length) return null;
+  let found = false;
+  const sections = ours.sections.map((sec, n) => Object.fromEntries(Object.entries(sec).map(([k, v]) => {
+    const u = up.sections[n][k];
+    if (!Array.isArray(v) || !Array.isArray(u) || v.length !== u.length + 1 || !isEmptyParagraph(v.at(-1)) || v.at(-2)?.t !== 'tbl') return [k, v];
+    const kept = v.slice(0, -1);
+    if (!same(kept, u)) return [k, v];
+    found = true;
+    return [k, kept];
+  })));
+  return found ? { ...ours, sections } : null;
 }
 
 // EMPTY_RUN (known-differences.json): upstream writes a run whose only content is an empty w:t (`new Paragraph("")`,
@@ -163,6 +181,8 @@ export function compare(up, ours) {
   if (seqOurs.changed) applied.push('SEQ_FIELD_SHAPE');
   const extra = withoutExtraEmptyParagraph(up, ours);
   if (extra) { ours = extra; applied.push('TRAILING_EMPTY_PARAGRAPH'); }
+  const story = withoutExtraStoryParagraphs(up, ours);
+  if (story) { ours = story; if (!applied.includes('TRAILING_EMPTY_PARAGRAPH')) applied.push('TRAILING_EMPTY_PARAGRAPH'); }
   const diffs = [];
   diff(up, ours, '', '', diffs);
   return { diffs, applied };
