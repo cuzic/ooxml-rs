@@ -1,0 +1,2046 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true,
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Paragraph properties revision"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "jc": {
+     "val": "center"
+    },
+    "pPrChange": {
+     "_": {
+      "pPr": {
+       "_": {
+        "jc": {
+         "val": "left"
+        }
+       }
+      }
+     },
+     "author": "Firstname Lastname",
+     "date": "2000-01-01T00:00:00Z",
+     "id": "0"
+    },
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "Table 1: Inserted and Deleted Table Row"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "grid": [
+    "2000",
+    "2000"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblLayout": {
+     "type": "fixed"
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell 1"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell 2"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Inserted row cell"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "rPr": {
+           "_": {
+            "ins": {
+             "author": "Firstname Lastname",
+             "date": "2000-01-01T00:00:00Z",
+             "id": "1"
+            }
+           }
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Inserted row cell"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "rPr": {
+           "_": {
+            "ins": {
+             "author": "Firstname Lastname",
+             "date": "2000-01-01T00:00:00Z",
+             "id": "2"
+            }
+           }
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      }
+     ],
+     "props": {
+      "ins": {
+       "author": "Firstname Lastname",
+       "date": "2000-01-01T00:00:00Z",
+       "id": "3"
+      }
+     }
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Deleted row cell"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "rPr": {
+           "_": {
+            "del": {
+             "author": "Firstname Lastname",
+             "date": "2000-01-01T00:00:00Z",
+             "id": "4"
+            }
+           }
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Deleted row cell"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "rPr": {
+           "_": {
+            "del": {
+             "author": "Firstname Lastname",
+             "date": "2000-01-01T00:00:00Z",
+             "id": "5"
+            }
+           }
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      }
+     ],
+     "props": {
+      "del": {
+       "author": "Firstname Lastname",
+       "date": "2000-01-01T00:00:00Z",
+       "id": "6"
+      }
+     }
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "Table 2: Inserted  Table Column"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "grid": [
+    "2000",
+    "2000"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblLayout": {
+     "type": "fixed"
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "content": [
+            {
+             "run": {
+              "eff": {},
+              "items": [
+               "Inserted cell"
+              ],
+              "props": null,
+              "style": null
+             }
+            }
+           ],
+           "ins": {
+            "author": "Firstname Lastname"
+           }
+          }
+         ],
+         "props": {
+          "rPr": {
+           "_": {
+            "ins": {
+             "author": "Firstname Lastname",
+             "date": "2000-01-01T00:00:00Z",
+             "id": "8"
+            }
+           }
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "cellIns": {
+         "author": "Firstname Lastname",
+         "date": "2000-01-01T00:00:00Z",
+         "id": "9"
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "content": [
+            {
+             "run": {
+              "eff": {},
+              "items": [
+               "Inserted cell"
+              ],
+              "props": null,
+              "style": null
+             }
+            }
+           ],
+           "ins": {
+            "author": "Firstname Lastname"
+           }
+          }
+         ],
+         "props": {
+          "rPr": {
+           "_": {
+            "ins": {
+             "author": "Firstname Lastname",
+             "date": "2000-01-01T00:00:00Z",
+             "id": "11"
+            }
+           }
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "cellIns": {
+         "author": "Firstname Lastname",
+         "date": "2000-01-01T00:00:00Z",
+         "id": "12"
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "Table 3: Deleted Table Column"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "grid": [
+    "2000",
+    "2000"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblLayout": {
+     "type": "fixed"
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "content": [
+            {
+             "run": {
+              "eff": {},
+              "items": [
+               {
+                "other": "delText"
+               }
+              ],
+              "props": null,
+              "style": null
+             }
+            }
+           ],
+           "del": {
+            "author": "Firstname Lastname"
+           }
+          }
+         ],
+         "props": {
+          "rPr": {
+           "_": {
+            "del": {
+             "author": "Firstname Lastname",
+             "date": "2000-01-01T00:00:00Z",
+             "id": "14"
+            }
+           }
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "cellDel": {
+         "author": "Firstname Lastname",
+         "date": "2000-01-01T00:00:00Z",
+         "id": "15"
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "content": [
+            {
+             "run": {
+              "eff": {},
+              "items": [
+               {
+                "other": "delText"
+               }
+              ],
+              "props": null,
+              "style": null
+             }
+            }
+           ],
+           "del": {
+            "author": "Firstname Lastname"
+           }
+          }
+         ],
+         "props": {
+          "rPr": {
+           "_": {
+            "del": {
+             "author": "Firstname Lastname",
+             "date": "2000-01-01T00:00:00Z",
+             "id": "17"
+            }
+           }
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "cellDel": {
+         "author": "Firstname Lastname",
+         "date": "2000-01-01T00:00:00Z",
+         "id": "18"
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "Table 3: cell properties revision"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "grid": [
+    "2000",
+    "2000"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell 1"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "shd": {
+         "color": "00FF00",
+         "fill": "00FF00",
+         "val": "clear"
+        },
+        "tcPrChange": {
+         "_": {
+          "tcPr": {
+           "_": {
+            "tcW": {
+             "type": "dxa",
+             "w": "2000"
+            },
+            "vAlign": {
+             "val": "top"
+            }
+           }
+          }
+         },
+         "author": "Firstname Lastname",
+         "date": "2000-01-01T00:00:00Z",
+         "id": "19"
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "4000"
+        },
+        "vAlign": {
+         "val": "center"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell 2"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "shd": {
+         "color": "00FF00",
+         "fill": "00FF00",
+         "val": "clear"
+        },
+        "tcPrChange": {
+         "_": {
+          "tcPr": {
+           "_": {
+            "tcW": {
+             "type": "dxa",
+             "w": "2000"
+            }
+           }
+          }
+         },
+         "author": "Firstname Lastname",
+         "date": "2000-01-01T00:00:00Z",
+         "id": "20"
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      }
+     ],
+     "props": {
+      "trHeight": {
+       "hRule": "exact",
+       "val": "600"
+      }
+     }
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell 3"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcPrChange": {
+         "_": {
+          "tcPr": {
+           "_": {
+            "tcW": {
+             "type": "dxa",
+             "w": "2000"
+            }
+           }
+          }
+         },
+         "author": "Firstname Lastname",
+         "date": "2000-01-01T00:00:00Z",
+         "id": "21"
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "4000"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell 4"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcPrChange": {
+         "_": {
+          "tcPr": {
+           "_": {
+            "tcW": {
+             "type": "dxa",
+             "w": "2000"
+            }
+           }
+          }
+         },
+         "author": "Firstname Lastname",
+         "date": "2000-01-01T00:00:00Z",
+         "id": "22"
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "Table 4: row properties revision"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "grid": [
+    "2000",
+    "2000"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblLayout": {
+     "type": "fixed"
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell 1"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell 2"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      }
+     ],
+     "props": {
+      "cantSplit": true,
+      "tblHeader": true,
+      "trHeight": {
+       "hRule": "exact",
+       "val": "600"
+      },
+      "trPrChange": {
+       "_": {
+        "trPr": {
+         "_": {
+          "cantSplit": {
+           "val": "off"
+          },
+          "tblHeader": {
+           "val": "off"
+          }
+         }
+        }
+       },
+       "author": "Firstname Lastname",
+       "date": "2000-01-01T00:00:00Z",
+       "id": "23"
+      }
+     }
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell 3"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell 4"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "grid": [
+    "2000",
+    "2000"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "FF0000",
+       "sz": "5",
+       "val": "dashed"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "FF0000",
+       "sz": "5",
+       "val": "dashed"
+      },
+      "right": {
+       "color": "FF0000",
+       "sz": "5",
+       "val": "dashed"
+      },
+      "top": {
+       "color": "FF0000",
+       "sz": "5",
+       "val": "dashed"
+      }
+     }
+    },
+    "tblLayout": {
+     "type": "fixed"
+    },
+    "tblPrChange": {
+     "_": {
+      "tblPr": {
+       "_": {
+        "tblBorders": {
+         "_": {
+          "bottom": {
+           "color": "00FF00",
+           "sz": "3",
+           "val": "dotted"
+          },
+          "insideH": {
+           "color": "auto",
+           "sz": "4",
+           "val": "single"
+          },
+          "insideV": {
+           "color": "auto",
+           "sz": "4",
+           "val": "single"
+          },
+          "left": {
+           "color": "00FF00",
+           "sz": "3",
+           "val": "dotted"
+          },
+          "right": {
+           "color": "00FF00",
+           "sz": "3",
+           "val": "dotted"
+          },
+          "top": {
+           "color": "00FF00",
+           "sz": "3",
+           "val": "dotted"
+          }
+         }
+        }
+       }
+      }
+     },
+     "author": "Firstname Lastname",
+     "date": "2000-01-01T00:00:00Z",
+     "id": "24"
+    },
+    "tblW": {
+     "type": "auto",
+     "w": "100"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell 1"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell 2"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell 3"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "Cell 4"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2000"
+        }
+       }
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [],
+   "props": {
+    "sectPr": {
+     "_": {
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": true,
+      "pgSz": {
+       "h": "16838",
+       "orient": "portrait",
+       "w": "11906"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Paragraph in different section with revision properties"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "pgMar": {
+     "bottom": "2440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "2440",
+     "right": "2440",
+     "top": "2440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "11909",
+     "orient": "portrait",
+     "w": "16834"
+    },
+    "sectPrChange": {
+     "_": {
+      "sectPr": {
+       "_": {
+        "docGrid": {
+         "linePitch": "360"
+        },
+        "pgMar": {
+         "bottom": "1440",
+         "footer": "708",
+         "gutter": "0",
+         "header": "708",
+         "left": "1440",
+         "right": "1440",
+         "top": "1440"
+        },
+        "pgNumType": true,
+        "pgSz": {
+         "h": "16838",
+         "orient": "portrait",
+         "w": "11906"
+        }
+       }
+      }
+     },
+     "author": "Firstname Lastname",
+     "date": "2000-01-01T00:00:00Z",
+     "id": "25"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 2440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 2440,
+    "right_margin": 2440,
+    "top_margin": 2440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 11909,
+   "page_w": 16834,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "styles_used": {
+  "EndnoteReference": {
+   "name": "endnote reference",
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "name": "footnote reference",
+   "type": "character"
+  },
+  "Heading1": {
+   "name": "heading 1",
+   "type": "paragraph"
+  }
+ }
+}

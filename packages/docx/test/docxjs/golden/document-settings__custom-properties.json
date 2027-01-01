@@ -1,0 +1,223 @@
+{
+ "body": [],
+ "core": {
+  "author": "Creator",
+  "category": "",
+  "comments": "Description",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "Subject",
+  "title": "Title"
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "pyd_paragraph_format": [],
+ "sections": [],
+ "styles_used": {
+  "EndnoteReference": {
+   "name": "endnote reference",
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "name": "footnote reference",
+   "type": "character"
+  }
+ }
+}

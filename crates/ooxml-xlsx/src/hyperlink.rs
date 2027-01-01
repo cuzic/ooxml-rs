@@ -545,6 +545,7 @@ impl Worksheet<'_> {
 
     /// Removes individual cell links in the range, leaving multi-cell links intact.
     pub fn remove_cell_hyperlinks(&mut self, range: CellRange) -> Result<()> {
+        range.ensure_ordered("remove_cell_hyperlinks")?;
         self.wb.check_editable()?;
         self.wb.remove_matching_hyperlinks(self.sheet, |reference| {
             reference.first == reference.last && range.contains(reference.first)

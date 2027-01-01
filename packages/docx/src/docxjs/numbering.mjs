@@ -61,11 +61,40 @@ function level(input, path, formats) {
   return result;
 }
 
-export function resolveLists(input, blocks, formats) {
+// Whether a block is, or holds in a cell, a paragraph with a list request. Once per record, because
+// a reused table is one record at many places.
+const holdsList = new WeakMap();
+function hasList(block) {
+  if (block.kind !== 'table') return Boolean(block.list);
+  if (!holdsList.has(block)) holdsList.set(block, block.rows.some(r => r.cells.some(c => c.blocks.some(hasList))));
+  return holdsList.get(block);
+}
+
+// A table with a list is copied once per occurrence by resolveLists, so the caller bounds its size first.
+// `test` over each list request, at every depth, once per table record.
+function anyList(blocks, test) {
+  const seen = new Set();
+  const walk = list => list.some(b => {
+    if (b.kind !== 'table') return b.list ? test(b.list) : false;
+    if (seen.has(b) || !hasList(b)) return false;
+    seen.add(b);
+    return b.rows.some(r => r.cells.some(c => walk(c.blocks)));
+  });
+  return walk(blocks);
+}
+
+// Expanded cell -> its index in the user's TableRow (rowSpan adds cells the user never wrote); keeps error paths honest.
+export const userCell = new WeakMap();
+
+export const copiesTables = blocks => blocks.some(b => b.kind === 'table' && hasList(b));
+
+// `sections` is one list of blocks per section (then per note, named by `prefixes`); a reference names one list across all of them.
+export function resolveLists(input, sections, formats, prefixes = []) {
+  const blocks = sections.flat();
   const api = 'Document';
   const abstractNums = [], nums = [], definitions = new Map();
   // src/file/numbering/numbering.ts:235-356. Only request the built-in when used, by `bullet` or by its reference name.
-  if (blocks.some(b => b.list?.bullet || b.list?.reference === bullet)) {
+  if (anyList(blocks, l => l.bullet || l.reference === bullet)) {
     const levels = Array.from('●○■●○■●●●', (text, ilvl) => ({
       ilvl, fmt: 'bullet', text, start: 1, jc: 'left', pPr: { ind: { left: 720 * (ilvl + 1), hanging: 360 } },
     }));
@@ -96,11 +125,18 @@ export function resolveLists(input, blocks, formats) {
   }
   // src/file/paragraph/properties.ts:592-617 and src/file/numbering/numbering.ts:404-447.
   // A restart belongs to the paragraph, so reusing that paragraph reuses its list.
-  for (const [i, block] of blocks.entries()) {
-    if (!block.list) continue;
+  // Tables are copied, never changed: their cells' block lists belong to records that other documents may share.
+  const visit = (list, prefix) => list.map((block, i) => {
+    if (block.kind === 'table') {
+      if (!hasList(block)) return block;
+      const at = prefix + '[' + i + '].rows[';
+      return { ...block, rows: block.rows.map((row, r) => ({ ...row, cells: row.cells.map((cell, c) =>
+        ({ ...cell, blocks: visit(cell.blocks, at + r + '].children[' + (userCell.get(cell) ?? c) + '].children') })) })) };
+    }
+    if (!block.list) return block;
     const { list, ...paragraph } = block;
     const def = definitions.get(list.reference);
-    const path = 'sections[0].children[' + i + '].numbering.';
+    const path = prefix + '[' + i + '].numbering.';
     if (!def) throw new DocxJSCompatError('UNKNOWN_NUMBERING', api, path + 'reference', list.reference);
     const levels = abstractNums[def.index].levels;
     check(levels.some(l => l.ilvl === list.level), api, path + 'level', list.level);
@@ -112,7 +148,9 @@ export function resolveLists(input, blocks, formats) {
       nums.push({ abstract: def.index, startOverrides });
     }
     const numbering = { num: def.instances.get(key), ilvl: list.level };
-    blocks[i] = { ...paragraph, pPr: { ...paragraph.pPr, numbering } };
-  }
+    return { ...paragraph, pPr: { ...paragraph.pPr, numbering } };
+  });
+  // Assign by index: spreading every block into splice overflows the stack on huge bodies.
+  sections.forEach((list, s) => { for (const [i, b] of visit(list, prefixes[s] ?? 'sections[' + s + '].children').entries()) list[i] = b; });
   return abstractNums.length ? { abstractNums, nums } : {};
 }

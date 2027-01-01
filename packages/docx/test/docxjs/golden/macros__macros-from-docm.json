@@ -1,0 +1,6 @@
+{
+ "needs": [
+  "vbaProject.bin"
+ ],
+ "skipped": "asset"
+}

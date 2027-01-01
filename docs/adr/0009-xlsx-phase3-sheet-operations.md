@@ -1218,3 +1218,24 @@ Only this conversion arms the `save(path)` extension check for the current sessi
 and its forks. A missing or mismatched extension (ASCII case ignored) returns
 `ExtensionMismatch` before writing. Reopening starts a fresh session. Serialization
 to bytes and format selection on a new template-based workbook are unchanged.
+
+### Post-acceptance note — UTF-16 parts are scanned as text (#921 follow-up)
+
+The scan (and the grid edits' scan of other parts, ADR-0018) used to hand a part to the XML reader as UTF-8, so a
+well-formed UTF-16 part (a BOM `FF FE` or `FE FF`) parsed with NUL-interleaved text: its mention of the sheet was never
+found, and `rename_sheet`, `delete_sheet` and `insert_rows` and the other grid edits succeeded and left the mention
+stale. Now a part that starts with a UTF-16 BOM, little- or big-endian, is decoded and gets the byte scan of the
+blind-spot rule above: any sheet-prefix mention refuses with `UnrewritableReference` (location `a part scanned as
+text`), and the output stays byte-identical. Such a part is not rewritten. The old UTF-16 fall-back decoded only
+little-endian parts, and only when the XML reader failed. `Package::add_part` refuses UTF-16 XML parts, so only an
+input zip can hold one.
+
+### Post-acceptance note — unreferenced worksheet parts are read as worksheets (#953)
+
+The registered-formula pass (ADR-0018 locations) read a part with the worksheet content type as a worksheet only
+when `workbook.xml` referenced it. A worksheet-typed part that no sheet references fell through to the other-part
+rules, and the scan reads text piecewise around child elements, so a mention split by one
+(`<formula1>Da<x/>ta!A1</formula1>`) was found by neither: `rename_sheet` and `delete_sheet` succeeded and left it
+stale. Now every part with the worksheet content type is read as a worksheet, as a referenced sheet already was: such
+a mention refuses with `UnrewritableReference` naming that part, and the output stays byte-identical. Only a
+hand-built input zip holds such a part.

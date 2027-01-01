@@ -1,0 +1,122 @@
+"""Classify the vendored docx 9.21.0 demos as M1 / M2 / later / not planned (ADR-0038 § Conformance).
+
+Usage: python3 -I classify.py DEMO_DIR CONTRACT UPSTREAM_SRC > classification.json
+  DEMO_DIR     upstream/demo (the vendored copy)
+  CONTRACT     packages/docx/docxjs-option-contracts.mjs (the generated M1 contract)
+  UPSTREAM_SRC src/ of the docx 9.21.0 tag, read for its option names and enum values
+
+Adapted from spikes/0038-docxjs/classify.py: the M1 names and options now come from the contract.
+Regex only (comments and strings stripped); an option key is matched by name, not by the object it
+belongs to. A demo takes the latest milestone among everything it uses (M1 < M2 < later < not planned):
+- an import from a not-planned / later sub-entry, or patchDocument (M2);
+- an imported name or `new X(` that the contract does not export (later);
+- an option key that upstream declares (`readonly key?:` in src) but the contract lists nowhere (later;
+  M2 for keys declared under src/patcher/ in a demo that calls patchDocument);
+- `Enum.MEMBER` whose value is outside the contract's values or in enumValuesNotInPlan (later);
+- a Packer call with a prettify argument other than false/NONE (the contract refuses it).
+Values passed as plain strings instead of enum members are not checked.
+"""
+import collections, json, os, re, sys
+
+NOT_PLANNED_ENTRIES = {"docx/layout", "docx/html", "docx/macros", "docx/bibliography", "docx/signature-lines", "docx/editor"}
+LATER_ENTRIES = {"docx/shapes", "docx/charts", "docx/math", "docx/watermarks", "docx/embedded-files"}
+M2_NAMES = {"patchDocument", "PatchType", "IPatch", "ImagePatch"}
+ENTRY_EXTRA = {"Packer", "TabStopPosition"}  # exported by the entry, not listed in the contract
+ORDER = ["M1", "M2", "later", "not planned"]
+
+def load_contract(path):
+    s = open(path, encoding="utf-8").read()
+    c = json.loads(s[s.index("{"):s.rindex("}") + 1])
+    names = set(c["classes"]) | {k for k, v in c["enums"].items() if v} | set(c["functions"]) | ENTRY_EXTRA
+    keys = {k for v in c["classes"].values() for k in v} | {k for v in c["nested"].values() for k in v}
+    keys |= {seg.rstrip("[]") for path in c["nested"] for seg in path.split(".")}
+    enums = {k: set(v) - set(c["enumValuesNotInPlan"].get(k, [])) for k, v in c["enums"].items() if v}
+    return names, keys, enums
+
+def load_upstream(src):
+    keys, pkeys, enums = set(), set(), {}
+    for dp, _, fs in os.walk(src):
+        for f in fs:
+            if not f.endswith(".ts") or f.endswith(".spec.ts"): continue
+            s = open(os.path.join(dp, f), encoding="utf-8").read()
+            found = set(re.findall(r"\breadonly\s+(\w+)\??\s*:", s))
+            (pkeys if os.sep + "patcher" in dp else keys).update(found)
+            for m in re.finditer(r"export const (\w+) = \{([^}]*)\}", s):
+                enums.setdefault(m.group(1), {}).update(dict(re.findall(r"\b(\w+):\s*\"([^\"]*)\"", m.group(2))))
+    return keys - pkeys, pkeys, enums
+
+def strip(src):
+    out, i, n = [], 0, len(src)
+    while i < n:
+        c, nx = src[i], src[i + 1] if i + 1 < n else ""
+        if c == "/" and nx == "*": j = src.find("*/", i + 2); i = n if j < 0 else j + 2
+        elif c == "/" and nx == "/": j = src.find("\n", i); i = n if j < 0 else j
+        elif c in "\"'`":
+            j = i + 1
+            while j < n and src[j] != c:
+                j += 2 if src[j] == "\\" else 1
+            out.append('""'); i = j + 1
+        else: out.append(c); i += 1
+    return "".join(out)
+
+def imports(raw):
+    res = {}
+    for m in re.finditer(r'import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*"(docx[^"]*)"', raw):
+        for nm in m.group(1).split(","):
+            nm = nm.strip().split(" as ")[0].replace("type ", "").strip()
+            if nm: res[nm] = m.group(2)
+    return res
+
+def classify(path, names, ckeys, cenums, ukeys, pkeys, uenums):
+    raw = open(path, encoding="utf-8").read()
+    imp, code = imports(raw), strip(raw)
+    classes = collections.Counter(re.findall(r"\bnew\s+([A-Z]\w*)\s*\(", code))
+    # type annotations (`item: string`) and fields of the demo's own interfaces are not options
+    local = set(re.findall(r"\breadonly\s+(\w+)\??\s*:", code)) | {"length"}  # Array.from({ length })
+    keys = collections.Counter(k for k in re.findall(r"\b([a-zA-Z_]\w*)\s*:(?!\s*(?:string|number|boolean|readonly|Date)\b)", code)
+                               if k not in local)
+    why, level = {}, 0
+    def bump(l, reason):
+        nonlocal level
+        level = max(level, l)
+        if reason not in why.setdefault(ORDER[l], []): why[ORDER[l]].append(reason)
+    for nm, ent in imp.items():
+        if ent in NOT_PLANNED_ENTRIES: bump(3, f"import {nm} from {ent}")
+        elif ent in LATER_ENTRIES: bump(2, f"import {nm} from {ent}")
+        elif nm in M2_NAMES: bump(1, nm)
+        elif nm in names: pass
+        elif nm[0].islower() or nm.startswith("I") and nm[1:2].isupper(): pass  # helpers and option interfaces
+        else: bump(2, f"{nm} not in contract")
+    for c in classes:
+        if c not in names and c not in imp and not re.search(r"\bclass\s+" + c + r"\b", code) \
+                and c not in ("Date", "Error", "Uint8Array", "Map", "Set", "Promise"):
+            bump(2, f"new {c} not in contract")
+    patch = re.search(r"\bpatchDocument\s*\(", code)
+    for k in sorted(keys):
+        if k in ckeys: continue
+        if patch and k in pkeys: bump(1, f"patchDocument option {k}")
+        elif k in ukeys or k in pkeys: bump(2, f"option {k} not in contract")
+    for e, m in sorted(set(re.findall(r"\b([A-Z]\w*)\.([A-Z][A-Z0-9_]*)\b", code))):
+        if e in cenums and e in imp:
+            v = uenums.get(e, {}).get(m)
+            if v is not None and v not in cenums[e]: bump(2, f"{e}.{m} not in contract")
+    if re.search(r"\bPacker\.\w+\(\s*\w+\s*,\s*(?!false\b|PrettifyType\.NONE\b)[^)\s]", code): bump(2, "Packer prettify argument")
+    if "macros" in keys: bump(3, "option macros (docx/macros, .docm)")
+    if patch: bump(1, "patchDocument")
+    return {"class": ORDER[level], "reasons": why}
+
+def main(demo, contract, src):
+    names, ckeys, cenums = load_contract(contract)
+    ukeys, pkeys, uenums = load_upstream(src)
+    res = {}
+    for dp, _, fs in os.walk(demo):
+        if "/assets" in dp: continue
+        for f in fs:
+            if f.endswith(".ts") and dp != demo:
+                rel = os.path.relpath(os.path.join(dp, f), demo)
+                res[rel[:-3].replace("/", "__")] = classify(os.path.join(dp, f), names, ckeys, cenums, ukeys, pkeys, uenums)
+    counts = collections.Counter(v["class"] for v in res.values())
+    json.dump({"counts": {k: counts[k] for k in ORDER}, "demos": dict(sorted(res.items()))}, sys.stdout, indent=1)
+    print()
+
+main(*sys.argv[1:4])

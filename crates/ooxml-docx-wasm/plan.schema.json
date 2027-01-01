@@ -23,6 +23,19 @@
     "created": {
       "type": "string"
     },
+    "endnotes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Note"
+      }
+    },
+    "footnotes": {
+      "description": "Notes by key (ADR-0038 §1); a body reference names one by `key`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Note"
+      }
+    },
     "media": {
       "description": "The images' bytes: this lists their lengths; the bytes follow in one buffer (`build_media`).",
       "type": "array",
@@ -95,6 +108,14 @@
       "required": [
         "ref",
         "levels"
+      ]
+    },
+    "Alignment": {
+      "type": "string",
+      "enum": [
+        "left",
+        "center",
+        "right"
       ]
     },
     "Alt": {
@@ -261,7 +282,118 @@
             "switches",
             "fill"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "alignment": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Alignment"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "borders": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TableBorders"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "columnWidths": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Number_1_31680"
+              }
+            },
+            "indent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Width"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "table"
+            },
+            "layout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Layout"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "margins": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Margins"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Row"
+              }
+            },
+            "width": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Width"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "columnWidths",
+            "rows"
+          ]
         }
+      ]
+    },
+    "Border": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "type": "string"
+        },
+        "size": {
+          "$ref": "#/$defs/Number_0_96"
+        },
+        "space": {
+          "$ref": "#/$defs/Number_0_31"
+        },
+        "style": {
+          "$ref": "#/$defs/BorderStyle2"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "style",
+        "size",
+        "space",
+        "color"
       ]
     },
     "BorderStyle": {
@@ -296,12 +428,251 @@
         "wave"
       ]
     },
+    "BorderStyle2": {
+      "type": "string",
+      "enum": [
+        "nil",
+        "none",
+        "single",
+        "thick",
+        "double",
+        "dotted",
+        "dashed",
+        "dotDash",
+        "dotDotDash",
+        "triple",
+        "thinThickSmallGap",
+        "thickThinSmallGap",
+        "thinThickThinSmallGap",
+        "thinThickMediumGap",
+        "thickThinMediumGap",
+        "thinThickThinMediumGap",
+        "thinThickLargeGap",
+        "thickThinLargeGap",
+        "thinThickThinLargeGap",
+        "wave",
+        "doubleWave",
+        "dashSmallGap",
+        "dashDotStroked",
+        "threeDEmboss",
+        "threeDEngrave",
+        "outset",
+        "inset"
+      ]
+    },
     "BreakType": {
       "type": "string",
       "enum": [
         "line",
         "page",
         "column"
+      ]
+    },
+    "Cell": {
+      "type": "object",
+      "properties": {
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Block"
+          }
+        },
+        "borders": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CellBorders"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "margins": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Margins"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shading": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Shade"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "span": {
+          "$ref": "#/$defs/Number_1_16384"
+        },
+        "vAlign": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Vertical"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vMerge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Merge"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Width"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "span",
+        "blocks"
+      ]
+    },
+    "CellBorders": {
+      "type": "object",
+      "properties": {
+        "bottom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diagonalDown": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diagonalUp": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "left": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "right": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "top": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Column": {
+      "type": "object",
+      "properties": {
+        "space": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_31680"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "$ref": "#/$defs/Number_0_31680"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width"
+      ]
+    },
+    "Columns": {
+      "type": "object",
+      "properties": {
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Column"
+          }
+        },
+        "count": {
+          "$ref": "#/$defs/Number_1_65535"
+        },
+        "equalWidth": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "separate": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "space": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_31680"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "count"
       ]
     },
     "DocDefaults": {
@@ -400,6 +771,22 @@
         }
       },
       "additionalProperties": false
+    },
+    "Height": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "$ref": "#/$defs/Rule"
+        },
+        "value": {
+          "$ref": "#/$defs/Number_0_31680"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "rule"
+      ]
     },
     "Highlight": {
       "type": "string",
@@ -595,7 +982,7 @@
           ]
         },
         {
-          "description": "`field` is `pageRef` (needs `bookmark`, may have `hyperlink`) or `seq` (needs `identifier`).\n`page` and `numPages` belong to the headers/footers unit. Written dirty (ADR-0038 §1b).",
+          "description": "`field` is `pageRef` (needs `bookmark`, may have `hyperlink`) or `seq` (needs `identifier`), written dirty\n(ADR-0038 §1b); or `page`, `numPages` or `sectionPages` (no other key but `rPr`), written with a cached 1.",
           "type": "object",
           "properties": {
             "bookmark": {
@@ -622,6 +1009,16 @@
             "kind": {
               "type": "string",
               "const": "field"
+            },
+            "rPr": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RPr"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "additionalProperties": false,
@@ -692,6 +1089,42 @@
             "cx",
             "cy"
           ]
+        },
+        {
+          "description": "A reference to a note of the same kind.",
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "footnoteRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key"
+          ]
+        },
+        {
+          "description": "A reference to a note of the same kind.",
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "endnoteRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key"
+          ]
         }
       ]
     },
@@ -728,6 +1161,13 @@
         }
       },
       "additionalProperties": false
+    },
+    "Layout": {
+      "type": "string",
+      "enum": [
+        "autofit",
+        "fixed"
+      ]
     },
     "Leader": {
       "type": "string",
@@ -916,6 +1356,52 @@
         "gutter"
       ]
     },
+    "Margins": {
+      "type": "object",
+      "properties": {
+        "bottom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Width"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "left": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Width"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "right": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Width"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "top": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Width"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "MediaRef": {
       "type": "object",
       "properties": {
@@ -927,6 +1413,33 @@
       "additionalProperties": false,
       "required": [
         "len"
+      ]
+    },
+    "Merge": {
+      "type": "string",
+      "enum": [
+        "restart",
+        "continue"
+      ]
+    },
+    "Note": {
+      "description": "A note's content: paragraphs (and their hyperlinks, fields, bookmarks and lists), no tables or TOC.",
+      "type": "object",
+      "properties": {
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Block"
+          }
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "blocks"
       ]
     },
     "Num": {
@@ -995,6 +1508,11 @@
       "maximum": 96,
       "minimum": 0
     },
+    "Number_1_16384": {
+      "type": "integer",
+      "maximum": 16384,
+      "minimum": 1
+    },
     "Number_1_27273042316900": {
       "type": "integer",
       "maximum": 27273042316900,
@@ -1013,6 +1531,11 @@
     "Number_1_4294967295": {
       "type": "integer",
       "maximum": 4294967295,
+      "minimum": 1
+    },
+    "Number_1_65535": {
+      "type": "integer",
+      "maximum": 65535,
       "minimum": 1
     },
     "Number_m2147483648_2147483647": {
@@ -1268,6 +1791,32 @@
       },
       "additionalProperties": false
     },
+    "PageNumbers": {
+      "type": "object",
+      "properties": {
+        "fmt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LevelFormat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "start": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Number_0_4294967295"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "Props": {
       "type": "object",
       "properties": {
@@ -1485,6 +2034,47 @@
       },
       "additionalProperties": false
     },
+    "Row": {
+      "type": "object",
+      "properties": {
+        "cantSplit": {
+          "type": "boolean"
+        },
+        "cells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Cell"
+          }
+        },
+        "header": {
+          "type": "boolean"
+        },
+        "height": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Height"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "header",
+        "cantSplit",
+        "cells"
+      ]
+    },
+    "Rule": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "atLeast",
+        "exact"
+      ]
+    },
     "Section": {
       "type": "object",
       "properties": {
@@ -1494,10 +2084,50 @@
             "$ref": "#/$defs/Block"
           }
         },
+        "columns": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Columns"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "footers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Stories"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "headers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Stories"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "page": {
           "anyOf": [
             {
               "$ref": "#/$defs/Page"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pageNumbers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageNumbers"
             },
             {
               "type": "null"
@@ -1536,9 +2166,15 @@
       ]
     },
     "Settings": {
-      "description": "`settings` of the plan (ADR-0038 §1): `evenAndOddHeaders` and `defaultTabStop` are later units.",
+      "description": "`settings` of the plan (ADR-0038 §1): `defaultTabStop` is a later unit.",
       "type": "object",
       "properties": {
+        "evenAndOddHeaders": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "updateFields": {
           "type": [
             "boolean",
@@ -1547,6 +2183,69 @@
         }
       },
       "additionalProperties": false
+    },
+    "Shade": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "type": "string"
+        },
+        "fill": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/ShadingPattern"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "color",
+        "fill"
+      ]
+    },
+    "ShadingPattern": {
+      "type": "string",
+      "enum": [
+        "nil",
+        "clear",
+        "solid",
+        "horzStripe",
+        "vertStripe",
+        "reverseDiagStripe",
+        "diagStripe",
+        "horzCross",
+        "diagCross",
+        "thinHorzStripe",
+        "thinVertStripe",
+        "thinReverseDiagStripe",
+        "thinDiagStripe",
+        "thinHorzCross",
+        "thinDiagCross",
+        "pct5",
+        "pct10",
+        "pct12",
+        "pct15",
+        "pct20",
+        "pct25",
+        "pct30",
+        "pct35",
+        "pct37",
+        "pct40",
+        "pct45",
+        "pct50",
+        "pct55",
+        "pct60",
+        "pct62",
+        "pct65",
+        "pct70",
+        "pct75",
+        "pct80",
+        "pct85",
+        "pct87",
+        "pct90",
+        "pct95"
+      ]
     },
     "ShadingType": {
       "type": "string",
@@ -1664,6 +2363,58 @@
         }
       },
       "additionalProperties": false
+    },
+    "Stories": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Story"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "even": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Story"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "first": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Story"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Story": {
+      "description": "A header or footer. Only paragraphs of runs, breaks, tabs and page fields in this unit.",
+      "type": "object",
+      "properties": {
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Block"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "blocks"
+      ]
     },
     "Style": {
       "type": "object",
@@ -1961,6 +2712,72 @@
         "start"
       ]
     },
+    "TableBorders": {
+      "type": "object",
+      "properties": {
+        "bottom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "insideHorizontal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "insideVertical": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "left": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "right": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "top": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Border"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "Underline": {
       "type": "string",
       "enum": [
@@ -1989,6 +2806,80 @@
       "enum": [
         "superscript",
         "subscript"
+      ]
+    },
+    "Vertical": {
+      "type": "string",
+      "enum": [
+        "top",
+        "center",
+        "bottom"
+      ]
+    },
+    "Width": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "auto"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "nil"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "size": {
+              "$ref": "#/$defs/Number_0_31680"
+            },
+            "type": {
+              "type": "string",
+              "const": "dxa"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "size"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "pct"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "size"
+          ]
+        }
       ]
     }
   }

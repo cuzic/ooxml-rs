@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=111, known=61, unsupported=1, fail=0 (total 173)
+pass=111, known=62, unsupported=1, fail=0 (total 174)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -40,6 +40,7 @@ pass=111, known=61, unsupported=1, fail=0 (total 173)
 | c120_move_touched_append | pass |  |
 | c121_move_unsaved_note | pass |  |
 | c122_move_translate_mixed_sign | known | translate=True with offsets of mixed sign and a reference that leaves the sheet above or left is a RefusedError (kind OffSheet; the reason carries no direction) |
+| c123_delete_cols_kept_row | known | a row emptied by delete_cols is kept when it carries attributes (ht, s, hidden) and still counts in max_row and dimensions; upstream computes both from the cell |
 | c12_structure_formulas | known | references are rewritten on insert/delete (owner decision 4); upstream leaves them stale |
 | c13_sheet_rename_refs | known | ws.title = new rewrites other sheets' formulas (owner decision 4); upstream keeps the old name |
 | c14_stale_cell | known | compat refuses with StaleCell (ADR section 2, section 10) |

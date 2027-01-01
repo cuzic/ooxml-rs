@@ -1,6 +1,8 @@
 // Types for the M1 contract (docxjs-option-contracts.mjs). Options outside it are refused at run time.
 export const HeadingLevel: Readonly<Record<'HEADING_1' | 'HEADING_2' | 'HEADING_3' | 'HEADING_4' | 'HEADING_5' | 'HEADING_6' | 'TITLE', string>>;
 export const LevelFormat: Readonly<Record<string, string>>;
+export const NumberFormat: Readonly<{ DECIMAL: 'decimal'; UPPER_ROMAN: 'upperRoman'; LOWER_ROMAN: 'lowerRoman'; UPPER_LETTER: 'upperLetter'; LOWER_LETTER: 'lowerLetter'; ORDINAL: 'ordinal'; CARDINAL_TEXT: 'cardinalText'; ORDINAL_TEXT: 'ordinalText'; HEX: 'hex'; CHICAGO: 'chicago'; IDEOGRAPH_DIGITAL: 'ideographDigital'; JAPANESE_COUNTING: 'japaneseCounting'; AIUEO: 'aiueo'; IROHA: 'iroha'; DECIMAL_FULL_WIDTH: 'decimalFullWidth'; DECIMAL_HALF_WIDTH: 'decimalHalfWidth'; JAPANESE_LEGAL: 'japaneseLegal'; JAPANESE_DIGITAL_TEN_THOUSAND: 'japaneseDigitalTenThousand'; DECIMAL_ENCLOSED_CIRCLE: 'decimalEnclosedCircle'; DECIMAL_FULL_WIDTH_2: 'decimalFullWidth2'; AIUEO_FULL_WIDTH: 'aiueoFullWidth'; IROHA_FULL_WIDTH: 'irohaFullWidth'; DECIMAL_ZERO: 'decimalZero'; BULLET: 'bullet'; GANADA: 'ganada'; CHOSUNG: 'chosung'; DECIMAL_ENCLOSED_FULL_STOP: 'decimalEnclosedFullstop'; DECIMAL_ENCLOSED_PAREN: 'decimalEnclosedParen'; DECIMAL_ENCLOSED_CIRCLE_CHINESE: 'decimalEnclosedCircleChinese'; IDEOGRAPH_ENCLOSED_CIRCLE: 'ideographEnclosedCircle'; IDEOGRAPH_TRADITIONAL: 'ideographTraditional'; IDEOGRAPH_ZODIAC: 'ideographZodiac'; IDEOGRAPH_ZODIAC_TRADITIONAL: 'ideographZodiacTraditional'; TAIWANESE_COUNTING: 'taiwaneseCounting'; IDEOGRAPH_LEGAL_TRADITIONAL: 'ideographLegalTraditional'; TAIWANESE_COUNTING_THOUSAND: 'taiwaneseCountingThousand'; TAIWANESE_DIGITAL: 'taiwaneseDigital'; CHINESE_COUNTING: 'chineseCounting'; CHINESE_LEGAL_SIMPLIFIED: 'chineseLegalSimplified'; CHINESE_COUNTING_TEN_THOUSAND: 'chineseCountingThousand'; KOREAN_DIGITAL: 'koreanDigital'; KOREAN_COUNTING: 'koreanCounting'; KOREAN_LEGAL: 'koreanLegal'; KOREAN_DIGITAL_2: 'koreanDigital2'; VIETNAMESE_COUNTING: 'vietnameseCounting'; RUSSIAN_LOWER: 'russianLower'; RUSSIAN_UPPER: 'russianUpper'; NONE: 'none'; NUMBER_IN_DASH: 'numberInDash'; HEBREW_1: 'hebrew1'; HEBREW_2: 'hebrew2'; ARABIC_ALPHA: 'arabicAlpha'; ARABIC_ABJAD: 'arabicAbjad'; HINDI_VOWELS: 'hindiVowels'; HINDI_CONSONANTS: 'hindiConsonants'; HINDI_NUMBERS: 'hindiNumbers'; HINDI_COUNTING: 'hindiCounting'; THAI_LETTERS: 'thaiLetters'; THAI_NUMBERS: 'thaiNumbers'; THAI_COUNTING: 'thaiCounting'; BAHT_TEXT: 'bahtText'; DOLLAR_TEXT: 'dollarText'; CUSTOM: 'custom' }>;
+export const PageNumber: Readonly<{ CURRENT: 'CURRENT'; TOTAL_PAGES: 'TOTAL_PAGES'; TOTAL_PAGES_IN_SECTION: 'TOTAL_PAGES_IN_SECTION'; CURRENT_SECTION: 'SECTION' }>;
 export const AlignmentType: Readonly<Record<string, string>>;
 export const UnderlineType: Readonly<Record<string, string>>;
 export const LineRuleType: Readonly<Record<string, string>>;
@@ -17,7 +19,7 @@ export function convertMillimetersToTwip(millimeters: number): number;
 export type Measure = number | `${number}` | `${number}${'mm' | 'cm' | 'in' | 'pt' | 'pc' | 'pi'}`;
 
 export class DocxJSCompatError extends Error {
-  code: 'UNSUPPORTED_OPTION' | 'INVALID_VALUE' | 'UNKNOWN_NUMBERING';
+  code: 'UNSUPPORTED_OPTION' | 'INVALID_VALUE' | 'UNKNOWN_NUMBERING' | 'UNKNOWN_FOOTNOTE';
   api: string;
   option: string;
   value: unknown;
@@ -54,6 +56,9 @@ export interface ITextRunOptions {
 export class TextRun { private readonly _brandTextRun: never; constructor(options: string | ITextRunOptions); }
 export class Tab { private readonly _brandTab: never; constructor(); }
 export class PageBreak { private readonly _brandPageBreak: never; constructor(); }
+/** The id of a note in `footnotes` / `endnotes` (an integer from 1). A note object in its place is refused (UNSUPPORTED_OPTION). */
+export class FootnoteReferenceRun { private readonly _brandFootnoteReferenceRun: never; constructor(id: number); }
+export class EndnoteReferenceRun { private readonly _brandEndnoteReferenceRun: never; constructor(id: number); }
 
 export interface IExternalHyperlinkOptions { children: TextRun[]; link: string }
 export interface IInternalHyperlinkOptions { children: TextRun[]; anchor: string }
@@ -74,7 +79,7 @@ export class Bookmark { private readonly _brandBookmark: never; constructor(opti
 export class PageReference { private readonly _brandPageReference: never; constructor(bookmarkId: string, options?: { hyperlink?: boolean }); }
 /** Written dirty. */
 export class SequentialIdentifier { private readonly _brandSequentialIdentifier: never; constructor(identifier: string); }
-export type ParagraphChild = TextRun | PageBreak | ImageRun | ExternalHyperlink | InternalHyperlink | Bookmark | PageReference | SequentialIdentifier;
+export type ParagraphChild = TextRun | PageBreak | FootnoteReferenceRun | EndnoteReferenceRun | ImageRun | ExternalHyperlink | InternalHyperlink | Bookmark | PageReference | SequentialIdentifier;
 
 export interface IParagraphOptions {
   numbering?: { reference: string; level: number; instance?: number; restart?: boolean; custom?: boolean };
@@ -134,20 +139,33 @@ export interface IStylesOptions {
   characterStyles?: (CharacterStyle & { id: string })[];
 }
 
+/** Paragraphs of text, tabs, breaks and page numbers: a list, link, bookmark, image, pageRef or seq is refused (known differences). */
+export class Header { private readonly _brandHeader: never; constructor(options?: { children: (Paragraph | Table)[] }); }
+export class Footer { private readonly _brandFooter: never; constructor(options?: { children: (Paragraph | Table)[] }); }
+export class Column { private readonly _brandColumn: never; constructor(options: { width: Measure; space?: Measure }); }
+
 export interface IDocumentOptions {
+  evenAndOddHeaderAndFooters?: boolean;
   styles?: IStylesOptions;
   numbering?: { config: readonly { reference: string; levels: readonly ILevelOptions[] }[] };
   sections: {
+    headers?: Partial<Record<'default' | 'first' | 'even', Header>>;
+    footers?: Partial<Record<'default' | 'first' | 'even', Footer>>;
     properties?: {
+      column?: { count?: number; space?: Measure; separate?: boolean; equalWidth?: boolean; children?: Column[] };
       page?: {
+        pageNumbers?: { start?: number; formatType?: (typeof NumberFormat)[keyof typeof NumberFormat] };
         size?: { width?: Measure; height?: Measure; orientation?: 'portrait' | 'landscape' };
         margin?: Partial<Record<'top' | 'right' | 'bottom' | 'left' | 'header' | 'footer' | 'gutter', Measure>>;
       };
       type?: string;
       titlePage?: boolean;
     };
-    children: (Paragraph | TableOfContents)[];
+    children: (Paragraph | Table | TableOfContents)[];
   }[];
+  /** Keyed by the id a reference names; each must be referenced once, in the body (not a header or footer). Paragraphs only. */
+  footnotes?: Record<number, { children: Paragraph[] }>;
+  endnotes?: Record<number, { children: Paragraph[] }>;
   features?: { updateFields?: boolean };
   title?: string;
   subject?: string;
@@ -172,6 +190,45 @@ export const Packer: {
   /** A binary string, one character per byte, as upstream's JSZip `string` output. */
   toString(doc: Document, prettify?: Prettify, overrides?: Overrides): Promise<string>;
 };
+
+export const WidthType: Readonly<{ AUTO: 'auto'; DXA: 'dxa'; PERCENTAGE: 'pct'; NIL: 'nil' }>;
+export const TableLayoutType: Readonly<{ AUTOFIT: 'autofit'; FIXED: 'fixed' }>;
+export const HeightRule: Readonly<{ AUTO: 'auto'; ATLEAST: 'atLeast'; EXACT: 'exact' }>;
+export const VerticalAlignTable: Readonly<{ TOP: 'top'; CENTER: 'center'; BOTTOM: 'bottom' }>;
+export const VerticalAlign: typeof VerticalAlignTable & Readonly<{ BOTH: 'both' }>;
+export interface ITableWidthProperties { type?: string; size: Measure | `${number}%` }
+export interface IBorderOptions { style: string; size?: number; space?: number; color?: string }
+type Sides<K extends string, V> = Partial<Record<'top' | 'bottom' | 'left' | 'right' | K, V>>;
+export type ITableCellMarginOptions = Sides<never, Measure> & { marginUnitType?: string };
+export interface ITableCellOptions {
+  children: (Paragraph | Table)[];
+  width?: ITableWidthProperties;
+  columnSpan?: number;
+  rowSpan?: number;
+  verticalAlign?: string;
+  shading?: { type?: string; fill?: string; color?: string };
+  margins?: ITableCellMarginOptions;
+  borders?: Sides<'diagonalDown' | 'diagonalUp', IBorderOptions>;
+}
+export interface ITableRowOptions {
+  children: TableCell[];
+  tableHeader?: boolean;
+  cantSplit?: boolean;
+  height?: { value: Measure; rule: string };
+}
+export interface ITableOptions {
+  rows: TableRow[];
+  width?: ITableWidthProperties;
+  columnWidths?: Measure[];
+  layout?: string;
+  alignment?: string;
+  indent?: ITableWidthProperties;
+  margins?: ITableCellMarginOptions;
+  borders?: Sides<'insideHorizontal' | 'insideVertical', IBorderOptions>;
+}
+export class TableCell { private readonly _brandCell: never; constructor(options: ITableCellOptions); }
+export class TableRow { private readonly _brandRow: never; constructor(options: ITableRowOptions); }
+export class Table { private readonly _brandTable: never; constructor(options: ITableOptions); }
 
 export const LeaderType: Readonly<{ DOT: 'dot'; HYPHEN: 'hyphen'; MIDDLE_DOT: 'middleDot'; NONE: 'none'; UNDERSCORE: 'underscore' }>;
 export class StyleLevel {

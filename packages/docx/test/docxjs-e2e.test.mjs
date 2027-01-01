@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  AlignmentType, BorderStyle, Bookmark, convertInchesToTwip, Document, DocxJSCompatError, ExternalHyperlink, HeadingLevel, InternalHyperlink, LeaderType, LevelFormat, Packer, PageOrientation, PageReference, Paragraph,
+  Table, TableCell, TableRow, AlignmentType, BorderStyle, Bookmark, convertInchesToTwip, Document, DocxJSCompatError, ExternalHyperlink, HeadingLevel, InternalHyperlink, LeaderType, LevelFormat, Packer, PageOrientation, PageReference, Paragraph,
   SequentialIdentifier, ShadingType, TabStopPosition, TabStopType, TextRun, TableOfContents, StyleLevel,
+  Header, Footer, PageNumber, SectionType, NumberFormat, FootnoteReferenceRun, EndnoteReferenceRun,
 } from '@ooxml-rs/docx/docxjs';
 
 const reader = fileURLToPath(new URL('./docxjs-readback.py', import.meta.url));
@@ -370,4 +371,256 @@ test('TOC instruction text is exact for all 16 switches and each tabLeader', asy
     for (const other of ['dot', 'hyphen', 'middleDot', 'underscore', 'none'].filter(o => o !== leader))
       assert.ok(!x.includes('w:leader="' + other + '"'), type + ' vs ' + other);
   }
+});
+
+test('python-docx reads table widths, mixed spans, nested blocks and trailing paragraphs', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const row = (...children) => new TableRow({ children, height: { value: 300, rule: 'atLeast' }, tableHeader: true });
+  const cell = (text, options = {}) => new TableCell({ children: [new Paragraph(text)], ...options });
+  const nested = new Table({ rows: [row(cell('inside'))] });
+  const children = ['auto', 'nil', 'dxa', 'pct'].map(type => new Table({
+    width: { type, size: type === 'pct' ? 50 : 6000 }, columnWidths: [1000, 2000, 3000], layout: 'fixed',
+    margins: { left: 30 }, alignment: 'center', indent: { type: 'dxa', size: 20 },
+    rows: [
+      row(cell('A', { columnSpan: 2, rowSpan: 2, shading: { fill: 'aabbcc' }, verticalAlign: 'bottom',
+        borders: { top: { style: 'dashed' } }, margins: { right: 80 } }), cell('B', { rowSpan: 2 })),
+      row(),
+      row(cell('C', { columnSpan: 2 }), new TableCell({ children: [
+        new Paragraph({ children: [new TextRun({ text: 'D', bold: true })] }), nested,
+      ] })),
+    ],
+  }));
+  children.splice(1, 0, new Paragraph('between'));
+  const result = await readback(await Packer.toBuffer(new Document({ sections: [{ children }] })), dir);
+  assert.deepEqual(result.paragraphs.map(p => p.text), ['between', '']);
+  assert.deepEqual(result.tables.map(t => t.width), [['auto', '0'], ['nil', '0'], ['dxa', '6000'], ['pct', '2500']]);
+  for (const table of result.tables) {
+    assert.deepEqual(table.grid, [1000, 2000, 3000]);
+    assert.deepEqual(table.cells, [['A', 'A', 'B'], ['A', 'A', 'B'], ['C', 'C', 'D\n']]);
+    assert.deepEqual(table.spans, [[2, 1], [2, 1], [2, 1]]);
+    assert.deepEqual(table.bold, ['D']);
+    assert.equal(table.nested.length, 1);
+    assert.deepEqual(table.nested[0].cells, [['inside']]);
+    assert.deepEqual(table.nested[0].grid, [3000]);
+  }
+});
+
+test('a new table-only body has no leading paragraph and one trailing paragraph', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const table = new Table({ rows: [new TableRow({ children: [
+    new TableCell({ children: [new Paragraph('cell')] }),
+  ] })] });
+  for (const children of [[table], [table, table]]) {
+    const result = await readback(await Packer.toBuffer(new Document({ sections: [{ children }] })), dir);
+    assert.deepEqual(result.blocks, [...children.map(() => 'tbl'), 'p', 'sectPr']);
+    assert.deepEqual(result.paragraphs.map(p => p.text), ['']);
+  }
+});
+
+test('M1: cell paragraphs keep lists, links and bookmarks; a TOC and a bookmark work after a table', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const numbering = { config: [{ reference: 'n', levels: [{ level: 0, format: LevelFormat.DECIMAL, text: '%1.' }] }] };
+  const cell = (...children) => new TableCell({ children });
+  const table = new Table({ rows: [new TableRow({ children: [
+    cell(new Paragraph({ text: 'first', numbering: { reference: 'n', level: 0 } }),
+      new Paragraph({ children: [new InternalHyperlink({ anchor: 'later', children: [new TextRun('jump')] })] })),
+    cell(new Paragraph({ children: [new ExternalHyperlink({ link: 'https://example.com/', children: [new TextRun('site')] })] })),
+  ] })] });
+  const heading = new Paragraph({ text: 'Chapter', heading: HeadingLevel.HEADING_1 });
+  const target = new Paragraph({ children: [new Bookmark({ id: 'later', children: [new TextRun('target')] })] });
+  const doc = new Document({ numbering, sections: [{ children: [
+    new Paragraph({ text: 'top', numbering: { reference: 'n', level: 0 } }), table, new TableOfContents('Contents'), target, heading,
+  ] }] });
+  const result = await readback(await Packer.toBuffer(doc), dir);
+  const xml = result.body;
+  const cells = xml.split('<w:tc>').slice(1).map(c => c.slice(0, c.indexOf('</w:tc>')));
+  assert.equal(cells.length, 2);
+  assert.ok(cells[0].includes('<w:numPr>') && cells[0].includes('w:anchor="later"') && cells[0].includes('jump'));
+  assert.ok(cells[1].includes('<w:hyperlink') && cells[1].includes('site') && !cells[1].includes('<w:numPr>'));
+  // the TOC follows the table and precedes the paragraph it was written before
+  const tocAt = xml.indexOf('<w:sdt>');
+  assert.ok(xml.indexOf('</w:tbl>') < tocAt && tocAt < xml.indexOf('w:name="later"'));
+  assert.ok(xml.slice(tocAt, xml.indexOf('</w:sdt>')).includes('Chapter'));
+  assert.ok(xml.indexOf('</w:tbl>') < xml.indexOf('w:name="later"'));
+  assert.equal(xml.match(/<w:numPr>/g).length, 2);
+  assert.deepEqual(result.blocks.filter(b => b === 'tbl' || b === 'sdt').length, 2);
+});
+
+test('m4: a cell keeps its paragraphs, nested table and neighbours in plan order', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const inner = new Table({ rows: [new TableRow({ children: [new TableCell({ children: [new Paragraph('inner')] })] })] });
+  const cell = (...children) => new TableCell({ children });
+  const outer = new Table({ rows: [new TableRow({ children: [
+    cell(new Paragraph('a1'), new Paragraph('a2'), inner), cell(new Paragraph('b1'), new Paragraph('b2')), cell(new Paragraph('c')),
+  ] })] });
+  const result = await readback(await Packer.toBuffer(new Document({ sections: [{ children: [new Paragraph('before'), outer, new Paragraph('after')] }] })), dir);
+  assert.deepEqual(result.paragraphs.map(p => p.text), ['before', 'after']);
+
+  assert.deepEqual(result.tables[0].nested[0].cells, [['inner']]);
+  const text = result.body.match(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g).map(t => t.replace(/<[^>]*>/g, ''));
+  assert.deepEqual(text, ['before', 'a1', 'a2', 'inner', 'b1', 'b2', 'c', 'after']);
+});
+
+test('two sections with first, even and default headers and footers', async () => {
+  const header = (...labels) => new Header({ children: labels.map(t => new Paragraph(t)) });
+  const footer = t => new Footer({ children: [new Paragraph(t)] });
+  const pages = new Paragraph({ children: [new TextRun({ children: [
+    'Page ', PageNumber.CURRENT, '/', PageNumber.TOTAL_PAGES, ' in ', PageNumber.TOTAL_PAGES_IN_SECTION,
+  ] })] });
+  const doc = new Document({ evenAndOddHeaderAndFooters: true, sections: [
+    { children: [new Paragraph('A')], properties: { titlePage: true, column: { count: 2, separate: true },
+      page: { pageNumbers: { start: 5, formatType: NumberFormat.UPPER_ROMAN } } },
+      headers: { default: header('head', 'line'), first: new Header({ children: [pages, new Paragraph('intro')] }), even: header('left') },
+      footers: { default: new Footer({ children: [pages, new Paragraph('tail')] }), first: footer('start'), even: footer('end') } },
+    { children: [new Paragraph('B')], properties: { type: SectionType.ODD_PAGE, page: { size: { orientation: PageOrientation.LANDSCAPE } } },
+      headers: { default: header('second') }, footers: { even: footer('other') } },
+  ] });
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-sections-'));
+  try {
+    const result = await readback(await Packer.toBuffer(doc), dir);
+    assert.equal(result.even, true);
+    assert.deepEqual(result.paragraphs.map(p => p.text), ['A', 'B']);
+    assert.deepEqual(result.sections, [
+      ['NEW_PAGE', true, 'PORTRAIT', [['head', 'line'], ['Page 1/1 in 1', 'intro'], ['left'], ['Page 1/1 in 1', 'tail'], ['start'], ['end']]],
+      ['ODD_PAGE', false, 'LANDSCAPE', [['second'], ['Page 1/1 in 1', 'intro'], ['left'], ['Page 1/1 in 1', 'tail'], ['start'], ['other']]],
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('page field at a section break before a populated or empty section', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-break-'));
+  try {
+    for (const children of [[new Paragraph('next')], []]) {
+      const page = new Paragraph({ children: [new TextRun({ children: [PageNumber.CURRENT] })] });
+      const doc = new Document({ sections: [{ children: [page] }, { children }] });
+      const result = await readback(await Packer.toBuffer(doc), dir);
+      assert.equal(result.sections.length, 2);
+      assert.deepEqual(result.paragraphs.map(p => p.text), ['1', children.length ? 'next' : '']);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('lists, links, bookmarks, a table and a TOC work in a later section and a list in no header', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-later-'));
+  try {
+    const doc = new Document({
+      numbering: { config: [{ reference: 'n', levels: [{ level: 0, format: LevelFormat.DECIMAL, text: '%1.' }] }] },
+      sections: [
+        { children: [new Paragraph('first'), new TableOfContents('Contents', { hyperlink: true, headingStyleRange: '1-3' })] },
+        { children: [
+          new Paragraph({ numbering: { reference: 'n', level: 0 }, text: 'item' }),
+          new Paragraph({ children: [new Bookmark({ id: 'bm', children: [new TextRun('marked')] }), new ExternalHyperlink({ link: 'https://example.com/', children: [new TextRun('web')] })] }),
+          new Table({ rows: [new TableRow({ children: [new TableCell({ children: [new Paragraph('cell')] })] })] }),
+        ] },
+        { children: [
+          new Paragraph({ children: [new InternalHyperlink({ anchor: 'bm', children: [new TextRun('back')] })] }),
+          new Paragraph({ children: [new TextRun({ children: ['page ', PageNumber.CURRENT] })] }),
+        ] },
+      ],
+    });
+    const result = await readback(await Packer.toBuffer(doc), dir);
+    assert.equal(result.sections.length, 3);
+    const texts = result.paragraphs.map(p => p.text);
+    for (const t of ['first', 'item', 'marked', 'web', 'back', 'page 1']) assert.ok(texts.some(x => x.includes(t)), t + ' in ' + JSON.stringify(texts));
+    assert.deepEqual(result.tables.map(t => t.cells), [[['cell']]]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('du11: footnotes and endnotes: bodies and reference positions read back from the XML and python-docx', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const doc = new Document({
+    sections: [{ children: [
+      new Paragraph({ children: [new TextRun('Before'), new FootnoteReferenceRun(5), new TextRun(' middle'), new EndnoteReferenceRun(2), new TextRun(' after')] }),
+      new Paragraph({ children: [new FootnoteReferenceRun(1)] }),
+    ] }],
+    // keys ascend and reference ids follow the order of the references, whatever the keys are
+    footnotes: {
+      5: { children: [new Paragraph({ children: [new TextRun({ text: 'Five', bold: true })] }), new Paragraph('Five, second paragraph')] },
+      1: { children: [new Paragraph('One')] },
+    },
+    endnotes: { 2: { children: [new Paragraph({ text: 'Two', alignment: AlignmentType.RIGHT })] } },
+  });
+  const out = await readback(await Packer.toBuffer(doc), dir);
+  assert.deepEqual(out.paragraphs.map(p => p.refs), [
+    ['Before', ['footnote', '1'], ' middle', ['endnote', '1'], ' after'],
+    [['footnote', '2']],
+  ]);
+  // the note named by key 5 is the first reference, so it is w:id 1; the number's run starts its first paragraph
+  const pick = ({ id, paragraphs, mark, markFirst, bold, align }) => ({ id, paragraphs, mark, markFirst, bold, align });
+  assert.deepEqual(out.footnotes.map(pick), [
+    { id: '1', paragraphs: ['Five', 'Five, second paragraph'], mark: 1, markFirst: true, bold: ['Five'], align: null },
+    { id: '2', paragraphs: ['One'], mark: 1, markFirst: true, bold: [], align: null },
+  ]);
+  assert.deepEqual(out.endnotes.map(pick), [{ id: '1', paragraphs: ['Two'], mark: 1, markFirst: true, bold: [], align: 'RIGHT' }]);
+  // not a body paragraph's text: python-docx's paragraph text has no note text in it
+  assert.deepEqual(out.paragraphs.map(p => p.text), ['Before middle after', '']);
+});
+
+test('du11: a note paragraph keeps its link, bookmark, field and list; the reference sits in a cell and in a later section', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'docxjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const doc = new Document({
+    numbering: { config: [{ reference: 'n', levels: [{ level: 0, format: LevelFormat.DECIMAL, text: '%1.' }] }] },
+    sections: [
+      { children: [new Table({ rows: [new TableRow({ children: [new TableCell({ children: [new Paragraph({ children: [new TextRun('cell'), new FootnoteReferenceRun(1)] })] })] })] })] },
+      { children: [new Paragraph({ children: [new TextRun('second'), new EndnoteReferenceRun(1)] })] },
+    ],
+    footnotes: { 1: { children: [
+      new Paragraph({ children: [
+        new TextRun('see '), new ExternalHyperlink({ link: 'https://example.com/n', children: [new TextRun('site')] }),
+        new Bookmark({ id: 'inNote', children: [new TextRun('marked')] }), new SequentialIdentifier('Fig'),
+      ] }),
+      new Paragraph({ numbering: { reference: 'n', level: 0 }, text: 'listed' }),
+    ] } },
+    endnotes: { 1: { children: [new Paragraph('end')] } },
+  });
+  const out = await readback(await Packer.toBuffer(doc), dir);
+  assert.deepEqual(out.footnotes.map(n => [n.id, n.paragraphs, n.hyperlinks, n.bookmarks, n.fields.map(f => f.instr), n.numbered]),
+    [['1', ['see sitemarked', 'listed'], ['site'], ['inNote'], ['SEQ "Fig"'], [false, true]]]);
+  assert.deepEqual(out.endnotes.map(n => n.paragraphs), [['end']]);
+  // d.paragraphs has the body's own paragraphs only: the cell's reference is read from the XML
+  assert.deepEqual(out.paragraphs.flatMap(p => p.refs.filter(Array.isArray)), [['endnote', '1']]);
+  assert.match(out.body, /<w:tc>.*<w:footnoteReference w:id="1"\/>.*<\/w:tc>/s);
+  assert.deepEqual(out.tables.map(t => t.cells), [[['cell']]]);
+});
+
+test('du11: the Rust refusals of notes carry code and path; a reference in a header is refused', async () => {
+  assert.throws(() => new Document({ sections: [{ children: [new Paragraph({ children: [new FootnoteReferenceRun(9)] })] }] }),
+    e => e instanceof DocxJSCompatError && e.code === 'UNKNOWN_FOOTNOTE');
+  // a note whose paragraph style the blank base lacks: Rust refuses, at the reference that writes the note
+  const bad = new Document({
+    sections: [{ children: [new Paragraph({ children: [new FootnoteReferenceRun(1)] })] }],
+    footnotes: { 1: { children: [new Paragraph({ text: 'x', style: 'NoSuchStyle' })] } },
+  });
+  await assert.rejects(Packer.toBuffer(bad), e => e.code === 'UnknownStyle' && e.path === '/sections/0/blocks/0/inlines/0');
+  // upstream does not put a note reference in a header either
+  assert.throws(() => new Header({ children: [new Paragraph({ children: [new FootnoteReferenceRun(1)] })] }), e => e.code === 'UNSUPPORTED_OPTION');
+});
+
+test('du11: a style that renames the note reference style is refused, not duplicated as FootnoteReference1', async () => {
+  const doc = name => new Document({
+    styles: { characterStyles: [{ id: 'FootnoteReference', name, run: { bold: true } }] },
+    sections: [{ children: [new Paragraph({ children: [new FootnoteReferenceRun(1)] })] }],
+    footnotes: { 1: { children: [new Paragraph('x')] } },
+  });
+  await assert.rejects(Packer.toBuffer(doc('my ref')), e => e.code === 'UnsupportedInUnit' && e.path.startsWith('/styles/replace/'));
+  const ok = await Packer.toBuffer(doc('footnote reference'));
+  assert.ok(ok.length > 0);
+});
+
+test('n1: the reader handles a loaded document with no footnotes.xml and no numbering part', () => {
+  const fixture = fileURLToPath(new URL('../../../reference/fixtures/docx/poi-61745.docx', import.meta.url));
+  const out = JSON.parse(execFileSync('python3', ['-I', reader, fixture]));
+  assert.deepEqual([out.footnotes, out.endnotes], [[], []]);
 });

@@ -854,7 +854,7 @@ impl Workbook {
     /// [`Error::SharedFormulaMaster`]. The other guards of
     /// [`Self::write_cells`] apply: a merge member with content is
     /// [`Error::MergedCell`], an array member or anchor, a table header
-    /// and a `vm` cell refuse the whole call. `range` is normalized as in
+    /// and a `vm` cell refuse the whole call. `range` is empty when inverted, as in
     /// [`Self::read_range`].
     pub fn clear_range(&mut self, sheet: SheetRef<'_>, range: CellRange) -> Result<usize> {
         self.worksheet_ref(sheet)?.clear_range(range)

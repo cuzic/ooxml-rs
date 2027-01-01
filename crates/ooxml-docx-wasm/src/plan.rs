@@ -216,7 +216,29 @@ pub struct Plan {
     #[serde(default)]
     pub nums: Vec<Num>,
     pub styles: Option<Styles>,
+    /// Notes by key (ADR-0038 §1); a body reference names one by `key`.
+    #[serde(default)]
+    pub footnotes: Vec<Note>,
+    #[serde(default)]
+    pub endnotes: Vec<Note>,
     pub sections: Vec<Section>,
+}
+
+/// A note's content: paragraphs (and their hyperlinks, fields, bookmarks and lists), no tables or TOC.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Note {
+    pub key: String,
+    pub blocks: Vec<Block>,
+}
+
+/// A reference to a note of the same kind.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct NoteRef {
+    pub key: String,
 }
 
 /// Total media bytes one plan may carry.
@@ -351,12 +373,13 @@ impl Style {
     }
 }
 
-/// `settings` of the plan (ADR-0038 §1): `evenAndOddHeaders` and `defaultTabStop` are later units.
+/// `settings` of the plan (ADR-0038 §1): `defaultTabStop` is a later unit.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Settings {
     pub update_fields: Option<bool>,
+    pub even_and_odd_headers: Option<bool>,
 }
 
 #[cfg(test)]
@@ -405,7 +428,56 @@ pub struct Section {
     #[serde(rename = "type")]
     pub kind: Option<SectionType>,
     pub title_page: Option<bool>,
+    pub columns: Option<Columns>,
+    pub page_numbers: Option<PageNumbers>,
+    pub headers: Option<Stories>,
+    pub footers: Option<Stories>,
     pub blocks: Vec<Block>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Stories {
+    pub default: Option<Story>,
+    pub first: Option<Story>,
+    pub even: Option<Story>,
+}
+
+/// A header or footer. Only paragraphs of runs, breaks, tabs and page fields in this unit.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Story {
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct PageNumbers {
+    pub start: Option<Number<0, 4294967295>>,
+    pub fmt: Option<LevelFormat>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Columns {
+    pub count: Number<1, 65535>,
+    pub space: Option<Twips>,
+    pub separate: Option<bool>,
+    pub equal_width: Option<bool>,
+    #[serde(default)]
+    pub children: Vec<Column>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Column {
+    pub width: Twips,
+    pub space: Option<Twips>,
 }
 
 #[derive(Deserialize)]
@@ -430,6 +502,10 @@ pub struct Margin {
     pub footer: Twips,
     pub gutter: Twips,
 }
+
+#[path = "table.rs"]
+mod table;
+use table::Table;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -534,6 +610,7 @@ impl Toc {
 pub enum Block {
     Paragraph(Box<Paragraph>),
     Toc(Box<Toc>),
+    Table(Box<Table>),
 }
 
 type LevelIndex = Number<0, 8>;
@@ -704,8 +781,10 @@ pub enum Inline {
     Tab(Tab),
     Hyperlink(Hyperlink),
     Bookmark(Bookmark),
-    Field(Field),
+    Field(Box<Field>),
     Image(Image),
+    FootnoteRef(NoteRef),
+    EndnoteRef(NoteRef),
 }
 
 /// Exactly one of `url` (external) and `anchor` (a bookmark). One run only in this unit:
@@ -727,16 +806,17 @@ pub struct Bookmark {
     pub inlines: Vec<Inline>,
 }
 
-/// `field` is `pageRef` (needs `bookmark`, may have `hyperlink`) or `seq` (needs `identifier`).
-/// `page` and `numPages` belong to the headers/footers unit. Written dirty (ADR-0038 §1b).
+/// `field` is `pageRef` (needs `bookmark`, may have `hyperlink`) or `seq` (needs `identifier`), written dirty
+/// (ADR-0038 §1b); or `page`, `numPages` or `sectionPages` (no other key but `rPr`), written with a cached 1.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Field {
     pub field: String,
     pub bookmark: Option<String>,
     pub hyperlink: Option<bool>,
     pub identifier: Option<String>,
+    pub r_pr: Option<RPr>,
 }
 
 // `kind` is the tag of Block and Inline. serde's own internally tagged enums buffer the
@@ -764,15 +844,16 @@ fn decode<T: serde::de::DeserializeOwned, E: Error>(value: Value) -> std::result
 
 impl<'de> Deserialize<'de> for Block {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let (kind, value) = tagged(Value::deserialize(d)?, &["paragraph", "toc"])?;
+        let (kind, value) = tagged(Value::deserialize(d)?, &["paragraph", "toc", "table"])?;
         if kind == "toc" { return decode(value).map(Block::Toc); }
+        if kind == "table" { return decode(value).map(Block::Table); }
         decode(value).map(|p| Block::Paragraph(Box::new(p)))
     }
 }
 
 impl<'de> Deserialize<'de> for Inline {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let (kind, value) = tagged(Value::deserialize(d)?, &["run", "break", "tab", "hyperlink", "bookmark", "field", "image"])?;
+        let (kind, value) = tagged(Value::deserialize(d)?, &["run", "break", "tab", "hyperlink", "bookmark", "field", "image", "footnoteRef", "endnoteRef"])?;
         match kind.as_str() {
             "run" => decode(value).map(|r| Inline::Run(Box::new(r))),
             "break" => decode(value).map(Inline::Break),
@@ -780,6 +861,8 @@ impl<'de> Deserialize<'de> for Inline {
             "bookmark" => decode(value).map(Inline::Bookmark),
             "field" => decode(value).map(Inline::Field),
             "image" => decode(value).map(Inline::Image),
+            "footnoteRef" => decode(value).map(Inline::FootnoteRef),
+            "endnoteRef" => decode(value).map(Inline::EndnoteRef),
             _ => decode(value).map(Inline::Tab),
         }
     }
@@ -794,12 +877,12 @@ mod schema_of_tagged {
     #[derive(JsonSchema)]
     #[serde(tag = "kind", rename_all = "camelCase")]
     #[allow(dead_code)]
-    enum BlockSchema { Paragraph(Box<Paragraph>), Toc(Box<Toc>) }
+    enum BlockSchema { Paragraph(Box<Paragraph>), Toc(Box<Toc>), Table(Box<Table>) }
 
     #[derive(JsonSchema)]
     #[serde(tag = "kind", rename_all = "camelCase")]
     #[allow(dead_code)]
-    enum InlineSchema { Run(Box<Run>), Break(Break), Tab(Tab), Hyperlink(Hyperlink), Bookmark(Bookmark), Field(Field), Image(Image) }
+    enum InlineSchema { Run(Box<Run>), Break(Break), Tab(Tab), Hyperlink(Hyperlink), Bookmark(Bookmark), Field(Box<Field>), Image(Image), FootnoteRef(NoteRef), EndnoteRef(NoteRef) }
 
     impl JsonSchema for Block {
         fn schema_name() -> Cow<'static, str> { "Block".into() }
@@ -886,21 +969,18 @@ fn pointer(path: &str, key: &str) -> String {
 
 /// Fields and kinds the ADR §1 sketch has that a later unit adds (spec: refused
 /// with `UnsupportedInUnit` until then). Any other unknown field or kind is refused the same way.
-const LATER_FIELDS: &[&str] = &[
-    "footnotes", "columns", "pageNumbers", "headers",
-    "footers", "border",
-];
-const LATER_KINDS: &[&str] = &["table", "footnoteRef"];
+const LATER_FIELDS: &[&str] = &["border"];
+const LATER_KINDS: &[&str] = &[];
 
 /// Fields whose value must be a JSON string. Derived enum decoders would also
 /// take `{"left": null}`.
 const STRING_FIELDS: &[&str] = &[
-    "fmt", "jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind", "val", "leader", "vertAlign", "fill", "tabLeader", "name", "description", "title",
+    "fmt", "jc", "orient", "type", "u", "highlight", "lineRule", "color", "kind", "val", "leader", "vertAlign", "fill", "tabLeader", "layout", "alignment", "vAlign", "vMerge", "rule", "style", "name", "description", "title",
 ];
 /// The only arrays of the wire format; derived struct decoders would otherwise take positional ones.
 const ARRAY_FIELDS: &[&str] = &[
     "abstractNums", "nums", "levels", "startOverrides", "sections", "blocks", "inlines", "tabs", "add", "replace", "remove",
-    "cachedEntries", "stylesWithLevels", "media",
+    "cachedEntries", "stylesWithLevels", "rows", "cells", "columnWidths", "media", "children", "footnotes", "endnotes",
 ];
 
 /// Later-unit fields and kinds anywhere in the plan, before any shape check
@@ -1193,11 +1273,15 @@ pub enum Item {
     /// A hyperlink around one run; `format` is the run's `rPr`, if any.
     Hyperlink { path: String, text: String, target: docx::HyperlinkTarget, format: Option<docx::RunFormat> },
     Field { path: String, spec: docx::FieldSpec },
+    /// A page, numPages or sectionPages field with the run format of its `rPr`.
+    Page { path: String, spec: docx::FieldSpec, format: docx::RunFormat },
     /// A bookmark starts here; it is added when its `Close` comes, over the text between.
     Open { path: String, name: String },
     Close,
     /// An image at the end of the paragraph so far; `path` is the inline's.
     Image { path: String, image: Image },
+    /// A note reference at the end of the paragraph so far; the note is the plan's `key` of that kind.
+    NoteRef { path: String, endnote: bool, key: String },
 }
 
 fn plain_run(inline: &Inline, at: &str) -> Result<docx::NewRun> {
@@ -1247,13 +1331,31 @@ fn flatten(inlines: &[Inline], path: &str, names: &mut std::collections::HashSet
                 out.push(Item::Close);
             }
             Inline::Image(image) => out.push(Item::Image { path: at, image: image.clone() }),
+            Inline::FootnoteRef(r) | Inline::EndnoteRef(r) => {
+                out.push(Item::NoteRef { path: at, endnote: matches!(inline, Inline::EndnoteRef(_)), key: r.key.clone() });
+            }
             Inline::Field(f) => {
+                if let "page" | "numPages" | "sectionPages" = f.field.as_str() {
+                    if f.bookmark.is_some() || f.hyperlink.is_some() || f.identifier.is_some() {
+                        return Err(invalid(&at, "page fields take only rPr"));
+                    }
+                    let spec = match f.field.as_str() {
+                        "page" => docx::FieldSpec::Page,
+                        "numPages" => docx::FieldSpec::NumPages,
+                        _ => docx::FieldSpec::SectionPages,
+                    };
+                    let format = f.r_pr.as_ref().map(|r| r.format(&format!("{at}/rPr"))).transpose()?.unwrap_or_default();
+                    out.push(Item::Page { path: at, spec, format });
+                    continue;
+                }
+                if f.r_pr.is_some() {
+                    return Err(error("UnsupportedInUnit", &format!("{at}/rPr"), "rPr on pageRef and seq"));
+                }
                 let spec = match (f.field.as_str(), &f.bookmark, &f.identifier) {
                     ("pageRef", Some(bookmark), None) => docx::FieldSpec::PageRef { bookmark: bookmark.clone(), hyperlink: f.hyperlink.unwrap_or(false) },
                     ("seq", None, Some(identifier)) if f.hyperlink.is_none() => docx::FieldSpec::Seq { identifier: identifier.clone() },
                     ("pageRef" | "seq", ..) => return Err(invalid(&at, "pageRef takes bookmark and hyperlink, seq takes identifier")),
-                    ("page" | "numPages", ..) => return Err(error("UnsupportedInUnit", &format!("{at}/field"), "not supported in this unit")),
-                    _ => return Err(invalid(&format!("{at}/field"), "expected pageRef or seq")),
+                    _ => return Err(invalid(&format!("{at}/field"), "expected pageRef, seq, page, numPages or sectionPages")),
                 };
                 out.push(Item::Field { path: at, spec });
             }
@@ -1270,6 +1372,12 @@ impl Paragraph {
         flatten(&self.inlines, path, names, &mut items)?;
         let format = self.p_pr.as_ref().map(|p| p.format(&format!("{path}/pPr"))).transpose()?;
         let mut paragraph = docx::NewParagraph { style: self.style.clone(), format: format.unwrap_or_default(), runs: Vec::new(), list: None };
+        if let Some(Item::Page { path, .. }) = items.iter().find(|i| matches!(i, Item::Page { .. }))
+            && items.iter().any(|i| matches!(i, Item::Hyperlink { .. } | Item::Field { .. }))
+        {
+            // Page fields are written from anchor runs placed by run index; a deferred link, pageRef or seq adds runs later.
+            return Err(error("UnsupportedInUnit", path, "a page field in a paragraph with a hyperlink, pageRef or seq"));
+        }
         if items.iter().all(|i| matches!(i, Item::Run(..))) {
             paragraph.runs = items.into_iter().map(|i| match i { Item::Run(r, _) => r, _ => unreachable!() }).collect();
             return Ok((paragraph, None));
@@ -1301,6 +1409,26 @@ impl Section {
                     header: m.header.0 as u32, footer: m.footer.0 as u32, gutter: m.gutter.0 as u32,
                 });
             }
+        }
+        if let Some(n) = &self.page_numbers {
+            f.page_numbering.start = prop(n.start.map(|v| v.0 as u32));
+            f.page_numbering.format = prop(n.fmt.map(LevelFormat::docx));
+        }
+        if let Some(c) = &self.columns {
+            let equal_width = c.equal_width.unwrap_or(c.children.is_empty());
+            let expected = if equal_width { 0 } else { c.count.0 as usize };
+            if c.children.len() != expected || expected > 45 {
+                return Err(invalid(&format!("{path}/columns/children"), "expected up to 45 explicit widths, one per unequal column"));
+            }
+            f.columns = docx::Prop::Set(docx::Columns {
+                count: c.count.0 as u16,
+                space: c.space.map(|v| v.0 as u32),
+                separator: c.separate.unwrap_or(false),
+                equal_width,
+                widths: c.children.iter().map(|v| docx::Column {
+                    width: v.width.0 as u32, space: v.space.map(|n| n.0 as u32),
+                }).collect(),
+            });
         }
         Ok(f)
     }

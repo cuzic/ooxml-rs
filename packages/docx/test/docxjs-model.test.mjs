@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  AlignmentType, convertInchesToTwip, convertMillimetersToTwip, Document, DocxJSCompatError, HeadingLevel,
+  Table, TableCell, TableRow, AlignmentType, convertInchesToTwip, convertMillimetersToTwip, Document, DocxJSCompatError, HeadingLevel,
   Bookmark, ExternalHyperlink, InternalHyperlink, PageReference, SequentialIdentifier,
   PageBreak, Paragraph, Tab, TextRun, UnderlineType, PageOrientation, LineRuleType, SectionType,
   BorderStyle, ShadingType, TabStopType, LeaderType, TabStopPosition, TableOfContents, StyleLevel,
+  Header, Footer, Column, NumberFormat, PageNumber, LevelFormat, EndnoteReferenceRun, FootnoteReferenceRun, ImageRun,
 } from '../src/docxjs/index.mjs';
-import { toPlan } from '../src/docxjs/normalize.mjs';
+import { toMedia, toPlan } from '../src/docxjs/normalize.mjs';
 import { CONTRACTS, ENUMS } from '../src/docxjs/contract.mjs';
 import { render } from '../scripts/gen-contracts.mjs';
 
@@ -148,7 +149,7 @@ test('section type and titlePage (section-properties.ts:309-311,334-336)', () =>
   assert.equal('type' in s({}), false);
   refused(() => s({ type: 'nextColumn' }), 'UNSUPPORTED_OPTION', 'sections[0].properties.type');
   refused(() => s({ titlePage: 'yes' }), 'INVALID_VALUE', 'sections[0].properties.titlePage');
-  refused(() => s({ column: { count: 2 } }), 'UNSUPPORTED_OPTION', 'sections[0].properties.column');
+  assert.deepEqual(s({ column: { count: 2.5 } }).columns, { count: 2 });
 });
 
 test('colours: with and without #, auto, invalid (values.ts:373-381)', () => {
@@ -249,8 +250,8 @@ test('options outside the contract are UNSUPPORTED_OPTION and record nothing (AD
     refused(() => new Class({ [option]: {} }), 'UNSUPPORTED_OPTION', option);
   }
   refused(() => one([], { styles: {} }), 'UNSUPPORTED_OPTION', 'styles');
-  refused(() => new Document({ sections: [{ children: [], headers: {} }] }), 'UNSUPPORTED_OPTION', 'sections[0].headers');
-  refused(() => new Document({ sections: [{ children: [] }, { children: [] }] }), 'UNSUPPORTED_OPTION', 'sections');
+  assert.deepEqual(plan(new Document({ sections: [{ children: [], headers: {} }] })).sections[0].headers, {});
+  assert.deepEqual(plan(new Document({ sections: [{ children: [] }, { children: [] }] })).sections, [plan(one([])).sections[0], plan(one([])).sections[0]]);
   refused(() => new Document({ sections: [] }), 'UNSUPPORTED_OPTION', 'sections');
   refused(() => one([{ not: 'a paragraph' }]), 'UNSUPPORTED_OPTION', 'sections[0].children[0]');
   refused(() => new Document({}), 'INVALID_VALUE', 'sections');
@@ -263,14 +264,15 @@ test('options outside the contract are UNSUPPORTED_OPTION and record nothing (AD
 
 test('every contracted option is accepted and every other key refused', () => {
   const ok = {
-    Document: { numbering: { config: [] }, styles: { default: {} }, features: {}, title: 't', subject: 's', creator: 'c', keywords: 'k', description: 'd', lastModifiedBy: 'l', sections: [{ children: [] }] },
+    Header: { children: [] }, Footer: { children: [] }, Column: { width: 100, space: 0 },
+    Document: { numbering: { config: [] }, styles: { default: {} }, features: {}, evenAndOddHeaderAndFooters: true, title: 't', subject: 's', creator: 'c', keywords: 'k', description: 'd', lastModifiedBy: 'l', sections: [{ children: [] }], footnotes: {}, endnotes: {} },
     Paragraph: { bullet: undefined, numbering: { reference: 'a', level: 0 }, text: 'x', children: [], heading: 'Heading1', style: 's', alignment: 'left', spacing: {}, indent: {}, keepNext: true, keepLines: true, pageBreakBefore: true,
       border: {}, shading: {}, tabStops: [], leftTabStop: 1, rightTabStop: 2, outlineLevel: 0, widowControl: true, bidirectional: false, thematicBreak: false },
     TextRun: { text: 'x', children: ['x'], break: 1, bold: true, italics: true, underline: {}, strike: true, color: 'auto', size: 2, font: 'F', highlight: 'red',
       allCaps: true, smallCaps: true, doubleStrike: true, characterSpacing: 1, kern: 1, language: {}, border: { style: 'single' }, shading: {},
       superScript: true, subScript: false, sizeComplexScript: true },
   };
-  const classes = { Document, Paragraph, TextRun };
+  const classes = { Header, Footer, Column, Document, Paragraph, TextRun };
   for (const [name, options] of Object.entries(ok)) {
     assert.deepEqual(Object.keys(options).sort(), [...CONTRACTS[name]].sort(), name);
     new classes[name](options);
@@ -311,10 +313,11 @@ test('M1: exported enums have every upstream member; plan-less values are refuse
   assert.equal(body([new Paragraph({ alignment: AlignmentType.LEFT })])[0].pPr.jc, 'left');
 });
 
-test('M2: page-number field strings in TextRun children are refused until du9 (run.ts:129-154)', () => {
-  for (const f of ['CURRENT', 'TOTAL_PAGES', 'TOTAL_PAGES_IN_SECTION', 'SECTION']) {
-    refused(() => new TextRun({ children: ['Page ', f] }), 'UNSUPPORTED_OPTION', 'children[1]');
-  }
+test('page-number field strings in TextRun children (run.ts:129-154)', () => {
+  const fields = [PageNumber.CURRENT, PageNumber.TOTAL_PAGES, PageNumber.TOTAL_PAGES_IN_SECTION];
+  assert.deepEqual(body([new Paragraph({ children: [new TextRun({ children: fields })] })])[0].inlines,
+    ['page', 'numPages', 'sectionPages'].map(field => ({ kind: 'field', field })));
+  refused(() => new TextRun({ children: ['Page ', 'SECTION'] }), 'UNSUPPORTED_OPTION', 'children[1]');
   // as `text` they are plain text upstream too (run.ts:247)
   assert.deepEqual(body([new Paragraph({ children: [new TextRun({ text: 'CURRENT' })] })])[0].inlines, [{ kind: 'run', text: 'CURRENT' }]);
   assert.equal(body([new Paragraph({ children: [new TextRun({ children: ['CURRENT_SECTION'] })] })])[0].inlines[0].text, 'CURRENT_SECTION');
@@ -823,4 +826,384 @@ test('TOC switches and caches (src/file/table-of-contents/field-instruction.ts:5
     { hyperlink: 1 }, { beginDirty: 1 }, { cachedEntries: [{ title: '', level: 1, page: -1 }] }])
     assert.throws(() => new TableOfContents('', input), { code: 'INVALID_VALUE' });
   assert.throws(() => new StyleLevel('a,b', 2), { code: 'INVALID_VALUE' });
+});
+
+const cell = (options = {}) => new TableCell({ children: [], ...options });
+const row = (...children) => new TableRow({ children });
+
+test('table continuation positions, formatting, grid and nested available width', () => {
+  const nested = new Table({ rows: [row(cell(), cell())] });
+  const merged = cell({ rowSpan: 3, columnSpan: 2, children: [nested, new Paragraph({ text: 'x', alignment: 'right' })],
+    shading: { fill: '#abcdef' }, verticalAlign: 'center', margins: { left: '1pt' },
+    borders: { diagonalDown: { style: 'dotted' } } });
+  const first = new TableRow({ children: [cell(), merged, cell({ rowSpan: 2 })], height: { value: '1in', rule: 'exact' },
+    tableHeader: true, cantSplit: true });
+  const t = new Table({ rows: [first, row(cell()), row(cell(), cell())], columnWidths: [100, 200, 400, 300],
+    width: { type: 'pct', size: '50%' }, layout: 'fixed', alignment: 'center', indent: { type: 'dxa', size: '1cm' },
+    borders: { insideVertical: { style: 'double', space: 2, size: 8, color: '#FF0000' } }, margins: { top: 40 } });
+  const [b] = body([t]);
+  assert.deepEqual(b.width, { type: 'pct', size: 2500 });
+  assert.equal(b.layout, 'fixed');
+  assert.equal(b.alignment, 'center');
+  assert.equal(b.indent.size, 567);
+  assert.equal(b.margins.top.size, 40);
+  assert.deepEqual(b.borders.insideVertical, { style: 'double', space: 2, size: 8, color: 'FF0000' });
+  assert.equal(b.borders.left.style, 'single');
+  assert.deepEqual(b.rows[0].height, { value: 1440, rule: 'exact' });
+  assert.ok(b.rows[0].header && b.rows[0].cantSplit);
+  assert.deepEqual(b.rows.map(r => r.cells.map(c => c.vMerge)), [
+    [undefined, 'restart', 'restart'], [undefined, 'continue', 'continue'], [undefined, 'continue', undefined],
+  ]);
+  assert.deepEqual(b.rows[0].cells[1].blocks[0].columnWidths, [300, 300]);
+  const c = b.rows[2].cells[1];
+  assert.equal(c.width.size, 2708);
+  assert.equal(c.span, 2);
+  assert.equal(c.shading.fill, 'abcdef');
+  assert.equal(c.vAlign, 'center');
+  assert.equal(c.margins.left.size, 20);
+  assert.equal(c.borders.diagonalDown.style, 'dotted');
+  assert.deepEqual(c.blocks, [{ kind: 'paragraph', pPr: { jc: 'right' }, inlines: [] }]);
+  assert.deepEqual(body([t]), [b]);
+});
+
+test('auto, nil, dxa and pct, with horizontal span after single-column constraints', () => {
+  for (const type of ['auto', 'nil', 'dxa', 'pct']) {
+    const width = { type, size: 80 };
+    const [b] = body([new Table({ width, rows: [row(cell({ width }))] })]);
+    assert.deepEqual(b.width, b.rows[0].cells[0].width);
+    assert.equal(b.width.type, type);
+    assert.deepEqual(b.columnWidths, [({ auto: 9026, nil: 9026, dxa: 80, pct: 5777 })[type]]);
+  }
+  const [b] = body([new Table({ rows: [
+    row(cell({ columnSpan: 2, width: { type: 'dxa', size: 1000 } }), cell()),
+    row(cell({ width: { type: 'dxa', size: 300 } }), cell(), cell()),
+  ] })]);
+  assert.deepEqual(b.columnWidths, [300, 700, 8026]);
+});
+
+test('unsupported table options refuse at construction', () => {
+  refused(() => cell({ shading: { fill: { theme: 'accent1' } } }), 'UNSUPPORTED_OPTION', 'shading.fill');
+  refused(() => cell({ shading: { theme: 1 } }), 'UNSUPPORTED_OPTION', 'shading.theme');
+  refused(() => cell({ borders: { left: { shadow: true } } }), 'UNSUPPORTED_OPTION', 'borders.left.shadow');
+  refused(() => new TableRow({ children: [], height: { extra: 1 } }), 'UNSUPPORTED_OPTION', 'height.extra');
+  refused(() => new Table({ rows: [row(cell())], style: 'x' }), 'UNSUPPORTED_OPTION', 'style');
+  refused(() => new Table({ rows: [row(cell({ rowSpan: 2 }))] }), 'INVALID_VALUE', 'rows[0].children');
+});
+
+test('reused table records count once per occurrence before expansion', () => {
+  const wrap = children => new Table({ rows: [row(cell({ children }))] });
+  const leaf = wrap([]);
+  const pair = wrap([leaf, leaf]);
+  assert.equal(body([pair])[0].rows[0].cells[0].blocks.length, 2);
+  let t = leaf;
+  for (let i = 0; i < 5; i++) t = wrap(Array(64).fill(t));
+  refused(() => toPlan(one([t]), created), 'INVALID_VALUE', 'sections[0].children');
+  const p = new Paragraph({ children: [new TextRun({ break: 100_000 })] });
+  const repeated = wrap([p, p]);
+  refused(() => toPlan(one([repeated, repeated, repeated]), created), 'INVALID_VALUE', 'break');
+});
+
+test('Table bounds reused rows and vertical continuations before copying the oversized row', () => {
+  const width = 4096;
+  const limit = Math.floor(16 * 1024 * 1024 / (width * 23));
+  const repeated = row(...Array(width).fill(cell()));
+  const rows = Array(limit + 1).fill(repeated);
+  const path = 'rows[' + limit + '].children';
+  refused(() => new Table({ rows }), 'INVALID_VALUE', path);
+  rows.fill(row());
+  rows[0] = row(...Array(width).fill(cell({ rowSpan: rows.length })));
+  refused(() => new Table({ rows }), 'INVALID_VALUE', path);
+});
+
+test('refusal values do not expose records of an earlier document', () => {
+  const para1 = new Paragraph('keep');
+  const r = row(cell({ children: [para1] }));
+  const d = one([new Table({ rows: [r] })]);
+  const before = JSON.stringify(toPlan(d, created));
+  for (const make of [() => new Table({ rows: [r], columnWidths: [1, 2] }), () => new Table({ rows: [row(cell({ rowSpan: 3 }))] })]) {
+    try { make(); assert.fail('accepted'); } catch (e) {
+      assert.ok(e instanceof DocxJSCompatError);
+      if (Array.isArray(e.value)) e.value.length = 0;
+      if (e.value?.[0]?.blocks) e.value[0].blocks.length = 0;
+    }
+  }
+  assert.equal(JSON.stringify(toPlan(d, created)), before);
+});
+
+test('m1: a percentage sizes the grid as upstream resolvePreferredWidth does, not its fiftieths', () => {
+  // src/file/table/column-widths.ts:57-64: (size / 100) * reference, rounded once at the end
+  const pct = size => cell({ width: { type: 'pct', size } });
+  const [a] = body([new Table({ rows: [row(pct('33.33%'), cell())] })]);
+  assert.deepEqual(a.columnWidths, [3008, 6018]);
+  assert.deepEqual(a.rows[0].cells[0].width, { type: 'pct', size: 1667 });
+  const [b] = body([new Table({ width: { type: 'dxa', size: 10000 }, rows: [row(pct('0.009%'), cell())] })]);
+  assert.deepEqual(b.columnWidths, [1, 9999]);
+  assert.deepEqual(b.rows[0].cells[0].width, { type: 'pct', size: 0 });
+});
+
+test('m2: tables nested beyond the decoder depth are refused, never a RangeError', () => {
+  let t = new Table({ rows: [row(cell())] });
+  for (let i = 1; i < 16; i++) t = new Table({ rows: [row(cell({ children: [t] }))] });
+  assert.equal(body([t]).length, 1);
+  refused(() => new Table({ rows: [row(cell({ children: [t] }))] }), 'INVALID_VALUE', 'rows');
+  for (let i = 0; i < 2000; i++) {
+    try { t = new Table({ rows: [row(cell({ children: [t] }))] }); } catch (e) {
+      assert.ok(e instanceof DocxJSCompatError && e.code === 'INVALID_VALUE');
+      return;
+    }
+  }
+  assert.fail('accepted 2000 levels');
+});
+
+test('m4: the first single-column width of a column wins, and each cell keeps its own blocks', () => {
+  const dxa = size => cell({ width: { type: 'dxa', size } });
+  const [b] = body([new Table({ rows: [row(dxa(100), dxa(500)), row(dxa(900), cell())] })]);
+  assert.deepEqual(b.columnWidths, [100, 500]);
+  const [c] = body([new Table({ rows: [row(cell({ children: [new Paragraph('a'), new Paragraph('b')] }), cell({ children: [new Paragraph('c')] }))] })]);
+  assert.deepEqual(c.rows[0].cells.map(x => x.blocks.length), [2, 1]);
+});
+
+test('M1: list numbering reaches paragraphs in cells without changing shared records', () => {
+  const numbering = { config: [{ reference: 'n', levels: [{ level: 0, format: 'decimal', text: '%1.' }] }] };
+  const item = new Paragraph({ text: 'i', numbering: { reference: 'n', level: 0 } });
+  const t = new Table({ rows: [row(cell({ children: [item, new Paragraph({ text: 'b', bullet: { level: 0 } })] }))] });
+  const d = new Document({ numbering, sections: [{ children: [item, t, t] }] });
+  const p = plan(d);
+  const numbered = p.sections[0].blocks.flatMap(b => b.kind === 'table' ? b.rows[0].cells[0].blocks : [b]).map(x => x.pPr?.numbering);
+  assert.deepEqual(numbered, [{ num: 1, ilvl: 0 }, { num: 1, ilvl: 0 }, { num: 0, ilvl: 0 }, { num: 1, ilvl: 0 }, { num: 0, ilvl: 0 }]);
+  assert.equal(p.nums.length, 2);
+  // the cell's own record still holds the request, so another document resolves it on its own
+  const other = plan(new Document({ numbering, sections: [{ children: [t] }] }));
+  assert.deepEqual(other.sections[0].blocks[0].rows[0].cells[0].blocks.map(x => x.pPr?.numbering), [{ num: 1, ilvl: 0 }, { num: 0, ilvl: 0 }]);
+  assert.deepEqual(plan(d), p);
+});
+
+test('du7 M1: a body of 200000 paragraphs is built (no argument spreading)', () => {
+  const p = new Paragraph('x');
+  assert.equal(one(Array(200000).fill(p)) instanceof Document, true);
+});
+
+test('du7 m2: numbering reference names are not counted as plan bytes inside tables', () => {
+  const reference = 'r'.repeat(200000);
+  const config = [{ reference, levels: [{ level: 0, format: 'decimal', text: '%1.' }] }];
+  const t = new Table({ rows: [row(cell({ children: [new Paragraph({ text: 'a', numbering: { reference, level: 0 } })] }))] });
+  assert.equal(plan(one(Array(200).fill(t), { numbering: { config } })).sections[0].blocks.length, 200);
+});
+
+test('du7 m3: numbering errors inside cells point at the index in the input', () => {
+  const bad = new Paragraph({ text: 'a', numbering: { reference: 'nope', level: 0 } });
+  const t = new Table({ rows: [row(cell({ rowSpan: 2 }), cell()), row(cell({ children: [bad] }))] });
+  refused(() => one([t]), 'UNKNOWN_NUMBERING', 'sections[0].children[0].rows[1].children[0].children[0].numbering.reference');
+});
+
+test('sections, stories, columns and page numbering', () => {
+  const make = properties => new Document({ evenAndOddHeaderAndFooters: false, sections: [{ children: [] }, {
+    properties, children: [], headers: { first: new Header() }, footers: { even: new Footer() },
+  }] });
+  const p = plan(make({ column: { space: '1pt', separate: true, equalWidth: false,
+    children: [new Column({ width: '1in', space: 0 }), new Column({ width: 2000 })] },
+    page: { pageNumbers: { start: 0.9, formatType: NumberFormat.LOWER_ROMAN } } }));
+  assert.deepEqual(p.settings, { evenAndOddHeaders: false });
+  assert.deepEqual(p.sections[1].headers, { first: { blocks: [] } });
+  assert.deepEqual(p.sections[1].footers, { even: { blocks: [] } });
+  assert.deepEqual(p.sections[1].pageNumbers, { start: 0, fmt: 'lowerRoman' });
+  assert.deepEqual(p.sections[1].columns, { count: 2, space: 20, separate: true, equalWidth: false,
+    children: [{ width: 1440, space: 0 }, { width: 2000 }] });
+  refused(() => make({ page: { pageNumbers: { formatType: NumberFormat.CUSTOM } } }), 'UNSUPPORTED_OPTION', 'sections[1].properties.page.pageNumbers.formatType');
+  refused(() => make({ lineNumbers: {} }), 'UNSUPPORTED_OPTION', 'sections[1].properties.lineNumbers');
+  refused(() => make({ column: { children: [{}] } }), 'UNSUPPORTED_OPTION', 'sections[1].properties.column.children[0]');
+  refused(() => new Header({ children: [new TextRun('x')] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Document({ sections: [{ children: [], headers: { even: new Footer() } }] }), 'UNSUPPORTED_OPTION', 'sections[0].headers.even');
+});
+
+test('field formatting, column defaults and the shared break budget', () => {
+  const run = new TextRun({ bold: true, children: [PageNumber.CURRENT] });
+  assert.deepEqual(body([new Paragraph({ children: [run] })])[0].inlines,
+    [{ kind: 'field', field: 'page', rPr: { b: true, bCs: true } }]);
+  const column = { equalWidth: true, children: [new Column({ width: 3000 })] };
+  assert.deepEqual(plan(new Document({ sections: [{ properties: { column }, children: [] }] })).sections[0].columns,
+    { count: 1, equalWidth: true });
+  const p = new Paragraph({ children: [new TextRun({ break: 100000 })] });
+  const h = new Header({ children: [p, p] });
+  const doc = new Document({ sections: [{ children: [p] }, { children: [p], headers: { first: h, even: h } }] });
+  refused(() => toPlan(doc, created), 'INVALID_VALUE', 'break');
+});
+
+test('m1 of PR #937: what the plan cannot hold is refused when the option is built', () => {
+  const sec = properties => new Document({ sections: [{ properties, children: [] }] });
+  refused(() => sec({ column: { count: 2, equalWidth: false } }), 'UNSUPPORTED_OPTION', 'sections[0].properties.column.children');
+  refused(() => sec({ column: { count: 3, children: [new Column({ width: 1 }), new Column({ width: 1 })] } }), 'UNSUPPORTED_OPTION', 'sections[0].properties.column.children');
+  refused(() => sec({ column: { count: 0 } }), 'UNSUPPORTED_OPTION', 'sections[0].properties.column.count');
+  assert.equal(plan(sec({ column: { count: 2 } })).sections[0].columns.count, 2); // equal columns need no widths
+  refused(() => sec({ page: { pageNumbers: { start: -1 } } }), 'UNSUPPORTED_OPTION', 'sections[0].properties.page.pageNumbers.start');
+  // the accepted edges
+  assert.equal(plan(sec({ column: { count: 1 } })).sections[0].columns.count, 1);
+  assert.equal(plan(sec({ page: { pageNumbers: { start: 0 } } })).sections[0].pageNumbers.start, 0);
+});
+
+test('m4 of PR #937: evenAndOddHeaderAndFooters is read as a truth value (file.ts:277)', () => {
+  const even = v => plan(new Document({ evenAndOddHeaderAndFooters: v, sections: [{ children: [] }] })).settings;
+  assert.deepEqual(even(null), { evenAndOddHeaders: false });
+  assert.deepEqual(even(0), { evenAndOddHeaders: false });
+  assert.deepEqual(even(1), { evenAndOddHeaders: true });
+  assert.deepEqual(even('x'), { evenAndOddHeaders: true });
+  assert.equal(plan(new Document({ sections: [{ children: [] }] })).settings, undefined);
+});
+
+test('NumberFormat has the values of LevelFormat, the one mapping', () => {
+  assert.deepEqual([...Object.values(NumberFormat)].sort(), [...Object.values(LevelFormat)].sort());
+});
+
+test('a header or footer holds only what its writer can place', () => {
+  const p = children => new Paragraph({ children });
+  const run = new TextRun('x');
+  refused(() => new Header({ children: [p([new ExternalHyperlink({ link: 'https://a.b', children: [run] })])] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Header({ children: [p([new Bookmark({ id: 'b', children: [run] })])] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Footer({ children: [p([new SequentialIdentifier('Figure')])] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Footer({ children: [new Paragraph({ bullet: { level: 0 }, text: 'x' })] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  const cell = child => new Table({ rows: [new TableRow({ children: [new TableCell({ children: [child] })] })] });
+  // a table is accepted, its cells are held to the same rules
+  assert.equal(plan(new Document({ sections: [{ children: [], footers: { default: new Footer({ children: [cell(new Paragraph('x'))] }) } }] })).sections[0].footers.default.blocks[0].kind, 'table');
+  refused(() => new Header({ children: [cell(new Paragraph({ bullet: { level: 0 }, text: 'x' }))] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Header({ children: [new Paragraph('ok'), cell(p([new ExternalHyperlink({ link: 'https://a.b', children: [run] })]))] }), 'UNSUPPORTED_OPTION', 'children[1]');
+  refused(() => new Header({ children: [new TableOfContents('c')] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  // a page field next to a link in a body paragraph
+  refused(() => p([new TextRun('a'), new TextRun({ children: [PageNumber.CURRENT] }), new ExternalHyperlink({ link: 'https://a.b', children: [run] })]), 'UNSUPPORTED_OPTION', 'children[1]');
+  // an image or a bookmark may share a paragraph with a page field
+  assert.equal(body([p([new TextRun({ children: [PageNumber.CURRENT] }), new Bookmark({ id: 'b', children: [run] })])])[0].inlines.length, 2);
+});
+
+// ---- du11: FootnoteReferenceRun, EndnoteReferenceRun, footnotes, endnotes
+const para = (...children) => new Paragraph({ children });
+const withNotes = (children, extra) => plan(new Document({ sections: [{ children }], ...extra }));
+
+test('du11: notes and references reach the plan, keys in for...in order (file.ts:340-352)', () => {
+  const p = withNotes(
+    [para(new TextRun('a'), new FootnoteReferenceRun(10), new EndnoteReferenceRun(1), new FootnoteReferenceRun(2))],
+    { footnotes: { 10: { children: [new Paragraph('ten')] }, 2: { children: [new Paragraph({ text: 'two', alignment: 'right' }), new Paragraph('more')] } }, endnotes: { 1: { children: [new Paragraph('end')] } } },
+  );
+  assert.deepEqual(p.sections[0].blocks[0].inlines.map(i => [i.kind, i.key]),
+    [['run'], ['footnoteRef', '10'], ['endnoteRef', '1'], ['footnoteRef', '2']].map(([k, key]) => [k, key]));
+  // integer keys ascend, as for...in does; a note's paragraphs are plan blocks
+  assert.deepEqual(p.footnotes.map(n => [n.key, n.blocks.length]), [['2', 2], ['10', 1]]);
+  assert.equal(p.footnotes[0].blocks[0].pPr.jc, 'right');
+  assert.deepEqual(p.endnotes, [{ key: '1', blocks: [{ kind: 'paragraph', inlines: [{ kind: 'run', text: 'end' }] }] }]);
+  // a document without notes has no note fields
+  assert.ok(!('footnotes' in plan(one([new Paragraph('x')]))) && !('endnotes' in plan(one([new Paragraph('x')]))));
+  // a note's breaks are expanded like the body's
+  const b = withNotes([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [new Paragraph({ children: [new TextRun({ text: 'x', break: 2 })] })] } } });
+  assert.equal(b.footnotes[0].blocks[0].inlines.filter(i => i.kind === 'break').length, 2);
+});
+
+test('du11: a note keeps its list numbering and its links (resolved like a body paragraph)', () => {
+  const numbering = { config: [{ reference: 'n', levels: [{ level: 0, format: NumberFormat.DECIMAL, text: '%1.' }] }] };
+  const p = withNotes([para(new FootnoteReferenceRun(1))], {
+    numbering,
+    footnotes: { 1: { children: [
+      new Paragraph({ numbering: { reference: 'n', level: 0 }, text: 'item' }),
+      para(new ExternalHyperlink({ link: 'https://a.b', children: [new TextRun('l')] }), new Bookmark({ id: 'b', children: [new TextRun('m')] })),
+    ] } },
+  });
+  assert.deepEqual(p.footnotes[0].blocks[0].pPr.numbering, { num: 0, ilvl: 0 });
+  assert.deepEqual(p.footnotes[0].blocks[1].inlines.map(i => i.kind), ['hyperlink', 'bookmark']);
+  // an unknown list names the note's path
+  refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [new Paragraph({ numbering: { reference: 'zz', level: 0 }, text: 'x' })] } } }),
+    'UNKNOWN_NUMBERING', 'footnotes.1.children[0].numbering.reference');
+});
+
+test('du11: a reference in a table cell, a bookmark and a later section is counted; one in a header is refused', () => {
+  const note = { children: [new Paragraph('x')] };
+  const cell = ref => new Table({ rows: [new TableRow({ children: [new TableCell({ children: [para(ref)] })] })] });
+  const fn = id => new FootnoteReferenceRun(id);
+  assert.equal(plan(new Document({ sections: [{ children: [cell(fn(1))] }], footnotes: { 1: note } })).footnotes.length, 1);
+  refused(() => new Document({ sections: [{ children: [cell(fn(7))] }] }), 'UNKNOWN_FOOTNOTE', 'sections[0].children[0]');
+  // a note referenced in two sections, or in a cell and in the body, is referenced twice
+  refused(() => new Document({ sections: [{ children: [cell(fn(1))] }, { children: [para(fn(1))] }], footnotes: { 1: note } }), 'UNSUPPORTED_OPTION', 'sections[1].children[0]');
+  refused(() => new Document({ sections: [{ children: [] }, { children: [para(fn(9))] }] }), 'UNKNOWN_FOOTNOTE', 'sections[1].children[0]');
+  const inMark = new Document({ sections: [{ children: [para(new Bookmark({ id: 'b', children: [fn(1)] }))] }], footnotes: { 1: note } });
+  assert.equal(plan(inMark).sections[0].blocks[0].inlines[0].inlines[0].kind, 'footnoteRef');
+  refused(() => new Header({ children: [para(fn(1))] }), 'UNSUPPORTED_OPTION', 'children[0]');
+  refused(() => new Footer({ children: [cell(new EndnoteReferenceRun(1))] }), 'UNSUPPORTED_OPTION', 'children[0]');
+});
+
+test('du11: UNKNOWN_FOOTNOTE for a reference with no note (upstream writes a dangling id)', () => {
+  refused(() => one([para(new FootnoteReferenceRun(3))]), 'UNKNOWN_FOOTNOTE', 'sections[0].children[0]');
+  refused(() => one([para(new EndnoteReferenceRun(3))]), 'UNKNOWN_FOOTNOTE', 'sections[0].children[0]');
+  // the two kinds have their own ids
+  refused(() => one([para(new EndnoteReferenceRun(1))], { footnotes: { 1: { children: [new Paragraph('x')] } } }), 'UNKNOWN_FOOTNOTE');
+  assert.throws(() => one([para(new FootnoteReferenceRun(3))]), e => e.value === 3);
+});
+
+test('du11: unreferenced notes expose only the original input and preserve shared paragraphs', () => {
+  const shared = new Paragraph('original');
+  const doc = one([shared]);
+  const before = structuredClone(plan(doc));
+  for (const name of ['footnotes', 'endnotes']) {
+    const note = { children: [shared] };
+    assert.throws(() => one([], { [name]: { '01': note } }), e => {
+      if (e.value.blocks) e.value.blocks[0].inlines[0].text = 'changed';
+      assert.deepEqual(plan(doc), before);
+      assert.equal(e.option, name + '.01');
+      assert.equal(e.value, note);
+      return e.code === 'UNSUPPORTED_OPTION';
+    });
+  }
+});
+
+test('du11: what ooxml-docx cannot write is refused, never dropped', () => {
+  const note = { children: [new Paragraph('x')] };
+  // a note nobody references, and one referenced twice (a note is written with its one reference)
+  refused(() => one([para(new TextRun('a'))], { footnotes: { 1: note } }), 'UNSUPPORTED_OPTION', 'footnotes.1');
+  refused(() => one([], { endnotes: { 1: note } }), 'UNSUPPORTED_OPTION', 'endnotes.1');
+  refused(() => one([para(new FootnoteReferenceRun(1)), para(new FootnoteReferenceRun(1))], { footnotes: { 1: note } }), 'UNSUPPORTED_OPTION', 'sections[0].children[1]');
+  const ref = new FootnoteReferenceRun(1);
+  refused(() => one([para(ref, ref)], { footnotes: { 1: note } }), 'UNSUPPORTED_OPTION', 'sections[0].children[0]');
+  // an object in place of the id: a note the run brings along (reference-run.ts:44-52)
+  refused(() => new FootnoteReferenceRun({ children: [new Paragraph('x')] }), 'UNSUPPORTED_OPTION', 'id');
+  refused(() => new EndnoteReferenceRun({ children: [] }), 'UNSUPPORTED_OPTION', 'id');
+  // empty note, a note in a note, a table-like child, bad content options
+  refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [] } } }), 'UNSUPPORTED_OPTION', 'footnotes.1.children');
+  refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [{ not: 'a paragraph' }] } } }), 'UNSUPPORTED_OPTION', 'footnotes.1.children[0]');
+  refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [para(new FootnoteReferenceRun(1))] } } }), 'UNSUPPORTED_OPTION', 'footnotes.1.children[0]');
+  refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [para(new Bookmark({ id: 'b', children: [new FootnoteReferenceRun(1)] }))] } } }), 'UNSUPPORTED_OPTION', 'footnotes.1.children[0]');
+  refused(() => one([], { footnotes: { 1: { children: [], extra: 1 } } }), 'UNSUPPORTED_OPTION', 'footnotes.1.extra');
+  refused(() => one([], { footnotes: { 1: { } } }), 'INVALID_VALUE', 'footnotes.1.children');
+  refused(() => one([], { footnotes: [] }), 'INVALID_VALUE', 'footnotes');
+  refused(() => one([], { endnotes: 'x' }), 'INVALID_VALUE', 'endnotes');
+});
+
+test('du11: ids are positive 32-bit integers (0 and -1 are the separators)', () => {
+  for (const id of [0, -1, 1.5, NaN, '1', undefined, null, 2 ** 31]) {
+    refused(() => new FootnoteReferenceRun(id), 'INVALID_VALUE', 'id');
+    refused(() => new EndnoteReferenceRun(id), 'INVALID_VALUE', 'id');
+  }
+  for (const key of ['0', '-1', '1.5', 'x', '']) {
+    refused(() => one([], { footnotes: { [key]: { children: [new Paragraph('x')] } } }), 'INVALID_VALUE', 'footnotes.' + key);
+  }
+  // "1" and "01" are one w:id
+  refused(() => one([para(new FootnoteReferenceRun(1))], { footnotes: { 1: { children: [new Paragraph('x')] }, '01': { children: [new Paragraph('y')] } } }), 'INVALID_VALUE', 'footnotes.01');
+  new FootnoteReferenceRun(2 ** 31 - 1);
+});
+
+test('du11: parseFloat keys are scoped to each note kind and missing children fail immediately', () => {
+  const body = [para(new FootnoteReferenceRun(10), new EndnoteReferenceRun(10))];
+  const p = withNotes(body, {
+    footnotes: { '1e1': { children: [new Paragraph('foot')] } },
+    endnotes: { '010': { children: [new Paragraph('end')] } },
+  });
+  assert.equal(p.footnotes[0].key, '10');
+  assert.equal(p.endnotes[0].key, '10');
+  refused(() => one([], { endnotes: { 1: { children: Array(1) } } }),
+    'UNSUPPORTED_OPTION', 'endnotes.1.children[0]');
+});
+
+test('du11: an image in a note is in the plan media and the media buffer', () => {
+  const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC', 'base64'));
+  const doc = one([para(new TextRun('a'), new FootnoteReferenceRun(1))], {
+    footnotes: { 1: { children: [para(new ImageRun({ type: 'png', data: png, transformation: { width: 10, height: 10 } }))] } },
+  });
+  const p = plan(doc);
+  assert.deepEqual(p.media, [{ len: png.length }]);
+  assert.equal(p.footnotes[0].blocks[0].inlines[0].media, 0);
+  assert.equal(toMedia(doc).length, png.length);
 });

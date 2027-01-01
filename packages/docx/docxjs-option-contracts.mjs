@@ -5,11 +5,18 @@ export const contracts = {
       "id",
       "children"
     ],
+    "Column": [
+      "width",
+      "space"
+    ],
     "Document": [
       "numbering",
       "styles",
       "sections",
+      "footnotes",
+      "endnotes",
       "features",
+      "evenAndOddHeaderAndFooters",
       "title",
       "subject",
       "creator",
@@ -17,9 +24,17 @@ export const contracts = {
       "description",
       "lastModifiedBy"
     ],
+    "EndnoteReferenceRun": [],
     "ExternalHyperlink": [
       "children",
       "link"
+    ],
+    "Footer": [
+      "children"
+    ],
+    "FootnoteReferenceRun": [],
+    "Header": [
+      "children"
     ],
     "ImageRun": [
       "type",
@@ -64,6 +79,26 @@ export const contracts = {
       "level"
     ],
     "Tab": [],
+    "Table": [
+      "rows",
+      "width",
+      "columnWidths",
+      "layout",
+      "alignment",
+      "indent",
+      "margins",
+      "borders"
+    ],
+    "TableCell": [
+      "children",
+      "width",
+      "columnSpan",
+      "rowSpan",
+      "shading",
+      "verticalAlign",
+      "margins",
+      "borders"
+    ],
     "TableOfContents": [
       "captionLabel",
       "entriesFromBookmark",
@@ -84,6 +119,12 @@ export const contracts = {
       "cachedEntries",
       "beginDirty",
       "tabLeader"
+    ],
+    "TableRow": [
+      "children",
+      "height",
+      "tableHeader",
+      "cantSplit"
     ],
     "TextRun": [
       "text",
@@ -111,8 +152,56 @@ export const contracts = {
     ]
   },
   "nested": {
+    "Table.width": [
+      "type",
+      "size"
+    ],
+    "Table.margins": [
+      "marginUnitType",
+      "top",
+      "bottom",
+      "left",
+      "right"
+    ],
+    "Table.borders": [
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "insideHorizontal",
+      "insideVertical"
+    ],
+    "TableCell.borders": [
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "diagonalDown",
+      "diagonalUp"
+    ],
+    "Table.border": [
+      "style",
+      "color",
+      "size",
+      "space"
+    ],
+    "TableRow.height": [
+      "value",
+      "rule"
+    ],
+    "TableCell.shading": [
+      "type",
+      "color",
+      "fill"
+    ],
     "Document.features": [
       "updateFields"
+    ],
+    "Document.footnotes": [
+      "children"
+    ],
+    "Document.endnotes": [
+      "children"
     ],
     "TableOfContents.cachedEntries": [
       "title",
@@ -200,16 +289,41 @@ export const contracts = {
     ],
     "section": [
       "properties",
+      "children",
+      "headers",
+      "footers"
+    ],
+    "section.headers": [
+      "default",
+      "first",
+      "even"
+    ],
+    "section.footers": [
+      "default",
+      "first",
+      "even"
+    ],
+    "section.properties.column": [
+      "count",
+      "space",
+      "separate",
+      "equalWidth",
       "children"
+    ],
+    "section.properties.page.pageNumbers": [
+      "start",
+      "formatType"
     ],
     "section.properties": [
       "page",
       "type",
-      "titlePage"
+      "titlePage",
+      "column"
     ],
     "section.properties.page": [
       "size",
-      "margin"
+      "margin",
+      "pageNumbers"
     ],
     "section.properties.page.size": [
       "width",
@@ -442,6 +556,32 @@ export const contracts = {
     ]
   },
   "enums": {
+    "WidthType": [
+      "auto",
+      "dxa",
+      "nil",
+      "pct"
+    ],
+    "TableLayoutType": [
+      "autofit",
+      "fixed"
+    ],
+    "HeightRule": [
+      "auto",
+      "atLeast",
+      "exact"
+    ],
+    "VerticalAlignTable": [
+      "top",
+      "center",
+      "bottom"
+    ],
+    "VerticalAlign": [
+      "top",
+      "center",
+      "bottom",
+      "both"
+    ],
     "LeaderType": [
       "dot",
       "hyphen",
@@ -666,6 +806,77 @@ export const contracts = {
       "portrait",
       "landscape"
     ],
+    "PageNumber": [
+      "CURRENT",
+      "TOTAL_PAGES",
+      "TOTAL_PAGES_IN_SECTION",
+      "SECTION"
+    ],
+    "NumberFormat": [
+      "decimal",
+      "upperRoman",
+      "lowerRoman",
+      "upperLetter",
+      "lowerLetter",
+      "ordinal",
+      "cardinalText",
+      "ordinalText",
+      "hex",
+      "chicago",
+      "ideographDigital",
+      "japaneseCounting",
+      "aiueo",
+      "iroha",
+      "decimalFullWidth",
+      "decimalHalfWidth",
+      "japaneseLegal",
+      "japaneseDigitalTenThousand",
+      "decimalEnclosedCircle",
+      "decimalFullWidth2",
+      "aiueoFullWidth",
+      "irohaFullWidth",
+      "decimalZero",
+      "bullet",
+      "ganada",
+      "chosung",
+      "decimalEnclosedFullstop",
+      "decimalEnclosedParen",
+      "decimalEnclosedCircleChinese",
+      "ideographEnclosedCircle",
+      "ideographTraditional",
+      "ideographZodiac",
+      "ideographZodiacTraditional",
+      "taiwaneseCounting",
+      "ideographLegalTraditional",
+      "taiwaneseCountingThousand",
+      "taiwaneseDigital",
+      "chineseCounting",
+      "chineseLegalSimplified",
+      "chineseCountingThousand",
+      "koreanDigital",
+      "koreanCounting",
+      "koreanLegal",
+      "koreanDigital2",
+      "vietnameseCounting",
+      "russianLower",
+      "russianUpper",
+      "none",
+      "numberInDash",
+      "hebrew1",
+      "hebrew2",
+      "arabicAlpha",
+      "arabicAbjad",
+      "hindiVowels",
+      "hindiConsonants",
+      "hindiNumbers",
+      "hindiCounting",
+      "thaiLetters",
+      "thaiNumbers",
+      "thaiCounting",
+      "bahtText",
+      "dollarText",
+      "custom"
+    ],
     "SectionType": [
       "nextPage",
       "nextColumn",
@@ -709,6 +920,9 @@ export const contracts = {
     ],
     "SectionType": [
       "nextColumn"
+    ],
+    "PageNumber": [
+      "SECTION"
     ]
   },
   "packerRefusedArgs": [

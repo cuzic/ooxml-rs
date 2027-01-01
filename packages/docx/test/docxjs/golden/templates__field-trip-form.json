@@ -1,0 +1,6 @@
+{
+ "needs": [
+  "field-trip.docx"
+ ],
+ "skipped": "asset"
+}

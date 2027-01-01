@@ -1,0 +1,15 @@
+embedded-files/budget.png	PNG	(482, 222)	15229	1222
+embedded-files/letter-icon.png	PNG	(192, 192)	3561	746
+embedded-files/tone-icon.png	PNG	(192, 192)	3209	746
+html/logo.png	PNG	(120, 40)	519	231
+images/cat.jpg	JPEG	(625, 417)	158008	24914
+images/dog.png	PNG	(332, 300)	194981	1265
+images/image1.jpeg	JPEG	(900, 675)	165620	54480
+images/linux-png.png	PNG	(500, 600)	72994	2916
+images/linux-svg.svg	SVG	('500', '600')	21173	209
+images/parrots.bmp	BMP	(847, 450)	1144854	382678
+images/pizza.gif	GIF	(250, 250)	317866	22331
+demo/images/base64-images.ts (imageBase64Data)	PNG	(128, 128)	2508	434
+demo/images/image-from-buffer.ts (imageBase64Data)	PNG	(128, 128)	2508	434
+demo/images/image-in-merged-table-cell.ts (imageBase64Data)	PNG	(128, 128)	2508	434
+demo/getting-started/cv.ts (contact details)	placeholders	phone, LinkedIn URL, name, personal website, referee line

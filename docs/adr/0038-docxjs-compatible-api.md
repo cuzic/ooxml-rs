@@ -760,6 +760,18 @@ place into (`Document::can_append_paragraphs` is false: alternate content in the
 ending in a section break) takes the one-by-one loop, as before #859: it is quadratic (4000
 paragraphs: 8 s with alternate content, 24 s with a closing section break) but never writes twice.
 
+Known limit (owner decision 2027-01-01): a build whose body contains a table is still quadratic.
+A body with a table is written block by block (du7), and each block re-walks the story like the
+one-by-one loop. Measured: 4,000 paragraphs plus one table took 9 s, and a 1,000 x 4 table took
+11 s. A body with no table keeps the linear batch. The follow-up is #945 (batch block API).
+
+Known limit (du11, owner decision 2027-01-01): a build with notes is quadratic in the number of notes.
+`add_footnote_blocks` / `add_endnote_blocks` write one note per call, and each call scans every part for
+the highest note id, clones `document.xml` and re-indexes the stories; a paragraph with a reference also
+takes the one-by-one loop (an item, like a hyperlink). Measured (Node, Wasm, one paragraph and one note
+each): 100 notes 110 ms (6 ms for the same body with no notes), 400 notes 978 ms (16 ms), 1,600 notes 14.1 s
+(51 ms). The follow-up is #942 (a batch note API in ooxml-docx).
+
 ### M1 unit du3 (entry, `Packer`, Wasm, e2e)
 
 `@ooxml-rs/docx/docxjs` is now importable: `exports["./docxjs"]` maps `node` to `src/docxjs-node.js`
@@ -856,7 +868,7 @@ write. Rust uses only `docx::RunFormat`/`ParagraphFormat` (no ooxml-docx change)
   constructors pass only type and styleId as attributes, so a per-style `default` flag is
   outside the contract, as are table and external styles.
 - Known differences (see `packages/docx/known-differences.json`): `DUPLICATE_STYLE_NAME` for
-  ambiguous display names after TOC displacement. An omitted name uses the id because G7
+  ambiguous display names after TOC displacement, and `TRAILING_EMPTY_PARAGRAPH` (du7: the empty paragraph after a body that ends in a table). An omitted name uses the id because G7
   requires a name. Empty `styles: {}` remains unsupported. Factory colours use literal RGB
   without theme metadata. G7 enforces reference existence and kind and marks custom additions
   as custom styles. Replacing an id with a different kind is refused.
@@ -995,6 +1007,59 @@ Known differences from upstream (du12):
   style options (`UNSUPPORTED_OPTION` under `styles`). An explicit reference to
   `default-bullet-numbering` works with or without a `bullet` paragraph.
 
+### M1 unit du7 (tables)
+
+A `table` block carries `columnWidths` in twips, `width`, `indent`, `layout`, `alignment`,
+`margins`, `borders` and `rows`. Each row has `height {value, rule}`, `header`, `cantSplit`
+and physical `cells`. Cells have `width`, `span`, `vMerge`, `shading`, `vAlign`, `margins`,
+`borders` and recursive `blocks`. JS expands rowSpan in grid order, copying formatting
+and the last paragraph's alignment (docx 9.21.0 src/file/table/table.ts:147-178).
+JS resolves grids against the section or parent cell before packing. G3 writes each table
+through `insert_table` and `TableSpec`. Each cell's initial paragraph is reused. A table
+at the end of a cell or appended section leaves one empty paragraph (§4).
+
+Widths use `{type, size}` for dxa and pct (integer fiftieths, including percentage strings).
+G3 writes zero for auto and nil, so these carry only `type`. Explicit border defaults are
+single, size 4, space 0 and auto color. Only physical sides and RGB/auto colors are supported.
+The contract excludes logical start/end borders, theme colors and table styles.
+JS refuses unsupported options with `UNSUPPORTED_OPTION`, malformed or incomplete grids
+and spans extending beyond the last row with `INVALID_VALUE`. Normalized columns must
+be positive. The du1 twips bound applies, and spans are limited to 16384 columns.
+Rust reports `InvalidPlan`, `ValueOutOfRange`, `UnsupportedInUnit` or the public API
+error (including `InconsistentGrid` and `InvalidValue`) at the offending field or table.
+Rust refuses a restart without a same-column, same-span continuation in the next row
+with `InvalidPlan` at the restart cell’s `vMerge`. Before copying each row, the JS Table constructor
+charges 23 bytes per explicit or continuation cell (minimum JSON with a separator).
+If the cumulative lower bound exceeds 16 MiB it returns `INVALID_VALUE` at
+`rows[i].children`. Before resolving widths, JS caches
+a lower bound on serialized size per block and charges every occurrence, including
+reused nested tables. A bound above 16 MiB yields `INVALID_VALUE` at
+`sections[0].children`. Rust still enforces the exact serialized byte limit.
+Paragraph-only sections retain the batch path. A section with a table is resolved as a tree
+before the document is opened (so refusals keep their paths), then written block by block:
+every paragraph, at any depth, takes the same list (`NewParagraph.list`), hyperlink, bookmark
+and field (`Item`) path as the one-by-one loop. Deferred items and TOC anchors are paragraph indices,
+so an insertion shifts the ones at or after it; cells are written last to first.
+JS copies tables that hold lists when numbering is resolved, so the records stay reusable.
+
+TOC placement (du12) in such a section: a TOC goes before the next paragraph, after the
+last paragraph when a table follows, and before the empty paragraph a final table leaves.
+Several TOCs in a row keep plan order. A TOC directly before a table with no paragraph before it
+(first, or after another table), and a TOC inside a cell, are refused with `UnsupportedInUnit`
+(G3 has no place between two tables).
+
+Percentage widths size the grid from the given ratio, as upstream's `resolvePreferredWidth`
+does (`(size / 100) * reference`, rounded once at the end); only the wire `w:w` is rounded to
+fiftieths. Tables nested more than 16 deep give `INVALID_VALUE` at `rows` (the plan decoder stops
+at 128 JSON levels and a table adds six). A negative `indent` is refused (`INVALID_VALUE`; the
+plan's twips are unsigned); upstream accepts it.
+
+A new document containing only tables starts with the table, as upstream does (owner
+decision 2027-01-01, replacing the 2026-12-31 one): there is no leading paragraph and one
+trailing paragraph (G3's rule for the last block of a body; §4 is the section-break rule and does not apply to a final section). The trailing paragraph is a known difference (`known-differences.json`). This needs no new ooxml-docx API because `write_nodes` keeps its own
+placement paragraph. Tests: `a_table_only_body_has_no_leading_paragraph` (Rust) and the
+body-order read-back test.
+
 ### M1 unit du8 (ImageRun)
 
 - **Plan**: `media: [{ "len": n }]` (optional) lists the byte lengths; the bytes cross in one buffer, back to back, as the
@@ -1021,4 +1086,129 @@ Known differences from upstream (du12):
 - **Known differences** (PR #941 round 3): `UnsupportedContext` for a field after a link to a later bookmark even with images around it
   (`text, image, link, field, text, image`), as for `text, link, field, text`; upstream writes these.
 - **Known differences**: `docPr/@id` is allocated
-  by Rust in plan order. Images in table cells, headers/footers and footnotes wait for those containers' units.
+  by Rust in plan order. Images in table cells work (du7 with du8); headers/footers and footnotes wait for those containers' units.
+
+### M1 unit du9 (sections, headers, footers and page fields)
+
+Plan v1 accepts one or more sections, each with its own page size, margins, type, titlePage, columns
+and page numbering. The body of every section is prepared and written as one body, so numbering
+(du6), TOCs (du12), hyperlinks, bookmarks and fields (du10), tables (du7) and images (du8) work in
+any section. Afterwards `insert_section_break` splits it, `format_section` formats each section, and
+the headers and footers go in; the fields of the body go in last, because a structure edit refuses
+neighbours that hold fields. This keeps a page-number restart, columns or titlePage from leaking into
+the next section. The loaded-base boundary and the inheritance rules of §4 belong to du13; the
+existing restrictions on formatting a base with several sections or no trailing body section remain.
+
+- A break needs a paragraph to hold it. A section that is not the last and ends in a table or a TOC,
+  or is empty, gets an empty paragraph (upstream does the same: `body.ts:126-143`); so does an empty or
+  TOC-only last section of a multi-section document.
+- `properties.page.pageNumbers.{start,formatType}` becomes `pageNumbers.{start,fmt}`; `fmt` is the
+  plan's `LevelFormat`, the one mapping of number formats (the JS `NumberFormat` is the same value set
+  under upstream's key names, and a test keeps the two equal). `properties.column` becomes `columns`
+  (count, space, separate, equalWidth, children as width and optional space). JS floors start and count,
+  omits children for equalWidth true, and takes an omitted count from the widths, or 1.
+- `headers` and `footers` map default, first and even to stories with `blocks`; each specified story gets
+  a part, in section order, and an omitted kind inherits the preceding one. Display depends on titlePage
+  and the Document option `evenAndOddHeaderAndFooters`, read as a truth value (`null` and `0` off, `1`
+  on, as `file.ts:277`), which is `settings.evenAndOddHeaders` (one `Settings` with `updateFields`).
+- TextRun children `PageNumber.CURRENT`, `TOTAL_PAGES`, `TOTAL_PAGES_IN_SECTION` are `kind: "field"`
+  (the du10 inline) with `field` `page`, `numPages` or `sectionPages` and an optional `rPr` that formats
+  all of the field's runs; a field without `rPr` is unformatted, whatever precedes it. The cached result
+  is 1. Each is written from an anchor run (a formatted `" "`), emptied when the field goes in after it,
+  so an empty `<w:r/>` stays next to each field.
+- Known differences (none of them writes different content silently; each is refused, with
+  `UNSUPPORTED_OPTION` from JS at construction and `UnsupportedInUnit` from Rust):
+  - `SectionType.NEXT_COLUMN`, `NumberFormat.CUSTOM`, `PageNumber.CURRENT_SECTION`, `lineNumbers`.
+  - A header or footer holds paragraphs and tables (cells included) of runs, tabs, breaks, images and page
+    fields, written as a body is, from the story's first paragraph with its own index tracker; an image's
+    relationship is in the header part's rels (M1 of PR #937 round 2). A list, hyperlink, bookmark,
+    `pageRef`, `seq` or TOC in one is refused (a story's hyperlink relationship and numbering are not
+    written by this unit).
+  - A page field in a paragraph that also has a hyperlink, `pageRef` or `seq` is refused: the anchor is
+    found by run index, and those items are added later. An image or bookmark shares the paragraph with it
+    (m2). A page field directly before or after a TOC is refused by ooxml-docx (`InsideField`), as `seq` is
+    (m1; test `a_page_field_next_to_a_toc_is_refused`).
+  - Columns that the plan cannot hold are refused when the option is built (m1 of PR #937): `count`
+    outside 1 to 65535, an unequal-width `count` with a different number of `Column` children, more than
+    45 widths, and `pageNumbers.start` outside 0 to 4294967295. Upstream writes all of these.
+  - An empty last section of a multi-section document gets an empty paragraph (upstream writes only the
+    body `sectPr`), because a section break needs a paragraph in its second half.
+  - A `Paragraph` reused as the last child of one section and the first of the next: upstream adds a
+    separate empty paragraph for the `sectPr`; the plan holds copies, so this build does not.
+  - The python-docx test reads two sections and all six story slots, including first and even pages
+    together, inherited stories and overrides.
+- Tests: `every_block_works_in_a_later_section`, `a_header_refuses_what_it_cannot_hold`,
+  `a_section_break_after_a_table_or_toc_gets_a_paragraph`, `page_fields_keep_their_instructions_in_order`
+  (Rust); the model tests for m1, m4 and the story rules; two e2e read-backs.
+
+### M1 unit du11 (footnotes and endnotes)
+
+`FootnoteReferenceRun(id)` and `EndnoteReferenceRun(id)` (`src/file/footnotes/footnote/run/reference-run.ts:117-125`,
+`src/file/endnotes/endnote/run/reference-run.ts:48-56`) and the `Document` options `footnotes` / `endnotes`
+(`src/file/file.ts:340-352`: one note per key, `parseFloat(key)` as its id, written in `for...in` order).
+
+- **Plan fields**: `footnotes[]` and `endnotes[]` (`{ key, blocks[] }`, `key` the id as a decimal string, `blocks`
+  paragraphs) and the inlines `{ kind: "footnoteRef" | "endnoteRef", key }`. The reference is an `Item::NoteRef` of du10's
+  item model: a paragraph holding one is built item by item (the whole plan then takes the one-by-one loop, as with a
+  hyperlink). Rust writes the note with `add_footnote_blocks` / `add_endnote_blocks` (G9) at the end of the paragraph so
+  far, so the order inside the paragraph is the plan's. A reference has no text, so it is placed like an image: a field
+  or a link to a later bookmark at the same offset, and a bookmark that begins or ends on it, are refused
+  (`UnsupportedInUnit`). `write_notes` then finishes the note paragraphs last, once all notes exist (no story is added
+  after a note story's index is looked up): their hyperlinks, fields, bookmarks and images are applied item by item, and
+  their `numPr` with `apply_list` (`add_note` refuses a list in a block), so a note paragraph keeps everything a body
+  paragraph keeps. Ids are allocated by ooxml-docx in the order the references are written; in a body with a table the
+  cells are written last to first (du7), so ids then need not follow the document order (Word numbers by position).
+- **Refusals**: JS `UNKNOWN_FOOTNOTE` (option `sections[n].children[i]`, any section, cell or bookmark) for a missing
+  footnote or endnote; `INVALID_VALUE` for an id that is not an integer in `1..=2147483647` (0 and -1 are the separators)
+  and for two keys with one id (`"1"`, `"01"`); `UNSUPPORTED_OPTION` for a note object in place of the id
+  (`FootnoteReferenceRun({ children })`), an empty note, a missing or non-paragraph child, a note reference inside a note,
+  a note reference in a header or footer (upstream does not support it either), an unreferenced note (reported with its
+  original input path and value) and a note referenced twice. Rust: `UnknownFootnote` / `UnknownEndnote` (at the reference),
+  `UnsupportedInUnit` (the cases above, and a TOC, a table or a page field in a note, at the path of the block or inline), `InvalidPlan`
+  (duplicate key), and ooxml-docx's own kinds at the reference that writes the note (for example `UnknownStyle`).
+- **Style**: the reference run and the note's mark use the style named `footnote reference` / `endnote reference`
+  (`FootnoteReference`), found by name. A du5 style that replaces `FootnoteReference` under another name or type would make
+  ooxml-docx add `FootnoteReference1` next to it; that plan is refused (`UnsupportedInUnit`, `/styles/replace/N/name`) when the
+  plan has notes of that kind. A replacement that keeps the name (any case) is used as it is.
+- **Known differences**: ooxml-docx allocates note ids in reference order (high water + 1), so the `w:id`s are 1, 2, …
+  and not the keys; the numbers Word shows are the same. Upstream writes a note nobody references, and a
+  reference twice to one note; ooxml-docx has no way to write either (a note exists only with its one reference),
+  so both remain refused by owner decision (2026-12-31). No new Rust API is planned for either case.
+  A page field, a TOC and a table in a note are refused.
+- **Not covered here**: LibreOffice's crash on endnotes (S1 note) concerns the rendering skip set only.
+
+### Vendored demos and golden dumps (du14 part 1, 2027-01-01)
+
+- **Owner approval (2027-01-01).** The upstream demos were run to make the golden dumps, in the S1 sandbox
+  (`node:26-slim` digest `sha256:a74d6378…`, `--network none`, `--read-only`, source mounted read-only).
+- **Source.** Tag `9.21.0`, commit `1d3f2939a40346a825143378a41bf58406676abb`, tarball sha256
+  `ff3b2622…553771c` (both as S1 recorded). `packages/docx/test/docxjs/upstream/` holds all 182 demos,
+  produced by `vendor-upstream.sh`, which executes nothing from the tarball. Every demo was read before
+  vendoring (network, `child_process`/`eval`/dynamic import, writes outside the working directory,
+  obfuscation); none was excluded. Not vendored: `demo/index.ts` (the interactive runner, imports `execa` and
+  `inquirer`) and `exporting/browser.html` (loads a CDN script; not a demo).
+- **Assets.** Every image is a generated one of the same format and pixel size (`make-images.py`), including
+  the 128x128 PNG that three demos inline as base64. The only other edit to demo code replaces the personal
+  contact details in `getting-started/cv.ts` (the author's phone, profile URL, name, website and a third
+  party's referee line) with placeholders (`upstream/NOTICE`, `replacements.txt`). The OFL font Kaushan Script
+  is vendored with a licence file (added from its name table); Crimson Text is not, as no demo uses it. Not vendored, origin or licence not stated: the `.docx`/`.dotx` templates,
+  `custom-styles.xml`, `numbered-headings/*.xml`, `vbaProject.bin`, `budget.xlsx`, `tone.wav` and `Pacifico.ttf`
+  (its name table says "All rights reserved"). The 20 demos that read them have golden files
+  `{"skipped": "asset"}`: `templates/*` except `generate-template`, `replace-image`, `sections` and
+  `table-rows` (9), `charts/charts-in-templates`, `html/html-in-templates`, `styles/{xml-styles, xml-numbering,
+  theme-from-a-document}`, `tables/{table-look, table-xml-styles}`, `embedded-files`, `macros-from-docm`,
+  `text/{custom-fonts, custom-fonts-in-styles}`. None of them is M1 (two are M2).
+- **Golden dumps.** One run of the vendored demos (images already replaced) with `spikes/0038-docxjs/in-container.sh`
+  (tsx 4.23.16 and the S1 dependency versions, installed offline from the npm cache); 162 exit 0, the 20 above
+  fail on the missing asset. `make-golden.py` normalizes each output with `normalize.py` and dumps it with
+  `dump.py` (python-docx 1.2.0, `python3 -I`) into `packages/docx/test/docxjs/golden/<topic>__<name>.json`.
+  The `.docx` outputs are not committed.
+- **Classification.** `classify.py` now reads the generated contract (`docxjs-option-contracts.mjs`) instead of
+  S1's draft list, and upstream's `src/` for its option names and enum values: M1 51, M2 4, later 93, not
+  planned 34 (`classification.json`). Against S1's draft (70 / 9 / 69 / 34): 23 draft-M1 demos are later,
+  mostly because the contract does not yet hold `AlignmentType.START` and
+  `THAI_DISTRIBUTE` (`enumValuesNotInPlan`), `tooltip`, `defaultTabStop`, `textDirection` or run effects;
+  4 are M1 that the draft was not (columns, multiple sections, page number format, from du9). 12 of the
+  16 `patchDocument` demos are later or not planned because they also use names or options outside the contract. The option check matches
+  key names only, so demo data keys that share a name with an upstream option (`items`, `fields`, `city`)
+  push a few demos to later; the list changes with the contract.
