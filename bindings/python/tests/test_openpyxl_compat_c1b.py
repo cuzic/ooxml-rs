@@ -106,7 +106,7 @@ def test_font_assignment_declared_fields():
 
 
 @pytest.mark.parametrize("kw", [
-    {"outline": True}, {"shadow": True}, {"bold": False}, {"color": object()},  # family/scheme/charset/vertAlign/condense/extend: M2 C
+    {"outline": True}, {"shadow": True}, {"outline": False}, {"color": object()},  # family/scheme/charset/vertAlign/condense/extend: M2 C
 ])
 def test_font_unrepresentable_refused_unchanged(kw):
     wb = Workbook()

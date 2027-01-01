@@ -140,7 +140,7 @@ pub use sheet_ops::grid::{MoveReport, RemovedItem, StructuralEditReport};
 pub use registry::dates::ExcelDateTime;
 pub use cell_style_read::{CellStyleRead, DeclaredFlags, GroupRead};
 pub use registry::styles::NamedStyleSpec; // ADR-0039 N
-pub use registry::read::{DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DECLARED_FONT_NAME, DECLARED_FONT_OUTLINE, DECLARED_FONT_SHADOW, DECLARED_FONT_SIZE, DeclaredFont, FormatRead};
+pub use registry::read::{DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DECLARED_FONT_NAME, DECLARED_FONT_OUTLINE, DECLARED_FONT_SHADOW, DECLARED_FONT_SIZE, DECLARED_FONT_STRIKE, DeclaredFont, FormatRead};
 pub use registry::format::{Alignment, Border, Color, DateKind, DxfFont, DxfFormat, Fill, Font, FontSize, Format, Gradient, NumFormat, Protection, Side, Tint, Underline, VertAlign};
 pub use workbook::{CalcPolicy, Workbook};
 pub use validation::{ErrorStyle, Validation, ValidationOperator, ValidationRead, ValidationRuleAttributes, ValidationType};

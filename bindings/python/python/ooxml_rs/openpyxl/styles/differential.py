@@ -82,7 +82,7 @@ class DifferentialStyle:
             return None
         d = {}
         if self.font is not None:
-            d["font"] = self.font._native_fields()
+            d["font"] = self.font._native_fields(dxf=True)
         if self.fill is not None:
             d["fill"] = _fill_native(self.fill)
         if self.border is not None:

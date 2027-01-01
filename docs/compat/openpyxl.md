@@ -5,7 +5,7 @@ Each corpus case runs with openpyxl 3.1.5 and with `ooxml_rs.openpyxl`; both out
 openpyxl 3.1.5 and compared (ADR-0039 section 9). Known differences are listed in
 `bindings/python/tests/openpyxl_compat/known-differences.toml`.
 
-pass=111, known=62, unsupported=1, fail=0 (total 174)
+pass=112, known=62, unsupported=1, fail=0 (total 175)
 
 | case | result | detail |
 | --- | --- | --- |
@@ -42,6 +42,7 @@ pass=111, known=62, unsupported=1, fail=0 (total 174)
 | c122_move_translate_mixed_sign | known | translate=True with offsets of mixed sign and a reference that leaves the sheet above or left is a RefusedError (kind OffSheet; the reason carries no direction) |
 | c123_delete_cols_kept_row | known | a row emptied by delete_cols is kept when it carries attributes (ht, s, hidden) and still counts in max_row and dimensions; upstream computes both from the cell |
 | c12_structure_formulas | known | references are rewritten on insert/delete (owner decision 4); upstream leaves them stale |
+| c130_font_false_flags | pass |  |
 | c13_sheet_rename_refs | known | ws.title = new rewrites other sheets' formulas (owner decision 4); upstream keeps the old name |
 | c14_stale_cell | known | compat refuses with StaleCell (ADR section 2, section 10) |
 | c15_default_sheet_name | pass |  |
@@ -139,7 +140,7 @@ pass=111, known=62, unsupported=1, fail=0 (total 174)
 | u08_formulae_simple | pass |  |
 | u09_formulae_array | pass |  |
 | u10_datetime_iso_epoch | known | compat raises UnsupportedFeatureError: iso_dates (ADR section 10) |
-| u11_styles_defaults | known | compat raises UnsupportedFeatureError: Font._b=False (ADR section 10) |
+| u11_styles_defaults | known | compat raises UnsupportedFeatureError: PatternFill colours without a patternType (ADR section 10) |
 | u12_styles_cell_styles | pass |  |
 | u13_styles_colours | pass |  |
 | u14_styles_apply_rows_columns | pass |  |

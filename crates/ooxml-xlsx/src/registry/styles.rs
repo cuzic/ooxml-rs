@@ -2015,7 +2015,7 @@ impl Planner {
             None => self.default_attr("numFmtId"),
         };
         let font = match &spec.font {
-            Some(f) => self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font_with(p, &f.font, f.fields))?.to_string(),
+            Some(f) => self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font_with(p, &f.font, f.fields, false))?.to_string(),
             None => {
                 self.ensure_reserved(wb, Which::Fonts)?;
                 self.default_attr("fontId")
@@ -2198,7 +2198,7 @@ impl Planner {
         let (id_attr, apply, id) = match group {
             Group::NumFormat(nf) => ("numFmtId", "applyNumberFormat", self.num_fmt_id(wb, nf)?),
             Group::Font(f) => ("fontId", "applyFont", self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font(p, f))?),
-            Group::DeclaredFont(f) => ("fontId", "applyFont", self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font_with(p, &f.font, f.fields))?),
+            Group::DeclaredFont(f) => ("fontId", "applyFont", self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font_with(p, &f.font, f.fields, false))?),
             Group::Fill(f) => {
                 self.ensure_reserved(wb, Which::Fills)?;
                 ("fillId", "applyFill", self.entry::<sml::Fills>(wb, Which::Fills, &|p| build_fill(p, f))?)
@@ -2238,7 +2238,7 @@ impl Planner {
             Part::Session(f) => {
                 probe(Format { font: Some(probe_font(f)), ..Format::default() })?;
                 self.ensure_reserved(wb, Which::Fonts)?;
-                self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font_with(p, &f.font, f.fields))?
+                self.entry::<sml::Fonts>(wb, Which::Fonts, &|p| build_font_with(p, &f.font, f.fields, false))?
             }
         };
         let fill = match &c.fill {
@@ -3276,14 +3276,16 @@ fn color<C: ElementSpec>(l: &mut LensMut<'_, C>, c: &Color) -> Result<()> {
 }
 
 pub(crate) fn build_font(p: &mut LensMut<'_, sml::Fonts>, f: &Font) -> Result<()> {
-    build_font_with(p, f, u8::MAX)
+    build_font_with(p, f, u8::MAX, true)
 }
 
 /// `build_font` writing `name`, `sz`, `condense`, `extend` only when their
 /// `DECLARED_FONT_*` bit is in `fields` (the font's reuse key is its bytes, so a
 /// declared font never matches an entry that differs in those elements).
-fn build_font_with(p: &mut LensMut<'_, sml::Fonts>, f: &Font, fields: u8) -> Result<()> {
-    use super::read::{DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DECLARED_FONT_NAME, DECLARED_FONT_SIZE};
+/// With `plain` (a `Font` without declared bits) only a true flag is written; otherwise a
+/// `strike`/`condense`/`extend` whose bit is set is written, `val="0"` when it is false.
+fn build_font_with(p: &mut LensMut<'_, sml::Fonts>, f: &Font, fields: u8, plain: bool) -> Result<()> {
+    use super::read::{DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DECLARED_FONT_NAME, DECLARED_FONT_SIZE, DECLARED_FONT_STRIKE};
     let mut n = p.insert::<sml::Font>()?;
     if f.bold {
         n.insert::<sml::Bold>()?;
@@ -3291,14 +3293,21 @@ fn build_font_with(p: &mut LensMut<'_, sml::Fonts>, f: &Font, fields: u8) -> Res
     if f.italic {
         n.insert::<sml::Italic>()?;
     }
+    let declared = |bit: u8| !plain && fields & bit != 0;
     if f.strike {
         n.insert::<sml::Strike>()?;
+    } else if declared(DECLARED_FONT_STRIKE) {
+        n.insert::<sml::Strike>()?.set_attr(QName::new("", "val"), "0")?;
     }
     if f.condense && fields & DECLARED_FONT_CONDENSE != 0 {
         n.insert::<sml::Condense>()?;
+    } else if declared(DECLARED_FONT_CONDENSE) {
+        n.insert::<sml::Condense>()?.set_attr(QName::new("", "val"), "0")?;
     }
     if f.extend && fields & DECLARED_FONT_EXTEND != 0 {
         n.insert::<sml::Extend>()?;
+    } else if declared(DECLARED_FONT_EXTEND) {
+        n.insert::<sml::Extend>()?.set_attr(QName::new("", "val"), "0")?;
     }
     if let Some(u) = f.underline {
         let mut e = n.insert::<sml::Underline>()?;
