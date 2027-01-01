@@ -1422,3 +1422,13 @@ contracts `Document.load` (the twelve options of § 4) and `Document.load.styles
   API note (m1): `Color` gains a variant and becomes `#[non_exhaustive]` (nothing in the workspace matches on it). Equality
   compares the representation: `Hex("ff0000")`, `Hex("FF0000")` and `Rgb(255,0,0)` are unequal; no code depends on colour
   equality, and the existing-colour no-op check is case-insensitive.
+
+### Wider dump (#966, 2027-01-01)
+
+- A numbering level is dumped whole (`numbering.lvl` = all children of `w:lvl`: `lvlJc`, `suff`, `isLgl`, `pPr`, `rPr`, ...),
+  replacing the separate `pPr`/`rPr` keys. `w:tblStyle` of tables in headers, footers and notes now reaches
+  `styles_used` (the dump context collects it from every table it meets). `classify.py` `check_usage_table` fails when a
+  contract class or nested key named in `USAGE_OUTSIDE_CONTRACT` is missing.
+- 15 goldens were made again in the S1 sandbox (`node:26-slim` digest `sha256:a74d6378…`, `--network none`, `--read-only`,
+  source read-only, tsx 4.23.16); they differ only by the added level keys. M1 stays 43 of 43 (all demos 46 of 182): no
+  demo hid a difference.

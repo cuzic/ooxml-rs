@@ -42,6 +42,9 @@ USAGE_OUTSIDE_CONTRACT = {
 ORDER = ["M1", "M2", "later", "not planned"]
 
 def check_usage_table(c):
+    # a renamed contract class or nested key must fail here, not pass silently (review n1 of #963)
+    missing = [i for i, (_, p) in USAGE_OUTSIDE_CONTRACT.items() if p and (p[1] not in c[p[0]])]
+    if missing: sys.exit(f"the contract has no {missing} entry named in USAGE_OUTSIDE_CONTRACT: update the table")
     stale = [i for i, (_, p) in USAGE_OUTSIDE_CONTRACT.items() if p and p[2] in c[p[0]].get(p[1], [])]
     if stale: sys.exit(f"the contract now has the option USAGE_OUTSIDE_CONTRACT lists for {stale}: reclassify them")
 
