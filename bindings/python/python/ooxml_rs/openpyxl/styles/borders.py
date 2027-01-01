@@ -21,9 +21,8 @@ class Side(Style):
 
     def _native(self):
         if self.style is None:
-            if self._color is not None:  # a colour without a style: upstream writes it, the native cannot
-                raise unsupported("Side colour without a style")
-            return None
+            # a colour without a style is written as `<left><color/></left>` (style "" in the native), as upstream does
+            return None if self._color is None else ("", None if self._color.type == "auto" else self._color.native())
         c = self._color
         # the native writes `<color auto="1"/>` for a side given no colour, and reads it back: that is "no colour" again
         return (self.style, None if c is None or c.type == "auto" else c.native())
@@ -44,10 +43,10 @@ class Border(Style):
                    outline=bool(outline), start=start, end=end)
 
     def _native_fields(self):
-        for k in ("vertical", "horizontal", "start", "end", "diagonal_direction"):
+        for k in ("start", "end"):
             if getattr(self, k) is not None:
                 raise unsupported(f"Border.{k}")
         if not self.outline:
             raise unsupported("Border.outline=False")
-        kw = {k: getattr(self, k) and getattr(self, k)._native() for k in ("left", "right", "top", "bottom", "diagonal")}
+        kw = {k: getattr(self, k) and getattr(self, k)._native() for k in ("left", "right", "top", "bottom", "diagonal", "vertical", "horizontal")}
         return dict(kw, diagonal_up=self.diagonalUp, diagonal_down=self.diagonalDown)

@@ -788,9 +788,10 @@ starts with a reference, or has two after one run, or holds any other item takes
 When a plan has several refusals the batch may report a different one than the loop (the paragraphs are checked
 before the notes); each refusal is still byte-neutral. Measured (release, Rust `build`, one paragraph and one
 note each, main and PR alternated three times): 1,600 notes 7.8 to 8.2 s before, 0.14 s after; 5,000 notes more than
-115 s before, 0.83 s after; 10,000 notes 2.8 s after. Not yet linear: each item still runs the structure check of
-its paragraph (`revisions::check_path` scans the siblings of every ancestor, here the body), so the time is
-near-linear with a small quadratic term (the duplicate-`After` check is a hash set, linear). The wasm classifier sends a reference after a run that is not text, tab or line break only (a page or column break, which `After` refuses with `RunNotTextOnly`) to the loop (PR #993 M1). The body with a table (du7) is the separate limit of #945.
+115 s before, 0.83 s after; 10,000 notes 2.8 s after. Linear since #997: each item's structure check
+(`revisions::check_path`, which scans the siblings of every ancestor, here the body) reads a per-batch cache of each
+ancestor's verdict (`Document::check_path_at`), so the body is scanned once for the batch (the duplicate-`After`
+check is a hash set, linear). Measured for #997 (release, `add_notes` only, not the wasm/`build` path; 10,000 notes): main 0.58 s, PR 0.25 s. The 2.8 s above is #993's whole Rust `build` (document build plus notes), so the two numbers do not compare. The wasm classifier sends a reference after a run that is not text, tab or line break only (a page or column break, which `After` refuses with `RunNotTextOnly`) to the loop (PR #993 M1). The body with a table (du7) is the separate limit of #945.
 
 Post-acceptance note (#945, 2027-01-01, decisions taken as recommended while the owner was away): ooxml-docx has
 `Document::append_blocks(&[NewBlock])`, with `NewBlock::Paragraph(NewParagraph)` and
@@ -1325,7 +1326,8 @@ existing restrictions on formatting a base with several sections or no trailing 
   Harness: a bare `w:vMerge` equals `w:vMerge w:val="continue"` and `w:shd` `fill="auto"` equals no fill (spellings, both
   dumps); the known difference `EMPTY_RUN` (upstream's run with an empty `w:t`, du1/du2 above) is applied to upstream's dump.
   `replace_run_with_page_field` refuses an anchor run that holds anything but `w:rPr` and `w:t` (`RunNotTextOnly`),
-  and the refusal writes nothing (PR #969 round 1, M1); ADR-0015 §7 has the note.
+  and the refusal writes nothing (PR #969 round 1, M1; since #980 a `w:lastRenderedPageBreak` in it is
+  dropped instead); ADR-0015 §7 has the note.
   Left: the two ragged-row refusals (done below). `fields__sequential-captions` is a known difference now (owner decision taken
   as recommended, PR #969): see `SEQ_FIELD_SHAPE` below.
 
@@ -1399,7 +1401,7 @@ contracts `Document.load` (the twelve options of § 4) and `Document.load.styles
   gates, style resolution, section fields) and `docxjs-load-e2e.test.mjs` (the real Wasm, python-docx read-back, the
   refusals with the base unchanged). The Word-made fixture and "Word opens without repair" (c) are owner work.
 
-- **Ragged table rows accepted (2027-01-01; owner asleep, recommended option taken: match upstream).** Rows of a table
+- **Ragged table rows accepted (2027-01-01; recommended option taken while the owner was away, then confirmed as an owner decision the same day: match upstream, short rows stay short, no `gridAfter` padding).** Rows of a table
   may have different cell counts (grid spans included). docx 9.21.0 writes each row's cells as given and takes the grid
   from the widest row (`countGridColumns`, `column-widths.ts`); a short row is not padded. `table()` in `normalize.mjs`
   now checks each row against `columnWidths` when given and otherwise only against 16384; `grid()` and the byte estimate

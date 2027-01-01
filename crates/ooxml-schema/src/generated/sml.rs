@@ -2462,9 +2462,11 @@ impl ooxml_core::ElementSpec for Border {
 }
 impl ooxml_core::ChildOf<Border> for BottomBorder {}
 impl ooxml_core::ChildOf<Border> for DiagonalBorder {}
+impl ooxml_core::ChildOf<Border> for HorizontalBorder {}
 impl ooxml_core::ChildOf<Border> for LeftBorder {}
 impl ooxml_core::ChildOf<Border> for RightBorder {}
 impl ooxml_core::ChildOf<Border> for TopBorder {}
+impl ooxml_core::ChildOf<Border> for VerticalBorder {}
 /// Read-only view of [`Border`].
 #[derive(Clone, Debug)]
 pub struct BorderView<'a>(pub ooxml_core::Lens<'a, Border>);
@@ -2490,6 +2492,10 @@ impl<'a> BorderView<'a> {
     pub fn diagonal_border(&self) -> Option<DiagonalBorderView<'a>> {
         self.0.child::<DiagonalBorder>().map(DiagonalBorderView)
     }
+    /// First `x:horizontal` child.
+    pub fn horizontal_border(&self) -> Option<HorizontalBorderView<'a>> {
+        self.0.child::<HorizontalBorder>().map(HorizontalBorderView)
+    }
     /// First `x:left` child.
     pub fn left_border(&self) -> Option<LeftBorderView<'a>> {
         self.0.child::<LeftBorder>().map(LeftBorderView)
@@ -2501,6 +2507,10 @@ impl<'a> BorderView<'a> {
     /// First `x:top` child.
     pub fn top_border(&self) -> Option<TopBorderView<'a>> {
         self.0.child::<TopBorder>().map(TopBorderView)
+    }
+    /// First `x:vertical` child.
+    pub fn vertical_border(&self) -> Option<VerticalBorderView<'a>> {
+        self.0.child::<VerticalBorder>().map(VerticalBorderView)
     }
     /// The underlying raw node.
     pub fn raw(&self) -> &'a ooxml_core::RawNode {
@@ -2567,6 +2577,20 @@ impl<'a> BorderViewMut<'a> {
     pub fn remove_diagonal_border(&mut self) -> bool {
         self.0.remove::<DiagonalBorder>()
     }
+    /// First `x:horizontal` child, mutably.
+    pub fn horizontal_border_mut(&mut self) -> Option<HorizontalBorderViewMut<'_>> {
+        self.0.child_mut::<HorizontalBorder>().map(HorizontalBorderViewMut)
+    }
+    /// Existing `x:horizontal` child, or a new one in schema position.
+    pub fn get_or_insert_horizontal_border(
+        &mut self,
+    ) -> Result<HorizontalBorderViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<HorizontalBorder>().map(HorizontalBorderViewMut)
+    }
+    /// Removes the first `x:horizontal` child.
+    pub fn remove_horizontal_border(&mut self) -> bool {
+        self.0.remove::<HorizontalBorder>()
+    }
     /// First `x:left` child, mutably.
     pub fn left_border_mut(&mut self) -> Option<LeftBorderViewMut<'_>> {
         self.0.child_mut::<LeftBorder>().map(LeftBorderViewMut)
@@ -2608,6 +2632,20 @@ impl<'a> BorderViewMut<'a> {
     /// Removes the first `x:top` child.
     pub fn remove_top_border(&mut self) -> bool {
         self.0.remove::<TopBorder>()
+    }
+    /// First `x:vertical` child, mutably.
+    pub fn vertical_border_mut(&mut self) -> Option<VerticalBorderViewMut<'_>> {
+        self.0.child_mut::<VerticalBorder>().map(VerticalBorderViewMut)
+    }
+    /// Existing `x:vertical` child, or a new one in schema position.
+    pub fn get_or_insert_vertical_border(
+        &mut self,
+    ) -> Result<VerticalBorderViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<VerticalBorder>().map(VerticalBorderViewMut)
+    }
+    /// Removes the first `x:vertical` child.
+    pub fn remove_vertical_border(&mut self) -> bool {
+        self.0.remove::<VerticalBorder>()
     }
 }
 /// `x:CT_BorderPr/x:bottom` — Bottom Border.
@@ -2752,6 +2790,85 @@ impl<'a> DiagonalBorderViewMut<'a> {
     /// Removes `style`.
     pub fn remove_style(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(DiagonalBorder::ATTR_STYLE)
+    }
+    /// First `x:color` child, mutably.
+    pub fn color_mut(&mut self) -> Option<ColorViewMut<'_>> {
+        self.0.child_mut::<Color>().map(ColorViewMut)
+    }
+    /// Existing `x:color` child, or a new one in schema position.
+    pub fn get_or_insert_color(
+        &mut self,
+    ) -> Result<ColorViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Color>().map(ColorViewMut)
+    }
+    /// Removes the first `x:color` child.
+    pub fn remove_color(&mut self) -> bool {
+        self.0.remove::<Color>()
+    }
+}
+/// `x:CT_BorderPr/x:horizontal` — Horizontal Inner Borders.
+#[derive(Debug)]
+pub enum HorizontalBorder {}
+impl HorizontalBorder {
+    /// `style`
+    pub const ATTR_STYLE: ooxml_core::QName = ooxml_core::QName::new("", "style");
+}
+impl ooxml_core::ElementSpec for HorizontalBorder {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_X, "horizontal");
+    const SDK_NAME: &'static str = "x:CT_BorderPr/x:horizontal";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: HorizontalBorder::ATTR_STYLE,
+            ty: ooxml_core::SimpleType::Enum(
+                <BorderStyleValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: Some("none"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_X, "color")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<HorizontalBorder> for Color {}
+/// Read-only view of [`HorizontalBorder`].
+#[derive(Clone, Debug)]
+pub struct HorizontalBorderView<'a>(pub ooxml_core::Lens<'a, HorizontalBorder>);
+impl<'a> HorizontalBorderView<'a> {
+    /// `style` — Line Style (default `none`)
+    pub fn style(&self) -> ooxml_core::EnumValue<'a, BorderStyleValues> {
+        self.0.attr_enum_or(HorizontalBorder::ATTR_STYLE, "none")
+    }
+    /// First `x:color` child.
+    pub fn color(&self) -> Option<ColorView<'a>> {
+        self.0.child::<Color>().map(ColorView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`HorizontalBorder`]. Reads go through [`HorizontalBorderViewMut::as_view`].
+#[derive(Debug)]
+pub struct HorizontalBorderViewMut<'a>(pub ooxml_core::LensMut<'a, HorizontalBorder>);
+impl<'a> HorizontalBorderViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> HorizontalBorderView<'_> {
+        HorizontalBorderView(self.0.as_lens())
+    }
+    /// Sets `style` — Line Style (default `none`)
+    pub fn set_style(&mut self, v: BorderStyleValues) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(HorizontalBorder::ATTR_STYLE, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `style`.
+    pub fn remove_style(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(HorizontalBorder::ATTR_STYLE)
     }
     /// First `x:color` child, mutably.
     pub fn color_mut(&mut self) -> Option<ColorViewMut<'_>> {
@@ -2989,6 +3106,85 @@ impl<'a> TopBorderViewMut<'a> {
     /// Removes `style`.
     pub fn remove_style(&mut self) -> Result<bool, ooxml_core::Error> {
         self.0.remove_attr(TopBorder::ATTR_STYLE)
+    }
+    /// First `x:color` child, mutably.
+    pub fn color_mut(&mut self) -> Option<ColorViewMut<'_>> {
+        self.0.child_mut::<Color>().map(ColorViewMut)
+    }
+    /// Existing `x:color` child, or a new one in schema position.
+    pub fn get_or_insert_color(
+        &mut self,
+    ) -> Result<ColorViewMut<'_>, ooxml_core::Error> {
+        self.0.get_or_insert::<Color>().map(ColorViewMut)
+    }
+    /// Removes the first `x:color` child.
+    pub fn remove_color(&mut self) -> bool {
+        self.0.remove::<Color>()
+    }
+}
+/// `x:CT_BorderPr/x:vertical` — Vertical Inner Border.
+#[derive(Debug)]
+pub enum VerticalBorder {}
+impl VerticalBorder {
+    /// `style`
+    pub const ATTR_STYLE: ooxml_core::QName = ooxml_core::QName::new("", "style");
+}
+impl ooxml_core::ElementSpec for VerticalBorder {
+    const QNAME: ooxml_core::QName = ooxml_core::QName::new(NS_X, "vertical");
+    const SDK_NAME: &'static str = "x:CT_BorderPr/x:vertical";
+    const ATTRS: &'static [ooxml_core::AttrSpec] = &[
+        ooxml_core::AttrSpec {
+            name: VerticalBorder::ATTR_STYLE,
+            ty: ooxml_core::SimpleType::Enum(
+                <BorderStyleValues as ooxml_core::EnumType>::VALUES,
+            ),
+            default: Some("none"),
+        },
+    ];
+    const CONTENT: ooxml_core::Content = ooxml_core::Content::Slots(
+        &[
+            ooxml_core::Slot {
+                names: &[ooxml_core::QName::new(NS_X, "color")],
+                wildcard: None,
+                max_each: Some(1),
+                max_total: Some(1),
+            },
+        ],
+    );
+}
+impl ooxml_core::ChildOf<VerticalBorder> for Color {}
+/// Read-only view of [`VerticalBorder`].
+#[derive(Clone, Debug)]
+pub struct VerticalBorderView<'a>(pub ooxml_core::Lens<'a, VerticalBorder>);
+impl<'a> VerticalBorderView<'a> {
+    /// `style` — Line Style (default `none`)
+    pub fn style(&self) -> ooxml_core::EnumValue<'a, BorderStyleValues> {
+        self.0.attr_enum_or(VerticalBorder::ATTR_STYLE, "none")
+    }
+    /// First `x:color` child.
+    pub fn color(&self) -> Option<ColorView<'a>> {
+        self.0.child::<Color>().map(ColorView)
+    }
+    /// The underlying raw node.
+    pub fn raw(&self) -> &'a ooxml_core::RawNode {
+        self.0.raw()
+    }
+}
+/// Mutable view of [`VerticalBorder`]. Reads go through [`VerticalBorderViewMut::as_view`].
+#[derive(Debug)]
+pub struct VerticalBorderViewMut<'a>(pub ooxml_core::LensMut<'a, VerticalBorder>);
+impl<'a> VerticalBorderViewMut<'a> {
+    /// Read-only view of the same node.
+    pub fn as_view(&self) -> VerticalBorderView<'_> {
+        VerticalBorderView(self.0.as_lens())
+    }
+    /// Sets `style` — Line Style (default `none`)
+    pub fn set_style(&mut self, v: BorderStyleValues) -> Result<(), ooxml_core::Error> {
+        self.0.set_attr(VerticalBorder::ATTR_STYLE, ooxml_core::EnumType::as_str(v))
+    }
+    /// Removes `style`.
+    pub fn remove_style(&mut self) -> Result<bool, ooxml_core::Error> {
+        self.0.remove_attr(VerticalBorder::ATTR_STYLE)
     }
     /// First `x:color` child, mutably.
     pub fn color_mut(&mut self) -> Option<ColorViewMut<'_>> {
@@ -23253,19 +23449,25 @@ const _: () = ooxml_core::schema::assert_spec::<Strike>();
 const _: () = ooxml_core::schema::assert_spec::<Border>();
 const _: () = ooxml_core::schema::assert_child::<Border, BottomBorder>();
 const _: () = ooxml_core::schema::assert_child::<Border, DiagonalBorder>();
+const _: () = ooxml_core::schema::assert_child::<Border, HorizontalBorder>();
 const _: () = ooxml_core::schema::assert_child::<Border, LeftBorder>();
 const _: () = ooxml_core::schema::assert_child::<Border, RightBorder>();
 const _: () = ooxml_core::schema::assert_child::<Border, TopBorder>();
+const _: () = ooxml_core::schema::assert_child::<Border, VerticalBorder>();
 const _: () = ooxml_core::schema::assert_spec::<BottomBorder>();
 const _: () = ooxml_core::schema::assert_child::<BottomBorder, Color>();
 const _: () = ooxml_core::schema::assert_spec::<DiagonalBorder>();
 const _: () = ooxml_core::schema::assert_child::<DiagonalBorder, Color>();
+const _: () = ooxml_core::schema::assert_spec::<HorizontalBorder>();
+const _: () = ooxml_core::schema::assert_child::<HorizontalBorder, Color>();
 const _: () = ooxml_core::schema::assert_spec::<LeftBorder>();
 const _: () = ooxml_core::schema::assert_child::<LeftBorder, Color>();
 const _: () = ooxml_core::schema::assert_spec::<RightBorder>();
 const _: () = ooxml_core::schema::assert_child::<RightBorder, Color>();
 const _: () = ooxml_core::schema::assert_spec::<TopBorder>();
 const _: () = ooxml_core::schema::assert_child::<TopBorder, Color>();
+const _: () = ooxml_core::schema::assert_spec::<VerticalBorder>();
+const _: () = ooxml_core::schema::assert_child::<VerticalBorder, Color>();
 const _: () = ooxml_core::schema::assert_spec::<Borders>();
 const _: () = ooxml_core::schema::assert_child::<Borders, Border>();
 const _: () = ooxml_core::schema::assert_spec::<Break>();

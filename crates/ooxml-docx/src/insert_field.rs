@@ -138,8 +138,9 @@ impl Document {
 
     /// Replaces the run `anchor` with a pagination field (Page, NumPages or SectionPages)
     /// that has no result run: begin, instruction, separate and end, in the anchor's
-    /// formatting. The anchor run's text is dropped. The anchor may hold only `w:rPr` and
-    /// `w:t`; any other child (field characters, references, tabs, breaks, symbols)
+    /// formatting. The anchor run's text is dropped. The anchor may hold only `w:rPr`, `w:t`
+    /// and `w:lastRenderedPageBreak` (a layout cache, dropped with the run); XML comments and
+    /// processing instructions inside it are dropped too. Any other child (field characters, references, tabs, breaks, symbols)
     /// returns [Error::RunNotTextOnly]. Readers that skip recalculation show
     /// an empty result.
     pub fn replace_run_with_page_field(&mut self, anchor: crate::RunRef, f: FieldSpec) -> Result<()> {
@@ -217,7 +218,7 @@ impl Document {
                 })?;
                 crate::revisions::check_run_revision(&run)?;
                 if mode == FieldMode::ReplaceAnchor
-                    && let Some(other) = run.raw().elements().find(|e| !e.is(w("rPr")) && !e.is(w("t")))
+                    && let Some(other) = run.raw().elements().find(|e| !e.is(w("rPr")) && !e.is(w("t")) && !e.is(w("lastRenderedPageBreak")))
                 {
                     // The anchor is dropped whole, so anything but formatting and text would be lost (M1 of #969).
                     return Err(Error::RunNotTextOnly { child: crate::names::display_name(other) });
@@ -654,6 +655,22 @@ mod tests {
     }
 
     #[test]
+    fn page_field_drops_a_last_rendered_page_break_in_its_anchor() {
+        // m1 of #980: the layout cache goes with the run; a comment in the run is dropped too (n2).
+        let source = crate::test_package::docx(
+            "<w:p><w:r><w:t>a</w:t></w:r><w:r><w:lastRenderedPageBreak/><!--c--><w:t> </w:t></w:r><w:r><w:t>z</w:t></w:r></w:p>",
+            None,
+        );
+        let mut doc = Document::from_bytes(source).unwrap();
+        let anchor = crate::RunRef::new(doc.paragraph(0).unwrap().para_ref(), 1);
+        doc.replace_run_with_page_field(anchor, FieldSpec::Page).unwrap();
+        let doc = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+        let p = doc.paragraph(0).unwrap();
+        assert_eq!(p.raw().elements().count(), 6);
+        assert!(!p.raw().elements().any(|r| r.elements().any(|c| c.is(w("lastRenderedPageBreak")))));
+    }
+
+    #[test]
     fn page_field_refuses_an_anchor_run_that_holds_more_than_text() {
         // M1 of #969: each refusal leaves the output byte-identical.
         let anchors = [
@@ -664,6 +681,8 @@ mod tests {
             ("<w:r><w:t>a</w:t><w:tab/></w:r>", "w:tab"),
             ("<w:r><w:t>a</w:t><w:br/></w:r>", "w:br"),
             ("<w:r><w:sym w:font='Symbol' w:char='F0B7'/></w:r>", "w:sym"),
+            // #980 m1 review: only the WordprocessingML lastRenderedPageBreak is dropped
+            ("<w:r><x:lastRenderedPageBreak xmlns:x='urn:x'/><w:t>a</w:t></w:r>", "x:lastRenderedPageBreak"),
         ];
         for (run, name) in anchors {
             let source = crate::test_package::docx(&format!("<w:p><w:r><w:t>a</w:t></w:r>{run}<w:r><w:t>z</w:t></w:r></w:p>"), None);

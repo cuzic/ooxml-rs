@@ -138,6 +138,8 @@ fn check_nodes<'a>(nodes: impl Iterator<Item = &'a RawNode>) -> Result<()> {
 }
 
 fn property_revisions(node: &RawNode) -> impl Iterator<Item = &RawNode> {
+    #[cfg(test)]
+    SIBLINGS_SCANNED.with(|c| c.set(c.get() + node.children().len()));
     node.elements()
         .filter(|n| {
             n.name().ns() == NS_W
@@ -147,6 +149,31 @@ fn property_revisions(node: &RawNode) -> impl Iterator<Item = &RawNode> {
                 )
         })
         .flat_map(descendants)
+}
+
+/// `check_path` results per (story, path prefix), for a batch that checks many paths under the same
+/// ancestors (the body's siblings are scanned once, not once per item; #997).
+pub(crate) type PathCache = std::collections::HashMap<(usize, Vec<usize>), Option<RunContext>>;
+
+#[cfg(test)]
+thread_local!(pub(crate) static SIBLINGS_SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+fn first_context(node: &RawNode) -> Option<RunContext> {
+    std::iter::once(node).chain(property_revisions(node)).find_map(context)
+}
+
+/// [`check_path`] with each node's verdict remembered in `cache`; same order, same error.
+pub(crate) fn check_path_cached(root: &RawNode, story: usize, path: &[usize], cache: &mut PathCache) -> Result<()> {
+    let mut node = root;
+    for i in 0..=path.len() {
+        if let Some(context) = *cache.entry((story, path[..i].to_vec())).or_insert_with(|| first_context(node)) {
+            return Err(Error::InsideRevision { context });
+        }
+        if let Some(&item) = path.get(i) {
+            node = node.children()[item].as_element().expect("indexed element");
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn check_path(root: &RawNode, path: &[usize]) -> Result<()> {
@@ -170,10 +197,7 @@ pub(crate) fn check_run_revision(run: &Run<'_>) -> Result<()> {
             context: wrapper.context(),
         });
     }
-    check_path(
-        p.doc.story_root_node(p.para_ref().story()),
-        &p.data.index.path(run.info.frame),
-    )
+    p.doc.check_path_at(p.para_ref().story(), &p.data.index.path(run.info.frame))
 }
 
 impl<'a> Run<'a> {
