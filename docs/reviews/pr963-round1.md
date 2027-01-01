@@ -1,6 +1,7 @@
 # PR #963 レビュー（Opus, round 1）
 
-対象: test/docxjs-harness @ d9b5ee99433802ef4e5fb178dd3c89c638247898（f0bf444e + `--check` の差分表示）
+対象: test/docxjs-harness @ d9b5ee99433802ef4e5fb178dd3c89c638247898（f0bf444e + `--check` の差分表示）。
+レビュー中に push された b867f4f6（M1 の修正）も確認した。
 
 ## 結論（先に）
 ハーネスの骨格（demo ごとの別プロセス、permission model、golden との比較、`--check`）は動いている。
@@ -9,14 +10,18 @@
 (1) コミットされた scoreboard に作者の worktree の絶対パスが 53 行入っている。そのため `--check` が環境に依存し、CI の `docx-docxjs` は 2 コミットとも落ちている。
 (2) `TRAILING_EMPTY_PARAGRAPH` の適用範囲が広すぎる。本文のどこに空段落が 1 つ余分に入っても pass になる。
 (3) dump がスタイル定義と settings を比べない。スタイルの網掛けを落とす変異を入れても `styles__paragraph-style-with-shading-and-borders` は pass のまま。
-converged: no。
+converged: no。(1) は b867f4f6 で直っていることを確かめた（scoreboard に絶対パスが 0 行、手元の `--check` が rc=0、CI の `docx-docxjs` が pass）。
+(2) と (3) が残る。
 
 ## 前ラウンドの解消状況
 round 1 なので対象なし。#956 の m1/m2（classifier）はこの PR で直っている。下の「分類の判定」を参照。
 
 ## Findings
 
-### M1（Major）: scoreboard に絶対パスが入り、`--check` が環境依存で CI が赤
+### M1（Major, b867f4f6 で解消済み）: scoreboard に絶対パスが入り、`--check` が環境依存で CI が赤
+- 解消の確認: b867f4f6 で、メッセージ中のリポジトリルート、scratch、run のパスを `<repo>`/`<scratch>`/`<run>` に置き換えている。
+  scoreboard 中の `/home/` は 0 行、手元の `--check` は rc=0、CI run 53098667111 の `docx-docxjs` は pass。
+  パスが漏れないことを確かめるテストは付いていない（任意。置き換えを消すと `--check` が CI で落ちるので、そこで気づける）。
 - 根拠: `docs/compat/docxjs-scoreboard.md` の 53 行（`charts__*`、`math__*`、`shapes__*` などの `ERR_MODULE_NOT_FOUND` の行）に
   `imported from /home/…/ooxml-rs/.worktrees/du14b2/packages` が入っている。`reason()` が `r.message` を 90 文字で切るので、
   切り口までにパスが残る。別の clone で `scoreboard.mjs --check` を 2 回回すと、どちらもこの 53 行だけが違って失敗した。
@@ -148,4 +153,4 @@ known-differences で説明できるものは 0 件で、作者の報告と一�
 M1 は完了していない（pass 18/51）。
 
 ## 判定
-converged: no（Blocker 0 / Major 3 / Minor 3 / nit 4）
+converged: no（Blocker 0 / Major 3（うち M1 は b867f4f6 で解消済み、未解消は M2・M3）/ Minor 3 / nit 4）
