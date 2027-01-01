@@ -173,7 +173,7 @@ fn write_gates_refuse_and_inspect_reports_them() {
     for (bytes, code) in [(&tracked, "TrackRevisionsOn"), (&protected, "DocumentProtected")] {
         let mut opted = one(bytes, json!([plan_para("x")]));
         opted["settings"] = json!({"updateFields": true});
-        refused(bytes, &opted, code, "/settings/updateFields");
+        refused(bytes, &opted, code, "/base");
     }
 }
 
@@ -279,6 +279,15 @@ fn a_range_marker_after_the_last_paragraph_does_not_force_a_carrier() {
     let bytes = base(&format!("{}<w:bookmarkEnd w:id=\"1\"/>{}", p("last"), body_sect("")), false);
     let body = body(&load(&bytes, &one(&bytes, json!([plan_para("new")]))));
     assert_eq!(paragraphs(&body), 2, "{body}");
+}
+
+/// #981 n2: a marker name in another namespace is not a range marker, so the break cannot go into the paragraph before it.
+#[test]
+fn a_foreign_element_named_like_a_marker_forces_a_carrier() {
+    for name in ["bookmarkEnd", "proofErr"] {
+        let tail = format!("<x:{name} xmlns:x=\"urn:other\"/>");
+        assert_carried_after(&tail);
+    }
 }
 
 /// PR #978 m1: a last paragraph that cannot take the break is not a refusal; an empty paragraph carries it.

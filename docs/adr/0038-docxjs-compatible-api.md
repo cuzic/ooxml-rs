@@ -1374,7 +1374,11 @@ contracts `Document.load` (the twelve options of § 4) and `Document.load.styles
   `mc:AlternateContent`; or in a paragraph that already ends a section, holds a complex field or carries a tracked
   paragraph mark or `w:pPrChange`; or has no paragraph). Which of the two applies is asked of ooxml-docx itself
   (`Document::body_ends_in_paragraph`, then `insert_section_break` on a scratch copy of the base with one paragraph appended; `UnsupportedContext`,
-  `AlreadySectionEnd`, `InsideField`, `InsideRevision` and `TrackedPropertyChange` mean "carrier"), so a later change in its rules cannot drift. A base with no body-level `w:sectPr` is
+  `AlreadySectionEnd`, `InsideField`, `InsideRevision` and `TrackedPropertyChange` mean "carrier"), so a later change in its rules cannot drift. Range markers (`w:` bookmark, comment, permission, move and `customXml` range starts and ends) and `w:proofErr` after the
+  last paragraph are ignored in that decision, matched by the `w:` namespace as well as the local name (a same-named element
+  of another namespace is content and forces a carrier); they stay after the break, in front of the appended content (#981).
+  `settings.updateFields` does not change where a tracked or protected base is refused: `TrackRevisionsOn` and `DocumentProtected`
+  are `/base` with or without it (#981 n3). The carrier check parses the base a second time (`Document` is not `Clone`); left as is (#981 n2). A base with no body-level `w:sectPr` is
   refused, whatever the plan sets (`NO_SECTION_PROPERTIES`, `/base`; this replaces the m1 behaviour of PR #846 for a
   loaded base). Restarts, `w:titlePg`, footnote numbering and the header and footer references follow
   `insert_section_break` (§ 4 rule 3 as written). An appended section that ends in a table, has no children or (the last one)
@@ -1386,7 +1390,11 @@ contracts `Document.load` (the twelve options of § 4) and `Document.load.styles
   style of the wrong type, is `STYLE_AMBIGUOUS`; any other id resolves by id and is left to Rust when the base lacks it
   (`UnknownStyle` at the paragraph). A built-in the base lacks (absent or latent only) is added with upstream's definition
   (`builtins`), `basedOn`/`next`/`link` resolved by name in the base and omitted when they do not resolve; under a fresh id
-  (`Heading11`) when upstream's id is taken by a style of another name, and the references follow. The caller's
+  (`Heading11`) when upstream's id is taken by a style of another name, and the references follow. A definition error in such a style is reported at `styles.default.<id>`, a path a load caller cannot set.
+  Upstream's own definitions are valid, but a base can still cause one: for example, two base styles whose names differ only
+  in case (a paragraph "Normal" and a character "normal") make `basedOn` ambiguous, giving `STYLE_AMBIGUOUS` at
+  `Document.load.styles.default.Heading1.basedOn`. It is a refusal, so nothing is written (#981 n4, #1019 m1:
+  documented, not re-pathed). The caller's
   `paragraphStyles`/`characterStyles` are added (`w:customStyle`); a style whose id or name (ignoring case) the base has is
   `STYLE_EXISTS` (JS and, as a second line, Rust); `basedOn`/`next`/`link` resolve the same way and an unresolved one is
   `UNKNOWN_STYLE`; a caller style with an upstream built-in id stands for that id. The hyperlink, note-reference and TOC
