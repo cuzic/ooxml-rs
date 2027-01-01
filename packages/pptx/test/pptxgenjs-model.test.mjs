@@ -2694,6 +2694,11 @@ test('a name whose type selector is ambiguous is refused at the call', async () 
   slide.addText('ok', { placeholder: 'Solo' });
 });
 
+// src/pptxgen.ts:119-128,750: the layout keeps the presLayout object of its definition, and `layout =`
+// swaps in a new one, so '50%' and inch values resolve against the size at definition time
+// (src/gen-xml.ts:109,136-139; slideNumber src/gen-xml.ts:710). src/pptxgen.ts:745 throws on a falsy
+// title; a duplicate one is silently shadowed (src/pptxgen.ts:671-674) and only an object's first key
+// is read (src/gen-objects.ts:68-74): both refused here.
 test('defineSlideMaster snapshots size and refuses invalid definitions atomically', async () => {
   const { pres, plan } = fixture();
   pres.layout = 'LAYOUT_WIDE';
@@ -2718,6 +2723,9 @@ test('defineSlideMaster snapshots size and refuses invalid definitions atomicall
   assert.deepEqual(await plan(), before);
 });
 
+// src/gen-objects.ts:67-83 and src/core-enums.ts:723-730,744-752: master object keys and placeholder
+// types. Upstream ignores an unknown masterName (src/pptxgen.ts:671-674), unknown keys and types, and
+// matches slots by name only (src/gen-objects.ts:1022-1026, src/gen-xml.ts:122-131); here they fail closed.
 test('master object keys, placeholder kinds and session references fail closed', async () => {
   const { pres, plan } = fixture();
   const slot = (name, type) => ({ placeholder: { options: { name, type } } });
@@ -2743,6 +2751,9 @@ test('master object keys, placeholder kinds and session references fail closed',
   assert.deepEqual(await plan(), before);
 });
 
+// src/pptxgen.ts:743 deep-clones the definition; slides inherit its slideNumber (src/pptxgen.ts:756,
+// src/slide.ts:77) and the setter replaces it, null included (src/slide.ts:146-153). Upstream slot idx
+// is 100 + object index (src/gen-objects.ts:82); selectors here use ADR-0036's indices from 10.
 test('defineSlideMaster keeps inherited options separate from explicit null and resolves idx aliases', async () => {
   const { pres, plan } = fixture();
   const slideNumber = { x: '50%', margin: [1, 2, 3, 4] };
@@ -2761,6 +2772,8 @@ test('defineSlideMaster keeps inherited options separate from explicit null and 
   assert.equal(slides[1].slideNumber, null);
 });
 
+// src/gen-objects.ts:76-83,1022-1026: upstream builds every slot as text and fills a pic, chart, tbl or
+// media slot with text all the same (its type is written at src/gen-xml.ts:1359-1366); refused here.
 test('addText refuses non-text master slots without recording an object', async () => {
   const { pres, plan } = fixture();
   const kinds = ['pic', 'chart', 'tbl', 'media'];
@@ -2881,11 +2894,18 @@ test('autoPage trims a single-line cell as upstream rebuilds it from words', asy
   }
 });
 
+// src/pptxgen.ts:343-379: an upstream presentation always has its own master; only `load` can lack one.
 test('defineSlideMaster on a loaded deck without a master raises a compat error (PR #877 m1)', async () => {
   const { pres } = await loaded(deckInfo({ masters: [] }));
   assert.throws(() => pres.defineSlideMaster({ title: 'A' }), { name: 'PptxGenJSCompatError', code: 'NOT_FOUND' });
 });
 
+// src/gen-xml.ts:168-171,204 (grid from w and colspans), 226-255 (span merge cells), 259-268 (rowH,
+// else h split over rows; getSmartParseNumber takes 100 or more as EMU for the frame, src/gen-utils.ts:25-29,
+// but inch2Emu only above 100, src/gen-utils.ts:77, so h: 100 splits as 100 inches), 302-304 (cell
+// inherits table style), 306-308 (valign), 320-335 (margin of 1 or more is points), 1292-1296 (runs
+// inherit cell options); src/gen-xml.ts:975-976 (a link underlines). Known difference: the linked run
+// keeps the table colour, which upstream filters (src/gen-xml.ts:1292).
 test('M2 table spans, inherited style, coordinates and linked runs', async () => {
   const t = await table([[{ text: [
     { text: 'one', options: { bold: true, hyperlink: { slide: 2 }, breakLine: true } },
@@ -2919,6 +2939,10 @@ test('M2 table spans, inherited style, coordinates and linked runs', async () =>
   assert.deepEqual((await table([['a'], ['b']], { h: 3 })).rowHeights, [1371600, 1371600]);
 });
 
+// Upstream validates none of these: spans are expanded as given (src/gen-xml.ts:226-255), missing
+// rowH entries fall back (src/gen-xml.ts:261-262), bad colours become 000000 (src/gen-utils.ts:139-154),
+// h: 0 writes a 914400 frame (src/gen-xml.ts:180-181) and an unknown valign passes through
+// (src/gen-xml.ts:306-308). Refused here.
 test('M2 rejects overlapping spans, missing cells and invalid defaults before recording', async () => {
   const { pres, plan } = fixture();
   const slide = pres.addSlide();
@@ -2948,6 +2972,9 @@ test('M2 rejects overlapping spans, missing cells and invalid defaults before re
   assert.deepEqual(await plan(), before);
 });
 
+// src/gen-xml.ts:192-201 (colW array sets the grid, w the frame), 302-304 and 1292-1296 (table and cell
+// options reach each run); src/gen-utils.ts:32-34 ('50%'). Table-level italic and hyperlink as run
+// defaults extend the src/gen-xml.ts:302 list (ADR-0037 M2 unit 1).
 test('table defaults apply to each run and explicit sizes leave the grid independent', async () => {
   const t = await table([[{ text: [{ text: 'A' }, { text: 'B', options: { color: 'FFFFFF' } }] }]],
     { colW: [3], w: '50%', h: '50%', fontSize: 16, bold: true, italic: true, underline: { style: 'dbl' },
@@ -2978,6 +3005,10 @@ test('table fill.type', async () => {
   assert.deepEqual(await plan(), before);
 });
 
+// src/gen-utils.ts:197-200 (transparency is alpha), src/gen-xml.ts:1231-1241 (an align change starts a
+// paragraph), 884-895,927-930 (numbered and default bullets, indent -342900). Upstream checks the bullet
+// only when no align is set, so it keeps 'two' in the first paragraph with a second a:pPr; here a
+// bulleted run starts its own paragraph.
 test('M2 table run paragraphs and translucent fill', async () => {
   const t = await table([[{ text: [
     { text: 'one', options: { align: 'right', bullet: true } },
@@ -2992,6 +3023,8 @@ test('M2 table run paragraphs and translucent fill', async () => {
   assert.equal(cell.paragraphs[1].indent, -342900);
 });
 
+// Upstream expands spans without a bound (src/gen-xml.ts:226-255), drops an unknown run align
+// (src/gen-xml.ts:845-863) and writes any bullet.indent (src/gen-xml.ts:888). Refused here.
 test('M2 physical cell budget and run validation precede recording', async () => {
   const { pres, plan } = fixture();
   const slide = pres.addSlide();
@@ -3005,6 +3038,9 @@ test('M2 physical cell budget and run validation precede recording', async () =>
   assert.deepEqual(await plan(), before);
 });
 
+// src/pptxgen.ts:280-283,301-304 with src/core-enums.ts:305-316,710-721 (scheme maps); table border
+// array entries default type, colour and pt and null becomes none (src/gen-objects.ts:839-844);
+// 'dash' writes sysDash (src/gen-xml.ts:354-361); scheme tokens are schemeClr (src/gen-utils.ts:136-159).
 test('table scheme constants and dashed defaults', async () => {
   const { pres, plan } = fixture();
   assert.equal(pres.colors.TEXT2, 'tx2');
@@ -3020,6 +3056,8 @@ test('table scheme constants and dashed defaults', async () => {
   assert.equal(borders.right, null);
 });
 
+// src/gen-xml.ts:1209-1220 (each line of a run is its own breakLine object), 1246-1256 (a breakLine
+// ends the paragraph; the last one is flushed).
 test('M2 multiline table runs close the last paragraph', async () => {
   const t = await table([[{ text: [{ text: 'A\nB' }, { text: 'C' }, { text: 'D' }] }]], {});
   assert.deepEqual(t.rows[0].cells[0].paragraphs.map(p => p.runs.map(r => r.text)),
@@ -3032,6 +3070,9 @@ const pageRows = slide => slide.objects.at(-1)?.rows.map(row =>
   row.cells[0].paragraphs.flatMap(p => p.runs.map(r => r.text)).join(''));
 const pageOpts = { autoPage: true, h: 1.65, margin: 0, w: 1 };
 
+// src/gen-objects.ts:962 (the header is the whole source row), src/gen-tables.ts:452-462 (repeated on
+// the next page); each page's addTable indexes rowH from zero and falls back to Number(rowH)
+// (src/gen-objects.ts:982, src/gen-xml.ts:261-262).
 test('autoPage repeats a split header and extends rowH on the continuation slide', async () => {
   const { pres, plan } = fixture();
   const slide = pres.addSlide();
@@ -3043,6 +3084,8 @@ test('autoPage repeats a split header and extends rowH on the continuation slide
   assert.deepEqual(slides.map(s => s.objects[0].rowHeights), [[274320], [274320, 274320]]);
 });
 
+// src/gen-objects.ts:962 (autoPageHeaderRows), 965-970 (existing slides reused, later pages start at
+// autoPageSlideStartY), src/gen-tables.ts:197,203-204 (their height); src/slide.ts:229-233 returns the slide.
 test('autoPage reuses slides and repeats two headers with a new start Y', async () => {
   const { pres, plan } = fixture();
   const slide = pres.addSlide();
@@ -3056,6 +3099,9 @@ test('autoPage reuses slides and repeats two headers with a new start Y', async 
   assert.deepEqual(slides.map(s => s.objects.at(-1).rect.y), [457200, 640080, 640080, 640080]);
 });
 
+// src/gen-objects.ts:830 (default cell margin), 847-854 (autoPage switch, line weight clamped to ±1),
+// src/gen-tables.ts:319-334,342-346 (margins and line height), 208-211 (from the third page the height
+// is at least h).
 test('autoPage v4.0.1 line weight clamp, default margins and third-page capacity', async () => {
   for (const [opts, pages] of [
     [{}, ['ABC', 'DEF', 'G']],
@@ -3071,6 +3117,8 @@ test('autoPage v4.0.1 line weight clamp, default margins and third-page capacity
   }
 });
 
+// src/gen-tables.ts:21-22 (CPL with autoPageCharWeight, set at 355), 117-161 (word wrap), 421-467 (a
+// row that overflows continues on the next page).
 test('autoPage wraps words at cell CPL and continues a partial row', async () => {
   for (const [weight, pages] of [
     [0, [['A', 'B', 'abcdefg '], ['hijklmn', 'C']]],
@@ -3083,6 +3131,9 @@ test('autoPage wraps words at cell CPL and continues a partial row', async () =>
   }
 });
 
+// Upstream coerces these: src/gen-objects.ts:847-850 (switches, numbers), newSlideStartY is a silent
+// alias (src/gen-objects.ts:970, src/gen-tables.ts:197,205-207), verbose only logs (src/gen-tables.ts:216),
+// and a broken rowspan throws on an undefined srcCell (src/gen-tables.ts:412,470). Refused here.
 test('autoPage refuses invalid options and broken spans before recording any page', async () => {
   const bytes = Uint8Array.of(1, 2, 3);
   const { pres, plan, calls } = await loaded(deckInfo(), bytes);
@@ -3118,6 +3169,7 @@ test('addTable verbose: false records the same plan as no verbose, with and with
   assert.deepEqual(await run({ autoPage: false, verbose: false }), await run({ autoPage: false }));
 });
 
+// src/gen-tables.ts:452-462: upstream repeats the header rows on every page without a bound.
 test('autoPage bounds repeated header expansion before publishing pages', async () => {
   const bytes = Uint8Array.of(1, 2, 3);
   const { pres, calls, plan } = await loaded(deckInfo(), bytes);
