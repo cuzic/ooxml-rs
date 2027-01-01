@@ -40,6 +40,32 @@ enum Outcome {
     Failed(String),
 }
 
+/// The rebuild command for the wasm and the devDependencies `pptxgenjs()` needs.
+const REBUILD: &str = "`npm --prefix packages/pptx ci && bash packages/pptx/build.sh`";
+/// `pptxgenjs@4.0.1`, the devDependency ADR-0037 compares with.
+const UPSTREAM_VERSION: &str = "4.0.1";
+/// Paths whose changes change the wasm; `build.sh` records whether they were dirty.
+const WASM_SOURCES: [&str; 3] = ["crates", "Cargo.lock", "Cargo.toml"];
+
+/// Checks `packages/pptx/wasm-build-stamp` (`commit=<sha>` and `dirty=<bool>`, written by
+/// `build.sh`) against the current `head` and whether [`WASM_SOURCES`] are dirty now.
+/// Returns the stamp's commit, or why the wasm cannot be trusted to be HEAD's.
+fn check_stamp(stamp: Option<&str>, head: &str, dirty_now: bool) -> Result<String, String> {
+    let stamp = stamp.ok_or("packages/pptx/wasm-build-stamp is missing (the wasm predates it)")?;
+    let field = |key: &str| stamp.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('='));
+    let commit = field("commit").ok_or("packages/pptx/wasm-build-stamp has no commit")?;
+    if commit != head {
+        return Err(format!("the wasm was built at commit {commit}, not HEAD {head}"));
+    }
+    if field("dirty") != Some("false") {
+        return Err("the wasm was built from uncommitted changes under crates/ or Cargo.*".into());
+    }
+    if dirty_now {
+        return Err("crates/ or Cargo.* has uncommitted changes since the wasm was built".into());
+    }
+    Ok(commit.to_owned())
+}
+
 /// ADR-0037 § "Running a demo": the M1 demo modules.
 const PPTXGENJS_MODULES: &[&str] = &["demo_text", "demo_shape", "demo_image"];
 
@@ -98,11 +124,36 @@ fn pptxgenjs(root: &Path, dir: &Path, node: &std::ffi::OsStr) -> Outcome {
     let package = root.join("packages/pptx");
     for needed in ["node_modules/pptxgenjs", "wasm/ooxml_pptx_wasm_bg.wasm"] {
         if !package.join(needed).exists() {
-            return Outcome::Skipped(format!(
-                "packages/pptx/{needed} is missing; run `npm --prefix packages/pptx ci && bash packages/pptx/build.sh` first"
-            ));
+            return Outcome::Skipped(format!("packages/pptx/{needed} is missing; run {REBUILD} first"));
         }
     }
+    let upstream = std::fs::read_to_string(package.join("node_modules/pptxgenjs/package.json")).ok();
+    let version = upstream.as_deref().and_then(|j| serde_json::from_str::<serde_json::Value>(j).ok());
+    let version = version.as_ref().and_then(|v| v["version"].as_str());
+    if version != Some(UPSTREAM_VERSION) {
+        return Outcome::Skipped(format!(
+            "packages/pptx/node_modules/pptxgenjs is version {}, not {UPSTREAM_VERSION}; run {REBUILD} first",
+            version.unwrap_or("unknown")
+        ));
+    }
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    };
+    let status = [&["status", "--porcelain", "--"][..], &WASM_SOURCES].concat();
+    let (Some(head), Some(dirty)) = (git(&["rev-parse", "HEAD"]), git(&status)) else {
+        return Outcome::Skipped("could not read the git HEAD or status to check the wasm's build stamp".into());
+    };
+    let stamp = std::fs::read_to_string(package.join("wasm-build-stamp")).ok();
+    let commit = match check_stamp(stamp.as_deref(), &head, !dirty.is_empty()) {
+        Ok(commit) => commit,
+        Err(why) => return Outcome::Skipped(format!("{why}; run {REBUILD} to rebuild it")),
+    };
     if let Err(e) = std::fs::create_dir_all(dir) {
         return Outcome::Failed(format!("could not create {}: {e}", dir.display()));
     }
@@ -129,7 +180,12 @@ fn pptxgenjs(root: &Path, dir: &Path, node: &std::ffi::OsStr) -> Outcome {
             }
         }
     }
-    match std::fs::write(dir.join("CHECKLIST.md"), include_str!("pptxgenjs_checklist.md")) {
+    let checklist = include_str!("pptxgenjs_checklist.md").replacen(
+        "\n\n",
+        &format!("\n\nOurs was built with the wasm of commit `{commit}` (from `packages/pptx/wasm-build-stamp`, clean sources).\n\n"),
+        1,
+    );
+    match std::fs::write(dir.join("CHECKLIST.md"), checklist) {
         Ok(()) => Outcome::Written,
         Err(e) => Outcome::Failed(format!("could not write CHECKLIST.md: {e}")),
     }
@@ -220,6 +276,23 @@ mod tests {
         let outcome = pptxgenjs(root, &dir, std::ffi::OsStr::new("/nonexistent/node"));
         assert!(matches!(outcome, Outcome::Skipped(why) if why.contains("could not be run")));
         assert!(!dir.exists(), "a skipped run writes nothing");
+    }
+
+    #[test]
+    fn stamp_must_match_a_clean_head() {
+        let head = "0123abc";
+        assert_eq!(check_stamp(Some("commit=0123abc\ndirty=false\n"), head, false), Ok(head.to_owned()));
+        let refused = [
+            (None, false),
+            (Some("dirty=false\n"), false),
+            (Some("commit=fedc987\ndirty=false\n"), false),
+            (Some("commit=0123abc\ndirty=true\n"), false),
+            (Some("commit=0123abc\n"), false),
+            (Some("commit=0123abc\ndirty=false\n"), true),
+        ];
+        for (stamp, dirty_now) in refused {
+            assert!(check_stamp(stamp, head, dirty_now).is_err(), "{stamp:?} {dirty_now}");
+        }
     }
 
     #[test]

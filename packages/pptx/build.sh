@@ -19,6 +19,11 @@ build_wasm() {
 }
 
 build_wasm "$package_dir/wasm"
+# `cargo xtask manual-check` refuses a wasm that was not built from its HEAD (PR #974 M1);
+# outside wasm/ so npm pack does not ship it.
+dirty=false
+if [[ -n $(git status --porcelain -- crates Cargo.lock Cargo.toml) ]]; then dirty=true; fi
+printf 'commit=%s\ndirty=%s\n' "$(git rev-parse HEAD)" "$dirty" > "$package_dir/wasm-build-stamp"
 template_dir="$target_dir/pptx-template-wasm"
 build_wasm "$template_dir" --no-default-features
 node "$package_dir/build-bundle.mjs" "$template_dir"
