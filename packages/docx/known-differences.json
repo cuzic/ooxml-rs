@@ -6,8 +6,8 @@
   },
   {
     "code": "TRAILING_EMPTY_PARAGRAPH",
-    "option": "Document.children",
-    "reason": "A body that ends in a table keeps one empty paragraph after it (G3's rule, owner decision 2027-01-01); docx 9.21.0 writes tbl then sectPr. Removing it needs an API that deletes the placement paragraph. python-docx lists one extra empty paragraph (ADR-0038 du7)."
+    "option": "Document.children, Header.children, Footer.children",
+    "reason": "A body, header or footer that ends in a table keeps one empty paragraph after it (G3's rule, owner decision 2027-01-01); docx 9.21.0 writes tbl then sectPr. Removing it needs an API that deletes the placement paragraph. python-docx lists one extra empty paragraph (ADR-0038 du7)."
   },
   {
     "code": "UNSUPPORTED_OPTION",

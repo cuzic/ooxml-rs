@@ -735,7 +735,7 @@ export function countBreaks(blocks) {
       const { rows, columnWidths, ...props } = block;
       bytes = JSON.stringify(props).length;
       // At least one digit and a separator per column, including the opening '['.
-      bytes += 2 * rows[0].cells.reduce((n, cell) => n + cell.span, 0);
+      bytes += 2 * Math.max(...rows.map(r => r.cells.reduce((n, cell) => n + cell.span, 0)));
       for (const row of rows) {
         for (const { blocks, ...cell } of row.cells) {
           const nested = sum(blocks);
@@ -1157,7 +1157,7 @@ export function table(input) {
   tableDepth.set(t, depth);
   let minBytes = 0;
   let pending = new Map();
-  let count = t.columnWidths?.length;
+  const count = t.columnWidths?.length;
   for (const [i, { kind, cells, ...props }] of rows.entries()) {
     // Charge each occurrence before copying the row, including inherited vertical merges.
     minBytes += (cells.length + pending.size) * MIN_CELL_BYTES;
@@ -1181,8 +1181,8 @@ export function table(input) {
       expanded.push(cell);
       col += cell.span;
     }
-    count ??= col;
-    check(!pending.size && col === count && col > 0 && col <= 16384, api, 'rows[' + i + '].children', col);
+    // Ragged rows are written as given; the grid is the widest row (column-widths.ts:countGridColumns).
+    check(!pending.size && col > 0 && col <= (count ?? 16384), api, 'rows[' + i + '].children', col);
     pending = next;
     t.rows.push({ ...props, cells: expanded });
   }
@@ -1196,7 +1196,7 @@ function preferred(w, available) {
 }
 
 function grid(rows, total) {
-  const n = rows[0].cells.reduce((sum, c) => sum + c.span, 0);
+  const n = Math.max(...rows.map(r => r.cells.reduce((sum, c) => sum + c.span, 0)));
   const widths = Array(n).fill(undefined);
   const spans = [];
   for (const row of rows) {

@@ -693,7 +693,7 @@ fn table_plan_grid_and_nested_paths() {
     let cell = &mut table["rows"][0]["cells"][0];
     cell["span"] = json!(0);
     refused(&with_blocks(json!([table])), "ValueOutOfRange", "/sections/0/blocks/0/rows/0/cells/0/span");
-    table["rows"][0]["cells"][0]["span"] = json!(1);
+    table["rows"][0]["cells"][0]["span"] = json!(3);
     refused(&with_blocks(json!([table])), "InconsistentGrid", "/sections/0/blocks/0");
     table["rows"][0]["cells"][0]["span"] = json!(2);
     table["rows"][0]["cells"][0]["blocks"][0]["inlines"][0]["rPr"]["color"] = json!("xyz");

@@ -954,10 +954,24 @@ fn decorated_table_empty_groups_are_omitted() {
 }
 
 #[test]
+fn ragged_rows_are_written_as_given_and_wider_rows_refused() {
+    let place = Place::After(ParaRef::new(MAIN, 0));
+    let mut spec = rectangle(2, 3);
+    spec.rows[1].cells.truncate(1);
+    let mut d = open("<w:p/>");
+    d.insert_table(place, &spec).unwrap();
+    let body = body_of(&d);
+    assert_eq!(body.matches("<w:gridCol").count(), 3);
+    assert_eq!(body.matches("<w:tc>").count(), 4, "row 1 is written short, not padded: {body}");
+    spec.rows[1].cells = vec![CellSpec::default(); 4];
+    assert_matches!(refused(&mut open("<w:p/>"), |d| d.insert_table(place, &spec)), Error::InconsistentGrid);
+}
+
+#[test]
 fn decorated_table_atomic_refusals() {
     let place = Place::Before(ParaRef::new(MAIN, 0));
     let mut spec = decorated_table();
-    spec.column_widths.push(100);
+    spec.column_widths.pop();
     assert_matches!(refused(&mut open("<w:p/>"), |d| d.insert_table(place, &spec)), Error::InconsistentGrid);
     let body = (0..83).fold("<w:p/>".to_owned(), |inner, _| {
         table(&[100], &[format!("<w:tr><w:tc>{inner}</w:tc></w:tr>")])
