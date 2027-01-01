@@ -88,8 +88,8 @@ export const userCell = new WeakMap();
 
 export const copiesTables = blocks => blocks.some(b => b.kind === 'table' && hasList(b));
 
-// `sections` is one list of blocks per section; a reference names one list across all of them.
-export function resolveLists(input, sections, formats) {
+// `sections` is one list of blocks per section (then per note, named by `prefixes`); a reference names one list across all of them.
+export function resolveLists(input, sections, formats, prefixes = []) {
   const blocks = sections.flat();
   const api = 'Document';
   const abstractNums = [], nums = [], definitions = new Map();
@@ -151,6 +151,6 @@ export function resolveLists(input, sections, formats) {
     return { ...paragraph, pPr: { ...paragraph.pPr, numbering } };
   });
   // Assign by index: spreading every block into splice overflows the stack on huge bodies.
-  sections.forEach((list, s) => { for (const [i, b] of visit(list, 'sections[' + s + '].children').entries()) list[i] = b; });
+  sections.forEach((list, s) => { for (const [i, b] of visit(list, prefixes[s] ?? 'sections[' + s + '].children').entries()) list[i] = b; });
   return abstractNums.length ? { abstractNums, nums } : {};
 }

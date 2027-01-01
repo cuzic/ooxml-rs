@@ -1,6 +1,6 @@
 // Type test, checked by tsc under nodenext and bundler (ci-node.sh). Runs nothing.
 import {
-  Table, TableCell, TableRow, WidthType, Document, DocxJSCompatError, Packer, Paragraph, TextRun, Tab, PageBreak, type BuildError,
+  Table, TableCell, TableRow, WidthType, Document, DocxJSCompatError, Packer, Paragraph, TextRun, Tab, PageBreak, FootnoteReferenceRun, EndnoteReferenceRun, type BuildError,
 } from "@ooxml-rs/docx/docxjs";
 
 const para = new Paragraph({ children: [new TextRun({ text: "x", bold: true }), new PageBreak()] });
@@ -45,3 +45,9 @@ import { NumberFormat } from "@ooxml-rs/docx/docxjs";
 void NumberFormat.UPPER_ROMAN;
 // @ts-expect-error no such key
 void NumberFormat.UPPER_ROMANN;
+
+void new Document({
+  sections: [{ children: [new Paragraph({ children: [new FootnoteReferenceRun(1), new EndnoteReferenceRun(1)] })] }],
+  footnotes: { 1: { children: [new Paragraph("note")] } },
+  endnotes: { 1: { children: [new Paragraph("end")] } },
+});

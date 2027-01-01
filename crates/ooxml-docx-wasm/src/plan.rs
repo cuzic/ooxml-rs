@@ -216,7 +216,29 @@ pub struct Plan {
     #[serde(default)]
     pub nums: Vec<Num>,
     pub styles: Option<Styles>,
+    /// Notes by key (ADR-0038 §1); a body reference names one by `key`.
+    #[serde(default)]
+    pub footnotes: Vec<Note>,
+    #[serde(default)]
+    pub endnotes: Vec<Note>,
     pub sections: Vec<Section>,
+}
+
+/// A note's content: paragraphs (and their hyperlinks, fields, bookmarks and lists), no tables or TOC.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Note {
+    pub key: String,
+    pub blocks: Vec<Block>,
+}
+
+/// A reference to a note of the same kind.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct NoteRef {
+    pub key: String,
 }
 
 /// Total media bytes one plan may carry.
@@ -761,6 +783,8 @@ pub enum Inline {
     Bookmark(Bookmark),
     Field(Box<Field>),
     Image(Image),
+    FootnoteRef(NoteRef),
+    EndnoteRef(NoteRef),
 }
 
 /// Exactly one of `url` (external) and `anchor` (a bookmark). One run only in this unit:
@@ -829,7 +853,7 @@ impl<'de> Deserialize<'de> for Block {
 
 impl<'de> Deserialize<'de> for Inline {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let (kind, value) = tagged(Value::deserialize(d)?, &["run", "break", "tab", "hyperlink", "bookmark", "field", "image"])?;
+        let (kind, value) = tagged(Value::deserialize(d)?, &["run", "break", "tab", "hyperlink", "bookmark", "field", "image", "footnoteRef", "endnoteRef"])?;
         match kind.as_str() {
             "run" => decode(value).map(|r| Inline::Run(Box::new(r))),
             "break" => decode(value).map(Inline::Break),
@@ -837,6 +861,8 @@ impl<'de> Deserialize<'de> for Inline {
             "bookmark" => decode(value).map(Inline::Bookmark),
             "field" => decode(value).map(Inline::Field),
             "image" => decode(value).map(Inline::Image),
+            "footnoteRef" => decode(value).map(Inline::FootnoteRef),
+            "endnoteRef" => decode(value).map(Inline::EndnoteRef),
             _ => decode(value).map(Inline::Tab),
         }
     }
@@ -856,7 +882,7 @@ mod schema_of_tagged {
     #[derive(JsonSchema)]
     #[serde(tag = "kind", rename_all = "camelCase")]
     #[allow(dead_code)]
-    enum InlineSchema { Run(Box<Run>), Break(Break), Tab(Tab), Hyperlink(Hyperlink), Bookmark(Bookmark), Field(Box<Field>), Image(Image) }
+    enum InlineSchema { Run(Box<Run>), Break(Break), Tab(Tab), Hyperlink(Hyperlink), Bookmark(Bookmark), Field(Box<Field>), Image(Image), FootnoteRef(NoteRef), EndnoteRef(NoteRef) }
 
     impl JsonSchema for Block {
         fn schema_name() -> Cow<'static, str> { "Block".into() }
@@ -943,10 +969,8 @@ fn pointer(path: &str, key: &str) -> String {
 
 /// Fields and kinds the ADR §1 sketch has that a later unit adds (spec: refused
 /// with `UnsupportedInUnit` until then). Any other unknown field or kind is refused the same way.
-const LATER_FIELDS: &[&str] = &[
-    "footnotes", "border",
-];
-const LATER_KINDS: &[&str] = &["footnoteRef"];
+const LATER_FIELDS: &[&str] = &["border"];
+const LATER_KINDS: &[&str] = &[];
 
 /// Fields whose value must be a JSON string. Derived enum decoders would also
 /// take `{"left": null}`.
@@ -956,7 +980,7 @@ const STRING_FIELDS: &[&str] = &[
 /// The only arrays of the wire format; derived struct decoders would otherwise take positional ones.
 const ARRAY_FIELDS: &[&str] = &[
     "abstractNums", "nums", "levels", "startOverrides", "sections", "blocks", "inlines", "tabs", "add", "replace", "remove",
-    "cachedEntries", "stylesWithLevels", "rows", "cells", "columnWidths", "media", "children",
+    "cachedEntries", "stylesWithLevels", "rows", "cells", "columnWidths", "media", "children", "footnotes", "endnotes",
 ];
 
 /// Later-unit fields and kinds anywhere in the plan, before any shape check
@@ -1256,6 +1280,8 @@ pub enum Item {
     Close,
     /// An image at the end of the paragraph so far; `path` is the inline's.
     Image { path: String, image: Image },
+    /// A note reference at the end of the paragraph so far; the note is the plan's `key` of that kind.
+    NoteRef { path: String, endnote: bool, key: String },
 }
 
 fn plain_run(inline: &Inline, at: &str) -> Result<docx::NewRun> {
@@ -1305,6 +1331,9 @@ fn flatten(inlines: &[Inline], path: &str, names: &mut std::collections::HashSet
                 out.push(Item::Close);
             }
             Inline::Image(image) => out.push(Item::Image { path: at, image: image.clone() }),
+            Inline::FootnoteRef(r) | Inline::EndnoteRef(r) => {
+                out.push(Item::NoteRef { path: at, endnote: matches!(inline, Inline::EndnoteRef(_)), key: r.key.clone() });
+            }
             Inline::Field(f) => {
                 if let "page" | "numPages" | "sectionPages" = f.field.as_str() {
                     if f.bookmark.is_some() || f.hyperlink.is_some() || f.identifier.is_some() {
