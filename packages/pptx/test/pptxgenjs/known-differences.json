@@ -1,9 +1,9 @@
 {
-  "about": "ADR-0037 § Conformance \"Semantic comparison\": fields excluded from the comparison of the two dumps, each with its reason and the PptxGenJS 4.0.1 source it comes from (tag v4.0.1, commit 3c9ec1b6). A new entry needs review like code and an owner decision (ADR-0037 note of 2026-12-28). `path` uses the dump's keys with `*` for list positions; a list of paths applies one decision to each. Rules: `ignore` skips the field; `equivalent` accepts the upstream value `upstream` against our `ours` (equal as JSON, so an object value must match as a whole); `ignore-when-upstream-matches` skips the field when the upstream value matches `pattern`; `ignore-when-svg` skips the field of a picture that carries an svgBlip on both sides; `run-format-in-list-style` accepts upstream's level-1 `defRPr` of a slide number's list style when ours has no list style and every field in `fields` of the defRPr equals the same field of ours' field runs (the defRPr values are compared as the field runs' own); `empty-text-body` drops ours' text body from a shape (or a table cell covered by a merge on both sides) for which upstream writes none, when ours' body is `bodyPr` as listed (its `other` lists every bodyPr attribute and child dump.py does not read otherwise), no list style and one paragraph without runs or other fields; `not-dumped` documents a difference outside what dump.py reads. A rule with `when` applies only to a shape whose listed fields hold the listed values on both sides.",
+  "about": "ADR-0037 § Conformance \"Semantic comparison\": fields excluded from the comparison of the two dumps, each with its reason and the PptxGenJS 4.0.1 source it comes from (tag v4.0.1, commit 3c9ec1b6). A new entry needs review like code and an owner decision (ADR-0037 note of 2026-12-28). `path` uses the dump's keys with `*` for list positions; a list of paths applies one decision to each. Rules: `ignore` skips the field; `equivalent` accepts the upstream value `upstream` against our `ours` (equal as JSON, so an object value must match as a whole); `ignore-when-upstream-matches` skips the field when the upstream value matches `pattern`; `ignore-when-svg` skips the field of a picture that carries an svgBlip on both sides; `run-format-in-list-style` accepts upstream's level-1 `defRPr` of a slide number's list style when ours has no list style and every field in `fields` of the defRPr equals the same field of ours' field runs (the defRPr values are compared as the field runs' own); `empty-text-body` drops ours' text body from a shape (or a table cell covered by a merge on both sides) for which upstream writes none, when ours' body is `bodyPr` as listed (its `other` lists every bodyPr attribute and child dump.py does not read otherwise), no list style and one paragraph without runs or other fields; `merge-equal-runs` joins adjacent runs whose fields other than `text` are equal, on both sides, before the runs are compared; `not-dumped` documents a difference outside what dump.py reads. A rule with `when` applies only to a shape whose listed fields hold the listed values on both sides.",
   "entries": [
     {
       "id": "link-empty-tooltip",
-      "path": ["slides.*.shapes.*.link.tooltip", "slides.*.shapes.*.paragraphs.*.runs.*.link.tooltip"],
+      "path": ["slides.*.shapes.*.link.tooltip", "slides.*.shapes.*.paragraphs.*.runs.*.link.tooltip", "slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.link.tooltip"],
       "rule": "equivalent",
       "upstream": "",
       "ours": null,
@@ -12,7 +12,7 @@
     },
     {
       "id": "run-link-empty-action",
-      "path": "slides.*.shapes.*.paragraphs.*.runs.*.link.action",
+      "path": ["slides.*.shapes.*.paragraphs.*.runs.*.link.action", "slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs.*.link.action"],
       "rule": "equivalent",
       "upstream": "",
       "ours": null,
@@ -192,6 +192,30 @@
       "when": {"style": false, "placeholder": null},
       "reason": "addShape with a line: upstream defaults `dashType` to 'solid' and writes `<a:prstDash val=\"solid\"/>`; ours writes no prstDash for a solid line. Only for a shape that is not a placeholder and has no p:style on either side (`when`): nothing then supplies another dash, so a line without a dash is solid. Another dash upstream, any dash written by ours, a p:style or a placeholder still fails.",
       "source": ["src/gen-objects.ts:688", "src/gen-xml.ts:511"]
+    },
+    {
+      "id": "placeholder-layout-name",
+      "path": "slides.*.shapes.*.placeholder.layoutName",
+      "rule": "ignore-when-upstream-matches",
+      "pattern": "^Text \\d+$",
+      "reason": "A defineSlideMaster placeholder's shape in the layout: upstream names it by the default `Text N` (the placeholder `name` becomes an internal key), ours by the placeholder `name`, which ours' selectors use. Names are not drawn; a layout name that is not upstream's default is still compared (ADR-0037 M2 setup unit).",
+      "source": ["src/gen-objects.ts:76-83", "src/gen-objects.ts:1029-1032"]
+    },
+    {
+      "id": "placeholder-obj-type",
+      "path": "slides.*.shapes.*.placeholder.type",
+      "rule": "equivalent",
+      "upstream": 7,
+      "ours": 2,
+      "reason": "A defineSlideMaster placeholder without `type`: upstream writes p:ph without a type (OBJECT, 7), ours `body` (BODY, 2; ooxml-pptx's PlaceholderKind has no object kind, accepted in ADR-0037 M2 unit 2). Slide show, print and thumbnails draw the same: both take the master's body text style, and the filled slot restates its xfrm, geometry, fill, line, bodyPr and run format (src/gen-objects.ts:1021-1026). Only PowerPoint's editing view differs: an empty `obj` slot shows the content-insert icons and also takes a table, chart or picture, a `body` slot takes text only. Any other pair of types still fails.",
+      "source": ["src/gen-xml.ts:1359-1366"]
+    },
+    {
+      "id": "table-cell-word-runs",
+      "path": "slides.*.shapes.*.rows.*.cells.*.paragraphs.*.runs",
+      "rule": "merge-equal-runs",
+      "reason": "autoPage rebuilds a cell's text as one run per word (`word ` plus the next), ours keeps the normalized run. Adjacent runs of a table cell paragraph whose fields other than `text` are all equal are joined on both sides before comparing: a run boundary between equal formats is not drawn. Different text (leading or doubled spaces included) or a different field still fails.",
+      "source": ["src/gen-tables.ts:117-128", "src/gen-tables.ts:466-477"]
     },
     {
       "id": "body-rtl-col",

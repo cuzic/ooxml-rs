@@ -592,11 +592,11 @@ function storedWidth(stored, ncols, slideWidth) {
 // (src/gen-xml.ts:195). Any length mismatch other than a one-item array
 // warns and drops colW upstream (:895-898), which M1 refuses instead
 // (known difference).
-function tableGrid(opts, ncols, slideWidth) {
-  // src/core-enums.ts:30, src/gen-objects.ts:859,903,909. Without
-  // colW, subtract two half-inch slide margins before flooring.
+function tableGrid(opts, ncols, slideWidth, margin = DEF_SLIDE_MARGIN) {
+  // src/core-enums.ts:30, src/gen-objects.ts:859-864,903,909. Without
+  // colW, subtract the layout's right and left margins before flooring.
   if (!Object.hasOwn(opts, 'colW')) {
-    const w = opts.w === undefined ? Math.floor(slideWidth / 914400 - 1) : coordinate(opts.w, slideWidth, tableApi, 'w');
+    const w = opts.w === undefined ? Math.floor(slideWidth / 914400 - margin[1] - margin[3]) : coordinate(opts.w, slideWidth, tableApi, 'w');
     return storedWidth(w, ncols, slideWidth);
   }
   const { colW } = opts;
@@ -845,7 +845,7 @@ export function tableObject(rows, input, size, trace) {
       for (const { runs } of paragraphs) for (const run of runs) run.color ??= { rgb: '000000' };
     }
   }
-  const { frameCx: cx = Math.round(0.75 * size.cx), grid } = tableGrid(o, until.length, size.cx);
+  const { frameCx: cx = Math.round(0.75 * size.cx), grid } = tableGrid(o, until.length, size.cx, size.margin);
   check(cx >= grid.length, tableApi, 'w', cx);
   // src/gen-objects.ts:828,910; src/gen-xml.ts:139,259-268.
   const h = o.h === undefined ? undefined : storedCoordinate(o.h, size.cy, 'h');
@@ -1132,12 +1132,24 @@ function textBorder(value) {
 
 // `slideInk` is the slide's `color` (src/gen-objects.ts:1013), for text that sets none.
 export function textObject(text, input, size, index, layout, slideInk) {
-  const o = options(api, input);
+  let o = options(api, input);
   if (o.border !== undefined) textBorder(o.border);
   let object, inherit = false, target;
   if (o.placeholder !== undefined) {
     target = placeholderOf(o.placeholder, layout);
     check(!layout.used.has(target.index), api, 'placeholder', o.placeholder);
+    // src/gen-objects.ts:1021-1026 (A.3): text in a defineSlideMaster placeholder takes over the
+    // placeholder's options, which win over its own. Those options hold the slot's style keys and
+    // what cleanOpts put there at definition (:1017-1019,1032,1061-1063): `bullet: false`,
+    // `objectName: 'Text N'`, `line: {}`, `lineSpacing`/`lineSpacingMultiple: null`. Upstream
+    // drops the caller's value of each of them silently (§5: refused; `line` is refused below).
+    if (layout.defined) {
+      const { style } = layout.placeholders[target.index];
+      for (const key of ['bullet', 'lineSpacing', 'lineSpacingMultiple', 'objectName', ...Object.keys(style)]) {
+        if (o[key] !== undefined) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, key, o[key]);
+      }
+      o = { ...o, ...style };
+    }
     // The layout supplies geometry and style; overriding them is not in the contract.
     for (const key of ['x', 'y', 'w', 'h', 'fill', 'line', 'shape', 'rectRadius', 'rotate', 'flipH', 'flipV', 'shadow', 'hyperlink', 'isTextBox']) {
       if (o[key] !== undefined) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, key, o[key]);
@@ -1145,6 +1157,14 @@ export function textObject(text, input, size, index, layout, slideInk) {
     if (o.objectName !== undefined) check(typeof o.objectName === 'string', api, 'objectName', o.objectName);
     inherit = true;
     object = { kind: 'shape', name: o.objectName || undefined, placeholder: target.selector, body: body(o, true), paragraphs: [] };
+    if (layout.defined) {
+      // Upstream writes this text as an ordinary shape at the placeholder's position
+      // (src/gen-objects.ts:1021-1026, src/gen-xml.ts:390-500): prstGeom rect, noFill,
+      // a bare a:ln and wrap="square"; the anchor only from valign (:1069).
+      const { geometry, fill, line } = frame(api, 'rect', {}, size, index);
+      Object.assign(object, { rect: { ...layout.placeholders[target.index].rect }, geometry, fill, line });
+      object.body.wrap ??= 'square';
+    }
   } else {
     const { shape = 'rect' } = o;
     object = frame(api, shape, o, size, index);
@@ -1242,15 +1262,31 @@ export function textObject(text, input, size, index, layout, slideInk) {
 }
 
 
+// src/core-enums.ts:30 (TRBL inches): a layout's margin unless defineSlideMaster sets one.
+export const DEF_SLIDE_MARGIN = Object.freeze([0.5, 0.5, 0.5, 0.5]);
+
 // PptxGenJS v4.0.1 src/pptxgen.ts:742-772 captures the size and copies
 // options now. Keep the draft private until every object has normalized.
 export function masterDefinition(input, size, taken) {
   const api = 'pres.defineSlideMaster';
-  const { title, objects = [], background, slideNumber } = options(api, input, api);
+  let { title, objects = [], background, slideNumber, margin = DEF_SLIDE_MARGIN } = options(api, input, api);
   if (!Reflect.ownKeys(input).length) throw new PptxGenJSCompatError('UNSUPPORTED_API', api);
   check(typeof title === 'string' && title.length && !taken(title), api, 'title', title);
   check(Array.isArray(objects), api, 'objects', objects);
-  const fixed = [], placeholders = [];
+  // src/pptxgen.ts:748 `_margin: props.margin || DEF_SLIDE_MARGIN_IN` (TRBL inches), read by
+  // addTable's default width and autoPage (src/gen-objects.ts:859-864,903,966; src/gen-tables.ts:243-246).
+  // A scalar is all four sides. Upstream turns a falsy margin into the default silently (§5: refused).
+  const margins = Array.isArray(margin) ? margin : [margin, margin, margin, margin];
+  check(margins.length === 4 && margins.every(m => typeof m === 'number' && Number.isFinite(m) && m >= 0 && m <= 56)
+    && (Array.isArray(margin) || margin > 0), api, 'margin', margin);
+  // src/gen-objects.ts:1154: the deprecated `background.fill` (before v3.5.0) becomes `color`,
+  // replacing one given with it (refused together, §5).
+  if (background && typeof background === 'object' && Object.hasOwn(background, 'fill')) {
+    const { fill, ...rest } = background;
+    check(rest.color === undefined, api, 'background.color', rest.color);
+    background = { ...rest, color: fill };
+  }
+  const fixed = [], placeholders = [], placeholderStyles = [];
   let images = 0;
   // src/gen-objects.ts:66-84 dispatches by object key and remaps name/type.
   for (const [i, item] of objects.entries()) {
@@ -1262,12 +1298,21 @@ export function masterDefinition(input, size, taken) {
       const { text = '', options: opts = {} } = options(api, value, 'pres.defineSlideMaster.text');
       check(typeof text === 'string', api, 'text', text);
       if (key === 'placeholder') {
-        const { name, type = 'body', ...position } = options(api, opts, 'pres.defineSlideMaster.placeholder');
+        const { name, type = 'body', align, valign, margin: inset, color: ink, fontSize: sz, fontFace, ...position } =
+          options(api, opts, 'pres.defineSlideMaster.placeholder');
         check(typeof name === 'string' && name.length && !placeholders.some(p => p.name === name), api, 'name', name);
         check(['body', 'title', 'pic', 'chart', 'tbl', 'media'].includes(type)
           && !(type === 'title' && placeholders.some(p => p.kind === type)), api, 'type', type);
-        const { rect } = textObject('', position, size, i);
-        placeholders.push({ name, kind: type, rect, prompt: text || null });
+        const style = Object.fromEntries(Object.entries({ align, valign, margin: inset, color: ink, fontSize: sz, fontFace })
+          .filter(([, v]) => v !== undefined));
+        // Validates the style as addText does. The layout itself takes only the prompt's
+        // paragraph and run format: upstream writes a placeholder's bodyPr without its
+        // valign or margin (src/gen-xml.ts:1076,1122-1125), and the format also as the
+        // lstStyle level 1 (:1174), which ours does not write (known difference).
+        const { rect, paragraphs } = textObject(text, { ...position, ...style }, size, i);
+        const styled = [align, ink, sz, fontFace].some(v => v !== undefined);
+        placeholders.push({ name, kind: type, rect, prompt: text || null, ...styled && { paragraphs } });
+        placeholderStyles.push(style);
         continue;
       }
       if (opts?.placeholder !== undefined) throw new PptxGenJSCompatError('UNSUPPORTED_OPTION', api, 'placeholder', opts.placeholder);
@@ -1279,7 +1324,7 @@ export function masterDefinition(input, size, taken) {
   }
   // src/pptxgen.ts:756-769, src/gen-objects.ts:102-103
   const number = slideNumber === undefined ? null : slideNumberProp(slideNumber, size);
-  return { numberSrc: number?.src ?? null, plan: { name: title, objects: fixed, placeholders,
+  return { numberSrc: number?.src ?? null, margin: margins, placeholderStyles, plan: { name: title, objects: fixed, placeholders,
     background: background === undefined ? null : backgroundProp(background).plan,
     slideNumber: number?.plan ?? null } };
 }

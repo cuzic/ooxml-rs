@@ -2066,3 +2066,81 @@ PR #975 round 1 m4. Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1).
 - **Result** (harness): M1 demo slides 10 of 10; compared M1 cases 343 of 354 (the 11 upstream defects of
   "M1 の生成ケース"); expected refusals 489 of 489. `demo_shape` 1 and 2 are now refused on other options
   (`line.type`, `points`).
+
+### M2 setup unit（`createMasterSlides` を通す）(2027-01-01)
+
+§ Conformance "Running a demo" runs the full upstream setup for `demo_master`, `demo_table` and later
+modules. Before this unit `defineSlideMaster` in `demos/modules/masters.mjs` was refused, so every slide of
+those modules failed as "setup refused". Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1).
+
+- **Scope.** The § Milestones M2 row lists `defineSlideMaster` without restricting its options, and none
+  of the causes below is in the "Refused in M1/M2" list (§ Milestones). M2 unit 2's "Layout links and
+  placeholder styling are outside this subset" limited that unit, not M2. So all three causes are
+  implemented here; layout links stay refused.
+- **`margin`** (`MASTER_PLAIN`, `MASTER_AUTO_PAGE_TABLE_PLACEHOLDER`, `MASTER_SLIDE`, `MARGIN_SLIDE`,
+  `MARGIN_SLIDE_STARTY15`). Upstream keeps `props.margin || DEF_SLIDE_MARGIN_IN` (`[0.5, 0.5, 0.5, 0.5]`,
+  top/right/bottom/left inches; `src/pptxgen.ts:748`, `src/core-enums.ts:30`) on the layout. A slide on the
+  layout uses it for `addTable`'s default width `floor(slideW - m[1] - m[3])` (`src/gen-objects.ts:859-864,
+  903`) and for `autoPage`: the first page's capacity ends at the bottom margin, later pages start at the
+  top margin (`src/gen-tables.ts:189-214, 243-246`, `src/gen-objects.ts:966-970`). Ours does the same in JS.
+  A number is all four sides. Refused (`INVALID_VALUE` at `margin`, nothing recorded): anything but a
+  finite number or an array of four, a side outside 0–56, and the number `0` (upstream silently replaces a
+  falsy margin with the default; an explicit `[0, 0, 0, 0]` is accepted).
+- **`background.fill`** (`MASTER_PLAIN`, `MASTER_AUTO_PAGE_TABLE_PLACEHOLDER`). Upstream turns the
+  deprecated `fill` into `color` (`src/gen-objects.ts:1154`). Ours does the same; `fill` and `color`
+  together are `INVALID_VALUE` at `background.color` (upstream lets `fill` win silently).
+- **Placeholder style** `align`, `valign`, `margin`, `color`, `fontSize`, `fontFace` (the footer of
+  `MASTER_AUTO_PAGE_TABLE_PLACEHOLDER`, the header and body of `MASTER_SLIDE`, `THANKS_PLACEHOLDER`). They
+  are validated as `addText` options. Upstream writes the layout placeholder as a text shape whose
+  `bodyPr` ignores `valign` and `margin` (`src/gen-xml.ts:1076, 1122-1125`), with the prompt's paragraph
+  and run format and the same format as the level-1 list style (`:1174`). Ours writes the prompt with its
+  format (plan layout placeholder `paragraphs`, below) and no list style: layout placeholders are not
+  dumped, and the slide text carries its own format. Text added to such a slot takes the slot's options
+  (`src/gen-objects.ts:1021-1026`, "A.3"). Those options also hold what `cleanOpts` set at definition:
+  `bullet: false`, `objectName: 'Text N'`, `line: {}`, `lineSpacing` and `lineSpacingMultiple` `null`
+  (`:1017-1019, 1032, 1061-1063`). Upstream therefore drops the call's own value of each of them and of
+  every style key the slot sets; ours refuses such a call (`UNSUPPORTED_OPTION` at the key, nothing
+  recorded, §5; `line` and the position were already refused). Run options are not merged, so a run's
+  own `bullet` and spacing still apply (PR #988 round 1 M1). The text is written as a full
+  shape: the slot's rectangle, `rect` geometry, no fill, a bare line and `wrap="square"` (upstream writes
+  the placeholder like an `addText` shape, `src/gen-xml.ts:390-500`). Slots the slide leaves empty get an
+  empty text shape at write time (`src/pptxgen.ts:495-498`, `src/gen-objects.ts:1121-1133`), without
+  changing the slide object.
+- **Plan and Rust** (`ooxml-pptx-wasm` only; `ooxml-pptx`'s public API is unchanged). A layout placeholder
+  may carry `paragraphs` (plan v1, optional): the prompt is then added empty (keeping `hasCustomPrompt`) and
+  replaced by the paragraphs. Their runs take no `link` (`InvalidPlan` at `…/runs/N/link`; nothing resolves
+  a layout link) and are validated as slide paragraphs (`ValueOutOfRange` etc.). A slide object with
+  `placeholder` may now carry `rect`, `geometry` (without `adj`: `UnsupportedInUnit` at `…/geometry/adj`),
+  `fill` and `line`, applied to the cloned placeholder; `textBox`, `rot`, flips and `shadow` stay
+  `UnsupportedInUnit`. Every refusal returns no bytes.
+- **autoPage, found on the `demo_table` slides** (owner rule of "ハーネスの差の仕分け"; both change
+  what is shown, so ours is fixed):
+  - New pages' section. Upstream's `addNewSlide` puts a new slide in the last section when the deck's
+    last slide is in it (`src/pptxgen.ts:387-396`). Ours now does so, and otherwise keeps addSlide's
+    Default-N rule. This replaces the section sentence of "M2 unit 3 follow-up" for autoPage pages only;
+    `addSlide({ sectionTitle })` for an earlier section stays `SECTION_ORDER`.
+  - Cell text. Upstream rebuilds a cell's text word by word (`src/gen-tables.ts:117-128`) after trimming
+    a string cell's whole text (`:60`, then split at line breaks, `:81-82`) and each run without a line
+    break (`:92`); a blank string stays (`:56-58`). With `autoPage`, ours trims the same way before the one
+    normalization (PR #988 round 1 M2): `'  x\ny  '` is `x` / `y`, runs `'Acc '` and `' Col'` are `Acc`
+    and `Col`. This replaces "Text keeps its normalized spaces" of M2 unit 3; a run with a line break
+    keeps its spaces, as upstream.
+- **Known differences** (`known-differences.json`; another value still fails; harness tests show it):
+
+  | Id | Fields | Upstream | Ours | Why the drawing is the same | Source |
+  |---|---|---|---|---|---|
+  | `placeholder-layout-name` | slide placeholder's `layoutName` | `Text N` | the slot's name | The layout shape's name is not drawn; the slot is matched by idx. Another upstream name still fails. | `src/gen-objects.ts:76-83, 1029-1032` |
+  | `placeholder-obj-type` | slide placeholder `type` | 7 (no `type`, OBJECT) | 2 (BODY) | M2 unit 2's known difference, now in the harness: `PlaceholderKind` has no object kind. Slide show, print and thumbnails are the same (the filled slot restates its geometry, body and run format). Only PowerPoint's editing view differs: an empty `obj` slot shows the content-insert icons and also takes a table, chart or picture; `body` takes text only. | `src/gen-xml.ts:1359-1366` |
+  | `table-cell-word-runs` | table cell runs | one run per word | the normalized runs | Rule `merge-equal-runs`: adjacent runs whose other fields are equal are joined on both sides before comparing, so the text and every format field are still compared. | `src/gen-tables.ts:117-128, 466-477` |
+
+  `link-empty-tooltip` and `run-link-empty-action` now also cover runs in table cells (same values).
+- **Left failing.** `demo_master` 3 (run `valign`), 4 (`addImage` placeholder) and 5 (`addChart`, M3) are
+  refused at the slide, not in setup. `demo_table` 8.x, 11.x, 12.x, 16.x, 17.x (`addTable` `verbose`) and
+  13.x (cell `colW`) likewise. `demo_table` 4: the demo changes a shared option object's `y` after
+  `addText`, and upstream keeps options by reference, so all its labels end at the last `y`; ours records
+  the value at the call. `demo_table` 9, 9.1, 9.2: the filled footer placeholder comes first in ours (the
+  slide's placeholders are cloned from the layout at `addSlide`) and in call order upstream; `ooxml-pptx`
+  has no API to reorder shapes. Their slide-number text also differs (13 against 10): ours has fewer
+  slides before them because 8.x is refused.
+- **Result** (2027-01-01): `demo_master` 3 of 6, `demo_table` 16 of 39; M1 10 of 10, all slides 29 of
+  81; M1 cases compared 343 of 354, expected refusals 489 of 489 (with `fill.type` above merged).
