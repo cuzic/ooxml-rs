@@ -12,7 +12,8 @@ import { IMG_BROKEN } from '../src/pptxgenjs/img-broken.mjs';
 // plan.rs v1. Every object key is checked on the JSON actually crossing the boundary.
 const color = { rgb: true, scheme: true, alpha: true };
 const link = { url: true, slide: true, tooltip: true };
-const run = { text: true, sz: true, b: true, i: true, u: true, font: true, color, link };
+const run = { text: true, sz: true, b: true, i: true, u: true, font: true, color, link,
+  strike: true, baseline: true, spc: true, kern: true, highlight: color, uFill: color, breakBefore: true };
 const borderLine = { w: true, solid: color, dash: true };
 const tableCell = {
   anchor: true, fill: color, colspan: true, rowspan: true,
@@ -303,7 +304,7 @@ test('reject unknown options and invalid values atomically', async () => {
   const before = await plan();
   assert.throws(() => pres.addSlide({ masterName: 'A' }), refusal('UNSUPPORTED_OPTION', 'pres.addSlide', 'masterName'));
   assert.throws(() => pres.addSlide({ sectionTitle: 'A' }), refusal('NOT_FOUND', 'pres.addSlide', 'sectionTitle'));
-  for (const key of ['lang', 'strike', 'isTextBox', 'constructor']) {
+  for (const key of ['lang', 'baseline', 'isTextBox', 'constructor']) {
     assert.throws(() => slide.addText('bad', { [key]: false }), refusal('UNSUPPORTED_OPTION', 'slide.addText', key));
   }
   for (const key of ['glow']) {
@@ -1400,7 +1401,7 @@ test('unsupported bullet keys and contradictory combinations are refused', async
   const { pres, plan } = fixture();
   const slide = pres.addSlide().addText('kept');
   const before = await plan();
-  for (const key of ['numberType', 'numberStartAt', 'marginPt']) {
+  for (const key of ['numberType', 'marginPt']) {
     assert.throws(() => slide.addText('bad', { bullet: { [key]: 1 } }),
       refusal('UNSUPPORTED_OPTION', 'slide.addText', 'bullet.' + key));
   }
@@ -1410,6 +1411,7 @@ test('unsupported bullet keys and contradictory combinations are refused', async
     [{ characterCode: '2022', code: '2022' }, 'bullet.code'],
     [{ style: 'arabicPeriod' }, 'bullet.style'],
     [{ startAt: 2 }, 'bullet.startAt'],
+    [{ numberStartAt: 2 }, 'bullet.numberStartAt'],
     ['yes', 'bullet'],
     [0, 'bullet'],
     [null, 'bullet'],
@@ -2940,4 +2942,158 @@ test('autoPage counts the cell link of a padded cell as a link on its page', asy
     [[['L', undefined]], [['a', undefined], ['b', undefined], ['c', undefined]]],
     [[], [['d', undefined], ['e', undefined]]],
   ]);
+});
+
+// ADR-0037 M1 additional unit A. src/gen-xml.ts:969 (strike), :978-984 (baseline),
+// :985 (spc/kern), :988,993 (highlight), :970-971,994 (underline style and uFill).
+test('run character options follow the upstream run properties', async () => {
+  const runs = async (items, opts = {}) => (await text(opts, items)).paragraphs.flatMap(p => p.runs);
+  const [a, b, c, d, e] = await runs([
+    { text: 'a', options: { strike: true, subscript: true, superscript: true, charSpacing: 16, color: '112233', highlight: '#ffff00' } },
+    { text: 'b', options: { strike: 'dblStrike', superscript: true, charSpacing: -0.5, underline: { style: 'wavy', color: 'accent4' } } },
+    { text: 'c', options: { strike: false, subscript: false, charSpacing: 0 } },
+    { text: 'd', options: { underline: true } },
+    { text: 'e', options: { underline: false } },
+  ], { strike: 'sngStrike', subscript: true, charSpacing: 2, underline: { style: 'dbl', color: 'FF0000' }, highlight: 'accent1' });
+  assert.deepEqual([a.strike, a.baseline, a.spc, a.kern, a.highlight], ['sngStrike', -40000, 1600, 0, { rgb: 'FFFF00' }]);
+  // Shape subscript merges with the run's superscript; subscript wins (src/gen-xml.ts:978-984).
+  assert.deepEqual([b.strike, b.baseline, b.spc, b.u, b.uFill], ['dblStrike', -40000, -50, 'wavy', { scheme: 'accent4' }]);
+  // Falsy run options inherit the shape's (src/gen-xml.ts:1285-1289).
+  assert.deepEqual([c.strike, c.baseline, c.spc, c.kern, c.u, c.uFill, c.highlight],
+    ['sngStrike', -40000, 200, 0, 'dbl', { rgb: 'FF0000' }, { scheme: 'accent1' }]);
+  // The underline object travels whole: a run's own `true` drops the shape's colour.
+  assert.deepEqual([d.u, d.uFill, e.u, e.uFill], ['sng', undefined, 'dbl', { rgb: 'FF0000' }]);
+  const [sup] = await runs([{ text: 's', options: { superscript: true } }]);
+  assert.equal(sup.baseline, 30000);
+  const [plain] = await runs([{ text: 'p' }]);
+  for (const key of ['strike', 'baseline', 'spc', 'kern', 'highlight', 'uFill', 'breakBefore']) {
+    assert.ok(!Object.hasOwn(plain, key), key);
+  }
+});
+
+// src/gen-xml.ts:988,993: without a colour, font or underline colour there is no a:highlight.
+test('highlight needs a colour, font or underline colour like upstream', async () => {
+  const { pres, plan } = await loaded();
+  const slide = pres.addSlide({ layoutPart: part(1) });
+  slide.addText([
+    { text: 'bare', options: { highlight: 'FFFF00' } },
+    { text: 'font', options: { highlight: 'FFFF00', fontFace: 'Arial' } },
+    { text: 'uline', options: { highlight: 'FFFF00', underline: { style: 'sng', color: '00FF00' } } },
+  ], { placeholder: { type: 'ctrTitle' } });
+  const [bare, font, uline] = (await plan()).slides[0].objects[0].paragraphs[0].runs;
+  assert.deepEqual([bare.highlight, font.highlight, uline.highlight], [undefined, { rgb: 'FFFF00' }, { rgb: 'FFFF00' }]);
+  // A non-placeholder run has the black default colour, so it keeps the highlight.
+  assert.deepEqual((await text({ highlight: 'FFFF00' })).paragraphs[0].runs[0].highlight, { rgb: 'FFFF00' });
+});
+
+test('run character option refusals record nothing', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide().addText('kept');
+  const before = await plan();
+  for (const [opts, option] of [
+    [{ strike: 'noStrike' }, 'strike'], [{ strike: 1 }, 'strike'], [{ strike: 'sng' }, 'strike'],
+    [{ subscript: 1 }, 'subscript'], [{ superscript: 'yes' }, 'superscript'],
+    [{ charSpacing: '16' }, 'charSpacing'], [{ charSpacing: NaN }, 'charSpacing'], [{ charSpacing: 4000.01 }, 'charSpacing'],
+    [{ charSpacing: -4001 }, 'charSpacing'],
+    [{ highlight: 'yellow' }, 'highlight'], [{ highlight: 0xffff00 }, 'highlight'],
+    [{ underline: { style: 'sng', color: 'red' } }, 'underline.color'],
+    [{ underline: { style: 'sng', color: 1 } }, 'underline.color'],
+  ]) {
+    assert.throws(() => slide.addText('bad', opts), refusal('INVALID_VALUE', 'slide.addText', option));
+    assert.throws(() => slide.addText([{ text: 'bad', options: opts }]),
+      refusal('INVALID_VALUE', 'slide.addText', 'text[0].options.' + option));
+  }
+  assert.throws(() => slide.addText([{ text: 'bad', options: { softBreakBefore: 'yes' } }]),
+    refusal('INVALID_VALUE', 'slide.addText', 'text[0].options.softBreakBefore'));
+  // Only runs take softBreakBefore: upstream checks it before the shape options are inherited (src/gen-xml.ts:1274-1289).
+  assert.throws(() => slide.addText('bad', { softBreakBefore: true }),
+    refusal('UNSUPPORTED_OPTION', 'slide.addText', 'softBreakBefore'));
+  assert.deepEqual(await plan(), before);
+});
+
+// src/gen-xml.ts:1274-1276: a:br before every run of a paragraph but the first, even an empty one.
+test('softBreakBefore breaks inside the paragraph', async () => {
+  const paras = (await text({}, [
+    { text: 'First line', options: { bullet: true, breakLine: true } },
+    { text: 'Second line', options: { bullet: true } },
+    { text: 'Third line', options: { softBreakBefore: true } },
+    { text: '', options: { softBreakBefore: true } },
+    { text: 'Next', options: { softBreakBefore: true, breakLine: true } },
+    { text: 'Own paragraph', options: { softBreakBefore: true } },
+    { text: 'a\nb', options: { softBreakBefore: true } },
+  ])).paragraphs;
+  assert.deepEqual(paras.map(p => p.runs.map(r => [r.text, r.breakBefore])), [
+    [['First line', undefined]],
+    [['Second line', undefined], ['Third line', true], ['', true], ['Next', true]],
+    [['Own paragraph', undefined], ['a', true]],
+    [['b', undefined]],
+  ]);
+});
+
+// src/gen-xml.ts:894 `numberStartAt || startAt || '1'`
+test('bullet numberStartAt wins over startAt', async () => {
+  const start = async bullet => (await text({ bullet })).paragraphs[0].bullet.autoNum.startAt;
+  assert.equal(await start({ type: 'number', numberStartAt: '5' }), 5);
+  assert.equal(await start({ type: 'number', numberStartAt: 7, startAt: 3 }), 7);
+  assert.equal(await start({ type: 'number', numberStartAt: 0, startAt: 3 }), 3);
+  assert.equal(await start({ type: 'number', numberStartAt: 0 }), 1);
+  for (const numberStartAt of [32768, 5.5, '', 'x', -1]) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { bullet: { type: 'number', numberStartAt, startAt: 2 } }),
+      refusal('INVALID_VALUE', 'slide.addText', 'bullet.numberStartAt'));
+  }
+});
+
+// src/gen-utils.ts:195, src/gen-xml.ts:505 (demo_text.mjs:181,297: `fill: "F2F2F2"`).
+test('a string fill is the solid colour', async () => {
+  assert.deepEqual((await text({ fill: '#f2f2f2' })).fill, { solid: { rgb: 'F2F2F2' } });
+  assert.deepEqual((await text({ fill: 'bg2' })).fill, { solid: { scheme: 'bg2' } });
+  assert.throws(() => fixture().pres.addSlide().addText('x', { fill: 'grey' }),
+    refusal('INVALID_VALUE', 'slide.addText', 'fill'));
+});
+
+// src/gen-utils.ts:87-89 (demo_text.mjs:182: `line: { color: "C7C7C7", width: "2" }`).
+test('a numeric string line width is its number', async () => {
+  assert.equal((await text({ line: { color: 'C7C7C7', width: '2' } })).line.w, 25400);
+  for (const width of ['', 'x', ' ']) {
+    assert.throws(() => fixture().pres.addSlide().addText('x', { line: { color: 'C7C7C7', width } }),
+      refusal('INVALID_VALUE', 'slide.addText', 'line.width'));
+  }
+});
+
+// Review M1 (PR #964 round 1), checked against PptxGenJS 4.0.1 output: numeric 0 on a shape is
+// the 1 pt default (`width || 1`), the string "0" is truthy and writes w="0" on shapes and text.
+test('line width zero follows upstream for numbers and strings', async () => {
+  const { pres, plan } = fixture();
+  const slide = pres.addSlide();
+  slide.addShape('rect', { line: { color: 'FF0000', width: 0 } });
+  slide.addShape('rect', { line: { color: 'FF0000', width: '0' } });
+  slide.addText('t', { line: { color: 'FF0000', width: '0' } });
+  const [num, str, txt] = (await plan()).slides[0].objects;
+  assert.deepEqual([num.line.w, str.line.w, txt.line.w], [12700, 0, 0]);
+  // Numeric 0 on text writes a width-less a:ln upstream, which plan v1 cannot carry (unit 8).
+  assert.throws(() => slide.addText('t', { line: { color: 'FF0000', width: 0 } }),
+    refusal('UNSUPPORTED_OPTION', 'slide.addText', 'line'));
+});
+
+// Review n1 (PR #964 round 1): upstream tests charSpacing before rounding (src/gen-xml.ts:985).
+test('a tiny charSpacing writes spc 0 like upstream', async () => {
+  const [run] = (await text({ charSpacing: 0.004 })).paragraphs[0].runs;
+  assert.deepEqual([run.spc, run.kern], [0, 0]);
+  const [inherited] = (await text({ charSpacing: 0.004 }, [{ text: 'x', options: { charSpacing: 0 } }])).paragraphs[0].runs;
+  assert.deepEqual([inherited.spc, inherited.kern], [0, 0]);
+});
+
+// Review m2 (PR #964 round 1): the schema takes only what Rust takes. Rust refuses
+// `breakBefore: false` (tests/runs.rs run_option_refusals); the schema must as well.
+test('the plan schema takes breakBefore true only', async () => {
+  const plan = await (async () => {
+    const { pres, plan } = fixture();
+    pres.addSlide().addText([{ text: 'a' }, { text: 'b', options: { softBreakBefore: true } }]);
+    return plan();
+  })();
+  const runs = plan.slides[0].objects[0].paragraphs[0].runs;
+  assert.equal(runs[1].breakBefore, true);
+  validatePlan(plan);
+  runs[1].breakBefore = false;
+  assert.throws(() => validatePlan(plan));
 });

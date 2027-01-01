@@ -67,6 +67,26 @@ impl<const MIN: i64, const MAX: i64> schemars::JsonSchema for Number<MIN, MAX> {
     }
 }
 
+/// JSON `true`: a flag whose only written value is on (`false` is `InvalidPlan`).
+#[derive(Clone, Copy)]
+pub struct True;
+
+impl<'de> Deserialize<'de> for True {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        if bool::deserialize(d)? { Ok(Self) } else { Err(D::Error::custom("expected true")) }
+    }
+}
+
+#[cfg(test)]
+impl schemars::JsonSchema for True {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "True".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "boolean", "const": true })
+    }
+}
+
 type Coordinate = Number<{-27_273_042_329_600}, 27_273_042_316_900>;
 type Extent = Number<0, 27_273_042_316_900>;
 type SlideSize = Number<914_400, 51_206_400>;
@@ -710,6 +730,18 @@ pub struct Run {
     pub color: Option<Color>,
     pub font: Option<String>,
     pub link: Option<Link>,
+    pub strike: Option<Token<dml::TextStrikeValues>>,
+    /// Thousandths of a percent of the font size (`a:rPr@baseline`).
+    pub baseline: Option<Number<{-400_000}, 400_000>>,
+    /// Hundredths of a point (`a:rPr@spc`).
+    pub spc: Option<Number<{-400_000}, 400_000>>,
+    pub kern: Option<Number<0, 400_000>>,
+    pub highlight: Option<Color>,
+    #[serde(rename = "uFill")]
+    pub u_fill: Option<Color>,
+    /// An `a:br` before the run. An empty unlinked run with a break writes only the break.
+    #[serde(rename = "breakBefore")]
+    pub break_before: Option<True>,
 }
 
 /// Rows contain only span origins. Covered positions are implicit.
