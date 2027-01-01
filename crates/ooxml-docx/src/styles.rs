@@ -420,15 +420,20 @@ impl Document {
         let mut defaults = styles.get_or_insert::<DocDefaults>()?;
         let mut runs = defaults.get_or_insert::<RunPropertiesDefault>()?;
         while runs.remove::<RunPropertiesBaseStyle>() {}
-        let mut rpr = runs.insert::<RunPropertiesBaseStyle>()?.cast()?;
-        for op in &run.props {
-            apply_rpr(&mut rpr, op)?;
+        // E: no empty `w:rPr`/`w:pPr` child; docx-js writes a bare `w:rPrDefault`/`w:pPrDefault`.
+        if !run.props.is_empty() {
+            let mut rpr = runs.insert::<RunPropertiesBaseStyle>()?.cast()?;
+            for op in &run.props {
+                apply_rpr(&mut rpr, op)?;
+            }
         }
         let mut paragraphs = defaults.get_or_insert::<ParagraphPropertiesDefault>()?;
         while paragraphs.remove::<ParagraphPropertiesBaseStyle>() {}
-        let mut ppr = paragraphs.insert::<ParagraphPropertiesBaseStyle>()?.cast()?;
-        for op in &paragraph.props {
-            apply_ppr(&mut ppr, op)?;
+        if !paragraph.props.is_empty() {
+            let mut ppr = paragraphs.insert::<ParagraphPropertiesBaseStyle>()?.cast()?;
+            for op in &paragraph.props {
+                apply_ppr(&mut ppr, op)?;
+            }
         }
         self.commit_styles(&part, xml)
     }

@@ -41,11 +41,31 @@ export function withoutExtraEmptyParagraph(up, ours) {
   return { ...ours, body, pyd_paragraph_format: ours.pyd_paragraph_format?.toSpliced(row, 1) };
 }
 
+// EMPTY_RUN (known-differences.json): upstream writes a run whose only content is an empty w:t (`new Paragraph("")`,
+// `new TextRun("")`); a plan run cannot be empty, so ours has none. Returns `up` without those runs, or null when
+// there are none.
+const isEmptyRun = c => c?.run && !c.run.props && !c.run.style && c.run.items?.length === 1 && c.run.items[0] === '';
+export function withoutEmptyRuns(up) {
+  let found = false;
+  const strip = v => {
+    if (Array.isArray(v)) return v.map(strip);
+    if (!v || typeof v !== 'object') return v;
+    const out = {};
+    for (const [k, x] of Object.entries(v)) {
+      out[k] = k === 'content' && Array.isArray(x) ? x.filter(c => !(isEmptyRun(c) && (found = true))).map(strip) : strip(x);
+    }
+    return out;
+  };
+  const out = strip(up);
+  return found ? out : null;
+}
+
 // Spellings of one value (review of #963, ADR-0038 note "Comparison normalization"): applied to both dumps.
 //  - CT_Border/@w:space "0" is the schema default: same as absent.
 //  - sectPr/type nextPage: same as no w:type element.
 //  - ST_OnOff "1"/"0" on cols equalWidth and sep: "true"/"false". An absent equalWidth is "true" when w:cols has no w:col.
 //  - hex colours (color, fill) are case-insensitive.
+//  - w:shd fill "auto" is the same as no fill; a bare w:vMerge is w:vMerge w:val="continue" (CT_VMerge default).
 const HEX = /^[0-9a-fA-F]{6}$/;
 export function normalizeSpellings(v, key = '') {
   if (Array.isArray(v)) return v.map(x => normalizeSpellings(x, key));
@@ -54,6 +74,8 @@ export function normalizeSpellings(v, key = '') {
   const out = {};
   for (const [k, x] of Object.entries(v)) {
     if (k === 'space' && x === '0' && 'val' in v) continue;
+    if (key === 'shd' && k === 'fill' && x === 'auto') continue;
+    if (k === 'vMerge' && x === true) { out[k] = { val: 'continue' }; continue; }
     if (k === 'type' && x && typeof x === 'object' && x.val === 'nextPage' && Object.keys(x).length === 1) continue;
     out[k] = normalizeSpellings(x, k === 'val' ? key : k);
   }
@@ -90,6 +112,8 @@ export function compare(up, ours) {
   const applied = [];
   up = normalizeSpellings(up);
   ours = normalizeSpellings(ours);
+  const stripped = withoutEmptyRuns(up);
+  if (stripped) { up = stripped; applied.push('EMPTY_RUN'); }
   const extra = withoutExtraEmptyParagraph(up, ours);
   if (extra) { ours = extra; applied.push('TRAILING_EMPTY_PARAGRAPH'); }
   const diffs = [];

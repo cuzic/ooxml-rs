@@ -188,3 +188,24 @@ test('classification.json is what classify.py generates from the contract', () =
     join(here, 'upstream-names.json'), '--check', join(here, 'classification.json')]);
   assert.match(out, /up to date/);
 });
+
+test('spellings: shd fill auto is no fill, a bare vMerge is continue; a real difference stays', () => {
+  const up = dump([para([text('a')]), sect]);
+  const withProps = props => ({ ...up, body: [{ ...up.body[0], props }, sect] });
+  assert.deepEqual(compare(withProps({ shd: { val: 'solid', color: 'FFF000' } }), withProps({ shd: { val: 'solid', color: 'fff000', fill: 'auto' } })).diffs, []);
+  assert.notEqual(compare(withProps({ shd: { val: 'solid' } }), withProps({ shd: { val: 'solid', fill: 'FF0000' } })).diffs.length, 0);
+  assert.deepEqual(compare(withProps({ vMerge: { val: 'continue' } }), withProps({ vMerge: true })).diffs, []);
+  assert.notEqual(compare(withProps({ vMerge: { val: 'restart' } }), withProps({ vMerge: true })).diffs.length, 0);
+});
+
+test('known differences: EMPTY_RUN drops empty runs of upstream only, and only when nothing else differs', () => {
+  const empty = { run: { eff: {}, items: [''], props: null, style: null } };
+  const up = dump([para([text('a'), empty]), para([empty]), sect]);
+  const ours = dump([para([text('a')]), para([]), sect]);
+  assert.deepEqual(compare(up, ours), { diffs: [], applied: ['EMPTY_RUN'] });
+  // an empty run that carries formatting is a difference, and so is a non-empty one
+  const bold = { run: { eff: { b: true }, items: [''], props: { b: true }, style: null } };
+  assert.notEqual(compare(dump([para([bold]), sect]), dump([para([]), sect])).diffs.length, 0);
+  assert.notEqual(compare(dump([para([text('a')]), sect]), dump([para([]), sect])).diffs.length, 0);
+  assert.notEqual(compare(up, dump([para([text('b')]), para([]), sect])).diffs.length, 0);
+});

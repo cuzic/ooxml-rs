@@ -48,5 +48,10 @@
     "code": "UnsupportedInUnit",
     "option": "styles.characterStyles",
     "reason": "A style with id FootnoteReference or EndnoteReference that changes the name or type is refused when the document has notes of that kind: ooxml-docx finds the reference style by name and would add FootnoteReference1 beside it, while docx 9.21.0 uses the id (ADR-0038 du11)."
+  },
+  {
+    "code": "EMPTY_RUN",
+    "option": "TextRun.text, TextRun.children, Paragraph.text",
+    "reason": "A plan run cannot be empty, so an empty text or child string writes no run; docx 9.21.0 writes a run holding an empty w:t (ADR-0038, known differences of the run units du1 and du2). The run shows no text in any consumer."
   }
 ]

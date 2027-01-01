@@ -1267,8 +1267,8 @@ fn extended_format_replacement_and_defaults() {
     doc.replace_doc_defaults(&RunFormat { caps: Prop::Clear, ..Default::default() }, &Default::default()).unwrap();
     let xml = String::from_utf8(doc.package().read_part("word/styles.xml").unwrap()).unwrap();
     assert!(xml.contains(concat!(
-        "<w:docDefaults><w:rPrDefault><w:rPr/></w:rPrDefault>",
-        "<w:pPrDefault><w:pPr/></w:pPrDefault></w:docDefaults>",
+        "<w:docDefaults><w:rPrDefault/>",
+        "<w:pPrDefault/></w:docDefaults>",
     )), "{xml}");
 }
 
