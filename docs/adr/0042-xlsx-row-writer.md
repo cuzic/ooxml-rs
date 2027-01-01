@@ -1,6 +1,6 @@
 # ADR-0042 — An append-only row writer for new workbooks (`RowWriter`)
 
-- Status: **Proposed**
+- Status: **Proposed** (revision 2)
 - Date: 2027-01-01
 - Repository baseline: `bbe92e78`
 - Tracks [#1000](https://github.com/cuzic/ooxml-rs/issues/1000) candidate 5. Owner decision (2027-01-01,
@@ -43,196 +43,274 @@ The pieces already exist on `main`:
 
 ## Decision
 
+Revision 2 addresses the [round 1 review](0042-opus-review-round1.md): M1 and M4 (§7 now goes
+through one new core entry and is equal to D1 by construction), M2 (the sheet's own XML comes from
+the existing `Workbook` code, so the element order is the schema's), M3 (§8 refuses a sheet past
+4 GiB), M5 (§8 is recomputed for the assembly that §7 actually uses), M6 (ids are bound to their
+writer), and m1–m9, n1, n2. The two owner questions of that round are answered in §13 with the
+recommended options, following the owner's standing instruction to proceed with recommended
+options and record them; the owner may revisit them before W4/W5.
+
 ### 1. A separate type, not a mode of `Workbook`
 
 Add `ooxml_xlsx::RowWriter`, a builder for a **new** workbook:
 
 ```rust
-let mut w = RowWriter::new();                      // RowWriterOptions for strings and level
+let mut w = RowWriter::new()?;                     // RowWriter::with_options(RowWriterOptions { .. })
 let data = w.add_sheet("Data")?;                   // SheetId, in workbook order
 let bold = w.add_format(&Format { font: Some(Font { bold: Some(true), ..Default::default() }), ..Default::default() })?;
-w.set_column_width(data, 0..=0, 24.0)?;            // any time before finish
+w.set_column_width(data, 0, 0, 24.0)?;             // any time before finish
 w.append_row(data, [RowValue::from("name"), RowValue::from(1.5).with_style(bold)])?;
-w.write_row(data, 10, &cells, RowLayout::default())?; // explicit 0-based row, above the last one
+w.write_row(data, 10, [RowValue::from(true)], RowOptions::default())?; // explicit 0-based row
 let bytes: Vec<u8> = w.finish()?;                  // or finish_to(impl Write + Seek)
 ```
 
-- `RowWriter` has no reader, no `Cell` handle, no Journal and no tree of the sheet. A row, once
-  accepted, is encoded and deflated; it cannot be read or changed.
-- **Mixing with `Workbook`/Journal is impossible by construction**, not refused at run time: the
-  two types share no state and neither can be made from the other. To edit the result, finish it
-  and open the bytes with `Workbook::from_bytes` (the normal lossless path, with its normal cost).
-- Rejected alternative: a `Workbook` method that streams one sheet of an otherwise normal workbook
-  (templates, charts, everything else through the existing API). It needs a new core part kind
-  that holds precompressed chunks without their text (ADR-0030's reuse table keeps the text), and
-  rules for every existing op that reads or rewrites a worksheet. It can be a later ADR on top of
-  §7's output; nothing here blocks it.
-- Several sheets may be open at once and rows may be appended to them in any interleaving (as
-  openpyxl `write_only` allows). Each sheet keeps its own compressed spool (§7).
+- `RowWriter` has no reader, no `Cell` handle and no tree of its rows. A row, once accepted, is
+  encoded and (per §7) deflated; it cannot be read or changed.
+- **Mixing with the caller's `Workbook`/Journal is impossible by construction**, not refused at run
+  time: no public function turns one into the other. To edit the result, finish it and open the bytes
+  with `Workbook::from_bytes` (the normal lossless path, with its normal cost).
+- Internally the writer owns a **private** `Workbook` made by `Workbook::new_empty_at` (the embedded
+  template without `Sheet1`). Everything except the rows goes through that workbook's existing
+  public API: `add_format` through the styles registry (as `Cell::set_format` does), sheets through
+  `add_worksheet`, column and sheet settings, merged ranges, hyperlinks, autofilter, defined names
+  and properties through their existing calls. Each such sheet's `sheetData` stays empty. So the
+  writer reuses the existing validation, the existing `Err ⇒ byte-identical` guarantee of those
+  calls, and the existing serializer, which writes the elements in schema order (round 1 M2) and the
+  sheet rels that hyperlinks need. Nothing of that workbook is reachable from outside.
+- Rejected alternative: a `Workbook` method that streams one sheet of a caller's workbook
+  (templates, charts, everything else through the existing API). It needs every existing op that reads
+  or rewrites a worksheet to handle a sheet whose rows are only compressed bytes. It can be a later
+  ADR on top of §7's save entry; nothing here blocks it.
+- Several sheets may take rows in any interleaving (as openpyxl `write_only` allows). Each sheet keeps
+  its own pending text and spool (§7).
 
 ### 2. What can be written (M1)
 
 | Group | Written | API |
 |---|---|---|
 | Values | number, string, bool, error (`#N/A` …), empty styled cell | `RowValue` |
-| Dates | a number plus a date number format, as `Cell::set_date` does | `RowValue::date(...)` with a style |
+| Dates | a serial number. Without a style it gets the style with built-in number format 14, as `Cell::set_datetime` gives an unformatted cell; with a style it is written with that style, as `set_datetime_with_format` does (round 1 m3) | `RowValue::date(ExcelDateTime)` |
 | Formulas | formula text (validated as `validate_formula_text` does), optional cached value | `RowValue::formula(...)` |
 | Rich text | runs (`RichTextRun`) | `RowValue::rich(...)` |
 | Styles | any `Format` the sequential API accepts, interned to a `StyleId` | `add_format` |
-| Row layout | height, hidden, outline level, collapsed, row style | `RowLayout` (existing) |
+| Row options | height, hidden, outline level, collapsed, row style (`StyleId`) | `RowOptions` (new; round 1 M6) |
 | Columns | width, hidden, outline level, style, for a column range | `set_column_*` |
 | Sheet | freeze panes, tab colour, hidden/very hidden state | `set_freeze_panes`, … |
-| Cells across rows | merged ranges, hyperlinks to URLs, an autofilter range | collected, written at finish |
-| Workbook | defined names, document properties (core) | `define_name`, `set_properties` |
+| Cells across rows | merged ranges, hyperlinks to URLs, an autofilter range | through the private workbook |
+| Workbook | defined names, core document properties | `define_name`, `set_properties` |
 
 Everything else (tables, conditional formats, data validations, comments, images, charts, pivot
 parts, VBA, themes other than the default, external links) is not offered in M1; a later unit may
-add a group without changing §1–§6. A formula is written with no cached value unless one is given,
+add a group without changing §1–§8. A formula is written with no cached value unless one is given,
 and the workbook sets `fullCalcOnLoad="1"` when any formula is written, so Excel computes it on open.
 
 ### 3. Order rules
 
-- Within a sheet, rows are strictly ascending. `append_row` writes the row after the last one
-  written to that sheet (row 0 first). `write_row(row, …)` accepts any row above the last one,
-  leaving the gap empty. A row at or below the last one is `Err(InvalidArgument)`.
-- Within a row, columns are strictly ascending and below 16,384; a cell list out of order or with
-  a duplicate column is `Err(InvalidArgument)`. `append_row` numbers the cells from column 0.
-- Column settings, sheet settings, merged ranges, hyperlinks, defined names and properties may be
-  set at any time before `finish`; they do not depend on which rows exist. A merged range that
-  overlaps an earlier one is refused, as `merge_cells` does.
-- Row 1,048,576 is the last row; a row past it is refused.
+Rows and columns are 0-based in the API, as in the rest of the Rust API (round 1 m5).
+
+- Within a sheet, row numbers strictly increase. `append_row` writes the row whose number is one
+  more than the last row written to that sheet (row 0 first). `write_row(row, …)` accepts any row
+  number greater than the last one, leaving the rows between empty. A row number equal to or less
+  than the last one is `Err(InvalidArgument)`.
+- Within a row, column numbers strictly increase and are at most 16,383; an out-of-order or
+  duplicate column is `Err(InvalidArgument)`. `append_row` numbers the cells from column 0.
+- The last row is 1,048,575; a larger row number is refused.
+- Column settings, sheet settings, merged ranges, hyperlinks, defined names and properties may be set
+  at any time before `finish`; they do not depend on which rows exist. Their refusals are those of the
+  existing calls (a merged range that overlaps an earlier one is refused as `merge_cells` does).
+- Hiding a sheet is refused when it would leave no visible sheet (round 1 m4), as the existing
+  `set_sheet_state` does.
 
 ### 4. Strings
 
 `RowWriterOptions::strings` is `Shared` (default) or `Inline`.
 
-- `Shared` interns through `SharedTextWriter` and writes `xl/sharedStrings.xml` at finish. Memory
-  grows with the **distinct** strings (their text plus a hash entry). This is what Excel writes and
-  gives the smallest file.
-- `Inline` writes `t="inlineStr"` and keeps no table: memory does not grow with strings at all.
-  rust_xlsxwriter `constant_memory` always writes inline strings.
+- `Shared` interns through `SharedTextWriter` and writes `xl/sharedStrings.xml` at finish, in batches
+  through `items_xml(start, count)` so the table is never one `String` (round 1 M5 (4)). Memory grows
+  with the **distinct** strings. This is what Excel writes and gives the smallest file.
+- `Inline` writes `t="inlineStr"` and keeps no table. rust_xlsxwriter `constant_memory` always writes
+  inline strings.
 
 ### 5. Refusal leaves the writer unchanged
 
 There is no input file, so ADR-0001's `Err ⇒ byte-identical` becomes: **a call that returns `Err`
 leaves the writer in the state it had before the call.** Concretely, for any sequence of calls S
 and a call c that returns `Err`, `finish` after S, c, T returns the same bytes as `finish` after
-S, T. A rejected row adds no string to the table (`SharedTextWriter` already rolls back), no format,
-no bytes to the spool, and does not advance the row cursor.
+S, T. A rejected row adds no string to the table (`SharedTextWriter` already rolls back), nothing to
+the pending text or the spool, and does not move the row cursor. A rejected call on the private
+workbook leaves it byte-identical by that call's own guarantee.
 
-- This needs the output to be **deterministic**: the same calls give the same bytes. The zip
-  entries have a fixed timestamp and order (§7), deflate is ADR-0030's deterministic chunking, and
-  nothing reads the environment or thread timing. The only clock read is the creation time of
-  `docProps/core.xml`, taken once by `RowWriter::new` (`RowWriter::new_at(time)` fixes it, as
-  `Workbook::new_at` does); it is the same for S, c, T and for S, T of one writer.
-- `finish` consumes the writer. If it fails (an I/O error from `finish_to`'s writer), the output is
-  unspecified and the writer is gone; `finish` into a `Vec` can only fail on a limit (§8).
+- `SheetId` and `StyleId` carry the identity of the writer that made them (a process-wide counter
+  taken by `RowWriter::new`). An id from another writer is `Err(InvalidArgument)` (round 1 M6). The
+  low-level `streaming.rs` functions keep their raw `u32` styles; `RowWriter` does not expose them.
+- The output is **deterministic**: the same calls give the same bytes. Nothing reads the
+  environment or thread timing, and §7's deflate is ADR-0030's deterministic chunking. The only clock
+  read is the creation time in `docProps/core.xml`, taken once by `RowWriter::new`
+  (`RowWriterOptions::created` fixes it, as `Workbook::new_at` does); it is the same for S, c, T and for
+  S, T of one writer.
+- `finish` first checks what it would refuse (no sheet: `Err(InvalidArgument)`, round 1 m4) and
+  returns `Err(FinishError::Refused { error, writer })` with the writer unchanged. After that, only
+  I/O errors of `finish_to`'s writer can occur; the writer is then consumed and the output is
+  unspecified (`FinishError::Io`).
 - A panic inside the writer (a bug) that the caller catches leaves the writer unusable, not
   half-written: every later call returns the existing `Err(Poisoned)`.
 
 ### 6. What it checks
 
-The writer refuses what the sequential API refuses for the same input: an invalid sheet name or a
-duplicate, a formula that `validate_formula_text` rejects, a string longer than 32,767 characters,
-a non-finite number, an invalid style value (the `Format` checks), a row height outside 0–409, an
-outline level above 7. Each refusal is `Err(InvalidArgument)` or the existing variant the sequential
-API returns for it, and each has a test of §5.
+The writer refuses what the sequential API refuses for the same input, with the same error variant:
+an invalid or duplicate sheet name, a formula that `validate_formula_text` rejects, a string longer
+than 32,767 UTF-16 units (`Err(StringTooLong)`, round 1 n1), a non-finite number, an invalid style
+value (the `Format` checks), a date out of range (`DateOutOfRange`), a row height outside 0–409, an
+outline level above 7. Each refusal has a test of §5.
 
 ### 7. Output
 
-- Parts: those of `Workbook::new`'s embedded template except its `Sheet1` (the theme and the
-  default styles as the template has them, with the formats of `add_format` appended), with
-  `xl/workbook.xml`, its rels, `[Content_Types].xml` and `docProps/app.xml` listing the writer's
-  sheets, `xl/sharedStrings.xml` (Shared only), and `xl/worksheets/sheetN.xml` last, each with the
-  fixed 1980-01-01 timestamp ooxml-core already uses for fresh entries.
-- A worksheet entry is an ADR-0030 D1 chunk chain built as rows arrive: rows of one 1,024-row group
-  are encoded into a buffer; when a row of a later group arrives, the buffer is deflated with a full
-  flush and appended to the sheet's spool, and its CRC-32 is combined. At finish, the header chunk
-  (`<worksheet>` start, `<dimension>`, `<sheetViews>`, `<sheetFormatPr>`, `<cols>`, `<sheetData>`
-  start) and the footer chunk (`</sheetData>`, `<mergeCells>`, `<hyperlinks>`, `<autoFilter>`, page
-  defaults, `</worksheet>` with the final empty block) are deflated and the chain is raw-copied into
-  the archive. So the `<dimension>` is exact and column settings can come after the rows.
-- The bytes of a worksheet entry equal what ADR-0030 D1 writes for the same XML text at the same
-  level. The level is `RowWriterOptions::deflate_level`, default 6, as `Package::set_deflate_level`.
-- `parallel-deflate` (ADR-0030 owner decision 3) may deflate groups on worker threads. The output
-  does not change with it (D1's bytes do not depend on who deflates a chunk).
-- ZIP64 is used when an entry or the archive needs it.
+**One new core entry.** `ooxml-core` gets a `#[doc(hidden)] pub` save entry, used only by
+`RowWriter` (round 1 M4):
 
-### 8. Memory
+- `ChunkedEntry`: fed the text of a part piece by piece with `push_group(key, text)`, where `key` is
+  an ADR-0030 `ChunkKey`. It holds the text until the part reaches `MIN_CHUNKED_LEN` (1 MiB); from
+  then on it deflates each completed group with D1's rule (a fresh raw compressor, full flush, the
+  level of §7's last bullet), appends the bytes to its spool and combines the CRC-32. The header
+  chunk is given last, at finish (`set_header(text)`), and is deflated then; the footer text
+  (`</sheetData>` to `</worksheet>`) is appended to the last group's text before that group is
+  deflated, exactly where D1's cuts put it (round 1 M1). A part that never reaches 1 MiB is written at
+  finish as D1 writes a short part (one stream through `start_file` at level 6, one chunk otherwise).
+  So **the entry's bytes equal what D1 writes for the same text at the same level**, and §11 tests it
+  against `Package` at 1 MiB − 1 and 1 MiB, at level 6 and another level.
+- `Package::write_to_with_entries(writer, entries)`: writes the package as `write_to` does, except that
+  each part named in `entries` is taken from its `ChunkedEntry`. The chunked entry's spool is laid out
+  as the one-entry zip of `one_entry_zip` from the start (its local header is reserved at the front and
+  patched at finish), so it reaches the output through one `raw_copy_file` and no second copy (round 1
+  M5 (1)). ZIP64 follows §8's limit.
+- `ooxml-xlsx` gets no direct `flate2`, `crc32fast` or `zip` dependency for this; `ooxml-core` owns the
+  `ZipWriter`.
 
-Peak memory is bounded by:
+**What the writer does.**
 
-- the compressed spools of all sheets (about 3.8 MB per million cells of the #1000 workload, see
-  Appendix A) plus, for `finish`, the output `Vec` (the spools are moved, not copied, into it where
-  the archive allows);
-- one 1,024-row group of XML text per sheet with rows pending (about 100 KB for 10 numeric
-  columns);
+- Rows of one 1,024-row group (ADR-0030's `(row - 1) div 1024`, 1-based) are encoded into a reused
+  buffer (Appendix A: about 3× faster than a `String` per row) and handed to the sheet's `ChunkedEntry`
+  when a row of a later group arrives or at finish.
+- At finish, each sheet's header is taken from the private workbook's serialized sheet part: the text
+  up to its empty `sheetData` element (self-closing or not) with `<sheetData>` opened, and the footer is
+  `</sheetData>` plus the text after that element. The header's `<dimension>` is written with §7's ref
+  (added if the serialized part has none). The serializer writes `sheetPr`, `dimension`, `sheetViews`, `sheetFormatPr`,
+  `cols` before and `autoFilter`, `mergeCells`, `hyperlinks`, `pageMargins` after, in schema order.
+- `<dimension ref>` is the smallest range holding every cell written to the sheet, including empty
+  styled cells; rows with options and no cell, merged ranges and hyperlinks do not widen it. A sheet
+  with no cell keeps `A1`, as Excel writes it (round 1 m6).
+- Zip order: the private workbook's parts in `write_to`'s order, the worksheet entries in their place
+  in that order, and `xl/sharedStrings.xml` as the private workbook's registry would place it.
+  Template parts that are raw-copied keep the template's timestamps; parts written fresh get the fixed
+  1980-01-01 time (round 1 m9). Both are fixed, so determinism holds.
+- The level is `RowWriterOptions::deflate_level`, default 6, as `Package::set_deflate_level`.
+- M1 deflates on the calling thread (§13 OQ2).
+
+### 8. Limits and memory
+
+**Limit (round 1 M3).** A row whose text would bring its sheet's uncompressed text to `u32::MAX` bytes
+or more is refused with `Err(InvalidArgument)` and the writer unchanged. So no worksheet entry needs
+ZIP64; the archive's offsets still may, and `zip` writes ZIP64 for those as it does for any package.
+The limit is a crate-internal parameter so a test can use a small value. (Adding ZIP64 entries to the
+one-entry helper is a later option.)
+
+**Memory.** Peak memory is bounded by the sum of:
+
+- the spools of all sheets: the compressed text, about 3.8 MB per million cells of the #1000 workload;
+- with `finish`, the output `Vec` (with `finish_to` into a file, nothing), which reaches about the size of
+  all spools plus its doubling slack (round 1 M5 (1));
+- per sheet, the pending text: under 1 MiB before the sheet reaches D1's threshold, then one 1,024-row
+  group, about 0.4 MB for the #1000 workload (ADR-0030 S2 measured 382 KiB on average), plus a deflate
+  scratch of the same size. **This grows with the row width**: 1,024 rows of 16,384 columns is hundreds
+  of MB (round 1 M5 (2)(3)). The writer does not cut inside a group, because D1's bytes are defined by
+  its groups;
 - the shared-string table (Shared only): the distinct strings, about 160 bytes each for short strings
-  in the spike (text, `Arc`, two hash entries);
-- formats, merged ranges, hyperlinks, defined names and column settings: what the caller added.
+  in the spike, plus one batch of `items_xml` at finish;
+- the private workbook: the template, the formats, merged ranges, hyperlinks, defined names and column
+  settings the caller added.
 
-It does **not** grow with cells otherwise. `finish_to` into a file still holds the spools until the
-end, because zip needs the sheet entries after the header parts; a caller with many large sheets
-should write fewer sheets at once. (Spilling spools to temporary files, as rust_xlsxwriter does, is
-a later option, not M1.)
+It does not otherwise grow with the number of cells.
 
 ### 9. Targets
 
 Measured with `-p ooxml-bench` only, through `tools/heavy.sh`, alternating the writer and
 rust_xlsxwriter `constant_memory` three times each, with the load average at the start and end of
-each run (owner rule 2026-12-27), on the #1000 workload:
+each run (owner rule 2026-12-27), on the #1000 workload (100k rows × 10 columns, no styles):
 
-- **Time:** the writer's 1M-cell write, `finish` included, is at most **2×** rust_xlsxwriter
-  `constant_memory` on the same run, with Shared strings and with Inline strings. The spike
-  measured 1.11× (Shared) and 0.95× (Inline) as medians, 0.88–1.35× per round (Appendix A), so the
-  target has room for the checks of §6, the format interning and ADR-0030's chunking (about 0.8%
-  more size and a full flush per 1,024 rows; with `parallel-deflate` the groups may also deflate on
-  workers, which only helps).
-- **Memory:** the writer's peak allocation at 1M cells with Inline strings is at most 16 MiB (spike:
-  10.1 MiB, of which about 3.8 MiB is the output), and from 100k to 1M cells it grows by no more
-  than the spool size. With Shared strings it may grow further by the table of the last bullet of §8.
-- A new baseline entry `xlsx/write-new/row-writer` in `benches/baseline.rs` records both, and
-  `docs/testing/performance-*.md` reports it the next time it is regenerated.
+- **Time:** the writer's 1M-cell write to a `Vec`, `finish` included, is at most **2×** rust_xlsxwriter
+  `constant_memory`, comparing medians of the three runs, with Shared strings and with Inline strings.
+  The spike measured 1.11× (Shared) and 0.95× (Inline) as medians, 0.88–1.35× per round (Appendix A).
+  The design adds the 1 MiB hold, D1's full flush per group (about 0.8% more size) and the checks of
+  §6; it removes the per-row `String` (about 0.2 s).
+- **Memory:** with Inline strings, peak allocation at 1M cells is at most **24 MiB**: 3.8 MB of spools,
+  the output `Vec` with slack up to twice its size, and about 1 MB of pending text and scratch, against
+  the spike's 10.1 MiB without the second copy. With Shared strings it may grow further by the table
+  of §8.
+- These are W1's acceptance conditions. A new baseline entry `xlsx/write-new/row-writer` in
+  `benches/baseline.rs` records both, and `docs/testing/performance-*.md` reports it the next time it is
+  regenerated. If W1 misses a target, the unit stops and reports the numbers instead of changing the
+  target.
 
 ### 10. Bindings
 
 - Python: a native `RowWriter` class mirroring §1, and in `ooxml_rs.openpyxl`,
   `Workbook(write_only=True)` returns a write-only workbook over it: `create_sheet`, `ws.append`,
-  `WriteOnlyCell` with a style, `column_dimensions[...].width`, `freeze_panes`, `save`. Other
-  write-only features raise `UnsupportedFeatureError`. This reverses ADR-0039 Q2's M1 answer as M4
-  planned; ADR-0039 gets a post-acceptance note in that unit.
+  `WriteOnlyCell` with a style, `column_dimensions[...].width`, `freeze_panes`, `save`. Strings are
+  Shared (§13 OQ1). Other write-only features raise `UnsupportedFeatureError`. This reverses ADR-0039
+  Q2's M1 answer, as its M4 row planned; ADR-0039 gets a post-acceptance note in that unit.
 - wasm/JS: none. ADR-0021's ExcelJS `WorkbookWriter` keeps its own assembly in JavaScript.
 
 ### 11. Tests
 
 - Round trip: for generated call sequences (proptest), the finished bytes open with
-  `Workbook::from_bytes` and read back every written value, formula, style (as `Format`), row layout,
+  `Workbook::from_bytes` and read back every written value, formula, style (as `Format`), row option,
   column setting and merged range; calamine reads the same values.
-- §5: for every refusal of §3 and §6, `finish` after S, c, T equals `finish` after S, T byte for byte;
-  and the same sequence twice gives the same bytes.
-- §7: a sheet entry's compressed bytes equal ADR-0030 D1's output for the inflated text.
-- Excel opens a written file without repair (owner's manual check, as for other new-part ADRs,
-  through `cargo xtask manual-check`).
+- §5: for every refusal of §3, §5, §6 and §8, `finish` after S, c, T equals `finish` after S, T byte for
+  byte; the same sequence twice gives the same bytes; a `SheetId` and a `StyleId` of another writer are
+  refused.
+- §7: a sheet entry's bytes equal what `Package` writes for the inflated text, with the text just under
+  and at 1 MiB, at level 6 and at another level; a workbook whose sheets were written interleaved
+  equals one whose sheets were written one after the other with the same rows.
+- §7: a sheet that uses every M1 group validates against `sml.xsd` (element order), and its
+  hyperlinks resolve through the sheet's rels.
+- §8: the size limit, with a small crate-internal value; peak allocation with 16,384-column rows is
+  recorded (no target, the bound of §8 is documented).
+- W5: every harness case of the write-only surface is read back by upstream openpyxl.
+- Excel opens a written file without repair (owner's manual check through `cargo xtask manual-check`).
 - Each new code path has a hand-written mutation that a test catches.
 
 ### 12. Units
 
 | Unit | Scope | Depends on |
 |---|---|---|
-| W1 | `RowWriter` core: sheets, values (no formulas or rich text), Shared/Inline strings, row layout, the chunked spool, `finish`/`finish_to`, §5 and §7 tests, the baseline entry | — |
-| W2 | `add_format` over the styles registry, dates, column settings, sheet settings | W1 |
+| W1 | core: `ChunkedEntry` and `Package::write_to_with_entries`; `RowWriter` with the private workbook, sheets, values without formulas or rich text, Shared and Inline strings, row options without a row style, `finish`/`finish_to`, §8's limit, the §5 and §7 tests, the baseline entry and §9's targets | — |
+| W2 | `add_format` and `StyleId` (cell and row styles), dates, column settings, sheet settings | W1 |
 | W3 | formulas, rich text, merged ranges, hyperlinks, autofilter, defined names, properties | W1 |
 | W4 | Python native `RowWriter` | W2, W3 |
 | W5 | `ooxml_rs.openpyxl` `Workbook(write_only=True)`, the ADR-0039 note, harness cases | W4 |
 
-W2 and W3 can run in parallel. Each unit is one PR with its own review.
+W2 and W3 can run in parallel. Each unit is one PR with its own review (round 1 m8).
+
+### 13. Questions of round 1 settled with the recommended option
+
+- **OQ1 — string default of `Workbook(write_only=True)`.** (A, recommended; **chosen**) Shared, as
+  upstream openpyxl writes a shared-string table in write-only mode too, so the file matches what the
+  script's author gets from openpyxl; (B) Inline, as rust_xlsxwriter `constant_memory`: flat memory but
+  a different file. A caller who needs flat memory uses the native `RowWriter` with `Inline`.
+- **OQ2 — worker threads between calls.** (A, recommended; **chosen**) no: M1 deflates each completed
+  group on the calling thread, inside the call that completes it, and starts no thread. The spike met
+  the target without threads, a call's cost stays predictable, and a panic cannot happen on another
+  thread. (B) a worker pool alive across calls with `parallel-deflate`: faster on many cores, but a
+  background thread outlives calls and its panics must be carried to the next call. (B) can be a later
+  measured change; the bytes would not change.
 
 ## Consequences
 
 - The Phase6 write goal gets a path that does not depend on making the lossless tree cheaper.
   Candidates 1–4 of #1000 stay useful for edits, but the 2× goal no longer rests on them.
-- A second way to write xlsx means two encoders of the same features. The writer reuses the row
-  encoder and the styles registry, and its round-trip test reads through `Workbook`, so a feature
+- A second way to write xlsx means a second encoder of cell values. Everything outside the rows goes
+  through the existing `Workbook` code, and the round-trip test reads through `Workbook`, so a feature
   both support is checked against the same reader.
 - The writer's output is a normal package; every later edit through `Workbook` is lossless on it.
 

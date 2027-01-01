@@ -49,7 +49,7 @@ branch until it merges. Numbers 0025 and 0034 are not used on `main`.
 | [0039](0039-openpyxl-compatible-api.md) | An openpyxl-compatible Python API over the xlsx Journal (`ooxml_rs.openpyxl`) | **Accepted** (2026-12-27) | [r1](0039-opus-review-round1.md), [r2](0039-opus-review-round2.md), [r3](0039-opus-review-round3.md), [m3 r1](0039-opus-review-m3-round1.md), [m3 r2](0039-opus-review-m3-round2.md) |
 | [0040](0040-xlsx-oracle-tests-crate.md) | Move the xlsx Journal oracle tests into `ooxml-xlsx-oracles` behind a `test-support` feature | **Accepted** (2026-12-30) | — |
 | [0041](0041-xlsx-move-range.md) | Move a block of cells (`move_range`, ADR-0024 P6) | **Accepted** (2026-12-30) | [r1](0041-opus-review-round1.md)–[r8](0041-opus-review-round8.md) |
-| [0042](0042-xlsx-row-writer.md) | An append-only row writer for new workbooks (`RowWriter`) | Proposed | — |
+| [0042](0042-xlsx-row-writer.md) | An append-only row writer for new workbooks (`RowWriter`) | Proposed | [r1](0042-opus-review-round1.md) |
 
 Reviews of implementation and core PRs that have no ADR of their own are in
 [`docs/reviews/`](../reviews/), for example `pr16-round*.md` (core depth limit),
