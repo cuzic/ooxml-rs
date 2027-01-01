@@ -2187,3 +2187,27 @@ those modules failed as "setup refused". Sources are PptxGenJS v4.0.1 (`src/…`
 - **Cases**: `case_table_width_named` (LAYOUT_WIDE, the setup's) and `case_table_width_defined`
   (`defineLayout`) compare both behaviours with upstream; both pass. Result: M1 10 of 10, all slides
   29 of 81; M1 cases compared 345 of 356, expected refusals 489 of 489.
+
+### M2 remaining failures: triage and `verbose` unit (2027-01-01)
+
+Triage of every failing slide of `demo_master` and `demo_table` after "M2 setup unit". Sources are
+PptxGenJS v4.0.1 (`src/…`, tag v4.0.1).
+
+| Slides | Cause | M2 scope | Handling |
+|---|---|---|---|
+| `demo_table` 8.x, 11.x, 12.x, 16.x, 17.x | `addTable` `verbose: false` refused | § Milestones M2 row: `autoPage` "reproduced in JS from `src/gen-tables.ts`"; `verbose` is a table option read only there | fixed here |
+| `demo_table` 9, 9.1, 9.2 | filled footer placeholder first in ours, in call order upstream | M2 row `defineSlideMaster`; the slide's z-order is drawn | next unit (z-order) |
+| `demo_master` 5 | `addChart` | M3 ("`addChart` — separate ADR") | refused, out of scope |
+| `demo_master` 4 | `addImage({ placeholder })` | not in the M2 row; `addImage` is M1 and its `placeholder` "stays refused" (note "M1 unit 12", known difference (3)) | refused, out of scope |
+| `demo_master` 3 | run `valign` (`demo_master.mjs:53`) | upstream never reads a run's `valign` (only the object's, `src/gen-objects.ts:1086-1095`; `src/gen-xml.ts:1154-1300`), so accepting it would ignore it silently (§5) | left failing |
+| `demo_table` 13, 13.1 | cell `colW` (`demo_table.mjs:545`) | not a `TableCellProps` key in `types/index.d.ts`; upstream never reads it (`src/gen-xml.ts:302`, `src/gen-tables.ts`) | left failing (§5) |
+| `demo_table` 4 | the demo sets `optsSub.y` after `addText` (`demo_table.mjs:371, 406`) | upstream keeps the option object by reference, so all three labels take the last `y` | left failing: ours validates and records at the call (§5) |
+| `demo_table` 12 (new, after `verbose`) | header cells' `fontFace` Arial upstream | EX-5 (`demo_table.mjs:632-650`, slide 11) passes table `fontFace`; `src/gen-xml.ts:302` writes it into the header cells' own option objects, which `arrRows` shares with EX-6 (slide 12) | left failing, same reason as 4 |
+
+**`verbose`.** `verbose` only prints the autoPage layout to the console (`src/gen-tables.ts:64-163,
+216-505, 549-724`; `types/index.d.ts:1760`). `slide.addTable` now accepts `verbose: false`, which is what
+ours does; the plan is the same as without it. Any other value is `UNSUPPORTED_OPTION` at `verbose` (`true`
+asks for output ours does not write), nothing recorded. The TypeScript type is `verbose?: false`.
+
+**Result** (2027-01-01): `demo_table` 32 of 39 (was 16), `demo_master` 3 of 6; M1 10 of 10, all slides
+45 of 81; M1 cases compared 345 of 356 (with #995 merged), expected refusals 489 of 489.
