@@ -3425,18 +3425,56 @@ fn array_result_cell_on_a_copy_at_every_position() {
     }
 }
 
-/// #944: the sequential copy's `dimension` reaches the array's corner (`A1:E5`), the Journal's
-/// does not (`A1:D5`).
+/// #944: the Journal's copy `dimension` reaches the array's corner, as the sequential copy's does,
+/// for a copy before, at and after the source sheet.
 #[test]
-#[ignore = "#944"]
 fn the_copy_dimension_reaches_the_array_corner() {
     use crate::journal::fixtures::oracle_workbook;
-    let mut p = Pair::new(&oracle_workbook("A1:C5"));
-    p.step(c1("D2", CellCall::ArrayFormula { text: "X1:X3+1".into(), rows: 0, cols: 1 })).unwrap();
-    let copy = crate::lib_journal::op::SheetCall::Copy { source: 0, new_name: "Cb".into(), position: 2 };
-    p.step(OpInput::ts_new(0, OpKind::Sheet(copy))).unwrap();
-    let seq = p.seq.to_bytes().unwrap();
-    let journal = journal_save(&mut p.j);
-    let dim = |bytes: &[u8]| Doc::of_model(bytes, &p.model).dimension(2);
-    assert_eq!(dim(&journal), dim(&seq));
+    for (cell, rows, cols) in [("D2", 0, 1), ("F3", 1, 1), ("E6", 0, 1)] {
+        for position in 0..=2 {
+            let mut p = Pair::new(&oracle_workbook("A1:C5"));
+            p.step(c1(cell, CellCall::ArrayFormula { text: "X1:X3+1".into(), rows, cols })).unwrap();
+            let copy = crate::lib_journal::op::SheetCall::Copy { source: 0, new_name: "Cb".into(), position };
+            p.step(OpInput::ts_new(0, OpKind::Sheet(copy))).unwrap();
+            let seq = p.seq.to_bytes().unwrap();
+            let journal = journal_save(&mut p.j);
+            let dim = |bytes: &[u8]| Doc::of_model(bytes, &p.model).dimension(position);
+            assert_eq!(dim(&journal), dim(&seq), "{cell} copy at {position}");
+            p.finish_live();
+        }
+    }
+}
+
+/// #944 (seed 463f1b04): a copy made after a structural op on its source.
+#[test]
+fn a_copy_after_a_structural_op_keeps_the_upper_bound() {
+    let case = Case {
+        fx: Fx::Oracle("A1:C5"),
+        ops: vec![
+            GenOp::TwoHalf(Where::Grid(5, 4), 0),
+            GenOp::Move(MoveG { sheet: 0, kind: 88, r: 20, c: 48, h: 83, w: 1, dr: 46, dc: 1, translate: false }),
+            GenOp::Structural(SGen { sheet: 0, row: true, insert: false, at: 6, count: 1 }),
+            GenOp::SheetOp(SheetG { kind: 48, which: 14, name: 0 }),
+        ],
+        fault: None,
+    };
+    drive_with_mutant(&case, None);
+}
+
+/// #944 m1 (PR #967 round 2): a copy's upper bound starts from the source's extent at the copy; the
+/// minimal case the "ignore the recorded extent" mutant fails on (the seed 282a563b class).
+#[test]
+fn a_copy_of_a_moved_and_shrunk_sheet_is_bounded_by_the_source_extent() {
+    let case = Case {
+        fx: Fx::Oracle("A1:C5"),
+        ops: vec![
+            GenOp::SheetOp(SheetG { kind: 248, which: 1, name: 2 }),
+            GenOp::Content(Where::Copy(2, 0, 0), Value::Lit(Lit::Formula("1+1"))),
+            GenOp::Move(MoveG { sheet: 0, kind: 88, r: 45, c: 10, h: 0, w: 0, dr: 23, dc: 42, translate: false }),
+            GenOp::Structural(SGen { sheet: 0, row: true, insert: false, at: 1, count: 3 }),
+            GenOp::SheetOp(SheetG { kind: 8, which: 141, name: 0 }),
+        ],
+        fault: None,
+    };
+    drive_with_mutant(&case, None);
 }

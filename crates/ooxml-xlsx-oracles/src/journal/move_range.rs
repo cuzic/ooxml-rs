@@ -442,3 +442,46 @@ fn a_fault_in_a_move_is_undone_by_replay() {
         assert!(reached.iter().any(|&(w, _)| w == which), "no fault reached move {which}: {reached:?}");
     }
 }
+
+/// #944 round 1 M1: Sheet2!A1 is a Base array (`A1:C1`, no result cells, `dimension` A1:A2) that a move
+/// rewrites without the session writing it; neither the Journal nor a copy of the sheet widens
+/// `dimension` to its corner, as the sequential path does not.
+fn base_array_workbook() -> Vec<u8> {
+    let bytes = move_workbook();
+    super::fixed::rezip_replace(
+        &bytes,
+        "xl/worksheets/sheet2.xml",
+        r#"<c r="A1"><f>Sheet1!B2+Sheet1!C3</f><v>50</v></c>"#,
+        r#"<c r="A1"><f t="array" ref="A1:C1">Sheet1!B2+1</f><v>11</v></c>"#,
+    )
+}
+
+#[test]
+fn a_move_rewriting_a_base_array_leaves_its_dimension_alone() {
+    let mut pair = Pair::new(&base_array_workbook());
+    pair.step(mv(0, "B2:C3", 0, 3, false)).unwrap();
+    pair.finish();
+}
+
+#[test]
+fn a_copy_of_a_sheet_whose_base_array_a_move_rewrote_leaves_its_dimension_alone() {
+    let mut pair = Pair::new(&base_array_workbook());
+    pair.step(mv(0, "B2:C3", 0, 3, false)).unwrap();
+    let copy = crate::lib_journal::op::SheetCall::Copy { source: 1, new_name: "Cb".into(), position: 2 };
+    pair.step(OpInput::ts_new(0, OpKind::Sheet(copy))).unwrap();
+    pair.finish();
+}
+
+/// #944 (main run 53114092264, seed 282a563b): a copy of a sheet a `move_range` wrote on has the
+/// source's extent, not the Base's grown by the copy's own changed set.
+#[test]
+fn a_copy_of_a_moved_sheet_is_bounded_by_the_source_extent() {
+    use crate::lib_journal::op::SheetCall;
+    let mut pair = Pair::new(&super::fixtures::oracle_workbook("A1:C2"));
+    let copy = |source: usize, name: &str, position: usize| OpInput::ts_new(0, OpKind::Sheet(SheetCall::Copy { source, new_name: name.into(), position }));
+    pair.step(copy(1, "Cb", 2)).unwrap();
+    pair.step(OpInput::ts_new(2, OpKind::Cell { at: crate::CellIndex { row: 0, col: 0 }, call: crate::lib_journal::op::CellCall::Formula("1+1".into()) })).unwrap();
+    pair.step(mv(0, "B1:B1", 3, 2, false)).unwrap();
+    pair.step(copy(0, "Cp", 0)).unwrap();
+    pair.finish();
+}

@@ -30,6 +30,8 @@ pub(super) struct CopyInputs {
     pub(super) fx_changed: bool,
     /// The source's recorded strips (round 1 B1), every position (round 2 M1).
     pub(super) pending: BTreeSet<CellIndex>,
+    /// The marked source cells that are an array this session wrote (or a copy's inherited one).
+    pub(super) arrays: BTreeSet<CellIndex>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -82,6 +84,18 @@ impl Journal {
         // take from each cell (m6: a style-only change gives no content mark)
         let keys: BTreeSet<super::CellKey> =
             self.tracked.keys().chain(self.carried.keys()).filter(|k| k.sheet == sid).copied().collect();
+        // the anchors of the array writes logged before the copy, once (m3 of PR #967 round 2)
+        let array_writes: BTreeSet<super::CellKey> = self
+            .log
+            .iter()
+            .filter(|l| l.seq < seq)
+            .filter_map(|l| match &l.op {
+                super::op::Op::Cell { sheet, row, col, call: super::op::CellCall::ArrayFormula { .. } } => {
+                    Some(super::CellKey { sheet: *sheet, row: *row, col: *col })
+                }
+                _ => None,
+            })
+            .collect();
         for k in keys {
             let (t, c) = (self.tracked.get(&k), self.carried.get(&k).copied());
             if !(t.is_some_and(|t| t.differs) || c.is_some()) || no_inherit {
@@ -102,6 +116,10 @@ impl Journal {
                     out.fx_changed = p_content(&self.shadow, source, at, &cur).is_formula() != base_formula;
                 }
                 out.marks.insert(at, (content, style, base_formula));
+                let written = array_writes.contains(&k);
+                if content && (written || self.copy_arrays.contains(&k)) {
+                    out.arrays.insert(at);
+                }
             }
         }
         // the records logged before the copy (round 2 m1), read without any cell state
@@ -121,7 +139,7 @@ impl Journal {
 
     /// After the call and the copy's vectors: the inherited marks on the copy at `position`
     /// (§6.2, m6's `Carry` fields; `base_formula` is the source cell's base one, #783).
-    pub(super) fn copy_marks(&mut self, position: usize, marks: &BTreeMap<CellIndex, (bool, bool, bool)>, seq: u64) {
+    pub(super) fn copy_marks(&mut self, position: usize, marks: &BTreeMap<CellIndex, (bool, bool, bool)>, arrays: &BTreeSet<CellIndex>, seq: u64) {
         #[cfg(any(test, feature = "test-support"))]
         COPIES.with(|c| {
             let (n, p, m) = c.get();
@@ -129,6 +147,9 @@ impl Journal {
         });
         for (&at, &(content, style, base_formula)) in marks {
             let key = self.cell_key(position, at);
+            if arrays.contains(&at) {
+                self.copy_arrays.insert(key);
+            }
             self.carried.insert(
                 key,
                 Carry { content_seq: content.then_some(seq), base_formula, style_seq: style.then_some(seq), base_s: None },

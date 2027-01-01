@@ -367,7 +367,7 @@ impl Journal {
                 c.set((n, p + u32::from(!inputs.pending.is_empty()), m));
             });
             calc.get_or_insert_default().strips.extend(mapped);
-            self.copy_marks(*position, &inputs.marks, seq);
+            self.copy_marks(*position, &inputs.marks, &inputs.arrays, seq);
             self.dead_fx_changed |= inputs.fx_changed;
         }
         if let Some(c) = calc {
