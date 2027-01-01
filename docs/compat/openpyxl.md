@@ -140,7 +140,7 @@ pass=112, known=62, unsupported=1, fail=0 (total 175)
 | u08_formulae_simple | pass |  |
 | u09_formulae_array | pass |  |
 | u10_datetime_iso_epoch | known | compat raises UnsupportedFeatureError: iso_dates (ADR section 10) |
-| u11_styles_defaults | known | compat raises UnsupportedFeatureError: PatternFill colours without a patternType (ADR section 10) |
+| u11_styles_defaults | known | compat raises UnsupportedFeatureError: Border.vertical (ADR section 10) |
 | u12_styles_cell_styles | pass |  |
 | u13_styles_colours | pass |  |
 | u14_styles_apply_rows_columns | pass |  |

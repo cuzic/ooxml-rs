@@ -1156,6 +1156,10 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
   each new check are listed in the PR body. CI wiring (a `pptx-browser` job on
   ubuntu-24.04 running `test/ci-browser.sh`) is proposed in the PR body;
   `.github` is untouched.
+- **CI job (follow-up).** The `pptx-browser` job in `.github/workflows/ci.yml` (ubuntu-24.04,
+  Node 24) now runs `test/ci-browser.sh` on pushes to main and on PRs touching the PPTX package,
+  and the native ESM page additionally asserts that no `./template` JS (`src/api.js`,
+  `src/prompt.js`, `src/template*.js`) is requested.
 
 ### M1 unit 5 (sections)
 

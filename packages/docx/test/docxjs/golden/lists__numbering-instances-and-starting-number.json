@@ -16,8 +16,20 @@
    "numbering": {
     "fmt": "decimal",
     "level": 0,
-    "pPr": null,
-    "rPr": null,
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "%1"
+     },
+     "numFmt": {
+      "val": "decimal"
+     },
+     "start": {
+      "val": "10"
+     }
+    },
     "start": "10",
     "startOverride": "10",
     "text": "%1"
@@ -56,8 +68,20 @@
    "numbering": {
     "fmt": "decimal",
     "level": 0,
-    "pPr": null,
-    "rPr": null,
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "%1"
+     },
+     "numFmt": {
+      "val": "decimal"
+     },
+     "start": {
+      "val": "10"
+     }
+    },
     "start": "10",
     "startOverride": "10",
     "text": "%1"
@@ -96,8 +120,20 @@
    "numbering": {
     "fmt": "decimal",
     "level": 0,
-    "pPr": null,
-    "rPr": null,
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "%1"
+     },
+     "numFmt": {
+      "val": "decimal"
+     },
+     "start": {
+      "val": "10"
+     }
+    },
     "start": "10",
     "startOverride": "10",
     "text": "%1"
@@ -136,8 +172,20 @@
    "numbering": {
     "fmt": "decimal",
     "level": 0,
-    "pPr": null,
-    "rPr": null,
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "%1"
+     },
+     "numFmt": {
+      "val": "decimal"
+     },
+     "start": {
+      "val": "10"
+     }
+    },
     "start": "10",
     "startOverride": "10",
     "text": "%1"
@@ -176,8 +224,20 @@
    "numbering": {
     "fmt": "decimal",
     "level": 0,
-    "pPr": null,
-    "rPr": null,
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "%1"
+     },
+     "numFmt": {
+      "val": "decimal"
+     },
+     "start": {
+      "val": "1"
+     }
+    },
     "start": "1",
     "startOverride": "1",
     "text": "%1"
@@ -216,8 +276,20 @@
    "numbering": {
     "fmt": "decimal",
     "level": 0,
-    "pPr": null,
-    "rPr": null,
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "%1"
+     },
+     "numFmt": {
+      "val": "decimal"
+     },
+     "start": {
+      "val": "1"
+     }
+    },
     "start": "1",
     "startOverride": "1",
     "text": "%1"

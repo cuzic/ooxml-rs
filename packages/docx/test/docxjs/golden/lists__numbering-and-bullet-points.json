@@ -16,13 +16,28 @@
    "numbering": {
     "fmt": "upperRoman",
     "level": 0,
-    "pPr": {
-     "ind": {
-      "hanging": "259",
-      "left": "720"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "%1"
+     },
+     "numFmt": {
+      "val": "upperRoman"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "259",
+        "left": "720"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "%1"
@@ -61,13 +76,28 @@
    "numbering": {
     "fmt": "decimal",
     "level": 1,
-    "pPr": {
-     "ind": {
-      "hanging": "259",
-      "left": "1440"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "%2."
+     },
+     "numFmt": {
+      "val": "decimal"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "259",
+        "left": "1440"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "%2."
@@ -106,13 +136,28 @@
    "numbering": {
     "fmt": "decimal",
     "level": 1,
-    "pPr": {
-     "ind": {
-      "hanging": "259",
-      "left": "1440"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "%2."
+     },
+     "numFmt": {
+      "val": "decimal"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "259",
+        "left": "1440"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "%2."
@@ -151,13 +196,28 @@
    "numbering": {
     "fmt": "lowerLetter",
     "level": 2,
-    "pPr": {
-     "ind": {
-      "hanging": "259",
-      "left": "2160"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "%3)"
+     },
+     "numFmt": {
+      "val": "lowerLetter"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "259",
+        "left": "2160"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "%3)"
@@ -196,13 +256,28 @@
    "numbering": {
     "fmt": "bullet",
     "level": 0,
-    "pPr": {
-     "ind": {
-      "hanging": "360",
-      "left": "720"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "●"
+     },
+     "numFmt": {
+      "val": "bullet"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "360",
+        "left": "720"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "●"
@@ -241,13 +316,28 @@
    "numbering": {
     "fmt": "bullet",
     "level": 1,
-    "pPr": {
-     "ind": {
-      "hanging": "360",
-      "left": "1440"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "○"
+     },
+     "numFmt": {
+      "val": "bullet"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "360",
+        "left": "1440"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": null,
     "text": "○"
@@ -286,13 +376,28 @@
    "numbering": {
     "fmt": "bullet",
     "level": 2,
-    "pPr": {
-     "ind": {
-      "hanging": "360",
-      "left": "2160"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "■"
+     },
+     "numFmt": {
+      "val": "bullet"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "360",
+        "left": "2160"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": null,
     "text": "■"
@@ -331,13 +436,28 @@
    "numbering": {
     "fmt": "bullet",
     "level": 3,
-    "pPr": {
-     "ind": {
-      "hanging": "360",
-      "left": "2880"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "●"
+     },
+     "numFmt": {
+      "val": "bullet"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "360",
+        "left": "2880"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": null,
     "text": "●"
@@ -376,13 +496,28 @@
    "numbering": {
     "fmt": "upperLetter",
     "level": 3,
-    "pPr": {
-     "ind": {
-      "hanging": "259",
-      "left": "2880"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "%4)"
+     },
+     "numFmt": {
+      "val": "upperLetter"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "259",
+        "left": "2880"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "%4)"
@@ -421,13 +556,28 @@
    "numbering": {
     "fmt": "decimal",
     "level": 1,
-    "pPr": {
-     "ind": {
-      "hanging": "259",
-      "left": "1440"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "%2."
+     },
+     "numFmt": {
+      "val": "decimal"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "259",
+        "left": "1440"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "%2."
@@ -466,13 +616,28 @@
    "numbering": {
     "fmt": "upperRoman",
     "level": 0,
-    "pPr": {
-     "ind": {
-      "hanging": "259",
-      "left": "720"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "%1"
+     },
+     "numFmt": {
+      "val": "upperRoman"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "259",
+        "left": "720"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "%1"
@@ -536,13 +701,28 @@
    "numbering": {
     "fmt": "bullet",
     "level": 0,
-    "pPr": {
-     "ind": {
-      "hanging": "360",
-      "left": "720"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "ὠ"
+     },
+     "numFmt": {
+      "val": "bullet"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "360",
+        "left": "720"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "ὠ"
@@ -581,13 +761,28 @@
    "numbering": {
     "fmt": "bullet",
     "level": 0,
-    "pPr": {
-     "ind": {
-      "hanging": "360",
-      "left": "720"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "ὠ"
+     },
+     "numFmt": {
+      "val": "bullet"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "360",
+        "left": "720"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "ὠ"
@@ -626,13 +821,28 @@
    "numbering": {
     "fmt": "bullet",
     "level": 1,
-    "pPr": {
-     "ind": {
-      "hanging": "360",
-      "left": "1440"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "¥"
+     },
+     "numFmt": {
+      "val": "bullet"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "360",
+        "left": "1440"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "¥"
@@ -671,13 +881,28 @@
    "numbering": {
     "fmt": "bullet",
     "level": 2,
-    "pPr": {
-     "ind": {
-      "hanging": "360",
-      "left": "2160"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "✿"
+     },
+     "numFmt": {
+      "val": "bullet"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "360",
+        "left": "2160"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "✿"
@@ -716,13 +941,28 @@
    "numbering": {
     "fmt": "bullet",
     "level": 3,
-    "pPr": {
-     "ind": {
-      "hanging": "360",
-      "left": "2880"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "♺"
+     },
+     "numFmt": {
+      "val": "bullet"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "360",
+        "left": "2880"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "♺"
@@ -761,13 +1001,28 @@
    "numbering": {
     "fmt": "bullet",
     "level": 4,
-    "pPr": {
-     "ind": {
-      "hanging": "360",
-      "left": "3600"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "☃"
+     },
+     "numFmt": {
+      "val": "bullet"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "360",
+        "left": "3600"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "☃"
@@ -806,13 +1061,28 @@
    "numbering": {
     "fmt": "bullet",
     "level": 1,
-    "pPr": {
-     "ind": {
-      "hanging": "360",
-      "left": "1440"
+    "lvl": {
+     "lvlJc": {
+      "val": "left"
+     },
+     "lvlText": {
+      "val": "¥"
+     },
+     "numFmt": {
+      "val": "bullet"
+     },
+     "pPr": {
+      "_": {
+       "ind": {
+        "hanging": "360",
+        "left": "1440"
+       }
+      }
+     },
+     "start": {
+      "val": "1"
      }
     },
-    "rPr": null,
     "start": "1",
     "startOverride": "1",
     "text": "¥"
@@ -1257,13 +1527,28 @@
      "numbering": {
       "fmt": "upperRoman",
       "level": 0,
-      "pPr": {
-       "ind": {
-        "hanging": "259",
-        "left": "720"
+      "lvl": {
+       "lvlJc": {
+        "val": "left"
+       },
+       "lvlText": {
+        "val": "%1"
+       },
+       "numFmt": {
+        "val": "upperRoman"
+       },
+       "pPr": {
+        "_": {
+         "ind": {
+          "hanging": "259",
+          "left": "720"
+         }
+        }
+       },
+       "start": {
+        "val": "1"
        }
       },
-      "rPr": null,
       "start": "1",
       "startOverride": "1",
       "text": "%1"
@@ -1302,13 +1587,28 @@
      "numbering": {
       "fmt": "decimal",
       "level": 1,
-      "pPr": {
-       "ind": {
-        "hanging": "259",
-        "left": "1440"
+      "lvl": {
+       "lvlJc": {
+        "val": "left"
+       },
+       "lvlText": {
+        "val": "%2."
+       },
+       "numFmt": {
+        "val": "decimal"
+       },
+       "pPr": {
+        "_": {
+         "ind": {
+          "hanging": "259",
+          "left": "1440"
+         }
+        }
+       },
+       "start": {
+        "val": "1"
        }
       },
-      "rPr": null,
       "start": "1",
       "startOverride": "1",
       "text": "%2."
@@ -1349,13 +1649,28 @@
      "numbering": {
       "fmt": "upperRoman",
       "level": 0,
-      "pPr": {
-       "ind": {
-        "hanging": "259",
-        "left": "720"
+      "lvl": {
+       "lvlJc": {
+        "val": "left"
+       },
+       "lvlText": {
+        "val": "%1"
+       },
+       "numFmt": {
+        "val": "upperRoman"
+       },
+       "pPr": {
+        "_": {
+         "ind": {
+          "hanging": "259",
+          "left": "720"
+         }
+        }
+       },
+       "start": {
+        "val": "1"
        }
       },
-      "rPr": null,
       "start": "1",
       "startOverride": "1",
       "text": "%1"
@@ -1394,13 +1709,28 @@
      "numbering": {
       "fmt": "decimal",
       "level": 1,
-      "pPr": {
-       "ind": {
-        "hanging": "259",
-        "left": "1440"
+      "lvl": {
+       "lvlJc": {
+        "val": "left"
+       },
+       "lvlText": {
+        "val": "%2."
+       },
+       "numFmt": {
+        "val": "decimal"
+       },
+       "pPr": {
+        "_": {
+         "ind": {
+          "hanging": "259",
+          "left": "1440"
+         }
+        }
+       },
+       "start": {
+        "val": "1"
        }
       },
-      "rPr": null,
       "start": "1",
       "startOverride": "1",
       "text": "%2."
