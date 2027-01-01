@@ -108,7 +108,7 @@ function slice(cell, trace, lo, hi) {
   // src/gen-tables.ts:472-477 pads a cell without lines with an empty run.
   // Here that is an empty paragraph: no run, so no inherited cell link. Its
   // bullet is falsy, so src/gen-xml.ts:930-935 writes marL/indent 0 and buNone.
-  const padding = { align: trace.align, bullet: { none: true }, marL: 0, indent: 0, runs: [] };
+  const padding = { align: trace.align, bullet: { none: true }, marL: 0, indent: 0, endPara: cell.paragraphs[0]?.endPara, runs: [] };
   return { ...cell, paragraphs: paragraphs.length ? paragraphs : [padding] };
 }
 

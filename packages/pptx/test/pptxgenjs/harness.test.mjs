@@ -43,20 +43,16 @@ test('known differences apply only where they are listed', () => {
 });
 
 // Owner decision on the PR #950 differences 1, 4, 7 and 9: only those fields are skipped.
-test('harness known differences: lastModifiedBy, endParaRPr, slide number names and format', () => {
+test('harness known differences: lastModifiedBy, slide number names and format', () => {
   const deck = (who, title = 't') => ({ core: { lastModifiedBy: who, title } });
   // src/gen-xml.ts:1520
   assert.deepEqual(compare(deck('Brent Ely'), deck(''), 'deck', 'deck'), []);
   assert.deepEqual(compare(deck('Brent Ely'), deck('', 'u'), 'deck', 'deck').map(d => d.generic), ['deck.core.title']);
-  // src/gen-xml.ts:1308-1326
+  // src/gen-xml.ts:1308-1326: endParaRPr is compared (review M1): it sets the last line's height.
   const para = (endPara, text = 'a') => ({ marL: 0, runs: [{ text }], endPara });
-  assert.deepEqual(differs(slide({ paragraphs: [para({ sz: 1200 })] }), slide({ paragraphs: [para(null)] })), []);
-  assert.deepEqual(differs(slide({ paragraphs: [para({ sz: 1200 })] }), slide({ paragraphs: [para(null, 'b')] })),
-    ['slides.*.shapes.*.paragraphs.*.runs.*.text']);
-  const cell = endPara => ({ rows: [{ cells: [{ paragraphs: [para(endPara)] }] }] });
-  assert.deepEqual(differs(slide(cell({})), slide(cell(null))), []);
-  // An empty paragraph's endParaRPr sets its line height: compared.
-  assert.deepEqual(differs(slide({ paragraphs: [para({ sz: 3600 }, '')] }), slide({ paragraphs: [para(null, '')] })),
+  assert.deepEqual(differs(slide({ paragraphs: [para({ sz: 1200 })] }), slide({ paragraphs: [para({ sz: 4800 })] })),
+    ['slides.*.shapes.*.paragraphs.*.endPara.sz']);
+  assert.deepEqual(differs(slide({ paragraphs: [para({ sz: 1200 })] }), slide({ paragraphs: [para(null)] })),
     ['slides.*.shapes.*.paragraphs.*.endPara']);
   // src/gen-xml.ts:705, src/pptxgen.ts:413-414
   const number = (name, layoutName, extra = {}) => ({ name, placeholder: { type: 13, layoutName }, ...extra });
@@ -76,6 +72,10 @@ test('harness known differences: lastModifiedBy, endParaRPr, slide number names 
   assert.deepEqual(differs(up({ sz: 1200, color: red }), ours({ sz: 1200 })), ['slides.*.shapes.*.paragraphs.*.runs.*.color']);
   // A defRPr field outside the rule keeps the list style compared.
   assert.deepEqual(differs(up({ sz: 1200, b: true }), ours({ sz: 1200 })), ['slides.*.shapes.*.listStyle', 'slides.*.shapes.*.paragraphs.*.runs.*.sz']);
+  // Only a level-1 defRPr is lifted (review m1).
+  const lvl2 = up({ sz: 1200 });
+  lvl2.shapes[0].listStyle[0].level = 'lvl2pPr';
+  assert.deepEqual(differs(lvl2, ours({ sz: 1200 })), ['slides.*.shapes.*.listStyle', 'slides.*.shapes.*.paragraphs.*.runs.*.sz']);
   // Only slide numbers: another placeholder's list style is compared.
   const body = { ...up({ sz: 1200 }).shapes[0], placeholder: { type: 2, layoutName: 'n' } };
   assert.deepEqual(differs(slide(body), slide({ ...ours({ sz: 1200 }).shapes[0], placeholder: { type: 2, layoutName: 'n' } })),
@@ -116,6 +116,9 @@ test('dump.py sees slide-number run formatting, border fills and line ends', { s
     assert.deepEqual(await changed(xml => xml.replace(/(<a:lnL [^>]*>)<a:noFill\/>/, '$1')), ['slides.*.shapes.*.rows.*.cells.*.borders.l.fill.type']);
     assert.deepEqual(await changed(xml => xml.replace(/(<a:lnR [^>]*>)<a:noFill\/>/, '$1<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs></a:gsLst></a:gradFill>')),
       ['slides.*.shapes.*.rows.*.cells.*.borders.r.fill.type', 'slides.*.shapes.*.rows.*.cells.*.borders.r.fill.stops']);
+    // Review M1 (PR #962): a table cell's endParaRPr size, 48 pt against 12 pt.
+    assert.deepEqual(await changed(xml => xml.replace(/(<a:endParaRPr lang="en-US") sz="1200"/, '$1 sz="4800"')),
+      ['slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara.sz']);
     assert.deepEqual(await changed(xml => xml.replace('<a:headEnd type="arrow"/>', '<a:headEnd type="triangle"/>')), ['slides.*.shapes.*.line.head.type']);
     assert.deepEqual(await changed(xml => xml.replace('<a:tailEnd type="oval"/>', '')), ['slides.*.shapes.*.line.tail']);
   } finally {

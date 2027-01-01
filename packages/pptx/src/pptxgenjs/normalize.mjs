@@ -706,6 +706,9 @@ function tableCell(input, base, defaults, trace) {
         trace?.paragraphs.push({ at: [i, starts[j]], runs: [] });
       }
       adoptParagraph(paragraph, {}, own, r, key, indents, tableApi);
+      // src/gen-objects.ts:829 gives every table a font size, so src/gen-xml.ts:1311-1319
+      // always writes the cell's size (and its face when set) into endParaRPr.
+      paragraph.endPara = endPara(format.sz, format.font);
       // Keep empty links for completed-deck validation, as in addText.
       if (line || run.link !== undefined) {
         paragraph.runs.push({ ...run, text: line });
@@ -976,11 +979,17 @@ const NO_BULLET = { value: { none: true }, indentEmu: 0, rawIndent: undefined };
 
 // Strips the assembly form to the plan value. src/gen-xml.ts:930-935: a
 // paragraph whose bullet is falsy writes `indent="0" marL="0"` and `a:buNone`.
-function finishBullet(paragraph) {
+// src/gen-xml.ts:1308-1326; `lang` is fixed there, `dirty` is not recorded.
+function endPara(sz, font) {
+  return { lang: 'en-US', ...(sz !== undefined && { sz }), ...(font !== undefined && { font }) };
+}
+
+function finishBullet(paragraph, upstreamDefault = true) {
   if (paragraph.bullet !== undefined) {
     paragraph.bullet = paragraph.bullet.value;
     return;
   }
+  if (!upstreamDefault) return;
   paragraph.bullet = { none: true };
   paragraph.marL = 0;
   paragraph.indent = 0;
@@ -1100,6 +1109,9 @@ export function textObject(text, input, size, index, layout) {
         object.paragraphs.push(paragraph);
       }
       adoptParagraph(paragraph, itemDefaults, rPara, r, prefix, indents);
+      // src/gen-xml.ts:1296-1299,1320-1326: once a run (or the shape) has a font
+      // size it sticks to the shape options, and every later endParaRPr carries it.
+      paragraph.endPara = endPara(defaults.sz);
       // src/slide.ts:242, src/gen-xml.ts:1065: empty fragments are dropped.
       // A linked empty run is kept anyway so Rust validates the target
       // (LinkSlideNotFound); dropping it would discard the link (fail closed).
@@ -1107,7 +1119,9 @@ export function textObject(text, input, size, index, layout) {
       if (r.breakLine || lines.length > 1) paragraph = undefined;
     }
   }
-  for (const p of object.paragraphs) finishBullet(p);
+  // A placeholder of a loaded or template layout keeps inheriting its bullets
+  // and indents (M1 unit 7); upstream's defaults are for the shapes it writes.
+  for (const p of object.paragraphs) finishBullet(p, !target);
   if (target) layout.used.add(target.index);
   return object;
 }

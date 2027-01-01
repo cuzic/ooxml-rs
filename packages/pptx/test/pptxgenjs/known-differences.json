@@ -1,5 +1,5 @@
 {
-  "about": "ADR-0037 § Conformance \"Semantic comparison\": fields excluded from the comparison of the two dumps, each with its reason and the PptxGenJS 4.0.1 source it comes from (tag v4.0.1, commit 3c9ec1b6). A new entry needs review like code and an owner decision (ADR-0037 note of 2026-12-28). `path` uses the dump's keys with `*` for list positions. Rules: `ignore` skips the field; `equivalent` accepts the upstream value `upstream` against our `ours`; `ignore-when-upstream-matches` skips the field when the upstream value matches `pattern`; `ignore-when-svg` skips the field of a picture that carries an svgBlip on both sides; `ignore-when-paragraph-has-text` skips the field of a paragraph when both sides' paragraphs have a run with text or a field; `run-format-in-list-style` accepts upstream's level-1 `defRPr` of a slide number's list style when ours has no list style and every field in `fields` of the defRPr equals the same field of ours' field runs (the defRPr values are compared as the field runs' own); `not-dumped` documents a difference outside what dump.py reads.",
+  "about": "ADR-0037 § Conformance \"Semantic comparison\": fields excluded from the comparison of the two dumps, each with its reason and the PptxGenJS 4.0.1 source it comes from (tag v4.0.1, commit 3c9ec1b6). A new entry needs review like code and an owner decision (ADR-0037 note of 2026-12-28). `path` uses the dump's keys with `*` for list positions. Rules: `ignore` skips the field; `equivalent` accepts the upstream value `upstream` against our `ours`; `ignore-when-upstream-matches` skips the field when the upstream value matches `pattern`; `ignore-when-svg` skips the field of a picture that carries an svgBlip on both sides; `run-format-in-list-style` accepts upstream's level-1 `defRPr` of a slide number's list style when ours has no list style and every field in `fields` of the defRPr equals the same field of ours' field runs (the defRPr values are compared as the field runs' own); `not-dumped` documents a difference outside what dump.py reads.",
   "entries": [
     {
       "id": "cnvpr-id",
@@ -96,20 +96,6 @@
       "rule": "ignore",
       "reason": "Upstream copies the author into cp:lastModifiedBy; ours leaves it empty. Core-property metadata is not rendered and is not part of the slides' content.",
       "source": ["src/gen-xml.ts:1520", "src/pptxgen.ts:516"]
-    },
-    {
-      "id": "end-paragraph-run-properties",
-      "path": "slides.*.shapes.*.paragraphs.*.endPara",
-      "rule": "ignore-when-paragraph-has-text",
-      "reason": "Upstream closes every paragraph with an a:endParaRPr (with the font size when set); in a paragraph with text it formats only the paragraph mark, which draws nothing. In an empty paragraph it sets the line height, so there it is compared.",
-      "source": ["src/gen-xml.ts:1308-1326", "src/gen-xml.ts:1341", "src/gen-xml.ts:747"]
-    },
-    {
-      "id": "end-paragraph-run-properties-cell",
-      "path": "slides.*.shapes.*.rows.*.cells.*.paragraphs.*.endPara",
-      "rule": "ignore-when-paragraph-has-text",
-      "reason": "As end-paragraph-run-properties, in table cells.",
-      "source": ["src/gen-xml.ts:1308-1326", "src/gen-xml.ts:1341"]
     },
     {
       "id": "slide-number-name",

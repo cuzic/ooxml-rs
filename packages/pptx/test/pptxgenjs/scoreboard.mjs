@@ -48,9 +48,6 @@ function classify(features) {
 
 // ----------------------------------------------------------------- comparison
 
-// A paragraph that draws a glyph: its height comes from its runs, not from endParaRPr.
-const hasText = paragraph => paragraph?.runs?.some(run => run.text || run.field);
-
 const RECT = /^slides\.\*\.shapes\.\*\.rect\.(x|y|cx|cy)$/;
 
 function rulesFor(path) {
@@ -81,7 +78,6 @@ function diff(up, ours, path, generic, parents, out) {
     if (rule.rule === 'equivalent' && up === rule.upstream && ours === rule.ours) return;
     if (rule.rule === 'ignore-when-upstream-matches' && typeof up === 'string' && new RegExp(rule.pattern).test(up)) return;
     if (rule.rule === 'ignore-when-svg' && parents[0]?.svg && parents[1]?.svg) return;
-    if (rule.rule === 'ignore-when-paragraph-has-text' && parents.length && parents.every(hasText)) return;
   }
   if (RECT.test(generic) && typeof up === 'number' && typeof ours === 'number' && Math.abs(up - ours) <= 1) return;
   const isObject = v => v !== null && typeof v === 'object';

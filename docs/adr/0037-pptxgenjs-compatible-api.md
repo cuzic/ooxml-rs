@@ -1039,7 +1039,8 @@ was 2,633,466 bytes within the existing 3,000,000-byte budget.
 - Known differences: numbered bullets omit upstream's `buSzPct 100000` and
   `buFont +mj-lt` (ADR-0016 `AutoNumber` carries no appearance); paragraphs
   without a `bullet` option inherit instead of writing upstream's `buNone`
-  with zero indents (explicit `false` writes it); `lineSpacing` silently wins
+  with zero indents (explicit `false` writes it) — superseded for text boxes,
+  shapes and tables by the note "ハーネスの差の仕分け"; placeholders still inherit; `lineSpacing` silently wins
   over `lineSpacingMultiple` on the merged options, as upstream does.
 - Review round 1 (M1, m1): with array text, the shape `bullet` reaches item 0 only
   (replacing its falsy own `bullet`), later items under a shape bullet write `buNone`, and
@@ -1775,24 +1776,30 @@ change what is drawn are fixed in ours. Sources are PptxGenJS v4.0.1 (`src/…`,
 | 1 | `cp:lastModifiedBy` (upstream copies the author) | known (`last-modified-by`) | `src/gen-xml.ts:1520` |
 | 2, 10 | table cell borders: `w="0"` with `cap`/`cmpd` on empty edges; `cap`/`cmpd`, `prstDash solid`, `headEnd`/`tailEnd type="none"` on drawn edges | fixed | `src/gen-objects.ts:793`, `src/gen-xml.ts:346-362` |
 | 3 | `marL="0" indent="0"` and `a:buNone` on paragraphs without a bullet | fixed | `src/gen-xml.ts:930-935` |
-| 4 | `a:endParaRPr` | known (`end-paragraph-run-properties`, `…-cell`) | `src/gen-xml.ts:1308-1326, 1341, 747` |
+| 4 | `a:endParaRPr` | fixed (PR #962 review M1: it sets the last line's height) | `src/gen-objects.ts:829`, `src/gen-xml.ts:1308-1326, 747` |
 | 5 | bare `a:ln` on text boxes and on shapes without a line | fixed | `src/gen-objects.ts:671, 1062`, `src/gen-xml.ts:507-515` |
 | 6 | `a:ea`/`a:cs` equal to `a:latin` | fixed | `src/gen-xml.ts:996-999` |
 | 7 | slide-number shape name and its layout placeholder name | known (`slide-number-name`, `slide-number-layout-name`) | `src/gen-xml.ts:705`, `src/pptxgen.ts:413-414` |
 | 8 | `prstGeom rect` on the slide number | fixed | `src/gen-xml.ts:713` |
 | 9 | slide-number size/colour/face in `lstStyle/lvl1pPr/defRPr` (ours: the field's `rPr`) | known when the values are equal (`slide-number-format`) | `src/gen-xml.ts:733-740` |
 
-- **Known differences.** Each excludes only its field. Two new rules: `ignore-when-paragraph-has-text`
-  (4: an `endParaRPr` is skipped only when both paragraphs draw text; in an empty paragraph it sets
-  the line height and stays compared) and `run-format-in-list-style` (9: upstream's single level-1
-  `defRPr` of a slide-number placeholder is moved onto its field runs before comparing, so a different
-  value still fails).
+- **Known differences.** Each excludes only its field. One new rule, `run-format-in-list-style`
+  (9: upstream's single level-1 `defRPr` of a slide-number placeholder is moved onto its field runs
+  before comparing, so a different value still fails).
 - **Fixes.** The plan's shape `line` now also takes `{}` (both `w` and `solid` absent, no dash or
   ends), which Rust writes as a bare `a:ln`; a line with only one of `w` and `solid`, or an empty
   line with a dash or an end, is refused with `InvalidPlan` at `…/line`. JS records `{}` for every
   addText line without width and colour and for addShape without `line`. A plan paragraph without
   a bullet (autoPage's padding paragraph included) is recorded as
-  `bullet: { none: true }, marL: 0, indent: 0`. Rust writes a run's `font`
+  `bullet: { none: true }, marL: 0, indent: 0`, except in a placeholder
+  (`addText(…, { placeholder })`), which keeps inheriting the layout's bullets and
+  indents as in M1 unit 7 (PR #962 review M2). Plan paragraphs gain
+  `endPara: { lang, sz?, font? }`, written as `a:endParaRPr` (`font` to latin, ea
+  and cs; an empty `lang` is refused): every addText paragraph gets `lang: 'en-US'`
+  and, once the shape or an earlier run has a size, that size (`src/gen-xml.ts:1296-1299,
+  1320-1326`); every table cell paragraph gets the cell's size and face
+  (`src/gen-objects.ts:829`, `src/gen-xml.ts:1311-1319`). Rust closes the slide
+  number's paragraph with `endParaRPr lang="en-US"` (`src/gen-xml.ts:747`). Rust writes a run's `font`
   to `latin`, `ea` and `cs` (as the slide number already did), gives every slide number (slide or
   defined layout) `prstGeom rect`, and writes table edges with `TableMut::set_cell_edge_full`
   (ADR-0012 note): upstream's `a:round` join is not written.

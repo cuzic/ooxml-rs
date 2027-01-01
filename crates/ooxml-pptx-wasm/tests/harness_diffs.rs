@@ -116,3 +116,22 @@ fn table_borders_are_written_in_full() {
         <a:prstDash val=\"solid\"/><a:headEnd type=\"none\" w=\"med\" len=\"med\"/><a:tailEnd type=\"none\" w=\"med\" len=\"med\"/></a:lnB>";
     assert!(xml.contains(bottom), "{xml}");
 }
+
+/// src/gen-xml.ts:1308-1326 (review M1 of PR #962): the paragraph mark's size
+/// sets the last line's height, so the plan's endPara is written.
+#[test]
+fn end_paragraph_properties_are_written() {
+    let mut shape = text_box(json!({}));
+    shape["paragraphs"][0]["endPara"] = json!({"lang":"en-US","sz":1200,"font":"Arial"});
+    let xml = slide_xml(&plan(json!([shape.clone()])));
+    assert!(xml.contains("<a:endParaRPr sz=\"1200\" lang=\"en-US\"><a:latin typeface=\"Arial\"/><a:ea typeface=\"Arial\"/><a:cs typeface=\"Arial\"/></a:endParaRPr>"), "{xml}");
+    shape["paragraphs"][0]["endPara"] = json!({"lang":""});
+    refuse(plan(json!([shape.clone()])), "InvalidPlan", "/slides/0/objects/0/paragraphs/0/endPara/lang");
+    shape["paragraphs"][0]["endPara"] = json!({"lang":"en-US","sz":99});
+    refuse(plan(json!([shape])), "ValueOutOfRange", "/slides/0/objects/0/paragraphs/0/endPara/sz");
+    // src/gen-xml.ts:747: the slide number's paragraph ends with lang only.
+    let mut p = plan(json!([]));
+    p["slides"][0]["slideNumber"] = json!({"rect":{"x":0,"y":0,"cx":800000,"cy":300000},"align":"l"});
+    let xml = slide_xml(&p);
+    assert!(xml[xml.find("sldNum").unwrap()..].contains("</a:fld><a:endParaRPr lang=\"en-US\"/></a:p>"), "{xml}");
+}

@@ -606,7 +606,19 @@ pub struct Paragraph {
     pub tab_stops: Option<Vec<TabStopValue>>,
     pub mar_l: Option<Number<0, 51_206_400>>,
     pub indent: Option<Number<{-51_206_400}, 51_206_400>>,
+    pub end_para: Option<EndPara>,
     pub runs: Vec<Run>,
+}
+
+/// `a:endParaRPr`: the paragraph mark's language, size and face (the face
+/// goes to latin, ea and cs). PptxGenJS 4.0.1 src/gen-xml.ts:1308-1326.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndPara {
+    pub lang: String,
+    pub sz: Option<Number<100, 400_000>>,
+    pub font: Option<String>,
 }
 
 #[cfg_attr(test, derive(schemars::JsonSchema))]

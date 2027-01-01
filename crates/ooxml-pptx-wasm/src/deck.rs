@@ -518,6 +518,10 @@ fn validate_paragraphs(paragraphs: &[Paragraph], total: usize, path: &str) -> Re
             && stops.len() > 32 {
             return Err(error("ValueOutOfRange", &format!("{p}/tabStops"), "at most 32 tab stops"));
         }
+        if let Some(end) = &para.end_para
+            && end.lang.is_empty() {
+            return Err(invalid(&format!("{p}/endPara/lang"), "expected a non-empty language"));
+        }
         for (j, run) in para.runs.iter().enumerate() {
             if run.text.contains(['\r', '\n']) {
                 return Err(invalid(&format!("{p}/runs/{j}/text"), "line break in run"));
@@ -590,6 +594,15 @@ fn write_paragraphs(body: &mut TextBodyMut<'_>, paragraphs: &[Paragraph], target
                 let spec = link.spec(targets, &p, true)?;
                 out.run_mut(j).at(&r)?.set_link(LinkEvent::Click, Some(&spec)).at(&p)?;
             }
+        }
+        if let Some(end) = &para.end_para {
+            let font = || end.font.clone().map(|s| Set(FontRef::Typeface(s)));
+            out.end_format(&RunFormat {
+                lang: Some(Set(end.lang.clone())),
+                size: end.sz.map(|v| Set(v.0 as i32)),
+                latin: font(), east_asian: font(), complex_script: font(),
+                ..RunFormat::default()
+            }).at(&format!("{p}/endPara"))?;
         }
     }
     Ok(())
@@ -918,6 +931,8 @@ fn format_number(mut shape: ShapeMut<'_>, sn: &SlideNumber, path: &str) -> Resul
             ..RunFormat::default()
         }).at(&format!("{path}/run"))?;
     }
+    // PptxGenJS v4.0.1 src/gen-xml.ts:747 closes the number's paragraph with `<a:endParaRPr lang="en-US"/>`.
+    para.end_format(&RunFormat { lang: Some(Set("en-US".into())), ..RunFormat::default() }).at(path)?;
     Ok(())
 }
 
