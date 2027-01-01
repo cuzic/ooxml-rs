@@ -2405,7 +2405,9 @@ Fixes the `case_m2_slide.addTable` 65.1 and 65.2 row of the triage above. Behavi
   paragraph properties, no run, no end size, so the empty line takes the 18 pt default
   (`src/gen-xml.ts:1650-1661, 1810`). Ours uses the same paragraph it already writes for a cell whose
   text is an empty run array (`{ runs: [], endPara: { lang: 'en-US' } }`, note "M2 の生成ケースと golden
-  の仕組み"). A cell the loop reaches keeps the padding paragraph (`marL`/`indent` 0, `buNone`, the cell's
+  の仕組み"). Ours' `a:endParaRPr` carries `lang="en-US"`, which upstream's bare one lacks: an XML-only
+  difference, the same as for the empty run array (owner decision, § "Vendored demos and owner
+  decisions"). A cell the loop reaches keeps the padding paragraph (`marL`/`indent` 0, `buNone`, the cell's
   end size); the page's link colour rule is unchanged.
 - **Result**: M2 cases compared 399 of 414 (was 397); no other case or slide changes. M2 now has 15
   failing cases: 4 slot cases, 9 keys to refuse and 2 upstream defects.

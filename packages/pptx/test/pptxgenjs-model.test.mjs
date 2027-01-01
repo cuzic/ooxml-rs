@@ -3206,6 +3206,17 @@ test('autoPage writes a cell the row never reaches on a page as a bare paragraph
   assert.deepEqual(pages[1], [{ runs: [], endPara: { lang: 'en-US' } }]);
 });
 
+// v4.0.1 src/gen-tables.ts:146-151 (an oversized first word emits a line without words), 473-476
+// (`concat([])` leaves `text: []`): a cell the loop reaches only with that line is bare too (PR #1020 m1).
+test('autoPage writes a cell reached only with a line without words as a bare paragraph', async () => {
+  const { pres, plan } = fixture();
+  pres.addSlide().addTable([['A\nB\nC', 'x\nWwwwww']], { ...pageOpts, h: 1.25, colW: [1, 0.3] });
+  const pages = (await plan()).slides.map(s => s.objects[0].rows[0].cells[1].paragraphs);
+  assert.equal(pages.length, 3);
+  assert.deepEqual(pages[1], [{ runs: [], endPara: { lang: 'en-US' } }]);
+  assert.deepEqual(pages[2].map(p => p.runs.map(r => r.text)), [['Wwwwww']]);
+});
+
 // v4.0.1 src/gen-tables.ts:56-62,80-94,159-161,479-487.
 test('autoPage counts an empty run array in the last column as one line', async () => {
   const { pres, plan } = fixture();
